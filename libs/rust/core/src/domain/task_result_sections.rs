@@ -25,6 +25,7 @@ use crate::repository::{
 use crate::{AgentFileError, TextSanitizer};
 
 pub const RESULT_SECTION_MAX_CHARACTERS: usize = 20_000;
+pub const PASSAGE_QUOTE_MAX_CHARACTERS: usize = 300;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,12 +83,45 @@ pub struct DecisionItem {
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct NotePassageInput {
+    pub file: String,
+    pub version: i64,
+    pub start: i64,
+    pub end: i64,
+    pub quote: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NotePassage {
+    pub file: PassageFile,
+    pub version: u64,
+    pub lines: PassageLines,
+    pub quote: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PassageFile {
+    pub id: String,
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PassageLines {
+    pub start: u64,
+    pub end: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct OpenNoteInput {
     #[builder(default = OpenNoteKind::Note)]
     pub kind: OpenNoteKind,
     pub text: String,
     #[builder(default = None)]
     pub if_happens: Option<String>,
+    #[builder(default = None)]
+    pub passage: Option<NotePassageInput>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -97,6 +131,16 @@ pub struct OpenNote {
     pub text: String,
     pub if_happens: Option<String>,
     pub checkpoint: Option<String>,
+    pub passage: Option<NotePassage>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct StoredPassage {
+    pub file_id: Uuid,
+    pub version: u64,
+    pub start: u64,
+    pub end: u64,
+    pub quote: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, TypedBuilder)]
@@ -356,14 +400,23 @@ pub(super) async fn insert_decisions(
 pub(super) async fn insert_open_notes(
     transaction: &DatabaseTransaction,
     (tenant_id, result_id): (Uuid, Uuid),
-    items: Vec<(OpenNoteInput, Option<Uuid>)>,
+    items: Vec<(OpenNoteInput, Option<Uuid>, Option<Uuid>)>,
     created_at: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
     let models = items
         .into_iter()
         .enumerate()
-        .map(
-            |(index, (item, checkpoint_id))| space_task_result_open_note::ActiveModel {
+        .map(|(index, (item, checkpoint_id, passage_file_id))| {
+            let (passage_version, passage_start, passage_end, passage_quote) = match item.passage {
+                Some(passage) => (
+                    Some(passage.version),
+                    Some(passage.start),
+                    Some(passage.end),
+                    Some(passage.quote),
+                ),
+                None => (None, None, None, None),
+            };
+            space_task_result_open_note::ActiveModel {
                 id: Set(primary_key()),
                 tenant_id: Set(tenant_id),
                 task_result_id: Set(result_id),
@@ -371,10 +424,15 @@ pub(super) async fn insert_open_notes(
                 kind: Set(item.kind.as_str().to_owned()),
                 text: Set(item.text),
                 if_happens: Set(item.if_happens),
+                passage_file_id: Set(passage_file_id),
+                passage_version: Set(passage_version),
+                passage_start: Set(passage_start),
+                passage_end: Set(passage_end),
+                passage_quote: Set(passage_quote),
                 checkpoint_id: Set(checkpoint_id),
                 created_at: Set(created_at),
-            },
-        )
+            }
+        })
         .collect();
     TaskResultOpenNoteRepository::builder()
         .connection(transaction)
@@ -452,7 +510,7 @@ pub(super) async fn load_decisions_for_results<C: ConnectionTrait>(
 pub(super) async fn load_open_notes_for_results<C: ConnectionTrait>(
     connection: &C,
     result_ids: &[Uuid],
-) -> Result<HashMap<Uuid, Vec<OpenNote>>, TaskError> {
+) -> Result<HashMap<Uuid, Vec<(OpenNote, Option<StoredPassage>)>>, TaskError> {
     if result_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -461,17 +519,80 @@ pub(super) async fn load_open_notes_for_results<C: ConnectionTrait>(
         .build()
         .for_results(result_ids)
         .await?;
-    let mut map: HashMap<Uuid, Vec<OpenNote>> = HashMap::new();
+    let mut map: HashMap<Uuid, Vec<(OpenNote, Option<StoredPassage>)>> = HashMap::new();
     for row in rows {
         let kind = OpenNoteKind::try_from(row.kind.as_str())?;
-        map.entry(row.task_result_id).or_default().push(OpenNote {
-            kind,
-            text: row.text,
-            if_happens: row.if_happens,
-            checkpoint: row.checkpoint_id.map(|id| id.to_string()),
-        });
+        let passage = match (
+            row.passage_file_id,
+            row.passage_version,
+            row.passage_start,
+            row.passage_end,
+            row.passage_quote,
+        ) {
+            (Some(file_id), Some(version), Some(start), Some(end), Some(quote)) => {
+                Some(StoredPassage {
+                    file_id,
+                    version: u64::try_from(version).map_err(anyhow::Error::from)?,
+                    start: u64::try_from(start).map_err(anyhow::Error::from)?,
+                    end: u64::try_from(end).map_err(anyhow::Error::from)?,
+                    quote,
+                })
+            }
+            _ => None,
+        };
+        map.entry(row.task_result_id).or_default().push((
+            OpenNote {
+                kind,
+                text: row.text,
+                if_happens: row.if_happens,
+                checkpoint: row.checkpoint_id.map(|id| id.to_string()),
+                passage: None,
+            },
+            passage,
+        ));
     }
     Ok(map)
+}
+
+pub(super) fn place_passages(
+    notes: Vec<(OpenNote, Option<StoredPassage>)>,
+    deliverables: &[ResultDeliverable],
+) -> Vec<OpenNote> {
+    notes
+        .into_iter()
+        .map(|(mut note, stored)| {
+            if let Some(stored) = stored {
+                let file_id = stored.file_id.to_string();
+                let summary = deliverables
+                    .iter()
+                    .find_map(|deliverable| match deliverable {
+                        ResultDeliverable::File(summary)
+                            if summary.file.id == file_id
+                                && summary.version == Some(stored.version) =>
+                        {
+                            Some(summary)
+                        }
+                        _ => None,
+                    });
+                if let Some(summary) = summary {
+                    note.passage = Some(NotePassage {
+                        file: PassageFile {
+                            id: summary.file.id.clone(),
+                            key: summary.file.key.clone(),
+                            name: summary.name.clone(),
+                        },
+                        version: stored.version,
+                        lines: PassageLines {
+                            start: stored.start,
+                            end: stored.end,
+                        },
+                        quote: stored.quote,
+                    });
+                }
+            }
+            note
+        })
+        .collect()
 }
 
 pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
@@ -594,11 +715,32 @@ fn prepare_open_notes(
                 detail: "Send if_happens only on watch_for notes.".into(),
             });
         }
+        let passage = match item.passage {
+            Some(passage) => {
+                let quote = clean_required_text(passage.quote, "result.open", location, sanitizer)?;
+                validate_one_line(&quote, PASSAGE_QUOTE_MAX_CHARACTERS).map_err(|error| {
+                    TaskError::Text {
+                        field: "result.open",
+                        error,
+                    }
+                })?;
+                total_chars += quote.chars().count();
+                Some(NotePassageInput {
+                    file: passage.file,
+                    version: passage.version,
+                    start: passage.start,
+                    end: passage.end,
+                    quote,
+                })
+            }
+            None => None,
+        };
         total_chars += text.chars().count() + char_count(if_happens.as_deref());
         prepared.push(OpenNoteInput {
             kind: item.kind,
             text,
             if_happens,
+            passage,
         });
     }
     check_section_limit(key, ResultSection::Open, total_chars)?;

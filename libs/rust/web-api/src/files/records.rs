@@ -54,6 +54,8 @@ pub(crate) struct SpaceFileResponse {
     title: String,
     kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<ApiAgentFileRole>,
@@ -80,6 +82,7 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
             name: file.name,
             title: file.title,
             kind: file.kind,
+            version: file.version,
             summary: file.file.summary,
             role: file.file.role.map(Into::into),
             text: file.file.text,

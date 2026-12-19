@@ -37,8 +37,8 @@ use super::{
     AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
     CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode,
     TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters, TaskGroup,
-    TaskKeyword, TaskResult, TaskResultInput, TaskResultVersion, TaskState, TaskTextError,
-    TaskTitle,
+    TaskKeyword, TaskPassageError, TaskResult, TaskResultInput, TaskResultVersion, TaskState,
+    TaskTextError, TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
@@ -98,6 +98,8 @@ pub enum TaskError {
     OtherSponsor(String),
     #[error("{0}")]
     OwnPartyAccept(String),
+    #[error(transparent)]
+    Passage(#[from] TaskPassageError),
     #[error("Nothing was recorded. {key}'s result is at v{latest}; the answer was for v{given}.")]
     ResultChanged {
         key: String,
@@ -533,6 +535,7 @@ impl TaskError {
             Self::NotFound => "task.not_found",
             Self::OtherSponsor(_) => "task.other_sponsor",
             Self::OwnPartyAccept(_) => "access.role_not_allowed",
+            Self::Passage(error) => error.code(),
             Self::CheckpointNotFound => "checkpoint.not_found",
             Self::VerifiedItemNotFound => "verified_item.not_found",
             Self::ResultChanged { .. } => "task.result_changed",

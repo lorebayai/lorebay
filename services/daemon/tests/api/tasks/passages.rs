@@ -1,0 +1,254 @@
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use crate::helpers::{
+    Server, assert_problem, call, done_result, namespace_space_path, request, task_key,
+};
+
+use super::helpers::{SPACE, create, read, setup, tasks_path};
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "scenario covers accepted passages, each refusal, MCP readback and versioned content"
+)]
+async fn change_and_finish_keep_note_passages() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Review text passages").await;
+    let faq = "# FAQ\r\nUsers: 25\r\nTeams: 3\n";
+    let faq_file = upload_deliverable(&server, &agent, &task, ("requested", "faq.md", faq)).await;
+    let chart_file =
+        upload_deliverable(&server, &agent, &task, ("supporting", "chart.png", "PNG")).await;
+    let faq_key = faq_file["key"].as_str().unwrap();
+    let chart_key = chart_file["key"].as_str().unwrap();
+    assert_eq!(faq_key, "F-1");
+    assert_eq!(chart_key, "F-2");
+
+    let note_one = json!({
+        "kind": "note",
+        "text": "Check the user count",
+        "passage": {
+            "file": faq_key,
+            "version": 1,
+            "lines": {"start": 2, "end": 2},
+            "quote": "Users: 25"
+        }
+    });
+    let note_two = json!({
+        "kind": "note",
+        "text": "Check the team count",
+        "passage": {
+            "file": faq_key,
+            "version": 1,
+            "lines": {"start": 3, "end": 3},
+            "quote": "Teams: 3"
+        }
+    });
+    let note_three = json!({"kind": "note", "text": "Third note"});
+    let draft = change(
+        &server,
+        &agent,
+        &task,
+        json!({
+            "result": {
+                "headline": "Draft headline",
+                "open": [note_one, note_two, note_three]
+            }
+        }),
+    )
+    .await;
+    let baseline = read(&server, &person, &task_key(1)).await;
+
+    for (code, sentence, passage) in [
+        (
+            "task.passage_not_deliverable",
+            "Nothing was recorded. Note 1's passage names a file T-1 didn't store. Name one of T-1's own files.",
+            json!({"file": "F-9", "version": 1, "lines": {"start": 1, "end": 1}, "quote": "x"}),
+        ),
+        (
+            "task.passage_not_text",
+            "Nothing was recorded. F-2 is an image, so note 1's passage can't name its lines. Say where to look in the note instead.",
+            json!({"file": chart_key, "version": 1, "lines": {"start": 1, "end": 1}, "quote": "x"}),
+        ),
+        (
+            "task.passage_version_mismatch",
+            "Nothing was recorded. T-1's result has F-1 at v1, and note 1's passage names v2. Name lines of v1.",
+            json!({"file": faq_key, "version": 2, "lines": {"start": 1, "end": 1}, "quote": "x"}),
+        ),
+        (
+            "task.passage_out_of_range",
+            "Nothing was recorded. F-1 v1 has 3 lines, and note 1's passage names line 4. Name lines from 1 to 3.",
+            json!({"file": faq_key, "version": 1, "lines": {"start": 4, "end": 4}, "quote": "x"}),
+        ),
+    ] {
+        let response = request(
+            &server,
+            &agent,
+            Method::PATCH,
+            &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
+            json!({
+                "result": {
+                    "headline": "Changed headline",
+                    "open": [{"kind": "note", "text": "Bad passage", "passage": passage}]
+                }
+            }),
+        )
+        .await;
+        let problem = assert_problem(response, StatusCode::UNPROCESSABLE_ENTITY, code).await;
+        assert_eq!(problem["detail"], sentence);
+        assert_eq!(read(&server, &person, &task_key(1)).await, baseline);
+    }
+
+    let response = request(
+        &server,
+        &agent,
+        Method::PATCH,
+        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
+        json!({
+            "result": {
+                "headline": "Changed headline",
+                "open": [{
+                    "kind": "watch_for",
+                    "text": "Watch the queue",
+                    "if_happens": "Scale workers",
+                    "passage": {
+                        "file": faq_key,
+                        "version": 1,
+                        "lines": {"start": 1, "end": 1},
+                        "quote": "# FAQ"
+                    }
+                }]
+            }
+        }),
+    )
+    .await;
+    let problem = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "result.open");
+    assert_eq!(problem["errors"][0]["code"], "invalid");
+    assert_eq!(
+        problem["errors"][0]["detail"],
+        "Send passage only on notes."
+    );
+    assert_eq!(read(&server, &person, &task_key(1)).await, baseline);
+    assert_eq!(baseline["result_version"], draft["result_version"]);
+
+    let finished = call(
+        &server,
+        &agent,
+        "finish_task",
+        json!({
+            "task_id": task["task_id"],
+            "state": "done",
+            "result": {
+                "headline": "Finished headline",
+                "open": [
+                    {
+                        "kind": "note",
+                        "text": "Check the user count",
+                        "passage": {
+                            "file": faq_file["id"],
+                            "version": 1,
+                            "lines": {"start": 2, "end": 2},
+                            "quote": "Users: 25"
+                        }
+                    },
+                    {
+                        "kind": "note",
+                        "text": "Check the team count",
+                        "passage": {
+                            "file": faq_file["id"],
+                            "version": 1,
+                            "lines": {"start": 3, "end": 3},
+                            "quote": "Teams: 3"
+                        }
+                    },
+                    {"kind": "note", "text": "Third note"}
+                ]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        finished["result"]["open"][0]["passage"],
+        json!({
+            "file": {"id": faq_file["id"], "key": "F-1", "name": "T-1/faq.md"},
+            "version": 1,
+            "lines": {"start": 2, "end": 2},
+            "quote": "Users: 25"
+        })
+    );
+    assert_eq!(finished["result"]["open"][2]["passage"], Value::Null);
+
+    let content_path = format!("{}/files/{faq_key}/content", namespace_space_path(SPACE));
+    let response = request(
+        &server,
+        &person,
+        Method::GET,
+        &format!("{content_path}?v=1"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap().as_ref(), faq.as_bytes());
+    assert_problem(
+        request(
+            &server,
+            &person,
+            Method::GET,
+            &format!("{content_path}?v=2"),
+            Value::Null,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn upload_deliverable(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+    (role, name, content): (&str, &str, &str),
+) -> Value {
+    let response = request(
+        server,
+        agent,
+        Method::POST,
+        &format!(
+            "{}/tasks/{}/upload",
+            namespace_space_path(SPACE),
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({
+            "name": name,
+            "size": content.len(),
+            "role": role,
+            "description": format!("{role} artifact"),
+            "content": content,
+            "encoding": "utf-8"
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json::<Value>().await.unwrap()
+}
+
+async fn change(server: &Server, agent: &Value, task: &Value, body: Value) -> Value {
+    let response = request(
+        server,
+        agent,
+        Method::PATCH,
+        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
+        body,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    done_result(response.json::<Value>().await.unwrap())
+}

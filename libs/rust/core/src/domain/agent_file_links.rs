@@ -505,6 +505,7 @@ async fn persist_link(
         scanned: Set(false),
         text_storage_key: Set(None),
         text_size: Set(None),
+        text_lines: Set(None),
         hidden_runs: Set(None),
         declared_size: Set(None),
         received: Set(0),

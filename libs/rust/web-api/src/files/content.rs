@@ -14,17 +14,21 @@ use crate::problems::ApiProblem;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ContentQuery {}
+pub(super) struct ContentQuery {
+    #[serde(default)]
+    v: Option<u64>,
+}
 
 #[utoipa::path(
     get,
     path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
     operation_id = "get_file_url",
-    description = "Streams the completed file. The query accepts no parameters.",
+    description = "Streams the completed file at the version asked.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("file" = String, Path, description = "The file's key or ID"),
+        ("v" = Option<u64>, Query, description = "The version to read; the latest where none is given."),
         ("Range" = Option<String>, Header, nullable = false, description = "One byte range, such as bytes=0-99, bytes=100-, or bytes=-100. An invalid, multiple, or unsatisfiable range returns the whole file."),
     ),
     responses(
@@ -71,7 +75,7 @@ pub(super) async fn content<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<FilePath>,
-    ApiQuery(_query): ApiQuery<ContentQuery>,
+    ApiQuery(query): ApiQuery<ContentQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiProblem> {
     let file = read_agent_file_content(
@@ -82,6 +86,7 @@ pub(super) async fn content<S: WebApiState>(
             space: &path.space,
             key: &path.file,
             range: range(&headers),
+            version: query.v,
         },
     )
     .await?;

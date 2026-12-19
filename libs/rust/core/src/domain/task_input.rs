@@ -230,6 +230,30 @@ fn validate_draft_items(draft: &TaskResultDraft) -> Result<(), TaskError> {
             }
             validate_nonempty_no_nul(if_happens, "result.open")?;
         }
+        if let Some(passage) = &note.passage {
+            if note.kind == OpenNoteKind::WatchFor {
+                return Err(TaskError::Validation {
+                    field: "result.open",
+                    code: "invalid",
+                    detail: "Send passage only on notes.".into(),
+                });
+            }
+            if passage.version < 1 || passage.start < 1 || passage.end < 1 {
+                return Err(TaskError::Validation {
+                    field: "result.open",
+                    code: "invalid",
+                    detail: "A passage's version and lines count from 1.".into(),
+                });
+            }
+            if passage.start > passage.end {
+                return Err(TaskError::Validation {
+                    field: "result.open",
+                    code: "invalid",
+                    detail: "A passage's lines.start must not be past its lines.end.".into(),
+                });
+            }
+            validate_nonempty_no_nul(&passage.file, "result.open")?;
+        }
     }
     Ok(())
 }

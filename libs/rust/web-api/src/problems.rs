@@ -146,6 +146,30 @@ pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     title: "Personal namespace",
     exit_code: 1,
 };
+pub(crate) const TASK_PASSAGE_NOT_DELIVERABLE: ErrorCode = ErrorCode {
+    code: "task.passage_not_deliverable",
+    status: 422,
+    title: "Passage file not delivered",
+    exit_code: 2,
+};
+pub(crate) const TASK_PASSAGE_NOT_TEXT: ErrorCode = ErrorCode {
+    code: "task.passage_not_text",
+    status: 422,
+    title: "Passage file has no lines",
+    exit_code: 2,
+};
+pub(crate) const TASK_PASSAGE_VERSION_MISMATCH: ErrorCode = ErrorCode {
+    code: "task.passage_version_mismatch",
+    status: 422,
+    title: "Passage version mismatch",
+    exit_code: 2,
+};
+pub(crate) const TASK_PASSAGE_OUT_OF_RANGE: ErrorCode = ErrorCode {
+    code: "task.passage_out_of_range",
+    status: 422,
+    title: "Passage lines out of range",
+    exit_code: 2,
+};
 
 /// A Web API refusal; the server's `apply_problems` layer renders it.
 #[derive(Debug)]
@@ -409,6 +433,16 @@ impl From<TaskError> for ApiProblem {
             TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string()),
             TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.to_string()),
             TaskError::ReviewOpen(_) => Self::new(TASK_REVIEW_OPEN, error.to_string()),
+            TaskError::Passage(error) => {
+                let code = match error.code() {
+                    "task.passage_not_deliverable" => TASK_PASSAGE_NOT_DELIVERABLE,
+                    "task.passage_not_text" => TASK_PASSAGE_NOT_TEXT,
+                    "task.passage_version_mismatch" => TASK_PASSAGE_VERSION_MISMATCH,
+                    "task.passage_out_of_range" => TASK_PASSAGE_OUT_OF_RANGE,
+                    _ => return Self::internal(&error),
+                };
+                Self::new(code, error.to_string())
+            }
             TaskError::VersionChanged(_) => Self::new(REQUEST_VERSION_CHANGED, error.to_string()),
             TaskError::CheckpointTooLong { .. } => {
                 Self::invalid("body", "too_long", error.to_string())

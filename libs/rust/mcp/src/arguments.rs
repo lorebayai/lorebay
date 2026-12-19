@@ -11,13 +11,14 @@ use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody,
     CheckpointHeadline, CheckpointSteps, ConfidenceLevel, DecisionInput, DeclineTaskInput,
     FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint,
-    OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions, PeopleListOptions, PeopleSort,
-    ResultConfidence, ReturnTaskInput, ReviewTaskInput, ReviewerRef, SpaceMemberFilters,
-    SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChangeError, TaskChanges,
-    TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup,
-    TaskGroupError, TaskGroupQuery, TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState, TaskStateError,
-    TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation,
+    NotePassageInput, OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions,
+    PeopleListOptions, PeopleSort, ResultConfidence, ReturnTaskInput, ReviewTaskInput, ReviewerRef,
+    SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason,
+    TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFilters,
+    TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskIncludeRequest,
+    TaskKeyword, TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState,
+    TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
+    WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -1109,9 +1110,47 @@ fn parse_open_notes(value: &Value) -> Result<Vec<OpenNoteInput>, ToolError> {
                 .kind(kind)
                 .text(text)
                 .if_happens(optional_field(object, "if_happens"))
+                .passage(object.get("passage").map(parse_passage).transpose()?)
                 .build())
         })
         .collect()
+}
+
+fn parse_passage(value: &Value) -> Result<NotePassageInput, ToolError> {
+    let object = value.as_object().ok_or_else(ToolError::internal)?;
+    let file = object
+        .get("file")
+        .and_then(Value::as_str)
+        .ok_or_else(ToolError::internal)?
+        .to_owned();
+    let version = object
+        .get("version")
+        .and_then(Value::as_i64)
+        .ok_or_else(ToolError::internal)?;
+    let lines = object
+        .get("lines")
+        .and_then(Value::as_object)
+        .ok_or_else(ToolError::internal)?;
+    let start = lines
+        .get("start")
+        .and_then(Value::as_i64)
+        .ok_or_else(ToolError::internal)?;
+    let end = lines
+        .get("end")
+        .and_then(Value::as_i64)
+        .ok_or_else(ToolError::internal)?;
+    let quote = object
+        .get("quote")
+        .and_then(Value::as_str)
+        .ok_or_else(ToolError::internal)?
+        .to_owned();
+    Ok(NotePassageInput::builder()
+        .file(file)
+        .version(version)
+        .start(start)
+        .end(end)
+        .quote(quote)
+        .build())
 }
 
 fn parse_confidence(value: &Value) -> Result<ResultConfidence, ToolError> {

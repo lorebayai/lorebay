@@ -270,6 +270,7 @@ fn store_columns(table: &mut TableCreateStatement) {
         .col(boolean(SpaceAgentFile::Scanned).default(false))
         .col(text_storage_key)
         .col(big_integer_null(SpaceAgentFile::TextSize))
+        .col(big_integer_null(SpaceAgentFile::TextLines))
         .col(big_integer_null(SpaceAgentFile::HiddenRuns))
         .col(big_integer_null(SpaceAgentFile::DeclaredSize))
         .col(big_integer(SpaceAgentFile::Received).default(0))
@@ -341,6 +342,12 @@ fn text_checks(table: &mut TableCreateStatement) {
             Expr::col(SpaceAgentFile::TextSize)
                 .is_null()
                 .or(Expr::col(SpaceAgentFile::TextSize).gte(0)),
+        ))
+        .check((
+            "space_agent_file_text_lines_check",
+            Expr::col(SpaceAgentFile::TextLines)
+                .is_null()
+                .or(Expr::col(SpaceAgentFile::TextLines).gte(0)),
         ))
         .check((
             "space_agent_file_hidden_runs_check",

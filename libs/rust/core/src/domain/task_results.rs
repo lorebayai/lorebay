@@ -15,8 +15,8 @@ use super::people::people_names;
 use super::task_result_sections::{
     ConfidenceLevel, PreparedResultSections, ResultConfidence, insert_decisions, insert_open_notes,
     load_decisions_for_results, load_deliverables_for_results, load_open_notes_for_results,
-    resolve_decision_checkpoints, resolve_open_note_checkpoints, resolve_verified_checkpoints,
-    snapshot_deliverables,
+    place_passages, resolve_decision_checkpoints, resolve_open_note_checkpoints,
+    resolve_verified_checkpoints, snapshot_deliverables,
 };
 use super::task_review::{TaskReviewState, unreviewed_to_review_words};
 use super::task_verdicts::{TaskVerdict, build_verdicts_by_result};
@@ -71,7 +71,7 @@ pub(super) async fn upsert_draft_result(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &space_task::Model,
-    prepared: PreparedResultSections,
+    (prepared, passage_file_ids): (PreparedResultSections, Vec<Option<Uuid>>),
     now: i64,
 ) -> Result<(), TaskError> {
     let result_repo = TaskResultRepository::builder()
@@ -107,7 +107,13 @@ pub(super) async fn upsert_draft_result(
         };
     let decisions = prepared.decisions.into_iter().zip(decision_cps).collect();
     let verified = prepared.verified.into_iter().zip(verified_cps).collect();
-    let open = prepared.open.into_iter().zip(open_cps).collect();
+    let open = prepared
+        .open
+        .into_iter()
+        .zip(open_cps)
+        .zip(passage_file_ids)
+        .map(|((item, checkpoint_id), file_id)| (item, checkpoint_id, file_id))
+        .collect();
     insert_decisions(
         transaction,
         (task.tenant_id, result_id),
@@ -296,13 +302,18 @@ pub(super) async fn hydrate_task_results<C: ConnectionTrait>(
             _ => None,
         };
         let (verified_items, verified_count) = verified.remove(&row.id).unwrap_or_default();
+        let row_deliverables = deliverables.remove(&row.id).unwrap_or_default();
+        let open = place_passages(
+            open_notes.remove(&row.id).unwrap_or_default(),
+            &row_deliverables,
+        );
         let result = TaskResult {
             headline: row.headline.clone(),
-            deliverables: deliverables.remove(&row.id).unwrap_or_default(),
+            deliverables: row_deliverables,
             decisions: decisions.remove(&row.id).unwrap_or_default(),
             verified: verified_items,
             verified_count,
-            open: open_notes.remove(&row.id).unwrap_or_default(),
+            open,
             next: row.next.clone(),
             confidence,
             empty_sections: Vec::new(),

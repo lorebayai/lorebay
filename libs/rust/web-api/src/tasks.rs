@@ -9,16 +9,17 @@ use lorebay_core::{
     AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, Caller, CancelTaskInput,
     Checkpoint, CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
     DecisionItem, DeclineTaskInput, HistoryPageInput, LatestCheckpoint, NamespaceTaskSummary,
-    NewCheckpoint, OpenNote, OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask,
-    ResultConfidence, ResultDeliverable, ResultDeliverableTombstone, ResultSection,
-    ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind,
-    TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
-    TaskEnding, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput,
-    TaskFlag, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude,
-    TaskIncludeRequest, TaskKeyword, TaskNote, TaskRead, TaskReason, TaskResult, TaskResultDraft,
-    TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary,
-    TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson,
-    TaskWrite, TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
+    NewCheckpoint, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
+    PageArgument, PageOptions, ParentTask, ResultConfidence, ResultDeliverable,
+    ResultDeliverableTombstone, ResultSection, ReturnTaskInput, ReviewTaskInput, ReviewTaskResult,
+    ReviewerRef, SpaceIdentity, TargetKind, TaskCancelCode, TaskCancelReason, TaskCancellation,
+    TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding, TaskFailure, TaskFailureInput,
+    TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup, TaskGroupPage,
+    TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword,
+    TaskNote, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
+    TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget,
+    TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson, TaskWrite,
+    TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
     VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
     accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
     decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
@@ -169,6 +170,33 @@ pub(crate) struct OpenNoteRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     if_happens: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    passage: Option<NotePassageRequest>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NotePassageRequest {
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    version: Option<i64>,
+    #[serde(default)]
+    lines: Option<PassageLinesRequest>,
+    #[serde(default)]
+    quote: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PassageLinesRequest {
+    #[serde(default)]
+    start: Option<i64>,
+    #[serde(default)]
+    end: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -600,6 +628,32 @@ pub(crate) struct OpenNoteResponse {
     if_happens: Option<String>,
     #[schema(required = true)]
     checkpoint: Option<String>,
+    #[schema(required = true)]
+    passage: Option<NotePassageResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct NotePassageResponse {
+    file: PassageFileResponse,
+    version: u64,
+    lines: PassageLinesResponse,
+    quote: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PassageFileResponse {
+    id: String,
+    key: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PassageLinesResponse {
+    start: u64,
+    end: u64,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1356,13 +1410,43 @@ impl From<DecisionItem> for DecisionResponse {
     }
 }
 
-impl From<OpenNoteRequest> for OpenNoteInput {
-    fn from(note: OpenNoteRequest) -> Self {
-        Self::builder()
+impl TryFrom<OpenNoteRequest> for OpenNoteInput {
+    type Error = ApiProblem;
+
+    fn try_from(note: OpenNoteRequest) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
             .kind(note.kind.map(OpenNoteKind::from).unwrap_or_default())
             .text(note.text)
             .if_happens(note.if_happens)
-            .build()
+            .passage(note.passage.map(NotePassageInput::try_from).transpose()?)
+            .build())
+    }
+}
+
+impl TryFrom<NotePassageRequest> for NotePassageInput {
+    type Error = ApiProblem;
+
+    fn try_from(passage: NotePassageRequest) -> Result<Self, Self::Error> {
+        let missing = || {
+            ApiProblem::invalid(
+                "result.open",
+                "required",
+                "A passage needs file, version, lines.start, lines.end and quote.",
+            )
+        };
+        let file = passage.file.ok_or_else(missing)?;
+        let version = passage.version.ok_or_else(missing)?;
+        let quote = passage.quote.ok_or_else(missing)?;
+        let lines = passage.lines.ok_or_else(missing)?;
+        let start = lines.start.ok_or_else(missing)?;
+        let end = lines.end.ok_or_else(missing)?;
+        Ok(Self::builder()
+            .file(file)
+            .version(version)
+            .start(start)
+            .end(end)
+            .quote(quote)
+            .build())
     }
 }
 
@@ -1373,6 +1457,29 @@ impl From<OpenNote> for OpenNoteResponse {
             .text(note.text)
             .if_happens(note.if_happens)
             .checkpoint(note.checkpoint)
+            .passage(note.passage.map(NotePassageResponse::from))
+            .build()
+    }
+}
+
+impl From<NotePassage> for NotePassageResponse {
+    fn from(passage: NotePassage) -> Self {
+        Self::builder()
+            .file(
+                PassageFileResponse::builder()
+                    .id(passage.file.id)
+                    .key(passage.file.key)
+                    .name(passage.file.name)
+                    .build(),
+            )
+            .version(passage.version)
+            .lines(
+                PassageLinesResponse::builder()
+                    .start(passage.lines.start)
+                    .end(passage.lines.end)
+                    .build(),
+            )
+            .quote(passage.quote)
             .build()
     }
 }
@@ -1509,8 +1616,8 @@ impl TryFrom<TaskResultRequest> for TaskResultInput {
                     .open
                     .unwrap_or_default()
                     .into_iter()
-                    .map(Into::into)
-                    .collect::<Vec<OpenNoteInput>>(),
+                    .map(OpenNoteInput::try_from)
+                    .collect::<Result<Vec<OpenNoteInput>, ApiProblem>>()?,
             )
             .next(request.next)
             .confidence(request.confidence.map(Into::into))
@@ -2201,7 +2308,7 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2528,7 +2635,7 @@ pub(crate) async fn outline<S: WebApiState>(
         (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),

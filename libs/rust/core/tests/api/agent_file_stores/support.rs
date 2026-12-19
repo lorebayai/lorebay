@@ -357,6 +357,7 @@ pub async fn download(
             space: SPACE,
             key: &file.key,
             range,
+            version: None,
         },
     )
     .await

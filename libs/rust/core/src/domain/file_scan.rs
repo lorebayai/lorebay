@@ -293,6 +293,17 @@ pub(crate) fn format_text_cut(total_stripped_bytes: u64) -> String {
     format!("first 1 MB of {}.{} MB", tenths / 10, tenths % 10)
 }
 
+/// Markdown, plain text, code, JSON and CSV, whose text is their bytes.
+pub(crate) fn is_own_text(kind: &str) -> bool {
+    matches!(kind, "markdown" | "plain_text" | "code" | "json" | "csv")
+}
+
+/// Each LF ends a line, a CR before it belongs to the break, and a last line without one counts.
+pub(crate) fn text_line_count(text: &str) -> u64 {
+    text.bytes().filter(|&byte| byte == b'\n').count() as u64
+        + u64::from(!text.is_empty() && !text.ends_with('\n'))
+}
+
 pub fn classify_file_kind(file_name: &str) -> &'static str {
     let base = file_name.rsplit('/').next().unwrap_or(file_name);
     let name = base.to_ascii_lowercase();

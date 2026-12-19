@@ -832,6 +832,11 @@ fn task_result_open_note() -> TableCreateStatement {
         .col(text(SpaceTaskResultOpenNote::Kind))
         .col(text(SpaceTaskResultOpenNote::Text))
         .col(text_null(SpaceTaskResultOpenNote::IfHappens))
+        .col(uuid_null(SpaceTaskResultOpenNote::PassageFileId))
+        .col(big_integer_null(SpaceTaskResultOpenNote::PassageVersion))
+        .col(big_integer_null(SpaceTaskResultOpenNote::PassageStart))
+        .col(big_integer_null(SpaceTaskResultOpenNote::PassageEnd))
+        .col(text_null(SpaceTaskResultOpenNote::PassageQuote))
         .col(uuid_null(SpaceTaskResultOpenNote::CheckpointId))
         .col(timestamp_with_time_zone(SpaceTaskResultOpenNote::CreatedAt))
         .index(
@@ -891,6 +896,38 @@ fn open_note_checks(table: &mut TableCreateStatement) {
             Expr::col(SpaceTaskResultOpenNote::IfHappens)
                 .is_null()
                 .or(Expr::col(SpaceTaskResultOpenNote::Kind).eq("watch_for")),
+        ))
+        // No foreign key: a deleted file leaves its notes, which then read without a passage.
+        .check((
+            "space_task_result_open_note_passage_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceTaskResultOpenNote::PassageFileId).is_null())
+                        .add(Expr::col(SpaceTaskResultOpenNote::PassageVersion).is_null())
+                        .add(Expr::col(SpaceTaskResultOpenNote::PassageStart).is_null())
+                        .add(Expr::col(SpaceTaskResultOpenNote::PassageEnd).is_null())
+                        .add(Expr::col(SpaceTaskResultOpenNote::PassageQuote).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceTaskResultOpenNote::PassageFileId).is_not_null())
+                        .add(Expr::col(SpaceTaskResultOpenNote::PassageVersion).is_not_null())
+                        .add(Expr::col(SpaceTaskResultOpenNote::PassageStart).is_not_null())
+                        .add(Expr::col(SpaceTaskResultOpenNote::PassageEnd).is_not_null())
+                        .add(Expr::col(SpaceTaskResultOpenNote::PassageQuote).is_not_null())
+                        .add(
+                            Expr::col(SpaceTaskResultOpenNote::PassageVersion)
+                                .gte(1)
+                                .and(Expr::col(SpaceTaskResultOpenNote::PassageStart).gte(1))
+                                .and(
+                                    Expr::col(SpaceTaskResultOpenNote::PassageEnd)
+                                        .gte(Expr::col(SpaceTaskResultOpenNote::PassageStart)),
+                                )
+                                .and(length(SpaceTaskResultOpenNote::PassageQuote).between(1, 300))
+                                .and(Expr::col(SpaceTaskResultOpenNote::Kind).eq("note")),
+                        ),
+                ),
         ));
 }
 

@@ -119,6 +119,7 @@ pub struct FileContentRead<'a> {
     pub space: &'a str,
     pub key: &'a str,
     pub range: Option<ByteRange>,
+    pub version: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -512,6 +513,11 @@ async fn persist_completed_file(
         row.text_storage_key = Set(Some(extracted.location.as_str().to_owned()));
         row.text_size = Set(Some(extracted.plain_size as i64));
         row.hidden_runs = Set(Some(extracted.hidden_runs as i64));
+        row.text_lines = Set(extracted
+            .lines
+            .map(i64::try_from)
+            .transpose()
+            .map_err(|_| AgentFileError::FileTooLarge)?);
     }
     row.size = Set(Some(size));
     row.scanned = Set(scanned);
@@ -532,6 +538,12 @@ pub async fn read_agent_file_content(
     read: FileContentRead<'_>,
 ) -> Result<AgentFileContent, AgentFileError> {
     let row = read_content_row(state, caller, read.space, read.key).await?;
+    if read
+        .version
+        .is_some_and(|version| version != super::space_files::CURRENT_FILE_VERSION)
+    {
+        return Err(AgentFileError::NotFound);
+    }
     let file_name = stored_name(&row)?.to_owned();
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     let key = streams.keys.for_read(&scope_chain(caller, &row)?).await?;
@@ -1574,6 +1586,7 @@ struct PreparedText {
     location: Location,
     plain_size: u64,
     hidden_runs: u64,
+    lines: Option<u64>,
 }
 
 pub(super) async fn schedule_deleted_file_purge(
@@ -1686,6 +1699,8 @@ async fn write_texts_object(
     extracted: file_scan::ExtractedText,
 ) -> Result<PreparedText, AgentFileError> {
     let hidden_runs = extracted.hidden_runs.len() as u64;
+    let lines = file_scan::is_own_text(file_scan::classify_file_kind(stored_name(row)?))
+        .then(|| file_scan::text_line_count(&extracted.text));
     let (runs_len_be, runs_json) = file_scan::encode_runs_header(&extracted.hidden_runs)?;
     let raw_bytes = extracted.text.into_bytes();
     let plain_size = (file_scan::RUNS_LEN_BYTES as u64)
@@ -1727,6 +1742,7 @@ async fn write_texts_object(
         location,
         plain_size,
         hidden_runs,
+        lines,
     })
 }
 
