@@ -116,8 +116,9 @@
   padding: var(--space-xs) var(--space-sm);
 }
 
+/* Prefer the break points after "/" and "."; a segment longer than the column still wraps. */
 .address {
-  overflow-wrap: normal;
+  overflow-wrap: break-word;
 }
 
 .sectionAction {
