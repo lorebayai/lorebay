@@ -1038,6 +1038,19 @@ function KnowledgeWorkspace({
       />
     ) : undefined;
 
+  const confirmationPresence = (
+    <ConfirmDialogPresence
+      selection={inlineConfirmation ? undefined : confirmation}
+      presentation={({ props: { dialog: activeDialog } }) =>
+        phone && (activeDialog === "discard" || activeDialog === "remove")
+          ? "sheet"
+          : "dialog"
+      }
+    >
+      {(modal, presence) => cloneElement(modal, { presence })}
+    </ConfirmDialogPresence>
+  );
+
   const hasBanner = Boolean(
     (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
   );
@@ -1340,11 +1353,15 @@ function KnowledgeWorkspace({
                 folderOf={(id) => folderByEntryId.get(id) ?? "Knowledge"}
                 entryHref={(id) => entryUrlById.get(id)}
                 actions={
-                  phone && dialog
-                    ? undefined
-                    : editorActionsProps && (
-                        <EntryEditorActions {...editorActionsProps} />
-                      )
+                  editorActionsProps && (
+                    <EntryEditorActions {...editorActionsProps} />
+                  )
+                }
+                overlay={phone ? confirmationPresence : undefined}
+                onBack={() =>
+                  editorActionsProps?.onClose(
+                    hasDraftChanges(editor.draft, editor.base),
+                  )
                 }
                 onDialog={(nextDialog) => {
                   if (
@@ -1444,16 +1461,7 @@ function KnowledgeWorkspace({
             </DrawerContent>
           </Drawer>
         ))}
-      <ConfirmDialogPresence
-        selection={inlineConfirmation ? undefined : confirmation}
-        presentation={({ props: { dialog: activeDialog } }) =>
-          phone && (activeDialog === "discard" || activeDialog === "remove")
-            ? "sheet"
-            : "dialog"
-        }
-      >
-        {(modal, presence) => cloneElement(modal, { presence })}
-      </ConfirmDialogPresence>
+      {!(phone && editor) && confirmationPresence}
     </>
   );
 }

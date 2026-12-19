@@ -104,7 +104,15 @@
 }
 
 .dock {
-  margin-inline: calc(-1 * var(--space-gutter-phone));
+  margin-inline: calc(-1 * var(--space-xs) + var(--space-border));
+  padding-inline-start: max(
+    var(--space-gutter-phone),
+    env(safe-area-inset-left)
+  );
+  padding-inline-end: max(
+    var(--space-gutter-phone),
+    env(safe-area-inset-right)
+  );
 }
 
 .resultHead {
@@ -302,6 +310,7 @@
 
 .page[data-space-page][data-phone] {
   gap: var(--space-sm);
+  padding-block-start: var(--space-lg);
 }
 
 .page[data-phone] .trail,
@@ -344,6 +353,12 @@
 .page[data-phone] .tools {
   gap: 0;
   margin-inline-start: auto;
+}
+
+.trail nav[aria-label="Folders above"] [dir="auto"] {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .page[data-phone] .iconTool {

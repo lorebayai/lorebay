@@ -56,6 +56,7 @@ import {
   type EntryVersion,
 } from "../views/spaces/knowledge/editor/entry-workflow";
 import {
+  hasDraftChanges,
   newEntryDraft,
   ruleImpact,
   sameEntryPath,
@@ -148,6 +149,7 @@ const editorStates = new Set([
 ]);
 const historyStates = new Set([
   "history",
+  "history-earlier",
   "relayed-approval",
   "removed-entry",
   "restore-taken",
@@ -163,7 +165,11 @@ const ruleStates = new Set([
   "rule-own",
   "erase-proposal",
 ]);
-const historyRelayed = new Set(["relayed-approval", "reversing-proposal"]);
+const historyRelayed = new Set([
+  "relayed-approval",
+  "reversing-proposal",
+  "history-earlier",
+]);
 const removedStates = new Set([
   "removed-entry",
   "restore-taken",
@@ -406,7 +412,7 @@ function versionsFor(
       date: "Nov 18",
     },
   ];
-  if (state === "reversing-proposal")
+  if (state === "reversing-proposal" || state === "history-earlier")
     versions.unshift({
       n: 3,
       draft: {
@@ -691,7 +697,7 @@ function KnowledgeRecordStory({
       ? stripEntry(fixture.root, fixture.entry.id)
       : withEntryFacts(
           fixture.root,
-          state === "reversing-proposal"
+          state === "reversing-proposal" || state === "history-earlier"
             ? {
                 ...active,
                 body: active.body + laterBillingNote,
@@ -733,7 +739,9 @@ function KnowledgeRecordStory({
   }
   const [selected, setSelected] = useState(
     () =>
-      (state === "erase-version" || state === "reversing-proposal"
+      (state === "erase-version" ||
+      state === "reversing-proposal" ||
+      state === "history-earlier"
         ? savedVersions[1]
         : savedVersions[0]
       )?.n ?? 1,
@@ -1420,7 +1428,7 @@ function KnowledgeRecordStory({
             ...newEntryDraft,
             folder: location.path.length
               ? selectedFolder(location.path)
-              : newEntryDraft.folder,
+              : (folderOptions[0]?.label ?? newEntryDraft.folder),
           }
         : current,
     );
@@ -2291,6 +2299,21 @@ function KnowledgeRecordStory({
         }}
       />
     ) : undefined;
+  const confirmationPresence = (
+    <ConfirmDialogPresence
+      selection={inlineConfirmation ? undefined : confirmation}
+      presentation={({ props: { dialog } }) =>
+        phone &&
+        (dialog.startsWith("erase") ||
+          dialog === "remove" ||
+          dialog === "discard")
+          ? "sheet"
+          : "dialog"
+      }
+    >
+      {(confirmation, presence) => cloneElement(confirmation, { presence })}
+    </ConfirmDialogPresence>
+  );
   if (backAtSpaces)
     return (
       <DirectoryStory
@@ -2311,18 +2334,13 @@ function KnowledgeRecordStory({
           canVoid,
         )
       : undefined;
-  const workspaceActions =
-    phone && !addressBlocked && mode === "edit" && !dialog ? (
-      <EntryEditorActions {...editorActions} workspace />
-    ) : undefined;
-
   const receiptMessage =
     typeof receipt === "string"
       ? receipt
       : receipt && openReversal(receipt.entryId, receipt)
         ? "Current version stays in force. A reversing proposal is open."
         : undefined;
-  const view = ({ compact }: { compact: boolean }) => (
+  const view = () => (
     <>
       {spaceMenu.overlay}
       {receiptMessage && (
@@ -2595,12 +2613,11 @@ function KnowledgeRecordStory({
                     }
                     folderOf={publishedFolderOf}
                     entryHref={entryHref}
-                    actions={
-                      (phone && dialog) ||
-                      (compact && workspaceActions) ? undefined : (
-                        <EntryEditorActions {...editorActions} />
-                      )
-                    }
+                    actions={<EntryEditorActions {...editorActions} />}
+                    overlay={phone ? confirmationPresence : undefined}
+                    onBack={() => {
+                      editorActions.onClose(hasDraftChanges(draft, base));
+                    }}
                     onUpdate={setDraft}
                     onDialog={setDialog}
                   />
@@ -2709,19 +2726,7 @@ function KnowledgeRecordStory({
           />
         </>
       )}
-      <ConfirmDialogPresence
-        selection={inlineConfirmation ? undefined : confirmation}
-        presentation={({ props: { dialog } }) =>
-          phone &&
-          (dialog.startsWith("erase") ||
-            dialog === "remove" ||
-            dialog === "discard")
-            ? "sheet"
-            : "dialog"
-        }
-      >
-        {(confirmation, presence) => cloneElement(confirmation, { presence })}
-      </ConfirmDialogPresence>
+      {!(phone && mode === "edit") && confirmationPresence}
       {info && (
         <Dialog
           open
@@ -2789,7 +2794,7 @@ function KnowledgeRecordStory({
       spacePageLayout
       scrollPhoneWorkspace
       phoneWorkspaceFooter={
-        historyActions ? (
+        historyActions && (
           <EntryHistoryActions
             {...historyActions}
             phone
@@ -2797,8 +2802,6 @@ function KnowledgeRecordStory({
             disabled={off}
             onDialog={setDialog}
           />
-        ) : (
-          workspaceActions
         )
       }
       singleKeyShortcuts={shortcut}

@@ -39,6 +39,11 @@ export const DefaultPhone: Story = {
   ...story("default", true),
   name: "Results shelf on a phone",
 };
+export const DefaultSideways: Story = {
+  ...story("default"),
+  name: "Results shelf held sideways",
+  globals: { viewport: { value: "phoneLandscape", isRotated: false } },
+};
 export const Editing: Story = { ...story("editing"), name: "Editing" };
 export const EditingPhone: Story = {
   ...story("editing", true),

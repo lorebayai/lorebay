@@ -23,6 +23,7 @@ import { Button } from "@lorebay/ui/button";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Field, FieldLabel } from "@lorebay/ui/field";
+import { FullScreenView } from "@lorebay/ui/full-screen-view";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Icon } from "@lorebay/ui/icon";
@@ -461,7 +462,9 @@ export type EntryEditorPageProps = SceneNavigation & {
   folderOf: (id: string) => string;
   entryHref: (id: string) => string | undefined;
   actions?: ReactNode;
+  overlay?: ReactNode;
   spaceBanner?: ReactNode;
+  onBack: () => void;
   onDialog: (dialog: EntryDialog) => void;
 };
 
@@ -485,7 +488,9 @@ export function EntryEditorPage({
   folderOf,
   entryHref,
   actions,
+  overlay,
   spaceBanner,
+  onBack,
   onDialog,
   ...scope
 }: EntryEditorPageProps) {
@@ -497,43 +502,62 @@ export function EntryEditorPage({
     !navigation.permissions?.has("write_content")
   )
     return <AddressStateView state="unknown" phone={phone} />;
+  const editor = (
+    <EntryEditor
+      draft={draft}
+      spaceName={spaceName}
+      initial={base}
+      update={onUpdate}
+      entries={entries}
+      availableFolders={folders}
+      folderOf={folderOf}
+      phone={phone}
+      canAttach={isReleased("web_uploads", navigation.released)}
+      impact={impact}
+      creating={creating}
+      formId={formId}
+      canSetReviewDate={canSetReviewDate}
+      canMarkRule={canMarkRule}
+      removedSecrets={removedSecrets}
+      conflict={conflict}
+      onResolveConflict={onResolveConflict}
+      today={today}
+      entryHref={(id) =>
+        allowedRouteHref(webBase, navigation, entryHref(id), "knowledge", {
+          spaceId,
+        })
+      }
+      onConfirm={() => {
+        onDialog("publish");
+      }}
+    />
+  );
+  if (phone)
+    return (
+      <FullScreenView
+        active
+        title={creating ? "New entry" : base.name}
+        closeAction={
+          <IconButton
+            icon={ArrowLeft}
+            label="Back"
+            size="touch"
+            onClick={onBack}
+          />
+        }
+        actionLayout="stack"
+        actions={actions}
+        onDismiss={onBack}
+      >
+        {spaceBanner}
+        {editor}
+        {overlay}
+      </FullScreenView>
+    );
   return (
-    <section
-      className={css.page}
-      data-workflow="editor"
-      data-phone={phone || undefined}
-    >
+    <section className={css.page} data-workflow="editor">
       {spaceBanner}
-      <div className={css.editor}>
-        <EntryEditor
-          draft={draft}
-          spaceName={spaceName}
-          initial={base}
-          update={onUpdate}
-          entries={entries}
-          availableFolders={folders}
-          folderOf={folderOf}
-          phone={phone}
-          canAttach={isReleased("web_uploads", navigation.released)}
-          impact={impact}
-          creating={creating}
-          formId={formId}
-          canSetReviewDate={canSetReviewDate}
-          canMarkRule={canMarkRule}
-          removedSecrets={removedSecrets}
-          conflict={conflict}
-          onResolveConflict={onResolveConflict}
-          today={today}
-          entryHref={(id) =>
-            allowedRouteHref(webBase, navigation, entryHref(id), "knowledge", {
-              spaceId,
-            })
-          }
-          onConfirm={() => {
-            onDialog("publish");
-          }}
-        />
-      </div>
+      <div className={css.editor}>{editor}</div>
       {actions}
     </section>
   );
@@ -541,7 +565,6 @@ export function EntryEditorPage({
 
 export type EntryEditorActionsProps = {
   phone: boolean;
-  workspace?: boolean;
   formId: string;
   base: Draft;
   draft: Draft;
@@ -553,7 +576,6 @@ export type EntryEditorActionsProps = {
 
 export function EntryEditorActions({
   phone,
-  workspace,
   formId,
   base,
   draft,
@@ -563,10 +585,10 @@ export function EntryEditorActions({
   onClose,
 }: EntryEditorActionsProps) {
   const dirty = hasDraftChanges(draft, base);
-  const size = phone ? "page-action" : "lg";
+  const size = "lg";
   const cancel = (
     <Button
-      variant="ghost"
+      variant={phone ? "secondary" : "ghost"}
       size={size}
       onClick={() => {
         onClose(dirty);
@@ -591,32 +613,21 @@ export function EntryEditorActions({
       {restriction}
     </p>
   );
-  const actions = (
-    <>
-      {phone && reason}
+  if (phone) {
+    return (
+      <>
+        {reason}
+        {publish}
+        {cancel}
+      </>
+    );
+  }
+  return (
+    <footer className={css.actions}>
       {publish}
       {cancel}
-      {!phone && reason}
-    </>
-  );
-  const dockActions = (
-    <div
-      className={css.phoneDock}
-      role="group"
-      aria-label="Knowledge editor actions"
-    >
-      <Dock>
-        <div className={css.phoneDockActions}>{actions}</div>
-      </Dock>
-    </div>
-  );
-  if (workspace) {
-    return dockActions;
-  }
-  return phone ? (
-    <PhoneWorkspaceFooter>{dockActions}</PhoneWorkspaceFooter>
-  ) : (
-    <footer className={css.actions}>{actions}</footer>
+      {reason}
+    </footer>
   );
 }
 

@@ -567,7 +567,7 @@ a:is(.area, .tab, .section) {
   white-space: nowrap;
 }
 
-@container app-shell-sidebar (inline-size < 9rem) {
+@container app-shell-sidebar (inline-size < 13rem) {
   .scopeTrigger[data-size="desktop"] {
     gap: var(--space-2xs);
     padding-block: var(--space-2xs);

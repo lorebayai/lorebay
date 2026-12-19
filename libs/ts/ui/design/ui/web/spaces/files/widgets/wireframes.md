@@ -57,3 +57,14 @@ Stories: Latest results didn't load, and on a phone.
 
 The widget keeps its title and its place, and says it didn't load beside
 Retry. The other widgets stay as they are.
+
+## Files delivered
+
+The 30-day strip under Latest results at size L fits the widget, its label
+above the bars when narrow. A phone shows the sideways shelf without it.
+
+Stories in Storybook
+
+- Results shelf
+- Results shelf held sideways
+- Results shelf on a phone

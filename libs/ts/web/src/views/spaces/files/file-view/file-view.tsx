@@ -1793,7 +1793,6 @@ function FileRecordView({
           <p role="status">Version {newest.number} is newer</p>
           <div className={css.versionAction}>
             <Link
-              variant="quiet"
               render={<button type="button" />}
               onClick={() => {
                 change({ record: file.id, version: newest.number });

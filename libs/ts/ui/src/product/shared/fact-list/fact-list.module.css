@@ -299,6 +299,16 @@
   line-height: 1.2;
 }
 
+.facts[data-variant="cover"][data-phone] .fact,
+.facts[data-variant="cover"][data-phone] .fact:not(:last-child) {
+  min-inline-size: min-content;
+}
+
+.facts[data-variant="cover"][data-phone] dt {
+  white-space: normal;
+  overflow-wrap: normal;
+}
+
 @container knowledge-cover (width > 852px) {
   .facts[data-variant="cover"] {
     --cover-fact-spacing: var(--space-xl);

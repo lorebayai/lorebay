@@ -377,6 +377,18 @@ export const ChoosingLinesPhone: Story = {
   ...onPhone(ChoosingLines),
   name: "Choosing lines on a phone",
 };
+export const ChoosingLastLines: Story = {
+  ...story("saved", async (panel) => {
+    await press(panel, "Propose to Knowledge");
+    await pickLines(panel, 5, 6);
+    await panel.findByText("Lines 5 to 6 selected.");
+  }),
+  name: "Choosing the last lines",
+};
+export const ChoosingLastLinesPhone: Story = {
+  ...onPhone(ChoosingLastLines),
+  name: "Choosing the last lines on a phone",
+};
 
 export const PathTaken: Story = {
   ...story("saved", async (panel) => {

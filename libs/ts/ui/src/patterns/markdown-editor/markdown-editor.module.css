@@ -139,7 +139,7 @@
 }
 
 .hint {
-  margin-block-start: 6px;
+  margin-block-end: 6px;
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
 }
@@ -297,14 +297,6 @@
   .picker {
     transition: none;
   }
-}
-
-.root[data-variant="inline"] .label {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
 }
 
 .root[data-variant="inline"] .editor {

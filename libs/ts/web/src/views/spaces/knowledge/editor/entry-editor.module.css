@@ -53,6 +53,10 @@
   min-inline-size: 0;
 }
 
+.summaryPhone textarea {
+  font: var(--type-body-lg);
+}
+
 .titleField {
   margin-block-start: var(--space-xs);
 }
