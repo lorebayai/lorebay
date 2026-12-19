@@ -17,6 +17,7 @@ mod namespaces;
 mod openapi;
 mod pagination;
 mod person_requests;
+mod personal_context;
 mod problems;
 mod routes;
 mod space_members;

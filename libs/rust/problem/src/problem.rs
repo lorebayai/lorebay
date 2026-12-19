@@ -65,6 +65,8 @@ pub struct Problem {
     pub preview: Option<Vec<PreviewItem>>,
     #[builder(default = None)]
     pub proposal: Option<Value>,
+    #[builder(default = None)]
+    pub removed: Option<Vec<Value>>,
 }
 
 /// The JSON body of a problem response.
@@ -100,6 +102,11 @@ pub struct ProblemDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub proposal: Option<Value>,
+    /// Removed text items `{field, kind, count, line}`, sent only with `validation.failed`.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub removed: Option<Vec<Value>>,
 }
 
 /// The JSON members for one invalid input field.
@@ -124,6 +131,7 @@ impl Problem {
             retry_at: self.retry_at.clone(),
             preview: self.preview.clone(),
             proposal: self.proposal.clone(),
+            removed: self.removed.clone(),
             errors: self
                 .errors
                 .iter()

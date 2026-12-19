@@ -4,9 +4,10 @@ use std::sync::atomic::AtomicBool;
 
 use axum::Router;
 use axum::extract::Request;
-use axum::http::{StatusCode, Uri};
-use axum::middleware::map_response;
-use axum::response::IntoResponse;
+use axum::http::header::{CACHE_CONTROL, ETAG};
+use axum::http::{HeaderValue, StatusCode, Uri};
+use axum::middleware::{Next, from_fn, map_response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
 use lorebay_http::{
@@ -54,8 +55,8 @@ impl Routers {
             )
             .with_state(state.clone());
         Self {
-            public: finish(problems(public, &state), ready.clone()),
-            internal: finish(
+            public: private_headers(finish(problems(public, &state), ready.clone())),
+            internal: private_headers(finish(
                 problems(
                     listener(
                         application(if roles.contains(&ProcessRole::Serve) {
@@ -70,7 +71,7 @@ impl Routers {
                     &state,
                 ),
                 ready,
-            ),
+            )),
             render: problems(
                 listener(
                     application(
@@ -428,6 +429,26 @@ fn transport(state: &AppState) -> Router<AppState> {
         MCP_SURFACE,
         Some(MCP_SURFACE),
     )
+}
+
+fn private_headers(router: Router) -> Router {
+    router.layer(from_fn(private_headers_on_personal_context))
+}
+
+async fn private_headers_on_personal_context(request: Request, next: Next) -> Response {
+    let private = request
+        .uri()
+        .path()
+        .split('/')
+        .any(|segment| segment == "personal-context");
+    let mut response = next.run(request).await;
+    if private {
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+        response.headers_mut().remove(ETAG);
+    }
+    response
 }
 
 fn listener(router: Router, kind: ListenerKind, http: &Config, proxy: Option<WebProxy>) -> Router {

@@ -12,6 +12,7 @@ use self::routes::{Target, namespace_routes, provision};
 
 mod mcp;
 mod routes;
+mod same_space;
 
 mod account;
 mod extra;
@@ -31,12 +32,15 @@ pub async fn run(server: &RunningServer) -> Result<Ledger> {
     let personal_b = provision(server, &fixture.bob, &fixture.personal_b).await?;
     foreign_calls(server, &personal_a, &personal_b, &mut ledger).await?;
     foreign_calls(server, &personal_b, &personal_a, &mut ledger).await?;
-    if let Some(org) = &fixture.org_a {
+    let org_target = if let Some(org) = &fixture.org_a {
         let target = provision(server, &fixture.alice, org).await?;
         account::shared_org(server, &fixture, &target).await?;
         let outsider = provision(server, &fixture.carol, &fixture.carol.personal).await?;
         foreign_calls(server, &target, &outsider, &mut ledger).await?;
-    }
+        Some((org.clone(), target))
+    } else {
+        None
+    };
     account::accounts(server, &fixture, &mut ledger).await?;
     extra::consent(server, &fixture, &mut ledger).await?;
     extra::hand_off(server, &fixture, &personal_a, &mut ledger).await?;
@@ -48,6 +52,9 @@ pub async fn run(server: &RunningServer) -> Result<Ledger> {
     extra::previews(server, &personal_a, &cli, &mut ledger).await?;
     host_cases(server, &fixture, &mut ledger).await?;
     mcp::complete(server, &fixture.personal_a, &personal_a.agent, &ledger).await?;
+    if let Some((org, target)) = &org_target {
+        same_space::run(server, &fixture, org, target, &mut ledger).await?;
+    }
     routes::openapi_complete(server, &ledger).await?;
     Ok(ledger)
 }
@@ -209,7 +216,7 @@ macro_rules! isolation_sweep {
             AddPerson => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/people"),
             AddRequestReminders => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             ApprovePersonRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve"),
-            ApprovePersonalContextProposal => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
+            ApprovePersonalContextProposal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/approve"),
             BindAgentSession => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             ChangeKnowledgeEntry => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}"),
             ChangeMember => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}"),
@@ -236,7 +243,7 @@ macro_rules! isolation_sweep {
             CreateTenant => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
             DeclineTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline"),
             DeclineAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
-            DeclinePersonalContextProposal => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
+            DeclinePersonalContextProposal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline"),
             DeleteAccount => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             DeleteAgentFile => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteExpiredAuthorizationCodes => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
@@ -244,7 +251,7 @@ macro_rules! isolation_sweep {
             DeleteExpiredDeviceSignInRequests => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteExpiredSignIns => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteKnowledgeEntry => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}"),
-            DeletePersonalContext => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
+            DeletePersonalContext => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"),
             DeleteReplacedRefreshTokens => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteSession => $crate::IsolationWriteDriver::Http("DELETE", "/v1/me/sessions/{session}"),
             DeleteTask => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
@@ -260,7 +267,7 @@ macro_rules! isolation_sweep {
             MarkUnusedAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             OkAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             PassPersonRequest => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
-            ProposePersonalContext => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
+            ProposePersonalContext => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals"),
             RefuseAgentFile => $crate::IsolationWriteDriver::Case("refuse_foreign_store"),
             RegisterAgentFile => $crate::IsolationWriteDriver::Tool("upload_file"),
             RejectPersonRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline"),
@@ -273,7 +280,7 @@ macro_rules! isolation_sweep {
             RollBackKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore"),
             RotateJoinCode => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             RuleKnowledge => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule"),
-            SetPersonalContext => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
+            SetPersonalContext => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"),
             StartTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks"),
             AnswerRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer"),
             ApproveRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve"),

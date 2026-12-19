@@ -2,7 +2,9 @@ use lorebay_http::set_openapi_bearer_auth;
 use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
-use crate::{files, knowledge, namespaces, person_requests, space_members, spaces, tasks};
+use crate::{
+    files, knowledge, namespaces, person_requests, personal_context, space_members, spaces, tasks,
+};
 
 #[derive(OpenApi)]
 #[openapi(paths(
@@ -62,6 +64,12 @@ use crate::{files, knowledge, namespaces, person_requests, space_members, spaces
     knowledge::restore,
     knowledge::rule,
     knowledge::list_rules,
+    personal_context::read,
+    personal_context::set,
+    personal_context::delete,
+    personal_context::propose,
+    personal_context::approve,
+    personal_context::decline,
     files::list,
     files::read,
     files::link,

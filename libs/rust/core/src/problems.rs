@@ -174,8 +174,14 @@ impl PersonalContextError {
                 code,
                 detail,
                 field,
-                ..
-            } => return Some(join_validation(field, code, detail.clone())),
+                removed,
+            } => {
+                let mut problem = join_validation(field, code, detail.clone());
+                if !removed.is_empty() {
+                    problem.removed = Some(removed.iter().map(|item| json!(item)).collect());
+                }
+                return Some(problem);
+            }
         };
         Some(refusal(code, status, title, exit_code, self.to_string()))
     }

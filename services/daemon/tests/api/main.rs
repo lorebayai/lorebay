@@ -17,6 +17,7 @@ mod oauth;
 mod oauth_token;
 mod person_requests;
 mod person_sign_in;
+mod personal_context;
 mod pool_timeout;
 mod postgres_writes;
 mod space_members;
