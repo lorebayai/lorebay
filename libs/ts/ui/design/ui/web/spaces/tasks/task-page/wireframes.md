@@ -66,7 +66,7 @@ Story: Request changes.
 
 ## Decline
 
-The review sheet opens with Decline chosen. Its row opens the reason chips Duplicate of…, Not needed and Wrong approach, optional words, and the duplicate task key when Duplicate of… is chosen. `Decline` is in the danger style and stays disabled until a reason is chosen (and, for a duplicate, another task key is valid).
+The review sheet opens with Decline chosen. Its row opens the reason chips Duplicate of…, Not needed and Wrong approach, and the duplicate task key when Duplicate of… is chosen. `Decline` is in the danger style and stays disabled until a reason is chosen (and, for a duplicate, another task key is valid).
 
 Story: Decline.
 

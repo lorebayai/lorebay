@@ -33,6 +33,8 @@ export interface ReasonFieldProps {
   optionalLabel?: string;
   options: readonly ReasonFieldOption[];
   placeholder?: string;
+  /** False offers the choices alone, for a reason the record keeps without words. */
+  written?: boolean;
   hint?: string;
   maxLength?: number;
   disabled?: boolean;
@@ -64,6 +66,7 @@ export function ReasonField({
   optionalLabel = "(optional)",
   options,
   placeholder,
+  written = true,
   hint,
   maxLength,
   disabled,
@@ -118,20 +121,22 @@ export function ReasonField({
           ))}
         </div>
       ) : null}
-      <Textarea
-        className={styles.textarea}
-        ref={textarea}
-        rows={3}
-        maxLength={maxLength}
-        disabled={disabled}
-        placeholder={placeholder}
-        aria-labelledby={labelId}
-        aria-describedby={hint ? hintId : undefined}
-        value={value.text}
-        onValueChange={(text) => {
-          change({ ...value, text });
-        }}
-      />
+      {written ? (
+        <Textarea
+          className={styles.textarea}
+          ref={textarea}
+          rows={3}
+          maxLength={maxLength}
+          disabled={disabled}
+          placeholder={placeholder}
+          aria-labelledby={labelId}
+          aria-describedby={hint ? hintId : undefined}
+          value={value.text}
+          onValueChange={(text) => {
+            change({ ...value, text });
+          }}
+        />
+      ) : null}
       {hint ? (
         <p className={styles.hint} id={hintId}>
           {hint}

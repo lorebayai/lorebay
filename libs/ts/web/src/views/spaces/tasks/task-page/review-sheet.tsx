@@ -159,11 +159,7 @@ export function ReviewSheetBody({
       return;
     }
     const key = duplicateTrimmed.toUpperCase();
-    const reason = duplicate
-      ? `Duplicate of ${key}`
-      : [declineTag?.label, declineValue.text.trim()]
-          .filter(Boolean)
-          .join(" · ");
+    const reason = duplicate ? `Duplicate of ${key}` : declineTag?.label;
     const details: DecisionDetails = {
       reasonChoice: declineValue.selectedId,
       ...(duplicate ? { reasonText: key } : {}),
@@ -335,8 +331,7 @@ export function ReviewSheetBody({
                       variant="required"
                       size={phone ? "phone" : "default"}
                       options={declineResult}
-                      placeholder="Say it in your own words"
-                      maxLength={2_000}
+                      written={false}
                       disabled={pending}
                       value={declineValue}
                       onValueChange={setDeclineValue}
