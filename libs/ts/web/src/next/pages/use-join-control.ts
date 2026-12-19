@@ -121,33 +121,31 @@ export function useJoinControl({
   );
   const [steps, setSteps] = useState<Record<string, string>>({});
   const requestSeq = useRef(0);
+  const [adoptedSeed, setAdoptedSeed] = useState<InitialJoin | undefined>(
+    initialJoin,
+  );
   const [adoptedJoin, setAdoptedJoin] = useState<InitialJoin | undefined>(
     initialJoin,
   );
-  const seedJoin =
-    initialJoin && memberSpaces.some(({ id }) => id === initialJoin.spaceId)
-      ? initialJoin
-      : undefined;
-  if (seedJoin) {
-    const cached = prompts[seedJoin.spaceId];
+  if (initialJoin !== adoptedSeed) {
+    setAdoptedSeed(initialJoin);
     if (
-      !cached ||
-      cached.prompt !== seedJoin.prompt ||
-      cached.mcpAddress !== seedJoin.mcpAddress
+      initialJoin &&
+      memberSpaces.some(({ id }) => id === initialJoin.spaceId)
     ) {
       setPrompts((current) => {
-        const existing = current[seedJoin.spaceId];
+        const existing = current[initialJoin.spaceId];
         if (
           existing &&
-          existing.prompt === seedJoin.prompt &&
-          existing.mcpAddress === seedJoin.mcpAddress
+          existing.prompt === initialJoin.prompt &&
+          existing.mcpAddress === initialJoin.mcpAddress
         )
           return current;
         return {
           ...current,
-          [seedJoin.spaceId]: {
-            prompt: seedJoin.prompt,
-            mcpAddress: seedJoin.mcpAddress,
+          [initialJoin.spaceId]: {
+            prompt: initialJoin.prompt,
+            mcpAddress: initialJoin.mcpAddress,
           },
         };
       });
