@@ -322,11 +322,13 @@ export interface TaskPageViewProps extends SceneNavigation {
   navigate: (href: string) => void;
   onRetry: () => void;
   onLatest: () => void;
+  /** `reviewRevision` is the review revision the reader decided on; the server refuses it once another verdict lands. */
   onVerdict: (
     verdict: Verdict,
     version: number,
     reason?: string,
     details?: DecisionDetails,
+    reviewRevision?: number,
   ) => boolean | TaskRequestOutcome | Promise<boolean | TaskRequestOutcome>;
   onAnswer: TaskRequestAction<[ask: Ask, answer: TaskAnswer, channel: string]>;
   onApproval?: TaskRequestAction<[ask: Ask, decision: TaskApproval]>;
@@ -792,6 +794,30 @@ export function useTask(
       currentVerdict === "changes" ||
       (base.kind === "delivered" && decisionAsk?.kind !== "verdict") ||
       (base.kind === "result" && !decisionAsk));
+  const reviewRequested = reviewOpen || verdictDialog !== null;
+  const liveRevision =
+    props.liveResult &&
+    matchesLiveTaskResult(
+      props.liveResult,
+      props.spaceId,
+      props.taskId,
+      version,
+    )
+      ? props.liveResult.reviewRevision
+      : undefined;
+  const [reviewBinding, setReviewBinding] = useState<{
+    version: number;
+    revision?: number;
+  }>();
+  if (!reviewRequested && reviewBinding) setReviewBinding(undefined);
+  else if (reviewRequested && !reviewBinding && canDecideResult && !stale)
+    setReviewBinding({ version, revision: liveRevision });
+  const reviewChanged =
+    reviewRequested &&
+    reviewBinding !== undefined &&
+    !props.pendingVerdict &&
+    (reviewBinding.version !== version ||
+      reviewBinding.revision !== liveRevision);
   const { tested } = props;
   const canCheck =
     canAct && Boolean(props.onTest) && version === latestVersion && !stale;
@@ -862,9 +888,30 @@ export function useTask(
     props.onLatest();
   }
 
+  function rebindReview() {
+    setReviewBinding(undefined);
+    setReviewKey((key) => key + 1);
+  }
+
   function latest() {
     props.onClearDecisionError?.();
+    rebindReview();
     bringLatest();
+  }
+
+  function closeReview() {
+    props.onDialogChange(null);
+    setReviewOpen(false);
+    setMode("ask");
+  }
+
+  function reviewLatest() {
+    if (!canDecideResult) {
+      closeReview();
+      return;
+    }
+    setReviewOpen(true);
+    latest();
   }
 
   function openReview(chosen: Verdict | null = null) {
@@ -872,7 +919,7 @@ export function useTask(
     props.onClearDecisionError?.();
     setMode("ask");
     setReviewOpen(true);
-    setReviewKey((key) => key + 1);
+    rebindReview();
     if (chosen) props.onDialogChange(chosen);
     else if (verdictDialog !== null) props.onDialogChange(null);
     if (stale || (latestVersion !== undefined && version !== latestVersion))
@@ -969,6 +1016,8 @@ export function useTask(
       props.pendingVerdict ||
       !canDecideResult ||
       stale ||
+      reviewChanged ||
+      (reviewRequested && !reviewBinding) ||
       version !== latestVersion ||
       (next === "accepted" && !canAccept) ||
       (next === "changes" && (!canRequestChanges || !reason?.trim())) ||
@@ -989,6 +1038,7 @@ export function useTask(
       version,
       next === "declined" ? undefined : reason,
       decline ?? details,
+      reviewBinding ? reviewBinding.revision : liveRevision,
     );
     if (typeof outcome === "boolean") {
       if (!outcome) {
@@ -1244,11 +1294,7 @@ export function useTask(
         return;
       openReview(next);
     },
-    closeVerdictDialog: () => {
-      props.onDialogChange(null);
-      setReviewOpen(false);
-      setMode("ask");
-    },
+    closeVerdictDialog: closeReview,
     decidedNow,
     animateVerdict,
     mode,
@@ -1330,8 +1376,13 @@ export function useTask(
     setTab,
     detailsOpen,
     setDetailsOpen,
-    reviewOpen: (reviewOpen || verdictDialog !== null) && canDecideResult,
+    reviewOpen: reviewRequested && (canDecideResult || reviewChanged),
     reviewKey,
+    reviewVersion: reviewBinding?.version ?? version,
+    reviewRevision: reviewBinding?.revision,
+    reviewChanged,
+    reviewLatest,
+    currentVerdict,
     openReview: () => {
       openReview(null);
     },
