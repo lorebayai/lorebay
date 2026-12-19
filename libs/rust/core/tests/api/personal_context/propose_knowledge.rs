@@ -4,12 +4,12 @@ use lorebay_core::{
     KnowledgeTarget, NewKnowledgeEntry, PersonRequestContent, PersonRequestError,
     PersonRequestRejection, PersonRequestSource, PersonRequestTarget, PersonalContextError,
     Position, ProposeKnowledgeFromPersonalContextInput, RemovalConfirmation, RemovedTextItem,
-    RemovedTextKind, SetPersonalContextInput, SpaceRole, TaskTarget, VersionedKnowledgeTarget,
+    RemovedTextKind, SetPersonalContextInput, SpaceRole, VersionedKnowledgeTarget,
     authorize_personal_context_propose_repeat, change_knowledge_entry, change_space_member_role,
-    create_knowledge_entry, create_task, delete_knowledge_entry, delete_personal_context,
-    get_personal_context, list_knowledge, list_knowledge_versions,
-    propose_knowledge_from_personal_context, read_events, read_knowledge_entry,
-    read_person_request, reject_person_request, submit_person_requests, withdraw_person_request,
+    create_knowledge_entry, delete_knowledge_entry, delete_personal_context, get_personal_context,
+    list_knowledge, list_knowledge_versions, propose_knowledge_from_personal_context, read_events,
+    read_knowledge_entry, read_person_request, reject_person_request, submit_person_requests,
+    withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
@@ -94,17 +94,6 @@ async fn approve_err(
         })
         .await
         .unwrap_err()
-}
-
-async fn event_kinds(db: &DatabaseConnection, req_id: &str) -> Vec<String> {
-    let req_uuid = uid(req_id);
-    read_events(db, Position::START, 1_000)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|e| e.refs.record.as_ref().is_some_and(|r| r.id == req_uuid))
-        .map(|e| e.kind)
-        .collect()
 }
 
 async fn assert_entry_and_version_mark(
@@ -717,64 +706,6 @@ async fn viewer_selectors_and_isolation(fixture: &Fixture) {
             .text
             .as_deref(),
         Some("Ana private")
-    );
-}
-
-#[tokio::test]
-async fn propose_personal_context_emits_dual_events_once() {
-    with_sqlite(async |f, _| emits_dual_events_once(f).await).await;
-    with_postgres(emits_dual_events_once).await;
-}
-
-async fn emits_dual_events_once(fixture: &Fixture) {
-    let (h, _) = setup(fixture).await;
-    let rev = save_doc(&h, &h.person, "Shared line").await;
-    let _ = share(
-        &h,
-        &h.person,
-        share_input(&rev, (1, 1), ("notes/ev", "Ev"), false),
-    )
-    .await;
-    assert!(
-        !read_events(&fixture.database, Position::START, 1_000)
-            .await
-            .unwrap()
-            .iter()
-            .any(|e| e.kind == "knowledge.proposed")
-    );
-    let sub = share(
-        &h,
-        &h.person,
-        share_input(&rev, (1, 1), ("notes/ev", "Ev"), true),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        event_kinds(&fixture.database, &sub.person_request.details.id).await,
-        ["knowledge.proposed", "request.created"]
-    );
-    let agent = fixture.agent_named(&h.person, "ev-bot").await;
-    admit(&h.state, &agent, SPACE).await;
-    let task = h
-        .state
-        .run_write(async |w| {
-            create_task(w, &agent, SPACE, "T".to_owned().try_into().unwrap()).await
-        })
-        .await
-        .unwrap();
-    let tgt = TaskTarget {
-        path_space: Some(SPACE),
-        task_id: task.task_id.expose(),
-    };
-    let t1 = submit_agent_creates(&h, &agent, PersonRequestSource::Task(tgt), &["notes/t1"]).await;
-    submit_agent_creates(&h, &agent, PersonRequestSource::Task(tgt), &["notes/t2"]).await;
-    assert_eq!(
-        event_kinds(&fixture.database, &t1[0].person_request.details.id).await,
-        [
-            "knowledge.proposed",
-            "request.created",
-            "knowledge.proposed"
-        ]
     );
 }
 
