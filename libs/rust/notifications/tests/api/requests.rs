@@ -960,7 +960,7 @@ fn wording_asks() -> Result<Vec<(Event, CurrentNotification)>> {
         (
             request_event("request.created", json!({"kind": "question"}))?,
             ready(RequestFacts {
-                target_title: "Refunds\nbatch  3".into(),
+                target_title: Some("Refunds\nbatch  3".into()),
                 ..question("Where should it go?")?
             }),
         ),

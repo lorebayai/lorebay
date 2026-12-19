@@ -273,7 +273,8 @@ pub struct RequestFacts {
     /// The asker's provenance line for this reader.
     pub provenance: String,
     pub target_key: Option<String>,
-    pub target_title: String,
+    /// None for a request with no target, which is named by its space alone.
+    pub target_title: Option<String>,
     pub words: String,
     pub options: Vec<String>,
     /// When it started blocking; set only for a Blocking request.

@@ -208,8 +208,10 @@ impl TypeHandler for Reminder {
         let due = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
         let since = waiting_since(request.waiting_since, due, &context.zone);
         let subject = format!(
-            "Still waiting on you since {since}: {}'s {} on {} · {}",
-            view.asker, view.kind_word, request.target_title, view.place
+            "Still waiting on you since {since}: {}'s {} on {}",
+            view.asker,
+            view.kind_word,
+            view.on()
         );
         Some(view.text(subject, context))
     }
@@ -281,45 +283,62 @@ impl<'a> View<'a> {
         })
     }
 
+    fn on(&self) -> String {
+        match &self.request.target_title {
+            Some(title) => format!("{title} · {}", self.place),
+            None => self.place.clone(),
+        }
+    }
+
     fn waiting_subject(&self, trigger: Trigger, actor: &str, from: &str) -> String {
         let request = self.request;
-        let (asker, word, target, place) = (
-            self.asker,
-            self.kind_word,
-            &request.target_title,
-            &self.place,
-        );
+        let (asker, word, place) = (self.asker, self.kind_word, &self.place);
+        let title = request.target_title.as_deref();
         match trigger {
             Trigger::Created => {
                 let words = cut(&request.words);
                 match self.kind {
-                    QUESTION => format!("{asker} asks you: \"{words}\" · {target} · {place}"),
+                    QUESTION => format!("{asker} asks you: \"{words}\" · {}", self.on()),
                     APPROVAL => {
-                        format!("{asker} asks you to approve: {words} · {target} · {place}")
+                        format!("{asker} asks you to approve: {words} · {}", self.on())
                     }
-                    _ => format!("{asker} asks you to unblock {target}: \"{words}\" · {place}"),
+                    _ => match title {
+                        Some(title) => {
+                            format!("{asker} asks you to unblock {title}: \"{words}\" · {place}")
+                        }
+                        None => format!("{asker} asks you to unblock {place}: \"{words}\""),
+                    },
                 }
             }
             Trigger::HandedOff => {
-                format!("{actor} handed you {asker}'s {word} on {target} · {place}")
+                format!("{actor} handed you {asker}'s {word} on {}", self.on())
             }
             Trigger::Reassigned => {
-                format!("{actor} reassigned you {asker}'s {word} on {target} · {place}")
+                format!("{actor} reassigned you {asker}'s {word} on {}", self.on())
             }
-            Trigger::PassedOn => {
-                format!("{asker}'s {word} on {target} passed to you from {from} · {place}")
-            }
+            Trigger::PassedOn => match title {
+                Some(title) => {
+                    format!("{asker}'s {word} on {title} passed to you from {from} · {place}")
+                }
+                None => format!("{asker}'s {word} on {place} passed to you from {from}"),
+            },
         }
     }
 
     fn text(&self, subject: String, context: &RenderContext) -> RenderedText {
         let request = self.request;
-        let target = match (&request.target_key, self.in_space) {
-            (Some(key), true) => format!("{key} {}", request.target_title),
-            _ => request.target_title.clone(),
+        let target = match (&request.target_key, self.in_space, &request.target_title) {
+            (Some(key), true, Some(title)) => format!("{key} {title}"),
+            (_, _, Some(title)) => title.clone(),
+            _ => String::new(),
+        };
+        let header = if target.is_empty() {
+            format!("{} · {}", request.provenance, self.place)
+        } else {
+            format!("{} · {} · {target}", request.provenance, self.place)
         };
         let mut lines = vec![
-            format!("{} · {} · {target}", request.provenance, self.place),
+            header,
             format!("\"{}\"", truncate(&request.words, BODY_WORDS_LIMIT)),
         ];
         if self.kind == QUESTION && !request.options.is_empty() {

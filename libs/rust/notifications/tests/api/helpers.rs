@@ -763,7 +763,7 @@ pub(super) fn request_facts() -> Result<RequestFacts> {
         .asker_id(Uuid::from_u128(1_902))
         .provenance("Harbor, working for Ana")
         .target_key(Some("T-38".to_owned()))
-        .target_title("Refunds batch 3")
+        .target_title(Some("Refunds batch 3".to_owned()))
         .words("Can the refund batch go out today?")
         .options(vec!["Yes".to_owned(), "No".to_owned()])
         .blocking_since(None)
