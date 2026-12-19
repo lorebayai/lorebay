@@ -258,9 +258,10 @@ pub(crate) fn check_personal_context_selection(
     Ok(())
 }
 
-pub(crate) type SummarySanitizeError = (&'static str, String, Vec<RemovedTextItem>);
+pub type SummarySanitizeError = (&'static str, String, Vec<RemovedTextItem>);
 
-pub(crate) fn sanitize_personal_context_summary(
+/// Strips hidden text and secrets from a Knowledge proposal summary and enforces its length limit.
+pub fn sanitize_personal_context_summary(
     raw: &str,
 ) -> Result<(String, Vec<RemovedTextItem>), SummarySanitizeError> {
     if raw.contains('\0') {

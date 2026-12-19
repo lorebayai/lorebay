@@ -1932,7 +1932,11 @@ struct LockedPromotionState {
     space: space::Model,
 }
 
-fn validate_propose_knowledge_selectors(selectors: &[String]) -> Result<(), PersonalContextError> {
+/// Rejects forbidden owner selectors and disallowed Knowledge proposal fields on Personal context share calls.
+pub fn validate_propose_knowledge_selectors(
+    selectors: &[String],
+) -> Result<(), PersonalContextError> {
+    validate_personal_context_selectors(selectors.iter().map(String::as_str))?;
     for key in selectors {
         if let Some(&field) = ["space", "space_id"].iter().find(|&&field| field == key) {
             return Err(validation_error(

@@ -10,12 +10,14 @@ use lorebay_core::{
     ApprovePersonalContextProposalResult, DecidePersonalContextProposalInput,
     DeclinePersonalContextProposalResult, DeletePersonalContextInput, DeletePersonalContextResult,
     ProposeKnowledgeFromPersonalContextInput, ProposePersonalContextInput,
-    ProposePersonalContextResult, SetPersonalContextInput, SetPersonalContextResult, WriteCall,
-    WriteOperation, Written, approve_personal_context_proposal,
-    authorize_personal_context_propose_repeat, decline_personal_context_proposal,
-    delete_personal_context, get_personal_context_with_selectors,
-    propose_knowledge_from_personal_context, propose_personal_context, read_space,
-    read_submitted_person_requests, set_personal_context, write_once,
+    ProposePersonalContextResult, RemovedTextItem, SetPersonalContextInput,
+    SetPersonalContextResult, WriteCall, WriteOperation, Written,
+    approve_personal_context_proposal, authorize_personal_context_propose_repeat,
+    decline_personal_context_proposal, delete_personal_context,
+    get_personal_context_with_selectors, propose_knowledge_from_personal_context,
+    propose_personal_context, read_space, read_submitted_person_requests,
+    sanitize_personal_context_summary, set_personal_context, validate_propose_knowledge_selectors,
+    write_once,
 };
 use lorebay_http::{
     IdempotencyItem, IdempotencyKey, RecordedOutcome, WriteOutcome, idempotency_layer, malformed,
@@ -697,6 +699,7 @@ pub(crate) async fn propose_knowledge<S: WebApiState>(
     refuse_item(item)?;
     let request: ProposeKnowledgeRequest =
         serde_json::from_value(raw).map_err(|_| ApiProblem::from(malformed()))?;
+    validate_propose_knowledge_selectors(&selectors)?;
     let (space, keyed) =
         propose_knowledge_keyed(&state, &caller, &path.space, key, &request).await?;
     let input = ProposeKnowledgeFromPersonalContextInput::builder()
@@ -747,6 +750,7 @@ async fn propose_knowledge_write<S: WebApiState>(
     keyed: Option<&lorebay_http::KeyedWrite>,
     input: ProposeKnowledgeFromPersonalContextInput,
 ) -> Result<Response, ApiProblem> {
+    let summary = input.summary.clone();
     let call = WriteCall {
         caller,
         keyed,
@@ -779,9 +783,17 @@ async fn propose_knowledge_write<S: WebApiState>(
             .into_response()),
         Written::Repeated(outcome) => {
             authorize_personal_context_propose_repeat(state.library(), caller, space).await?;
-            let submitted =
+            let mut submitted =
                 read_submitted_person_requests(state.library(), caller, &outcome.result_ids)
                     .await?;
+            let warnings = summary
+                .as_deref()
+                .and_then(|raw| sanitize_personal_context_summary(raw).ok())
+                .map(|(_, items)| items.iter().map(RemovedTextItem::warning).collect())
+                .unwrap_or_default();
+            if let Some(first) = submitted.first_mut() {
+                first.removed = warnings;
+            }
             Ok((
                 StatusCode::CREATED,
                 Json(SubmittedBatchResponse::from_submitted(submitted)?),

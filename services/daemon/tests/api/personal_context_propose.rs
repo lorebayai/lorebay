@@ -422,3 +422,79 @@ async fn propose_personal_context_replay_rechecks_caller_access() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn propose_personal_context_replay_preserves_summary_removed_warnings() {
+    let server = Server::executable().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let rev = save_pc(&server, &owner, "Line 1").await;
+    let key = Uuid::now_v7().to_string();
+    let body = json!({
+        "revision": rev,
+        "first_line": 1,
+        "last_line": 1,
+        "path": "notes/warn-idem",
+        "summary": format!("Owner <!-- h --> sk-{}", "abcdefghijklmnop1234"),
+        "confirm": true
+    });
+    let first = propose_internal(&server, &owner, &[("Idempotency-Key", &key)], body.clone()).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first_body: Value = first.json().await.unwrap();
+    assert_eq!(
+        first_body["requests"][0]["removed"],
+        json!([
+            "1 hidden character removed from the summary.",
+            "1 secret removed from the summary. Rotate it."
+        ])
+    );
+    let replay = propose_internal(&server, &owner, &[("Idempotency-Key", &key)], body).await;
+    assert_eq!(replay.status(), StatusCode::CREATED);
+    let replay_body: Value = replay.json().await.unwrap();
+    assert_eq!(
+        replay_body["requests"][0]["removed"],
+        first_body["requests"][0]["removed"]
+    );
+}
+
+#[tokio::test]
+async fn propose_personal_context_replay_rejects_forbidden_selectors() {
+    let server = Server::executable().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let rev = save_pc(&server, &owner, "Shared line").await;
+    let key = Uuid::now_v7().to_string();
+    let payload = |extra: Option<(&str, &str)>| {
+        let mut obj = json!({
+            "revision": rev, "first_line": 1, "last_line": 1,
+            "path": "notes/sel-idem", "summary": "Idem", "confirm": true
+        });
+        if let Some((k, v)) = extra {
+            obj[k] = json!(v);
+        }
+        obj
+    };
+    let first =
+        propose_internal(&server, &owner, &[("Idempotency-Key", &key)], payload(None)).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first_body: Value = first.json().await.unwrap();
+    for (extra_key, extra_val) in [("person_id", "p1"), ("space", "team"), ("body", "x")] {
+        let bad = propose_internal(
+            &server,
+            &owner,
+            &[("Idempotency-Key", &key)],
+            payload(Some((extra_key, extra_val))),
+        )
+        .await;
+        assert_problem(bad, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
+    }
+    let ok = propose_internal(
+        &server,
+        &owner,
+        &[("Idempotency-Key", &key)],
+        payload(Some(("benign_extra", "1"))),
+    )
+    .await;
+    assert_eq!(ok.status(), StatusCode::CREATED);
+    assert_eq!(ok.json::<Value>().await.unwrap(), first_body);
+}
