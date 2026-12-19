@@ -242,9 +242,7 @@ pub async fn assert_task_schema(server: &Server) {
     assert_task_list_parameters(&document);
     let schema = &document["paths"]["/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}"]["get"]
         ["responses"]["200"]["content"]["application/json"]["schema"];
-    let task = document
-        .pointer(schema["$ref"].as_str().unwrap().strip_prefix('#').unwrap())
-        .unwrap();
+    let task = unwrap_delivery_schema(&document, schema);
     let parts = task["allOf"].as_array().unwrap();
     let space_summary_ref = parts[0]["$ref"].as_str().unwrap();
     let space_summary = document
@@ -286,6 +284,22 @@ pub async fn assert_task_schema(server: &Server) {
         assert_eq!(space["properties"][field]["type"], "string");
     }
     assert_namespace_task_schema(&document, summary_ref, &task["properties"]["space"]);
+}
+
+fn unwrap_delivery_schema<'a>(document: &'a Value, schema: &Value) -> &'a Value {
+    let wrapper = schema["allOf"].as_array().unwrap();
+    let delivery_properties = wrapper[1]["properties"].as_object().unwrap();
+    assert!(delivery_properties.contains_key("session_start"));
+    assert!(delivery_properties.contains_key("space_context"));
+    document
+        .pointer(
+            wrapper[0]["$ref"]
+                .as_str()
+                .unwrap()
+                .strip_prefix('#')
+                .unwrap(),
+        )
+        .unwrap()
 }
 
 fn assert_task_flag_schema(document: &Value, summary: &Value) {
@@ -393,12 +407,10 @@ pub async fn assert_task_tenant_boundary(
 fn assert_namespace_task_schema(document: &Value, summary: &str, space: &Value) {
     let operation = &document["paths"]["/v1/namespaces/{namespace}/tasks"]["get"];
     assert_eq!(operation["operationId"], "list_namespace_tasks");
-    let reference = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
-        .as_str()
-        .unwrap();
-    let page = document
-        .pointer(reference.strip_prefix('#').unwrap())
-        .unwrap();
+    let page = unwrap_delivery_schema(
+        document,
+        &operation["responses"]["200"]["content"]["application/json"]["schema"],
+    );
     let parts = page["properties"]["items"]["items"]["allOf"]
         .as_array()
         .unwrap();

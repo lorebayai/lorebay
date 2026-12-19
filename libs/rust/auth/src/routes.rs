@@ -6,6 +6,9 @@ use lorebay_http::idempotency_layer;
 use crate::AuthState;
 use crate::me::namespaces;
 
+pub use agents::{
+    NamedStartResponse, SpaceContextResponse, session_start_response, space_context_response,
+};
 pub use openapi::openapi;
 
 pub fn routes<S>() -> Router<S>

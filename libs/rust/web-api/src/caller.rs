@@ -1,6 +1,8 @@
+use std::sync::PoisonError;
+
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use lorebay_core::{Caller, CallerError, TenantError};
+use lorebay_core::{Caller, CallerError, DeliveryCaller, TenantError};
 use lorebay_http::mark_target_namespace;
 
 use crate::{WebApiError, WebApiState};
@@ -31,6 +33,11 @@ impl<S: WebApiState> FromRequestParts<S> for ApiCaller {
         lorebay_core::record_agent_call(state.library(), &caller)
             .await
             .map_err(|error| WebApiError::internal(error.as_ref(), "agent activity"))?;
+        if caller.is_agent()
+            && let Some(slot) = parts.extensions.get::<DeliveryCaller>()
+        {
+            *slot.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(caller.clone());
+        }
         Ok(Self(caller))
     }
 }

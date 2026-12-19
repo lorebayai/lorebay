@@ -20,6 +20,7 @@ mod command;
 mod config;
 mod consumers;
 mod data_directory;
+mod delivery;
 mod discovery;
 #[expect(
     clippy::arbitrary_source_item_ordering,

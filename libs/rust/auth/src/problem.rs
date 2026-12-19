@@ -46,7 +46,7 @@ impl AuthProblem {
             .into()
     }
 
-    pub(crate) fn into_problem(self) -> Problem {
+    pub fn into_problem(self) -> Problem {
         self.inner.problem
     }
 

@@ -6,7 +6,7 @@ use axum::Router;
 use axum::extract::Request;
 use axum::http::header::{CACHE_CONTROL, ETAG};
 use axum::http::{HeaderValue, StatusCode, Uri};
-use axum::middleware::{Next, from_fn, map_response};
+use axum::middleware::{Next, from_fn, from_fn_with_state, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
@@ -28,7 +28,7 @@ use crate::release_gate::{
 };
 use crate::signature::{apply_signature, apply_signed_limits};
 use crate::web_proxy::{WebProxy, public_web};
-use crate::{AppState, HostRoute, Listener, fallback, health};
+use crate::{AppState, HostRoute, Listener, delivery, fallback, health};
 use crate::{discovery, openapi, previews};
 
 pub(crate) struct Routers {
@@ -388,6 +388,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
         ));
     }
     routes = routes.merge(browser_session_routes(state, listener));
+    let routes = routes.layer(from_fn_with_state(state.clone(), delivery::attach_delivery));
     gate(routes, state, WEB_API_SURFACE, Some(WEB_API_SURFACE))
 }
 

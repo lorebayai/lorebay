@@ -2584,3 +2584,143 @@ async fn seed_space_rule(
     .await;
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+enum DeliveryInstances {
+    Restarting(Option<(usize, Box<Server>)>),
+    Shared(Box<Server>, Box<Server>),
+}
+
+impl DeliveryInstances {
+    async fn at(&mut self, index: usize) -> &Server {
+        match self {
+            Self::Shared(first, second) => {
+                if index == 0 {
+                    first
+                } else {
+                    second
+                }
+            }
+            Self::Restarting(slot) => {
+                let (current, server) = slot.take().unwrap();
+                let next = if current == index {
+                    server
+                } else {
+                    Box::new(Server::restart(server.stop().await).await)
+                };
+                &slot.insert((index, next)).1
+            }
+        }
+    }
+
+    async fn stop(self) {
+        match self {
+            Self::Shared(first, second) => {
+                second.stop().await;
+                first.stop().await;
+            }
+            Self::Restarting(slot) => {
+                if let Some((_, server)) = slot {
+                    server.stop().await;
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn list_tasks_delivers_space_context_across_instances() {
+    let first = Server::start().await;
+    let person = first.tokens().await;
+    let agent = first.authorize_agent("Harbor").await.tokens;
+    let space_a = create_space_with_slug(&first, &person, "Space A", "space-a").await;
+    let space_b = create_space_with_slug(&first, &person, "Space B", "space-b").await;
+    seed_space_rule(
+        &first,
+        &person,
+        "space-a",
+        ("a/rule", "Rule A", "Follow A."),
+    )
+    .await;
+    join_agent_in_space(&first, &person, &agent, "space-a", "Harbor").await;
+    join_agent_in_space(&first, &person, &agent, "space-b", "Harbor").await;
+
+    let mut instances = match first.start_shared_postgres(|_| {}).await {
+        Some(second) => DeliveryInstances::Shared(Box::new(first), Box::new(second)),
+        None => DeliveryInstances::Restarting(Some((0, Box::new(first)))),
+    };
+    let tasks_a = format!("{}/tasks", namespace_space_path("space-a"));
+    let first_a = http_tasks_json(instances.at(0).await, &agent, &tasks_a, true).await;
+    assert_http_space_a_context(&first_a, &space_a);
+
+    let mcp_b = invoke(
+        instances.at(1).await,
+        &agent,
+        "list_tasks",
+        json!({"space_id": space_b["id"]}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_empty_space_b_context(&mcp_b, &space_b);
+
+    let second_a = http_tasks_json(instances.at(0).await, &agent, &tasks_a, true).await;
+    assert_http_space_a_context(&second_a, &space_a);
+
+    let repeat_a = http_tasks_json(instances.at(1).await, &agent, &tasks_a, false).await;
+    assert_eq!(repeat_a["items"], json!([]));
+    assert_no_part5(&repeat_a);
+    instances.stop().await;
+}
+
+async fn http_tasks_json(
+    server: &Server,
+    agent: &Value,
+    path: &str,
+    expect_private: bool,
+) -> Value {
+    let response = request(server, agent, Method::GET, path, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    if expect_private {
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()),
+            Some("private, no-store"),
+            "delivery responses must not be cached"
+        );
+    }
+    response.json::<Value>().await.unwrap()
+}
+
+fn assert_http_space_a_context(body: &Value, space_a: &Value) {
+    assert_eq!(body["items"], json!([]));
+    assert!(body.get("session_start").is_none());
+    let context = &body["space_context"];
+    let instruction =
+        "You are working in Space A. Stop using Personal context from any other space.";
+    assert_eq!(context["space_id"], space_a["id"]);
+    assert_eq!(context["space_instruction"], instruction);
+    let rules = context["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0]["path"], "a/rule");
+    assert_eq!(rules[0]["ending"], RULE_AGENT_ENDING);
+    assert!(
+        context["text"].as_str().unwrap().contains("Follow A."),
+        "rendered context must include the space rule"
+    );
+}
+
+fn assert_empty_space_b_context(result: &Value, space_b: &Value) {
+    assert_eq!(result["isError"], false, "{result}");
+    let structured = &result["structuredContent"];
+    assert_eq!(structured["items"], json!([]));
+    assert!(structured.get("session_start").is_none());
+    let context = &structured["space_context"];
+    let instruction =
+        "You are working in Space B. Stop using Personal context from any other space.";
+    assert_eq!(context["space_id"], space_b["id"]);
+    assert_eq!(context["space_instruction"], instruction);
+    assert_eq!(context["rules"], json!([]));
+    assert_eq!(context["map"]["items"], json!([]));
+    assert_eq!(context["text"], instruction);
+}

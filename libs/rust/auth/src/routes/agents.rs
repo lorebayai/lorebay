@@ -330,7 +330,7 @@ pub(crate) enum SessionStartResponse {
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct NamedStartResponse {
+pub struct NamedStartResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     notice: Option<String>,
     agent: NamedAgentResponse,
@@ -365,6 +365,20 @@ pub(crate) struct NamedStartResponse {
     personal_context: Option<PersonalContextDeliveryResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<KnowledgeMapResponse>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceContextResponse {
+    space: SessionSpaceResponse,
+    space_id: String,
+    space_instruction: String,
+    rules: Vec<SessionRuleResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    personal_context: Option<PersonalContextDeliveryResponse>,
+    map: KnowledgeMapResponse,
+    #[schema(value_type = String)]
+    text: Secret<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -557,6 +571,27 @@ pub(crate) struct SessionBindingResponse {
     connection: String,
     session: String,
     agent: String,
+}
+
+/// Converts a delivered `SessionStart` into its HTTP JSON representation with RFC 3339 timestamps.
+pub fn session_start_response(
+    start: lorebay_core::SessionStart,
+) -> Result<NamedStartResponse, AuthProblem> {
+    let mut value = serde_json::to_value(start)
+        .map_err(|error| internal_problem(&error, "session start response"))?;
+    convert_session_times(&mut value)?;
+    serde_json::from_value(value)
+        .map_err(|error| internal_problem(&error, "session start response").into())
+}
+
+/// Converts a delivered `SpacePart5` into its HTTP JSON representation.
+pub fn space_context_response(
+    context: lorebay_core::SpacePart5,
+) -> Result<SpaceContextResponse, AuthProblem> {
+    let value = serde_json::to_value(context)
+        .map_err(|error| internal_problem(&error, "space context response"))?;
+    serde_json::from_value(value)
+        .map_err(|error| internal_problem(&error, "space context response").into())
 }
 
 fn session_response(mut value: serde_json::Value) -> Result<SessionStartResponse, AuthProblem> {
