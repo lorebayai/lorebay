@@ -78,6 +78,17 @@ function initialServer(mcpAddress: string | undefined): string {
   return parsed?.host ?? "";
 }
 
+function isOwnServer(server: string, mcpAddress: string): boolean {
+  const input = server.trim();
+  if (!input) return true;
+  const original = URL.parse(mcpAddress);
+  if (!original) return true;
+  const parsed = URL.parse(
+    /^https?:\/\//iu.test(input) ? input : `https://${input}`,
+  );
+  return !parsed || parsed.host === original.host;
+}
+
 export function useJoinControl({
   namespace,
   memberSpaces,
@@ -172,6 +183,8 @@ export function useJoinControl({
 
   const currentSpace = memberSpaces.find(({ id }) => id === spaceId);
   const currentPrompt = spaceId ? prompts[spaceId] : undefined;
+  const ownServer =
+    !currentPrompt || isOwnServer(server, currentPrompt.mcpAddress);
 
   function answerFor(code?: string): JoinPromptAnswer | undefined {
     if (!currentSpace || !currentPrompt) return undefined;
@@ -280,7 +293,7 @@ export function useJoinControl({
   );
 
   const onCheck = useCallback(() => {
-    if (!toolId || !currentSpace) return;
+    if (!toolId || !currentSpace || !ownServer) return;
     const parsed = joinPromptTool.safeParse(toolId);
     if (!parsed.success) return;
     const seq = ++requestSeq.current;
@@ -312,7 +325,15 @@ export function useJoinControl({
         );
       }
     })();
-  }, [currentSpace, failed, namespace.slug, onReceipt, toolId, webBase]);
+  }, [
+    currentSpace,
+    failed,
+    namespace.slug,
+    onReceipt,
+    ownServer,
+    toolId,
+    webBase,
+  ]);
 
   const onTargetChange = useCallback(
     (id: string) => {
@@ -373,6 +394,16 @@ export function useJoinControl({
     ],
   );
 
+  const onServerChange = useCallback(
+    (next: string) => {
+      if (next === server) return;
+      requestSeq.current += 1;
+      setServer(next);
+      setConnection("ready");
+    },
+    [server],
+  );
+
   const target =
     currentSpace && currentPrompt
       ? {
@@ -412,6 +443,7 @@ export function useJoinControl({
             tools,
             tool: activeTool,
             connection,
+            ownServer,
             onToolChange,
             onConnectStart: () => {
               setConnection("waiting");
@@ -422,7 +454,7 @@ export function useJoinControl({
             onCheck,
             onViewChange: setView,
             server,
-            onServerChange: setServer,
+            onServerChange,
           }
         : undefined,
     open,

@@ -121,6 +121,7 @@ export interface JoinFlowProps extends JoinCardProps {
   onCheck: () => void;
   onViewChange: (view: "prompt" | "connect") => void;
   server: string;
+  ownServer?: boolean;
   onServerChange: (server: string) => void;
   onClose: () => void;
   lifecycle?: OverlayLifecycle;
@@ -795,6 +796,7 @@ export function JoinToolConnection({
   released,
   navigation: navigationInput,
   server,
+  ownServer = true,
   connectView = false,
   summary,
   onConnectStart,
@@ -809,6 +811,7 @@ export function JoinToolConnection({
   released: ReadonlySet<string>;
   navigation?: RouteNavigation;
   server?: string;
+  ownServer?: boolean;
   connectView?: boolean;
   summary?: boolean;
   onConnectStart: () => void;
@@ -873,11 +876,17 @@ export function JoinToolConnection({
             summary={summary}
           />
         )}
-      {tool && connection === "ready" && (
-        <Button size={size} disabled={offline} onClick={onCheck}>
-          Check connection
-        </Button>
-      )}
+      {tool &&
+        connection === "ready" &&
+        (ownServer ? (
+          <Button size={size} disabled={offline} onClick={onCheck}>
+            Check connection
+          </Button>
+        ) : (
+          <p className={styles.hint}>
+            The connection is checked on that server.
+          </p>
+        ))}
       {isReleased("admin_links", released) &&
         tool?.kind === "chat" &&
         connection === "admin" && (
@@ -911,9 +920,15 @@ export function JoinToolConnection({
               ? `Waiting for ${tool.label}…`
               : `Connection expired for ${tool.label}.`}
           </p>
-          <Button size={size} disabled={offline} onClick={onCheck}>
-            {connection === "waiting" ? "Check connection" : "Try again"}
-          </Button>
+          {ownServer ? (
+            <Button size={size} disabled={offline} onClick={onCheck}>
+              {connection === "waiting" ? "Check connection" : "Try again"}
+            </Button>
+          ) : (
+            <p className={styles.hint}>
+              The connection is checked on that server.
+            </p>
+          )}
         </section>
       )}
       {tool && connection === "connected" && (
@@ -1009,6 +1024,7 @@ export function JoinFlow(props: JoinFlowProps) {
                       released={released}
                       navigation={props.navigation}
                       server={props.server}
+                      ownServer={props.ownServer ?? true}
                       connectView={connectView}
                       onConnectStart={onConnectStart}
                       onAdmin={props.onAdmin}
