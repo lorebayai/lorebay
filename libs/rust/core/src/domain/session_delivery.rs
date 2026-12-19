@@ -1,0 +1,774 @@
+use std::sync::{Arc, Mutex};
+
+use lorebay_types::Secret;
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{DatabaseTransaction, DbErr, Set};
+use serde::Serialize;
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::agent_members::{AgentAdmission, AgentMembershipError, read_agent_admissions_in};
+use super::agent_session_tasks::{SessionStartMore, read_agent_session_start_tasks_in};
+use super::agent_waiting::{AgentWaiting, SESSION_START_OPERATION, read_agent_waiting_in};
+use super::knowledge_part5::{
+    KnowledgeMap, SessionRule, SpacePart5, build_space_part5_in_transaction,
+};
+use super::pagination::PageOptions;
+use super::personal_context::{
+    PersonalContextDelivery, PersonalContextError, read_personal_context_for_delivery,
+};
+use super::request_arrivals::{record_session_start_floor, record_session_start_floor_in};
+use super::space_access::{READ_ROLES, SpaceAccessError, check_space_unlocked, refuse_membership};
+use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
+use super::stored::{stored_id, stored_time};
+use super::tenants::TenantError;
+use super::{
+    CallerError, KnowledgeError, NamespaceTaskSummary, PersonRequestError, TaskError,
+    validate_agent_session_key,
+};
+use crate::caller_policy::target_space_row;
+use crate::entity::{member, space, space_agent_delivery, space_person};
+use crate::operation::OperationAccess;
+use crate::repository::{
+    DeliveryKey, MemberRepository, PersonRepository, SpaceAgentDeliveryRepository, SpaceRepository,
+    delivery_active_update, pair_columns,
+};
+use crate::{
+    AgentIdentity, CallContext, CallTarget, Caller, DeliveryAgentCheck, IneligibleReason,
+    LibraryState, OperationHandle, PersonalContextAccess, Write, WriteOperation,
+    require_live_tenant,
+};
+
+/// Shared slot populated by HTTP caller extractors for post-response delivery.
+#[derive(Clone, Debug, Default)]
+pub struct DeliveryCaller(pub Arc<Mutex<Option<Caller>>>);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeliveryMode {
+    Direct,
+    Ordinary,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DeliveryAgentSource {
+    Bound(String),
+    Explicit(String),
+    Implicit,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DeliveryRequest {
+    pub mode: DeliveryMode,
+    pub selection: DeliveryAgentSource,
+    #[builder(default = None)]
+    pub session: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SessionBinding {
+    pub connection: String,
+    pub session: String,
+    pub agent: String,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SessionSponsor {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SessionStart {
+    pub agent: AgentIdentity,
+    pub sponsor: SessionSponsor,
+    pub binding: SessionBinding,
+    pub spaces: Vec<Space>,
+    pub pending: Vec<AgentAdmission>,
+    pub tasks: Vec<NamespaceTaskSummary>,
+    pub more: SessionStartMore,
+    pub waiting: AgentWaiting,
+    pub space: SpaceIdentity,
+    pub space_id: String,
+    pub space_instruction: String,
+    pub rules: Vec<SessionRule>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub personal_context: Option<PersonalContextDelivery>,
+    pub map: KnowledgeMap,
+    pub text: Secret<String>,
+    #[serde(skip)]
+    #[builder(default = 0)]
+    pub arrival_floor_seq: i64,
+}
+
+#[derive(Clone, Debug)]
+pub enum SessionDelivery {
+    Context(Box<SpacePart5>),
+    Start(Box<SessionStart>),
+}
+
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum DeliveryError {
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error(transparent)]
+    Knowledge(#[from] KnowledgeError),
+    #[error(transparent)]
+    Membership(#[from] AgentMembershipError),
+    #[error("Not found")]
+    NotFound,
+    #[error(transparent)]
+    PersonalContext(#[from] PersonalContextError),
+    #[error(transparent)]
+    Request(#[from] PersonRequestError),
+    #[error(transparent)]
+    Space(#[from] SpaceError),
+    #[error(transparent)]
+    SpaceAccess(#[from] SpaceAccessError),
+    #[error(transparent)]
+    Task(#[from] TaskError),
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
+}
+
+impl DeliveryError {
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Caller(error) => error.code(),
+            Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::Knowledge(error) => error.code(),
+            Self::Membership(AgentMembershipError::Caller(error)) => error.code(),
+            Self::Membership(AgentMembershipError::Space(error)) => error.code(),
+            Self::Membership(_) | Self::NotFound => "not_found.generic",
+            Self::PersonalContext(error) => error.code(),
+            Self::Request(error) => error.code(),
+            Self::Space(error) => error.code(),
+            Self::SpaceAccess(error) => error.code(),
+            Self::Task(error) => error.code(),
+            Self::Tenant(error) => error.code(),
+        }
+    }
+}
+
+/// Delivers authorized session start or space-switch Part 5 after the main call completes.
+pub async fn deliver_session(
+    state: &LibraryState,
+    caller: &Caller,
+    target: CallTarget<'_>,
+    request: DeliveryRequest,
+) -> Result<Option<SessionDelivery>, DeliveryError> {
+    validate_agent_session_key(request.session.as_deref())?;
+    let Some(sign_in_id) = caller.agent_sign_in_id.as_deref() else {
+        return Ok(None);
+    };
+    let Some(agent) = caller.agent.clone() else {
+        return Ok(None);
+    };
+    let mut selected_caller = caller.clone();
+    selected_caller.agent_session_key = request.session.clone();
+    let ids = DeliveryIds {
+        tenant: parse_id(&selected_caller.tenant_id)?,
+        person: parse_id(selected_caller.person_id())?,
+        sign_in: parse_id(sign_in_id)?,
+        agent: parse_id(&agent.id)?,
+    };
+    let tagged_key = tagged_session_key(request.session.as_deref(), sign_in_id);
+    let snapshot = read_delivery_snapshot(
+        state,
+        &selected_caller,
+        target,
+        (&request, ids, &tagged_key),
+    )
+    .await?;
+    let Some(snapshot) = snapshot else {
+        return Ok(None);
+    };
+    let plan = match snapshot {
+        SnapshotOutcome::FastPath(delivery) => {
+            if let Some(SessionDelivery::Start(ref start)) = delivery {
+                record_session_start_floor(state, &selected_caller, start.arrival_floor_seq)
+                    .await?;
+            }
+            return Ok(delivery);
+        }
+        SnapshotOutcome::NeedsWrite(plan) => plan,
+    };
+    run_delivery_write(state, &selected_caller, (&request, ids, &tagged_key), plan).await
+}
+
+const SESSION_SPACE_PAGE_SIZE: u64 = 100;
+
+#[derive(Clone, Copy)]
+struct DeliveryIds {
+    tenant: Uuid,
+    person: Uuid,
+    sign_in: Uuid,
+    agent: Uuid,
+}
+
+struct WritePlan {
+    space_id: Uuid,
+    snapshot_admission: Uuid,
+    inferred: bool,
+}
+
+enum SnapshotOutcome {
+    FastPath(Option<SessionDelivery>),
+    NeedsWrite(WritePlan),
+}
+
+struct LockedDeliveryState {
+    person: space_person::Model,
+    space: space::Model,
+    sponsor_member: member::Model,
+    agent_member: member::Model,
+    admission: Uuid,
+}
+
+impl DeliveryAgentSource {
+    fn as_check(&self) -> DeliveryAgentCheck<'_> {
+        match self {
+            Self::Bound(id) => DeliveryAgentCheck::Bound(id),
+            Self::Explicit(id) => DeliveryAgentCheck::Explicit(id),
+            Self::Implicit => DeliveryAgentCheck::Implicit,
+        }
+    }
+}
+
+fn tagged_session_key(session: Option<&str>, sign_in_id: &str) -> String {
+    match session {
+        Some(plugin) => format!("p:{plugin}"),
+        None => format!("s:{sign_in_id}"),
+    }
+}
+
+fn parse_id(raw: &str) -> Result<Uuid, DeliveryError> {
+    stored_id(raw).ok_or(DeliveryError::NotFound)
+}
+
+fn start_page() -> PageOptions {
+    PageOptions {
+        page_size: SESSION_SPACE_PAGE_SIZE,
+        cursor: None,
+    }
+}
+
+fn map_space_access_error(error: SpaceAccessError) -> DeliveryError {
+    match error {
+        SpaceAccessError::NotFound | SpaceAccessError::Tenant(TenantError::NotFound) => {
+            DeliveryError::NotFound
+        }
+        other => DeliveryError::SpaceAccess(other),
+    }
+}
+
+async fn allow_session_start_space(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space_id: &str,
+) -> Result<(), DeliveryError> {
+    state
+        .allow_caller_policy(
+            transaction,
+            &CallContext {
+                caller,
+                operation: SESSION_START_OPERATION.into(),
+                target: CallTarget::Space(space_id),
+                person_add: None,
+                new_agent: false,
+            },
+        )
+        .await?
+        .map_err(DeliveryError::Caller)
+}
+
+async fn read_delivery_snapshot(
+    state: &LibraryState,
+    caller: &Caller,
+    target: CallTarget<'_>,
+    (request, ids, tagged_key): (&DeliveryRequest, DeliveryIds, &str),
+) -> Result<Option<SnapshotOutcome>, DeliveryError> {
+    state
+        .run_server_read(async |handle| {
+            let tx = handle.transaction();
+            match require_live_tenant(tx, &caller.tenant_id).await {
+                Ok(()) => {}
+                Err(TenantError::NotFound) => return Err(DeliveryError::NotFound),
+                Err(error) => return Err(error.into()),
+            }
+            let Some((space_uuid, inferred)) =
+                resolve_snapshot_space(state, handle, caller, target).await?
+            else {
+                return Ok(None);
+            };
+            let space_id_str = space_uuid.to_string();
+            let authorized = check_space_unlocked(
+                OperationAccess::Read(handle),
+                caller,
+                &space_id_str,
+                READ_ROLES,
+            )
+            .await
+            .map_err(map_space_access_error)?;
+            allow_session_start_space(state, tx, caller, &space_id_str).await?;
+            let Some(snapshot_admission) =
+                snapshot_missing_delivery(tx, (ids, tagged_key), space_uuid).await?
+            else {
+                if request.mode == DeliveryMode::Ordinary {
+                    return Ok(Some(SnapshotOutcome::FastPath(None)));
+                }
+                let start = build_fast_path_start(state, handle, caller, ids, authorized).await?;
+                return Ok(Some(SnapshotOutcome::FastPath(Some(
+                    SessionDelivery::Start(Box::new(start)),
+                ))));
+            };
+            Ok(Some(SnapshotOutcome::NeedsWrite(WritePlan {
+                space_id: space_uuid,
+                snapshot_admission,
+                inferred,
+            })))
+        })
+        .await
+}
+
+async fn snapshot_missing_delivery(
+    tx: &DatabaseTransaction,
+    (ids, tagged_key): (DeliveryIds, &str),
+    space_uuid: Uuid,
+) -> Result<Option<Uuid>, DeliveryError> {
+    let member = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .by_agent(space_uuid, ids.agent)
+        .await?
+        .ok_or(DeliveryError::NotFound)?;
+    let admission = member.agent_admission.ok_or(DeliveryError::NotFound)?;
+    let key = DeliveryKey::builder()
+        .tenant_id(ids.tenant)
+        .agent_sign_in_id(ids.sign_in)
+        .agent_id(ids.agent)
+        .session_key(tagged_key)
+        .build();
+    let stored = SpaceAgentDeliveryRepository::builder()
+        .connection(tx)
+        .build()
+        .find(key)
+        .await?;
+    let needs_write = stored.is_none_or(|row| pair_columns(&row) != (space_uuid, admission))
+        || member.session_start_due;
+    Ok(needs_write.then_some(admission))
+}
+
+async fn resolve_snapshot_space(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> Result<Option<(Uuid, bool)>, DeliveryError> {
+    if target != CallTarget::None {
+        let Some(row) = target_space_row(handle.transaction(), caller, target).await? else {
+            return Ok(None);
+        };
+        return Ok(Some((row.id, false)));
+    }
+    let page = read_agent_session_start_spaces_in(state, handle, caller, start_page()).await?;
+    if page.items.len() == 1 && page.next_cursor.is_none() {
+        return Ok(Some((parse_id(&page.items[0].id)?, true)));
+    }
+    Ok(None)
+}
+
+async fn build_fast_path_start(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    ids: DeliveryIds,
+    authorized: super::space_access::AuthorizedSpace,
+) -> Result<SessionStart, DeliveryError> {
+    let tx = handle.transaction();
+    let agent = caller.agent.clone().ok_or(DeliveryError::NotFound)?;
+    let person = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .filter(|row| row.removed_at.is_none())
+        .ok_or(DeliveryError::NotFound)?;
+    let human = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .by_space_and_account(&authorized.space.id.to_string(), caller.person_id())
+        .await?
+        .ok_or(DeliveryError::NotFound)?;
+    let posts = match state.personal_context_access(tx, caller).await? {
+        PersonalContextAccess::PersonalTool => false,
+        PersonalContextAccess::Ineligible(IneligibleReason::AgentAudience) => true,
+        _ => return Err(DeliveryError::NotFound),
+    };
+    let personal_context = read_personal_context_for_delivery(
+        state,
+        tx,
+        caller,
+        (ids.tenant, authorized.space.id, &authorized.space.name),
+        (&person, &human),
+    )
+    .await?;
+    let part5 =
+        build_space_part5_in_transaction(tx, SpaceIdentity::from(authorized), personal_context)
+            .await?;
+    assemble_session_start_in(state, handle, caller, (&agent, &person, posts), part5).await
+}
+
+async fn run_delivery_write(
+    state: &LibraryState,
+    caller: &Caller,
+    (request, ids, tagged_key): (&DeliveryRequest, DeliveryIds, &str),
+    plan: WritePlan,
+) -> Result<Option<SessionDelivery>, DeliveryError> {
+    let space_id_str = plan.space_id.to_string();
+    state
+        .run_write(async |write| {
+            write
+                .begin_operation(
+                    caller,
+                    WriteOperation::RecordSpaceContextDelivery,
+                    CallTarget::Space(&space_id_str),
+                )
+                .await??;
+            let mut verified_caller = caller.clone();
+            let verified = state
+                .verify_delivery_caller(
+                    write.transaction(),
+                    &verified_caller,
+                    request.session.as_deref(),
+                    request.selection.as_check(),
+                )
+                .await
+                .map_err(|error| match error.downcast::<CallerError>() {
+                    Ok(caller_error) => DeliveryError::Caller(caller_error),
+                    Err(error) => DeliveryError::Internal(error),
+                })?;
+            verified_caller.agent = Some(verified.agent.clone());
+            let Some(locked) =
+                lock_and_revalidate(state, write.transaction(), &verified_caller, ids, &plan)
+                    .await?
+            else {
+                write.finish_without_record();
+                return Ok(None);
+            };
+            finish_delivery_write(
+                write,
+                &verified_caller,
+                (request.mode, ids, tagged_key),
+                (&verified.agent, verified.posts),
+                locked,
+            )
+            .await
+        })
+        .await
+}
+
+async fn lock_and_revalidate(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    ids: DeliveryIds,
+    plan: &WritePlan,
+) -> Result<Option<LockedDeliveryState>, DeliveryError> {
+    let person = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .share_by_id(ids.tenant, ids.person)
+        .await?
+        .filter(|row| row.removed_at.is_none())
+        .ok_or(DeliveryError::NotFound)?;
+    let space = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .key_share_by_id(ids.tenant, plan.space_id)
+        .await?
+        .ok_or(DeliveryError::NotFound)?;
+    let members = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_delivery_members(ids.tenant, plan.space_id, ids.person, ids.agent)
+        .await?;
+    let (sponsor_member, agent_member) =
+        verify_locked_delivery_members(tx, caller, ids, members).await?;
+    let admission = agent_member
+        .agent_admission
+        .ok_or(DeliveryError::NotFound)?;
+    if admission != plan.snapshot_admission {
+        return Ok(None);
+    }
+    let space_id_str = plan.space_id.to_string();
+    let read_handle = OperationHandle::Read(tx);
+    allow_session_start_space(state, tx, caller, &space_id_str).await?;
+    check_space_unlocked(
+        OperationAccess::Read(read_handle),
+        caller,
+        &space_id_str,
+        READ_ROLES,
+    )
+    .await
+    .map_err(map_space_access_error)?;
+    if plan.inferred {
+        let page =
+            read_agent_session_start_spaces_in(state, read_handle, caller, start_page()).await?;
+        if page.items.len() != 1 || page.next_cursor.is_some() || page.items[0].id != space_id_str {
+            return Ok(None);
+        }
+    }
+    Ok(Some(LockedDeliveryState {
+        person,
+        space,
+        sponsor_member,
+        agent_member,
+        admission,
+    }))
+}
+
+async fn verify_locked_delivery_members(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    ids: DeliveryIds,
+    members: Vec<member::Model>,
+) -> Result<(member::Model, member::Model), DeliveryError> {
+    let mut sponsor = None;
+    let mut agent = None;
+    for row in members {
+        if row.agent_id.is_none() && row.account_id == ids.person && row.state == "active" {
+            sponsor = Some(row);
+        } else if row.agent_id == Some(ids.agent) && row.account_id == ids.person {
+            agent = Some(row);
+        }
+    }
+    let agent_member = agent.ok_or(DeliveryError::NotFound)?;
+    if agent_member.state != "active" {
+        refuse_membership(tx, caller, &agent_member)
+            .await
+            .map_err(map_space_access_error)?;
+    }
+    let sponsor_member = sponsor.ok_or(DeliveryError::NotFound)?;
+    Ok((sponsor_member, agent_member))
+}
+
+async fn finish_delivery_write(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (mode, ids, tagged_key): (DeliveryMode, DeliveryIds, &str),
+    (agent, posts): (&AgentIdentity, bool),
+    locked: LockedDeliveryState,
+) -> Result<Option<SessionDelivery>, DeliveryError> {
+    let tx = write.transaction();
+    let state = write.state();
+    let personal_context = read_personal_context_for_delivery(
+        state,
+        tx,
+        caller,
+        (ids.tenant, locked.space.id, &locked.space.name),
+        (&locked.person, &locked.sponsor_member),
+    )
+    .await?;
+    let now = stored_time(state.now_millis()?)?;
+    let (existing, inserted, changed) = claim_delivery_row(
+        tx,
+        (ids, tagged_key),
+        (locked.space.id, locked.admission),
+        now,
+    )
+    .await?;
+    let deliver_start = mode == DeliveryMode::Direct || locked.agent_member.session_start_due;
+    if !deliver_start && !changed {
+        write.finish_without_record();
+        return Ok(None);
+    }
+    let delivery = build_delivery_result(
+        write,
+        caller,
+        (deliver_start, locked.space.id, &locked.person),
+        (agent, posts, personal_context),
+    )
+    .await?;
+    let mutated = persist_delivery_mutation(
+        write.transaction(),
+        (ids.tenant, locked.space.id, locked.admission, now),
+        locked.agent_member.id,
+        (inserted, changed, locked.agent_member.session_start_due),
+        existing,
+    )
+    .await?;
+    if mutated {
+        write.record(
+            WriteOperation::RecordSpaceContextDelivery,
+            &caller.tenant_id,
+            Vec::new(),
+        );
+    } else {
+        write.finish_without_record();
+    }
+    Ok(Some(delivery))
+}
+
+async fn build_delivery_result(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (deliver_start, space_id, sponsor): (bool, Uuid, &space_person::Model),
+    (agent, posts, personal_context): (&AgentIdentity, bool, Option<PersonalContextDelivery>),
+) -> Result<SessionDelivery, DeliveryError> {
+    let tx = write.transaction();
+    let state = write.state();
+    let read_handle = OperationHandle::Read(tx);
+    let authorized = check_space_unlocked(
+        OperationAccess::Read(read_handle),
+        caller,
+        &space_id.to_string(),
+        READ_ROLES,
+    )
+    .await
+    .map_err(map_space_access_error)?;
+    let part5 =
+        build_space_part5_in_transaction(tx, SpaceIdentity::from(authorized), personal_context)
+            .await?;
+    if !deliver_start {
+        return Ok(SessionDelivery::Context(Box::new(part5)));
+    }
+    let start =
+        assemble_session_start_in(state, read_handle, caller, (agent, sponsor, posts), part5)
+            .await?;
+    record_session_start_floor_in(write, caller, start.arrival_floor_seq).await?;
+    Ok(SessionDelivery::Start(Box::new(start)))
+}
+
+async fn claim_delivery_row(
+    tx: &DatabaseTransaction,
+    (ids, tagged_key): (DeliveryIds, &str),
+    (space_id, admission): (Uuid, Uuid),
+    now: DateTimeWithTimeZone,
+) -> Result<(Option<space_agent_delivery::Model>, bool, bool), DeliveryError> {
+    let key = DeliveryKey::builder()
+        .tenant_id(ids.tenant)
+        .agent_sign_in_id(ids.sign_in)
+        .agent_id(ids.agent)
+        .session_key(tagged_key)
+        .build();
+    let repo = SpaceAgentDeliveryRepository::builder()
+        .connection(tx)
+        .build();
+    let inserted = repo
+        .insert_if_absent(space_agent_delivery::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            tenant_id: Set(ids.tenant),
+            agent_sign_in_id: Set(ids.sign_in),
+            agent_id: Set(ids.agent),
+            session_key: Set(tagged_key.to_owned()),
+            space_id: Set(space_id),
+            agent_admission: Set(admission),
+            created_at: Set(now),
+            updated_at: Set(now),
+        })
+        .await?;
+    if inserted {
+        return Ok((None, true, true));
+    }
+    let row = repo
+        .lock_by_key(key)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("delivery row missing after insert conflict"))?;
+    let changed = pair_columns(&row) != (space_id, admission);
+    Ok((Some(row), false, changed))
+}
+
+async fn persist_delivery_mutation(
+    tx: &DatabaseTransaction,
+    (tenant_id, space_id, admission, now): (Uuid, Uuid, Uuid, DateTimeWithTimeZone),
+    agent_member_id: Uuid,
+    (inserted, changed, was_due): (bool, bool, bool),
+    existing: Option<space_agent_delivery::Model>,
+) -> Result<bool, DeliveryError> {
+    if changed && let Some(row) = existing {
+        SpaceAgentDeliveryRepository::builder()
+            .connection(tx)
+            .build()
+            .update(delivery_active_update(row, (space_id, admission), now))
+            .await?;
+    }
+    let cleared_due = if was_due {
+        MemberRepository::builder()
+            .connection(tx)
+            .build()
+            .clear_session_start_due(tenant_id, agent_member_id)
+            .await?
+    } else {
+        false
+    };
+    Ok(inserted || changed || cleared_due)
+}
+
+async fn assemble_session_start_in(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (agent, sponsor, posts): (&AgentIdentity, &space_person::Model, bool),
+    part5: SpacePart5,
+) -> Result<SessionStart, DeliveryError> {
+    let spaces = read_agent_session_start_spaces_in(state, handle, caller, start_page()).await?;
+    let admissions = read_agent_admissions_in(state, handle, caller, &agent.id).await?;
+    let pending = admissions
+        .into_iter()
+        .filter(|row| row.state == "pending")
+        .collect();
+    let part2 = read_agent_session_start_tasks_in(state, handle, caller).await?;
+    let waiting = read_agent_waiting_in(state, handle, caller, posts).await?;
+    let sign_in = caller
+        .agent_sign_in_id
+        .as_deref()
+        .ok_or(DeliveryError::NotFound)?;
+    let binding = SessionBinding {
+        connection: sign_in.to_owned(),
+        session: caller
+            .agent_session_key
+            .clone()
+            .unwrap_or_else(|| sign_in.to_owned()),
+        agent: agent.id.clone(),
+    };
+    let tail = part5.text.expose();
+    let text = match (part2.text.is_empty(), tail.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => part2.text,
+        (true, false) => tail.to_owned(),
+        (false, false) => format!("{}\n\n{tail}", part2.text),
+    };
+    Ok(SessionStart {
+        agent: agent.clone(),
+        sponsor: SessionSponsor {
+            id: sponsor.id.to_string(),
+            name: sponsor.name.clone(),
+        },
+        binding,
+        spaces: spaces.items,
+        pending,
+        tasks: part2.tasks,
+        more: part2.more,
+        waiting: waiting.clone(),
+        space_id: part5.space_id.unwrap_or_else(|| part5.space.id.clone()),
+        space_instruction: part5.space_instruction.unwrap_or_default(),
+        space: part5.space,
+        rules: part5.rules,
+        personal_context: part5.personal_context,
+        map: part5.map,
+        text: Secret::from(text),
+        arrival_floor_seq: waiting.arrival_floor_seq,
+    })
+}

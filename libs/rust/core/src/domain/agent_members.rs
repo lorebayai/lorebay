@@ -15,15 +15,15 @@ use super::space_access::tenant_space;
 use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{member, space, space_agent_approval, space_person_request};
-use crate::operation::{OperationAccess, object_refs};
+use crate::operation::{OperationAccess, OperationHandle, object_refs};
 use crate::repository::{
     AgentApprovalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
     SpaceRepository,
 };
 use crate::{
-    AgentIdentity, CallTarget, Caller, CallerError, HeldJoin, HostTarget, LibraryState,
-    RequestForm, RouteAsk, SpaceAccessError, SpaceIdentity, SpaceRole, Write, WriteOperation,
-    lock_tenant_for_write, person_by_id, read_role, require_live_tenant,
+    AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin, HostTarget,
+    LibraryState, RequestForm, RouteAsk, SpaceAccessError, SpaceIdentity, SpaceRole, Write,
+    WriteOperation, lock_tenant_for_write, person_by_id, read_role, require_live_tenant,
 };
 
 #[derive(Debug, Error)]
@@ -762,59 +762,84 @@ pub async fn read_agent_admissions(
             caller,
             "get_agent_admissions",
             CallTarget::None,
-            async |handle| {
-                require_live_tenant(handle.transaction(), &caller.tenant_id)
-                    .await
-                    .map_err(SpaceAccessError::from)?;
-                let spaces = SpaceRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .in_tenant(&caller.tenant_id)
-                    .await?;
-                let rows = MemberRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .agent_memberships(
-                        require_stored_id(agent)?,
-                        &spaces.iter().map(|space| space.id).collect::<Vec<_>>(),
-                    )
-                    .await?;
-                let approvals = AgentApprovalRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .for_members(&rows.iter().map(|row| row.id).collect::<Vec<_>>())
-                    .await?;
-                let names =
-                    host_names_for_approvals(handle.transaction(), &caller.tenant_id, &approvals)
-                        .await?;
-                let roles = MemberRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .by_spaces_and_account(
-                        &rows
-                            .iter()
-                            .map(|row| row.space_id)
-                            .collect::<BTreeSet<_>>()
-                            .into_iter()
-                            .collect::<Vec<_>>(),
-                        caller.person_id(),
-                    )
-                    .await?;
-                let mut results = Vec::new();
-                for row in rows {
-                    let space = spaces
-                        .iter()
-                        .find(|space| space.id == row.space_id)
-                        .ok_or(AgentMembershipError::NotFound)?;
-                    let admission = admission_from_rows(&row, &approvals, &space.name, &names)?;
-                    if can_read_admission(caller, &row, &admission, (&approvals, &roles)) {
-                        results.push(admission);
-                    }
-                }
-                Ok::<_, AgentMembershipError>(results)
-            },
+            async |handle| read_agent_admissions_unlocked(handle, caller, agent).await,
         )
         .await
+}
+
+pub(super) async fn read_agent_admissions_in(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    agent: &str,
+) -> Result<Vec<AgentAdmission>, AgentMembershipError> {
+    let call = CallContext {
+        caller,
+        operation: "get_agent_admissions".into(),
+        target: CallTarget::None,
+        person_add: None,
+        new_agent: false,
+    };
+    state
+        .allow_call(handle.transaction(), &call)
+        .await?
+        .map_err(AgentMembershipError::from)?;
+    read_agent_admissions_unlocked(handle, caller, agent).await
+}
+
+async fn read_agent_admissions_unlocked(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    agent: &str,
+) -> Result<Vec<AgentAdmission>, AgentMembershipError> {
+    require_live_tenant(handle.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let spaces = SpaceRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .in_tenant(&caller.tenant_id)
+        .await?;
+    let rows = MemberRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .agent_memberships(
+            require_stored_id(agent)?,
+            &spaces.iter().map(|space| space.id).collect::<Vec<_>>(),
+        )
+        .await?;
+    let approvals = AgentApprovalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .for_members(&rows.iter().map(|row| row.id).collect::<Vec<_>>())
+        .await?;
+    let names =
+        host_names_for_approvals(handle.transaction(), &caller.tenant_id, &approvals).await?;
+    let roles = MemberRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_spaces_and_account(
+            &rows
+                .iter()
+                .map(|row| row.space_id)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            caller.person_id(),
+        )
+        .await?;
+    let mut results = Vec::new();
+    for row in rows {
+        let space = spaces
+            .iter()
+            .find(|space| space.id == row.space_id)
+            .ok_or(AgentMembershipError::NotFound)?;
+        let admission = admission_from_rows(&row, &approvals, &space.name, &names)?;
+        if can_read_admission(caller, &row, &admission, (&approvals, &roles)) {
+            results.push(admission);
+        }
+    }
+    Ok::<_, AgentMembershipError>(results)
 }
 
 /// Resolves an ID or name to the pending join this person can decline.
@@ -2006,17 +2031,7 @@ async fn update_member_join_outcome(
         .by_id(member_id)
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
-    let mut membership = membership.into_active_model();
-    membership.state = Set(if approve { "active" } else { "declined" }.into());
-    if approve {
-        membership.admitted_at = Set(Some(now));
-    }
-    membership.updated_at = Set(now);
-    MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(membership)
-        .await?;
+    apply_agent_join_outcome(write.transaction(), &membership, approve, now).await?;
     if !approve {
         super::person_request_withdraw::withdraw_member_host_approvals(
             write,
@@ -2027,6 +2042,33 @@ async fn update_member_join_outcome(
         .await
         .map_err(anyhow::Error::from)?;
     }
+    Ok(())
+}
+
+pub(super) async fn apply_agent_join_outcome(
+    transaction: &DatabaseTransaction,
+    member: &member::Model,
+    approve: bool,
+    now: DateTimeWithTimeZone,
+) -> Result<(), DbErr> {
+    let was_pending = member.state == "pending";
+    let mut active = member.clone().into_active_model();
+    active.state = Set(if approve { "active" } else { "declined" }.into());
+    if approve {
+        active.admitted_at = Set(Some(now));
+        if was_pending {
+            active.agent_admission = Set(Some(Uuid::now_v7()));
+            active.session_start_due = Set(true);
+        }
+    } else {
+        active.session_start_due = Set(false);
+    }
+    active.updated_at = Set(now);
+    MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .update(active)
+        .await?;
     Ok(())
 }
 
@@ -2129,6 +2171,8 @@ async fn save_agent_membership(
         account_id: Set(require_stored_id(caller.person_id())?),
         agent_id: Set(Some(agent)),
         agent_name: Set(Some(input.agent.name.clone())),
+        agent_admission: Set(Some(Uuid::now_v7())),
+        session_start_due: Set(false),
         context_revision: Set(None),
         role: Set(role.as_str().into()),
         state: Set(state.into()),

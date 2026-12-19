@@ -341,6 +341,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskQuestion => "AskQuestion",
         WriteOperation::DeclineRequest => "DeclineRequest",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
+        WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddMember => "AddMember",
@@ -432,6 +433,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
         WriteOperation::RecordRequestPickup => None,
+        WriteOperation::RecordSpaceContextDelivery => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddMember => Some(MEMBER_ADDED),
         WriteOperation::AddPerson => Some(PERSON_ADDED),
@@ -565,6 +567,10 @@ pub(crate) async fn append_write_events(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive write-operation registry keeps every operation explicit"
+)]
 fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
     if record.metadata.get("membership_changed") != Some(&Value::Bool(true)) {
         return None;
@@ -572,7 +578,87 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
     match record.operation {
         WriteOperation::OkAgent => Some(MEMBER_CHANGED),
         WriteOperation::DeclineAgent => Some(MEMBER_REMOVED),
-        _ => None,
+        WriteOperation::AcceptTask
+        | WriteOperation::AddCheckpoint
+        | WriteOperation::AddMember
+        | WriteOperation::AddPerson
+        | WriteOperation::AddRequestReminders
+        | WriteOperation::AnswerRequest
+        | WriteOperation::ApprovePersonRequest
+        | WriteOperation::ApprovePersonalContextProposal
+        | WriteOperation::ApproveRequest
+        | WriteOperation::AskApproval
+        | WriteOperation::AskQuestion
+        | WriteOperation::BindAgentSession
+        | WriteOperation::CancelTask
+        | WriteOperation::ChangeKnowledgeEntry
+        | WriteOperation::ChangeLapsedClaims
+        | WriteOperation::ChangeMember
+        | WriteOperation::ChangeNotificationSettings
+        | WriteOperation::ChangePerson
+        | WriteOperation::ChangePersonGrants
+        | WriteOperation::ChangeProfile
+        | WriteOperation::ChangeQuietFlags
+        | WriteOperation::ChangeSpace
+        | WriteOperation::ChangeTask
+        | WriteOperation::ChangeTenant
+        | WriteOperation::ClaimTask
+        | WriteOperation::CompleteAgentFile
+        | WriteOperation::CreateAccount
+        | WriteOperation::CreateAgentSignIn
+        | WriteOperation::CreateCliSignIn
+        | WriteOperation::CreateKnowledgeEntry
+        | WriteOperation::CreateSession
+        | WriteOperation::CreateSetupLink
+        | WriteOperation::CreateSpace
+        | WriteOperation::CreateTask
+        | WriteOperation::CreateTenant
+        | WriteOperation::DeclinePersonalContextProposal
+        | WriteOperation::DeclineRequest
+        | WriteOperation::DeclineTask
+        | WriteOperation::DeleteAccount
+        | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteExpiredAuthorizationCodes
+        | WriteOperation::DeleteExpiredConsentHandOffs
+        | WriteOperation::DeleteExpiredDeviceSignInRequests
+        | WriteOperation::DeleteExpiredSignIns
+        | WriteOperation::DeleteKnowledgeEntry
+        | WriteOperation::DeletePersonalContext
+        | WriteOperation::DeleteReplacedRefreshTokens
+        | WriteOperation::DeleteSession
+        | WriteOperation::DeleteTask
+        | WriteOperation::DeleteTenant
+        | WriteOperation::DeleteUnusedClients
+        | WriteOperation::DisconnectAgent
+        | WriteOperation::DisconnectSignIn
+        | WriteOperation::EndAbandonedStores
+        | WriteOperation::FinishTask
+        | WriteOperation::JoinSpace
+        | WriteOperation::LinkFile
+        | WriteOperation::MarkInboxRead
+        | WriteOperation::MarkUnusedAgentSignIn
+        | WriteOperation::PassPersonRequest
+        | WriteOperation::ProposePersonalContext
+        | WriteOperation::RecordRequestPickup
+        | WriteOperation::RecordSpaceContextDelivery
+        | WriteOperation::RefuseAgentFile
+        | WriteOperation::RegisterAgentFile
+        | WriteOperation::RejectPersonRequest
+        | WriteOperation::RemoveAgent
+        | WriteOperation::RemoveMember
+        | WriteOperation::RemovePerson
+        | WriteOperation::ReturnTask
+        | WriteOperation::ReviewTask
+        | WriteOperation::RevisePersonRequest
+        | WriteOperation::RollBackKnowledgeEntry
+        | WriteOperation::RotateJoinCode
+        | WriteOperation::RuleKnowledge
+        | WriteOperation::SetPersonalContext
+        | WriteOperation::StartTask
+        | WriteOperation::SubmitPersonRequest
+        | WriteOperation::VerifyTask
+        | WriteOperation::WithdrawPersonRequest
+        | WriteOperation::WithdrawRequest => None,
     }
 }
 

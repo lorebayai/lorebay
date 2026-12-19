@@ -396,6 +396,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AskQuestion
         | WriteOperation::DeclineRequest
         | WriteOperation::RecordRequestPickup
+        | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::BindAgentSession
         | WriteOperation::CreateAgentSignIn
         | WriteOperation::DeclineAgent

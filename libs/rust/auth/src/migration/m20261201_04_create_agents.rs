@@ -19,6 +19,7 @@ impl MigrationTrait for Migration {
         manager.create_table(agent_sign_in_agent()).await?;
         manager.create_table(agent_session()).await?;
         manager.create_table(agent_session_space()).await?;
+        manager.create_table(space_agent_delivery()).await?;
         manager.create_table(consent_hand_off()).await?;
         manager.create_table(oauth_code()).await?;
         manager.create_table(refresh_token_history()).await?;
@@ -26,6 +27,13 @@ impl MigrationTrait for Migration {
         for definition in agent_indexes() {
             manager.create_index(definition).await?;
         }
+        manager
+            .create_index(index(
+                "space_agent_delivery_tenant_id_space_id_idx",
+                SpaceAgentDelivery::Table,
+                [SpaceAgentDelivery::TenantId, SpaceAgentDelivery::SpaceId],
+            ))
+            .await?;
         Ok(())
     }
 }
@@ -613,6 +621,65 @@ fn add_agent_session_space_foreign_keys(table: &mut TableCreateStatement) {
                 .to(Space::Table, (Space::TenantId, Space::Id))
                 .on_delete(ForeignKeyAction::NoAction),
         );
+}
+
+fn space_agent_delivery() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceAgentDelivery::Table)
+        .col(uuid(SpaceAgentDelivery::Id).primary_key())
+        .col(uuid(SpaceAgentDelivery::TenantId))
+        .col(uuid(SpaceAgentDelivery::AgentSignInId))
+        .col(uuid(SpaceAgentDelivery::AgentId))
+        .col(text(SpaceAgentDelivery::SessionKey))
+        .check((
+            "space_agent_delivery_session_key_check",
+            length(SpaceAgentDelivery::SessionKey).lte(258),
+        ))
+        .col(uuid(SpaceAgentDelivery::SpaceId))
+        .col(uuid(SpaceAgentDelivery::AgentAdmission))
+        .col(timestamp_with_time_zone(SpaceAgentDelivery::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceAgentDelivery::UpdatedAt))
+        .index(
+            Index::create()
+                .name("space_agent_delivery_tenant_sign_in_agent_session_key")
+                .unique()
+                .col(SpaceAgentDelivery::TenantId)
+                .col(SpaceAgentDelivery::AgentSignInId)
+                .col(SpaceAgentDelivery::AgentId)
+                .col(SpaceAgentDelivery::SessionKey),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_agent_delivery_tenant_sign_in_agent_fkey")
+                .from(
+                    SpaceAgentDelivery::Table,
+                    (
+                        SpaceAgentDelivery::TenantId,
+                        SpaceAgentDelivery::AgentSignInId,
+                        SpaceAgentDelivery::AgentId,
+                    ),
+                )
+                .to(
+                    AgentSignInAgent::Table,
+                    (
+                        AgentSignInAgent::TenantId,
+                        AgentSignInAgent::AgentSignInId,
+                        AgentSignInAgent::AgentId,
+                    ),
+                )
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_agent_delivery_tenant_id_space_id_fkey")
+                .from(
+                    SpaceAgentDelivery::Table,
+                    (SpaceAgentDelivery::TenantId, SpaceAgentDelivery::SpaceId),
+                )
+                .to(Space::Table, (Space::TenantId, Space::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .to_owned()
 }
 
 fn consent_hand_off() -> TableCreateStatement {

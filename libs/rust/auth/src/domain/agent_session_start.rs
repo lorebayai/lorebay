@@ -72,7 +72,7 @@ pub async fn read_space_session_start(
         .await?;
     let part5 = read_space_knowledge_part5(&state.library, &caller, &space.id).await?;
     record_session_space_receipt(state, &caller, session, &part5).await;
-    let text = compose_session_text(&part2.text, Some(&part5.text));
+    let text = compose_session_text(&part2.text, Some(part5.text.expose()));
     Ok(json!({
         "agent": agent,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},
@@ -337,7 +337,7 @@ async fn named_start(
             TargetSpaceStart::Pending(pending_response) => {
                 return Ok(pending_response);
             }
-            TargetSpaceStart::Part5(part5) => Some(part5),
+            TargetSpaceStart::Part5(part5) => Some(*part5),
         },
         None => None,
     };
@@ -407,7 +407,7 @@ async fn active_start_response(
 }
 
 enum TargetSpaceStart {
-    Part5(SpacePart5),
+    Part5(Box<SpacePart5>),
     Pending(Value),
 }
 
@@ -439,9 +439,9 @@ async fn resolve_target_part5(
             admission,
         ))));
     }
-    Ok(TargetSpaceStart::Part5(
+    Ok(TargetSpaceStart::Part5(Box::new(
         read_space_knowledge_part5(&state.library, caller, space_id).await?,
-    ))
+    )))
 }
 
 fn pending_start_response(pending: &[lorebay_core::AgentAdmission]) -> Value {
@@ -463,7 +463,7 @@ fn attach_part5_or_prompt(
     (agent_name, sponsor_name): (&str, &str),
 ) {
     if let Some(part5) = part5 {
-        let text = compose_session_text(part2_text, Some(&part5.text));
+        let text = compose_session_text(part2_text, Some(part5.text.expose()));
         response["space"] = json!(part5.space);
         response["rules"] = json!(part5.rules);
         response["map"] = json!(part5.map);

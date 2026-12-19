@@ -254,18 +254,27 @@ pub async fn record_session_start_floor(
         .run_write(async |write| {
             write.begin_server_operation()?;
             super::space_access::check_active_person(write.handle(), caller).await?;
-            open_session_cursor(write, caller).await?;
-            let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
-            let repo = AgentArrivalRepository::builder()
-                .connection(write.transaction())
-                .build();
-            let ack = required_ack(&repo, key).await?;
-            repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
-                .await?;
+            record_session_start_floor_in(write, caller, floor_seq).await?;
             write.finish_without_record();
             Ok::<_, PersonRequestError>(())
         })
         .await
+}
+
+pub(super) async fn record_session_start_floor_in(
+    write: &mut crate::Write<'_>,
+    caller: &Caller,
+    floor_seq: i64,
+) -> Result<(), PersonRequestError> {
+    open_session_cursor(write, caller).await?;
+    let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
+    let repo = AgentArrivalRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let ack = required_ack(&repo, key).await?;
+    repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
+        .await?;
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

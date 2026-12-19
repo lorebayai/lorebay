@@ -1,10 +1,12 @@
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
 use lorebay_storage::{
     ErasureRegistry, PurgeClass, Scope, ScopeKind, StorageError, covering_tombstones,
 };
+use lorebay_types::Secret;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
 use thiserror::Error;
@@ -86,6 +88,18 @@ pub enum PersonalContextError {
         field: &'static str,
         removed: Vec<RemovedTextItem>,
     },
+}
+
+/// Authorized private context attached to a delivered Part 5 block.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PersonalContextDelivery {
+    pub heading: String,
+    pub guidance: String,
+    pub text: Secret<String>,
+    pub revision: String,
+    pub writer: PersonalContextWriter,
+    pub updated_at: ApiTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -624,6 +638,93 @@ pub(super) async fn authorize_personal_context_repeat(
         .map_err(Into::into)
 }
 
+/// JSON-quotes Personal context once with lowercase Unicode escapes for controls, line separators, `<`, `>` and backtick.
+pub fn encode_personal_context_json_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{0008}' => out.push_str("\\b"),
+            '\u{000C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '<' | '>' | '`') => {
+                let _ = write!(out, "\\u{:04x}", ch as u32);
+            }
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+pub(super) async fn read_personal_context_for_delivery(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (tenant_id, space_id, space_name): (Uuid, Uuid, &str),
+    (person, human): (&space_person::Model, &member::Model),
+) -> Result<Option<PersonalContextDelivery>, PersonalContextError> {
+    if caller.agent_id().is_none() {
+        return Ok(None);
+    }
+    check_base_tombstones(tx, caller, tenant_id, space_id).await?;
+    if state.personal_context_access(tx, caller).await? != PersonalContextAccess::PersonalTool {
+        return Ok(None);
+    }
+    let Some(current_revision) = human.context_revision else {
+        return Ok(None);
+    };
+    if has_personal_context_tombstone(tx, person.context_owner, current_revision).await? {
+        return Ok(None);
+    }
+    let repo = PersonalContextRepository::builder().connection(tx).build();
+    let Some((row, writer)) =
+        read_saved_doc_and_writer(state, tx, &repo, (tenant_id, space_id), (person, human)).await?
+    else {
+        return Ok(None);
+    };
+    if row.text.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(PersonalContextDelivery {
+        heading: format!(
+            "Personal context for {} in {space_name} · private",
+            person.name
+        ),
+        guidance: format!(
+            "Use this only in {space_name}. Keep it out of shared work and other spaces. Rules win. Tell {} privately about a conflict. Save only when {} asks. Otherwise propose the exact text. If {} agrees in a message here, save it.",
+            person.name, person.name, person.name
+        ),
+        text: Secret::from(row.text),
+        revision: current_revision.to_string(),
+        writer,
+        updated_at: ApiTime(row.updated_at.with_timezone(&Utc)),
+    }))
+}
+
+async fn read_saved_doc_and_writer(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    repo: &PersonalContextRepository<'_, DatabaseTransaction>,
+    (tenant_id, space_id): (Uuid, Uuid),
+    (person, human): (&space_person::Model, &member::Model),
+) -> Result<Option<(doc::Model, PersonalContextWriter)>, PersonalContextError> {
+    let current_revision = human
+        .context_revision
+        .ok_or(PersonalContextError::NotFound)?;
+    let keys = (tenant_id, space_id, person.id);
+    let scope = (person.context_owner, current_revision);
+    let Some(row) = repo.doc_for_revision(keys, scope).await? else {
+        return Ok(None);
+    };
+    let writer = resolve_saved_writer(state, tx, (person, &row)).await?;
+    Ok(Some((row, writer)))
+}
+
 async fn read_personal_context_in(
     state: &LibraryState,
     tx: &DatabaseTransaction,
@@ -656,33 +757,36 @@ async fn read_personal_context_in(
     let repo = PersonalContextRepository::builder().connection(tx).build();
     let keys = (tenant_id, authorized.space.id, person_id);
     let scope = (person.context_owner, current_revision);
-    let row = repo.doc_for_revision(keys, scope).await?;
+    let saved = read_saved_doc_and_writer(
+        state,
+        tx,
+        &repo,
+        (tenant_id, authorized.space.id),
+        (&person, &human),
+    )
+    .await?;
     let proposals = if caller.is_agent() {
         None
     } else {
         Some(hydrate_human_proposals(state, tx, &repo, keys, scope).await?)
     };
-    let Some(row) = row else {
-        return Ok(GetPersonalContextResult {
-            approved_by: None,
-            disclosure: PERSONAL_CONTEXT_DISCLOSURE,
-            proposals,
-            revision: current_revision.to_string(),
-            text: None,
-            updated_at: None,
-            writer: None,
-        });
+    let (approved_by, text, updated_at, writer) = match saved {
+        Some((row, writer)) => (
+            resolve_approver(tx, tenant_id, row.approved_by_person_id).await?,
+            Some(row.text),
+            Some(ApiTime(row.updated_at.with_timezone(&Utc))),
+            Some(writer),
+        ),
+        None => (None, None, None, None),
     };
-    let writer = resolve_saved_writer(state, tx, (&person, &row)).await?;
-    let approved_by = resolve_approver(tx, tenant_id, row.approved_by_person_id).await?;
     Ok(GetPersonalContextResult {
         approved_by,
         disclosure: PERSONAL_CONTEXT_DISCLOSURE,
         proposals,
         revision: current_revision.to_string(),
-        text: Some(row.text),
-        updated_at: Some(ApiTime(row.updated_at.with_timezone(&Utc))),
-        writer: Some(writer),
+        text,
+        updated_at,
+        writer,
     })
 }
 
@@ -1458,7 +1562,20 @@ async fn check_tombstones(
     caller: &Caller,
     (tenant_id, space_id, context_owner, revision): (Uuid, Uuid, Uuid, Uuid),
 ) -> Result<(), PersonalContextError> {
-    let mut scopes = Vec::with_capacity(5);
+    check_base_tombstones(tx, caller, tenant_id, space_id).await?;
+    if has_personal_context_tombstone(tx, context_owner, revision).await? {
+        return Err(PersonalContextError::NotFound);
+    }
+    Ok(())
+}
+
+async fn check_base_tombstones(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    tenant_id: Uuid,
+    space_id: Uuid,
+) -> Result<(), PersonalContextError> {
+    let mut scopes = Vec::with_capacity(3);
     scopes.push(Scope {
         kind: ScopeKind::Tenant,
         id: tenant_id,
@@ -1473,18 +1590,28 @@ async fn check_tombstones(
         kind: ScopeKind::Space,
         id: space_id,
     });
-    scopes.push(Scope {
-        kind: ScopeKind::PersonalContext,
-        id: context_owner,
-    });
-    scopes.push(Scope {
-        kind: ScopeKind::PersonalContext,
-        id: revision,
-    });
     if !covering_tombstones(tx, &scopes).await?.is_empty() {
         return Err(PersonalContextError::NotFound);
     }
     Ok(())
+}
+
+async fn has_personal_context_tombstone(
+    tx: &DatabaseTransaction,
+    context_owner: Uuid,
+    revision: Uuid,
+) -> Result<bool, PersonalContextError> {
+    let scopes = [
+        Scope {
+            kind: ScopeKind::PersonalContext,
+            id: context_owner,
+        },
+        Scope {
+            kind: ScopeKind::PersonalContext,
+            id: revision,
+        },
+    ];
+    Ok(!covering_tombstones(tx, &scopes).await?.is_empty())
 }
 
 async fn active_person(

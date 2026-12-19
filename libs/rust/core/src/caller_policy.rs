@@ -205,6 +205,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AskQuestion
             | WriteOperation::DeclineRequest
             | WriteOperation::RecordRequestPickup
+            | WriteOperation::RecordSpaceContextDelivery
             | WriteOperation::BindAgentSession
             | WriteOperation::CreateAgentSignIn
             | WriteOperation::DeclineAgent
@@ -353,7 +354,7 @@ pub async fn space_of_target(
     }))
 }
 
-async fn target_space_row(
+pub(crate) async fn target_space_row(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     target: CallTarget<'_>,

@@ -162,6 +162,8 @@ pub(super) struct AuthHarness {
 pub(super) struct CommitHold {
     target: AtomicUsize,
     count: AtomicUsize,
+    write_attempts: AtomicUsize,
+    pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     entered: Notify,
     aborted: Mutex<Option<oneshot::Sender<()>>>,
 }
@@ -989,6 +991,21 @@ impl CommitHold {
         self.count.store(0, Ordering::Release);
         self.target.store(nth, Ordering::Release);
         receiver
+    }
+
+    pub fn reset_write_attempts(&self) {
+        self.write_attempts.store(0, Ordering::Release);
+    }
+
+    pub fn write_attempts(&self) -> usize {
+        self.write_attempts.load(Ordering::Acquire)
+    }
+
+    pub fn pause_next_write(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        *self.pause.lock().unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
+        (entered_rx, resume_tx)
     }
 
     pub async fn wait_entered(&self) -> Result<()> {
@@ -1900,7 +1917,20 @@ impl DatabaseTransactions for RecordingTransactions {
     }
 
     fn begin_write(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
-        Box::pin(async { Ok(self.database.begin_write().await?) })
+        Box::pin(async {
+            self.hold.write_attempts.fetch_add(1, Ordering::AcqRel);
+            let pause = self
+                .hold
+                .pause
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some((entered, resume)) = pause {
+                let _ = entered.send(());
+                let _ = resume.await;
+            }
+            Ok(self.database.begin_write().await?)
+        })
     }
 
     fn commit_write<'a>(

@@ -243,6 +243,7 @@ async fn finish_agent_scope(
                 .build()
                 .delete_tenant(tenant_id)
                 .await?;
+            lorebay_core::delete_tenant_agent_deliveries(transaction, tenant_id).await?;
             crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
                 .connection(transaction)
                 .build()

@@ -447,6 +447,7 @@ pub(super) enum SpaceTaskVerifiedOutcome {
 pub(super) enum Member {
     AccountId,
     AdmittedAt,
+    AgentAdmission,
     AgentId,
     AgentName,
     ContextRevision,
@@ -456,6 +457,7 @@ pub(super) enum Member {
     RemovedAt,
     RemovedCause,
     Role,
+    SessionStartDue,
     SpaceId,
     State,
     Table,

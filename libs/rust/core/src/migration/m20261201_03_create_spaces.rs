@@ -97,6 +97,8 @@ fn member() -> TableCreateStatement {
         .col(uuid(Member::AccountId))
         .col(uuid_null(Member::AgentId))
         .col(text_null(Member::AgentName))
+        .col(uuid_null(Member::AgentAdmission))
+        .col(boolean(Member::SessionStartDue).default(false))
         .col(text(Member::State))
         .col(text(Member::Role))
         .col(timestamp_with_time_zone_null(Member::AdmittedAt))
@@ -120,6 +122,23 @@ fn member_checks_and_keys(table: &mut TableCreateStatement) {
                 .or(length(Member::AgentName).between(1, 100)),
         ))
         .check((
+            "member_agent_admission_check",
+            Expr::col(Member::AgentId)
+                .is_null()
+                .and(Expr::col(Member::AgentAdmission).is_null())
+                .or(Expr::col(Member::AgentId)
+                    .is_not_null()
+                    .and(Expr::col(Member::AgentAdmission).is_not_null())),
+        ))
+        .check((
+            "member_session_start_due_check",
+            Expr::col(Member::SessionStartDue)
+                .eq(false)
+                .or(Expr::col(Member::AgentId)
+                    .is_not_null()
+                    .and(Expr::col(Member::State).eq("active"))),
+        ))
+        .check((
             "member_state_check",
             Expr::col(Member::State).is_in(["active", "pending", "declined", "removed"]),
         ))
@@ -136,7 +155,12 @@ fn member_checks_and_keys(table: &mut TableCreateStatement) {
                     .is_not_null()
                     .and(Expr::col(Member::ContextRevision).is_null())),
         ))
-        .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]))
+        .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]));
+    member_keys(table);
+}
+
+fn member_keys(table: &mut TableCreateStatement) {
+    table
         .index(
             Index::create()
                 .name("member_tenant_id_id_key")

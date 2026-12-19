@@ -307,8 +307,10 @@ impl McpServer {
         }
         attach_field(&mut result, "rules", json!(part5.rules));
         attach_field(&mut result, "map", json!(part5.map));
-        if !part5.text.is_empty() {
-            result.content.push(ContentBlock::text(part5.text));
+        if !part5.text.expose().is_empty() {
+            result
+                .content
+                .push(ContentBlock::text(part5.text.expose().clone()));
         }
         result
     }

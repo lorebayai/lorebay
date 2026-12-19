@@ -281,6 +281,7 @@ macro_rules! isolation_sweep {
             AskQuestion => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/ask"),
             DeclineRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline"),
             RecordRequestPickup => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
+            RecordSpaceContextDelivery => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             SubmitPersonRequest => $crate::IsolationWriteDriver::Tool("propose_knowledge"),
             VerifyTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify"),
             WithdrawRequest => $crate::IsolationWriteDriver::Tool("withdraw_request"),

@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use lorebay_types::Secret;
+use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -12,6 +14,7 @@ use super::agent_waiting::SESSION_START_OPERATION;
 use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
 use super::knowledge_input::derive_knowledge_display_name;
+use super::personal_context::{PersonalContextDelivery, encode_personal_context_json_string};
 use super::space_access::{READ_ROLES, check_space};
 use super::stored::stored_id;
 use super::{KnowledgeError, SpaceIdentity};
@@ -60,9 +63,18 @@ pub struct SpacePart5 {
     #[serde(skip_serializing)]
     #[builder(default = None)]
     pub admitted_at: Option<DateTimeWithTimeZone>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_instruction: Option<String>,
     pub rules: Vec<SessionRule>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub personal_context: Option<PersonalContextDelivery>,
     pub map: KnowledgeMap,
-    pub text: String,
+    pub text: Secret<String>,
 }
 
 /// Reads part 5 (live Rules in path order and the 200-line collapsed Knowledge map) for a space.
@@ -81,44 +93,83 @@ pub async fn read_space_knowledge_part5(
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
                 let space_id = authorized.space.id.to_string();
                 let admitted_at = authorized.admitted_at;
-                let repository = KnowledgeRepository::builder()
-                    .connection(handle.transaction())
-                    .build();
-                let rule_rows = repository.rules_full(&space_id).await?;
-                let map_rows = repository.map_entries(&space_id).await?;
-                let rules = rule_rows
-                    .into_iter()
-                    .map(|row| SessionRule {
-                        id: row.id.to_string(),
-                        key: format_key(KeyKind::Knowledge, row.number),
-                        name: display_name_or_derived(&row.path, row.display_name.as_deref()),
-                        path: row.path,
-                        summary: row.summary,
-                        content: row.content,
-                        ending: RULE_AGENT_ENDING.to_owned(),
-                    })
-                    .collect::<Vec<_>>();
-                let entries = map_rows
-                    .into_iter()
-                    .map(|row| MapEntryInput {
-                        path: row.path,
-                        display_name: row.display_name,
-                        summary: row.summary,
-                        rule: row.rule,
-                    })
-                    .collect::<Vec<_>>();
-                let map = build_knowledge_map(&entries, MAP_LINE_LIMIT);
-                let text = render_part5_text(&rules, &map);
+                let (rules, map) =
+                    read_part5_rules_and_map(handle.transaction(), &space_id).await?;
+                let text = Secret::from(render_part5_text(None, &rules, None, &map));
                 Ok(SpacePart5 {
                     space: SpaceIdentity::from(authorized),
                     admitted_at,
+                    space_id: None,
+                    space_instruction: None,
                     rules,
+                    personal_context: None,
                     map,
                     text,
                 })
             },
         )
         .await
+}
+
+pub(super) async fn build_space_part5_in_transaction(
+    transaction: &DatabaseTransaction,
+    space: SpaceIdentity,
+    personal_context: Option<PersonalContextDelivery>,
+) -> Result<SpacePart5, KnowledgeError> {
+    let (rules, map) = read_part5_rules_and_map(transaction, &space.id).await?;
+    let instruction = format!(
+        "You are working in {}. Stop using Personal context from any other space.",
+        space.name
+    );
+    let text = Secret::from(render_part5_text(
+        Some(&instruction),
+        &rules,
+        personal_context.as_ref(),
+        &map,
+    ));
+    Ok(SpacePart5 {
+        space_id: Some(space.id.clone()),
+        space_instruction: Some(instruction),
+        space,
+        admitted_at: None,
+        rules,
+        personal_context,
+        map,
+        text,
+    })
+}
+
+async fn read_part5_rules_and_map(
+    transaction: &DatabaseTransaction,
+    space_id: &str,
+) -> Result<(Vec<SessionRule>, KnowledgeMap), KnowledgeError> {
+    let repository = KnowledgeRepository::builder()
+        .connection(transaction)
+        .build();
+    let rule_rows = repository.rules_full(space_id).await?;
+    let map_rows = repository.map_entries(space_id).await?;
+    let rules = rule_rows
+        .into_iter()
+        .map(|row| SessionRule {
+            id: row.id.to_string(),
+            key: format_key(KeyKind::Knowledge, row.number),
+            name: display_name_or_derived(&row.path, row.display_name.as_deref()),
+            path: row.path,
+            summary: row.summary,
+            content: row.content,
+            ending: RULE_AGENT_ENDING.to_owned(),
+        })
+        .collect::<Vec<_>>();
+    let entries = map_rows
+        .into_iter()
+        .map(|row| MapEntryInput {
+            path: row.path,
+            display_name: row.display_name,
+            summary: row.summary,
+            rule: row.rule,
+        })
+        .collect::<Vec<_>>();
+    Ok((rules, build_knowledge_map(&entries, MAP_LINE_LIMIT)))
 }
 
 /// Checks in one lock-free read transaction whether a target belongs to an active space whose current admission Part 5 the session has not yet received.
@@ -228,13 +279,34 @@ fn build_knowledge_map(entries: &[MapEntryInput], line_limit: usize) -> Knowledg
     }
 }
 
-/// Renders part 5 words: every Rule's full text in path order (omitted when empty), then the map.
-fn render_part5_text(rules: &[SessionRule], map: &KnowledgeMap) -> String {
-    let mut sections = Vec::with_capacity(rules.len() + usize::from(!map.text.is_empty()));
+/// Renders part 5 words: space switch instruction, Rules in path order, private Personal context, then map.
+pub(super) fn render_part5_text(
+    space_instruction: Option<&str>,
+    rules: &[SessionRule],
+    personal_context: Option<&PersonalContextDelivery>,
+    map: &KnowledgeMap,
+) -> String {
+    let mut sections = Vec::with_capacity(
+        usize::from(space_instruction.is_some())
+            + rules.len()
+            + usize::from(personal_context.is_some())
+            + usize::from(!map.text.is_empty()),
+    );
+    if let Some(instruction) = space_instruction {
+        sections.push(instruction.to_owned());
+    }
     for rule in rules {
         sections.push(format!(
             "{} ({}) — {}\n\n{}\n\n{}",
             rule.path, rule.key, rule.summary, rule.content, rule.ending
+        ));
+    }
+    if let Some(context) = personal_context {
+        sections.push(format!(
+            "{}\n{}\n{}",
+            context.heading,
+            encode_personal_context_json_string(context.text.expose()),
+            context.guidance
         ));
     }
     if !map.text.is_empty() {

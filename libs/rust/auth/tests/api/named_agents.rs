@@ -7248,8 +7248,8 @@ async fn verify_short_sign_in_keeps_thirty_day_agent(
     db: &super::helpers::TestDatabase,
 ) -> Result<()> {
     let one_hour = Duration::from_secs(3_600);
-    let (harness, auth) =
-        setup_retention_org_with_window(db, past_org_id(1), "org-a", one_hour).await?;
+    let org = past_org_id(1);
+    let (harness, auth) = setup_retention_org_with_window(db, org, "org-a", one_hour).await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;
@@ -7259,9 +7259,35 @@ async fn verify_short_sign_in_keeps_thirty_day_agent(
     let (_, s1) = connect_client_for_retention(&auth, token(&person)?, "Iso Short").await?;
     let sid1 = token_sid(&s1)?.to_string();
     let alpha = join_agent_id(&auth, &prompt, &s1, "IsoAgent").await?;
+    let agent_caller = super::helpers::resolve_agent(&harness.parts, token(&s1)?)
+        .await?
+        .context("resolved agent caller")?;
+    let delivered = lorebay_core::deliver_session(
+        &auth.library,
+        &agent_caller,
+        CallTarget::Space("team"),
+        lorebay_core::DeliveryRequest::builder()
+            .mode(lorebay_core::DeliveryMode::Ordinary)
+            .selection(lorebay_core::DeliveryAgentSource::Implicit)
+            .build(),
+    )
+    .await?;
+    assert!(
+        matches!(delivered, Some(lorebay_core::SessionDelivery::Context(_))),
+        "first delivery records a row before retention runs"
+    );
+    assert_eq!(
+        count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
+        1
+    );
     disconnect_agent_ok(&auth, token(&person)?, &alpha).await?;
     harness.clock.set(t0 + Duration::from_secs(7_200));
     sweep_auth_retention(&harness, &auth, "org-a", one_hour, (&person, &sid1)).await?;
+    assert_eq!(
+        count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
+        0,
+        "retention deletes delivery rows before parent sign-in links"
+    );
     assert_agent_kept_then_expired(&harness, &auth, &person, &alpha, t0).await
 }
 
@@ -7374,8 +7400,8 @@ async fn verify_handoff_pre_sweep_expired_tool_omitted(
     db: &super::helpers::TestDatabase,
 ) -> Result<()> {
     let one_hour = Duration::from_secs(3_600);
-    let (harness, auth) =
-        setup_retention_org_with_window(db, past_org_id(1), "org-a", one_hour).await?;
+    let org = past_org_id(1);
+    let (harness, auth) = setup_retention_org_with_window(db, org, "org-a", one_hour).await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;
@@ -7883,6 +7909,53 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
                 .build(),
         )
         .await?;
+        let _ = harness.take_records();
+        harness.hold.reset_write_attempts();
+        let delivery_request = lorebay_core::DeliveryRequest::builder()
+            .mode(lorebay_core::DeliveryMode::Ordinary)
+            .selection(lorebay_core::DeliveryAgentSource::Implicit)
+            .session(Some("delivery-budget".to_owned()))
+            .build();
+        let first_delivery = lorebay_core::deliver_session(
+            &auth.library,
+            &caller,
+            CallTarget::Space("team"),
+            delivery_request.clone(),
+        )
+        .await?;
+        assert!(
+            matches!(
+                first_delivery,
+                Some(lorebay_core::SessionDelivery::Context(_))
+            ),
+            "fresh session receives Part 5 without spending the write budget"
+        );
+        let delivery_records: Vec<_> = harness.take_records().into_iter().flatten().collect();
+        assert_eq!(delivery_records.len(), 1);
+        assert_eq!(
+            delivery_records[0].operation,
+            WriteOperation::RecordSpaceContextDelivery
+        );
+        assert!(delivery_records[0].refs.is_empty());
+        assert!(delivery_records[0].metadata.is_empty());
+        assert!(delivery_records[0].event_kind.is_none());
+        assert_eq!(count_delivery_events(&auth.database, org).await?, 0);
+        harness.hold.reset_write_attempts();
+        let repeat_delivery = lorebay_core::deliver_session(
+            &auth.library,
+            &caller,
+            CallTarget::Space("team"),
+            delivery_request,
+        )
+        .await?;
+        assert!(repeat_delivery.is_none());
+        assert_eq!(
+            harness.hold.write_attempts(),
+            0,
+            "steady repeat delivery must not begin a write transaction"
+        );
+        assert!(harness.take_records().is_empty());
+        assert_eq!(count_delivery_events(&auth.database, org).await?, 0);
         for seconds in [10, 59] {
             harness.clock.set(t0 + Duration::from_secs(seconds));
             let response = auth
@@ -7973,9 +8046,151 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
             next.key, "F-2",
             "refused uploads create no store or file key"
         );
+        assert_eq!(
+            count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
+            1
+        );
+        lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
+        assert_eq!(
+            count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
+            0,
+            "tenant deletion clears delivery rows before deleting sign-in links"
+        );
+        assert!(
+            read_space(&auth.library, &owner, "team").await.is_err(),
+            "deleted tenant loses space access"
+        );
         Ok(())
     })
     .await
+}
+
+async fn count_tenant_table_rows(
+    database: &lorebay_database::Database,
+    table: &str,
+    tenant_id: Uuid,
+) -> Result<i64> {
+    let query = Query::select()
+        .expr_as(Expr::col(Alias::new("id")).count(), Alias::new("total"))
+        .from(Alias::new(table))
+        .and_where(Expr::col(Alias::new("tenant_id")).eq(tenant_id))
+        .to_owned();
+    let row = database
+        .connection()
+        .query_one(&query)
+        .await?
+        .context("missing count row")?;
+    Ok(row.try_get("", "total")?)
+}
+
+async fn count_delivery_events(
+    database: &lorebay_database::Database,
+    tenant_id: Uuid,
+) -> Result<i64> {
+    let query = Query::select()
+        .expr_as(Expr::col(Alias::new("id")).count(), Alias::new("total"))
+        .from(Alias::new("event"))
+        .and_where(Expr::col(Alias::new("tenant_id")).eq(tenant_id))
+        .and_where(Expr::col(Alias::new("operation")).eq("RecordSpaceContextDelivery"))
+        .to_owned();
+    let row = database
+        .connection()
+        .query_one(&query)
+        .await?
+        .context("missing event count row")?;
+    Ok(row.try_get("", "total")?)
+}
+
+#[tokio::test]
+async fn record_space_context_delivery_refuses_revoked_access() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+        let first = connection(&auth, token(&person)?, "Workbench").await?;
+        join_agent_id(&auth, &prompt, &first, "Harbor").await?;
+        link_second_sign_in(&auth, &person, &prompt, "Harbor").await?;
+        let agent_caller = super::helpers::resolve_agent(&parts, token(&first)?)
+            .await?
+            .context("resolved agent caller")?;
+        read_space(&auth.library, &agent_caller, "team").await?;
+        let (entered, resume) = harness.hold.pause_next_write();
+        let library = auth.library.clone();
+        let delivery = tokio::spawn(async move {
+            lorebay_core::deliver_session(
+                &library,
+                &agent_caller,
+                CallTarget::Space("team"),
+                lorebay_core::DeliveryRequest::builder()
+                    .mode(lorebay_core::DeliveryMode::Ordinary)
+                    .selection(lorebay_core::DeliveryAgentSource::Implicit)
+                    .build(),
+            )
+            .await
+        });
+        entered.await.context("delivery reached begin_write")?;
+        disconnect_sign_in_ok(&auth, token(&person)?, &token_sid(&first)?.to_string()).await?;
+        let _ = resume.send(());
+        let error = delivery
+            .await
+            .context("delivery task panicked")?
+            .expect_err("revoked sign-in must be refused");
+        assert_eq!(error.code(), "agent_sign_in.ended");
+        assert_eq!(
+            count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
+            0,
+            "revoked delivery writes no row"
+        );
+        Ok(())
+    })
+    .await
+}
+
+async fn link_second_sign_in(
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+    prompt: &SpaceJoinPrompt,
+    agent_name: &str,
+) -> Result<()> {
+    let browser = create_browser_session(auth, "alice").await?;
+    let (second_client, second_code) = super::helpers::register_and_authorize_with(
+        auth,
+        token(person)?,
+        json!({
+            "client_name": "Workbench",
+            "redirect_uris": [OAUTH_REDIRECT],
+            "token_endpoint_auth_method": "none",
+        }),
+    )
+    .await?;
+    let second = response_json(
+        exchange_code_response(auth, &second_client, &second_code).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    join(
+        auth,
+        token(&second)?,
+        (&prompt.space.id, &prompt.join_code),
+        agent_name,
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let waiting = join(
+        auth,
+        token(&second)?,
+        (&prompt.space.id, &prompt.join_code),
+        agent_name,
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    confirm(auth, token(&browser)?, &waiting, "connect").await?;
+    Ok(())
 }
 
 #[derive(Default)]

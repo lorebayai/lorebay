@@ -59,48 +59,75 @@ pub async fn read_agent_waiting(
             caller,
             SESSION_START_OPERATION,
             CallTarget::None,
-            async |handle| {
-                check_active_person(handle, caller).await?;
-                let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-                let now = super::request_decide::database_now(handle.transaction()).await?;
-                let eligible = WaitingRequestRepository::builder()
-                    .now(now)
-                    .connection(handle.transaction())
-                    .tenant(caller.tenant_id.as_str())
-                    .person(caller.person_id())
-                    .access(WaitingAccess::EligibleSponsor)
-                    .build()
-                    .sponsor_spaces()
-                    .await?;
-                let allowed = readable_waiting_spaces(
-                    state,
-                    handle.transaction(),
-                    caller,
-                    SESSION_START_OPERATION,
-                    &eligible,
-                )
-                .await?;
-                let (requests, readable, elsewhere) = waiting_requests(
-                    (handle, &state.settings().request_kinds),
-                    caller,
-                    &allowed,
-                    now,
-                )
-                .await?;
-                let arrival_floor_seq = AgentArrivalRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .max_seq(require_stored_id(&caller.tenant_id)?)
-                    .await?;
-                format_agent_waiting(
-                    (state, handle.transaction(), caller),
-                    (&agent.name, generic),
-                    (requests, readable, elsewhere, arrival_floor_seq),
-                )
-                .await
-            },
+            async |handle| read_agent_waiting_unlocked(state, handle, caller, generic).await,
         )
         .await
+}
+
+pub(super) async fn read_agent_waiting_in(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    generic: bool,
+) -> Result<AgentWaiting, PersonRequestError> {
+    let call = CallContext {
+        caller,
+        operation: SESSION_START_OPERATION.into(),
+        target: CallTarget::None,
+        person_add: None,
+        new_agent: false,
+    };
+    state
+        .allow_call(handle.transaction(), &call)
+        .await?
+        .map_err(PersonRequestError::from)?;
+    read_agent_waiting_unlocked(state, handle, caller, generic).await
+}
+
+async fn read_agent_waiting_unlocked(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    generic: bool,
+) -> Result<AgentWaiting, PersonRequestError> {
+    check_active_person(handle, caller).await?;
+    let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
+    let now = super::request_decide::database_now(handle.transaction()).await?;
+    let eligible = WaitingRequestRepository::builder()
+        .now(now)
+        .connection(handle.transaction())
+        .tenant(caller.tenant_id.as_str())
+        .person(caller.person_id())
+        .access(WaitingAccess::EligibleSponsor)
+        .build()
+        .sponsor_spaces()
+        .await?;
+    let allowed = readable_waiting_spaces(
+        state,
+        handle.transaction(),
+        caller,
+        SESSION_START_OPERATION,
+        &eligible,
+    )
+    .await?;
+    let (requests, readable, elsewhere) = waiting_requests(
+        (handle, &state.settings().request_kinds),
+        caller,
+        &allowed,
+        now,
+    )
+    .await?;
+    let arrival_floor_seq = AgentArrivalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .max_seq(require_stored_id(&caller.tenant_id)?)
+        .await?;
+    format_agent_waiting(
+        (state, handle.transaction(), caller),
+        (&agent.name, generic),
+        (requests, readable, elsewhere, arrival_floor_seq),
+    )
+    .await
 }
 
 async fn format_agent_waiting(

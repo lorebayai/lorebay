@@ -215,6 +215,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     ) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::State, Expr::value("removed"))
+            .col_expr(Column::SessionStartDue, Expr::value(false))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
             .col_expr(Column::RemovedCause, Expr::value(cause))
             .col_expr(Column::RemovedActorName, Expr::value(actor))
@@ -230,6 +231,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     pub async fn end_agents(&self, ids: &[Uuid], now: i64) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::State, Expr::value("removed"))
+            .col_expr(Column::SessionStartDue, Expr::value(false))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
             .filter(Column::Id.is_in(ids.iter().copied()))
             .filter(Column::AgentId.is_not_null())
@@ -275,6 +277,36 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         person_id: Uuid,
         agent_id: Option<Uuid>,
     ) -> Result<Vec<Model>, DbErr> {
+        self.lock_member_pair(
+            (tenant_id, space_id),
+            (person_id, agent_id),
+            (LockType::NoKeyUpdate, LockType::Share),
+        )
+        .await
+    }
+
+    /// Locks candidate sponsor (`FOR SHARE`) and agent (`FOR UPDATE`) member rows in ascending ID order.
+    pub async fn lock_delivery_members(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        person_id: Uuid,
+        agent_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.lock_member_pair(
+            (tenant_id, space_id),
+            (person_id, Some(agent_id)),
+            (LockType::Share, LockType::Update),
+        )
+        .await
+    }
+
+    async fn lock_member_pair(
+        &self,
+        (tenant_id, space_id): (Uuid, Uuid),
+        (person_id, agent_id): (Uuid, Option<Uuid>),
+        (human_lock, agent_lock): (LockType, LockType),
+    ) -> Result<Vec<Model>, DbErr> {
         let mut filter = Condition::any().add(
             Condition::all()
                 .add(Column::AccountId.eq(person_id))
@@ -298,18 +330,32 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         for (member_id, row_agent) in candidates {
             let mut query = Entity::find_by_id(member_id).filter(Column::TenantId.eq(tenant_id));
             if postgres {
-                let lock = if row_agent.is_some() {
-                    LockType::Share
+                query = query.lock(if row_agent.is_some() {
+                    agent_lock
                 } else {
-                    LockType::NoKeyUpdate
-                };
-                query = query.lock(lock);
+                    human_lock
+                });
             }
             if let Some(row) = query.one(self.connection).await? {
                 locked.push(row);
             }
         }
         Ok(locked)
+    }
+
+    pub async fn clear_session_start_due(
+        &self,
+        tenant_id: Uuid,
+        member_id: Uuid,
+    ) -> Result<bool, DbErr> {
+        let updated = Entity::update_many()
+            .col_expr(Column::SessionStartDue, Expr::value(false))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::Id.eq(member_id))
+            .filter(Column::SessionStartDue.eq(true))
+            .exec(self.connection)
+            .await?;
+        Ok(updated.rows_affected > 0)
     }
 
     pub async fn rotate_context_revision(

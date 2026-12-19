@@ -28,6 +28,9 @@ pub(crate) use person_request::{
 };
 pub(crate) use personal_context::PersonalContextRepository;
 pub(crate) use space::SpaceRepository;
+pub(crate) use space_agent_delivery::{
+    DeliveryKey, SpaceAgentDeliveryRepository, delivery_active_update, pair_columns,
+};
 pub(crate) use space_slug::SpaceSlugRepository;
 pub(crate) use task::{NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository};
 pub(crate) use task_result::TaskResultRepository;
@@ -56,6 +59,7 @@ mod person;
 mod person_request;
 mod personal_context;
 mod space;
+mod space_agent_delivery;
 mod space_slug;
 mod task;
 mod task_result;

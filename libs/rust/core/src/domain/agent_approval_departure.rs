@@ -207,14 +207,7 @@ async fn finish_join(
             .by_id(decisions[0].member_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("join membership is missing"))?;
-        let mut member = member.into_active_model();
-        member.state = Set("active".into());
-        member.admitted_at = Set(Some(now));
-        member.updated_at = Set(now);
-        MemberRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(member)
+        super::agent_members::apply_agent_join_outcome(write.transaction(), &member, true, now)
             .await?;
     }
     if let Some(agent_id) = parent.requester_agent_id {
