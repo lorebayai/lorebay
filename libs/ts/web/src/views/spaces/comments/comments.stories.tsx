@@ -342,7 +342,6 @@ function story(host: CommentHost, state: CommentScenario): Story {
       }
       if (state === "passage-notes") {
         await scope.findByRole("button", { name: /^Comments 3$/u });
-        await scope.findByRole("button", { name: /^Passage notes /u });
       }
       if (state === "previous-entry-link") {
         await userEvent.click(

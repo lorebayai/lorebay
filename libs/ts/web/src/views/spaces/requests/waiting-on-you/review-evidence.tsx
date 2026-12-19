@@ -318,7 +318,7 @@ export function ResultReview({
       <Title className={css.title}>Result version {result.version}</Title>
       <p>{result.headline}</p>
       {asked.length > 0 && (
-        <section className={css.asked} aria-label="Asked">
+        <div className={css.asked}>
           <AskedHeading className={css.askedTitle}>Asked</AskedHeading>
           <ul className={css.askedList} role="list">
             {asked.map(({ text, passage }, index) => (
@@ -344,7 +344,7 @@ export function ResultReview({
             {pipsStates.length > 0 && <span aria-hidden="true">·</span>}
             <span>{checksWords}</span>
           </div>
-        </section>
+        </div>
       )}
       <div className={css.sections}>
         <EvidenceSection

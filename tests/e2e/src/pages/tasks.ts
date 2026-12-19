@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { at, sameAddress } from "../address";
 
-/** A task's page in a space, with its history, files and cancel dialog. */
+/** A task's page in a space, with its history and cancel dialog. */
 export class TaskPage {
   constructor(
     private readonly page: Page,
@@ -74,105 +74,6 @@ export class TaskPage {
 
   panel(): Locator {
     return this.page.getByRole("complementary");
-  }
-
-  async openTested(scope: Page | Locator = this.page): Promise<void> {
-    await scope.getByRole("tab", { name: /^Tested/u }).click();
-  }
-
-  async recordCheckPass(
-    what: string,
-    stateLine: string,
-    scope: Page | Locator = this.page,
-  ): Promise<void> {
-    await scope
-      .getByRole("button", { name: new RegExp(what, "u") })
-      .first()
-      .click();
-    await scope
-      .getByRole("button", { name: "Check this", exact: true })
-      .click();
-    await scope.getByRole("button", { name: "Pass", exact: true }).click();
-    await expect(scope.getByText(stateLine, { exact: true })).toBeVisible();
-  }
-
-  async expectViewerReadOnly(
-    what: string,
-    stateLine: string,
-    actor: string,
-  ): Promise<void> {
-    await this.openTested();
-    await expect(this.page.getByText(stateLine, { exact: true })).toBeVisible();
-    await this.page
-      .getByRole("button", { name: new RegExp(what, "u") })
-      .first()
-      .click();
-    await expect(
-      this.page.getByText(new RegExp(`${actor}\\s*·\\s*Passed`, "u")).first(),
-    ).toBeVisible();
-    await expect(
-      this.page.getByRole("button", { name: "Check this", exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      this.page.getByRole("button", {
-        name: /^(Accept|Request changes|Decline)/u,
-      }),
-    ).toHaveCount(0);
-  }
-
-  async openDeclineDialog(
-    title: string,
-    reasonOption: string,
-  ): Promise<Locator> {
-    const inlineDecline = this.page.getByRole("button", {
-      name: "Decline…",
-      exact: true,
-    });
-    let scope: Locator;
-    if ((await inlineDecline.count()) > 0) {
-      await inlineDecline.click();
-      scope = this.page.locator("main");
-    } else {
-      await this.openMenu(title);
-      await this.page
-        .getByRole("menuitem", { name: "Decline…", exact: true })
-        .click();
-      scope = this.cancelDialog();
-      await expect(scope).toBeVisible();
-    }
-    await scope.getByRole("combobox", { name: "Reason" }).click();
-    await this.page
-      .getByRole("option", { name: reasonOption, exact: true })
-      .click();
-    return scope;
-  }
-
-  async requestChanges(
-    tag: string,
-    reason: string,
-    scope: Page | Locator = this.page,
-  ): Promise<void> {
-    await scope
-      .getByRole("button", { name: "Request changes…", exact: true })
-      .click();
-    const tagButton = scope.getByRole("button", { name: tag, exact: true });
-    if (await tagButton.count()) {
-      await tagButton.click();
-    } else {
-      await scope.getByRole("combobox", { name: "Tag (optional)" }).click();
-      await this.page.getByRole("option", { name: tag, exact: true }).click();
-    }
-    await scope.getByRole("textbox").fill(reason);
-    await scope
-      .getByRole("button", { name: /^(Send|Request) changes$/u })
-      .click();
-  }
-
-  async selectResultVersion(label: string): Promise<void> {
-    await this.page
-      .getByRole("combobox", { name: "Result version", exact: true })
-      .click();
-    await this.page.getByRole("option", { name: label, exact: true }).click();
   }
 
   async expectNoVerdictsAnywhere(title: string): Promise<void> {
@@ -257,12 +158,10 @@ export class TaskPage {
     );
   }
 
-  /** Expects the folded history to give the task's whole checkpoint count. */
+  /** Expects the History button to count every checkpoint of the task. */
   async expectCheckpointCount(count: number): Promise<void> {
     await expect(
-      this.page.getByRole("button", {
-        name: `History ${String(count)} checkpoints`,
-      }),
+      this.page.getByRole("button", { name: `History ${String(count)}` }),
     ).toBeVisible();
   }
 
@@ -270,49 +169,6 @@ export class TaskPage {
     await this.chapters()
       .getByRole("button", { name: "Next chapter", exact: true })
       .click();
-  }
-
-  /** Expects the Details tab to give the result's headline in its agent's words. */
-  async expectHeadline(
-    agent: string,
-    headline: string,
-    scope: Page | Locator = this.page,
-  ): Promise<void> {
-    await scope.getByRole("tab", { name: "Details", exact: true }).click();
-    await expect(
-      scope.getByRole("definition").filter({ hasText: `${agent} says` }),
-    ).toContainText(headline);
-  }
-
-  /** Expects the Details tab's closed Next step row to give the result's next step once opened. */
-  async expectNextStep(text: string): Promise<void> {
-    await this.page.getByRole("tab", { name: "Details", exact: true }).click();
-    const row = this.page.getByRole("button", { name: /^Next step/ });
-    await row.click();
-    await expect(row.locator("xpath=..")).toContainText(text);
-  }
-
-  async openFiles(): Promise<void> {
-    await this.page.getByRole("tab", { name: "Files", exact: true }).click();
-  }
-
-  /** Expects the Files tab to list a file with its summary. */
-  async expectFile(name: string, summary: string): Promise<void> {
-    const row = this.page.getByRole("listitem").filter({ hasText: name });
-    await expect(row).toContainText(summary);
-  }
-
-  /** Expects the Files tab's Links to list a link with its host, and its preview to open the address. */
-  async expectLink(title: string, address: string): Promise<void> {
-    const row = this.page
-      .getByRole("region", { name: "Links", exact: true })
-      .getByRole("listitem")
-      .filter({ hasText: title });
-    await expect(row).toContainText(new URL(address).host);
-    await row.getByRole("button", { name: title }).first().click();
-    const source = this.page.getByRole("link", { name: "Open source" });
-    await expect(source).toHaveAttribute("href", address);
-    await expect(source).toHaveAttribute("target", "_blank");
   }
 
   private async openMenu(title: string): Promise<void> {

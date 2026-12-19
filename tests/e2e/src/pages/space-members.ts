@@ -28,31 +28,6 @@ export class SpaceMembersPage {
     ).toBeVisible();
   }
 
-  async expectAddPeoplePerson(candidateName: string): Promise<void> {
-    await this.page.getByRole("button", { name: "Add people" }).click();
-    const dialog = this.page.getByRole("dialog");
-    await expect(dialog).toBeVisible();
-    await dialog
-      .getByLabel("Find a person", { exact: true })
-      .fill(candidateName);
-    const picker = dialog.getByRole("combobox", {
-      name: "Person",
-      exact: true,
-    });
-    if (await picker.isVisible()) {
-      await picker.click();
-      await this.page
-        .getByRole("option", { name: candidateName, exact: true })
-        .first()
-        .click();
-    }
-    await expect(
-      dialog.getByText(candidateName, { exact: true }).first(),
-    ).toBeVisible();
-    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(dialog).toHaveCount(0);
-  }
-
   private memberButton(name: string): Locator {
     return this.page.getByRole("button", {
       name: new RegExp(`^${escapeRegExp(name)}(?:\\s|$)`, "u"),

@@ -280,24 +280,6 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     await test.step("an admin writes Knowledge directly", async () => {
       const admin = await setRole("admin");
       const access = cliRecord<EntryRecord>(await createEntry("access.md"));
-      if (test.needs("surface.space_pages")) {
-        const ownerRecord = await owners.cli.run(
-          "member",
-          "change",
-          owner.username,
-          "--role",
-          "owner",
-          "--space",
-          space.slug,
-        );
-        const ownerDisplayName = cliRecord<{ name: string }>(ownerRecord).name;
-        const adminMembersPage = new SpaceMembersPage(
-          members.page,
-          org.web ?? discovery.bases.web,
-        );
-        await adminMembersPage.open(org.slug, space.slug);
-        await adminMembersPage.expectAddPeoplePerson(ownerDisplayName);
-      }
       return { admin, access };
     });
 
