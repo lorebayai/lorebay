@@ -184,7 +184,9 @@ export {
   type AuditLogExportProps,
 } from "./people/audit-log/audit-log-export";
 export {
+  AuditLogPager,
   AuditLogView,
+  type AuditLogPagerProps,
   type AuditLogViewProps,
 } from "./people/audit-log/audit-log-view";
 export type {

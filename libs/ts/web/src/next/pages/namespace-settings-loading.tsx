@@ -44,7 +44,7 @@ export default function NamespaceSettingsLoading() {
   const restrictedTo = context?.frame.restrictedTo ?? null;
   const spaces = context?.frame.spaces ?? [];
 
-  if (auditLog && !phone) {
+  if (auditLog) {
     return (
       <AuditLogClient
         namespace={{ id: slug, slug, name }}

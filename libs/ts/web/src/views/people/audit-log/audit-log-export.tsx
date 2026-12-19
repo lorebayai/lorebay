@@ -55,6 +55,7 @@ export function AuditLogExport({
       />
       <Button
         ref={button}
+        className={styles.exportButton}
         type="button"
         variant="secondary"
         loading={pending}
