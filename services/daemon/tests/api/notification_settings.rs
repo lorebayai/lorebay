@@ -296,7 +296,6 @@ async fn receive_digest_email(
 }
 
 fn configure_email(c: &mut Value, url: &Url, issuer: Option<&Value>, act: bool, digest: &str) {
-    c["release"]["inbox"] = json!(true);
     c["bases"]["web"] = json!("https://lorebay.example.com");
     c["notifications"]["unsubscribe_keys"] = json!({"1": KEY_B64});
     c["timers"]["digest"] = json!(digest);

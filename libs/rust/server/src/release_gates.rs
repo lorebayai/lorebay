@@ -54,7 +54,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("single_key_shortcuts"), false),
     (Surface("notifications"), true),
     (Surface("unsubscribe"), true),
-    (Surface("inbox"), false),
+    (Surface("inbox"), true),
     (Surface("me_tab"), true),
     (Surface("live"), true),
     (Surface("presence"), true),

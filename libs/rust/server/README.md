@@ -69,13 +69,12 @@ moon run root:entities-check-server
 | `live.bus` | `in_process` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database; single-role Postgres with `in_process` refuses start, naming `live.bus` ([live](../live/README.md)) |
 | `jobs.leases` | `in_process` | `in_process` serves one process with both roles. `postgres` needs a Postgres `database_url`. Several processes on one Postgres database, split by role or each with both, need `postgres` in every process. One role alone on Postgres with `in_process` refuses the start, naming `jobs.leases`. Several with both roles start without it, since a process can't see the others, but each then runs every leased job itself |
 | `http`, `telemetry` | Each crate's defaults | HTTP proxies and telemetry |
-| `notifier`, `notifications`, `previews` | Empty | Owning crate's configuration |
+| `notifier`, `notifications`, `previews` | Empty | Owning crate's config (`notifications`/`unsubscribe`/`inbox` on; `/v1/me/notification-settings` checks auth before email; `/inbox` & `{update}` `web_api`+`inbox`, counts & mark-read Internal, Public 404) |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 
-Default-off surfaces: `account_deletion`, `appearance`, `single_key_shortcuts`, `inbox`,
-`personal_spaces` (`notifications`/`unsubscribe` on; `/v1/me/notification-settings` checks
-auth before email; `/inbox` & `{update}` `web_api`+`inbox`, counts & mark-read Internal, Public 404).
+Default-off surfaces: `account_deletion`, `appearance`, `single_key_shortcuts`,
+`personal_spaces`.
 Previews stay off discovery (`release.*previews` warn); public paths 501 without `exit_code`.
 
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.

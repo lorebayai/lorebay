@@ -279,7 +279,6 @@ async fn setup_email_server() -> (lorebay_testkit::MailStub, Server, Value, Valu
         ("bob", api_helpers::TEST_PASSWORD),
     ];
     let server = Server::configured_with_users(&users, |c| {
-        c["release"]["inbox"] = json!(true);
         c["notifier"] = json!({"adapter": "mailgun", "activity_from": "act@act.example.com", "activity_key": "act-k", "mailgun_api_url": url.as_str()});
     })
     .await;
