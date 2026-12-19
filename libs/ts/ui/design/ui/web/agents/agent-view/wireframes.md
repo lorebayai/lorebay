@@ -17,7 +17,12 @@ run", which first asks "For which space?" when the agent works in
 several, from the prompt menu.
 
 Each connected tool's line also says whether it posts in a shared team
-channel, and who said so: you or the tool.
+channel, and who said so: you or the tool. For the sponsor, each live
+sign-in also says "Receives Personal context" or "No Personal context",
+with "If where the tool posts changes, disconnect it and connect it again."
+as a second line below it. Both are left out for an admin who isn't the
+sponsor. Ended sign-ins carry neither. The Today card's activity strip
+names shared writes today and shared writes today by hour.
 
 While an agent has one live tool, that tool is a plain line, and
 Disconnect covers it. A tool that carries another agent adds "shared with

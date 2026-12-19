@@ -102,6 +102,14 @@ export const PanelPhone: Story = {
   ...story("panel", true),
   name: "Side panel on a phone",
 };
+export const NotSponsor: Story = {
+  ...story("not-sponsor"),
+  name: "Not the sponsor",
+};
+export const NotSponsorPhone: Story = {
+  ...story("not-sponsor", true),
+  name: "Not the sponsor on a phone",
+};
 export const Phone: Story = { ...story("phone", true), name: "Phone" };
 export const PhoneWorking: Story = {
   ...story("phone-working", true),

@@ -42,7 +42,8 @@ function consentData(state: ConsentStoryState) {
     state === "choose-posting" ||
     state === "posts-privately" ||
     state === "posts-shared" ||
-    state === "declared-shared";
+    state === "declared-shared" ||
+    state === "declared-private";
 
   if (state === "short" || state === "worst-case") {
     const data =
@@ -64,9 +65,11 @@ function consentData(state: ConsentStoryState) {
         ? consentTools.cursor
         : state === "unknown-terms"
           ? { ...consentTools.cursor, terms: undefined }
-          : choices
-            ? consentTools.ledger
-            : consentTools.codex;
+          : state === "declared-private"
+            ? consentTools.codex
+            : choices
+              ? consentTools.ledger
+              : consentTools.codex;
   return { tool, request, choices, org: consentFixture.org };
 }
 
@@ -181,7 +184,9 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
             posting:
               state === "declared-shared"
                 ? { kind: "declared", value: "shared" }
-                : { kind: "choose", value: posting, onChange: setPosting },
+                : state === "declared-private"
+                  ? { kind: "declared", value: "private" }
+                  : { kind: "choose", value: posting, onChange: setPosting },
           }
         : { ...prompt };
       break;

@@ -184,6 +184,7 @@ export const consentStates = {
   "posts-privately": "Only to you",
   "posts-shared": "In a shared team channel",
   "declared-shared": "Declared shared channel",
+  "declared-private": "Verified personal tool",
   slow: "Slow",
   offline: "Offline",
   loading: "Loading",

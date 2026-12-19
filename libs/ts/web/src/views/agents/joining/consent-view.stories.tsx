@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { action } from "storybook/actions";
+import { expect } from "storybook/test";
 import {
   consentFixture,
   consentTools,
@@ -162,6 +163,20 @@ export const AddedAgentPhone: Story = {
 export const ChoosePosting: Story = {
   ...story("choose-posting"),
   name: "Choose where the tool posts",
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("radio", { name: "Only to you" }));
+    await expect(
+      canvas.getByText(
+        "This tool gets your Personal context automatically in each space its agent joins.",
+      ),
+    ).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("radio", { name: "In a shared team channel" }),
+    );
+    await expect(
+      canvas.getByText("This connection gets no Personal context."),
+    ).toBeVisible();
+  },
 };
 export const ChoosePostingPhone: Story = {
   ...story("choose-posting", true),
@@ -193,6 +208,15 @@ export const DeclaredShared: Story = {
 export const DeclaredSharedPhone: Story = {
   ...story("declared-shared", true),
   name: "Shared channel declared by the tool on a phone",
+};
+
+export const DeclaredPrivate: Story = {
+  ...story("declared-private"),
+  name: "Verified personal tool",
+};
+export const DeclaredPrivatePhone: Story = {
+  ...story("declared-private", true),
+  name: "Verified personal tool on a phone",
 };
 
 export const Slow: Story = { ...story("slow"), name: "Slow" };

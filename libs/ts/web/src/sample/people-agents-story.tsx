@@ -138,8 +138,14 @@ function startingSelection(
 
   phone: boolean,
 ): Selection {
-  if (mode === "viewer-detail" || mode === "details")
+  if (
+    mode === "viewer-detail" ||
+    mode === "details" ||
+    mode === "details-served"
+  )
     return { kind: "agent", id: moss.id };
+  if (mode === "details-one-signin")
+    return { kind: "agent", id: larkRecord.id };
   if (mode === "reconnect") return { kind: "agent", id: tern.id };
   if (mode === "waiting-on-another" && phone)
     return { kind: "agent", id: cedar.id };
@@ -695,23 +701,27 @@ export function PeopleAgentsStory({
         reconnect: () => {
           openJoin("connect", record);
         },
-        toolDisconnects: Object.fromEntries(
-          record.signsIn
-            .filter(
-              ({ sharedWith }) =>
-                sharedWith?.length || record.signsIn.length > 1,
-            )
-            .map((item) => [
-              item.id,
-              () => {
-                setDisconnect({
-                  kind: item.sharedWith?.length ? "shared" : "sign-in",
-                  recordId: id,
-                  itemId: item.id,
-                });
-              },
-            ]),
-        ),
+        ...(mode === "details-served"
+          ? {}
+          : {
+              toolDisconnects: Object.fromEntries(
+                record.signsIn
+                  .filter(
+                    ({ sharedWith }) =>
+                      sharedWith?.length || record.signsIn.length > 1,
+                  )
+                  .map((item) => [
+                    item.id,
+                    () => {
+                      setDisconnect({
+                        kind: item.sharedWith?.length ? "shared" : "sign-in",
+                        recordId: id,
+                        itemId: item.id,
+                      });
+                    },
+                  ]),
+              ),
+            }),
       }),
     };
   }

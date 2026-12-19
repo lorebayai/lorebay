@@ -29,8 +29,8 @@ function AgentActivityStrip({
   const peakHour = hours[peak];
   const label =
     total && peakHour
-      ? `${name} today: ${count(total, "write")}, most at ${peakHour.time}`
-      : `${name} wrote nothing today`;
+      ? `${name} today: ${count(total, "shared write")}, most at ${peakHour.time}`
+      : `${name} made no shared writes today`;
 
   if (!hours.length) return null;
 
@@ -125,7 +125,7 @@ function AgentActivityStrip({
       >
         {selected && (
           <>
-            <strong>{count(selected.writes, "write")}</strong>
+            <strong>{count(selected.writes, "shared write")}</strong>
             <span>{selected.time}</span>
           </>
         )}

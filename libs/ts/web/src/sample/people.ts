@@ -248,7 +248,14 @@ export const sampleRoster = [
     spaces: [crew],
     task: launchNote,
     request: launchQuestion,
-    signsIn: [{ id: "chatgpt", tool: "ChatGPT", used: "25 min ago" }],
+    signsIn: [
+      {
+        id: "chatgpt",
+        tool: "ChatGPT",
+        used: "25 min ago",
+        personalContext: true,
+      },
+    ],
     activity: activity([0, 2, 1, 5, 3, 2]),
     spendToday: "On a subscription",
     usage: {
@@ -273,8 +280,14 @@ export const sampleRoster = [
         tool: "Claude Code",
         used: "now",
         sharedWith: ["Tern"],
+        personalContext: true,
       },
-      { id: "claude-old", tool: "Claude Code", used: "Nov 24" },
+      {
+        id: "claude-old",
+        tool: "Claude Code",
+        used: "Nov 24",
+        personalContext: false,
+      },
     ],
     activity: activity([0, 1, 3, 6, 5, 4]),
     spendToday: "$3.40",

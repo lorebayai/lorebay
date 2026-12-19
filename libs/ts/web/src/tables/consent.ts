@@ -49,7 +49,10 @@ type ConsentWords = {
     canDoWork: string;
     passOnAnswers: string;
     receivesLabel: string;
-    receivesDetail: string;
+    receivesDetail: (personal: boolean) => string;
+    personalDisclosure: string;
+    noPersonalContext: string;
+    privateWarning: string;
     retention: (tool: string) => string;
   };
   loading: string;
@@ -128,8 +131,13 @@ export const consentWords = {
       "do work and propose edits, never approve its own work, in the spaces it joins",
     passOnAnswers: "; pass on your answers, in your words",
     receivesLabel: "Receives",
-    receivesDetail:
-      "what it reads there: the Rules, the Knowledge index, tasks, requests and the files it reads, on your authority",
+    receivesDetail: (personal) =>
+      `what it reads there: the Rules, ${personal ? "your Personal context, " : ""}the Knowledge index, tasks, requests and the files it reads, on your authority`,
+    personalDisclosure:
+      "This tool gets your Personal context automatically in each space its agent joins.",
+    noPersonalContext: "This connection gets no Personal context.",
+    privateWarning:
+      "Choose this only if nobody else reads this tool's replies; choosing it for a shared channel can expose your Personal context.",
     retention: (tool) =>
       `Lorebay can't check how long ${tool} keeps it or whether it trains on it.`,
   },

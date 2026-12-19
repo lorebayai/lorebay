@@ -7,13 +7,20 @@ The My agents screen's text wireframes, one state per heading. [Agents screens](
 Lark’s question about the launch note leads the roster at
 `/agents`. Each row starts with the agent’s tile, tool mark and name.
 The line below carries its current activity or waiting question. Today’s
-writes sit at the right on one scale, and spend appears in the opened
-record. The header menu holds Disconnect all in Rowanfield.
+shared writes sit at the right on one scale, and spend appears in the
+opened record. The header menu holds Disconnect all in Rowanfield.
 
 Opening Lark’s question keeps the task name on the row and shows the
 exact question with the Inbox answers below it. A preset answer stays
 held for 10 seconds with Undo. The disconnected group shows Briar and
 the action Bring Briar back.
+
+An opened record gives each of your live sign-ins “· Receives Personal
+context” or “· No Personal context” after when it was used. It also gives
+each live sign-in the note “If where the tool posts changes, disconnect
+it and connect it again.” beside its Disconnect control when one is
+shown. When the agent has one sign-in, the note sits beside “Disconnect
+{name}…”. Ended sign-ins carry neither.
 
 Where track record is released, it adds "7 of 9 first time" to the
 opened record and a Track record section before its controls, including
@@ -101,7 +108,8 @@ The chevron opens the agent. Each row’s chevron and ⋯ menu are 44×44 and
 sit side by side without overlapping. The dock opens either the join
 sheet or the waiting decision pane, with answers pinned at the foot. The
 list ends in the workspace footer, so its last card scrolls fully above
-the Review dock.
+the Review dock. An opened record keeps the same Personal context label
+and reconnect note on a phone.
 
 From six agents, chips in words, such as "1 to answer", "1 failed" and "4
 working", sit above the rows, with the group headings.
@@ -111,6 +119,10 @@ Stories in Storybook
 - Agent list and waiting on a phone
 - The agent list on a phone
 - Agent details on a phone
+- Agent details from the served page
+- Agent details from the served page on a phone
+- Agent details with one sign-in
+- Agent details with one sign-in on a phone
 - My agents on a phone
 - Roster on a phone
 - Waiting on you on a phone
