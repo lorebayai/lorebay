@@ -273,7 +273,6 @@ function RegistryPhoneExample() {
           sections={[
             { id: "agents", label: "Agents", icon: Bot, href: "#agents" },
           ]}
-          computerOnly={["Agents"]}
           onFollow={(event) => {
             event.preventDefault();
             setIndex(false);

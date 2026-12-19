@@ -61,18 +61,3 @@
 .sheet .copy[role="menuitem"] > svg {
   color: var(--color-on-surface-muted);
 }
-
-.computer {
-  display: flex;
-  align-items: start;
-  gap: 10px;
-  margin: 0;
-  padding: var(--space-xs) var(--menu-item-padding);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.computerIcon {
-  flex: none;
-  margin-block-start: 2px;
-}

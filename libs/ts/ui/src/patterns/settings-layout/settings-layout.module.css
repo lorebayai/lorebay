@@ -619,12 +619,6 @@
   padding: var(--space-xs) var(--space-sm);
 }
 
-.indexCaption {
-  padding-inline: var(--space-sm);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
-}
-
 .indexCount {
   display: inline-flex;
   align-items: center;

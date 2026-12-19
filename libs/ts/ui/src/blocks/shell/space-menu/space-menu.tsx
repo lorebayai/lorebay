@@ -28,8 +28,7 @@ export type SpaceMenuProps = {
 };
 
 export type SpaceMenuFootProps = Pick<SpaceMenuProps, "onLeave"> & {
-  /** Adds the line that space settings are on a computer. */
-  lead: boolean;
+  onOpenSettings?: () => void;
 };
 
 function count(value: number, one: string, many: string) {
@@ -112,19 +111,19 @@ export function SpaceMenu({
 }
 
 /** The phone sheet's foot, for a switcher's `currentSpaceFoot`. */
-export function SpaceMenuFoot({ onLeave, lead }: SpaceMenuFootProps) {
+export function SpaceMenuFoot({ onLeave, onOpenSettings }: SpaceMenuFootProps) {
   return (
     <>
+      {onOpenSettings && (
+        <MenuItem value="settings" onSelect={onOpenSettings}>
+          <Icon icon={Settings} />
+          Settings
+        </MenuItem>
+      )}
       {onLeave && (
         <MenuItem value="leave" onSelect={onLeave}>
           Leave
         </MenuItem>
-      )}
-      {lead && (
-        <p className={styles.computer}>
-          <Icon icon={Settings} className={styles.computerIcon} />
-          Space settings are on a computer.
-        </p>
       )}
     </>
   );

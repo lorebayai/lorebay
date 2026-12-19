@@ -12,13 +12,14 @@ import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   RoleImpactDialog,
   RolePicker,
+  RolePickerFullScreen,
   roleLabel,
   type MemberRoleOption,
   type RoleChangeImpact,
 } from "@lorebay/ui/role-picker";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ArrowLeft, Check } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight } from "lucide-react";
 import {
   useContext,
   useId,
@@ -339,7 +340,7 @@ function Record({
   const done = active?.kind === "done" ? active.intent.kind : undefined;
   const removed = Boolean(member.removed_at || done === "removal");
   const canEdit = Boolean(canManage && !removed);
-  const canStart = canEdit && !phone && availability === "ready";
+  const canStart = canEdit && availability === "ready";
   const viaHost = Boolean(member.hostRoleId || !coreRole(currentRole));
   const person = {
     id: member.id,
@@ -368,13 +369,10 @@ function Record({
     active?.kind === "removal" && active.outcome?.kind === "pending";
   const hasOtherRole = roleOptions.some(({ id }) => id !== currentRole);
   const canPick = canStart && (hasOtherRole || locked || roleRunning);
-  const phoneRoleNote =
-    phone && canEdit && hasOtherRole && availability === "ready" && !locked;
   if (!canPick && pickerOpen) setPickerOpen(false);
   const back = peopleHref("members", { namespace: namespace.slug }, navigation);
   const registry =
     canReadRegistry &&
-    !phone &&
     peopleHref("agent_registry", { namespace: namespace.slug }, navigation);
 
   const target = { namespaceId: namespace.id, personId: member.id };
@@ -586,42 +584,56 @@ function Record({
     {
       label: "Role",
       value:
-        canPick || roleOutcome || done === "role" || phoneRoleNote ? (
+        canPick || roleOutcome || done === "role" ? (
           <span className={styles.roleFact}>
             <span className={styles.roleChoice}>
               {canPick ? (
-                <RolePicker
-                  ref={picker}
-                  person={person}
-                  roles={roleOptions}
-                  trigger={
-                    !roleOptions.some(({ id }) => id === currentRole)
-                      ? (props) => (
-                          <Button
-                            {...props}
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Role for ${self ? "you" : person.name}: ${roleValue}`}
-                          >
-                            {roleValue}
-                          </Button>
-                        )
-                      : undefined
-                  }
-                  loading={roleRunning}
-                  lockedReason={locked ? noAnswer : undefined}
-                  open={pickerOpen}
-                  onOpenChange={setPickerOpen}
-                  onRoleChange={(id) => {
-                    setPickerOpen(false);
-                    void pickRole(id);
-                  }}
-                />
+                phone ? (
+                  <Button
+                    ref={picker}
+                    className={styles.roleTrigger}
+                    variant="ghost"
+                    size="touch"
+                    trailingIcon={ChevronRight}
+                    loading={roleRunning}
+                    aria-label={`Role for ${self ? "you" : person.name}: ${roleValue}`}
+                    onClick={() => {
+                      setPickerOpen(true);
+                    }}
+                  >
+                    {roleValue}
+                  </Button>
+                ) : (
+                  <RolePicker
+                    ref={picker}
+                    person={person}
+                    roles={roleOptions}
+                    trigger={
+                      !roleOptions.some(({ id }) => id === currentRole)
+                        ? (props) => (
+                            <Button
+                              {...props}
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Role for ${self ? "you" : person.name}: ${roleValue}`}
+                            >
+                              {roleValue}
+                            </Button>
+                          )
+                        : undefined
+                    }
+                    loading={roleRunning}
+                    lockedReason={locked ? noAnswer : undefined}
+                    open={pickerOpen}
+                    onOpenChange={setPickerOpen}
+                    onRoleChange={(id) => {
+                      setPickerOpen(false);
+                      void pickRole(id);
+                    }}
+                  />
+                )
               ) : (
                 roleValue
-              )}
-              {phoneRoleNote && (
-                <span className={styles.muted}>Change on a computer</span>
               )}
               <span role="status">
                 {done === "role" &&
@@ -777,9 +789,23 @@ function Record({
           </>
         )}
       </div>
+      {showRecord && phone && (
+        <RolePickerFullScreen
+          open={pickerOpen}
+          onOpenChange={setPickerOpen}
+          person={person}
+          roles={roleOptions}
+          lockedReason={locked ? noAnswer : undefined}
+          onRoleChange={(id) => {
+            void pickRole(id);
+          }}
+          finalFocus={() => picker.current ?? title.current}
+        />
+      )}
       {showRecord && roleReview && selectedRole && (
         <RoleImpactDialog
           open
+          presentation={phone ? "full" : "dialog"}
           person={person}
           impact={roleReview.impact}
           currentLabel={roleValue}
@@ -794,6 +820,7 @@ function Record({
       )}
       {showRecord && removalReview && (
         <MemberEffects
+          phone={phone}
           name={person.name}
           organization={person.organization}
           impact={

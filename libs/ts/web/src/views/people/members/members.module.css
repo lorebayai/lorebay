@@ -232,6 +232,10 @@ a.row:active:not([aria-current]) {
   gap: var(--space-2xs);
 }
 
+.pane[data-phone] .roleTrigger {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
 .roleChoice,
 .saved {
   display: flex;
@@ -297,6 +301,19 @@ a.row:active:not([aria-current]) {
   display: block;
   inline-size: fit-content;
   margin-block-start: var(--space-sm);
+}
+
+.pane[data-phone] .registryLink {
+  position: relative;
+}
+
+.pane[data-phone] .registryLink::before {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline: calc(-1 * var(--space-xs));
+  block-size: var(--space-target-touch);
+  transform: translateY(-50%);
+  content: "";
 }
 
 .effectAgent {

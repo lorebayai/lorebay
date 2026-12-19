@@ -271,7 +271,6 @@ export function AppearanceStory({ state }: Args) {
         state={sideState}
         screen="appearance"
         title="Appearance"
-        onRetry={restore}
       >
         {(compact, guard) => (
           <AppearanceView
@@ -972,7 +971,6 @@ export function SecurityStory({
       state={receiptOffline ? "offline" : sideState}
       screen="sign-in-and-security"
       title="Sign-in & security"
-      onRetry={restore}
     >
       {(compact, guard) => (
         <SecurityView
@@ -1269,7 +1267,6 @@ export function TokensStory({ state }: Args) {
       state={sideState}
       screen="tokens"
       title="Tokens"
-      onRetry={restore}
     >
       {(compact, guard) => (
         <TokensView

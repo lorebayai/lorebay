@@ -44,8 +44,8 @@ In the Crew launch Overview, choose Crew launch at the head of the sidebar to op
 Tapping the space's name opens the space sheet, titled with the
 space's name. The count row comes first, with the icon button Copy the join
 prompt. The person's spaces follow, pinned first. Arrange spaces, All spaces
-and Create a space sit at the foot, then Leave and, last for the space's
-leads, "Space settings are on a computer."
+and Create a space sit at the foot. For the space's leads, Settings sits above
+Leave, and Leave is last.
 
 Stories: The space sheet for a lead · The space sheet for a contributor · The space menu row on a phone.
 

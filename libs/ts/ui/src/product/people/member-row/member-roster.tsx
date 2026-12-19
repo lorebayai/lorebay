@@ -556,9 +556,6 @@ function Roster(props: MemberRosterProps) {
               </Link>
             </div>
           )}
-          <p className={styles.phoneNote}>
-            Role changes, removal, the audit log and Agents: on a computer
-          </p>
         </>
       )}
       {selection && sheetPerson && (

@@ -19,23 +19,16 @@ export type SettingsOrganizationIndexProps = {
   sections: readonly SettingsIndexSection[];
   /** "Requests waiting on you", where the Inbox is released. */
   requests?: { href: string; count: number };
-  /** What stays on a computer, such as "role changes", "removal", "the audit log", "Agents". */
-  computerOnly: readonly string[];
   onFollow?: (event: MouseEvent, href: string) => void;
 };
-
-const computerOnlyFormat = new Intl.ListFormat("en", { type: "conjunction" });
 
 export function SettingsOrganizationIndex({
   label,
   current,
   sections,
   requests,
-  computerOnly,
   onFollow,
 }: SettingsOrganizationIndexProps) {
-  const computerOnlyList = computerOnlyFormat.format(computerOnly);
-
   return (
     <>
       <Card className={styles.indexCard}>
@@ -74,12 +67,6 @@ export function SettingsOrganizationIndex({
           </ul>
         </nav>
       </Card>
-      {computerOnly.length > 0 && (
-        <p className={styles.indexCaption}>
-          {computerOnlyList.charAt(0).toUpperCase() + computerOnlyList.slice(1)}{" "}
-          {computerOnly.length === 1 ? "is" : "are"} on a computer.
-        </p>
-      )}
     </>
   );
 }

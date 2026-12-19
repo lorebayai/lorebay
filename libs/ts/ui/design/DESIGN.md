@@ -1861,12 +1861,10 @@ here.
 - **Phone settings index.** Open the personal sections from Me and a
   namespace's settings sections from the Namespace menu. Use one sheet
   with grouped rows and bring the reader back to the same index with Back
-  beside the settings page title. Show the sections available on the
-  phone and name the actions that require a computer. A namespace's index
-  adds Requests waiting on you; the Inbox row carries its count and
-  chevron; the computer-only note sits below the sheet. A computer-only
-  page shows one centered line-icon and sentence, then a full-width way
-  back at the bottom.
+  beside the settings page title. The index lists every section the
+  reader may open in the computer's order, and each opens full screen
+  with Back. A namespace's index adds Requests waiting on you; the Inbox
+  row carries its count and chevron.
 - **Settings rows.** A row aligns its label, current value and action in three
   columns. Side panels, sentence-length values and containers up to 560px wide
   put the value under the label. Up to 280px, the action moves below the value.
@@ -1951,8 +1949,11 @@ here.
   uses a sheet with a handle and Close, a short summary at its own height,
   and a long summary scrolling above the pinned actions.
   On small touch screens use a raised sheet with a drag handle and full-width
-  actions. When confirmation requires typed text or a reason, the disabled
-  confirm label says what's missing in `on-surface-muted`.
+  actions. On a phone a settings decision (role change, removal, a space's
+  danger and action confirmations) fills the screen like FullScreenView, with
+  stacked actions at the foot, main first. When confirmation requires typed
+  text or a reason, the disabled confirm label says what's missing in
+  `on-surface-muted`.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes

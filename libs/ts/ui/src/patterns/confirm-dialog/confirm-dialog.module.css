@@ -512,3 +512,72 @@
   padding: 0;
   border: 0;
 }
+
+.content[data-presentation][data-full] {
+  --confirm-dialog-section-inline-start: max(
+    var(--space-md),
+    env(safe-area-inset-left)
+  );
+  --confirm-dialog-section-inline-end: max(
+    var(--space-md),
+    env(safe-area-inset-right)
+  );
+
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  inline-size: 100%;
+  max-width: none;
+  max-inline-size: 100%;
+  height: min(100dvh, var(--visual-viewport-height, 100dvh));
+  block-size: min(100dvh, var(--visual-viewport-height, 100dvh));
+  max-height: 100dvh;
+  max-block-size: 100dvh;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  box-shadow: none;
+}
+
+.content[data-presentation][data-full]
+  :is(.title[data-slot], .details, .actions) {
+  padding-inline: var(--confirm-dialog-section-inline-start)
+    var(--confirm-dialog-section-inline-end);
+}
+
+.content[data-presentation][data-full] .title[data-slot] {
+  flex: none;
+  margin: 0;
+  padding-block: var(--space-md) var(--space-sm);
+  border: 0;
+  text-align: center;
+  font: var(--type-headline-sm);
+}
+
+.content[data-presentation][data-full] .details.details {
+  flex: 1 1 auto;
+  align-content: start;
+  min-block-size: 0;
+  padding-block: var(--space-xs) var(--space-md);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.content[data-presentation][data-full] .actions {
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: 0;
+  padding-block: var(--space-sm) var(--space-md);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.content[data-presentation][data-full] .actions > button {
+  inline-size: 100%;
+  min-block-size: var(--space-2xl);
+  font: var(--type-label-button-touch);
+}
