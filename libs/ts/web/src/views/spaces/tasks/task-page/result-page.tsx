@@ -92,15 +92,19 @@ export function AsksCount({ view }: { view: TaskView }) {
         const blocks = Array.from(
           document.querySelectorAll<HTMLElement>("[data-block][data-ask]"),
         );
+        const target = (block: HTMLElement) =>
+          block.querySelector<HTMLElement>("[data-block-passage]") ?? block;
         const next =
-          blocks.find((block) => block.getBoundingClientRect().top > 40) ??
-          blocks[0];
+          blocks.find(
+            (block) => target(block).getBoundingClientRect().top > 40,
+          ) ?? blocks[0];
         if (next) {
-          next.scrollIntoView({
+          const place = target(next);
+          place.scrollIntoView({
             block: "start",
             behavior: reduced ? "instant" : "smooth",
           });
-          next.focus({ preventScroll: true });
+          place.focus({ preventScroll: true });
           return;
         }
         const first = view.reading?.places[0];

@@ -273,8 +273,10 @@ export function ResultReader({
         `[data-block="${CSS.escape(requestedPlace)}"]`,
       );
     if (place) {
-      place.scrollIntoView({ block: "nearest", behavior: "instant" });
-      place.focus({ preventScroll: true });
+      const target =
+        place.querySelector<HTMLElement>("[data-block-passage]") ?? place;
+      target.scrollIntoView({ block: "nearest", behavior: "instant" });
+      target.focus({ preventScroll: true });
       return;
     }
     viewer.current?.scrollIntoView({ block: "nearest", behavior: "instant" });

@@ -12,6 +12,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { showScrollEdges } from "../../../styles/scroll-edges";
@@ -372,16 +373,30 @@ export function Paper({
   const draw = (block: Block, changed = false) => {
     const note = aside?.(block);
     const ask = (note && askNumber?.(block)) || undefined;
+    const trailing =
+      block.kind === "text" && block.pre && typeof block.text === "string"
+        ? block.text.match(/\n+$/u)
+        : null;
+    const preTrail = trailing ? trailing[0].length : 0;
     return (
       <div
         key={block.id}
         className={css.block}
         data-kind={block.kind}
         data-block={block.id}
+        data-pre={(block.kind === "text" && block.pre) || undefined}
         data-ask={ask}
+        style={
+          preTrail ? ({ "--pre-trail": preTrail } as CSSProperties) : undefined
+        }
         tabIndex={note || block.id === focusId ? -1 : undefined}
       >
-        <div className={css.passage} data-ask={ask}>
+        <div
+          className={css.passage}
+          data-ask={ask}
+          data-block-passage=""
+          tabIndex={-1}
+        >
           <BlockView
             block={block}
             changes={changed}
@@ -393,6 +408,31 @@ export function Paper({
         {note && <div className={css.note}>{note}</div>}
       </div>
     );
+  };
+  const drawBlocks = (blocks: readonly Block[]) => {
+    const drawn: ReactNode[] = [];
+    let pre: Block[] = [];
+    const flush = () => {
+      const first = pre[0];
+      if (!first) return;
+      if (pre.length === 1) drawn.push(draw(first));
+      else
+        drawn.push(
+          <div key={`pre-${first.id}`} className={css.preGroup}>
+            {pre.map((block) => draw(block))}
+          </div>,
+        );
+      pre = [];
+    };
+    for (const block of blocks) {
+      if (block.kind === "text" && block.pre) pre.push(block);
+      else {
+        flush();
+        drawn.push(draw(block));
+      }
+    }
+    flush();
+    return drawn;
   };
   return (
     <div
@@ -417,13 +457,13 @@ export function Paper({
         </div>
       ) : continuous ? (
         <div className={css.page}>
-          {pages.flatMap(({ blocks }) => blocks.map((block) => draw(block)))}
+          {pages.flatMap(({ blocks }) => drawBlocks(blocks))}
           {after}
         </div>
       ) : (
         pages.map(({ blocks, index }) => (
           <div key={index} className={css.page}>
-            {blocks.map((block) => draw(block))}
+            {drawBlocks(blocks)}
             {doc.pages.length > 1 && (
               <p className={css.folio}>
                 {index + 1} of {doc.pages.length}

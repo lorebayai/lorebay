@@ -832,6 +832,96 @@ const servedPreProps = projectTask(servedPreTask, {
   placedNotes: servedPreReading.placed,
 });
 
+const servedJsonText =
+  "[\n" +
+  "  {\n" +
+  '    "plan": "Crew",\n' +
+  '    "users": 25,\n' +
+  '    "teams": 3,\n' +
+  '    "handoff": "https://lorebay.example.com/crew/support-handoff?source=faq&plan=crew"\n' +
+  "  },\n" +
+  "\n" +
+  "  {\n" +
+  '    "plan": "Team",\n' +
+  '    "users": 10,\n' +
+  '    "teams": 2,\n' +
+  '    "handoff": "https://lorebay.example.com/team/support-handoff?source=faq&plan=team"\n' +
+  "  }\n" +
+  "]\n";
+const servedJsonResult = {
+  headline: "Confirmed the plan usage numbers for review.",
+  deliverables: [
+    {
+      id: "plans",
+      key: "F-1",
+      name: "T-84/plan-usage.json",
+      title: "Plan usage",
+      kind: "json",
+      summary: "Plan usage numbers and handoff links",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedJsonText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:20:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+  ],
+  decisions: [],
+  verified: [],
+  open: [
+    {
+      kind: "note",
+      text: "Confirm the Crew limit before this goes to support.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "plans", key: "F-1", name: "T-84/plan-usage.json" },
+        version: 1,
+        lines: { start: 3, end: 6 },
+        quote: '"plan": "Crew",',
+      },
+    },
+    {
+      kind: "note",
+      text: "Check the Team limit against the plan sheet.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "plans", key: "F-1", name: "T-84/plan-usage.json" },
+        version: 1,
+        lines: { start: 10, end: 13 },
+        quote: '"plan": "Team",',
+      },
+    },
+  ],
+  next: null,
+  confidence: null,
+  empty_sections: [],
+} satisfies TaskResult;
+const servedJsonTask = {
+  ...servedPassagesTask,
+  task_id: "0195e8c2-7a31-7b4e-9a55-6b7c2f3a4d15",
+  key: "T-84",
+  title: "Confirm plan usage numbers for the support handoff",
+  result: servedJsonResult,
+} satisfies TaskDetail;
+const servedJsonReading = projectReading({
+  result: servedJsonResult,
+  texts: new Map([["plans:1", servedJsonText]]),
+  agent: "Harbor",
+});
+const servedJsonProps = projectTask(servedJsonTask, {
+  reader: "elena",
+  space: { role: "owner" },
+  writable: true,
+  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  checkpoints: [],
+  result: servedJsonResult,
+  placedNotes: servedJsonReading.placed,
+});
+
 export const servedScenes: Record<string, Scene> = {
   "served-done": doneScene,
   "served-links": doneScene,
@@ -863,6 +953,7 @@ export const servedScenes: Record<string, Scene> = {
   "served-passages": servedPassagesProps.scene,
   "served-passages-two-files": servedFilesProps.scene,
   "served-passages-pre": servedPreProps.scene,
+  "served-passages-json": servedJsonProps.scene,
 };
 
 const doneMarkdown = `## What changed
@@ -1714,20 +1805,25 @@ export function servedSample<T extends object>(
   if (
     state === "served-passages" ||
     state === "served-passages-two-files" ||
-    state === "served-passages-pre"
+    state === "served-passages-pre" ||
+    state === "served-passages-json"
   ) {
     const props =
       state === "served-passages"
         ? servedPassagesProps
         : state === "served-passages-two-files"
           ? servedFilesProps
-          : servedPreProps;
+          : state === "served-passages-pre"
+            ? servedPreProps
+            : servedJsonProps;
     const reading =
       state === "served-passages"
         ? servedPassagesReading
         : state === "served-passages-two-files"
           ? servedFilesReading
-          : servedPreReading;
+          : state === "served-passages-pre"
+            ? servedPreReading
+            : servedJsonReading;
     return {
       ...sample,
       ...props,

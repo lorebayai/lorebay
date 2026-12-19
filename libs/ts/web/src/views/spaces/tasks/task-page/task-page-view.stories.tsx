@@ -318,6 +318,75 @@ export const ServedPassagesSecondFilePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ServedJsonPassages: Story = {
+  name: "A result with a JSON file and two passages, served",
+  args: { state: "served-passages-json" },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const preBlocks = () => [
+      ...canvasElement.querySelectorAll<HTMLElement>("[data-block] pre"),
+    ];
+    const expected = [
+      "[",
+      "  {",
+      '    "plan": "Crew",',
+      '    "users": 25,',
+      '    "teams": 3,',
+      '    "handoff": "https://lorebay.example.com/crew/support-handoff?source=faq&plan=crew"',
+      "  },",
+      "",
+      "  {",
+      '    "plan": "Team",',
+      '    "users": 10,',
+      '    "teams": 2,',
+      '    "handoff": "https://lorebay.example.com/team/support-handoff?source=faq&plan=team"',
+      "  }",
+      "]",
+      "",
+    ].join("\n");
+    await waitFor(async () => {
+      const asks = [
+        ...canvasElement.querySelectorAll<HTMLElement>(
+          "[data-block][data-ask]",
+        ),
+      ];
+      await expect(asks).toHaveLength(2);
+      await expect(asks.map((block) => block.dataset.ask)).toEqual(["1", "2"]);
+      const first = asks[0];
+      const second = asks[1];
+      if (!first || !second) throw new Error("missing JSON ask blocks");
+      await expect(
+        within(first).getByText(
+          "Confirm the Crew limit before this goes to support.",
+        ),
+      ).toBeVisible();
+      await expect(
+        within(second).getByText(
+          "Check the Team limit against the plan sheet.",
+        ),
+      ).toBeVisible();
+    });
+    await expect(canvas.getByRole("button", { name: "2 asks" })).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Read from the start" }),
+    );
+    await waitFor(async () => {
+      const blocks = preBlocks();
+      await expect(blocks).toHaveLength(3);
+      await expect(blocks.map((block) => block.textContent).join("\n")).toBe(
+        expected,
+      );
+    });
+  },
+};
+
+export const ServedJsonPassagesPhone: Story = {
+  name: "A result with a JSON file and two passages, served on a phone",
+  args: { state: "served-passages-json", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: ServedJsonPassages.play,
+};
+
 export const ServedPreformatted: Story = {
   name: "A result with a code file and a CSV file, served",
   args: { state: "served-passages-pre" },
@@ -326,23 +395,46 @@ export const ServedPreformatted: Story = {
     const preBlocks = () => [
       ...canvasElement.querySelectorAll<HTMLElement>("[data-block] pre"),
     ];
+    const joined = () =>
+      preBlocks()
+        .map((block) => block.textContent)
+        .join("\n");
+    const code = [
+      "export function uniqueUsers(rows: string[]): number {",
+      "  const seen = new Set<string>();",
+      "",
+      "  for (const row of rows) seen.add(row);",
+      "  return seen.size;",
+      "}",
+      "",
+    ].join("\n");
+    const csv = [
+      "id,name,note",
+      '1,Ada,"first line',
+      "",
+      'second line"',
+      '2,Ben,"plain note"',
+      "",
+    ].join("\n");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Read from the start" }),
+    );
     await waitFor(async () => {
-      const blocks = preBlocks();
-      await expect(blocks).toHaveLength(1);
-      await expect(blocks[0]?.textContent).toContain(
-        "const seen = new Set<string>();\n\n  for (const row of rows) seen.add(row);",
-      );
+      await expect(preBlocks()).toHaveLength(2);
+      await expect(joined()).toBe(code);
     });
     await userEvent.click(canvas.getByRole("tab", { name: /Import rows/u }));
     await waitFor(async () => {
       await expect(
         canvas.getByRole("region", { name: "Import rows" }),
       ).toBeVisible();
-      const blocks = preBlocks();
-      await expect(blocks).toHaveLength(1);
-      await expect(blocks[0]?.textContent).toContain(
-        '1,Ada,"first line\n\nsecond line"',
-      );
+    });
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Read from the start" }),
+    );
+    await waitFor(async () => {
+      await expect(preBlocks()).toHaveLength(2);
+      await expect(joined()).toBe(csv);
     });
   },
 };

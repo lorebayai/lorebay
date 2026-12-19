@@ -90,25 +90,48 @@ function markdownBlocks(text: string) {
   return { blocks, starts };
 }
 
-function plainBlocks(file: DeliverableFile, text: string) {
+function preformattedBlocks(
+  lines: readonly string[],
+  passageStarts: readonly number[],
+): { blocks: Block[]; starts: number[] } {
+  const boundaries = [
+    ...new Set(
+      [1, ...passageStarts].filter(
+        (start) =>
+          Number.isInteger(start) &&
+          start >= 1 &&
+          start <= lines.length &&
+          (start === 1 || Boolean(lines[start - 1]?.trim())),
+      ),
+    ),
+  ].sort((a, b) => a - b);
+  const blocks: Block[] = [];
+  const starts: number[] = [];
+  boundaries.forEach((start, index) => {
+    const end = boundaries[index + 1] ?? lines.length + 1;
+    starts.push(start);
+    blocks.push({
+      id: `L${String(start)}`,
+      kind: "text",
+      text: lines.slice(start - 1, end - 1).join("\n"),
+      pre: true,
+    });
+  });
+  return { blocks, starts };
+}
+
+function plainBlocks(
+  file: DeliverableFile,
+  text: string,
+  passageStarts: readonly number[] = [],
+) {
   const lines = text
     .split("\n")
     .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
   const content = lines.join("\n");
   if (!content.trim()) return { blocks: [], starts: [] };
-  if (preformattedKinds.has(file.kind)) {
-    return {
-      blocks: [
-        {
-          id: "L1",
-          kind: "text" as const,
-          text: content,
-          pre: true,
-        },
-      ],
-      starts: [1],
-    };
-  }
+  if (preformattedKinds.has(file.kind))
+    return preformattedBlocks(lines, passageStarts);
   const blocks: Block[] = [];
   const starts: number[] = [];
   const literal = file.kind === "plain_text";
@@ -135,12 +158,16 @@ function plainBlocks(file: DeliverableFile, text: string) {
   return { blocks, starts };
 }
 
-export function textDocument(file: DeliverableFile, text: string) {
+export function textDocument(
+  file: DeliverableFile,
+  text: string,
+  passageStarts: readonly number[] = [],
+) {
   const normalized = text.replace(/\r(?!\n)/gu, "");
   const { blocks, starts } =
     file.kind === "markdown"
       ? markdownBlocks(normalized)
-      : plainBlocks(file, normalized);
+      : plainBlocks(file, normalized, passageStarts);
   const doc: Doc = {
     id: file.id,
     name: file.title,
@@ -184,7 +211,15 @@ export function projectReading({
     const file = files.get(readingFile.id);
     const text = texts.get(`${readingFile.id}:${String(readingFile.version)}`);
     if (!file || text === undefined) continue;
-    const { doc, starts } = textDocument(file, text);
+    const passageStarts = result.open.flatMap(({ kind, passage }) =>
+      kind === "note" &&
+      passage &&
+      passage.file.id === readingFile.id &&
+      passage.version === readingFile.version
+        ? [passage.lines.start]
+        : [],
+    );
+    const { doc, starts } = textDocument(file, text, passageStarts);
     if ((doc.pages[0]?.length ?? 0) === 0) continue;
     documents.push(doc);
     loaded.set(file.id, {
