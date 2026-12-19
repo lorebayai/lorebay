@@ -1,0 +1,239 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import {
+  Drawer,
+  DrawerBackdrop,
+  DrawerContent,
+  DrawerTitle,
+} from "@lorebay/ui/drawer";
+import { Icon } from "@lorebay/ui/icon";
+import { IconButton } from "@lorebay/ui/icon-button";
+import type { KindActor } from "@lorebay/ui/kind-mark";
+import { Link } from "@lorebay/ui/link";
+import { Notice } from "@lorebay/ui/notice";
+import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
+import { PhonePane } from "@lorebay/ui/request-pane";
+import { ArrowLeft, X } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import {
+  followRouteLink,
+  type RouteNavigation,
+} from "../../../../shell/route-navigation";
+import type {
+  Decide,
+  HeldPick,
+  Outcome,
+  Receipt,
+  Request,
+  Settled,
+} from "../request";
+import { RequestDetail } from "../waiting-on-you/request-detail";
+import css from "./focused-request-view.module.css";
+
+export interface FocusedRequestViewProps {
+  variant: "page" | "drawer";
+  open?: boolean;
+  onClose?: () => void;
+  request: Request;
+  actor: KindActor;
+  space?: { href: string; label: string };
+  provenance: readonly ProvenanceSegment[];
+  outcome?: Outcome;
+  receipt?: Receipt;
+  notice?: Receipt;
+  held?: HeldPick;
+  onUndo?: () => void;
+  onDecision: (...details: Parameters<Decide>) => void;
+  isDecisionAllowed: (verb: string) => boolean;
+  actionsSuspended?: boolean;
+  navigation: RouteNavigation;
+  phone: boolean;
+  offline?: boolean;
+  error?: string;
+  recovery?: ReactNode;
+  back?: { href: string; label: string };
+  readOnlyHint?: string;
+  settled?: Settled;
+}
+
+const emptySettled: Settled = {};
+const noop = () => {};
+
+export function FocusedRequestRecovery({
+  detail,
+  unsentLabel,
+  unsentText,
+  busy = false,
+  phone = false,
+  onRetry,
+}: {
+  detail: string;
+  unsentLabel?: string;
+  unsentText?: string;
+  busy?: boolean;
+  phone?: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <Notice tone="danger" variant="boxed" role="alert">
+      <div className={css.recovery} data-phone={phone || undefined}>
+        <div className={css.recoveryCopy}>
+          <span>{detail}</span>
+          {unsentText && (
+            <span className={css.unsentText}>
+              {unsentLabel ? `${unsentLabel}: ` : ""}“{unsentText}”
+            </span>
+          )}
+        </div>
+        <Button size={phone ? "touch" : "sm"} loading={busy} onClick={onRetry}>
+          Try again
+        </Button>
+      </div>
+    </Notice>
+  );
+}
+
+export function FocusedRequestView({
+  variant,
+  open = true,
+  onClose,
+  request,
+  actor,
+  space,
+  provenance,
+  outcome,
+  receipt,
+  notice,
+  held,
+  onUndo,
+  onDecision,
+  isDecisionAllowed,
+  actionsSuspended = false,
+  navigation,
+  phone,
+  offline = false,
+  error,
+  recovery,
+  back,
+  readOnlyHint,
+  settled = emptySettled,
+}: FocusedRequestViewProps) {
+  const answerScope = useRef<HTMLDivElement>(null);
+  const drawerTitle = useRef<HTMLHeadingElement>(null);
+  const [viewed, setViewed] = useState<readonly string[]>([]);
+
+  const heading = request.targetRequestId
+    ? `Request ${request.targetRequestId}`
+    : "Request";
+  const detailRequest =
+    variant === "drawer" ? { ...request, targetRequestId: undefined } : request;
+  const detailSpace = variant === "page" && back ? undefined : space;
+
+  const detail = (
+    <RequestDetail
+      request={detailRequest}
+      shortcuts
+      answerScope={answerScope}
+      actor={actor}
+      space={detailSpace}
+      provenance={provenance}
+      outcome={outcome}
+      receipt={receipt}
+      notice={notice}
+      held={held}
+      onUndo={onUndo}
+      onDecision={onDecision}
+      isDecisionAllowed={isDecisionAllowed}
+      actionsSuspended={actionsSuspended}
+      navigation={navigation}
+      viewed={viewed}
+      onView={(changes) => {
+        setViewed((current) => [...new Set([...current, ...changes])]);
+      }}
+      settled={settled}
+      phone={phone}
+      offline={offline}
+      error={error}
+      recovery={recovery}
+      readOnlyHint={readOnlyHint}
+    />
+  );
+
+  if (variant === "drawer" && phone) {
+    return (
+      <PhonePane
+        open={open}
+        title={heading}
+        keyLabel={request.targetRequestId}
+        back={back?.label ?? "Back"}
+        close={onClose ?? noop}
+        bodyRef={answerScope}
+      >
+        {detail}
+      </PhonePane>
+    );
+  }
+
+  if (variant === "drawer") {
+    return (
+      <Drawer
+        side="end"
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) onClose?.();
+        }}
+      >
+        <DrawerBackdrop />
+        <DrawerContent
+          className={css.sheet}
+          initialFocus={() => drawerTitle.current}
+        >
+          <header className={css.header}>
+            <DrawerTitle
+              ref={drawerTitle}
+              className={css.title}
+              tabIndex={-1}
+              inlineActions
+            >
+              {heading}
+            </DrawerTitle>
+            <IconButton icon={X} label="Close" onClick={onClose ?? noop} />
+          </header>
+          <div ref={answerScope} className={css.drawerBody}>
+            {detail}
+          </div>
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+
+  return (
+    <div className={css.page} data-phone={phone || undefined}>
+      {(back || request.targetRequestId) && (
+        <div className={css.pageHeader}>
+          {back ? (
+            <Link
+              className={css.backLink}
+              href={back.href}
+              onClick={(event) => {
+                followRouteLink(event, back.href, navigation.onNavigate);
+              }}
+            >
+              <Icon icon={ArrowLeft} size="sm" />
+              <span>{back.label}</span>
+            </Link>
+          ) : (
+            <span />
+          )}
+          {request.targetRequestId && (
+            <span className={css.requestKey}>{request.targetRequestId}</span>
+          )}
+        </div>
+      )}
+      <div ref={answerScope} className={css.pageCard}>
+        {detail}
+      </div>
+    </div>
+  );
+}

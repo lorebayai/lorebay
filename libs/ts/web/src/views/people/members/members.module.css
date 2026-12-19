@@ -23,6 +23,7 @@
 }
 
 .list {
+  container: member-rows / inline-size;
   gap: 0;
   padding: var(--space-3xs);
 }
@@ -51,13 +52,18 @@
   min-inline-size: 0;
 }
 
+.rows {
+  --row-columns: var(--space-control-lg) minmax(0, 1fr) minmax(0, 6.75rem)
+    minmax(0, 108px) var(--space-icon-md);
+  --row-column-gap: var(--space-sm);
+  --loading-row-columns: var(--row-columns);
+}
+
 :is(.row, .loadingRow) {
   display: grid;
-  grid-template-columns:
-    var(--space-control-lg) minmax(0, 1fr) minmax(0, 6.75rem)
-    minmax(0, 108px) var(--space-icon-md);
+  grid-template-columns: var(--row-columns);
   align-items: center;
-  gap: var(--space-xs) var(--space-sm);
+  gap: var(--space-xs) var(--row-column-gap);
   min-block-size: 68px;
   padding: var(--space-sm);
 }
@@ -317,21 +323,40 @@ a.row:active:not([aria-current]) {
   background: var(--color-surface-raised);
 }
 
-.rows[data-phone] :is(.row, .loadingRow) {
-  grid-template-columns:
-    var(--space-control-md) minmax(0, 1fr) fit-content(32%)
+.rows[data-phone] {
+  --row-columns: var(--space-control-md) minmax(0, 1fr) fit-content(32%)
     var(--space-icon-md);
-  column-gap: var(--space-2xs);
+  --row-column-gap: var(--space-2xs);
+  --loading-row-columns: var(--space-control-md) minmax(0, 1fr) min(32%, 5rem)
+    var(--space-icon-md);
 }
 
-.rows[data-phone] .loadingRow {
-  grid-template-columns:
-    var(--space-control-md) minmax(0, 1fr) min(32%, 5rem)
-    var(--space-icon-md);
+.loadingRow {
+  grid-template-columns: var(--loading-row-columns);
 }
 
 .rows[data-phone] .roleMark {
   text-align: end;
+}
+
+/* A narrow list takes the phone row even where the host reports no phone. */
+@container member-rows (width < 30rem) {
+  .rows {
+    --row-columns: var(--space-control-md) minmax(0, 1fr) fit-content(32%)
+      var(--space-icon-md);
+    --row-column-gap: var(--space-2xs);
+    --loading-row-columns: var(--space-control-md) minmax(0, 1fr) min(32%, 5rem)
+      var(--space-icon-md);
+  }
+
+  .rowFigure,
+  .loadingRow > :nth-child(4) {
+    display: none;
+  }
+
+  .roleMark {
+    text-align: end;
+  }
 }
 
 .pane[data-phone] {

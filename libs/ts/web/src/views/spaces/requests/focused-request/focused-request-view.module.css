@@ -1,0 +1,143 @@
+.sheet {
+  inline-size: min(34rem, 100%);
+}
+
+.header {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-xs);
+  align-items: center;
+  padding-block-end: var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.title {
+  margin: 0;
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.title:focus {
+  outline: none;
+}
+
+.drawerBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 0;
+  --answer-options-inbox-width: 100%;
+}
+
+.drawerBody > section {
+  max-block-size: 100%;
+}
+
+.page {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: min(40rem, 100%);
+  margin-inline: auto;
+  padding-block: var(--space-lg) var(--space-xl);
+  padding-inline: var(--space-md);
+}
+
+.page[data-phone] {
+  padding-block: var(--space-sm) var(--space-lg);
+  padding-inline: var(--space-xs);
+}
+
+.pageHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: var(--space-control-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+  overflow-wrap: anywhere;
+  transition: color var(--duration-fast) var(--easing-out);
+}
+
+.backLink > svg {
+  flex: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .backLink:hover {
+    color: var(--color-on-surface);
+  }
+}
+
+.page[data-phone] .backLink {
+  --link-touch-hit-area: "";
+  min-block-size: var(--space-target-touch);
+}
+
+.requestKey {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.pageCard {
+  min-inline-size: 0;
+  --answer-options-inbox-width: 100%;
+}
+
+.recovery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.recovery[data-phone] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.recoveryCopy {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.unsentText {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.recovery button {
+  flex: none;
+}
+
+.recovery[data-phone] button {
+  inline-size: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backLink {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .backLink {
+  transition: none;
+}

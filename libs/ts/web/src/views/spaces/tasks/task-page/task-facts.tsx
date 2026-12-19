@@ -3,6 +3,7 @@ import { FactList } from "@lorebay/ui/fact-list";
 import { Icon } from "@lorebay/ui/icon";
 import { TaskLink as Link } from "./frame";
 import { CalendarDays } from "lucide-react";
+import { followRouteLink } from "../../../../shell/route-navigation";
 import { Mark, Name, Named } from "./frame";
 import type { Fact } from "./model";
 import type { TaskView } from "./use-task";
@@ -86,24 +87,31 @@ export function Facts({
                 view.earlierVerdicts.some(({ version }) => version === 1)
               ? "Both returned"
               : fact.sub;
+        const waitParts =
+          fact.id.startsWith("wait-") && fact.href && detail
+            ? detail.split(" · ")
+            : undefined;
+        const waitRef =
+          waitParts && waitParts.length >= 2
+            ? waitParts.slice(0, 2).join(" · ")
+            : undefined;
+        const waitTail =
+          waitParts && waitParts.length > 2
+            ? waitParts.slice(2).join(" · ")
+            : undefined;
+        const shownDetail = waitRef ? waitTail : detail;
         const link = fact.href ? (
           <Link
+            className={waitRef ? css.waitLink : undefined}
             href={fact.href}
-            variant={compact ? "inline" : undefined}
+            variant={compact && !waitRef ? "inline" : undefined}
             onClick={(event) => {
-              if (
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey ||
-                !fact.href
-              )
-                return;
-              event.preventDefault();
-              view.navigate(fact.href);
+              if (!fact.href) return;
+              followRouteLink(event, fact.href, view.navigate);
             }}
           >
-            {fact.value}
+            <span>{fact.value}</span>
+            {waitRef && <span className={css.waitLinkRef}>{waitRef}</span>}
           </Link>
         ) : undefined;
         return {
@@ -142,10 +150,10 @@ export function Facts({
             <Named>{version ? String(view.version) : fact.value}</Named>
           ),
           detail:
-            version && detail
-              ? `· ${detail}`
-              : fact.keepSub && detail?.includes(" · ")
-                ? detail.split(" · ").map((part, index, parts) => (
+            (version || (waitRef && !view.phone)) && shownDetail
+              ? `· ${shownDetail}`
+              : fact.keepSub && shownDetail?.includes(" · ")
+                ? shownDetail.split(" · ").map((part, index, parts) => (
                     <Fragment key={index}>
                       {index > 0 && " "}
                       <span className={css.factSubPart}>
@@ -153,7 +161,7 @@ export function Facts({
                       </span>
                     </Fragment>
                   ))
-                : detail,
+                : shownDetail,
           keepDetail: fact.keepSub,
           figure:
             !inlineGoal &&

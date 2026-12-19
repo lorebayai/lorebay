@@ -23,7 +23,7 @@ import {
   routeIsVisible,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
-import { NoListMatches } from "../../../../shell/state-view";
+import { NoListMatches, PageListState } from "../../../../shell/state-view";
 import { needsStepUp, requestHref, type Request } from "../request";
 import { requestTargetHref } from "../request-target";
 import css from "./waiting-on-people-view.module.css";
@@ -242,41 +242,45 @@ export function PeoplePanel({
       <h2 className={css.peopleTitle} data-pane-heading tabIndex={-1}>
         {title}
       </h2>
-      <div className={css.peopleSummary} role="status">
-        <span className={css.summary}>
-          {rows.length} waiting
-          {isSpace && ` · ${String(blocking)} blocking`}
-          {oldest && ` · ${ageHistogramLabels.oldest(oldest)}`}
-        </span>
-        <VerbCounts phone={phone} counts={counts} />
-      </div>
-      <div className={css.peopleFilters}>
-        <div className={css.groupControl}>
-          <span>Group</span>
-          <SegmentedControl
-            className={css.groupSelect}
-            aria-label="Group"
-            value={groupBy}
-            onValueChange={(value) => {
-              if (typeof value === "string") setGroupBy(value);
-            }}
-          >
-            {grouping.map((value) => (
-              <SegmentedControlItem key={value} value={value}>
-                {value}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-        </div>
-        <FilterBar
-          variant={phone ? "staged" : "inline"}
-          className={css.peopleFilterChips}
-          fields={filterFields}
-          value={filters}
-          onValueChange={setFilters}
-          getResultCount={(value) => matching(value).length}
-        />
-      </div>
+      {source.length > 0 && (
+        <>
+          <div className={css.peopleSummary} role="status">
+            <span className={css.summary}>
+              {rows.length} waiting
+              {isSpace && ` · ${String(blocking)} blocking`}
+              {oldest && ` · ${ageHistogramLabels.oldest(oldest)}`}
+            </span>
+            <VerbCounts phone={phone} counts={counts} />
+          </div>
+          <div className={css.peopleFilters}>
+            <div className={css.groupControl}>
+              <span>Group</span>
+              <SegmentedControl
+                className={css.groupSelect}
+                aria-label="Group"
+                value={groupBy}
+                onValueChange={(value) => {
+                  if (typeof value === "string") setGroupBy(value);
+                }}
+              >
+                {grouping.map((value) => (
+                  <SegmentedControlItem key={value} value={value}>
+                    {value}
+                  </SegmentedControlItem>
+                ))}
+              </SegmentedControl>
+            </div>
+            <FilterBar
+              variant={phone ? "staged" : "inline"}
+              className={css.peopleFilterChips}
+              fields={filterFields}
+              value={filters}
+              onValueChange={setFilters}
+              getResultCount={(value) => matching(value).length}
+            />
+          </div>
+        </>
+      )}
       {rows.length === 0 &&
         (source.length ? (
           <NoListMatches
@@ -286,11 +290,16 @@ export function PeoplePanel({
             }}
           />
         ) : (
-          <p role="status">
-            {isSpace
-              ? "No requests are waiting."
-              : "Nothing you asked is waiting"}
-          </p>
+          <PageListState
+            title={
+              isSpace ? "No requests waiting" : "Nothing you asked is waiting"
+            }
+            line={
+              isSpace
+                ? "Requests agents send to people in this space show up here."
+                : "Requests you’ve asked of others show up here."
+            }
+          />
         ))}
       {sections.map(({ key, name, items }) => {
         const ages = countWaitAges(items.map(({ request }) => request.minutes));

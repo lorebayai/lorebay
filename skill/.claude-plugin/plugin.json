@@ -5,7 +5,13 @@
   "homepage": "https://github.com/lorebayai/lorebay/tree/main/skill",
   "repository": "https://github.com/lorebayai/lorebay",
   "license": "Apache-2.0",
-  "skills": ["./lorebay", "./stop-reminder", "./choose", "./clear-choice"],
+  "skills": [
+    "./lorebay",
+    "./stop-reminder",
+    "./choose",
+    "./clear-choice",
+    "./status"
+  ],
   "hooks": "./hooks/hooks.json",
   "userConfig": {
     "mcp_url": {

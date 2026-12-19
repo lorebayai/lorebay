@@ -738,6 +738,7 @@ async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &
                     && step
                         .contains("$lorebay:choose [--agent <agent>] [--space <space>] [--folder]")
                     && step.contains("$lorebay:clear-choice [--folder]")
+                    && step.contains("$lorebay:status")
                     && step.contains("network_access = true")
                     && step.contains("default_tools_approval_mode = \"approve\"")
             })
@@ -759,6 +760,7 @@ async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &
             && step.contains("/lorebay:stop-reminder [on|off]")
             && step.contains("/lorebay:choose [--agent <agent>] [--space <space>] [--folder]")
             && step.contains("/lorebay:clear-choice [--folder]")
+            && step.contains("/lorebay:status")
             && !step.contains("claude mcp add")
     }));
 }

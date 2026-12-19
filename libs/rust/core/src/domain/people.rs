@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
+use icu_casemap::CaseMapper;
 use lorebay_database::begin_read;
 use lorebay_storage::{ErasureRegistry, PurgeClass};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
@@ -143,10 +144,9 @@ impl PersonDetails {
     }
 }
 
-/// Normalizes a display name or `find` query into the lowercase search key.
+/// Normalizes a display name or `find` query with default full Unicode case folding.
 pub fn person_name_search_key(name: &str) -> String {
-    // Map context-dependent final sigma to medial sigma so `Σ` queries match word-final `Σ`.
-    name.to_lowercase().replace('ς', "σ")
+    CaseMapper::new().fold_string(name).into_owned()
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]

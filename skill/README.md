@@ -58,10 +58,10 @@ approvals must pass before work starts. The plugin saves each repository's or
 folder's agent, space and server in `${CLAUDE_PLUGIN_DATA}/choices.json`
 (fallback `$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
 `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit
-the repository entry unless a more specific folder entry applies. Change or
-clear saved choices in chat with `/lorebay:choose` and `/lorebay:clear-choice`
-(Claude Code) or `$lorebay:choose` and `$lorebay:clear-choice` (Codex) (add
-`--folder` for the current folder only); `choices.json` is directly editable.
+the repository entry unless a more specific folder entry applies. Check
+status with `/lorebay:status` / `$lorebay:status`, or change/clear choices
+with `/lorebay:choose` / `/lorebay:clear-choice` or `$lorebay:choose` /
+`$lorebay:clear-choice` (`--folder` for one folder); `choices.json` is editable.
 `UserPromptSubmit` adds unread session arrivals (`Arrived`) when present.
 `PreToolUse` adds `session_id` (and bound `agent_id` when unset) to Lorebay
 tool calls; `PostToolUse` renews held task leases in the background every 5

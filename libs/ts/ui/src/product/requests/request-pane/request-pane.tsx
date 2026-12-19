@@ -70,7 +70,9 @@ export function RequestPane({
 }
 
 export type PhonePaneProps = {
+  open?: boolean;
   title: string;
+  keyLabel?: string;
   back?: string;
   close: () => void;
   children: ReactNode;
@@ -80,7 +82,9 @@ export type PhonePaneProps = {
 };
 
 export function PhonePane({
+  open = true,
   title,
+  keyLabel,
   back = "Back to list",
   close,
   children,
@@ -90,10 +94,10 @@ export function PhonePane({
 }: PhonePaneProps) {
   return (
     <Dialog
-      open
+      open={open}
       presentation="dialog"
-      onOpenChange={(open) => {
-        if (!open) close();
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) close();
       }}
     >
       <DialogBackdrop className={styles.phoneDecisionBackdrop} />
@@ -104,9 +108,19 @@ export function PhonePane({
       >
         <VisuallyHidden render={<DialogTitle />}>{title}</VisuallyHidden>
         <div className={styles.phonePaneHead}>
-          <Button variant="ghost" leadingIcon={ArrowLeft} onClick={close}>
-            {back}
-          </Button>
+          <div className={styles.phonePaneBar}>
+            <Button
+              variant="ghost"
+              size="touch"
+              leadingIcon={ArrowLeft}
+              onClick={close}
+            >
+              {back}
+            </Button>
+            {keyLabel && (
+              <span className={styles.phonePaneKey}>{keyLabel}</span>
+            )}
+          </div>
           {headerStatus && (
             <p role="status" className={styles.phoneDestination}>
               {headerStatus}

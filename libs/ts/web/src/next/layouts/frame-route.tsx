@@ -62,7 +62,7 @@ const railAreas = {
   my_agents: "agents",
 } as const satisfies Partial<Record<RouteId, string>>;
 
-const spaceSections: Partial<Record<RouteId, SpaceSection>> = {
+const spaceSections: Partial<Record<RouteId, SpaceSection | null>> = {
   goals: "goals",
   goal: "goals",
   goal_history: "goals",
@@ -77,6 +77,7 @@ const spaceSections: Partial<Record<RouteId, SpaceSection>> = {
   space_feed: "feed",
   space_members: "members",
   space_settings: "settings",
+  request: null,
 };
 
 const shellMetadataHints: ReadonlySet<HintKind> = new Set([
@@ -537,6 +538,7 @@ export default function FrameRoute({
   );
   const section =
     match && isRouteId(match.id) ? spaceSections[match.id] : undefined;
+  const activeSection = section ?? undefined;
   const [spaceVisit, setSpaceVisit] = useState<{
     namespace: string;
     id: string;
@@ -549,9 +551,13 @@ export default function FrameRoute({
     currentSpace &&
     (spaceVisit?.namespace !== namespaceId ||
       spaceVisit.id !== currentSpace.id ||
-      spaceVisit.section !== section)
+      spaceVisit.section !== activeSection)
   )
-    setSpaceVisit({ namespace: namespaceId, id: currentSpace.id, section });
+    setSpaceVisit({
+      namespace: namespaceId,
+      id: currentSpace.id,
+      section: activeSection,
+    });
   const lastSpace =
     spaceVisit?.namespace === namespaceId ? spaceVisit : undefined;
   const [phoneWorkspaceFooter, setPhoneWorkspaceFooter] = useState<{

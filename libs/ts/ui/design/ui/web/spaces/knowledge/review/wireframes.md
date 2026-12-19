@@ -17,6 +17,27 @@ Stories in Storybook
 - Review · can also decide
 - Review View
 
+## Review, nothing waiting
+
+With no open change, Review shows the seal, "Nothing waits on you", one
+line and, on a computer, Back to Knowledge. A phone has Back to Knowledge
+above the title instead.
+
+```text
+┌ Review ──────────────────────────────────────────────────┐
+│                         (seal)                           │
+│                  Nothing waits on you                    │
+│  Knowledge changes your agents propose show up here for  │
+│  your review.                                            │
+│               [ Back to Knowledge ]                      │
+└──────────────────────────────────────────────────────────┘
+```
+
+Stories in Storybook
+
+- Review · nothing waiting
+- Review · nothing waiting on a phone
+
 ## Review, one task's batch
 
 Elena Ortiz reviews Quill's proposed changes to Crew plan limits.

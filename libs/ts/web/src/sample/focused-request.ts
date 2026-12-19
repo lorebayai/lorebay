@@ -1,0 +1,258 @@
+import type { KindActor } from "@lorebay/ui/kind-mark";
+import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
+import { agent, world } from "@lorebay/ui/story-data";
+import { routePath } from "../routes";
+import type {
+  Outcome,
+  Receipt,
+  Request,
+} from "../views/spaces/requests/request";
+import { requiredFixture } from "./required-fixture";
+
+function spaceLink(id: string) {
+  const space = requiredFixture(
+    world.spaces.find((entry) => entry.id === id),
+    `space ${id}`,
+  );
+  return {
+    id: space.id,
+    label: space.name,
+    href: routePath("space", { namespace: world.org.slug, space: space.id }),
+  };
+}
+
+function agentIdentity(name: string): {
+  actor: KindActor;
+  provenance: readonly ProvenanceSegment[];
+  sponsor: string;
+} {
+  const entry = requiredFixture(agent(name), `agent ${name}`);
+  return {
+    actor: { name: entry.name, type: "agent", tint: entry.tint },
+    provenance: [
+      {
+        kind: "agent",
+        name: entry.name,
+        forName: entry.sponsor === world.me.name ? "you" : entry.sponsor,
+      },
+    ],
+    sponsor: entry.sponsor,
+  };
+}
+
+function taskRecord(key: string) {
+  return requiredFixture(
+    world.tasks.find((entry) => entry.key === key),
+    `task ${key}`,
+  );
+}
+
+function requestRecord(id: string) {
+  return requiredFixture(
+    world.requests.find((entry) => entry.id === id),
+    `request ${id}`,
+  );
+}
+
+const crewMeta = spaceLink("crew");
+const opsMeta = spaceLink("ops");
+
+export const focusedCrewSpace = { href: crewMeta.href, label: crewMeta.label };
+export const focusedOpsSpace = { href: opsMeta.href, label: opsMeta.label };
+
+export const focusedHarbor = agentIdentity("Harbor");
+export const focusedQuill = agentIdentity("Quill");
+export const focusedScout = agentIdentity("Scout");
+
+const launchScheduleTask = taskRecord("T-22");
+const tidewaterTask = taskRecord("T-38");
+const launchDatePrompt = requestRecord("r14");
+const tidewaterPaymentPrompt = requestRecord("r1");
+
+export const focusedStandaloneQuestion: Request = {
+  id: "R-12",
+  targetRequestId: "R-12",
+  kind: "Question",
+  asker: focusedHarbor.actor.name,
+  askerSponsor: focusedHarbor.sponsor,
+  age: launchDatePrompt.age,
+  minutes: 840,
+  blocking: true,
+  target: {
+    spaceId: crewMeta.id,
+    section: "tasks",
+    title: "",
+  },
+  question: launchDatePrompt.q,
+  options: [
+    { id: "opt-dec-10", label: "Dec 10", recommended: true },
+    { id: "opt-dec-12", label: "Dec 12" },
+  ],
+  why: "why" in launchDatePrompt ? launchDatePrompt.why : undefined,
+  meanwhile:
+    "meanwhile" in launchDatePrompt ? launchDatePrompt.meanwhile : undefined,
+};
+
+export const focusedTaskApproval: Request = {
+  id: "R-14",
+  targetRequestId: "R-14",
+  kind: "Approval",
+  asker: focusedScout.actor.name,
+  askerSponsor: focusedScout.sponsor,
+  age: tidewaterPaymentPrompt.age,
+  minutes: 120,
+  blocking: true,
+  target: {
+    spaceId: opsMeta.id,
+    section: "tasks",
+    objectKey: tidewaterTask.key,
+    title: tidewaterTask.title,
+    href: routePath("task", {
+      namespace: world.org.slug,
+      space: opsMeta.id,
+      key: tidewaterTask.key,
+    }),
+  },
+  question: tidewaterPaymentPrompt.q,
+  approval: {
+    values: [
+      { name: "Payee", value: "Tidewater Print" },
+      { name: "Amount", value: tidewaterPaymentPrompt.fig },
+      { name: "Period", value: "October" },
+    ],
+  },
+  meanwhile: "Holding the print order until approved.",
+};
+
+export const focusedLongApproval: Request = {
+  ...focusedTaskApproval,
+  id: "R-15",
+  targetRequestId: "R-15",
+  question:
+    "Approve the October print production invoice and rush courier dispatch?",
+  why: "The launch mailer must reach the regional print depot before Friday noon so Starter kits arrive with the first onboarding cohort.",
+  approval: {
+    values: [
+      { name: "Payee", value: "Tidewater Print" },
+      { name: "Invoice", value: "TP-2026-1048" },
+      { name: "Amount", value: tidewaterPaymentPrompt.fig },
+      { name: "Period", value: "October" },
+      { name: "Cost center", value: "Ops & launch fulfillment" },
+      { name: "Print run", value: "400 Starter launch kits" },
+      { name: "Paper stock", value: "Matte recycled 170 gsm" },
+      { name: "Proof check", value: "Signed off by Dana Brooks" },
+      { name: "Courier", value: "Harbor Freight Express" },
+      { name: "Drop window", value: "Thursday 14:00–17:00" },
+      { name: "Destination", value: "Portland fulfillment hub" },
+      { name: "Budget remaining", value: "$1,820 after approval" },
+    ],
+  },
+  meanwhile:
+    "Holding the print order and courier booking until approved. Confirming now releases the queued purchase order and notifies Ops.",
+};
+
+export const focusedTaskQuestion: Request = {
+  id: "R-18",
+  targetRequestId: "R-18",
+  kind: "Question",
+  asker: focusedHarbor.actor.name,
+  askerSponsor: focusedHarbor.sponsor,
+  age: "25 min",
+  minutes: 25,
+  blocking: true,
+  target: {
+    spaceId: crewMeta.id,
+    section: "tasks",
+    objectKey: launchScheduleTask.key,
+    title: launchScheduleTask.title,
+    href: routePath("task", {
+      namespace: world.org.slug,
+      space: crewMeta.id,
+      key: launchScheduleTask.key,
+    }),
+  },
+  question: "Should the launch email link directly to the Crew FAQ?",
+  options: [
+    { id: "opt-link-faq", label: "Link the Crew FAQ", recommended: true },
+    { id: "opt-email-only", label: "Send the email alone" },
+  ],
+  why: "Support asked customers to see the Crew support notes before replying.",
+  meanwhile: "Finishing the Fleet subject lines.",
+};
+
+export const focusedSpacelessQuestion: Request = {
+  id: "019ba8d1-c480-7e21-9a4b-6c0d8e2f1a35",
+  targetRequestId: undefined,
+  kind: "Question",
+  asker: focusedQuill.actor.name,
+  askerSponsor: focusedQuill.sponsor,
+  age: "6 min",
+  minutes: 6,
+  blocking: false,
+  target: {
+    spaceId: "",
+    section: "tasks",
+    title: "",
+  },
+  question: "Keep Friday morning launch digests at 09:00 UTC?",
+  options: [
+    { id: "opt-friday", label: "Keep Friday 09:00 UTC", recommended: true },
+    { id: "opt-monday", label: "Move to Monday 09:00 UTC" },
+  ],
+  why: "Digest delivery summarizes workspace activity every Friday.",
+};
+
+export const focusedResolvedOutcome: Outcome = {
+  verb: "Answered",
+  answer: "Dec 10",
+};
+
+export const focusedResolvedReceipt: Receipt = {
+  words: "You answered “Dec 10”",
+  detail: "on the web",
+  when: "09:14",
+  trail: {
+    answered: "09:14",
+    pickedUp: "09:15",
+    addressed: "Answered",
+    href: routePath("task", {
+      namespace: world.org.slug,
+      space: crewMeta.id,
+      key: launchScheduleTask.key,
+    }),
+  },
+};
+
+export const focusedWithdrawnNotice: Receipt = {
+  words: "Request withdrawn",
+  detail: "Harbor withdrew this request.",
+  when: "09:20",
+};
+
+export const focusedStaleNotice: Receipt = {
+  words: "Decision recorded earlier",
+  detail: "Dana Brooks answered Dec 12 before your change reached the server.",
+  when: "09:16",
+};
+
+export const focusedStaleOutcome: Outcome = {
+  verb: "Answered",
+  answer: "Dec 12",
+  actor: "Dana Brooks",
+  channel: "on the web",
+};
+
+export const focusedRecoverySample = {
+  detail: "We couldn’t reach the server, so your answer hasn’t been saved yet.",
+  unsentLabel: "Your answer",
+  unsentText: "Send Starter on Dec 10 and Fleet on Dec 12.",
+  outcome: {
+    verb: "Answered",
+    answer: "Send Starter on Dec 10 and Fleet on Dec 12.",
+  } satisfies Outcome,
+  receipt: {
+    words: "You answered “Send Starter on Dec 10 and Fleet on Dec 12.”",
+    detail: "on the web",
+    when: "09:22",
+  } satisfies Receipt,
+};

@@ -717,6 +717,14 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 same_home if step.get("role") == "same_person" else "other")
             for step in scenario["steps"] if "turn" in step
         ))
+        for home_name in needed_homes:
+            home = config["homes"][home_name]
+            if not isinstance(home.get("environment"), dict):
+                continue
+            target_url = _configured_mcp_url(home, config["mcp"])
+            _clear_circuit_entry(home, target_url)
+            if target_url != config["mcp"].strip().rstrip("/"):
+                _clear_circuit_entry(home, config["mcp"])
         admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions)
         variables = {
             "space": space, "space_id": created["id"],

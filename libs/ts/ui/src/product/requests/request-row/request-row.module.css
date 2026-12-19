@@ -430,7 +430,8 @@
   }
 }
 
-:global([data-phone]) .held .undo[data-variant="ghost"] {
+:global([data-phone]) .held .undo[data-variant="ghost"],
+:global([data-request-phone-pane]) .held .undo[data-variant="ghost"] {
   --button-height: var(--space-target-touch);
 }
 

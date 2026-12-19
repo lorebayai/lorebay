@@ -13,6 +13,7 @@ import type {
 import type { Person } from "../../api/people";
 import { FrameContext } from "../../shell/frame-context";
 import { basedRouteHref } from "../../shell/route-navigation";
+import { routePath } from "../../routes";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
 import { AgentsRegistryView } from "../../views/agents/agents-registry/agents-registry-view";
@@ -225,6 +226,9 @@ export function AgentRegistryClient({
         }}
         disconnect={disconnect}
         agentRegistryTop={agentRegistryTop}
+        bringInHref={
+          basedRouteHref(webBase, "my_agents") ?? routePath("my_agents")
+        }
         agentRegistryRowEnd={agentRegistryRowEnd}
         navigation={{
           namespace: namespace.slug,

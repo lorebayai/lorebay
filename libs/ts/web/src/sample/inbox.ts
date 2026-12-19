@@ -1390,6 +1390,8 @@ type BaseInboxState =
   | "answer-later"
   | "waiting-on-people"
   | "asked-by-you"
+  | "waiting-on-people-empty"
+  | "asked-by-you-empty"
   | "read-only"
   | "search-names";
 type DecisionStory = {

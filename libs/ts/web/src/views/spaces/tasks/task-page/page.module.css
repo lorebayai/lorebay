@@ -583,3 +583,19 @@
 .embedded[data-phone] .returnedActions {
   grid-template-columns: minmax(0, 1fr);
 }
+
+.waitLink {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2xs);
+  font: inherit;
+}
+
+.waitLinkRef {
+  font: var(--type-body-sm);
+}
+
+.page[data-phone] :is(.waitLink, .actionOrigin a) {
+  --link-touch-hit-area: "";
+}

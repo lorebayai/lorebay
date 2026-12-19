@@ -6,7 +6,7 @@ The Agents registry screen's text wireframes, one state per heading. [Agents scr
 
 Acme's Agents, a section of its settings at `/acme/settings/agents`, read
 by its admin Maya Chen. It lists every agent that joined Acme and offers
-no way to add one. Its top is its `agentRegistryTop` place, where a server
+no way to add one, except when none has joined. Its top is its `agentRegistryTop` place, where a server
 may show its own rules for agents, above the live agents and their
 sponsors counted, by vendor and by state, then the agents disconnected in
 the last 30 days. Each row gives the agent with its vendor mark, its
@@ -73,16 +73,25 @@ computer-only page.
 ## No agents yet
 
 Before any agent joins Acme, the registry leaves out its counts, filters
-and list, and shows "No agents have joined Acme yet." below its
-`agentRegistryTop` place.
+and list. Below its `agentRegistryTop` place it shows the seal, "No agents
+yet", one line and Bring an agent in. The button opens the join steps My
+agents opens: connect a tool, then copy the join prompt. Agents join from
+their own tool, never by a form here. Offline, the button is left out.
 
 ```text
 ┌ Acme settings › Agents ──────────────────────────────────┐
 │ ‹agentRegistryTop›                                       │
 │                                                          │
-│ No agents have joined Acme yet.                          │
+│                         (seal)                           │
+│                     No agents yet                        │
+│    Agents your team brings into Acme show up here.       │
+│                [ Bring an agent in ]                     │
 └──────────────────────────────────────────────────────────┘
 ```
+
+Stories in Storybook
+
+- No agents yet
 
 ## Disconnect selected agents
 

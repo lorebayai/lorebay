@@ -104,7 +104,7 @@ const requestDecision = z.object({ operation: z.string() });
 
 const request = z.object({
   id: z.string(),
-  key: z.string(),
+  key: z.string().nullable(),
   link: z
     .string()
     .nullish()
@@ -133,7 +133,13 @@ const request = z.object({
     })
     .nullable(),
   proposals: z.array(z.object({ decisions: z.array(requestDecision) })),
-  space: namedSpace,
+  space: namedSpace.nullable(),
+  words: z
+    .object({
+      question: z.string().optional(),
+      action: z.string().optional(),
+    })
+    .nullish(),
   decisions: z.array(requestDecision),
 });
 

@@ -63,6 +63,7 @@ export function RequestRowHeld({
     mergeProps(
       {
         className: partClassName(styles.held, className),
+        "data-request-held": "",
         "data-variant": variant,
         "data-size": size,
         "data-paused": paused || undefined,

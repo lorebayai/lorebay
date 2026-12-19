@@ -31,7 +31,11 @@ import {
 } from "react";
 import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
-import { DecisionActions, DecisionEvidence } from "./decision-view";
+import {
+  DecisionActions,
+  DecisionEvidence,
+  hasDecisionActions,
+} from "./decision-view";
 import type {
   Decide,
   HeldPick,
@@ -83,6 +87,7 @@ export function RequestDetail({
   afterActions,
   recovery,
   details,
+  readOnlyHint,
 }: {
   request: Request;
   shortcuts: boolean;
@@ -122,6 +127,7 @@ export function RequestDetail({
   afterActions?: ReactNode;
   recovery?: ReactNode;
   details?: ReactNode;
+  readOnlyHint?: string;
 }) {
   const currentReceipt = notice ?? receipt;
   const base = useContext(FrameWebBase);
@@ -152,7 +158,6 @@ export function RequestDetail({
     />
   ) : outcome && held && onUndo ? (
     <RequestRowHeld
-      className={phone ? css.heldOnPhone : undefined}
       verb={outcome.verb}
       detail={outcome.answer}
       variant="line"
@@ -283,19 +288,27 @@ export function RequestDetail({
         }
       />
     ) : (
-      <div inert={actionsSuspended}>
-        <DecisionActions
-          request={request}
-          phone={phone}
-          initialForm={initialDecisionForm}
-          decide={actionsSuspended ? () => undefined : onDecision}
-          navigation={navigation}
-          isDecisionAllowed={isDecisionAllowed}
-          editorKeys={editorKeys}
-          presentation={proposal ? "proposal" : undefined}
-          stacked={phone}
-        />
-      </div>
+      hasDecisionActions({
+        request,
+        navigation,
+        isDecisionAllowed,
+        presentation: proposal ? "proposal" : undefined,
+        base,
+      }) && (
+        <div inert={actionsSuspended}>
+          <DecisionActions
+            request={request}
+            phone={phone}
+            initialForm={initialDecisionForm}
+            decide={actionsSuspended ? () => undefined : onDecision}
+            navigation={navigation}
+            isDecisionAllowed={isDecisionAllowed}
+            editorKeys={editorKeys}
+            presentation={proposal ? "proposal" : undefined}
+            stacked={phone}
+          />
+        </div>
+      )
     ));
   const footer = (!declining || actionOverride || currentReceipt || outcome) &&
     (error || actions || afterActions) && (
@@ -360,7 +373,7 @@ export function RequestDetail({
       {request.approval && (
         <>
           {request.approval.values.length > 0 && (
-            <dl>
+            <dl className={css.approvalValues}>
               {request.approval.values.map(({ name, value }, index) => (
                 <div key={index}>
                   <dt>{name}</dt>
@@ -447,6 +460,9 @@ export function RequestDetail({
           )}
         </ol>
       )}
+      {!receipt && !outcome && !currentReceipt && readOnlyHint && (
+        <p className={css.subdued}>{readOnlyHint}</p>
+      )}
       {!receipt && request.ifNoAnswer && (
         <p className={css.subdued}>{request.ifNoAnswer}</p>
       )}
@@ -492,6 +508,8 @@ export function RequestReference({
         }}
       />
     );
+  const hasTarget = Boolean(target.objectKey || target.title);
+  if (!space && !hasTarget) return null;
   return (
     <div className={css.reference}>
       {spaceHref ? (
@@ -506,21 +524,23 @@ export function RequestReference({
       ) : (
         space?.label
       )}
-      <span>
-        {target.objectKey && `${target.objectKey} `}
-        {href ? (
-          <Link
-            href={href}
-            onClick={(event) => {
-              followRouteLink(event, href, navigation.onNavigate);
-            }}
-          >
-            {target.title}
-          </Link>
-        ) : (
-          target.title
-        )}
-      </span>
+      {hasTarget && (
+        <span>
+          {target.objectKey && `${target.objectKey} `}
+          {href ? (
+            <Link
+              href={href}
+              onClick={(event) => {
+                followRouteLink(event, href, navigation.onNavigate);
+              }}
+            >
+              {target.title}
+            </Link>
+          ) : (
+            target.title
+          )}
+        </span>
+      )}
     </div>
   );
 }

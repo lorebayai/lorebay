@@ -53,6 +53,7 @@ def _import_run():
 
 _run = _import_run()
 _unreachable_home = _run._unreachable_home
+from clients import Agent, Clients  # noqa: E402
 
 
 class _DummyHandler(BaseHTTPRequestHandler):
@@ -63,6 +64,8 @@ class _DummyHandler(BaseHTTPRequestHandler):
             body = json.dumps({"authorization_servers": [f"http://127.0.0.1:{self.server.server_port}/api"]}).encode()
         elif "/session-start" in self.path:
             body = json.dumps({"text": "ok", "agent": {"id": "a1", "name": "Harbor"}}).encode("utf-8")
+        elif self.path == "/members":
+            body = json.dumps(state.get("members", [])).encode("utf-8")
         else:
             body = json.dumps({"ok": True}).encode("utf-8")
         self.send_response(200)
@@ -74,13 +77,33 @@ class _DummyHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         state = self.server.state
         length = int(self.headers.get("Content-Length", "0"))
-        if length:
-            self.rfile.read(length)
+        raw_body = self.rfile.read(length).decode("utf-8", errors="replace") if length else ""
+        try:
+            req = json.loads(raw_body) if raw_body else {}
+        except ValueError:
+            req = {}
         state["post_requests"].append(self.path)
         if self.path.endswith("/renewal-token"):
             payload = {"renewal_token": "lbr_dummy", "sign_in_id": "sign-in-1", "generation": 1}
         elif self.path.endswith("/claim-renewals"):
             payload = {"task_id": "t-1", "state": "working"}
+        elif isinstance(req, dict) and req.get("method") == "tools/list":
+            payload = {"jsonrpc": "2.0", "id": req.get("id", 1), "result": {"tools": [{"name": "start_task"}]}}
+        elif (
+            isinstance(req, dict)
+            and req.get("method") == "tools/call"
+            and req.get("params", {}).get("name") == "join_space"
+        ):
+            name = (req["params"].get("arguments") or {}).get("name")
+            if name and name == state.get("admit_agent"):
+                state.setdefault("members", []).append({
+                    "kind": "person", "person": {"id": "p1", "username": "owner"}, "role": "owner",
+                    "agents": [{
+                        "kind": "agent", "agent": {"id": "ag-1", "name": name},
+                        "role": "contributor", "state": "active",
+                    }],
+                })
+            payload = {"jsonrpc": "2.0", "id": req.get("id", 1), "result": {"structuredContent": {"join": "joined"}}}
         else:
             payload = {
                 "jsonrpc": "2.0",
@@ -121,6 +144,121 @@ elif mode == "interrupt":
 """
     path.write_text(script, encoding="utf-8")
     path.chmod(0o700)
+
+
+def _write_fake_cli(path: Path, origin: str) -> None:
+    script = f"""#!/usr/bin/env python3
+import json, sys, urllib.request
+args = sys.argv[1:]
+if args[:2] == ["space", "create"]:
+    print(json.dumps({{"id": "s1", "slug": "sp"}}))
+elif args[:2] == ["space", "join-prompt"]:
+    print(json.dumps({{"join_code": "JOIN-1"}}))
+elif args[:2] == ["member", "list"]:
+    with urllib.request.urlopen({origin!r} + "/members", timeout=3.0) as resp:
+        for row in json.loads(resp.read()):
+            print(json.dumps(row))
+elif args[:2] == ["task", "list"]:
+    pass
+else:
+    print(json.dumps({{"ok": True}}))
+"""
+    path.write_text(script, encoding="utf-8")
+    path.chmod(0o700)
+
+
+def _write_fake_circuit_harness(
+    path: Path, harness_name: str, mcp_url: str, agent_name: str, skill_path: Path,
+) -> None:
+    plugin_env = "CLAUDE_PLUGIN_ROOT" if harness_name == "claude" else "PLUGIN_ROOT"
+    script = f"""#!/usr/bin/env python3
+import json, os, subprocess, sys, urllib.request
+if sys.argv[1:3] == ["app-server", "--stdio"]:
+    for line in sys.stdin:
+        req = json.loads(line)
+        if req.get("method") == "initialize":
+            print(json.dumps({{"id": req["id"], "result": {{}}}}), flush=True)
+        elif req.get("method") == "mcpServerStatus/list":
+            res = {{"data": [{{"name": "lorebay", "tools": ["start_task"]}}], "nextCursor": None}}
+            print(json.dumps({{"id": req["id"], "result": res}}), flush=True)
+    raise SystemExit(0)
+prompt = sys.stdin.read()
+hook = subprocess.run(
+    [{str(RUN_SH)!r}, "session-start"],
+    input=json.dumps({{"session_id": "s-0", "cwd": os.getcwd(), "source": "startup"}}),
+    env=dict(os.environ, {plugin_env}={str(REPO_ROOT / "skill")!r}),
+    text=True, capture_output=True, check=True,
+)
+if "Call Lorebay join_space" in prompt and hook.stdout.strip():
+    params = {{"name": "join_space", "arguments": {{"code": "JOIN-1", "name": {agent_name!r}}}}}
+    body = json.dumps({{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}}).encode("utf-8")
+    req = urllib.request.Request({mcp_url!r}, data=body, headers={{"Content-Type": "application/json"}}, method="POST")
+    urllib.request.urlopen(req, timeout=3.0).read()
+if {harness_name!r} == "claude":
+    print(json.dumps({{
+        "type": "system", "subtype": "init", "session_id": "s-0",
+        "tools": ["mcp__plugin_lorebay_lorebay__start_task"],
+    }}))
+    print(json.dumps({{
+        "type": "assistant", "session_id": "s-0",
+        "message": {{"content": [{{
+            "type": "tool_use", "id": "t1", "name": "Skill", "input": {{"skill": "lorebay:lorebay"}},
+        }}]}},
+    }}))
+    print(json.dumps({{
+        "type": "user", "session_id": "s-0",
+        "message": {{"content": [{{
+            "type": "tool_result", "tool_use_id": "t1", "is_error": False, "content": "# Lorebay",
+        }}]}},
+    }}))
+else:
+    print(json.dumps({{"type": "thread.started", "thread_id": "s-0"}}))
+    print(json.dumps({{
+        "type": "item.completed",
+        "item": {{
+            "type": "command_execution", "exit_code": 0,
+            "command": "cat " + {str(skill_path)!r}, "aggregated_output": "# Lorebay",
+        }},
+    }}))
+"""
+    path.write_text(script, encoding="utf-8")
+    path.chmod(0o700)
+
+
+def _setup_circuit_home(
+    root: Path, harness_name: str, agent_name: str, mcp_url: str, fake_cmd: Path,
+) -> tuple[dict, Path]:
+    skill_path = REPO_ROOT / "skill" / "lorebay" / "SKILL.md"
+    env = {"HOME": str(root), "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    if harness_name == "claude":
+        cfg_dir, data_dir = root / "claude-cfg", root / "claude-data"
+        cfg_dir.mkdir()
+        data_dir.mkdir()
+        settings = {"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": mcp_url}}}}
+        creds = {"mcpOAuth": {"plugin:lorebay:lorebay|abc": {
+            "serverName": "plugin:lorebay:lorebay", "serverUrl": mcp_url, "accessToken": "tok-c",
+        }}}
+        (cfg_dir / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        (cfg_dir / ".credentials.json").write_text(json.dumps(creds), encoding="utf-8")
+        env.update({"CLAUDE_CONFIG_DIR": str(cfg_dir), "CLAUDE_PLUGIN_DATA": str(data_dir)})
+        circuit_path = data_dir / "circuit.json"
+    else:
+        codex_dir = root / "codex-home"
+        codex_dir.mkdir()
+        toml = f'mcp_oauth_credentials_store = "file"\n[mcp_servers.lorebay]\nurl = "{mcp_url}"\n'
+        creds = {"lorebay|abc": {
+            "server_name": "lorebay", "server_url": mcp_url, "token_response": {"access_token": "tok-x"},
+        }}
+        (codex_dir / "config.toml").write_text(toml, encoding="utf-8")
+        (codex_dir / ".credentials.json").write_text(json.dumps(creds), encoding="utf-8")
+        env["CODEX_HOME"] = str(codex_dir)
+        circuit_path = codex_dir / "lorebay-circuit.json"
+    circuit_doc = {"version": 1, "servers": {mcp_url: {"skip_until": time.time() + 60.0}}}
+    circuit_path.write_text(json.dumps(circuit_doc), encoding="utf-8")
+    return {
+        "harness": harness_name, "person": "owner", "agent": agent_name, "lock": "l",
+        "skill": str(skill_path), "command": [str(fake_cmd)], "environment": env,
+    }, circuit_path
 
 
 class SkillHarnessIntegrationTest(unittest.TestCase):
@@ -898,6 +1036,213 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                 for folder in dirs:
                     self.assertNotIn("Lorebay space:", (folder / "AGENTS.md").read_text(encoding="utf-8"))
                     self.assertEqual(os.readlink(folder / "CLAUDE.md"), "AGENTS.md")
+
+    def test_attempt_clears_stale_circuit_before_admit_agents(self):
+        live = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
+        live_thread = threading.Thread(target=live.serve_forever, daemon=True)
+        live_thread.start()
+        try:
+            origin = f"http://127.0.0.1:{live.server_address[1]}"
+            mcp_url = f"{origin}/mcp/acme"
+            people = [{"username": k} for k in ("owner", "other", "admin")]
+            for harness_name, agent_name in (("claude", "A"), ("codex", "C")):
+                with self.subTest(harness=harness_name), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    ev, runtime = root / "ev", root / "runtime"
+                    ev.mkdir()
+                    runtime.mkdir()
+                    live.state = {"requests": [], "post_requests": [], "members": [], "admit_agent": agent_name}
+                    fake_cli, fake_cmd = root / "fake-cli.py", root / f"fake-{harness_name}.py"
+                    skill_path = REPO_ROOT / "skill" / "lorebay" / "SKILL.md"
+                    _write_fake_cli(fake_cli, origin)
+                    _write_fake_circuit_harness(fake_cmd, harness_name, mcp_url, agent_name, skill_path)
+                    home, circuit_path = _setup_circuit_home(root, harness_name, agent_name, mcp_url, fake_cmd)
+                    homes = {"claude": {"agent": "A"}, "codex": {"agent": "C"}, "other": {"agent": "O"}}
+                    homes[harness_name] = home
+                    cfg = {
+                        "people": {k: {"username": k} for k in ("owner", "other", "admin")},
+                        "script_agents": {"owner": {"agent": "S"}},
+                        "homes": homes,
+                        "mcp": mcp_url, "namespace": "acme",
+                    }
+                    expect = [{"label": "t", "query": {"cli": ["task", "list", "--space", "{space}"]},
+                               "op": "count", "value": 0}]
+                    sc = {"starting_state": [], "steps": [{"turn": "go", "expect": expect}]}
+
+                    def make_callers(_cfg, cdir):
+                        clients = Clients(origin, people, cdir, executable=str(fake_cli), mcp=mcp_url)
+                        owner = Agent(clients, 0, "S", token="tok-s")
+                        return types.SimpleNamespace(clients=clients, agents={"owner": owner}, locks={})
+
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        res = _run.attempt(cfg, sc, harness_name, runtime, ev, make_callers)
+                    self.assertTrue(res["passed"], res)
+                    self.assertTrue(any("/session-start" in path for path in live.state["requests"]))
+                    self.assertNotIn(mcp_url, json.loads(circuit_path.read_text(encoding="utf-8"))["servers"])
+        finally:
+            live.shutdown()
+            live.server_close()
+
+    def test_codex_turn_collects_scrubbed_hook_prompt_text_from_rollout(self):
+        session_id = "01a2837f-134c-7960-81a8-15a23f8fa520"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            codex_dir = root / "codex-home"
+            rollout = (
+                codex_dir / "sessions" / "2026" / "12" / "18"
+                / f"rollout-2026-12-18T17-36-12-{session_id}.jsonl"
+            )
+            fake_codex = root / "fake-codex.py"
+            fake_codex.write_text(
+                f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+sys.stdin.read()
+rollout = Path({str(rollout)!r})
+rollout.parent.mkdir(parents=True, exist_ok=True)
+if not rollout.exists():
+    row = {{"type": "event_msg", "payload": {{"type": "item_completed", "item": {{
+        "id": "hp-1", "type": "HookPrompt",
+        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 17:36. token=secret-tok-123"}}],
+    }}}}}}
+    rollout.write_text(json.dumps(row) + "\\n", encoding="utf-8")
+print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
+""",
+                encoding="utf-8",
+            )
+            fake_codex.chmod(0o700)
+            home = {
+                "harness": "codex",
+                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "command": [str(fake_codex)],
+                "environment": {
+                    "HOME": str(root),
+                    "CODEX_HOME": str(codex_dir),
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                },
+            }
+            harness = Harness(home, project, timeout=10, clean=lambda text: sanitize(text, ["secret-tok-123"]))
+            harness.turn("first")
+            harness.turn("second")
+            self.assertEqual(harness.stop_hooks, [{
+                "turn": 1, "session_id": session_id, "type": "codex_hook_prompt",
+                "text": "T-1 has no checkpoint since 17:36. token=<redacted>",
+            }])
+            self.assertNotIn("secret-tok-123", json.dumps(harness.events))
+
+    def test_codex_turn_deduplicates_stream_and_rollout_hook_prompt(self):
+        session_id = "01a2837f-134c-7960-81a8-15a23f8fa521"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            codex_dir = root / "codex-home"
+            rollout = (
+                codex_dir / "sessions" / "2026" / "12" / "18"
+                / f"rollout-2026-12-18T17-36-12-{session_id}.jsonl"
+            )
+            fake_codex = root / "fake-codex.py"
+            fake_codex.write_text(
+                f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+sys.stdin.read()
+rollout = Path({str(rollout)!r})
+rollout.parent.mkdir(parents=True, exist_ok=True)
+print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
+if not rollout.exists():
+    row = {{"type": "event_msg", "payload": {{"type": "item_completed", "item": {{
+        "id": "hp-1", "type": "HookPrompt",
+        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 17:36. token=secret-tok-123"}}],
+    }}}}}}
+    rollout.write_text(json.dumps(row) + "\\n", encoding="utf-8")
+    print(json.dumps({{"type": "item.completed", "item": {{"id": "hp-1", "type": "hook_prompt"}}}}))
+""",
+                encoding="utf-8",
+            )
+            fake_codex.chmod(0o700)
+            home = {
+                "harness": "codex",
+                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "command": [str(fake_codex)],
+                "environment": {
+                    "HOME": str(root),
+                    "CODEX_HOME": str(codex_dir),
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                },
+            }
+            harness = Harness(home, project, timeout=10, clean=lambda text: sanitize(text, ["secret-tok-123"]))
+            harness.turn("first")
+            harness.turn("second")
+            self.assertEqual(len(harness.stop_hooks), 1)
+            self.assertEqual(harness.stop_hooks[0]["text"], "T-1 has no checkpoint since 17:36. token=<redacted>")
+            hp_events = [
+                ev for ev in harness.events
+                if ev.get("type") == "codex_hook_prompt"
+                or (ev.get("type") == "item.completed" and ev.get("item", {}).get("type") == "hook_prompt")
+            ]
+            self.assertEqual(len(hp_events), 1)
+            self.assertIn("T-1 has no checkpoint since 17:36. token=<redacted>", json.dumps(hp_events[0]))
+            self.assertNotIn("secret-tok-123", json.dumps(harness.events))
+
+    def test_codex_resume_turns_keep_reused_stream_hook_prompt_ids(self):
+        session_id = "01a2837f-134c-7960-81a8-15a23f8fa522"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            codex_dir = root / "codex-home"
+            rollout = (
+                codex_dir / "sessions" / "2026" / "12" / "18"
+                / f"rollout-2026-12-18T17-36-12-{session_id}.jsonl"
+            )
+            fake_codex = root / "fake-codex.py"
+            fake_codex.write_text(
+                f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+prompt = sys.stdin.read()
+rollout = Path({str(rollout)!r})
+rollout.parent.mkdir(parents=True, exist_ok=True)
+print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
+if prompt in ("first", "second"):
+    row = {{"type": "event_msg", "payload": {{"type": "item_completed", "item": {{
+        "id": "item_5", "type": "HookPrompt",
+        "fragments": [{{"type": "text", "text": f"{{prompt}}: no checkpoint. token=secret-tok-123"}}],
+    }}}}}}
+    with rollout.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row) + "\\n")
+print(json.dumps({{"type": "item.completed", "item": {{"id": "item_5", "type": "hook_prompt"}}}}))
+""",
+                encoding="utf-8",
+            )
+            fake_codex.chmod(0o700)
+            home = {
+                "harness": "codex",
+                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "command": [str(fake_codex)],
+                "environment": {
+                    "HOME": str(root), "CODEX_HOME": str(codex_dir),
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                },
+            }
+            harness = Harness(home, project, timeout=10, clean=lambda text: sanitize(text, ["secret-tok-123"]))
+            for turn_prompt in ("first", "second", "third"):
+                harness.turn(turn_prompt)
+            self.assertEqual([entry["turn"] for entry in harness.stop_hooks], [1, 2, 3])
+            self.assertEqual(harness.stop_hooks[0]["text"], "first: no checkpoint. token=<redacted>")
+            self.assertEqual(harness.stop_hooks[1]["text"], "second: no checkpoint. token=<redacted>")
+            self.assertEqual(harness.stop_hooks[2]["type"], "hook_prompt")
+            self.assertNotIn("text", harness.stop_hooks[2])
+            hp_events = [
+                ev for ev in harness.events
+                if ev.get("type") == "codex_hook_prompt"
+                or (ev.get("type") == "item.completed" and ev.get("item", {}).get("type") == "hook_prompt")
+            ]
+            self.assertEqual(len(hp_events), 3)
+            self.assertNotIn("secret-tok-123", json.dumps(harness.events))
 
 
 if __name__ == "__main__":
