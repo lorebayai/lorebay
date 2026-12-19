@@ -196,6 +196,12 @@ export function VersionSwitcher({
               variant="question"
               size="resting"
               title="Versions"
+              onKeyDownCapture={() => {
+                setFocusOrigin("keyboard");
+              }}
+              onPointerDownCapture={() => {
+                setFocusOrigin("pointer");
+              }}
             >
               <VersionRows
                 choices={choices}
@@ -224,7 +230,16 @@ export function VersionSwitcher({
       ) : (
         <Popover open={open} onOpenChange={setOpen} presentation="popover">
           <PopoverTrigger render={trigger} />
-          <PopoverContent align="end" className={css.popover}>
+          <PopoverContent
+            align="end"
+            className={css.popover}
+            onKeyDownCapture={() => {
+              setFocusOrigin("keyboard");
+            }}
+            onPointerDownCapture={() => {
+              setFocusOrigin("pointer");
+            }}
+          >
             <VisuallyHidden>
               <PopoverTitle>Versions</PopoverTitle>
             </VisuallyHidden>

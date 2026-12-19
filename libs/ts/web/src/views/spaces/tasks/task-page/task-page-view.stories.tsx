@@ -55,6 +55,15 @@ export const Versions: Story = {
         await page.findByRole("button", { name: /^Version 1\b/u }),
       ).toBeVisible();
     });
+    await userEvent.tab();
+    await waitFor(async () => {
+      const focused = canvasElement.ownerDocument.activeElement;
+      await expect(focused).toBeInstanceOf(HTMLElement);
+      await expect(focused).toHaveAttribute("data-focus-origin", "keyboard");
+      await expect(getComputedStyle(focused as HTMLElement).outlineStyle).toBe(
+        "solid",
+      );
+    });
   },
 };
 
