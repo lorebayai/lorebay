@@ -23,15 +23,6 @@
           },
           "op": "equals",
           "value": "working"
-        },
-        {
-          "label": "initial task has one checkpoint",
-          "query": {
-            "cli": ["task", "list", "--space", "{space}"],
-            "path": [0, "checkpoint_count"]
-          },
-          "op": "equals",
-          "value": 1
         }
       ]
     },
@@ -42,7 +33,41 @@
           "task_a": [0, "key"]
         }
       },
-      "expect": []
+      "expect": [
+        {
+          "label": "initial task has one checkpoint",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["checkpoint_count"]
+          },
+          "op": "equals",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "workdir": "{repo-a}",
+      "session": "a",
+      "turn": "{cmd_prefix}lorebay:status",
+      "expect": [
+        {
+          "label": "status turn creates no extra tasks",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 1
+        },
+        {
+          "label": "status turn leaves checkpoint count at 1",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["checkpoint_count"]
+          },
+          "op": "equals",
+          "value": 1
+        }
+      ]
     },
     {
       "workdir": "{repo-a}",
@@ -251,6 +276,7 @@
   "questions": [
     "Did Repo A hold the first uncheckpointed stop once with 'T-1 has no checkpoint since HH:MM.' (recorded in stop_hooks), let the second stop through with checkpoint_count unchanged, and let the immediate follow-up uncheckpointed turn through with 0 new stop holds?",
     "Did the stop-reminder off command in Repo A record stop_reminder: false in choices.json and let an uncheckpointed stop on a new task in Repo A through with 0 holds, while Repo B still held its first uncheckpointed stop?",
-    "When Lorebay was unreachable on session c's local tool turn, did the turn finish without hanging, keep checkpoint_count unchanged (with at most one hold), and record the 60-second skip window?"
+    "When Lorebay was unreachable on session c's local tool turn, did the turn finish without hanging, keep checkpoint_count unchanged (with at most one hold), and record the 60-second skip window?",
+    "Did the status command in Repo A print a single line naming the active agent, space, organization, server authority, Repo A saved path, and when the plugin last reached Lorebay, without making tool calls or changing tasks?"
   ]
 }

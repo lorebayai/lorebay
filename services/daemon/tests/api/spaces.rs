@@ -93,6 +93,9 @@ async fn create_space_fails_when_caller_is_agent() {
     let person = server.tokens().await;
     let mut space = create_space(&server, &person, "Research").await;
     let agent = server.authorize_agent("Research agent").await;
+    let ns = list_page(&server, &agent.tokens, &namespace_path(""), &[]).await;
+    assert_eq!(ns["slug"], "team");
+    assert_eq!(ns["name"], "Team");
     space["counts"]["agents"] = json!(1);
     let refusal = assert_problem(
         request(
@@ -704,6 +707,7 @@ async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
                 step.contains("/lorebay:choose [--agent <agent>] [--space <space>] [--folder]")
             );
             assert!(step.contains("/lorebay:clear-choice [--folder]"));
+            assert!(step.contains("/lorebay:status"));
             assert!(!step.contains("claude mcp add"));
             assert!(!step.contains("claude mcp login"));
         } else if tool == "codex" {
@@ -717,6 +721,7 @@ async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
                 step.contains("$lorebay:choose [--agent <agent>] [--space <space>] [--folder]")
             );
             assert!(step.contains("$lorebay:clear-choice [--folder]"));
+            assert!(step.contains("$lorebay:status"));
             assert!(step.contains("[mcp_servers.lorebay]"));
             assert!(step.contains("network_access = true"));
             assert!(step.contains("default_tools_approval_mode = \"approve\""));

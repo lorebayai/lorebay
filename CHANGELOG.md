@@ -8,6 +8,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Claude Code and Codex plugins add `/lorebay:status` / `$lorebay:status` to
+  print the active session's agent, space, organization, server authority,
+  applicable saved choice, and last Lorebay contact time without network calls
+  or local state writes (also listed in `lorebay space join-prompt` connect
+  steps), caching space and organization display names in `sessions.json`.
 - Core Personal context read, direct save, and deletion operations
   (`lorebay_core::{get_personal_context, get_personal_context_with_selectors,
   set_personal_context, delete_personal_context,
