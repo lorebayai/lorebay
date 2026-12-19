@@ -464,21 +464,30 @@ impl WaitingRequestsHead {
 
 impl WaitingRequestFilters {
     pub(super) fn validate(&self) -> Result<(), PersonRequestError> {
-        for value in [&self.space, &self.agent].into_iter().flatten() {
-            super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
-        }
-        if self.kind.as_deref().is_some_and(|kind| {
-            !matches!(
-                kind,
-                "proposal" | "agent_join" | "question" | "approval" | "result"
-            )
-        }) || self
-            .agent
-            .as_ref()
-            .is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > 100)
-        {
-            return Err(PersonRequestError::InvalidFilter);
-        }
-        Ok(())
+        validate_request_filters(
+            self.space.as_deref(),
+            self.kind.as_deref(),
+            self.agent.as_deref(),
+        )
     }
+}
+
+pub(super) fn validate_request_filters(
+    space: Option<&str>,
+    kind: Option<&str>,
+    agent: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    for value in [space, agent].into_iter().flatten() {
+        super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
+    }
+    if kind.is_some_and(|kind| {
+        !matches!(
+            kind,
+            "proposal" | "agent_join" | "question" | "approval" | "result"
+        )
+    }) || agent.is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > 100)
+    {
+        return Err(PersonRequestError::InvalidFilter);
+    }
+    Ok(())
 }

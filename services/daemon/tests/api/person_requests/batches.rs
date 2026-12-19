@@ -40,7 +40,7 @@ async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
     assert_eq!(target["key"], knowledge_key(1));
     assert_eq!(target["path"], "One");
     assert_eq!(target["title"], "One");
-    assert_eq!(target["version"], Value::Null);
+    assert_eq!(target["version"], 1);
     let path = format!("{}/{}", knowledge_path(), target["id"].as_str().unwrap());
     assert_proposed_visibility(&server, &owner, &agent, &path).await;
 

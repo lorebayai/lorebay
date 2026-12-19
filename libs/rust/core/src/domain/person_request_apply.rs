@@ -409,11 +409,14 @@ async fn close_if_decided(
     if children.iter().any(|(child, _)| child.status == "pending") {
         return Ok(false);
     }
+    let (channel, device) = super::request_decide::decided_channel_and_device(caller);
     let mut model = parent.clone().into_active_model();
     model.status = Set("resolved".to_owned());
     model.open_task_id = Set(None);
     model.decided_by = Set(Some(require_stored_id(&caller.person_id)?));
     model.decided_at = Set(Some(stored_time(now_millis()?)?));
+    model.decided_channel = Set(Some(channel.into()));
+    model.decided_device = Set(device);
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()

@@ -442,6 +442,7 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
     assert_eq!(person_request["from_task_key"], task["key"]);
     assert_eq!(person_request["proposals"][0]["decisions"], json!([]));
     person_request["proposals"][0]["decisions"] = json!([{ "operation":"approve", "label":"Approve", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" },{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" }]);
+    person_request["decisions"] = person_request["proposals"][0]["decisions"].clone();
     assert_eq!(
         show_person_request(&server, &space, &request_key(1)).await,
         person_request

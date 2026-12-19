@@ -173,6 +173,49 @@ pub struct RequestReceipts {
     pub addressed: Option<Value>,
 }
 
+#[derive(Clone, Debug, Serialize, TypedBuilder, ToSchema)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestHeldUp {
+    pub id: String,
+    pub key: String,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder, ToSchema)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestAcknowledgement {
+    pub by: ApiTime,
+    pub relayed: bool,
+    #[schema(required = true)]
+    pub not_me: Option<Value>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestHandOffKind {
+    HandOff,
+    PassedOn,
+    Reassigned,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestHandOff {
+    pub kind: RequestHandOffKind,
+    pub from: Option<PersonRequestPerson>,
+    pub to: Option<PersonRequestPerson>,
+    pub by: Option<PersonRequestPerson>,
+    pub reason: String,
+    pub at: i64,
+    pub not_me: Option<Value>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder, ToSchema)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestFold {
+    pub id: String,
+    pub count: i64,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestEntry {
@@ -241,6 +284,29 @@ pub struct KnowledgeProposal {
     pub created_at: i64,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestState {
+    Open,
+    Resolved,
+    Stale,
+    Withdrawn,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RequestAsker {
+    Agent {
+        id: String,
+        name: String,
+        sponsor: String,
+    },
+    Person {
+        id: String,
+        name: String,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestListItem {
@@ -257,11 +323,20 @@ pub struct PersonRequestListItem {
     pub verb: String,
     pub space: Option<SpaceIdentity>,
     pub blocking: bool,
+    pub holds_up: Vec<RequestHeldUp>,
+    pub due: Option<ApiTime>,
+    pub acknowledged: Option<RequestAcknowledgement>,
+    pub hand_offs: Vec<RequestHandOff>,
+    pub held_space_detail: Option<String>,
+    pub fold: Option<RequestFold>,
     pub agent_open_count: Option<i64>,
     pub task: Option<RequestTaskRef>,
     pub id: String,
     pub key: Option<String>,
     pub status: PersonRequestStatus,
+    pub state: RequestState,
+    pub asker: RequestAsker,
+    pub asked_at: ApiTime,
     pub requested_by: String,
     pub requester_agent_id: Option<String>,
     pub requester_agent_name: Option<String>,
@@ -517,15 +592,20 @@ impl RequestProjection<'_> {
                 !caller.is_agent() && join.waiting_on.iter().any(|id| id == caller.person_id())
             })
         });
+        let state = request_state(row)?;
+        let asker = self.asker(row)?;
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
             reason: row.reason.clone(),
             agent_join: admission,
-            decisions: self.parent_decisions(row, may_decide),
+            decisions: self.parent_decisions(row, may_decide, &proposals),
             words: request_words(row)?,
-            resolution: self.resolution(row)?,
-            receipts: row.requester_agent_id.map(|_| RequestReceipts {
-                picked_up_at: row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))),
+            resolution: self.resolution(row, &proposals)?,
+            receipts: Some(RequestReceipts {
+                picked_up_at: row
+                    .requester_agent_id
+                    .and(row.picked_up_at)
+                    .map(|at| ApiTime(at.with_timezone(&Utc))),
                 addressed: None,
             }),
             hold: self.hold(row)?,
@@ -533,6 +613,14 @@ impl RequestProjection<'_> {
             verb: request_wire_verb(&row.kind).into(),
             space: self.space_identity(row.space_id)?,
             blocking: (row.blocking || join) && row.status == "pending",
+            holds_up: self.holds_up(row),
+            due: row
+                .if_no_answer_at
+                .map(|at| ApiTime(at.with_timezone(&Utc))),
+            acknowledged: None,
+            hand_offs: hand_offs(&history),
+            held_space_detail: None,
+            fold: None,
             agent_open_count: self.agent_open_count(row),
             task: self.task(row),
             id: row.id.to_string(),
@@ -540,6 +628,9 @@ impl RequestProjection<'_> {
                 .number
                 .map(|number| format_key(KeyKind::Request, number)),
             status: PersonRequestStatus::try_from(row.status.as_str())?,
+            state,
+            asker,
+            asked_at: ApiTime(row.created_at.with_timezone(&Utc)),
             requested_by: person_name(self.names, row.requested_by)?,
             requester_agent_id: row.requester_agent_id.map(|id| id.to_string()),
             requester_agent_name: row
@@ -550,6 +641,20 @@ impl RequestProjection<'_> {
             proposals,
             assignments: history,
             created_at: wire_time(row.created_at),
+        })
+    }
+
+    fn asker(&self, row: &space_person_request::Model) -> Result<RequestAsker, PersonRequestError> {
+        Ok(match row.requester_agent_id {
+            Some(id) => RequestAsker::Agent {
+                id: id.to_string(),
+                name: self.agents.get(&id).cloned().unwrap_or_default(),
+                sponsor: row.requested_by.to_string(),
+            },
+            None => RequestAsker::Person {
+                id: row.requested_by.to_string(),
+                name: person_name(self.names, row.requested_by)?,
+            },
         })
     }
 
@@ -567,6 +672,19 @@ impl RequestProjection<'_> {
             .transpose()
     }
 
+    fn holds_up(&self, row: &space_person_request::Model) -> Vec<RequestHeldUp> {
+        if !row.blocking || row.status != "pending" {
+            return Vec::new();
+        }
+        self.task(row)
+            .map(|task| RequestHeldUp {
+                id: task.task_id,
+                key: task.key,
+            })
+            .into_iter()
+            .collect()
+    }
+
     fn task(&self, row: &space_person_request::Model) -> Option<RequestTaskRef> {
         row.from_task_id
             .and_then(|id| self.tasks.get(&id))
@@ -580,11 +698,18 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
         may_decide: bool,
+        proposals: &[KnowledgeProposal],
     ) -> Vec<RequestDecision> {
         if row.status != "pending" {
             Vec::new()
         } else if row.kind == "result" {
             self.result_decisions(row)
+        } else if row.kind == "knowledge" {
+            proposals
+                .iter()
+                .filter(|proposal| proposal.status == PersonRequestStatus::Pending)
+                .flat_map(|proposal| proposal.decisions.clone())
+                .collect()
         } else if may_decide {
             [
                 agent_join_decision(row, "ok_agent", "Approve"),
@@ -656,6 +781,16 @@ impl RequestProjection<'_> {
                     version: Some(1),
                 });
         }
+        if row.kind == "agent_join" {
+            return row.requester_agent_id.map(|id| PersonRequestEntry {
+                kind: "agent".into(),
+                id: id.to_string(),
+                key: None,
+                path: String::new(),
+                title: self.agents.get(&id).cloned().unwrap_or_default(),
+                version: Some(1),
+            });
+        }
         if matches!(row.kind.as_str(), "question" | "approval" | "result") {
             row.from_task_id
                 .and_then(|id| self.tasks.get(&id))
@@ -688,10 +823,13 @@ impl RequestProjection<'_> {
     fn resolution(
         &self,
         row: &space_person_request::Model,
+        proposals: &[KnowledgeProposal],
     ) -> Result<Option<RequestResolution>, PersonRequestError> {
+        let knowledge = knowledge_resolution(row, proposals);
         let Some(decision) = row
             .resolution_decision
-            .as_ref()
+            .as_deref()
+            .or(knowledge.as_ref().map(|(decision, _)| *decision))
             .filter(|_| row.status == "resolved")
         else {
             return Ok(None);
@@ -702,13 +840,12 @@ impl RequestProjection<'_> {
         let at = row
             .decided_at
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
-        let verdict = if row.kind == "result" {
-            row.decision_id.and_then(|id| self.verdicts.get(&id))
-        } else {
-            None
-        };
-        let outcome = match verdict {
-            Some(verdict) => {
+        let verdict = row
+            .decision_id
+            .filter(|_| row.kind == "result")
+            .and_then(|id| self.verdicts.get(&id));
+        let outcome = match (verdict, knowledge) {
+            (Some(verdict), _) => {
                 verdict_from_row(
                     verdict.clone(),
                     row.target_version,
@@ -717,7 +854,8 @@ impl RequestProjection<'_> {
                 )?
                 .words
             }
-            None => decision_outcome(row),
+            (None, Some((_, outcome))) => outcome,
+            (None, None) => decision_outcome(row),
         };
         let bound = if row.kind == "agent_join" {
             agent_bound(row)
@@ -740,7 +878,7 @@ impl RequestProjection<'_> {
             by: person(self.names, by)?,
             resolved_at: ApiTime(at.with_timezone(&Utc)),
             channel: decision_channel(row),
-            decision: decision.clone(),
+            decision: decision.to_owned(),
             outcome,
             version: row.target_version,
             bound,
@@ -1062,6 +1200,59 @@ impl RequestProjection<'_> {
         }
         decisions
     }
+}
+
+// A Knowledge request resolves on its last proposal's decision, which only the proposal stores.
+fn knowledge_resolution(
+    row: &space_person_request::Model,
+    proposals: &[KnowledgeProposal],
+) -> Option<(&'static str, String)> {
+    let last = proposals
+        .iter()
+        .filter(|_| row.kind == "knowledge")
+        .filter(|proposal| {
+            matches!(
+                proposal.status,
+                PersonRequestStatus::Approved | PersonRequestStatus::Rejected
+            )
+        })
+        .max_by_key(|proposal| proposal.decided_at)?;
+    Some(if last.status == PersonRequestStatus::Approved {
+        ("approve_knowledge", "Approved".to_owned())
+    } else {
+        let reason = last.reject_reason.clone();
+        (
+            "decline_knowledge",
+            reason.unwrap_or_else(|| "Declined".to_owned()),
+        )
+    })
+}
+
+// Every stored assignment is a passing on: Core has no hand off or reassign operation.
+fn hand_offs(history: &[RequestAssignment]) -> Vec<RequestHandOff> {
+    history
+        .iter()
+        .map(|assignment| RequestHandOff {
+            kind: RequestHandOffKind::PassedOn,
+            from: assignment.from.clone(),
+            to: assignment.to.clone(),
+            by: None,
+            reason: assignment.cause.clone(),
+            at: assignment.at,
+            not_me: None,
+        })
+        .collect()
+}
+
+fn request_state(row: &space_person_request::Model) -> Result<RequestState, PersonRequestError> {
+    Ok(match PersonRequestStatus::try_from(row.status.as_str())? {
+        PersonRequestStatus::Pending => RequestState::Open,
+        PersonRequestStatus::Approved
+        | PersonRequestStatus::Rejected
+        | PersonRequestStatus::Resolved => RequestState::Resolved,
+        PersonRequestStatus::Withdrawn => RequestState::Withdrawn,
+        PersonRequestStatus::Stale => RequestState::Stale,
+    })
 }
 
 fn person_name(names: &HashMap<String, String>, id: Uuid) -> Result<String, PersonRequestError> {
@@ -1457,7 +1648,7 @@ fn proposal_target(entry: &entry::Model) -> PersonRequestEntry {
         key: Some(format_key(KeyKind::Knowledge, entry.number)),
         path: entry.path.clone(),
         title: super::knowledge::resolved_display_name(entry),
-        version: entry.latest_version,
+        version: entry.latest_version.or(Some(1)),
     }
 }
 

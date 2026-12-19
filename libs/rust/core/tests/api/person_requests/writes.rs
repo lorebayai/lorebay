@@ -295,6 +295,14 @@ async fn assert_finished_batch(
         PersonRequestStatus::Rejected
     );
     assert!(final_request.details.target.is_none());
+    assert_eq!(
+        final_request
+            .details
+            .resolution
+            .as_ref()
+            .map(|resolution| resolution.decision.as_str()),
+        Some("decline_knowledge")
+    );
     assert_eq!(fixture.read(task).await.task.state.as_str(), "working");
     assert_request_event_kinds(
         fixture,
@@ -372,7 +380,7 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
     let parent = &submitted[0];
     let entry = &parent.person_request.details.proposals[0].target;
     assert_eq!(entry.key.as_deref(), Some("K-1"));
-    assert!(entry.version.is_none());
+    assert_eq!(entry.version, Some(1));
     let lookup = KnowledgeTarget::new(None, Some(entry.id.clone()))?;
     assert_proposed_visibility(fixture, &lookup).await?;
     let taken = fixture

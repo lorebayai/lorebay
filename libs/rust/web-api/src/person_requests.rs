@@ -7,24 +7,28 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use chrono::DateTime;
 use lorebay_core::{
     AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget, RequestDecision,
     RequestHold, RequestReceipts, RequestResolution, RequestWords, SpaceError, StepUpWait,
     WriteCall, WriteOperation, Written, list_agent_waiting_requests, write_once,
 };
 use lorebay_core::{
-    DeclineReason, DuplicateEntryRef, KnowledgeChanges, KnowledgeProposal, KnowledgeTarget,
-    NewKnowledgeEntry, PersonRequest, PersonRequestAction, PersonRequestContent,
-    PersonRequestEntry, PersonRequestError, PersonRequestFilters, PersonRequestListItem,
-    PersonRequestPerson, PersonRequestRejection, PersonRequestRevision, PersonRequestSource,
-    PersonRequestStatus, PersonRequestTarget, PersonRequestWrite, RequestAssignment,
-    RevisedPersonRequest, SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget,
-    WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage,
-    approve_person_request, decode_task_id, list_person_requests, list_waiting_requests,
-    prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
-    read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
-    read_submitted_person_requests, read_task, record_pickup_if_needed, reject_person_request,
-    revise_person_request, submit_person_requests, withdraw_person_request,
+    DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
+    InboxRequestsPage, KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, NewKnowledgeEntry,
+    PersonRequest, PersonRequestAction, PersonRequestContent, PersonRequestEntry,
+    PersonRequestError, PersonRequestFilters, PersonRequestListItem, PersonRequestPerson,
+    PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, PersonRequestWrite, RequestAcknowledgement, RequestAsker,
+    RequestAssignment, RequestFold, RequestHandOff, RequestHandOffKind, RequestHeldUp,
+    RequestState, RevisedPersonRequest, SubmittedPersonRequest, TaskTarget,
+    VersionedKnowledgeTarget, WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView,
+    WaitingRequestsPage, approve_person_request, decode_task_id, list_inbox_requests,
+    list_person_requests, list_waiting_requests, prepare_person_request_withdrawal,
+    read_person_request, read_person_request_after_withdrawal, read_person_request_by_proposal_id,
+    read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
+    record_pickup_if_needed, reject_person_request, revise_person_request, submit_person_requests,
+    withdraw_person_request,
 };
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -228,6 +232,22 @@ pub(crate) struct RequestAssignmentResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct RequestHandOffResponse {
+    kind: RequestHandOffKind,
+    #[schema(required = true)]
+    from: Option<PersonRequestPerson>,
+    #[schema(required = true)]
+    to: Option<PersonRequestPerson>,
+    #[schema(required = true)]
+    by: Option<PersonRequestPerson>,
+    reason: String,
+    at: ApiTime,
+    #[schema(required = true)]
+    not_me: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeProposalResponse {
     id: String,
     action: ApiPersonRequestAction,
@@ -314,6 +334,16 @@ pub(crate) struct PersonRequestListItemResponse {
     #[schema(required = true)]
     space: Option<TaskSpaceResponse>,
     blocking: bool,
+    holds_up: Vec<RequestHeldUp>,
+    #[schema(required = true)]
+    due: Option<ApiTime>,
+    #[schema(required = true)]
+    acknowledged: Option<RequestAcknowledgement>,
+    hand_offs: Vec<RequestHandOffResponse>,
+    #[schema(required = true)]
+    held_space_detail: Option<String>,
+    #[schema(required = true)]
+    fold: Option<RequestFold>,
     #[schema(required = true)]
     agent_open_count: Option<i64>,
     #[schema(required = true)]
@@ -322,6 +352,9 @@ pub(crate) struct PersonRequestListItemResponse {
     #[schema(required = true)]
     key: Option<String>,
     status: ApiPersonRequestStatus,
+    state: RequestState,
+    asker: RequestAsker,
+    asked_at: ApiTime,
     requested_by: String,
     #[schema(required = true)]
     requester_agent_id: Option<String>,
@@ -430,6 +463,8 @@ pub(crate) struct WaitingQuery {
     kind: Option<String>,
     agent: Option<String>,
     order: Option<String>,
+    after: Option<String>,
+    as_of: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -493,6 +528,23 @@ pub(crate) struct WaitingResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct InboxResponse {
+    as_of: ApiTime,
+    items: Vec<InboxItemResponse>,
+    #[schema(required = true)]
+    next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct InboxItemResponse {
+    #[serde(flatten)]
+    request: PersonRequestListItemResponse,
+    position: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentWaitingResponse {
     server_time: ApiTime,
     text: String,
@@ -516,6 +568,7 @@ pub(crate) struct WaitingItemResponse {
 #[serde(untagged)]
 pub(crate) enum NamespaceWaitingResponse {
     Agent(AgentWaitingResponse),
+    Inbox(InboxResponse),
     Person(WaitingResponse),
 }
 
@@ -578,6 +631,21 @@ impl From<PersonRequestEntry> for PersonRequestEntryResponse {
         }
     }
 }
+impl TryFrom<RequestHandOff> for RequestHandOffResponse {
+    type Error = ApiProblem;
+    fn try_from(hand_off: RequestHandOff) -> Result<Self, Self::Error> {
+        Ok(Self {
+            kind: hand_off.kind,
+            from: hand_off.from,
+            to: hand_off.to,
+            by: hand_off.by,
+            reason: hand_off.reason,
+            at: api_time(hand_off.at)?,
+            not_me: hand_off.not_me,
+        })
+    }
+}
+
 impl TryFrom<RequestAssignment> for RequestAssignmentResponse {
     type Error = ApiProblem;
     fn try_from(assignment: RequestAssignment) -> Result<Self, Self::Error> {
@@ -763,6 +831,16 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             verb: item.verb,
             space: item.space.map(Into::into),
             blocking: item.blocking,
+            holds_up: item.holds_up,
+            due: item.due,
+            acknowledged: item.acknowledged,
+            hand_offs: item
+                .hand_offs
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+            held_space_detail: item.held_space_detail,
+            fold: item.fold,
             agent_open_count: item.agent_open_count,
             task: item.task.map(|task| RequestTaskResponse {
                 task_id: task.task_id,
@@ -771,6 +849,9 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             id: item.id,
             key: item.key,
             status: item.status.into(),
+            state: item.state,
+            asker: item.asker,
+            asked_at: item.asked_at,
             requested_by: item.requested_by,
             requester_agent_id: item.requester_agent_id,
             requester_agent_name: item.requester_agent_name,
@@ -794,7 +875,7 @@ impl TryFrom<PersonRequest> for PersonRequestResponse {
     type Error = ApiProblem;
     fn try_from(request: PersonRequest) -> Result<Self, Self::Error> {
         Ok(Self {
-            details: request.details.try_into()?,
+            details: (*request.details).try_into()?,
             from_task_key: request.from_task_key,
             decided_by: request.decided_by,
             decided_at: optional_time(request.decided_at)?,
@@ -850,6 +931,15 @@ impl TryFrom<WaitingQuery> for WaitingRequestFilters {
                 ));
             }
         }
+        for (field, value) in [("after", &query.after), ("as_of", &query.as_of)] {
+            if value.is_some() {
+                return Err(ApiProblem::invalid(
+                    field,
+                    "invalid",
+                    format!("`{field}` is only for the inbox view."),
+                ));
+            }
+        }
         let view = match query.view.as_deref().unwrap_or("waiting") {
             "waiting" => WaitingRequestView::Waiting,
             "also_decide" => WaitingRequestView::AlsoDecide,
@@ -880,6 +970,26 @@ impl TryFrom<WaitingQuery> for WaitingRequestFilters {
             space: query.space,
             kind: query.kind,
             agent: query.agent,
+        })
+    }
+}
+
+impl TryFrom<InboxRequestsPage> for InboxResponse {
+    type Error = ApiProblem;
+    fn try_from(page: InboxRequestsPage) -> Result<Self, Self::Error> {
+        Ok(Self {
+            as_of: api_time(page.as_of)?,
+            items: page
+                .items
+                .into_iter()
+                .map(|item| {
+                    Ok(InboxItemResponse {
+                        request: item.request.try_into()?,
+                        position: item.position,
+                    })
+                })
+                .collect::<Result<_, ApiProblem>>()?,
+            next_cursor: page.next_cursor,
         })
     }
 }
@@ -1456,7 +1566,7 @@ pub(crate) async fn decline<S: WebApiState>(
     get,
     path = "/v1/namespaces/{namespace}/requests",
     operation_id = "list_waiting_requests",
-    description = "People read their waiting or also_decide view. Agents read only waiting: admitted, policy-allowed spaces provide request summaries and canonical addresses; other spaces provide one unfiltered aggregate count. Shared-channel sign-ins receive generic request text and addresses without summaries; kind and agent filters and kind ordering are refused. Default agent order is Blocking first, then soonest due, then oldest. Text includes a separate also-decide count; cursors page items.",
+    description = "People read their waiting, also_decide or, from a web session while inbox is released, inbox view. The inbox lists every request that waited on them, open or resolved in 90 days, newest or oldest by its open or resolved time as of as_of, paged by after or cursor. Agents read only waiting: admitted, policy-allowed spaces provide request summaries and canonical addresses; other spaces provide one unfiltered aggregate count. Shared-channel sign-ins receive generic request text and addresses without summaries; kind and agent filters and kind ordering are refused. Default agent order is Blocking first, then soonest due, then oldest. Text includes a separate also-decide count; cursors page items.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         PageQuery,
@@ -1468,7 +1578,7 @@ pub(crate) async fn decline<S: WebApiState>(
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only (agents requesting also_decide); agent.no_space; agent.disconnected; agent.declined; agent.join_waiting; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only (agents requesting also_decide); caller.browser_only (agents requesting inbox); agent.no_space; agent.disconnected; agent.declined; agent.join_waiting; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; agent.not_named", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1476,12 +1586,63 @@ pub(crate) async fn decline<S: WebApiState>(
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
     )
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one route dispatches the inbox view and the waiting views"
+)]
 pub(crate) async fn list_namespace<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     page: PageQuery,
     ApiQuery(query): ApiQuery<WaitingQuery>,
 ) -> Result<Json<NamespaceWaitingResponse>, ApiProblem> {
+    if query.view.as_deref() == Some("inbox") {
+        if !state.library().settings().inbox_released {
+            return Err(lorebay_http::feature_unsupported("inbox").into());
+        }
+        if caller.is_agent() {
+            return Err(PersonRequestError::BrowserOnly.into());
+        }
+        let order = match query.order.as_deref().unwrap_or("newest") {
+            "newest" => InboxOrder::Newest,
+            "oldest" => InboxOrder::Oldest,
+            _ => {
+                return Err(ApiProblem::invalid(
+                    "order",
+                    "invalid",
+                    "Send `newest` or `oldest`.",
+                ));
+            }
+        };
+        let as_of = query
+            .as_of
+            .as_deref()
+            .map(|value| {
+                DateTime::parse_from_rfc3339(value)
+                    .map(|time| time.timestamp_millis())
+                    .map_err(|_| ApiProblem::invalid("as_of", "invalid", "Send an RFC 3339 time."))
+            })
+            .transpose()?;
+        let filters = InboxRequestFilters {
+            order,
+            space: query.space.clone(),
+            kind: query.kind.clone(),
+            agent: query.agent.clone(),
+        };
+        let place = InboxPlace {
+            after: query.after.clone(),
+            as_of,
+        };
+        let page = list_inbox_requests(
+            state.library(),
+            &caller,
+            page_options(&page),
+            filters,
+            place,
+        )
+        .await?;
+        return Ok(Json(NamespaceWaitingResponse::Inbox(page.try_into()?)));
+    }
     let filters: WaitingRequestFilters = query.try_into()?;
     if caller.is_agent() {
         let page =
