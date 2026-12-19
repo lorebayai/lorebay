@@ -295,6 +295,14 @@ async fn assert_finished_batch(
         PersonRequestStatus::Rejected
     );
     assert!(final_request.details.target.is_none());
+    assert_eq!(
+        final_request
+            .details
+            .resolution
+            .as_ref()
+            .map(|resolution| resolution.decision.as_str()),
+        Some("decline_knowledge")
+    );
     assert_eq!(fixture.read(task).await.task.state.as_str(), "working");
     assert_request_event_kinds(
         fixture,

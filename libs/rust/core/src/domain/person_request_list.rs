@@ -600,7 +600,7 @@ impl RequestProjection<'_> {
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
             words: request_words(row)?,
-            resolution: self.resolution(row)?,
+            resolution: self.resolution(row, &proposals)?,
             receipts: Some(RequestReceipts {
                 picked_up_at: row
                     .requester_agent_id
@@ -823,10 +823,13 @@ impl RequestProjection<'_> {
     fn resolution(
         &self,
         row: &space_person_request::Model,
+        proposals: &[KnowledgeProposal],
     ) -> Result<Option<RequestResolution>, PersonRequestError> {
+        let knowledge = knowledge_resolution(row, proposals);
         let Some(decision) = row
             .resolution_decision
-            .as_ref()
+            .as_deref()
+            .or(knowledge.as_ref().map(|(decision, _)| *decision))
             .filter(|_| row.status == "resolved")
         else {
             return Ok(None);
@@ -837,13 +840,12 @@ impl RequestProjection<'_> {
         let at = row
             .decided_at
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
-        let verdict = if row.kind == "result" {
-            row.decision_id.and_then(|id| self.verdicts.get(&id))
-        } else {
-            None
-        };
-        let outcome = match verdict {
-            Some(verdict) => {
+        let verdict = row
+            .decision_id
+            .filter(|_| row.kind == "result")
+            .and_then(|id| self.verdicts.get(&id));
+        let outcome = match (verdict, knowledge) {
+            (Some(verdict), _) => {
                 verdict_from_row(
                     verdict.clone(),
                     row.target_version,
@@ -852,7 +854,8 @@ impl RequestProjection<'_> {
                 )?
                 .words
             }
-            None => decision_outcome(row),
+            (None, Some((_, outcome))) => outcome,
+            (None, None) => decision_outcome(row),
         };
         let bound = if row.kind == "agent_join" {
             agent_bound(row)
@@ -875,7 +878,7 @@ impl RequestProjection<'_> {
             by: person(self.names, by)?,
             resolved_at: ApiTime(at.with_timezone(&Utc)),
             channel: decision_channel(row),
-            decision: decision.clone(),
+            decision: decision.to_owned(),
             outcome,
             version: row.target_version,
             bound,
@@ -1197,6 +1200,26 @@ impl RequestProjection<'_> {
         }
         decisions
     }
+}
+
+// A Knowledge request resolves on its last proposal's decision, which only the proposal stores.
+fn knowledge_resolution(
+    row: &space_person_request::Model,
+    proposals: &[KnowledgeProposal],
+) -> Option<(&'static str, String)> {
+    let last = proposals
+        .iter()
+        .filter(|_| row.kind == "knowledge")
+        .max_by_key(|proposal| proposal.decided_at)?;
+    Some(if last.status == PersonRequestStatus::Approved {
+        ("approve_knowledge", "Approved".to_owned())
+    } else {
+        let reason = last.reject_reason.clone();
+        (
+            "decline_knowledge",
+            reason.unwrap_or_else(|| "Declined".to_owned()),
+        )
+    })
 }
 
 // Every stored assignment is a passing on: Core has no hand off or reassign operation.
