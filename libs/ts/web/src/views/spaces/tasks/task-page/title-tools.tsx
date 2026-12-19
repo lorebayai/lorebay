@@ -134,7 +134,7 @@ export function TitleTools({
             >
               History
               <Badge variant="total" size="sm" className={css.count}>
-                {history?.length}
+                {view.historyPage?.total ?? history?.length}
               </Badge>
             </Button>
           )}
