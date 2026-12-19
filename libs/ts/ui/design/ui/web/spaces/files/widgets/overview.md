@@ -1,11 +1,17 @@
 # Widgets
 
-The Evidence for checks, Storage, Latest results, Drafts and Largest files
+The Accepted lately, By goal, Since you looked, Drafts, Your recent files,
+Kinds, Largest files, Evidence for checks, Storage and Latest results
 widgets, with trimming old versions.
 
 Its states, in [the wireframes](wireframes.md):
 
+- [Accepted lately](wireframes.md#accepted-lately)
+- [By goal](wireframes.md#by-goal)
+- [Since you looked](wireframes.md#since-you-looked)
 - [Drafts](wireframes.md#drafts)
+- [Your recent files](wireframes.md#your-recent-files)
+- [Kinds](wireframes.md#kinds)
 - [Largest files](wireframes.md#largest-files)
 - [Evidence for checks](wireframes.md#evidence-for-checks)
 - [Storage near the limit](wireframes.md#storage-near-the-limit)

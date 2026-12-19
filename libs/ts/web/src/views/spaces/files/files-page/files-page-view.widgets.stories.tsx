@@ -129,6 +129,23 @@ export const EvidenceForChecksPhone: Story = {
   name: "Evidence for checks on a phone",
 };
 
+export const FurtherWidgets: Story = {
+  ...story("further"),
+  name: "Further widgets",
+};
+export const FurtherWidgetsPhone: Story = {
+  ...story("further", true),
+  name: "Further widgets on a phone",
+};
+export const FurtherWidgetsEmpty: Story = {
+  ...story("further-empty"),
+  name: "Further widgets, empty",
+};
+export const FurtherWidgetsEmptyPhone: Story = {
+  ...story("further-empty", true),
+  name: "Further widgets, empty on a phone",
+};
+
 export const StorageNearTheLimitPhone: Story = {
   ...story("near-limit", true),
   name: "Storage near the limit on a phone",
