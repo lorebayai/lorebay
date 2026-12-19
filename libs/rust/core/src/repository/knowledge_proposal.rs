@@ -1,15 +1,37 @@
 use std::collections::BTreeSet;
 
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, JoinType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
-use crate::entity::{space_knowledge as entry, space_knowledge_proposal as proposal};
+use crate::entity::{
+    space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request as request,
+};
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OpenProposalMeta {
+    pub id: Uuid,
+    pub request_id: Uuid,
+    pub knowledge_id: Uuid,
+    pub new_path: Option<String>,
+    pub new_rule: Option<bool>,
+    pub requested_by: Uuid,
+    pub requester_agent_id: Option<Uuid>,
+    pub created_at: DateTimeWithTimeZone,
+    pub request_number: Option<i64>,
+    pub request_waits_on: Option<Uuid>,
+    pub request_created_at: DateTimeWithTimeZone,
+    pub entry_path: String,
+    pub entry_rule: bool,
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -140,5 +162,55 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             return Ok(None);
         };
         proposal::Entity::find_by_id(id).one(self.connection).await
+    }
+
+    pub async fn open_meta_in_space(
+        &self,
+        space: Uuid,
+        batch: Option<ItemRef<'_>>,
+    ) -> Result<Vec<OpenProposalMeta>, DbErr> {
+        let mut query = proposal::Entity::find()
+            .select_only()
+            .columns([
+                proposal::Column::Id,
+                proposal::Column::RequestId,
+                proposal::Column::KnowledgeId,
+                proposal::Column::NewPath,
+                proposal::Column::NewRule,
+                proposal::Column::RequestedBy,
+                proposal::Column::RequesterAgentId,
+                proposal::Column::CreatedAt,
+            ])
+            .column_as(request::Column::Number, "request_number")
+            .column_as(request::Column::WaitsOn, "request_waits_on")
+            .column_as(request::Column::CreatedAt, "request_created_at")
+            .column_as(entry::Column::Path, "entry_path")
+            .column_as(entry::Column::Rule, "entry_rule")
+            .join(
+                JoinType::InnerJoin,
+                proposal::Relation::SpacePersonRequest.def(),
+            )
+            .join(
+                JoinType::InnerJoin,
+                proposal::Relation::SpaceKnowledge1.def(),
+            )
+            .filter(proposal::Column::SpaceId.eq(space))
+            .filter(proposal::Column::Status.eq("pending"))
+            .filter(request::Column::SpaceId.eq(space))
+            .filter(request::Column::Status.eq("pending"))
+            .filter(request::Column::Kind.eq("knowledge"));
+        if let Some(batch) = batch {
+            let Some(condition) = batch.condition(request::Column::Number, request::Column::Id)
+            else {
+                return Ok(Vec::new());
+            };
+            query = query.filter(condition);
+        }
+        query
+            .order_by_asc(proposal::Column::CreatedAt)
+            .order_by_asc(proposal::Column::Id)
+            .into_model()
+            .all(self.connection)
+            .await
     }
 }

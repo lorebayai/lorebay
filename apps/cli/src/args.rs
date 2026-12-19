@@ -410,6 +410,8 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, help = "New entry path")]
         to: String,
     },
+    /// List open Knowledge proposals with full review details.
+    Proposals(ProposalListOptions),
     /// Remove an entry directly or open a removal proposal as a Contributor.
     Remove {
         #[arg(long, help = "Space containing the entry")]
@@ -476,6 +478,36 @@ pub(crate) enum KnowledgeCommand {
         #[command(flatten)]
         content: ContentOptions,
     },
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ProposalListOptions {
+    #[arg(long, help = "Space to list open proposals from")]
+    pub space: String,
+    #[arg(long, value_enum, help = "Group open proposals by batch or folder")]
+    pub by: Option<ProposalGrouping>,
+    #[arg(long, help = "Filter to one proposal request by key or ID")]
+    pub batch: Option<String>,
+    #[arg(long, help = "Filter to proposals targeting one folder")]
+    pub folder: Option<String>,
+    #[command(flatten)]
+    pub page: Page,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum ProposalGrouping {
+    Batch,
+    Folder,
+}
+
+impl ProposalGrouping {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Batch => "batch",
+            Self::Folder => "folder",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

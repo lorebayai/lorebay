@@ -11,9 +11,9 @@ const keyed = z.object({ id, key: z.string() });
 const vendor = z.object({
   code: z.string().optional(),
   name: z.string(),
-  strength: z.enum(["verified", "declared", "self_described"]),
+  strength: z.enum(["verified", "declared", "self_described"]).optional(),
 });
-const linked = keyed.extend({ short_link: z.string() });
+const linked = keyed.extend({ short_link: z.string().nullable() });
 
 const verifiedOutcome = z.object({
   pass: z.boolean(),
@@ -108,7 +108,7 @@ export const requestKnowledgeReview = z.object({
 });
 
 const proposer = z.discriminatedUnion("kind", [
-  named.extend({ kind: z.literal("agent"), vendor }),
+  named.extend({ kind: z.literal("agent"), vendor: vendor.optional() }),
   named.extend({ kind: z.literal("person") }),
   z.object({ kind: z.literal("lorebay") }),
 ]);

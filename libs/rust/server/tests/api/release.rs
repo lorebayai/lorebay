@@ -1656,6 +1656,7 @@ post /v1/namespaces/{namespace}/spaces/{space}/join web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/join-prompt web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/knowledge web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/knowledge/rules web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline web_api public

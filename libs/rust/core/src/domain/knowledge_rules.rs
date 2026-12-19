@@ -411,7 +411,7 @@ fn admit(used: u64, characters: u64) -> Result<(), KnowledgeError> {
     Ok(())
 }
 
-fn usage(count: u64, characters: u64) -> RulesUsage {
+pub(super) fn usage(count: u64, characters: u64) -> RulesUsage {
     let share = characters.div_ceil(RULES_PERCENT_CHARACTERS);
     RulesUsage {
         count,
@@ -423,13 +423,17 @@ fn usage(count: u64, characters: u64) -> RulesUsage {
     }
 }
 
-fn change(entry: KnowledgeEntry, before: RulesUsage, after: RulesUsage) -> KnowledgeRuleChange {
-    let prefix = if entry.rule_notice.is_some() {
+pub(super) fn rules_effect(before_share: u64, after_share: u64, becomes_rule: bool) -> String {
+    let prefix = if becomes_rule {
         "every agent reads this at session start · "
     } else {
         ""
     };
-    let effect = format!("{prefix}Rules limit {}% → {}%", before.share, after.share);
+    format!("{prefix}Rules limit {before_share}% → {after_share}%")
+}
+
+fn change(entry: KnowledgeEntry, before: RulesUsage, after: RulesUsage) -> KnowledgeRuleChange {
+    let effect = rules_effect(before.share, after.share, entry.rule_notice.is_some());
     KnowledgeRuleChange {
         entry,
         rules_before: before,

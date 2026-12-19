@@ -12,9 +12,9 @@ import {
 /** A request read as the server answers it; `link` is left out because no read here uses it. */
 export type RequestRead = Omit<z.output<typeof getRequest.answer>, "link">;
 
-const knowledgeOperations: ReadonlyMap<string, string> = new Map([
-  ["approve", "approve_knowledge"],
-  ["decline", "decline_knowledge"],
+const knowledgeOperations: ReadonlySet<string> = new Set([
+  "approve_knowledge",
+  "decline_knowledge",
 ]);
 
 function isKnowledgeProposal(read: RequestRead): boolean {
@@ -40,10 +40,9 @@ function requestOperations(read: RequestRead): string[] {
     return read.decisions.map(({ operation }) => operation);
   const [only, ...rest] = read.proposals;
   if (!only || rest.length > 0) return [];
-  return only.decisions.flatMap((decision) => {
-    const operation = knowledgeOperations.get(decision.operation);
-    return operation ? [operation] : [];
-  });
+  return only.decisions.flatMap((decision) =>
+    knowledgeOperations.has(decision.operation) ? [decision.operation] : [],
+  );
 }
 
 /** Builds the notice's request and its commands; `reference` is a short link, or the key with `space`. */

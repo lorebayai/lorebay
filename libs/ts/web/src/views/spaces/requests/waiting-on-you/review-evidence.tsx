@@ -503,9 +503,12 @@ export function ResultReview({
 
 function proposalAuthor(proposer: KnowledgeReview["proposed_by"]) {
   if (proposer.kind === "lorebay") return "Lorebay";
-  return proposer.kind === "agent"
-    ? `${proposer.name} (${proposer.vendor.name})`
-    : proposer.name;
+  if (proposer.kind === "agent") {
+    return proposer.vendor
+      ? `${proposer.name} (${proposer.vendor.name})`
+      : proposer.name;
+  }
+  return proposer.name;
 }
 
 const proposalStates = {

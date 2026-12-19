@@ -16,6 +16,7 @@ pub(crate) use agent_file::{
 pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
+    PublishedFolderEntryRow,
 };
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
 pub use member::SpaceMemberCounts;
@@ -52,7 +53,7 @@ mod agent_file;
 mod checkpoint;
 mod knowledge;
 mod knowledge_proposal;
-pub(crate) use knowledge_proposal::KnowledgeProposalRepository;
+pub(crate) use knowledge_proposal::{KnowledgeProposalRepository, OpenProposalMeta};
 mod knowledge_version;
 mod member;
 mod person;

@@ -76,6 +76,15 @@ pub(crate) struct KnowledgeMapRow {
     pub summary: String,
 }
 
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PublishedFolderEntryRow {
+    pub id: Uuid,
+    pub path: String,
+    pub path_key: String,
+    pub display_name: Option<String>,
+}
+
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
@@ -402,6 +411,61 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .one(self.connection)
             .await
     }
+
+    pub async fn published_in_folders(
+        &self,
+        space: Uuid,
+        folders: &[String],
+    ) -> Result<Vec<PublishedFolderEntryRow>, DbErr> {
+        if folders.is_empty() {
+            return Ok(Vec::new());
+        }
+        let backend = self.connection.get_database_backend();
+        let folder_condition = folders.iter().fold(Condition::any(), |cond, folder| {
+            cond.add(folder_match(backend, folder))
+        });
+        let position = collated(backend, Expr::col((Entity, Column::PathKey)));
+        let mut query = Query::select();
+        query
+            .columns([
+                Column::Id,
+                Column::Path,
+                Column::PathKey,
+                Column::DisplayName,
+            ])
+            .from(Entity)
+            .and_where(Expr::col((Entity, Column::SpaceId)).eq(space))
+            .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
+            .and_where(Expr::col((Entity, Column::DeletedAt)).is_null())
+            .and_where(Expr::col((Entity, Column::PathKey)).is_not_null())
+            .cond_where(folder_condition)
+            .order_by_expr(position, Order::Asc);
+        self.connection
+            .query_all(&query)
+            .await?
+            .iter()
+            .map(|row| PublishedFolderEntryRow::from_query_result(row, ""))
+            .collect()
+    }
+}
+
+fn folder_match(backend: DbBackend, folder: &str) -> Condition {
+    if folder.is_empty() {
+        return Condition::all()
+            .add(Expr::col((Entity, Column::PathKey)).not_like(LikeExpr::new("%/%")));
+    }
+    let escaped = folder
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let path_key = collated(backend, Expr::col((Entity, Column::PathKey)));
+    Condition::all()
+        .add(path_key.clone().gte(format!("{folder}/")))
+        .add(path_key.lt(format!("{folder}0")))
+        .add(
+            Expr::col((Entity, Column::PathKey))
+                .not_like(LikeExpr::new(format!("{escaped}/%/%")).escape('\\')),
+        )
 }
 
 pub(crate) fn keyword_condition(

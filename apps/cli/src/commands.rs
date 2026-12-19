@@ -13,6 +13,7 @@ mod audit;
 mod content;
 mod context;
 mod knowledge;
+mod knowledge_proposals;
 mod knowledge_rules;
 mod open;
 mod pages;
@@ -23,7 +24,7 @@ mod tasks;
 mod users;
 
 pub(super) use pages::{
-    Listing, api_path, display_field, display_value, list_page, page_outcome, read_page,
+    Listing, api_path, display_field, display_value, list_page, next_page, page_outcome, read_page,
 };
 
 pub(crate) async fn run(

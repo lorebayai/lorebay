@@ -64,6 +64,7 @@ use crate::{
     knowledge::restore,
     knowledge::rule,
     knowledge::list_rules,
+    knowledge::list_proposals,
     personal_context::read,
     personal_context::set,
     personal_context::delete,

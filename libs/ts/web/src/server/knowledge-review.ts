@@ -64,13 +64,13 @@ const hasOp = (ops: readonly { operation: string }[], ...names: string[]) =>
   ops.some((d) => names.includes(d.operation));
 
 const canApproveProposal = (p: KnowledgeProposalItem) =>
-  hasOp(p.decisions, "approve", "approve_knowledge");
+  hasOp(p.decisions, "approve_knowledge");
 
 const canDeclineProposal = (p: KnowledgeProposalItem) =>
-  hasOp(p.decisions, "decline", "decline_knowledge");
+  hasOp(p.decisions, "decline_knowledge");
 
 const canApproveRequest = (req: SpaceRequest) =>
-  hasOp(req.decisions, "approve", "approve_knowledge") ||
+  hasOp(req.decisions, "approve_knowledge") ||
   req.proposals.some(canApproveProposal);
 
 const hidesRule = (req: SpaceRequest) =>
@@ -409,7 +409,7 @@ export async function readKnowledgeReviewData({
     const { age, hours } = ageAndHours(req.created_at, nowMs);
     const canApprove = canApproveRequest(req);
     const canDeclineOwn =
-      hasOp(req.decisions, "decline", "decline_knowledge") ||
+      hasOp(req.decisions, "decline_knowledge") ||
       req.proposals.some(canDeclineProposal);
     const allDecided = req.proposals.every(
       (p) => p.status !== "pending" && p.status !== "stale",
