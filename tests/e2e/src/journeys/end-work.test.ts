@@ -134,7 +134,6 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
 
   const ended = [done, failed, canceled];
   await test.step("ended work stays ended", async () => {
-    // TODO(#1118): Exercise the next attempt after a reviewer requests changes.
     for (const { task_id } of ended) {
       toolRefusal(await toolWrite(agent, "claim_task", { task_id }));
       toolRefusal(
