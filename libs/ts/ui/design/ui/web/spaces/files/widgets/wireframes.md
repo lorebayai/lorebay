@@ -19,9 +19,46 @@ Stories: No checks, and on a phone.
 Stories: Every check covered, and on a phone.
 Stories: No files, with checks, and on a phone.
 
+## Accepted lately
+
+Stories: Further widgets, Further widgets, empty, and on a phone.
+
+Accepted lately shows results accepted in the last 30 days as a mosaic
+of FileStackCard cards. Each card names the task, stacks its requested
+files and shows the face of the person who accepted it. S shows 3 cards,
+M 5 and L a 4 × 2 mosaic; on a phone it is a grid of 4. Its orders are
+most recently accepted, by goal and by agent, A–Z. With none it says
+"Nothing accepted in 30 days". See all opens the library at Accepted.
+
+## By goal
+
+Stories: Further widgets, Further widgets, empty, and on a phone.
+
+By goal has one BarList row per goal of requested files and links at
+their latest versions, split into to review, returned, accepted and
+delivered with printed counts. Each row carries the goal glyph and the
+newest thumbnail as its detail; Unfiled goes last. S shows 3 goals, M 5
+with thumbnails and L 8 with the goal's check pips; on a phone rows keep
+small bars. Its orders are most to review first, worst health first and
+most recent delivery. With none it says "No goals yet". See all opens
+the library grouped by goal.
+
+## Since you looked
+
+Stories: Further widgets, Further widgets, empty, and on a phone.
+
+Since you looked appears only where the `seen_state` gate is released.
+It shows new files, new versions and verdicts since the reader last
+looked as a StackedBar per goal: S and a phone show one bar and its
+counts, M shows bars per goal, and L adds the three newest thumbnails
+with a halo. Its orders are goals with the most change and by kind of
+change. With none it says "Nothing new since you looked". It has no See
+all, because the library has no changed order.
+
 ## Drafts
 
-Stories: Added widgets, and on a phone.
+Stories: Further widgets, Further widgets, empty, Added widgets, and on a
+phone.
 
 The Drafts widget is a dashed shelf of FileShelf cards, one per file with
 a draft in a working task. Each card shows the version and how long ago it
@@ -31,9 +68,33 @@ A–Z. S shows 3 drafts, M 5 and L 8; on a phone it is a sideways shelf.
 With none it says "No drafts in progress". It has no See all, because the
 library has no drafts filter.
 
+## Your recent files
+
+Stories: Further widgets, Further widgets, empty, and on a phone.
+
+Your recent files appears only where the `recent_files` gate is
+released. It shows files the reader opened and files the reader's own
+agents made, marked "opened 2 h ago" or "for you", in a sideways row on
+a phone. S shows 3 thumbnails, M 5 and L 8. Its orders are most recent
+and only those made for you. With none it says "Files you open appear
+here". It has no See all, because the library has no rule for files opened or
+made for the reader's agents.
+
+## Kinds
+
+Stories: Further widgets, Further widgets, empty, and on a phone.
+
+Kinds is a BarList of requested files and links by kind with printed
+counts and a Count or Size segmented control, using the bytes formatter
+for Size. S shows the top 3 bars, M the top 5, L every bar with links
+split by source, and a phone the top 2 plus "+ n". Its orders are largest
+first and A–Z. Once a file exists it is never empty; with no files it
+says "No files yet". See all opens the library grouped by kind.
+
 ## Largest files
 
-Stories: Added widgets, and on a phone.
+Stories: Further widgets, Further widgets, empty, Added widgets, and on a
+phone.
 
 The Largest files widget lists stored files by size, versions included.
 Each row has the thumbnail, the title, a size bar scaled to the largest

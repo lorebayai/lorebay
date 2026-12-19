@@ -29,7 +29,12 @@ export const widgetNames = {
   pinned: "Pinned",
   storage: "Storage",
   evidence: "Evidence for checks",
+  "accepted-lately": "Accepted lately",
+  "by-goal": "By goal",
+  "since-you-looked": "Since you looked",
   drafts: "Drafts",
+  "recent-files": "Your recent files",
+  kinds: "Kinds",
   largest: "Largest files",
 } as const;
 export type WidgetKey = keyof typeof widgetNames;

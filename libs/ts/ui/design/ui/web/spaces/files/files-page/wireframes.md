@@ -38,16 +38,17 @@ Stories: Widget gallery, and on a phone.
 
 A space lead opens Add widget from Edit layout. The gallery lists the
 widgets not yet on the Files page, grouped with the question each
-answers: Drafts sits under Agents and Largest files under Upkeep. Choosing
-a group shows its preview cards, each with the widget's name, a live
-preview from sample data, its description and Add. Add on a card puts it
-on the draft layout and closes the gallery, with a receipt naming it. A
-widget whose release gate is off is absent from the gallery and draws
-nothing on the page. As on the Overview, a widget disappears from the
-gallery once it is on the page. On a phone the gallery opens in a sheet.
-The six default widgets keep a grip and moves only; added widgets have
-Remove and no size control, because each keeps the one size its Files
-definition gives.
+answers: Accepted lately and By goal under Outcomes, Since you looked
+under Catch-up, Drafts under Agents, Your recent files and Kinds under
+Shortcuts, and Largest files under Upkeep. Choosing a group shows its
+preview cards, each with the widget's name, a live preview from sample
+data, its description and Add. Add on a card puts it on the draft layout
+and closes the gallery, with a receipt naming it. A widget whose release
+gate is off is absent from the gallery and draws nothing on the page. As
+on the Overview, a widget disappears from the gallery once it is on the
+page. On a phone the gallery opens in a sheet. The six default widgets
+keep a grip and moves only; added widgets have Remove and no size control,
+because each keeps the one size its Files definition gives.
 
 ## Two widgets added
 
@@ -59,6 +60,16 @@ grip. On a phone every row with no size control stays on one line: the
 grip, the name, then the moves and Remove at the end, all 44px. A long
 name truncates with an ellipsis before it pushes the buttons. Removing has
 no confirmation, and Cancel restores the saved layout.
+
+## At 12 widgets
+
+Stories: Widget limit, and on a phone.
+
+A Files page holds at most 12 widgets. At 12, the gallery stays open, a
+line above the categories says "A Files page holds up to 12 widgets.
+Remove one to add another.", and every remaining card stays listed with
+Add disabled. Add widget stays enabled so the reason can be read. The
+limit counts the draft layout's rows, and adding refuses past it.
 
 ## Added widgets
 
@@ -91,5 +102,6 @@ Stories in Storybook
 - Editing · a widget moved on a phone
 - Widget gallery on a phone
 - Two widgets added on a phone
+- Widget limit on a phone
 - Added widgets on a phone
 - Layout changed on a phone

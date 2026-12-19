@@ -15,10 +15,20 @@ import { ChevronRight, Link2 } from "lucide-react";
 import { isReleased } from "../../../../capabilities";
 import { PromptCopyAction } from "../../prompt-copy-action";
 import {
+  AcceptedLately,
+  ByGoal,
   Drafts,
+  Kinds,
   LargestFiles,
+  RecentFiles,
+  SinceYouLookedWidget,
+  type AcceptedResult,
   type FileDraft,
+  type GoalRow,
+  type KindCount,
   type LargestFile,
+  type RecentFile,
+  type SinceLooked,
 } from "./further-widgets";
 
 type FileRow = { id: string; title: string; note?: string; open?: () => void };
@@ -40,7 +50,12 @@ export type FileWidgetData = {
     | "onTrimOlderVersions"
     | "trimDisabled"
   > & { usage: StorageUsage };
+  accepted?: readonly AcceptedResult[];
+  byGoal?: readonly GoalRow[];
+  since?: SinceLooked;
   drafts?: readonly FileDraft[];
+  recent?: readonly RecentFile[];
+  kinds?: readonly KindCount[];
   largest?: readonly LargestFile[];
 };
 
@@ -63,11 +78,48 @@ export type FurtherFileWidget = {
 
 export const furtherFileWidgets: readonly FurtherFileWidget[] = [
   {
+    id: "accepted-lately",
+    title: "Accepted lately",
+    group: "Outcomes",
+    description: "Results accepted in the last 30 days.",
+    size: "M",
+  },
+  {
+    id: "by-goal",
+    title: "By goal",
+    group: "Outcomes",
+    description: "Requested files and links by goal.",
+    size: "M",
+  },
+  {
+    id: "since-you-looked",
+    title: "Since you looked",
+    group: "Catch-up",
+    description: "New files, versions and verdicts since you last looked.",
+    size: "S",
+    gate: "seen_state",
+  },
+  {
     id: "drafts",
     title: "Drafts",
     group: "Agents",
     description: "The latest drafts in working tasks.",
     size: "M",
+  },
+  {
+    id: "recent-files",
+    title: "Your recent files",
+    group: "Shortcuts",
+    description: "Files you opened and files your agents made.",
+    size: "M",
+    gate: "recent_files",
+  },
+  {
+    id: "kinds",
+    title: "Kinds",
+    group: "Shortcuts",
+    description: "Requested files and links by kind.",
+    size: "S",
   },
   {
     id: "largest",
@@ -156,9 +208,29 @@ export function FileWidgetBody({
           {content.isLead && <p>Owners and admins pin files here</p>}
         </>
       );
+    case "accepted-lately":
+      return content.accepted ? (
+        <AcceptedLately items={content.accepted} size="S" preview />
+      ) : null;
+    case "by-goal":
+      return content.byGoal ? (
+        <ByGoal goals={content.byGoal} size="S" preview />
+      ) : null;
+    case "since-you-looked":
+      return content.since ? (
+        <SinceYouLookedWidget changes={content.since} size="S" preview />
+      ) : null;
     case "drafts":
       return content.drafts ? (
         <Drafts drafts={content.drafts} size="S" preview />
+      ) : null;
+    case "recent-files":
+      return content.recent ? (
+        <RecentFiles files={content.recent} size="S" preview />
+      ) : null;
+    case "kinds":
+      return content.kinds ? (
+        <Kinds kinds={content.kinds} size="S" preview />
       ) : null;
     case "largest":
       return content.largest ? (

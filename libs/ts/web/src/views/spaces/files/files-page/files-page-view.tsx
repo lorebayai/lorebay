@@ -55,7 +55,15 @@ import {
   FileWidgetBody,
   type FileWidgetData,
 } from "./files-widgets";
-import { Drafts, LargestFiles } from "./further-widgets";
+import {
+  AcceptedLately,
+  ByGoal,
+  Drafts,
+  Kinds,
+  LargestFiles,
+  RecentFiles,
+  SinceYouLookedWidget,
+} from "./further-widgets";
 import {
   AllFilesView,
   type AllFilesViewProps,
@@ -736,8 +744,30 @@ function FilesPage(
                 pins={pins}
               />
             );
+          if (entry.kind === "accepted-lately") {
+            return (
+              <AcceptedLately {...frame} items={widgetData.accepted ?? []} />
+            );
+          }
+          if (entry.kind === "by-goal") {
+            return <ByGoal {...frame} goals={widgetData.byGoal ?? []} />;
+          }
+          if (entry.kind === "since-you-looked") {
+            return (
+              <SinceYouLookedWidget
+                {...frame}
+                changes={widgetData.since ?? { goals: [], newest: [] }}
+              />
+            );
+          }
           if (entry.kind === "drafts") {
             return <Drafts {...frame} drafts={widgetData.drafts ?? []} />;
+          }
+          if (entry.kind === "recent-files") {
+            return <RecentFiles {...frame} files={widgetData.recent ?? []} />;
+          }
+          if (entry.kind === "kinds") {
+            return <Kinds {...frame} kinds={widgetData.kinds ?? []} />;
           }
           if (entry.kind === "largest") {
             return <LargestFiles {...frame} files={widgetData.largest ?? []} />;
