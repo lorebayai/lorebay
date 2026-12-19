@@ -284,6 +284,11 @@ const severalChanges: Review<"knowledge"> = {
   ],
 };
 
+const oneChange: Review<"knowledge"> = {
+  kind: "knowledge",
+  proposals: severalChanges.proposals.slice(0, 1),
+};
+
 const quoted = (text: string, by = owner) => ({
   parts: [{ quoted: text, by }] as [{ quoted: string; by: typeof owner }],
 });
@@ -481,6 +486,11 @@ export const reviewRequests = {
     question: "Can you review the Crew plan limits?",
     changes: undefined,
     review: { kind: "knowledge", proposals: [ruleChange] },
+  },
+  oneChange: {
+    question: "Review one change to Crew plan limits.",
+    changes: undefined,
+    review: oneChange,
   },
   severalChanges: { changes: undefined, review: severalChanges },
   terms: {

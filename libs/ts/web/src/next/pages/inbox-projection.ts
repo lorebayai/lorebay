@@ -153,6 +153,49 @@ export function exactDecision(
   });
 }
 
+type KnowledgeProposal = Extract<
+  DecisionReview,
+  { kind: "knowledge" }
+>["proposals"][number];
+type SettledProposal = KnowledgeProposal & { state: "approved" | "declined" };
+export type SettledProposals = Readonly<
+  Record<string, Readonly<Record<string, SettledProposal>>>
+>;
+
+export function withSettledProposals(
+  detail: Extract<InboxDetail, { kind: "request" }>,
+  settled: SettledProposals,
+): Extract<InboxDetail, { kind: "request" }>;
+export function withSettledProposals(
+  detail: InboxDetail | undefined,
+  settled: SettledProposals,
+): InboxDetail | undefined;
+export function withSettledProposals(
+  detail: InboxDetail | undefined,
+  settled: SettledProposals,
+): InboxDetail | undefined {
+  if (detail?.kind !== "request") return detail;
+  const settledRow = settled[detail.row.id];
+  if (!settledRow) return detail;
+  const review = detail.review;
+  if (review && "retry" in review) return detail;
+  const value = review && "value" in review ? review.value : undefined;
+  if (value && value.kind !== "knowledge") return detail;
+  if (!value && detail.row.state !== "open") return detail;
+  const live = value?.proposals ?? [];
+  const proposals = live.map((proposal) => {
+    const done = settledRow[proposal.id];
+    return done && done.change.hash === proposal.change.hash ? done : proposal;
+  });
+  for (const done of Object.values(settledRow))
+    if (!live.some(({ id }) => id === done.id)) proposals.push(done);
+  if (!proposals.length) return detail;
+  return {
+    ...detail,
+    review: { value: { kind: "knowledge", proposals } },
+  };
+}
+
 export function decisionActions(
   row: InboxRequest,
   review?: DecisionReview,
@@ -237,9 +280,7 @@ export function requestView(
     scoped && focusTarget
       ? focusTarget.kind === "knowledge"
         ? routePath("knowledge", { ...scoped, path: focusTarget.path })
-        : focusTarget.kind === "request"
-          ? routePath("request", { ...scoped, key: focusTarget.key })
-          : routePath(focusTarget.kind, { ...scoped, key: focusTarget.key })
+        : routePath(focusTarget.kind, { ...scoped, key: focusTarget.key })
       : undefined;
   const section =
     row.target?.kind === "goal"

@@ -4,6 +4,7 @@ import type { DecisionReview } from "../../api/decision-review";
 import type { ReviewEvidence } from "../../api/goal-confirmation";
 
 import { getInboxCounts, listInbox } from "../../api/notifications";
+import { listKnowledgeProposals, readKnowledge } from "../../api/knowledge";
 import { getGoal, getKnowledge, getSpace, getTask } from "../../api/objects";
 import {
   getInboxNamespaceRequest,
@@ -16,6 +17,7 @@ import {
 import { readTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
+import { collectPages } from "../../server/knowledge";
 import { duplicateStoredFileNames } from "./files-data";
 import { deliverableFiles } from "./task-projection";
 
@@ -283,8 +285,6 @@ export async function readAuthorizedSpace(
 
 export async function readInboxTarget(namespace: string, row: InboxRequest) {
   if (!row.space) return;
-  if (row.kind === "proposal" && row.state === "open" && row.key)
-    return { kind: "request" as const, key: row.key };
   if (!row.target) return;
   const { target } = row;
   const scope = { namespace, space: row.space.slug };
@@ -417,12 +417,59 @@ function servedResultReview(
   };
 }
 
+async function readProposalReview(
+  namespace: string,
+  space: NonNullable<InboxRequest["space"]>,
+  row: InboxRequest,
+): Promise<DecisionReview | undefined> {
+  const scope = { namespace, space: space.slug };
+  const groups = await collectPages((cursor) =>
+    call(listKnowledgeProposals, {
+      ...scope,
+      batch: row.id,
+      limit: 100,
+      cursor,
+    }),
+  );
+  const group = groups.find((item) => item.request?.id === row.id);
+  if (!group || !group.proposals.length) return;
+  const proposals = await Promise.all(
+    group.proposals.map(async (proposal) => {
+      const difference = proposal.change.difference;
+      const previousBody =
+        !Array.isArray(difference) && proposal.written_for !== null
+          ? ((
+              await call(readKnowledge, {
+                ...scope,
+                entry: proposal.entry.id,
+                r: proposal.written_for,
+              })
+            ).content ?? undefined)
+          : undefined;
+      const complete =
+        (proposal.change.entry === null ||
+          typeof proposal.change.entry.body === "string") &&
+        (Array.isArray(difference) ||
+          previousBody !== undefined ||
+          proposal.written_for === null);
+      return {
+        ...proposal,
+        complete,
+        ...(previousBody !== undefined ? { previousBody } : {}),
+      };
+    }),
+  );
+  return { kind: "knowledge", proposals };
+}
+
 export async function readInboxReview(
   namespace: string,
   row: InboxRequest,
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
-  if (!space || !target || row.state !== "open") return;
+  if (!space || row.state !== "open") return;
+  if (row.kind === "proposal") return readProposalReview(namespace, space, row);
+  if (!target) return;
   const scope = { namespace, space: space.slug };
   if (
     words &&
@@ -480,10 +527,5 @@ export async function readInboxReview(
     )
       return { kind: "goal", change };
     invalidProjection();
-  }
-
-  if (target.kind === "entry") {
-    // TODO(#1073): decide the proposal in the pane
-    return;
   }
 }

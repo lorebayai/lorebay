@@ -49,6 +49,58 @@ export const RuleChangePhone = {
   name: "A long Rule change · phone",
 };
 
+export const KnowledgeChange = {
+  ...review("knowledge-review", "oneChange"),
+  name: "One Knowledge change",
+};
+
+export const KnowledgeChangePhone = {
+  ...review("knowledge-review", "oneChange", true),
+  name: "One Knowledge change · phone",
+};
+
+export const KnowledgeChangeApproved = {
+  ...scenario({
+    state: "knowledge-change-approved",
+    request: {
+      question: "Review one change to Crew plan limits.",
+      changes: undefined,
+      review: undefined,
+    },
+  }),
+  name: "One Knowledge change, approved",
+};
+
+export const KnowledgeChangeApprovedPhone = {
+  ...scenario({
+    state: "knowledge-change-approved",
+    phone: true,
+    request: {
+      question: "Review one change to Crew plan limits.",
+      changes: undefined,
+      review: undefined,
+    },
+  }),
+  name: "One Knowledge change, approved · phone",
+};
+
+export const KnowledgeChangeRefused = {
+  ...scenario({
+    state: "knowledge-change-refused",
+    request: reviewRequests.oneChange,
+  }),
+  name: "One Knowledge change, refused",
+};
+
+export const KnowledgeChangeRefusedPhone = {
+  ...scenario({
+    state: "knowledge-change-refused",
+    phone: true,
+    request: reviewRequests.oneChange,
+  }),
+  name: "One Knowledge change, refused · phone",
+};
+
 export const KnowledgeChanges = {
   ...review("knowledge-review", "severalChanges"),
   name: "Several Knowledge changes",

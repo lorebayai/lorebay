@@ -345,32 +345,63 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     }
   });
 
-  await test.step("the Inbox proposal link opens the Knowledge decision and All shows it resolved", async () => {
+  await test.step("a reviewer approves one proposal and declines another in the Inbox pane, and All shows both resolved", async () => {
     if (!test.needs("surface.inbox")) return;
+    const notes = await createEntry(
+      session,
+      space,
+      "release/notes.md",
+      "Release notes",
+      "# Notes\n\nDraft the summary.",
+    );
     const current = await showEntry(session, space, entry.key);
-    const proposed = await proposeEntryChange(
+    await proposeEntryChange(
       agent,
       task_id,
       entry.id,
       current.version,
       "# Release\n\nTag, announce, and archive.",
     );
+    const notesTask = toolRecord<{ task_id: string }>(
+      await toolWrite(agent, "start_task", {
+        space_id: space.id,
+        title: "Prepare the release notes",
+      }),
+    ).task_id;
+    const notesCurrent = await showEntry(session, space, notes.key);
+    await proposeEntryChange(
+      agent,
+      notesTask,
+      notes.id,
+      notesCurrent.version,
+      "# Notes\n\nPublish the customer summary.",
+    );
     const web = org.web ?? discovery.bases.web;
     const inbox = new InboxPage(session.page, web);
     await inbox.open(org.slug);
     await inbox.select("Checklist.md");
-    const pane = session.page.getByLabel("Selected record");
-    await pane.getByRole("link", { name: /Checklist\.md/u }).click();
-    await expect(session.page).toHaveURL(
-      new RegExp(
-        `/knowledge/release/checklist\\.md\\?request=${proposed.key}$`,
-      ),
-    );
-    await session.page
-      .getByRole("button", { name: "Approve", exact: true })
-      .click();
-    await expect(session.page.getByText(/Approved by/i)).toBeVisible();
-    await inbox.open(org.slug);
+    await inbox.decide("Approve change");
+    await expect(
+      session.page
+        .locator("[data-queue-row]")
+        .filter({ hasText: "Checklist.md" }),
+    ).toBeHidden();
+    await inbox.select("Notes.md");
+    await inbox.decide("Decline…");
+    await inbox.decide("Not true");
+    await inbox.decide("Decline change");
+    await expect(
+      session.page.locator("[data-queue-row]").filter({ hasText: "Notes.md" }),
+    ).toBeHidden();
     await inbox.expectInAll("Checklist.md", "Approved");
+    await inbox.expectInAll("Notes.md", "Declined");
+    expect(await showEntry(session, space, entry.key)).toMatchObject({
+      version: current.version + 1,
+      content: "# Release\n\nTag, announce, and archive.",
+    });
+    expect(await showEntry(session, space, notes.key)).toMatchObject({
+      version: notesCurrent.version,
+      content: notesCurrent.content,
+    });
   });
 });
