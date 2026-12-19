@@ -18,7 +18,10 @@ const knowledgeOperations: ReadonlySet<string> = new Set([
   "decline_knowledge",
 ]);
 
-function isKnowledgeProposal(read: RequestRead): boolean {
+export function isKnowledgeProposal(read: {
+  kind: string;
+  target: { kind: string } | null;
+}): boolean {
   return read.kind === "proposal" && read.target?.kind !== "goal";
 }
 

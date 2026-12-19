@@ -25,7 +25,7 @@ import {
   routePath,
 } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
-import { call } from "../../server/caller";
+import { call, WebApiError } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -99,17 +99,42 @@ async function currentSpace(
   return space;
 }
 
+async function readRequestForNotice(
+  namespace: string,
+  space: string | undefined,
+  reference: string,
+  spaceId?: string,
+) {
+  if (space) {
+    try {
+      const request = await call(getRequest, {
+        namespace,
+        space,
+        request: reference,
+      });
+      if (!spaceId || !request.space || request.space.id === spaceId)
+        return request;
+    } catch (error) {
+      if (
+        !(error instanceof WebApiError) ||
+        (error.status !== 404 && error.status !== 403)
+      )
+        throw error;
+    }
+  }
+  return call(getNamespaceRequest, { namespace, request: reference });
+}
+
 async function requestNotice(
   namespace: string,
   space: string | undefined,
   reference: string,
   shortLink?: string,
+  spaceId?: string,
 ): Promise<Notice> {
   const page = await pageNamespace();
   const [request, readerPersonId] = await Promise.all([
-    space
-      ? call(getRequest, { namespace, space, request: reference })
-      : call(getNamespaceRequest, { namespace, request: reference }),
+    readRequestForNotice(namespace, space, reference, spaceId),
     page.slug === namespace
       ? page.person_id
       : call(getNamespace, { namespace }).then((read) => read.person_id),
@@ -317,6 +342,7 @@ async function resolveNotice(
   match: RouteMatch,
   query: URLSearchParams,
   leadRequired: boolean,
+  requestRef?: string,
 ): Promise<Notice> {
   const { id, params } = match;
   const { namespace, space, key, path, check, name, token } = params;
@@ -327,6 +353,8 @@ async function resolveNotice(
 
   const read = await currentSpace(match, { namespace, space }, query);
   const scope = { namespace, space: read.slug };
+  if (requestRef)
+    return requestNotice(namespace, read.slug, requestRef, undefined, read.id);
   switch (id) {
     case "goal":
     case "goal_history":
@@ -379,7 +407,11 @@ async function resolveNotice(
   }
 }
 
-export default async function LinkNoticePage() {
+export default async function LinkNoticePage({
+  request: requestRef,
+}: {
+  request?: string;
+} = {}) {
   const address = await requestAddress();
   const parsed = new URL(address, host.bases.web);
   const match = matchRoute(relativePath(parsed.pathname), readPageRoutes());
@@ -415,6 +447,7 @@ export default async function LinkNoticePage() {
               match,
               parsed.searchParams,
               access.kind === "open" && audience === "space_lead",
+              requestRef,
             );
     return { namespace, notice };
   });

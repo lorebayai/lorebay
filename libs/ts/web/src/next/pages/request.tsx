@@ -72,8 +72,11 @@ export default async function RequestPage({
     );
     target.searchParams.set("request", requestKey);
   } else if (req.kind === "proposal" || req.proposals.length > 0) {
-    target = webAddress(host.bases, routePath("knowledge", scope));
-    target.searchParams.set("view", "review");
+    const taskKey = req.task && !unpublished ? req.task.key : undefined;
+    target = taskKey
+      ? webAddress(host.bases, routePath("task", { ...scope, key: taskKey }))
+      : webAddress(host.bases, routePath("knowledge", scope));
+    if (!taskKey) target.searchParams.set("view", "review");
     target.searchParams.set("request", requestKey);
   } else {
     const taskKey =

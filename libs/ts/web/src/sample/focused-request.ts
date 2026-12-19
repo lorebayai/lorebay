@@ -2,12 +2,14 @@ import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import { agent, world } from "@lorebay/ui/story-data";
 import { routePath } from "../routes";
+import { knowledgeProposalName } from "../tables/request-name";
 import type {
   Outcome,
   Receipt,
   Request,
 } from "../views/spaces/requests/request";
 import { requiredFixture } from "./required-fixture";
+import { reviewRequests } from "./review-evidence";
 
 function spaceLink(id: string) {
   const space = requiredFixture(
@@ -56,9 +58,14 @@ function requestRecord(id: string) {
 
 const crewMeta = spaceLink("crew");
 const opsMeta = spaceLink("ops");
+const researchMeta = spaceLink("research");
 
 export const focusedCrewSpace = { href: crewMeta.href, label: crewMeta.label };
 export const focusedOpsSpace = { href: opsMeta.href, label: opsMeta.label };
+export const focusedResearchSpace = {
+  href: researchMeta.href,
+  label: researchMeta.label,
+};
 
 export const focusedHarbor = agentIdentity("Harbor");
 export const focusedQuill = agentIdentity("Quill");
@@ -255,4 +262,37 @@ export const focusedRecoverySample = {
     detail: "on the web",
     when: "09:22",
   } satisfies Receipt,
+};
+
+const workingTask = taskRecord("T-47");
+const workingQuestion = knowledgeProposalName({
+  requested_by: focusedQuill.sponsor,
+  requester_agent_name: focusedQuill.actor.name,
+  target: null,
+  proposals: reviewRequests.severalChanges.review.proposals,
+  task: { key: workingTask.key },
+});
+
+export const focusedKnowledgeBatch: Request = {
+  id: "R-45",
+  targetRequestId: "R-45",
+  kind: "Review",
+  asker: focusedQuill.actor.name,
+  askerSponsor: focusedQuill.sponsor,
+  age: "3 h",
+  minutes: 180,
+  blocking: true,
+  target: {
+    spaceId: researchMeta.id,
+    section: "tasks",
+    objectKey: workingTask.key,
+    title: workingTask.title,
+    href: routePath("task", {
+      namespace: world.org.slug,
+      space: researchMeta.id,
+      key: workingTask.key,
+    }),
+  },
+  question: workingQuestion,
+  review: reviewRequests.severalChanges.review,
 };

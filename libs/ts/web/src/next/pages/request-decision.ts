@@ -2,6 +2,10 @@ import type {
   DecisionDetails,
   Outcome,
 } from "../../views/spaces/requests/request";
+import {
+  approveProposalAction,
+  declineProposalAction,
+} from "../actions/knowledge";
 import { answerRequestAction, decideApprovalAction } from "../actions/request";
 import type {
   FocusedRequestHold,
@@ -56,21 +60,33 @@ export type WriteIntent =
   | { kind: "option"; optionId: string; label: string; version: number }
   | { kind: "text"; text: string; version: number }
   | { kind: "approve"; version: number }
-  | { kind: "decline"; reason?: string; version: number };
+  | { kind: "decline"; reason?: string; version: number }
+  | { kind: "approve_knowledge"; proposal: string; hash: string }
+  | {
+      kind: "decline_knowledge";
+      proposal: string;
+      hash: string;
+      selectedId: string | null;
+      text?: string;
+    };
 
-export function holdFromResult(result: {
-  hold?:
-    | {
-        kind: string;
-        state: string;
-        option?: { id: string; label: string };
-        deadline?: string;
-        server_time?: string;
-      }
-    | null
-    | undefined;
-}): ClientHold | undefined {
-  const hold = result.hold;
+export function holdFromResult(result: unknown): ClientHold | undefined {
+  if (typeof result !== "object" || result === null || !("hold" in result))
+    return undefined;
+  const hold = (
+    result as {
+      hold?:
+        | {
+            kind: string;
+            state: string;
+            option?: { id: string; label: string };
+            deadline?: string;
+            server_time?: string;
+          }
+        | null
+        | undefined;
+    }
+  ).hold;
   if (
     !hold ||
     hold.kind !== "pick" ||
@@ -175,6 +191,24 @@ export async function sendDecision(
         operation: "decline_request",
         reason: intent.reason,
         version: intent.version,
+        idempotencyKey,
+      });
+    case "approve_knowledge":
+      return approveProposalAction({
+        namespace: writeTarget.namespace,
+        space: writeTarget.space ?? "",
+        proposal: intent.proposal,
+        hash: intent.hash,
+        idempotencyKey,
+      });
+    case "decline_knowledge":
+      return declineProposalAction({
+        namespace: writeTarget.namespace,
+        space: writeTarget.space ?? "",
+        proposal: intent.proposal,
+        hash: intent.hash,
+        selectedId: intent.selectedId,
+        text: intent.text,
         idempotencyKey,
       });
   }

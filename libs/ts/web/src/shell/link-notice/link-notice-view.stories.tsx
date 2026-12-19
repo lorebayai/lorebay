@@ -108,6 +108,17 @@ export const KnowledgeBatch: Story = {
   args: knowledgeBatch,
 };
 
+export const RequestOnTaskPage: Story = {
+  name: "Link notice for another task’s request",
+  args: {
+    ...knowledgeBatch,
+    address:
+      origin +
+      routePath("task", { namespace, space: "crew", key: "T-22" }) +
+      "?request=R-21",
+  },
+};
+
 export const UnassignedKnowledgeBatch: Story = {
   name: "Link notice for an unassigned batch",
   args: unassignedKnowledgeBatch,

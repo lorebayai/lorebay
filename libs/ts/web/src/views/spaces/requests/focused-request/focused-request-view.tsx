@@ -29,6 +29,7 @@ import type {
   Settled,
 } from "../request";
 import { RequestDetail } from "../waiting-on-you/request-detail";
+import type { KnowledgeReviewActions } from "../waiting-on-you/review-evidence";
 import css from "./focused-request-view.module.css";
 
 export interface FocusedRequestViewProps {
@@ -54,6 +55,7 @@ export interface FocusedRequestViewProps {
   recovery?: ReactNode;
   back?: { href: string; label: string };
   readOnlyHint?: string;
+  knowledgeReview?: KnowledgeReviewActions;
   settled?: Settled;
 }
 
@@ -117,6 +119,7 @@ export function FocusedRequestView({
   recovery,
   back,
   readOnlyHint,
+  knowledgeReview,
   settled = emptySettled,
 }: FocusedRequestViewProps) {
   const answerScope = useRef<HTMLDivElement>(null);
@@ -157,6 +160,7 @@ export function FocusedRequestView({
       error={error}
       recovery={recovery}
       readOnlyHint={readOnlyHint}
+      knowledgeReview={knowledgeReview}
     />
   );
 

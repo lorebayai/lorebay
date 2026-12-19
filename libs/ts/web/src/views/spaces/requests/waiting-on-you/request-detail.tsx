@@ -48,6 +48,21 @@ import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
 import css from "./request-detail.module.css";
 
 const ownAnswer = { id: "own", label: "Write my own answer" };
+const objectKey = /\b[A-Z]-\d+\b/u;
+
+function withObjectKeys(text: string) {
+  return text
+    .split(new RegExp(`(${objectKey.source})`, "u"))
+    .map((part, index) =>
+      objectKey.test(part) ? (
+        <span key={index} className={css.objectKey}>
+          {part}
+        </span>
+      ) : (
+        part
+      ),
+    );
+}
 
 export function RequestDetail({
   request,
@@ -366,7 +381,11 @@ export function RequestDetail({
         tabIndex={-1}
         className={request.question.length > 140 ? css.longWords : css.question}
       >
-        {request.person ? request.question : `“${request.question}”`}
+        {request.person ? (
+          withObjectKeys(request.question)
+        ) : (
+          <>“{withObjectKeys(request.question)}”</>
+        )}
       </h2>
       {request.why && <p className={css.subdued}>{request.why}</p>}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
