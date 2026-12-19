@@ -1210,6 +1210,12 @@ fn knowledge_resolution(
     let last = proposals
         .iter()
         .filter(|_| row.kind == "knowledge")
+        .filter(|proposal| {
+            matches!(
+                proposal.status,
+                PersonRequestStatus::Approved | PersonRequestStatus::Rejected
+            )
+        })
         .max_by_key(|proposal| proposal.decided_at)?;
     Some(if last.status == PersonRequestStatus::Approved {
         ("approve_knowledge", "Approved".to_owned())
