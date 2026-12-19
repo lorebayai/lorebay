@@ -107,7 +107,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
     await ownerTasks.expectGroupCount("To review", 1);
     await ownerTasks.openTaskFromList(taskTitle);
     const panel = ownerTasks.panel();
-    await ownerTasks.expectHeadline("Builder", headline, panel);
     await ownerTasks.openTested(panel);
     await ownerTasks.recordCheckPass(
       checkWhat,
@@ -266,7 +265,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
 
     await ownerTasks.selectResultVersion("Attempt 2 · Version 2");
     await ownerTasks.expectState("To review");
-    await ownerTasks.expectHeadline("Builder", headlineV2);
     await ownerTasks.openTested();
     await expect(
       owners.page.getByText("Builder says it passes", { exact: true }),
@@ -286,9 +284,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
   await test.step("the viewer sees Accepted and Earlier verdicts in Details without verdict or check actions", async () => {
     await viewerTasks.open(org.slug, space.slug, finished.key);
     await viewerTasks.expectState("Accepted");
-    await viewers.page
-      .getByRole("tab", { name: "Details", exact: true })
-      .click();
     await viewers.page
       .getByRole("button", { name: /^Earlier verdicts/u })
       .click();

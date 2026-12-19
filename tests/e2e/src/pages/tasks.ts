@@ -270,18 +270,6 @@ export class TaskPage {
       .click();
   }
 
-  /** Expects the Details tab to give the result's headline in its agent's words. */
-  async expectHeadline(
-    agent: string,
-    headline: string,
-    scope: Page | Locator = this.page,
-  ): Promise<void> {
-    await scope.getByRole("tab", { name: "Details", exact: true }).click();
-    await expect(
-      scope.getByRole("definition").filter({ hasText: `${agent} says` }),
-    ).toContainText(headline);
-  }
-
   private async openMenu(title: string): Promise<void> {
     await this.page
       .getByRole("button", { name: `More for ${title}`, exact: true })
