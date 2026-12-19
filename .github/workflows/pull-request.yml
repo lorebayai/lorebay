@@ -26,8 +26,18 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update
       - name: Check Dependencies
@@ -48,8 +58,18 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update
       - name: Check Formatting
@@ -78,8 +98,18 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Configure Test Postgres
@@ -111,8 +141,18 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       - name: Install Lychee
         run: bash ci/install-lychee.sh
       - name: Run Root Lint
@@ -139,8 +179,18 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       - name: Check Types
         run: moon ci :typecheck --downstream none
 
@@ -152,8 +202,18 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
@@ -183,8 +243,18 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
@@ -212,8 +282,18 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
@@ -266,8 +346,18 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache

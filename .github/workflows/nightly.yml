@@ -53,8 +53,18 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
@@ -101,8 +111,18 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
       # packages.microsoft.com intermittently answers 403, which fails apt-get update; nothing here installs from it.
       - name: Drop Microsoft Source
         shell: bash

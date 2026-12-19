@@ -34,9 +34,21 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
+          moon-version: 2.6.5
+          auto-install: false
+          cache: false
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+          auto-install: false
           cache: false
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update

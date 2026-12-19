@@ -17,9 +17,21 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
+          moon-version: 2.6.5
+          auto-install: false
+          cache: false
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+          auto-install: false
           cache: false
       - name: Check Release Version
         env:
@@ -48,9 +60,21 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
+          moon-version: 2.6.5
+          auto-install: false
+          cache: false
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+          auto-install: false
           cache: false
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update
@@ -102,9 +126,21 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
+          moon-version: 2.6.5
+          auto-install: false
+          cache: false
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+          auto-install: false
           cache: false
       - name: Install Image Tools
         run: moon run deploy:image-setup
@@ -132,9 +168,21 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
+          moon-version: 2.6.5
+          auto-install: false
+          cache: false
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+          auto-install: false
           cache: false
       - name: Download Smoked Digests
         uses: actions/download-artifact@v8.0.2
@@ -158,9 +206,21 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
+          moon-version: 2.6.5
+          auto-install: false
+          cache: false
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+          auto-install: false
           cache: false
       - name: Download Release Archives
         uses: actions/download-artifact@v8.0.2
@@ -208,9 +268,21 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        uses: ./.github/actions/setup-moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
         with:
+          moon-version: 2.6.5
+          auto-install: false
+          cache: false
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+          auto-install: false
           cache: false
       - name: Download Release Downloads
         uses: actions/download-artifact@v8.0.2
