@@ -45,7 +45,8 @@ Applies to every change in the repo. Issues follow [issues.md](issues.md).
 
 - Title: `<type>(<scope>): <outcome>`, where `<type>` is a Conventional
   Commits type and the optional `<scope>` names the project or topic:
-  `feat(auth): verify access tokens in services`.
+  `feat(auth): verify access tokens in services`. A breaking change puts `!`
+  after the type or scope, as Conventional Commits does.
 - The title carries no issue number; the squash merge appends the PR number.
 - The body fills in the sections of the repo's pull request template, when
   it has one, and opens with one intent line per linked issue:

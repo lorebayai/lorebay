@@ -152,7 +152,7 @@ def publish():
     pages = json.loads(run("gh", "api", "--paginate", "--slurp", f"repos/{repository}/releases?per_page=100", capture_output=True).stdout)
     if any(release["tag_name"] == tag for page in pages for release in page):
         raise SystemExit(f"A release already exists for {tag}; refusing to replace it")
-    arguments = ["gh", "release", "create", tag, "--repo", repository, "--verify-tag", "--draft", "--title", tag, "--notes", f"Lorebay {number}. Review the archives, deployment bundle, image and SHA256SUMS before publishing."]
+    arguments = ["gh", "release", "create", tag, "--repo", repository, "--verify-tag", "--draft", "--generate-notes", "--title", tag, "--notes", f"Lorebay {number}. Review the archives, deployment bundle, image and SHA256SUMS before publishing."]
     if "-" in number:
         arguments.append("--prerelease")
     run(*arguments, *(str(a) for a in archives), str(checksums))
