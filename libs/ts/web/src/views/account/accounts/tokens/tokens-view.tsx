@@ -135,8 +135,9 @@ export function TokensView({
       onBack={onBack}
       screen="tokens"
     >
-      {(_, offline, guardChange) => (
-        <DesktopTokens
+      {(compact, offline, guardChange) => (
+        <TokensBody
+          compact={compact}
           frame={frame}
           {...props}
           offline={offline}
@@ -153,7 +154,8 @@ export function TokensView({
   );
 }
 
-function DesktopTokens({
+function TokensBody({
+  compact,
   frame,
   tokens,
   terminals,
@@ -171,10 +173,7 @@ function DesktopTokens({
   onFreshSignIn,
   onEnd,
   onDismissSecret,
-}: Omit<
-  TokensViewProps,
-  "state" | "onRetry" | "onBack" | "compact" | "guardChange"
-> & {
+}: Omit<TokensViewProps, "state" | "onRetry" | "onBack" | "guardChange"> & {
   offline: boolean;
 }) {
   const paneTitle = useId();
@@ -236,6 +235,7 @@ function DesktopTokens({
   return (
     <div
       className={styles.page}
+      data-compact={compact || undefined}
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&
@@ -282,7 +282,10 @@ function DesktopTokens({
         data-open={Boolean(selected) || undefined}
       >
         <div className={styles.groups}>
-          <SettingsTray heading="Personal tokens">
+          <SettingsTray
+            heading="Personal tokens"
+            trayClassName={compact ? styles.flatTray : undefined}
+          >
             {search && tokens.length > 0 && (
               <div className={styles.search}>
                 <SearchField
@@ -319,7 +322,10 @@ function DesktopTokens({
               />
             )}
           </SettingsTray>
-          <SettingsTray heading="Signed in on the command line">
+          <SettingsTray
+            heading="Signed in on the command line"
+            trayClassName={compact ? styles.flatTray : undefined}
+          >
             {terminals.length ? (
               <RecordList
                 items={terminals}
@@ -425,6 +431,7 @@ function DesktopTokens({
           <TokenForm
             dialog={dialog}
             namespaces={namespaces}
+            phone={compact}
             onSubmit={onSubmit}
             onClose={onClose}
           />
@@ -436,6 +443,7 @@ function DesktopTokens({
             key={dialog.kind}
             dialog={dialog}
             namespaces={namespaces}
+            phone={compact}
             onClose={onClose}
             onContinue={onFreshSignIn}
           />
@@ -444,6 +452,7 @@ function DesktopTokens({
       {visibleDialog?.kind === "reference" && (
         <TokenReference
           actorExample={reference.actorExample}
+          phone={compact}
           onClose={onClose}
         />
       )}
@@ -451,7 +460,7 @@ function DesktopTokens({
         <ConfirmDialog
           open
           tone="danger"
-          presentation="dialog"
+          presentation={compact ? "full" : "dialog"}
           title={
             token ? `Revoke ${selected.name}?` : `Sign out ${selected.name}?`
           }
@@ -472,6 +481,7 @@ function DesktopTokens({
       )}
       <SecretOnceField
         variant="token"
+        presentation={compact ? "sheet" : "dialog"}
         secret={visibleDialog?.kind === "receipt" ? visibleDialog.secret : null}
         returnFocus={newButton}
         onDismiss={onDismissSecret}

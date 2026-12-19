@@ -10,8 +10,9 @@ requests still show in the Inbox. Digest has its own switch, with How
 often, Time and Skip days with nothing new under it while the digest is
 on. The tray also gives Always sent and, where `mutes` is released,
 Muted. A computer shows the email example beside
-the tray. On a phone Preview email in the heading opens the example in
-a sheet.
+the tray. On a phone Preview email sits at the end of the Email preferences
+heading and opens the example in a sheet. On a phone each option row and switch
+has a 44px touch target.
 
 The digest example shows the digest title and its first request row.
 

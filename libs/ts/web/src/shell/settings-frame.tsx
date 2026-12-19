@@ -23,7 +23,6 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { isReleased } from "../capabilities";
 import { routes, type RouteId } from "../routes";
 import type { NavEntry } from "../slots";
 import {
@@ -34,6 +33,7 @@ import {
 } from "./app-frame";
 import {
   clearMeHistoryFlag,
+  developerExternals,
   hasOpenMeSession,
   MeSheet,
   popMeHistoryState,
@@ -243,16 +243,9 @@ export function SettingsFrame({
           );
         })
       : [];
-  const externals: SettingsNavExternal[] = [];
-  if (!inNamespace) {
-    if (allowedRoute("api_reference")) externals.push("api-reference");
-    if (
-      restrictedTo == null &&
-      pluginCommandsHref &&
-      isReleased("profile", released)
-    )
-      externals.push("plugin-commands");
-  }
+  const externals: SettingsNavExternal[] = inNamespace
+    ? []
+    : developerExternals({ released, restrictedTo }, pluginCommandsHref);
   const account: SettingsNavAccount = inNamespace
     ? {
         kind: "namespace",
@@ -490,6 +483,8 @@ export function SettingsFrame({
                   base={webBase}
                   viewer={viewer}
                   released={released}
+                  restrictedTo={restrictedTo}
+                  pluginCommandsHref={pluginCommandsHref}
                   personalLinks={personal}
                   personalSettingsNavItems={
                     inNamespace

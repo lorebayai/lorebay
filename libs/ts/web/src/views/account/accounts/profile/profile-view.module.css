@@ -2,6 +2,12 @@
   min-inline-size: 0;
 }
 
+.flatTray.flatTray {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .identity {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -21,7 +27,7 @@
   margin: 0;
   font: var(--type-headline-md);
   text-align: start;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .identity:not(:has(.photoAction)) h3 {
@@ -159,9 +165,16 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  column-gap: var(--space-md);
+  justify-content: flex-start;
+  gap: var(--space-2xs) var(--space-md);
   grid-column: 2;
   grid-row: 2;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.profile[data-compact] [data-profile-edit] {
+  min-block-size: var(--space-target-touch);
 }
 
 .profile[data-compact] .record [data-slot="settings-row-content"] {

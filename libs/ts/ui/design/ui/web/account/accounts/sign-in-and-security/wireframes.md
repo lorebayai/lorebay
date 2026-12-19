@@ -11,6 +11,9 @@ the server's rule. Sign out everywhere else ends the other browsers and CLI
 sign-ins. The line also names how many personal tokens end while the person has
 tokens. Agents stay connected. Elena Ortiz signs in with her work address.
 
+On a phone the way-to-sign-in row's action (Change password…, Link…, Unlink…)
+sits below its label and value, start-aligned at touch size.
+
 Story: Settings, sign-in and security.
 
 
@@ -23,8 +26,10 @@ way's Unlink gives its place to the line saying why.
 Where the account store offers `second_step`, Set up opens two-step
 sign-in. Scan the QR code or enter the
 setup key, then enter the code the app shows. On a phone, the authenticator
-link and key come first, with the QR code available for another device.
-Turn on and view codes opens the backup codes.
+link and key come first, with the QR code available for another device. The
+code field is 44px tall with body-large text, and Cancel sits full width under
+the main action as a secondary touch-size button. Turn on and view codes
+opens the backup codes.
 
 Story: Set up two-step sign-in.
 

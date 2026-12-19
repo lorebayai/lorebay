@@ -8,16 +8,20 @@ import {
   Check,
   ChevronRight,
   CircleHelp,
+  Code,
+  KeyRound,
   LogOut,
   Monitor,
   Moon,
   Palette,
   Settings,
   ShieldCheck,
+  SquareTerminal,
   Sun,
   SunMoon,
   User,
   UserRound,
+  Webhook,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -97,6 +101,13 @@ const desktopActions = {
 
 type PhoneRowName = "agents" | "notifications" | "sessions";
 
+const developerIcons: Readonly<Record<string, LucideIcon>> = {
+  tokens: KeyRound,
+  webhooks: Webhook,
+  "api-reference": Code,
+  "plugin-commands": SquareTerminal,
+};
+
 export interface UserMenuLabels {
   profile: string;
   settings: string;
@@ -111,11 +122,11 @@ export interface UserMenuLabels {
 export interface UserMenuMeLabels extends Record<PhoneRowName, string> {
   /** Names the row list's navigation landmark. */
   navigation: string;
+  /** The group heading above the developer links. */
+  developer: string;
   appearance: string;
   help: string;
   signOut: string;
-  /** The note under the rows about what needs a computer. */
-  computerOnly: string;
   /** Short theme names for the Appearance row's summary. */
   themes: Record<UserMenuTheme, string>;
   /** Theme names in the Appearance sheet. */
@@ -154,9 +165,15 @@ export type UserMenuMeProps = UserMenuMePropsBase &
           profileLabel: string;
           profileHref: string;
           appearanceHref?: string;
-          showComputerOnly?: boolean;
           /** The server's own settings, after Core's rows. */
           entries?: readonly { id: string; label: string; href: string }[];
+          /** Developer links after the server's entries. */
+          developer?: readonly {
+            id: string;
+            label: string;
+            href: string;
+            external?: boolean;
+          }[];
           onNavigate: (event: MouseEvent, href: string) => void;
         };
       }
@@ -634,10 +651,13 @@ export function UserMenuMe({
       })),
     ];
     const hasRows = rows.some(({ href }) => href);
+    const developer = (settingsIndex.developer ?? []).filter(
+      ({ href }) => href,
+    );
     return (
       <div className={cx(styles.me, className)}>
         <AccountIdentity {...identity} phone />
-        {(hasRows || settingsIndex.showComputerOnly) && (
+        {(hasRows || developer.length > 0) && (
           <div className={styles.indexGroup}>
             {hasRows && (
               <Card className={styles.phoneCard}>
@@ -698,8 +718,39 @@ export function UserMenuMe({
                 </Sidebar>
               </Card>
             )}
-            {settingsIndex.showComputerOnly && (
-              <p className={styles.indexNote}>{labels.computerOnly}</p>
+            {developer.length > 0 && (
+              <Card className={styles.phoneCard}>
+                <p className={styles.developerHeading}>{labels.developer}</p>
+                <Sidebar
+                  layout="full"
+                  appearance="settings-index"
+                  className={styles.settingsIndex}
+                  aria-label={labels.developer}
+                >
+                  {developer.map(({ id, label, href, external }) => (
+                    <SidebarItem
+                      current={id === settingsIndex.current}
+                      key={id}
+                      icon={developerIcons[id] ?? SlidersHorizontal}
+                      href={href}
+                      className={styles.indexRow}
+                      trailing={
+                        external ? (
+                          <Icon
+                            icon={ChevronRight}
+                            className={styles.externalIcon}
+                          />
+                        ) : undefined
+                      }
+                      onClick={(event) => {
+                        settingsIndex.onNavigate(event, href);
+                      }}
+                    >
+                      {label}
+                    </SidebarItem>
+                  ))}
+                </Sidebar>
+              </Card>
             )}
           </div>
         )}
@@ -768,7 +819,6 @@ export function UserMenuMe({
           />
           <PhoneRow label={labels.help} action={actions?.help} />
         </Card>
-        <p className={styles.note}>{labels.computerOnly}</p>
       </div>
       <Card className={styles.phoneCard}>
         <PhoneRow label={labels.signOut} action={actions?.signOut} signOut />

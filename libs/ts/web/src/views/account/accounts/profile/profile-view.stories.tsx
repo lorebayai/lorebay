@@ -28,14 +28,9 @@ type Story = StoryObj<typeof meta>;
 function story(
   initial: ComponentProps<typeof ProfileStory>["initial"],
   phone = false,
-  reviewPhoneDeletion = false,
 ): Story {
   return {
-    args: {
-      initial,
-      reviewPhoneDeletion,
-      reviewPhoneSignIn: phone && initial.startsWith("fresh-sign-in"),
-    },
+    args: { initial },
     globals: phone
       ? { viewport: { value: "phone", isRotated: false } }
       : undefined,
@@ -130,7 +125,7 @@ export const DeleteYourAccount: Story = {
   name: "Delete your account",
 };
 export const DeleteYourAccountPhone: Story = {
-  ...story("delete", true, true),
+  ...story("delete", true),
   name: "Delete your account on a phone",
 };
 export const OnlyOwner: Story = {
@@ -238,7 +233,7 @@ export const DeleteWithRecentSignIn: Story = {
   name: "Delete your account · Recent sign-in",
 };
 export const DeleteWithRecentSignInPhone: Story = {
-  ...story("delete-recent", true, true),
+  ...story("delete-recent", true),
   name: "Delete your account · Recent sign-in on a phone",
 };
 export const DeleteFailed: Story = {
@@ -246,7 +241,7 @@ export const DeleteFailed: Story = {
   name: "Account deletion failed",
 };
 export const DeleteFailedPhone: Story = {
-  ...story("delete-failed", true, true),
+  ...story("delete-failed", true),
   name: "Account deletion failed on a phone",
 };
 export const FreshSignIn: Story = {
@@ -255,7 +250,7 @@ export const FreshSignIn: Story = {
 };
 export const FreshSignInPhone: Story = {
   ...story("fresh-sign-in", true),
-  name: "Sign in to delete your account on a phone",
+  name: "Delete your account sign-in on a phone",
 };
 export const FreshSignInTwoStep: Story = {
   ...story("fresh-sign-in-two-step"),

@@ -65,8 +65,26 @@ The single header holds the namespace menu, with the `‹namespaceMenuEnd›`
 placeholder, and Search.
 The Inbox tab shows what waits on the person. The Me tab opens the settings
 index under Elena Ortiz's identity. It lets Elena open Profile, My agents,
-Notifications and the other account actions. Back in a settings page header
+Notifications and the other account actions. The index lists the person's
+sections and the server's entries, then Developer (Tokens, Webhooks, API
+reference ›, Plugin commands ›, each only where the server shows it), then
+Help and Sign out; no note points to a computer. Back in a settings page header
 opens this index again. A role whose shell a server limits holds only the tabs
 the server names.
+
+```text
+Phone Me index
+┌───────────────────────────────┐
+│ (M) Elena Ortiz               │
+│ Profile · Sign-in & security  │
+│ Notifications · Appearance    │
+│ ‹settingsNavItems›            │
+│ DEVELOPER                     │
+│ Tokens · Webhooks             │
+│ API reference ›               │
+│ Plugin commands ›             │
+│ Help · Sign out               │
+└───────────────────────────────┘
+```
 
 Story: Me on a phone.

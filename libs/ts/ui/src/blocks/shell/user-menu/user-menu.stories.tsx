@@ -237,15 +237,27 @@ export const SettingsIndexOnAPhone: StoryObj = {
       </VisuallyHidden>
       <UserMenuMe
         {...elena}
-        labels={{
-          ...userMenuMeLabels,
-          computerOnly: "Tokens and account deletion are on a computer.",
-        }}
+        labels={userMenuMeLabels}
         settingsIndex={{
           profileLabel: "Profile",
           profileHref: "/settings/profile",
           appearanceHref: "/settings/appearance",
-          showComputerOnly: true,
+          developer: [
+            { id: "tokens", label: "Tokens", href: "/settings/tokens" },
+            { id: "webhooks", label: "Webhooks", href: "/settings/webhooks" },
+            {
+              id: "api-reference",
+              label: "API reference",
+              href: "/api",
+              external: true,
+            },
+            {
+              id: "plugin-commands",
+              label: "Plugin commands",
+              href: "/settings/plugin-commands",
+              external: true,
+            },
+          ],
           onNavigate: (event) => {
             event.preventDefault();
           },

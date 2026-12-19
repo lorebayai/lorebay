@@ -304,8 +304,24 @@ function Preferences({
       <SettingsTray
         icon={Bell}
         heading="Email preferences"
+        trayClassName={compact ? styles.flatTray : undefined}
         description={
           email ? "These choices apply in every namespace." : undefined
+        }
+        actions={
+          compact &&
+          activePreferences && (
+            <Button
+              ref={previewTriggerRef}
+              size="page-action"
+              variant="secondary"
+              onClick={() => {
+                onPreviewOpenChange(true);
+              }}
+            >
+              Preview email
+            </Button>
+          )
         }
       >
         {!email && (

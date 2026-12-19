@@ -3,7 +3,6 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
-import { Button } from "@lorebay/ui/button";
 
 import type { Capabilities } from "../../api/discovery";
 import type {
@@ -213,25 +212,7 @@ export function SettingsNotificationsClient({
   };
 
   return (
-    <PersonalSection
-      title="Notifications"
-      headerAction={({ compact }) =>
-        compact &&
-        hasEmail &&
-        preferences !== undefined && (
-          <Button
-            ref={previewTriggerRef}
-            size="page-action"
-            variant="secondary"
-            onClick={() => {
-              setPreviewOpen(true);
-            }}
-          >
-            Preview email
-          </Button>
-        )
-      }
-    >
+    <PersonalSection title="Notifications">
       {({ compact, offline, frame, guardChange }) => {
         const handlePreferencesChange = guardChange(
           (

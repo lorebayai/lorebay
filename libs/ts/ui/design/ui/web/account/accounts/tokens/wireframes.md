@@ -10,10 +10,22 @@ in the server's words, such as "stopped: you left Ops" or "stopped: your
 sign-in was reset". Every opened token shows Last used in its facts
 alongside its state. The command line's sign-ins follow the tokens, one
 per device, named for it; `lorebay login` adds one when it signs in to the
-server, and Sign out ends it. Webhooks follows Tokens under Developer. On
-a phone the entry is "Open Tokens in Settings on a computer."
+server, and Sign out ends it. Webhooks follows Tokens under Developer.
 
 Story: Settings, Tokens.
+
+## Tokens on a phone
+
+The list shows every token and terminal sign-in, with New token at the top.
+Where a fresh sign-in is needed, New token opens a full-screen sign-in first,
+then the New token form full screen with Back. After creation, the token is
+shown once in a sheet with Copy first at its foot and Done below it. Opening a
+token shows its facts full screen, and Revoke… opens a full-screen
+confirmation.
+
+Stories: Settings, Tokens on a phone · New token on a phone · Fresh sign-in
+before a new token on a phone · Shown once on a phone · Token details on a
+phone · Revoke on a phone.
 
 
 ## New token

@@ -5,6 +5,12 @@
   min-inline-size: 0;
 }
 
+.flatTray.flatTray {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -112,4 +118,13 @@
   .detail {
     position: static;
   }
+}
+
+.page[data-compact] .list button {
+  padding-inline: 0;
+}
+
+.page[data-compact] .search,
+.page[data-compact] .empty {
+  padding-inline: 0;
 }

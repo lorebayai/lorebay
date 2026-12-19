@@ -16,9 +16,9 @@ export const userMenuMeLabels: UserMenuMeLabels = {
   notifications: "Notifications",
   appearance: "Appearance",
   sessions: "Where you're signed in",
+  developer: "Developer",
   help: "Help",
   signOut: "Sign out",
-  computerOnly: "Tokens and account deletion are on a computer.",
   themes: { light: "Light", dark: "Dark", system: "Match my device" },
   themeChoices: { light: "Light", dark: "Dark", system: "Match my device" },
 };

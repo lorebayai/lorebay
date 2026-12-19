@@ -160,7 +160,7 @@ export function ProfileDeleteDialog({
     <ConfirmDialog
       {...presence}
       dismissible={!deleting}
-      presentation={compact ? "sheet" : "dialog"}
+      presentation={compact ? "full" : "dialog"}
       variant="counted-effects"
       tone="danger"
       title="Delete your account for good?"

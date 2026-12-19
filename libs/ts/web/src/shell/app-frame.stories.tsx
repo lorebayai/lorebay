@@ -28,7 +28,6 @@ import {
   sharedFrame,
 } from "../sample/frame";
 import { SampleAppFrame } from "../sample/frame-search";
-import { ProfileStory } from "../sample/me-page";
 import type { SpaceAccess } from "../sample/space-access";
 import { useSpaceMenu } from "../sample/space-menu";
 import { joinedSpaces, withSavedOrder } from "../sample/space-order";
@@ -401,10 +400,24 @@ export const NewlyJoinedSpace: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Join" }));
   },
 };
+const home = {
+  ...sharedFrame,
+  area: "home",
+  spaceId: undefined,
+  breadcrumb: undefined,
+  section: undefined,
+  children: <PageHeader title="Home" />,
+} satisfies FrameStoryProps;
+
 export const MeOnAPhone: Story = {
   name: "Me on a phone",
+  args: { ...home, phone: true },
   globals: phone,
-  render: () => <ProfileStory initial="me-index" />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: /^Me$/ }));
+    await expect(await page.findByRole("dialog")).toBeVisible();
+  },
 };
 
 export const SearchRecentVisits: Story = {

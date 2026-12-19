@@ -12,6 +12,7 @@ export function SettingsTray({
   actions,
   cardClassName,
   cardSize,
+  trayClassName,
 }: {
   heading: ReactNode;
   description?: string;
@@ -20,12 +21,17 @@ export function SettingsTray({
   actions?: ReactNode;
   cardClassName?: string;
   cardSize?: CardProps["size"];
+  trayClassName?: string;
 }) {
   const titleId = useId();
   const descriptionId = description ? `${titleId}-description` : undefined;
   const title = <h2 id={titleId}>{heading}</h2>;
   return (
-    <Tray aria-labelledby={titleId} aria-describedby={descriptionId}>
+    <Tray
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      className={trayClassName}
+    >
       <TrayHeader
         icon={icon}
         heading={title}

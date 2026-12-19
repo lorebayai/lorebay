@@ -6,7 +6,7 @@ import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { ActionDialog, Choice } from "../../../../shell/dialog-parts";
 import { AccountTextField } from "../sign-up/account-parts";
 import {
@@ -18,6 +18,28 @@ import {
 } from "./token-model";
 import styles from "./tokens-view.module.css";
 
+function Actions({
+  phone,
+  accept,
+  cancel,
+}: {
+  phone: boolean;
+  accept: ReactNode;
+  cancel?: ReactNode;
+}) {
+  return phone ? (
+    <>
+      {accept}
+      {cancel}
+    </>
+  ) : (
+    <>
+      {cancel}
+      {accept}
+    </>
+  );
+}
+
 const allSpaces = "All your spaces";
 const reviewPolicy =
   "The rules for this token changed. Review its namespace, space, access, and expiry.";
@@ -25,11 +47,13 @@ const reviewPolicy =
 export function TokenForm({
   dialog,
   namespaces,
+  phone,
   onClose,
   onSubmit,
 }: {
   dialog: Extract<TokenDialog, { kind: "create" }>;
   namespaces: readonly TokenNamespace[];
+  phone: boolean;
   onClose: () => void;
   onSubmit: (draft: TokenDraft) => void;
 }) {
@@ -50,24 +74,30 @@ export function TokenForm({
       backLabel="Back to Tokens"
       appearance="form"
       title="New token"
-      phone={false}
+      phone={phone}
+      full
       onClose={onClose}
       actions={
-        <>
-          <Button size="page-action" variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form={formId}
-            variant="primary"
-            size="page-action"
-            loading={dialog.busy}
-            disabled={!allowed}
-          >
-            {dialog.needsFreshSignIn ? "Continue to sign in" : "Create token"}
-          </Button>
-        </>
+        <Actions
+          phone={phone}
+          accept={
+            <Button
+              type="submit"
+              form={formId}
+              variant="primary"
+              size="page-action"
+              loading={dialog.busy}
+              disabled={!allowed}
+            >
+              {dialog.needsFreshSignIn ? "Continue to sign in" : "Create token"}
+            </Button>
+          }
+          cancel={
+            <Button size="page-action" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+          }
+        />
       }
     >
       <form
@@ -214,11 +244,13 @@ export function TokenForm({
 export function TokenFreshSignIn({
   dialog,
   namespaces,
+  phone,
   onClose,
   onContinue,
 }: {
   dialog: Extract<TokenDialog, { kind: "fresh" | "verify" }>;
   namespaces: readonly TokenNamespace[];
+  phone: boolean;
   onClose: () => void;
   onContinue: (draft: TokenDraft, code?: string) => void;
 }) {
@@ -248,7 +280,8 @@ export function TokenFreshSignIn({
     <ActionDialog
       backLabel="Back to Tokens"
       appearance="form"
-      phone={false}
+      phone={phone}
+      full
       title={verify ? "Verify your sign-in" : "Sign in again"}
       description={
         verify
@@ -257,24 +290,29 @@ export function TokenFreshSignIn({
       }
       onClose={onClose}
       actions={
-        <>
-          <Button size="page-action" variant="ghost" onClick={onClose}>
-            Back to new token
-          </Button>
-          <Button
-            size="page-action"
-            type="submit"
-            form={formId}
-            variant="primary"
-            disabled={blocked}
-          >
-            {verify
-              ? "Verify and create token"
-              : dialog.needsSecondStep
-                ? "Continue to second step"
-                : "Sign in and create token"}
-          </Button>
-        </>
+        <Actions
+          phone={phone}
+          accept={
+            <Button
+              size="page-action"
+              type="submit"
+              form={formId}
+              variant="primary"
+              disabled={blocked}
+            >
+              {verify
+                ? "Verify and create token"
+                : dialog.needsSecondStep
+                  ? "Continue to second step"
+                  : "Sign in and create token"}
+            </Button>
+          }
+          cancel={
+            <Button size="page-action" variant="ghost" onClick={onClose}>
+              Back to new token
+            </Button>
+          }
+        />
       }
     >
       <form
@@ -314,9 +352,11 @@ export function TokenFreshSignIn({
 
 export function TokenReference({
   actorExample,
+  phone,
   onClose,
 }: {
   actorExample: string;
+  phone: boolean;
   onClose: () => void;
 }) {
   return (
@@ -324,7 +364,7 @@ export function TokenReference({
       backLabel="Back to Tokens"
       appearance="form"
       title="What a token can read and write"
-      phone={false}
+      phone={phone}
       onClose={onClose}
     >
       <div className={styles.form}>
