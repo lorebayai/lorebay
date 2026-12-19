@@ -308,6 +308,60 @@ export const Matched: Story = {
   play: confirmInput("rowanfield"),
 };
 
+export const FullScreenOnAPhone: Story = {
+  name: "Full screen on a phone",
+  args: {
+    defaultOpen: true,
+    presentation: "full",
+    variant: "counted-effects",
+    layout: "sectioned",
+    tone: "danger",
+    title: "Remove Priya Nair from Rowanfield?",
+    description: undefined,
+    cancelLabel: "Keep Priya Nair",
+    confirmLabel: "Remove Priya Nair",
+    sections: [
+      {
+        heading: "Access",
+        contentStyle: "plain",
+        content: (
+          <p>
+            Priya Nair loses access to Rowanfield. Their work stays as a former
+            member’s.
+          </p>
+        ),
+      },
+      {
+        heading: "What stops",
+        rows: [
+          ["1 pursuit", "Released"],
+          ["1 task", "Canceled"],
+          ["1 planned task", "Returned to Planned"],
+          ["1 task request", "Withdrawn"],
+        ],
+      },
+      {
+        heading: "Who takes over",
+        rows: [
+          ["1 goal · Launch FAQ", "Jordan Ellis"],
+          ["1 request · Crew copy review", "Jordan Ellis"],
+        ],
+      },
+    ],
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const TypeToConfirmFullScreenOnAPhone: Story = {
+  ...TypeToConfirm,
+  name: "Type to confirm, full screen on a phone",
+  args: {
+    ...deleteRowanfield,
+    presentation: "full",
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const ConfirmFirstSheet: Story = {
   args: {
     ...deleteRowanfield,

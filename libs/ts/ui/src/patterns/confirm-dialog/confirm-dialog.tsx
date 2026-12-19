@@ -111,9 +111,9 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   onConfirm?: DialogCloseProps["action"];
 };
 
-export type ConfirmDialogProps = Omit<AlertDialogProps, "children"> &
-  Pick<DialogProps, "presentation"> &
-  Pick<DialogContentProps, "finalFocus"> &
+export type ConfirmDialogProps = Omit<AlertDialogProps, "children"> & {
+  presentation?: DialogProps["presentation"] | "full";
+} & Pick<DialogContentProps, "finalFocus"> &
   ConfirmDialogBodyProps & {
     className?: string;
     trigger?: ReactElement;
@@ -265,11 +265,13 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   };
   const triggerRender = trigger as
     ReactElement<Record<string, unknown>> | undefined;
+  const full = presentation === "full";
   const contentProps = {
     ref: surface,
     className: cx(styles.content, className),
     "data-variant": props.variant ?? "with-consequences",
     "data-layout": props.layout,
+    "data-full": full ? "" : undefined,
     "data-typed":
       props.variant === "counted-effects" && !!props.confirmation
         ? ""
@@ -294,7 +296,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           <ConfirmDialogBody
             {...props}
             alertController
-            stackedActions={phone === true}
+            stackedActions={full || phone === true}
           />
         </AlertDialogContent>
       </AlertDialog>
@@ -345,7 +347,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       )}
       <DialogBackdrop />
       <DialogContent {...contentProps} render={<div role="alertdialog" />}>
-        <ConfirmDialogBody {...props} stackedActions={phone === true} />
+        <ConfirmDialogBody {...props} stackedActions={full || phone === true} />
       </DialogContent>
     </Dialog>
   );

@@ -41,7 +41,6 @@ export type SettingsSectionProps = Pick<
   | "hideHeading"
   | "unavailable"
   | "headerAction"
-  | "handoff"
   | "initialIndex"
   | "children"
 > & {

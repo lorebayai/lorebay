@@ -1,15 +1,7 @@
 import { userEvent } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState, type ReactNode } from "react";
-import {
-  ArrowLeft,
-  Bot,
-  KeyRound,
-  List,
-  Mail,
-  Monitor,
-  Users,
-} from "lucide-react";
+import type { ReactNode } from "react";
+import { ArrowLeft, Bot, List, Mail, Monitor, Users } from "lucide-react";
 import { Button } from "../../primitives/button";
 import { IconButton } from "../../primitives/icon-button";
 import { SlotPlaceholder } from "../../primitives/slot-placeholder";
@@ -17,7 +9,6 @@ import { Icon } from "../../icon";
 import {
   SettingsLayout,
   SettingsOrganizationIndex,
-  SettingsHandoff,
   SettingsLayoutNote,
   SettingsPhoneLayout,
   SettingsPhoneRow,
@@ -67,9 +58,6 @@ function PhoneExample({
                 openPage("security", event);
               }}
             />
-            <SettingsLayoutNote icon={Monitor}>
-              Tokens and account deletion are on a computer.
-            </SettingsLayoutNote>
           </>
         )}
       </SettingsPhoneLayout>
@@ -209,107 +197,6 @@ const organizationSections: readonly SettingsIndexSection[] = [
   { id: "audit-log", label: "Audit log", icon: List, href: "#" },
   { id: "agents", label: "Agents", icon: Bot, href: "#" },
 ];
-const organizationComputerOnly = [
-  "role changes",
-  "removal",
-  "the audit log",
-  "Agents",
-];
-
-function OrganizationPhoneExample({
-  approval,
-  long,
-  zoom,
-}: {
-  approval?: boolean;
-  long?: boolean;
-  zoom?: boolean;
-}) {
-  const name = long ? "Rowanfield 高橋設計 Studio International" : "Rowanfield";
-  const [index, openIndex] = useState(false);
-  return (
-    <div className={styles.orgFrame} data-zoom={zoom || undefined}>
-      <SettingsLayout
-        composition="organization"
-        compact
-        title={index ? `${name} settings` : "Agents"}
-      >
-        {index ? (
-          <SettingsOrganizationIndex
-            label={`${name} settings`}
-            sections={organizationSections}
-            requests={{ href: "#inbox", count: 2 }}
-            computerOnly={organizationComputerOnly}
-          />
-        ) : (
-          <SettingsHandoff
-            icon={Monitor}
-            message="Manage agents on a computer."
-            backLabel={`Back to ${name} settings`}
-            onBack={() => {
-              openIndex(true);
-            }}
-            action={
-              approval
-                ? {
-                    label: "Open the request in Inbox",
-                    onClick: () => {
-                      openIndex(true);
-                    },
-                  }
-                : undefined
-            }
-          />
-        )}
-      </SettingsLayout>
-    </div>
-  );
-}
-
-export const OrganizationHandoff: Story = {
-  globals: { viewport: { value: "phone", isRotated: false } },
-  render: () => <OrganizationPhoneExample />,
-};
-
-export const HandoffLink: Story = {
-  name: "Computer-only page with a link back",
-  globals: { viewport: { value: "phone", isRotated: false } },
-  render: () => (
-    <div className={styles.orgFrame}>
-      <SettingsLayout composition="organization" compact title="Reports">
-        <SettingsHandoff
-          icon={Monitor}
-          message="Open reports on a computer."
-          backLabel="Back to Settings"
-          backHref="#settings"
-        />
-      </SettingsLayout>
-    </div>
-  ),
-};
-
-export const HandoffWithoutBack: Story = {
-  name: "Computer-only page with no way back",
-  globals: { viewport: { value: "phone", isRotated: false } },
-  render: () => (
-    <div className={styles.orgFrame}>
-      <SettingsLayout composition="organization" compact title="Reports">
-        <SettingsHandoff icon={Monitor} message="Open reports on a computer." />
-      </SettingsLayout>
-    </div>
-  ),
-};
-
-export const OrganizationHandoffWithAction: Story = {
-  globals: { viewport: { value: "phone", isRotated: false } },
-  render: () => <OrganizationPhoneExample approval long />,
-};
-
-export const OrganizationHandoffLargeText: Story = {
-  globals: { viewport: { value: "phone", isRotated: false } },
-  render: () => <OrganizationPhoneExample approval long zoom />,
-};
-
 export const OrganizationPhoneIndex: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => (
@@ -323,45 +210,8 @@ export const OrganizationPhoneIndex: Story = {
           label="Rowanfield settings"
           sections={organizationSections}
           requests={{ href: "#inbox", count: 3 }}
-          computerOnly={organizationComputerOnly}
         />
       </SettingsLayout>
     </div>
   ),
-};
-
-export const TokensOnAComputer: Story = {
-  globals: { viewport: { value: "phone", isRotated: false } },
-  render: function TokensHandoff() {
-    const [index, setIndex] = useState(false);
-    return (
-      <div className={styles.orgFrame}>
-        <SettingsLayout
-          composition="shell"
-          compact
-          title={index ? "Settings" : "Tokens"}
-        >
-          {index ? (
-            <Button
-              size="page-action"
-              onClick={() => {
-                setIndex(false);
-              }}
-            >
-              Tokens
-            </Button>
-          ) : (
-            <SettingsHandoff
-              icon={KeyRound}
-              message="Open Tokens in Settings on a computer."
-              backLabel="Back to Settings"
-              onBack={() => {
-                setIndex(true);
-              }}
-            />
-          )}
-        </SettingsLayout>
-      </div>
-    );
-  },
 };

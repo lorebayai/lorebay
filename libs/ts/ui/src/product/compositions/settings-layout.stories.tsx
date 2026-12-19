@@ -6,9 +6,7 @@ import {
   House,
   Inbox,
   Info,
-  KeyRound,
   Layers,
-  List,
   LogOut,
   Monitor,
   Newspaper,
@@ -18,15 +16,11 @@ import {
   SunMoon,
   User,
   Users,
-  Webhook,
   type LucideIcon,
 } from "lucide-react";
 import {
   Fragment,
-  useLayoutEffect,
-  useRef,
   useState,
-  type MouseEvent,
   type MouseEventHandler,
   type ReactNode,
 } from "react";
@@ -40,12 +34,9 @@ import { AppShell } from "../../blocks/shell/app-shell";
 import { NamespaceMenuStory } from "../../blocks/shell/app-shell/namespace-menu-story";
 import { Icon } from "../../icon";
 import {
-  SettingsHandoff,
   SettingsLayout,
-  SettingsLayoutNote,
   SettingsPhoneLayout,
   SettingsPhoneRow,
-  type SettingsPhonePage,
 } from "../../patterns/settings-layout";
 import { Button } from "../../primitives/button";
 import { IconButton } from "../../primitives/icon-button";
@@ -219,133 +210,8 @@ function PhoneRow({
   );
 }
 
-type PhoneHandoffEntry = {
-  id: SettingsNavSection;
-  label: string;
-  icon: LucideIcon;
-  message: string;
-};
-
-const personHandoffs: readonly PhoneHandoffEntry[] = [
-  {
-    id: "tokens",
-    label: titles.tokens,
-    icon: KeyRound,
-    message: "Open Tokens in Settings on a computer.",
-  },
-  {
-    id: "webhooks",
-    label: titles.webhooks,
-    icon: Webhook,
-    message: "Open Webhooks in Settings on a computer.",
-  },
-];
-
-const namespaceHandoffs: readonly PhoneHandoffEntry[] = [
-  {
-    id: "audit-log",
-    label: titles["audit-log"],
-    icon: List,
-    message: "Open the audit log on a computer.",
-  },
-  {
-    id: "agents",
-    label: titles.agents,
-    icon: Bot,
-    message: "Manage agents on a computer.",
-  },
-];
-
-function PhoneHandoff({
-  message,
-  backLabel,
-  closePage,
-}: {
-  message: string;
-  backLabel: string;
-  closePage: Parameters<NonNullable<SettingsPhonePage["renderChildren"]>>[0];
-}) {
-  const panel = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    const wrapper = panel.current;
-    const body = wrapper?.parentElement;
-    if (!wrapper || !body) return;
-
-    const observer = new ResizeObserver(([entry]) => {
-      const height = entry?.contentBoxSize[0]?.blockSize;
-      if (height !== undefined)
-        wrapper.style.minBlockSize = `${String(height)}px`;
-    });
-    observer.observe(body);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-
-  return (
-    <div ref={panel} className={styles.phoneHandoff}>
-      <SettingsHandoff
-        icon={Monitor}
-        message={message}
-        backLabel={backLabel}
-        onBack={closePage}
-      />
-    </div>
-  );
-}
-
-function handoffPages(
-  entries: readonly PhoneHandoffEntry[],
-  backLabel: string,
-): Record<string, SettingsPhonePage> {
-  return Object.fromEntries(
-    entries.map(({ id, message }) => [
-      id,
-      {
-        title: titles[id],
-        renderChildren: (closePage) => (
-          <PhoneHandoff
-            message={message}
-            backLabel={backLabel}
-            closePage={closePage}
-          />
-        ),
-      },
-    ]),
-  );
-}
-
-function HandoffRows({
-  entries,
-  onOpen,
-}: {
-  entries: readonly PhoneHandoffEntry[];
-  onOpen: (id: string, event: MouseEvent<HTMLButtonElement>) => void;
-}) {
-  return entries.map(({ id, label, icon }) => (
-    <PhoneRow
-      key={id}
-      label={label}
-      icon={icon}
-      onClick={(event) => {
-        onOpen(id, event);
-      }}
-    />
-  ));
-}
-
-function MePhone({
-  notify,
-  sections,
-  worst,
-}: {
-  notify: Notify;
-  sections: readonly SettingsNavSection[];
-  worst: boolean;
-}) {
+function MePhone({ notify, worst }: { notify: Notify; worst: boolean }) {
   const security = useSecurityExample();
-  const handoffs = personHandoffs.filter(({ id }) => sections.includes(id));
   const person = worst ? world.worstCase.long : world.me;
   const open = (label: string) => () => {
     notify(`Opens ${label}.`);
@@ -355,7 +221,6 @@ function MePhone({
       backLabel="Me"
       className={styles.localLayout}
       pages={{
-        ...handoffPages(handoffs, "Back to Me"),
         security: {
           title: "Sign-in & security",
           children: (
@@ -411,11 +276,6 @@ function MePhone({
               }}
             />
           </SettingsTray>
-          {handoffs.length > 0 && (
-            <SettingsTray heading="Developer" icon={KeyRound} tight>
-              <HandoffRows entries={handoffs} onOpen={openPage} />
-            </SettingsTray>
-          )}
           <SettingsTray heading="Help" icon={Info} tight>
             <PhoneRow
               label="Help and shortcuts"
@@ -499,7 +359,6 @@ function OrganizationPhone({
   worst: boolean;
 }) {
   const settingsTitle = `${worst ? worstOrg.name : world.org.name} settings`;
-  const handoffs = namespaceHandoffs.filter(({ id }) => sections.includes(id));
   const open = (label: string) => () => {
     notify(`Opens ${label}.`);
   };
@@ -508,9 +367,8 @@ function OrganizationPhone({
       backLabel="Settings"
       className={styles.localLayout}
       title={settingsTitle}
-      pages={handoffPages(handoffs, `Back to ${settingsTitle}`)}
     >
-      {(openPage) => (
+      {() => (
         <>
           <SettingsTray heading="Members" icon={Building2} tight>
             {sections.includes("members") && (
@@ -526,16 +384,12 @@ function OrganizationPhone({
                 />
               </>
             )}
-            <HandoffRows entries={handoffs} onOpen={openPage} />
             <PhoneRow
               label="1 request in your Inbox"
               icon={Inbox}
               onClick={open("1 request in your Inbox")}
             />
           </SettingsTray>
-          <SettingsLayoutNote icon={Monitor}>
-            Role changes, removal, the audit log and Agents: on a computer
-          </SettingsLayoutNote>
         </>
       )}
     </SettingsPhoneLayout>
@@ -566,7 +420,7 @@ function PhoneSettings({
   ) : organization ? (
     <OrganizationPhone notify={notify} sections={sections} worst={worst} />
   ) : (
-    <MePhone notify={notify} sections={sections} worst={worst} />
+    <MePhone notify={notify} worst={worst} />
   );
   const phoneNamespace =
     personalNamespace ?? (organization && worst ? worstOrg : undefined);

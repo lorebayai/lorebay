@@ -890,7 +890,14 @@ export function AppFrame({
     const { peopleCount, agentCount } = current;
     if (peopleCount === undefined || agentCount === undefined) return undefined;
     return {
-      lead: current.lead,
+      onOpenSettings:
+        current.lead &&
+        isReleased("space_settings", released) &&
+        (restrictedTo == null || allowedRoute("space_settings"))
+          ? () => {
+              onNavigate(spaceSectionAddress(current.href, "space_settings"));
+            }
+          : undefined,
       menu: {
         spaceName: current.name,
         peopleCount,
@@ -929,7 +936,7 @@ export function AppFrame({
           compact && spaceMenu ? (
             <SpaceMenuFoot
               onLeave={spaceMenu.menu.onLeave}
-              lead={spaceMenu.lead}
+              onOpenSettings={spaceMenu.onOpenSettings}
             />
           ) : undefined
         }

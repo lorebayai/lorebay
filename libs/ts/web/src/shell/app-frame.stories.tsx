@@ -342,6 +342,43 @@ export const SpaceMenuRowOnAPhone: Story = {
   },
 };
 
+export const SpaceSheetOnAPhoneAsALead: Story = {
+  name: "Space sheet on a phone, as a lead",
+  args: { ...crew, phone: true },
+  globals: phone,
+  play: async (context) => {
+    await openSwitcher(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("menuitem", { name: "Settings" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("menuitem", { name: "Leave" }),
+    ).toBeVisible();
+  },
+};
+
+export const SpaceSheetOnAPhoneAsAMember: Story = {
+  name: "Space sheet on a phone, as a member",
+  args: {
+    ...crew,
+    phone: true,
+    role: "Contributor",
+    spaces: crew.spaces.map((space) =>
+      space.id === "crew" ? { ...space, lead: false } : space,
+    ),
+  },
+  globals: phone,
+  play: async (context) => {
+    await openSwitcher(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("menuitem", { name: "Leave" }),
+    ).toBeVisible();
+    await expect(page.queryByRole("menuitem", { name: "Settings" })).toBeNull();
+  },
+};
+
 export const ArrangeSpaces: Story = {
   name: "Arrange spaces",
   args: crew,

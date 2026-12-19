@@ -299,6 +299,19 @@ a.row:active:not([aria-current]) {
   margin-block-start: var(--space-sm);
 }
 
+.pane[data-phone] .registryLink {
+  position: relative;
+}
+
+.pane[data-phone] .registryLink::before {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline: calc(-1 * var(--space-xs));
+  block-size: var(--space-target-touch);
+  transform: translateY(-50%);
+  content: "";
+}
+
 .effectAgent {
   align-items: start;
   color: var(--color-on-surface);

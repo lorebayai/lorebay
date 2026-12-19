@@ -579,13 +579,6 @@ button.clearSearch {
   flex: 1;
 }
 
-.phoneNote {
-  margin: 0;
-  padding-inline: var(--space-3xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
-}
-
 .sheetIdentity {
   display: flex;
   align-items: center;

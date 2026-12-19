@@ -2,10 +2,8 @@
 
 import { IconButton } from "@lorebay/ui/icon-button";
 import {
-  SettingsHandoff,
   SettingsLayout,
   SettingsOrganizationIndex,
-  type SettingsHandoffProps,
   type SettingsIndexSection,
 } from "@lorebay/ui/settings-layout";
 import {
@@ -34,7 +32,6 @@ import {
   type AppFrameProps,
   type FramePersonalLinks,
 } from "./app-frame";
-import { CachedAccountContext, CachedAccountNotice } from "./cached-account";
 import {
   clearMeHistoryFlag,
   hasOpenMeSession,
@@ -50,7 +47,6 @@ import {
   routeIsVisible,
 } from "./route-navigation";
 import { FrameContext } from "./frame-context";
-import { OfflineNotice } from "./state-view";
 import styles from "./settings-frame.module.css";
 
 export type SettingsFrameData = Omit<
@@ -130,9 +126,6 @@ export type SettingsFrameProps = SettingsFrameData & {
   hideHeading?: boolean;
   unavailable?: boolean;
   initialIndex?: SettingsIndex;
-  handoff?: Pick<SettingsHandoffProps, "icon" | "message" | "action"> & {
-    offline?: { onRetry: () => void };
-  };
   phoneIndex?: SettingsIndex | null;
   onPhoneIndexChange?: (index: SettingsIndex | null) => void;
   pluginCommandsHref?: string;
@@ -170,7 +163,6 @@ export function SettingsFrame({
   hideHeading,
   unavailable = false,
   initialIndex,
-  handoff,
   phoneIndex,
   onPhoneIndexChange,
   pluginCommandsHref,
@@ -179,7 +171,6 @@ export function SettingsFrame({
 }: SettingsFrameProps) {
   const webBase = useContext(FrameWebBase);
   const controller = useContext(FrameContext);
-  const cachedAccount = useContext(CachedAccountContext);
   const frameRoot = useRef<HTMLDivElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const skipMeFocus = useRef(false);
@@ -383,17 +374,6 @@ export function SettingsFrame({
     allowedRoute("namespace_settings") &&
     activeNamespace?.permissions.has("read_tenant") &&
     indexSections.length > 0;
-  const computerOnly = [
-    ...(visibleNamespace.some(({ id }) => id === "members") &&
-    allowedRoute("member") &&
-    activeNamespace?.permissions.has("manage_members")
-      ? ["role changes", "removal"]
-      : []),
-    ...(visibleNamespace.some(({ id }) => id === "audit-log")
-      ? ["the audit log"]
-      : []),
-    ...(visibleNamespace.some(({ id }) => id === "agents") ? ["Agents"] : []),
-  ];
   return (
     <div ref={frameRoot} className={styles.frame}>
       <AppFrame
@@ -424,7 +404,6 @@ export function SettingsFrame({
         {({ compact, openHelp }) => {
           const inlineIndex =
             compact && index === "namespace" && canOpenNamespace;
-          const showHandoff = compact && !inlineIndex && handoff;
           const backIndex =
             inNamespace && canOpenNamespace ? "namespace" : "me";
           const page =
@@ -440,7 +419,7 @@ export function SettingsFrame({
                   title={inlineIndex ? "Settings" : title}
                   description={inlineIndex ? undefined : description}
                   headerAction={
-                    !inlineIndex && !showHandoff
+                    !inlineIndex
                       ? typeof headerAction === "function"
                         ? headerAction({ compact })
                         : headerAction
@@ -473,37 +452,8 @@ export function SettingsFrame({
                           ? { href: personal.inbox, count: counts.waiting }
                           : undefined
                       }
-                      computerOnly={computerOnly}
                       onFollow={follow}
                     />
-                  ) : showHandoff ? (
-                    <>
-                      {showHandoff.offline &&
-                        (cachedAccount ? (
-                          <CachedAccountNotice
-                            onRetry={showHandoff.offline.onRetry}
-                          />
-                        ) : (
-                          <OfflineNotice onRetry={showHandoff.offline.onRetry}>
-                            {inNamespace
-                              ? undefined
-                              : "You’re offline. Changes are unavailable until you reconnect."}
-                          </OfflineNotice>
-                        ))}
-                      <SettingsHandoff
-                        icon={showHandoff.icon}
-                        message={showHandoff.message}
-                        action={showHandoff.action}
-                        backLabel={
-                          backIndex === "namespace"
-                            ? `Back to ${namespaceSettingsLabel}`
-                            : "Back to Settings"
-                        }
-                        onBack={(event) => {
-                          openIndex(backIndex, event.currentTarget);
-                        }}
-                      />
-                    </>
                   ) : (
                     page
                   )}

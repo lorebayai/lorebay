@@ -95,12 +95,14 @@ record can't load on a phone.
 
 Rowanfield's settings index offers Members, the audit log, Agents and
 each section a server adds, as the reader's access permits. Back in the
-Members header opens the index. An opened record fills the screen, keeps
-the desktop fact labels and has its own Back. Role changes, removal, the
-audit log and Agents are on a computer, and the note below the sheet names
-them; the audit log and Agents open as
-[Agents registry on a phone](../../../agents/agents-registry/wireframes.md#agents-registry-on-a-phone)
-draws a computer-only page. A server's fill at the head of Members keeps
-its place on a phone. Decisions for the org stay in the Inbox.
+Members header opens the index. On a phone the index lists the sections
+in the computer's order, and each opens full screen with Back. An opened
+record fills the screen, keeps the desktop fact labels and has its own
+Back, with the role as a touch button and Remove at the foot of the
+record. The role picker, role change and removal confirmations each fill
+the screen, with their actions stacked at the foot, the main action first.
+A server's fill at the head of Members keeps its place on a phone.
+Decisions for the org stay in the Inbox.
 
-Storybook: Org settings on a phone · Member details on a phone.
+Storybook: Org settings on a phone · Member details on a phone · Role
+picker on a phone · Role change on a phone · Remove a member on a phone.

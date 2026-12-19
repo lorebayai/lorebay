@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Layers, Tag, Wrench } from "lucide-react";
+import { expect, waitFor, within } from "storybook/test";
 import { AppShellScopeSwitcher, type AppShellScope } from "../app-shell";
 import styles from "./space-menu.stories.module.css";
 import {
@@ -23,9 +24,9 @@ const scopes: AppShellScope[] = [
 ];
 
 function Example({
-  lead,
+  onOpenSettings,
   ...props
-}: SpaceMenuProps & Pick<SpaceMenuFootProps, "lead">) {
+}: SpaceMenuProps & Pick<SpaceMenuFootProps, "onOpenSettings">) {
   if (!props.phone)
     return (
       <div className={styles.sidebar}>
@@ -64,7 +65,12 @@ function Example({
         onAll={() => undefined}
         onArrange={() => undefined}
         currentSpaceMenu={<SpaceMenu {...props} />}
-        currentSpaceFoot={<SpaceMenuFoot onLeave={props.onLeave} lead={lead} />}
+        currentSpaceFoot={
+          <SpaceMenuFoot
+            onLeave={props.onLeave}
+            onOpenSettings={onOpenSettings}
+          />
+        }
       />
     </div>
   );
@@ -77,8 +83,8 @@ const meta = {
     spaceName: crew.label,
     peopleCount: 9,
     agentCount: 9,
-    lead: true,
     phone: false,
+    onOpenSettings: () => undefined,
     onOpenMembers: () => undefined,
     onOpenJoinPrompt: () => undefined,
     onLeave: () => undefined,
@@ -117,13 +123,37 @@ export const SwitcherOpen: Story = {
 };
 
 export const OpenOnPhone: Story = {
+  name: "Open on phone",
   args: { phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const settings = await page.findByRole("menuitem", { name: "Settings" });
+    const leave = await page.findByRole("menuitem", { name: "Leave" });
+    await waitFor(async () => {
+      await expect(settings).toBeVisible();
+      await expect(leave).toBeVisible();
+    });
+    await expect(
+      Boolean(
+        settings.compareDocumentPosition(leave) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+  },
 };
 
 export const OpenOnPhoneContributor: Story = {
-  args: { phone: true, lead: false },
+  name: "Open on phone contributor",
+  args: { phone: true, onOpenSettings: undefined },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("menuitem", { name: "Leave" }),
+    ).toBeVisible();
+    await expect(page.queryByRole("menuitem", { name: "Settings" })).toBeNull();
+  },
 };
 
 export const OpenOnPhoneLargeCounts: Story = {

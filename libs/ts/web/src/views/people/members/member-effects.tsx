@@ -81,6 +81,7 @@ function stoppedEffects(impact: RemovalImpact) {
 }
 
 export function MemberEffects({
+  phone,
   name,
   organization,
   impact,
@@ -89,6 +90,7 @@ export function MemberEffects({
   onConfirm,
   finalFocus,
 }: {
+  phone?: boolean;
   name: string;
   organization: string;
   impact: RemovalImpact;
@@ -162,7 +164,7 @@ export function MemberEffects({
           : undefined
       }
       open
-      presentation="dialog"
+      presentation={phone ? "full" : "dialog"}
       layout="sectioned"
       tone="danger"
       title={`Remove ${peopleText(name)} from ${peopleText(organization)}?`}

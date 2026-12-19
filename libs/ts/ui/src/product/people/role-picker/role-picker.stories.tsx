@@ -1,6 +1,7 @@
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Users } from "lucide-react";
+import { expect, waitFor, within } from "storybook/test";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Button } from "../../../primitives/button";
@@ -19,6 +20,7 @@ import { member, world } from "../../story-data/world";
 import {
   InvitePeopleForm,
   RolePicker,
+  RolePickerFullScreen,
   RolePickerSheet,
   coreRoles,
   roleChangeMessage,
@@ -334,6 +336,61 @@ function PhoneExample({ serverRole = false }: { serverRole?: boolean }) {
     </div>
   );
 }
+
+function FullScreenExample() {
+  const [current, setCurrent] = useState("member");
+  const [open, setOpen] = useState(true);
+  const person = { ...people.dana, current, organization };
+  return (
+    <div className={styles.phoneShell}>
+      <PhoneStoryShell tab="Me" inbox={1}>
+        <RolePickerFullScreen
+          open={open}
+          onOpenChange={setOpen}
+          person={person}
+          roles={coreRoles}
+          onRoleChange={setCurrent}
+        />
+      </PhoneStoryShell>
+    </div>
+  );
+}
+
+export const FullScreenOnAPhone: Story = {
+  name: "Full screen on a phone",
+  render: () => <FullScreenExample />,
+  globals: { viewport: { value: "phone" } },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("dialog");
+    await waitFor(async () => {
+      await expect(dialog).toBeVisible();
+    });
+    const inside = within(dialog);
+    await expect(
+      inside.getByRole("radio", { name: /^Member\b/u }),
+    ).toHaveAttribute("aria-checked", "true");
+    await expect(
+      inside.getByRole("button", { name: "Choose a new role" }),
+    ).toBeDisabled();
+  },
+};
+
+export const FullScreenNewRoleChosenOnAPhone: Story = {
+  name: "Full screen, a new role chosen",
+  ...FullScreenOnAPhone,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("dialog");
+    const inside = within(dialog);
+    await userEvent.click(
+      await inside.findByRole("radio", { name: /^Admin\b/u }),
+    );
+    await expect(
+      inside.getByRole("button", { name: "Make Dana an admin" }),
+    ).toBeEnabled();
+  },
+};
 
 export const OnPhone: Story = {
   render: () => <PhoneExample />,

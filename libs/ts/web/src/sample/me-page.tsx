@@ -569,7 +569,6 @@ export function ProfileStory({
       screen="profile"
       title="Profile"
       initialIndex={scenario === "me-index" ? "me" : undefined}
-      onRetry={retry}
       hideHeading={!ready && profileState !== "loading"}
       viewer={
         ready
@@ -783,7 +782,6 @@ export function NotificationSettingsStory({
       screen="notifications"
       title="Notifications"
       initialIndex={state === "me-index" ? "me" : undefined}
-      onRetry={retry}
       hideHeading={!ready && sectionState !== "loading"}
       headerAction={({ compact }) =>
         compact &&

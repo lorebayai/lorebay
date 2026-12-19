@@ -1,8 +1,9 @@
 "use client";
 
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
-import { ChevronDown, Lock } from "lucide-react";
+import { ArrowLeft, ChevronDown, Lock } from "lucide-react";
 import {
+  useEffect,
   useId,
   useImperativeHandle,
   useRef,
@@ -22,7 +23,10 @@ import {
   type PhoneSheetProps,
   type PhoneSheetTriggerProps,
 } from "../../../patterns/phone-sheet";
+import { FullScreenView } from "../../../patterns/full-screen-view";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
+import { Button } from "../../../primitives/button";
+import { IconButton } from "../../../primitives/icon-button";
 import {
   Menu,
   MenuContent,
@@ -429,6 +433,7 @@ export type RoleImpactDialogProps = Pick<
   impact: RoleChangeImpact;
   currentLabel: string;
   option: MemberRoleOption;
+  presentation?: "dialog" | "full";
 };
 
 export function RoleImpactDialog({
@@ -436,6 +441,7 @@ export function RoleImpactDialog({
   impact,
   currentLabel,
   option,
+  presentation = "dialog",
   ...props
 }: RoleImpactDialogProps) {
   const labels = impactActions(person, currentLabel, option);
@@ -443,7 +449,7 @@ export function RoleImpactDialog({
   return (
     <ConfirmDialog
       {...props}
-      presentation="dialog"
+      presentation={presentation}
       title={`${labels.confirm}?`}
       cancelLabel={labels.keep}
       confirmLabel={labels.confirm}
@@ -481,6 +487,102 @@ export function RoleImpactDialog({
         </dl>
       }
     />
+  );
+}
+
+export type RolePickerFullScreenProps = {
+  person: RolePickerPerson;
+  roles: readonly MemberRoleOption[];
+  lockedReason?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRoleChange: (role: string) => void;
+  finalFocus?: () => HTMLElement | null | undefined;
+};
+
+export function RolePickerFullScreen({
+  open,
+  finalFocus,
+  ...props
+}: RolePickerFullScreenProps) {
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open) {
+      wasOpen.current = true;
+      return;
+    }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    finalFocus?.()?.focus({ preventScroll: true });
+  }, [open, finalFocus]);
+  if (!open) return null;
+  return <RolePickerFullScreenOpen {...props} open finalFocus={finalFocus} />;
+}
+
+function RolePickerFullScreenOpen({
+  person,
+  roles,
+  lockedReason,
+  open,
+  onOpenChange,
+  onRoleChange,
+  finalFocus,
+}: RolePickerFullScreenProps) {
+  const [draft, setDraft] = useState(person.current);
+  const selected = roles.find(({ id }) => id === draft);
+  const changed = selected !== undefined && draft !== person.current;
+  const confirmLabel =
+    selected && draft !== person.current
+      ? impactActions(person, roleLabel(roles, person.current), selected)
+          .confirm
+      : "Choose a new role";
+  function close() {
+    onOpenChange(false);
+  }
+  return (
+    <FullScreenView
+      active={open}
+      title={roleCaption(person)}
+      closeAction={
+        <IconButton
+          icon={ArrowLeft}
+          label="Back"
+          size="touch"
+          onClick={close}
+        />
+      }
+      actionLayout="stack"
+      onDismiss={close}
+      finalFocus={finalFocus}
+      actions={
+        <>
+          <Button
+            variant="primary"
+            disabled={!changed}
+            onClick={() => {
+              if (!changed) return;
+              onRoleChange(draft);
+              close();
+            }}
+          >
+            {confirmLabel}
+          </Button>
+          <Button variant="secondary" onClick={close}>
+            Cancel
+          </Button>
+        </>
+      }
+    >
+      <RolePickerRadios
+        label={roleCaption(person)}
+        current={draft}
+        roles={roles}
+        lockedReason={lockedReason}
+        onRoleChange={(next) => {
+          setDraft(next);
+        }}
+      />
+    </FullScreenView>
   );
 }
 

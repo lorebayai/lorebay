@@ -7,7 +7,6 @@ import {
 } from "../shell/settings-frame";
 import { CachedAccountContext } from "../shell/cached-account";
 import type { GuardChange } from "../views/account/accounts/account-page";
-import { KeyRound } from "lucide-react";
 import { FrameWebBase } from "../shell/app-frame";
 import { Button } from "@lorebay/ui/button";
 import { FocusedPage } from "@lorebay/ui/focused-page";
@@ -212,13 +211,11 @@ export function useMountedSettingsStoryFrame(
 export function SettingsStorySection({
   state = "ready",
   children,
-  onRetry,
   guarded = false,
   ...frame
 }: Omit<SettingsFrameProps, "children"> & {
   state?: string;
   guarded?: boolean;
-  onRetry?: () => void;
   children: (compact: boolean, guard: GuardChange) => ReactNode;
 }) {
   const notice = useRef<HTMLDivElement>(null);
@@ -245,16 +242,6 @@ export function SettingsStorySection({
         hideHeading={frame.hideHeading ?? state === "offline-empty"}
         unavailable={
           frame.unavailable ?? (state === "unknown" || state === "no-access")
-        }
-        handoff={
-          frame.handoff ??
-          (frame.screen === "tokens" && (state === "ready" || offline)
-            ? {
-                icon: KeyRound,
-                message: "Open Tokens in Settings on a computer.",
-                offline: offline && onRetry ? { onRetry } : undefined,
-              }
-            : undefined)
         }
       >
         {({ compact }) => children(compact, guard)}
