@@ -31,7 +31,10 @@ import {
 import { useSpaceMenu } from "./space-menu";
 
 import { JoinFlow } from "../views/agents/join-prompt/join-view";
-import type { Tested } from "../views/spaces/tasks/task-page/model";
+import {
+  taskDeclineDetails,
+  type Tested,
+} from "../views/spaces/tasks/task-page/model";
 import { Pips } from "../views/spaces/tasks/task-page/frame";
 import {
   checkedWords,
@@ -431,6 +434,7 @@ function TasksListScenario({
         status: Task["status"];
         waiter: string | undefined;
         lastVerdict: object | undefined;
+        error?: string;
       }
     | undefined
   >(() => {
@@ -1459,13 +1463,6 @@ function TasksListScenario({
                     "An owner or admin of this space may accept it."
                   }
                   currentTaskKey={pending.key}
-                  duplicateTaskKeys={
-                    new Set(
-                      tasks
-                        .map(({ key }) => key)
-                        .filter((key) => key !== pending.key),
-                    )
-                  }
                   checks={{
                     pips: tested?.length ? <Pips items={tested} /> : undefined,
                     words: tested?.length
@@ -1480,9 +1477,24 @@ function TasksListScenario({
                     ) : undefined,
                   }}
                   stale={reviewStale}
+                  error={decision.error}
                   phone={phone}
                   onSubmit={(verdict, reason, _pointer, details) => {
                     if (!decisionCurrent) return;
+                    if (
+                      verdict === "declined" &&
+                      !taskDeclineDetails(
+                        details,
+                        pending.key,
+                        new Set(tasks.map(({ key }) => key)),
+                      )
+                    ) {
+                      setDecision({
+                        ...decision,
+                        error: `${details?.reasonText ?? "That key"} isn’t a task in this space.`,
+                      });
+                      return;
+                    }
                     if (
                       commit(
                         decision.key,

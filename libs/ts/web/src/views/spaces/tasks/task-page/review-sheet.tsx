@@ -58,7 +58,6 @@ export interface ReviewSheetBodyProps {
   authority?: string;
   hiddenText?: number;
   currentTaskKey?: string;
-  duplicateTaskKeys?: ReadonlySet<string>;
   checks?: ReviewChecks;
   stale?: ReviewStale;
   pending?: boolean;
@@ -461,7 +460,6 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       authority={view.acceptanceAuthority}
       hiddenText={hiddenTextCount(view)}
       currentTaskKey={view.scene.key}
-      duplicateTaskKeys={view.duplicateTaskKeys}
       checks={checks}
       stale={stale}
       pending={view.pendingVerdict}
