@@ -9,6 +9,11 @@ import {
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Notice } from "@lorebay/ui/notice";
 import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+} from "@lorebay/ui/phone-sheet";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -19,13 +24,14 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   useColumnWidgetReorder,
   WidgetGridControls,
+  WidgetPhoneEditor,
   widgetGridLabels,
 } from "@lorebay/ui/widget-grid";
 import { Check, GripVertical, LayoutGrid, Plus, RotateCcw } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 import css from "./edit.module.css";
 import { balance, widgetLanes } from "./layout";
-import { homeWidgetLimit } from "./model";
+import { homeWidgetLimit, type HomeEdit } from "./model";
 
 type Size = "S" | "M" | "L";
 export type LayoutItem = {
@@ -145,6 +151,7 @@ export function EditablePins({
   return (
     <SortableList
       label="Home pin order"
+      zoneHeadingLevel={2}
       zones={pinZones}
       items={pins.map(({ id, title }) => ({
         id,
@@ -365,6 +372,7 @@ export function EditPanels({
   preview,
   spaces,
   homeUpkeep,
+  phone,
 }: {
   panel: Panel | null;
   onClose: () => void;
@@ -377,11 +385,54 @@ export function EditPanels({
   preview: (kind: string, spaceId?: string) => ReactNode;
   spaces: readonly Space[];
   homeUpkeep?: ReactNode;
+  phone?: boolean;
 }) {
   const [lastPanel, setLastPanel] = useState<Panel>(panel ?? "gallery");
   if (panel && panel !== lastPanel) setLastPanel(panel);
   const showGallery = lastPanel === "gallery";
   const close = useRef<HTMLButtonElement>(null);
+  if (phone)
+    return (
+      <PhoneSheet
+        open={panel !== null}
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+      >
+        <PhoneSheetContent
+          title={showGallery ? labels.gallery : "Templates"}
+          finalFocus={() =>
+            document.querySelector<HTMLElement>(
+              `[data-home-edit-target="${lastPanel}"]`,
+            )
+          }
+        >
+          <div className={css.phonePanelLayout}>
+            <div className={css.phonePanelBody}>
+              {showGallery ? (
+                <Gallery
+                  gallery={gallery}
+                  itemCount={itemCount}
+                  onAdd={onAdd}
+                  preview={preview}
+                  spaces={spaces}
+                  homeUpkeep={homeUpkeep}
+                />
+              ) : (
+                <Templates
+                  templates={templates}
+                  template={template}
+                  onTemplate={onTemplate}
+                  gallery={gallery}
+                  preview={preview}
+                />
+              )}
+            </div>
+            <PhoneSheetAction variant="primary">Done</PhoneSheetAction>
+          </div>
+        </PhoneSheetContent>
+      </PhoneSheet>
+    );
   return (
     <Drawer
       side="end"
@@ -598,5 +649,121 @@ export function EditableWidgets({
       </VisuallyHidden>
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
     </div>
+  );
+}
+
+export function PhoneEditLayout({
+  editing,
+  title,
+  spaces,
+  pinned,
+  pinsReleased,
+  error,
+  onItemsChange,
+  onPinOrderChange,
+  onSave,
+  onCancel,
+  onReset,
+  onTemplates,
+  onGallery,
+}: {
+  editing: HomeEdit;
+  title: (kind: string) => string;
+  spaces: readonly Space[];
+  pinned: readonly { id: string; title: string }[];
+  pinsReleased: boolean;
+  error?: string;
+  onItemsChange: (items: LayoutItem[]) => void;
+  onPinOrderChange: (pinIds: readonly string[]) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  onReset: () => void;
+  onTemplates: () => void;
+  onGallery: () => void;
+}) {
+  const add = useRef<HTMLButtonElement>(null);
+  const rows = editing.layout.items.map((item) => ({
+    ...item,
+    scope: item.scope ?? (item.space ? [item.space] : []),
+  }));
+  return (
+    <WidgetPhoneEditor
+      title={labels.editing}
+      items={rows}
+      name={title}
+      sizes={sizes}
+      removable
+      spacesFor={(item) => {
+        const frozenSubject =
+          (item.kind === "changes" || item.kind === "storage") &&
+          !!item.subjectSpaceId;
+        return frozenSubject
+          ? []
+          : spaces.map(({ id, name }) => ({ id, label: name }));
+      }}
+      tools={
+        <>
+          <Button
+            variant="ghost"
+            size="touch"
+            leadingIcon={LayoutGrid}
+            data-home-edit-target="templates"
+            aria-haspopup="dialog"
+            onClick={onTemplates}
+          >
+            Templates
+          </Button>
+          <Button
+            variant="ghost"
+            size="touch"
+            leadingIcon={RotateCcw}
+            onClick={onReset}
+          >
+            {labels.resetToTemplate}
+          </Button>
+          <Button
+            variant="ghost"
+            size="touch"
+            leadingIcon={Plus}
+            ref={add}
+            data-home-edit-target="gallery"
+            aria-haspopup="dialog"
+            onClick={onGallery}
+          >
+            {labels.addWidget}
+          </Button>
+        </>
+      }
+      notices={
+        <>
+          {error && (
+            <Notice className={css.layoutConflict} tone="danger" role="alert">
+              {error}
+            </Notice>
+          )}
+          {editing.layoutChanged && (
+            <Notice className={css.layoutConflict} tone="warning" role="alert">
+              Your Home changed on another device. Look it over and save again.
+            </Notice>
+          )}
+        </>
+      }
+      after={
+        pinsReleased && editing.onPinOrderChange ? (
+          <EditablePins pins={pinned} onReorder={onPinOrderChange} />
+        ) : undefined
+      }
+      onItemsChange={(next) => {
+        onItemsChange(
+          next.map((item) => ({
+            ...item,
+            space: item.scope.length ? item.scope[0] : undefined,
+          })),
+        );
+      }}
+      onSave={onSave}
+      onCancel={onCancel}
+      addRef={add}
+    />
   );
 }

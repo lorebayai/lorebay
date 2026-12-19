@@ -37,8 +37,9 @@ Empty on a phone.
 - Space pins as a Viewer on a phone
 - Live now · Tasks panel on a phone
 
-The same Overview on a phone: the counts, then the same widgets in
-the same order, each in its compact form, with no Edit layout. Goals leads
+The same Overview on a phone: the counts, then Edit layout under the counts
+for leads, then the same widgets in the same order, each in its compact
+form. Goals leads
 with health counts for the whole space and shows the one goal with the
 worst health. The question waiting on Elena keeps its action; the Answer
 dock appears only while its card is out of view. Opening the question
@@ -71,3 +72,27 @@ Story: Edit layout.
 Where `layout_versions` is released, Versions › sits beside Reset to template.
 
 - Manage pins in Edit layout
+
+## Edit layout on a phone
+
+On a phone, Edit layout opens full screen titled “Edit layout”, with Back in
+the header. The tools row holds Templates, Reset to template, Versions when
+released and Add widget, followed by the lead’s Pinned list where pins can
+be unpinned. One row per widget follows in phone order: a grip, the widget’s
+name and Remove at the row’s end, then its size S, M or L, Move up and
+Move down. Move up is disabled on the first row and Move down on the last;
+with one widget, the grip and both moves are disabled. Remove has no
+confirmation, and Cancel restores everything. With no widgets, one line
+says “No widgets. Add one from the gallery.” Templates and the gallery open
+in phone sheets with Done at the foot. A layout conflict keeps the same
+choice in a full-screen dialog, actions stacked, Save mine first. Save and
+Cancel stack full width at the foot, Save first, and Save writes the same
+layout a computer shows.
+
+Stories in Storybook
+
+- Editing on a phone
+- Widget gallery on a phone
+- Editing · a widget moved on a phone
+- Manage pins in Edit layout on a phone
+- Layout changed on a phone

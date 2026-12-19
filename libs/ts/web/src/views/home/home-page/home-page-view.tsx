@@ -76,6 +76,7 @@ import {
   EditableWidgets,
   EditBar,
   EditPanels,
+  PhoneEditLayout,
   type LayoutItem,
 } from "./edit";
 import css from "./home-page-view.module.css";
@@ -473,7 +474,6 @@ export function HomePageView(props: HomePageViewProps) {
   };
   if (!routeIsVisible(navigation, "home")) return null;
   const startEdit =
-    !phone &&
     mode === "ready" &&
     (props.state ?? "ready") === "ready" &&
     props.canEdit &&
@@ -605,6 +605,7 @@ function HomePageContent({
   const canDecide = canAnswer && waitingReady;
   const editing = canEdit && ready ? edit : undefined;
   const activeEdit = !!editing && !phone;
+  const phoneEdit = !!editing && phone;
   const [lastReadyQueue, setLastReadyQueue] = useState(projectedQueue);
   if (waitingReady && lastReadyQueue !== projectedQueue)
     setLastReadyQueue(projectedQueue);
@@ -826,6 +827,31 @@ function HomePageContent({
     );
     if (editing.onPinOrderChange(next) === true)
       acceptDraft({ ...draft, pinIds: next });
+  }
+
+  function saveEdit() {
+    if (!editing) return;
+    const draft = editDraft(editing.layout);
+    writeLayout(() => draft, editing.onSave, saveSession.current);
+  }
+
+  function cancelEdit() {
+    if (!editing) return;
+    saveSession.current += 1;
+    setActionError(undefined);
+    editing.onCancel();
+  }
+
+  function resetEdit() {
+    if (editing) editing.onReset(editDraft(editing.layout));
+  }
+
+  function openTemplates() {
+    editing?.onPanelChange("templates");
+  }
+
+  function openGallery() {
+    editing?.onPanelChange("gallery");
   }
 
   const page = useRef<HTMLDivElement>(null);
@@ -2074,8 +2100,7 @@ function HomePageContent({
                     })}
                   </span>
                 </h1>
-                {!frame &&
-                  !phone &&
+                {(!frame || phone) &&
                   ready &&
                   canEdit &&
                   !activeEdit &&
@@ -2096,7 +2121,7 @@ function HomePageContent({
                 isReleased("template_suggestions", navigation.released))) && (
               <div className={css.introNote}>
                 <span>Home is set up for you</span>
-                {!phone && ready && canEdit && (
+                {ready && canEdit && (
                   <Button
                     variant="ghost"
                     onClick={() =>
@@ -2224,28 +2249,11 @@ function HomePageContent({
                 <EditBar
                   layoutChanged={editing.layoutChanged}
                   error={actionError}
-                  onSave={() => {
-                    const draft = editDraft(editing.layout);
-                    writeLayout(
-                      () => draft,
-                      editing.onSave,
-                      saveSession.current,
-                    );
-                  }}
-                  onCancel={() => {
-                    saveSession.current += 1;
-                    setActionError(undefined);
-                    editing.onCancel();
-                  }}
-                  onReset={() => {
-                    editing.onReset(editDraft(editing.layout));
-                  }}
-                  onTemplates={() => {
-                    editing.onPanelChange("templates");
-                  }}
-                  onGallery={() => {
-                    editing.onPanelChange("gallery");
-                  }}
+                  onSave={saveEdit}
+                  onCancel={cancelEdit}
+                  onReset={resetEdit}
+                  onTemplates={openTemplates}
+                  onGallery={openGallery}
                 />
                 <EditableWidgets
                   items={editing.layout.items}
@@ -2285,42 +2293,6 @@ function HomePageContent({
                       onReorder={changePinOrder}
                     />
                   )}
-                <EditPanels
-                  panel={editing.panel}
-                  onClose={() => {
-                    editing.onPanelChange(null);
-                  }}
-                  templates={templates}
-                  template={editing.layout.id}
-                  onTemplate={(id) => {
-                    onTemplateChange?.(id, actionScope());
-                  }}
-                  gallery={galleryOptions}
-                  itemCount={editing.layout.items.length}
-                  onAdd={editing.onAdd}
-                  spaces={spaces}
-                  homeUpkeep={homeUpkeep}
-                  preview={(kind, spaceId) => {
-                    if (!widgetKind(kind)) return null;
-                    const scopedId =
-                      kind === "storage"
-                        ? (spaceId ?? storageSpaces[0]?.id)
-                        : kind === "cant-open"
-                          ? (spaceId ?? spaces[0]?.id)
-                          : spaceId;
-                    return renderWidget(
-                      {
-                        ...widget(kind, "S"),
-                        space: scopedId,
-                        subjectSpaceId:
-                          kind === "storage" || kind === "cant-open"
-                            ? scopedId
-                            : undefined,
-                      },
-                      true,
-                    );
-                  }}
-                />
               </>
             ) : (
               arrangement(
@@ -2331,6 +2303,68 @@ function HomePageContent({
                 !hadWaiting,
                 viewer,
               )
+            )}
+            {phoneEdit && (
+              <PhoneEditLayout
+                editing={editing}
+                title={(kind) =>
+                  spaceWidgets?.[kind]?.title ??
+                  (widgetKind(kind) ? catalog[kind].title : kind)
+                }
+                spaces={spaces}
+                pinned={pinsInOrder(
+                  pinRecords,
+                  editing.layout.pinIds ?? pinIds,
+                )}
+                pinsReleased={isReleased("pins", navigation.released)}
+                error={actionError}
+                onItemsChange={changeDraft}
+                onPinOrderChange={changePinOrder}
+                onSave={saveEdit}
+                onCancel={cancelEdit}
+                onReset={resetEdit}
+                onTemplates={openTemplates}
+                onGallery={openGallery}
+              />
+            )}
+            {editing && (
+              <EditPanels
+                panel={editing.panel}
+                onClose={() => {
+                  editing.onPanelChange(null);
+                }}
+                templates={templates}
+                template={editing.layout.id}
+                onTemplate={(id) => {
+                  onTemplateChange?.(id, actionScope());
+                }}
+                gallery={galleryOptions}
+                itemCount={editing.layout.items.length}
+                onAdd={editing.onAdd}
+                spaces={spaces}
+                homeUpkeep={homeUpkeep}
+                phone={phoneEdit}
+                preview={(kind, spaceId) => {
+                  if (!widgetKind(kind)) return null;
+                  const scopedId =
+                    kind === "storage"
+                      ? (spaceId ?? storageSpaces[0]?.id)
+                      : kind === "cant-open"
+                        ? (spaceId ?? spaces[0]?.id)
+                        : spaceId;
+                  return renderWidget(
+                    {
+                      ...widget(kind, "S"),
+                      space: scopedId,
+                      subjectSpaceId:
+                        kind === "storage" || kind === "cant-open"
+                          ? scopedId
+                          : undefined,
+                    },
+                    true,
+                  );
+                }}
+              />
             )}
             {phone &&
               waitingAboveView &&

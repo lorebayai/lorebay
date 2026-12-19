@@ -18,6 +18,10 @@ export {
 export { useColumnWidgetReorder } from "./column-reorder";
 export { WidgetGridControls } from "./widget-grid-controls";
 export {
+  WidgetPhoneEditor,
+  type WidgetPhoneEditorProps,
+} from "./widget-phone-editor";
+export {
   WidgetPage,
   type PageWidget,
   type WidgetPageEdit,

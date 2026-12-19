@@ -722,6 +722,12 @@ function HomeScenario({
               onItemsChange: (items) => {
                 setDraft((old) => ({ ...old, items }));
               },
+              onPinOrderChange: phone
+                ? (pinIds) => {
+                    setDraft((old) => ({ ...old, pinIds }));
+                    return true;
+                  }
+                : undefined,
               onCancel: () => {
                 setChanged(false);
                 setEditing(false);

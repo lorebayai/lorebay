@@ -135,3 +135,12 @@
 [data-section="agents"] > .loadingSheet {
   --skeleton-block-height: 530px;
 }
+
+.phoneEdit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}

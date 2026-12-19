@@ -309,12 +309,14 @@ export interface PinnedListProps {
     intent?: "undo",
   ) => PinMutationResult;
   className?: string;
+  phone?: boolean;
 }
 
 export function PinnedList({
   items,
   onPinnedChange,
   className,
+  phone,
 }: PinnedListProps) {
   const id = useId();
   const feedback = usePinFeedback();
@@ -343,8 +345,51 @@ export function PinnedList({
     });
   }
 
+  const rows =
+    pinned.length > 0 ? (
+      <ul className={phone ? styles.phoneList : styles.list}>
+        {pinned.map((item, index) => (
+          <li
+            className={phone ? styles.phoneListItem : styles.listItem}
+            key={item.id}
+          >
+            <span className={styles.listName}>
+              {item.name}
+              <small className={styles.summary}>
+                {item.kind} · {item.space} · pinned by {item.pinnedBy}
+              </small>
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              type="button"
+              ref={(element) => {
+                if (element) buttons.current.set(item.id, element);
+                else buttons.current.delete(item.id);
+              }}
+              aria-label={`Unpin ${item.name}`}
+              data-pin-id={item.id}
+              onClick={() => {
+                unpin(item, index);
+              }}
+            >
+              Unpin
+            </Button>
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <p className={styles.empty}>
+        Nothing pinned. Pin a goal, task or Knowledge entry to keep it here.
+      </p>
+    );
+
   return (
-    <Tray aria-labelledby={id} className={className}>
+    <Tray
+      aria-labelledby={id}
+      className={className}
+      data-phone={phone || undefined}
+    >
       <TrayHeader
         icon={Pin}
         heading={
@@ -354,42 +399,7 @@ export function PinnedList({
         }
         actions={<span className={styles.count}>{pinned.length}</span>}
       />
-      <Card size="tight">
-        {pinned.length > 0 ? (
-          <ul className={styles.list}>
-            {pinned.map((item, index) => (
-              <li className={styles.listItem} key={item.id}>
-                <span className={styles.listName}>
-                  {item.name}
-                  <small className={styles.summary}>
-                    {item.kind} · {item.space} · pinned by {item.pinnedBy}
-                  </small>
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  type="button"
-                  ref={(element) => {
-                    if (element) buttons.current.set(item.id, element);
-                    else buttons.current.delete(item.id);
-                  }}
-                  aria-label={`Unpin ${item.name}`}
-                  data-pin-id={item.id}
-                  onClick={() => {
-                    unpin(item, index);
-                  }}
-                >
-                  Unpin
-                </Button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className={styles.empty}>
-            Nothing pinned. Pin a goal, task or Knowledge entry to keep it here.
-          </p>
-        )}
-      </Card>
+      {phone ? rows : <Card size="tight">{rows}</Card>}
     </Tray>
   );
 }

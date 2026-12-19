@@ -139,6 +139,10 @@ export const Conflict: Story = {
   render: () => <Example scenario="conflict" />,
 };
 export const Phone: Story = { render: () => <Example scenario="rows" phone /> };
+export const EditingPhone: Story = {
+  name: "Edit layout on a phone",
+  render: () => <Example scenario="edit" phone />,
+};
 export const LongLabels: Story = {
   render: () => <Example scenario="long" phone />,
 };

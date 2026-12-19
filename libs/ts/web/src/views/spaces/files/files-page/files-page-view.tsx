@@ -237,9 +237,7 @@ function FilesPage(
     isLead,
   };
   const layout = useSpaceLayout(
-    isLead && canWrite && !props.phone
-      ? props.layout
-      : { items: props.layout.items },
+    isLead && canWrite ? props.layout : { items: props.layout.items },
     (kind) => (
       <FileWidgetBody kind={kind} content={widgetData} spaceId={spaceId} />
     ),

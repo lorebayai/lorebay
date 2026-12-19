@@ -1381,6 +1381,9 @@ here.
   Cancel keeps the saved arrangement. The gallery opens in a dialog. When
   another lead saves first, See theirs opens their order and Save mine
   publishes the local draft.
+  On a phone, Edit layout fills the screen with one row per widget in phone
+  order, the gallery opens as a phone sheet, and Save and Cancel stack at the
+  foot, Save first.
 - **Feed entry.** Start each card with the space mark, subject and time. A
   new change has a small dot and an outline. Keep the attributed quote and
   check status above the rows. Each change has an actor, a sentence and an
