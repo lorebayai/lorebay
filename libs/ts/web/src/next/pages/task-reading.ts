@@ -97,6 +97,7 @@ function plainBlocks(file: DeliverableFile, text: string) {
     .split("\n")
     .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
   const pre = preformattedKinds.has(file.kind);
+  const literal = file.kind === "plain_text";
   let index = 0;
   while (index < lines.length) {
     if (!lines[index]?.trim()) {
@@ -114,7 +115,7 @@ function plainBlocks(file: DeliverableFile, text: string) {
       id: `L${String(start)}`,
       kind: "text",
       text: run.join("\n"),
-      ...(pre ? { pre: true } : {}),
+      ...(pre ? { pre: true } : literal ? { literal: true } : {}),
     });
   }
   return { blocks, starts };

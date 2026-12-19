@@ -206,11 +206,15 @@ export function BlockView({
         </p>
       );
     case "text":
-      return block.pre && typeof block.text === "string" ? (
-        <pre className={css.pre}>
-          <code>{block.text}</code>
-        </pre>
-      ) : (
+      if (block.pre && typeof block.text === "string")
+        return (
+          <pre className={css.pre}>
+            <code>{block.text}</code>
+          </pre>
+        );
+      if (block.literal && typeof block.text === "string")
+        return <p className={css.literal}>{block.text}</p>;
+      return (
         <p className={css.text}>
           <Words text={block.text} changes={changes} version={version} />
         </p>

@@ -138,6 +138,13 @@
   white-space: inherit;
 }
 
+.ink .literal {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
 .ink .heading {
   margin: 0;
   font: var(--type-headline-md);
