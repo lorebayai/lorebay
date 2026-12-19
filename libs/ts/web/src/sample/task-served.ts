@@ -1,3 +1,4 @@
+import type { TaskDetail, TaskResult } from "../api/tasks";
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
 import type { FileRecord } from "../views/spaces/tasks/task-page/files-model";
 import type { HistoryChapter } from "../views/spaces/tasks/task-page/history/history";
@@ -11,6 +12,10 @@ import type {
   ResultChoice,
   TabId,
 } from "../views/spaces/tasks/task-page/use-task";
+// eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
+import { projectTask } from "../next/pages/task-projection";
+// eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
+import { projectReading } from "../next/pages/task-reading";
 import { routePath } from "../routes";
 import { scenes } from "./task-rows";
 
@@ -472,6 +477,158 @@ export const servedReleased: ReadonlySet<string> = new Set([
   "me_tab",
 ]);
 
+const servedPassagesText =
+  "# FAQ\r\n" +
+  "Users: 25\r\n" +
+  "Teams: 3\n" +
+  "\n" +
+  "## Where does phone support live?\n" +
+  "Phone support moves to Fleet on Monday. Add the support handoff link to the header before owners share the page.\n" +
+  "\n" +
+  "## What changes for existing crews?\n" +
+  "Existing crews keep their current user limit until their next renewal date. New crews start with the shared limit.\n";
+const servedPassagesResult = {
+  headline: "Drafted the Crew FAQ answers for review.",
+  deliverables: [
+    {
+      id: "faq",
+      key: "F-1",
+      name: "T-81/faq.md",
+      title: "Crew FAQ",
+      kind: "markdown",
+      summary: "FAQ answers on users and teams",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedPassagesText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:20:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+    {
+      id: "chart",
+      key: "F-2",
+      name: "T-81/chart.png",
+      title: "chart.png",
+      kind: "image",
+      summary: "Traction chart for the launch review",
+      role: "supporting",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: 48_210,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:21:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+  ],
+  decisions: [],
+  verified: [],
+  open: [
+    {
+      kind: "note",
+      text: "Keep the heading plain so the help center can match it.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "faq", key: "F-1", name: "T-81/faq.md" },
+        version: 1,
+        lines: { start: 1, end: 1 },
+        quote: "FAQ",
+      },
+    },
+    {
+      kind: "note",
+      text: "Check that 25 users is the limit before support sends this.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "faq", key: "F-1", name: "T-81/faq.md" },
+        version: 1,
+        lines: { start: 2, end: 2 },
+        quote: "Users: 25",
+      },
+    },
+    {
+      kind: "note",
+      text: "Add the support handoff link once the help center page is live.",
+      if_happens: null,
+      checkpoint: null,
+      passage: null,
+    },
+  ],
+  next: null,
+  confidence: null,
+  empty_sections: [],
+} satisfies TaskResult;
+const servedPassagesTask = {
+  task_id: "0195e8c2-7a31-7b4e-9a55-6b7c2f3a4d10",
+  key: "T-81",
+  title: "Crew FAQ answers for the support handoff",
+  state: "done",
+  attempt: 1,
+  review: "unreviewed",
+  review_words: null,
+  review_reason: null,
+  review_revision: 0,
+  state_reason: null,
+  state_changed_at: "2026-11-25T10:00:00Z",
+  group: "to_review",
+  person: "Elena Ortiz",
+  person_id: "elena",
+  agent_id: "harbor",
+  agent_name: "Harbor",
+  holder_id: null,
+  holder: null,
+  planner: "Elena Ortiz",
+  planner_agent_id: null,
+  planner_agent_name: null,
+  last_activity_at: "2026-11-25T10:00:00Z",
+  review_request: {
+    id: "0195e8c2-8b44-7c5f-8b66-7c8d3f4b5e21",
+    key: "R-81",
+    kind: "review",
+    waits_on: { id: "elena", name: "Elena Ortiz" },
+    asked_at: "2026-11-25T10:01:00Z",
+  },
+  flags: [],
+  waiting_request: null,
+  latest_checkpoint: null,
+  waiting_requests: [],
+  space: { id: "crew", slug: "crew", name: "Crew launch" },
+  parent: null,
+  checkpoint_count: 0,
+  state_changed_by: "Harbor",
+  state_changed_agent_id: "harbor",
+  state_changed_agent_name: "Harbor",
+  result: servedPassagesResult,
+  result_version: 1,
+  verdicts: [],
+  return_reason: null,
+  return_tag: null,
+  cancel_reason: null,
+  side_effects: null,
+  created_at: "2026-11-25T09:10:00Z",
+  started_at: "2026-11-25T09:12:00Z",
+  ended_at: "2026-11-25T10:00:00Z",
+  files: [],
+} satisfies TaskDetail;
+const servedPassagesReading = projectReading({
+  result: servedPassagesResult,
+  texts: new Map([["faq:1", servedPassagesText]]),
+  agent: "Harbor",
+});
+const servedPassagesProps = projectTask(servedPassagesTask, {
+  reader: "elena",
+  space: { role: "owner" },
+  writable: true,
+  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  checkpoints: [],
+  result: servedPassagesResult,
+  placedNotes: servedPassagesReading.placed,
+});
+
 export const servedScenes: Record<string, Scene> = {
   "served-done": doneScene,
   "served-links": doneScene,
@@ -500,6 +657,7 @@ export const servedScenes: Record<string, Scene> = {
   "served-already-decided": alreadyDecidedScene,
   "served-version-changed": versionChangedSceneV1,
   "served-own-party-contributor": ownPartyContributorScene,
+  "served-passages": servedPassagesProps.scene,
 };
 
 const doneMarkdown = `## What changed
@@ -1348,6 +1506,34 @@ export function servedSample<T extends object>(
   acceptanceAuthority?: string;
 } {
   if (!Object.hasOwn(servedScenes, state)) return sample;
+  if (state === "served-passages") {
+    return {
+      ...sample,
+      ...servedPassagesProps,
+      layout: "page" as const,
+      version: 1,
+      latestVersion: 1,
+      tab: "result" as const,
+      initialDetails: false,
+      initialTested: false,
+      initialCheck: undefined,
+      initialTestedRow: undefined,
+      canAct: true,
+      canRequestReview: false,
+      canCancelTask: false,
+      reviewers: [] as readonly string[],
+      mode: "ask" as const,
+      chapter: undefined,
+      historyLocations: undefined,
+      nextAsk: undefined,
+      earlierTested: [],
+      fileComments: [],
+      planSheet: "",
+      documents: servedPassagesReading.documents,
+      reading: servedPassagesReading.reading,
+      resultChoices: undefined,
+    };
+  }
   const tab: TabId = state === "served-links" ? "files" : "result";
   const testedOpen =
     state === "served-viewer" ||

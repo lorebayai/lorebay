@@ -224,6 +224,51 @@ export const AcceptedOthersPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ServedPassages: Story = {
+  name: "A result waiting for review with passages, served",
+  args: { state: "served-passages" },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await waitFor(async () => {
+      const blocks = [
+        ...canvasElement.querySelectorAll<HTMLElement>(
+          "[data-block][data-ask]",
+        ),
+      ];
+      await expect(blocks).toHaveLength(2);
+      await expect(blocks.map((block) => block.dataset.ask)).toEqual([
+        "1",
+        "2",
+      ]);
+      const first = blocks[0];
+      if (!first) throw new Error("missing first ask block");
+      await expect(
+        within(first).getByText(
+          "Keep the heading plain so the help center can match it.",
+        ),
+      ).toBeVisible();
+    });
+    await userEvent.click(canvas.getByRole("button", { name: "Details" }));
+    await userEvent.click(
+      await page.findByRole("button", { name: /Reviewer notes/u }),
+    );
+    await waitFor(async () => {
+      await expect(
+        page.getByText(
+          "Add the support handoff link once the help center page is live.",
+        ),
+      ).toBeVisible();
+    });
+  },
+};
+
+export const ServedPassagesPhone: Story = {
+  name: "A result waiting for review with passages, served on a phone",
+  args: { state: "served-passages", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const DoneWithMarkdownResult: Story = {
   name: "A done task with a Markdown result",
   args: { state: "served-done" },

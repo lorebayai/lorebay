@@ -23,6 +23,7 @@ export interface ReadingNote {
   author: string;
   label?: string;
   shortLabel?: string;
+  quote?: string;
   words?: string;
   reviewLine?: string;
   date?: string;
@@ -124,30 +125,35 @@ export function PassageNotes({
   );
   return (
     <div className={css.notes}>
-      {items.map(({ author, label, shortLabel, words, date, age }, index) => (
-        <Note
-          key={index}
-          author={author}
-          renderAuthor={renderAuthor}
-          age={age}
-          number={index === 0 ? number : undefined}
-          title={
-            label &&
-            (shortLabel ? (
-              <>
-                <span className={css.fullLabel}>{renderName(label)}</span>
-                <span className={css.shortLabel}>{renderName(shortLabel)}</span>
-              </>
-            ) : (
-              renderName(label)
-            ))
-          }
-          date={date}
-        >
-          {words && <q>{words}</q>}
-          {index === 0 && tools}
-        </Note>
-      ))}
+      {items.map(
+        ({ author, label, shortLabel, quote, words, date, age }, index) => (
+          <Note
+            key={index}
+            author={author}
+            renderAuthor={renderAuthor}
+            age={age}
+            number={index === 0 ? number : undefined}
+            title={
+              label &&
+              (shortLabel ? (
+                <>
+                  <span className={css.fullLabel}>{renderName(label)}</span>
+                  <span className={css.shortLabel}>
+                    {renderName(shortLabel)}
+                  </span>
+                </>
+              ) : (
+                renderName(label)
+              ))
+            }
+            date={date}
+          >
+            {quote && <q>{quote}</q>}
+            {words && <q>{words}</q>}
+            {index === 0 && tools}
+          </Note>
+        ),
+      )}
     </div>
   );
 }
