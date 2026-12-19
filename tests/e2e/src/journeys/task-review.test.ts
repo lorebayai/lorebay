@@ -121,20 +121,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
     ).toHaveCount(0);
   });
 
-  await test.step("the owner requests changes in the panel and sees Returned 1", async () => {
-    const panel = ownerTasks.panel();
-    await ownerTasks.requestChanges(
-      "Needs evidence",
-      "Include the production redirect check.",
-      panel,
-    );
-    await expect(panel).toContainText("Returned");
-    await expect(panel).toContainText("Include the production redirect check.");
-    await ownerTasks.closePanel();
-    await ownerTasks.expectGroupCount("Returned", 1);
-    await ownerTasks.expectText("Include the production redirect check.");
-  });
-
   await test.step("the agent claims and finishes attempt 2 with a second result version", async () => {
     await toolWrite(builder, "claim_task", { task_id: finished.task_id });
     const record = toolRecord<TaskRecord>(

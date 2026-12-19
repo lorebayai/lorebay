@@ -76,27 +76,6 @@ export class TaskPage {
     return this.page.getByRole("complementary");
   }
 
-  async requestChanges(
-    tag: string,
-    reason: string,
-    scope: Page | Locator = this.page,
-  ): Promise<void> {
-    await scope
-      .getByRole("button", { name: "Request changes…", exact: true })
-      .click();
-    const tagButton = scope.getByRole("button", { name: tag, exact: true });
-    if (await tagButton.count()) {
-      await tagButton.click();
-    } else {
-      await scope.getByRole("combobox", { name: "Tag (optional)" }).click();
-      await this.page.getByRole("option", { name: tag, exact: true }).click();
-    }
-    await scope.getByRole("textbox").fill(reason);
-    await scope
-      .getByRole("button", { name: /^(Send|Request) changes$/u })
-      .click();
-  }
-
   async selectResultVersion(label: string): Promise<void> {
     await this.page
       .getByRole("combobox", { name: "Result version", exact: true })
