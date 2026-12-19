@@ -309,6 +309,7 @@ function serverConfig(
     org,
     telemetry: { log_format: "json" },
     timers: { claim_lease: "10s" },
+    release: { inbox: true },
     identity: {
       hash_key: hashKey,
       // Every journey signs its people in from one address.

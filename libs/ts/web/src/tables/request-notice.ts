@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { getRequest } from "../api/objects";
 import type { LinkNoticeViewProps } from "../shell/link-notice/link-notice-view";
 import { requestCommands } from "./request-commands";
-import { knowledgeProposalName } from "./request-name";
+import { agentJoinName, knowledgeProposalName } from "./request-name";
 
 /** A request read as the server answers it; `link` is left out because no read here uses it. */
 export type RequestRead = Omit<z.output<typeof getRequest.answer>, "link">;
@@ -18,10 +18,7 @@ function isKnowledgeProposal(read: RequestRead): boolean {
 }
 
 function requestTitle(read: RequestRead): string {
-  if (read.kind === "agent_join")
-    return read.space
-      ? `${read.requester_agent_name ?? read.requested_by}'s request to work in ${read.space.name}`
-      : `${read.requester_agent_name ?? read.requested_by}'s request to join`;
+  if (read.kind === "agent_join") return agentJoinName(read);
   if (isKnowledgeProposal(read)) return knowledgeProposalName(read);
   return (
     read.target?.title ??

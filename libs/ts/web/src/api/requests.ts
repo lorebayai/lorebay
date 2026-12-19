@@ -9,7 +9,7 @@ const count = z.int().nonnegative();
 const positive = z.int().positive();
 const verb = z.enum(["answer", "approve", "review", "decide"]);
 const named = z.object({ id, name: z.string() });
-const space = z.object({ id, slug: z.string().min(1) });
+const space = z.object({ id, slug: z.string().min(1), name: z.string() });
 const keyed = z.object({ id, key: z.string() });
 const ref = keyed.extend({ key: z.string().nullable() });
 const option = z.object({ id: z.string(), label: z.string() });
@@ -216,27 +216,32 @@ const previewOnly = notMe.refine(
     target.operation === "not_me_request" && target.mode === "preview",
 );
 const row = ref.extend({
+  // TODO(#1074): read joins as Approvals
   kind: z.string().min(1),
   verb,
-  link: z.string().nullable(),
+  short_link: z.string().nullable().default(null),
   space: space.nullable(),
   asker: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("person"), id, name: z.string().optional() }),
     named.extend({ kind: z.literal("agent"), sponsor: id }),
   ]),
-  waits_on: named,
-  target: ref.extend({
-    kind: z.string(),
-    title: z.string(),
-    version: positive,
-  }),
+  waits_on: named.nullable(),
+  target: z
+    .object({
+      id: z.string().min(1),
+      key: z.string().nullable(),
+      kind: z.string(),
+      title: z.string(),
+      version: positive,
+    })
+    .nullable(),
   task: z.object({ task_id: z.string(), key: z.string() }).nullable(),
   asked_at: time,
   due: time.nullable(),
   blocking: z.boolean(),
-  holds_up: z.array(keyed),
-  words,
-  fold: z.object({ id, count: positive }).nullable(),
+  holds_up: z.array(z.object({ id: z.string().min(1), key: z.string() })),
+  words: words.nullable(),
+  fold: z.object({ id: z.string().min(1), count: positive }).nullable(),
   agent_open_count: positive.nullable(),
   hold: requestHold.nullable(),
   acknowledged: z
@@ -245,8 +250,8 @@ const row = ref.extend({
   hand_offs: z.array(
     z.object({
       kind: z.enum(["hand_off", "reassigned", "passed_on"]),
-      from: named,
-      to: named,
+      from: named.nullable(),
+      to: named.nullable(),
       by: named.nullable(),
       reason: z.string(),
       at: time,
@@ -258,6 +263,9 @@ const row = ref.extend({
     picked_up_at: time.nullable(),
     addressed: keyed.nullable(),
   }),
+  requested_by: z.string(),
+  requester_agent_name: z.string().nullable(),
+  proposals: z.array(z.unknown()),
 });
 export const requestDecision = decision;
 const open = row.extend({
@@ -267,7 +275,7 @@ const open = row.extend({
 });
 const resolved = row.extend({
   state: z.literal("resolved"),
-  resolution,
+  resolution: resolution.nullable(),
   decisions: z.tuple([]),
 });
 const requestRow = z.discriminatedUnion("state", [open, resolved]);
@@ -363,15 +371,19 @@ export const listInboxRequests = {
   surface: "inbox",
 } as const;
 
-const detailWords = z.intersection(
-  z.union([
-    z.object({
-      proposals: z.array(z.union([requestKnowledgeReview, selectedGoalChange])),
-    }),
-    words,
-  ]),
-  z.object({ meanwhile: z.string().optional() }),
-);
+const detailWords = z
+  .intersection(
+    z.union([
+      z.object({
+        proposals: z.array(
+          z.union([requestKnowledgeReview, selectedGoalChange]),
+        ),
+      }),
+      words,
+    ]),
+    z.object({ meanwhile: z.string().optional() }),
+  )
+  .nullable();
 const detailRow = z.discriminatedUnion("state", [
   open.extend({ words: detailWords }),
   resolved.extend({ words: detailWords }),

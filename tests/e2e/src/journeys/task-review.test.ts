@@ -11,6 +11,7 @@ import {
   toolWrite,
   type TaskRecord,
 } from "../flows";
+import { InboxPage } from "../pages/inbox";
 import { expectLinkNotice } from "../pages/notices";
 import { TaskPage } from "../pages/tasks";
 
@@ -308,5 +309,45 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
       viewers.page.getByRole("button", { name: "Check this", exact: true }),
     ).toHaveCount(0);
     await viewerTasks.expectNoVerdictsAnywhere(taskTitle);
+  });
+
+  await test.step("the owner accepts a Result from the Inbox", async () => {
+    if (!test.needs("surface.inbox")) return;
+    const task = toolRecord<{ task_id: string; key: string }>(
+      await toolWrite(builder, "start_task", {
+        space_id: space.id,
+        title: "Ship the onboarding email",
+      }),
+    );
+    const headline = "Updated the onboarding email links.";
+    const finished = toolRecord<TaskRecord>(
+      await toolWrite(builder, "finish_task", {
+        task_id: task.task_id,
+        state: "done",
+        review: true,
+        result: {
+          headline,
+          verified: [
+            {
+              what: checkWhatV2,
+              outcome: "pass",
+              evidence: evidenceLinkV2,
+            },
+          ],
+        },
+      }),
+    );
+    expect(finished).toMatchObject({ state: "done", result_version: 1 });
+    const inbox = new InboxPage(owners.page, web);
+    await inbox.open(org.slug);
+    await inbox.select(headline);
+    await expect(owners.page.getByLabel("Selected record")).toContainText(
+      headline,
+    );
+    await inbox.decide("Accept version 1");
+    await expect(
+      owners.page.locator("[data-queue-row]").filter({ hasText: headline }),
+    ).toBeHidden();
+    await inbox.expectInAll(headline, "Accepted");
   });
 });

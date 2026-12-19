@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import type { Endpoint } from "./endpoint";
 import { reviewEvidence } from "./goal-confirmation";
 
 const id = z.uuidv7();
@@ -31,7 +30,7 @@ const verified = z.object({
   evidence: reviewEvidence.nullable(),
   outcomes: z.array(verifiedOutcome),
   state: z.enum(["failed", "checked", "claimed_pass", "not_run"]),
-  checkpoint: id,
+  checkpoint: id.optional(),
 });
 const resultFile = linked.extend({
   name: z.string(),
@@ -43,20 +42,22 @@ const taskResult = z.object({
   version: positive,
   headline: z.string(),
   deliverables: z.array(resultFile),
-  decisions: z.array(z.object({ text: z.string(), checkpoint: id })),
+  decisions: z.array(z.object({ text: z.string(), checkpoint: id.optional() })),
   verified: z.array(verified),
   open: z.array(
     z.object({
       text: z.string(),
-      checkpoint: id,
+      checkpoint: id.optional(),
       passage: reviewEvidence.optional(),
     }),
   ),
   next: z.string(),
-  confidence: z.object({
-    level: z.enum(["high", "medium", "low"]),
-    reason: z.string(),
-  }),
+  confidence: z
+    .object({
+      level: z.enum(["high", "medium", "low"]),
+      reason: z.string(),
+    })
+    .optional(),
 });
 export const taskReview = z.object({
   agent: named,
@@ -107,6 +108,7 @@ const proposer = z.discriminatedUnion("kind", [
   named.extend({ kind: z.literal("person") }),
   z.object({ kind: z.literal("lorebay") }),
 ]);
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- The schema defines the exported KnowledgeReview type.
 const batchProposal = requestKnowledgeReview
   .extend({
     request: linked,
@@ -134,26 +136,7 @@ const batchProposal = requestKnowledgeReview
       (similar === undefined || written_for === null),
   );
 
-export const listKnowledgeProposalBatch = {
-  method: "GET",
-  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
-  input: z.object({
-    namespace: z.string(),
-    space: z.string(),
-    batch: z.string(),
-    limit: positive.max(100),
-    cursor: z.string().optional(),
-  }),
-  answer: z.object({
-    items: z.array(z.object({ proposals: z.array(batchProposal) })),
-    next_cursor: z.string().min(1).nullable(),
-  }),
-  surface: "web_api",
-  caller: "web_session",
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
 export type KnowledgeReview = z.output<typeof batchProposal>;
-export const knowledgeVersion = z.object({ body });
 
 const quoted = z.object({ quoted: z.string(), by: named });
 const goalText = z.object({

@@ -1,20 +1,10 @@
 import { z } from "zod";
 
-import {
-  listKnowledgeProposalBatch,
-  type DecisionReview,
-  type KnowledgeReview,
-} from "../../api/decision-review";
+import type { DecisionReview } from "../../api/decision-review";
+import type { ReviewEvidence } from "../../api/goal-confirmation";
 
 import { getInboxCounts, listInbox } from "../../api/notifications";
-import {
-  getGoal,
-  getKnowledge,
-  getKnowledgeVersion,
-  getSpace,
-  getTask,
-  getTaskReview,
-} from "../../api/objects";
+import { getGoal, getKnowledge, getSpace, getTask } from "../../api/objects";
 import {
   getInboxNamespaceRequest,
   getInboxRequest,
@@ -23,7 +13,10 @@ import {
   listWaitingNext,
   type InboxRequest,
 } from "../../api/requests";
+import { readTask, type TaskDetail } from "../../api/tasks";
+import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
+import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 
 const size = 50;
 const filter = z.string().min(1);
@@ -288,7 +281,7 @@ export async function readAuthorizedSpace(
 }
 
 export async function readInboxTarget(namespace: string, row: InboxRequest) {
-  if (!row.space) return;
+  if (!row.space || !row.target) return;
   const { target } = row;
   const scope = { namespace, space: row.space.slug };
   if (target.kind === "task" || target.kind === "result") {
@@ -303,8 +296,10 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
       invalidProjection();
     return { kind: "goal" as const, key: record.key, title: record.title };
   }
-  if (target.kind === "knowledge") {
-    if ("proposals" in row.words) return;
+  if (target.kind === "entry") {
+    if (row.kind === "proposal" && row.state === "open" && row.key)
+      return { kind: "request" as const, key: row.key };
+    if (row.words && "proposals" in row.words) return;
     const record = await call(getKnowledge, { ...scope, entry: target.id });
     if (
       record.id !== target.id ||
@@ -319,22 +314,127 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
   }
 }
 
+function reviewEvidenceFromText(
+  evidence: string | null,
+): ReviewEvidence | null {
+  if (!evidence) return null;
+  const parsed = URL.parse(evidence);
+  const href =
+    parsed &&
+    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    !parsed.username &&
+    !parsed.password
+      ? evidence
+      : null;
+  return { label: evidence, href, attached: null };
+}
+
+function servedResultReview(
+  task: TaskDetail,
+  namespace: string,
+): DecisionReview | undefined {
+  const {
+    state_changed_agent_id: agentId,
+    state_changed_agent_name: agentName,
+  } = task;
+  const result = task.result;
+  if (!agentId || !agentName || !result || task.result_version <= 0) return;
+  const duplicates = duplicateStoredFileNames(
+    task.files.map((file) =>
+      "link" in file
+        ? { name: "", link: file.link }
+        : { name: `${task.key}/${file.file_name}` },
+    ),
+  );
+  const deliverables = result.deliverables.flatMap((item) => {
+    if ("tombstone" in item) return [];
+    const existing = task.files.find((file) => file.id === item.id);
+    const targetPath =
+      existing && !("link" in existing)
+        ? spaceFileTargetPath(
+            { key: existing.key, name: `${task.key}/${existing.file_name}` },
+            duplicates,
+          )
+        : spaceFileTargetPath(item, duplicates);
+    return [
+      {
+        id: item.id,
+        key: item.key,
+        name: item.name,
+        kind: item.kind,
+        role: item.role ?? ("supporting" as const),
+        hidden: [],
+        short_link: routePath("file", {
+          namespace,
+          space: task.space.slug,
+          path: targetPath,
+        }),
+      },
+    ];
+  });
+  return {
+    kind: "result",
+    task: {
+      agent: { id: agentId, name: agentName },
+      result: {
+        version: task.result_version,
+        headline: result.headline ?? "",
+        deliverables,
+        decisions: result.decisions.map(({ choice, checkpoint }) => ({
+          text: choice,
+          ...(checkpoint ? { checkpoint } : {}),
+        })),
+        verified: result.verified.map((item) => ({
+          key: item.key,
+          what: item.what,
+          outcome: item.outcome,
+          evidence: reviewEvidenceFromText(item.evidence),
+          outcomes: item.outcomes.map((outcome) => ({
+            pass: outcome.pass,
+            by: outcome.by,
+            evidence: reviewEvidenceFromText(outcome.evidence),
+            note: outcome.note,
+            at: outcome.at,
+            independent: outcome.independent,
+          })),
+          state: item.state,
+          ...(item.checkpoint ? { checkpoint: item.checkpoint } : {}),
+        })),
+        open: result.open.map(({ text, checkpoint }) => ({
+          text,
+          ...(checkpoint ? { checkpoint } : {}),
+        })),
+        next: result.next ?? "",
+        ...(result.confidence ? { confidence: result.confidence } : {}),
+      },
+      verified_count: result.verified_count ?? "",
+      related_tasks: [],
+    },
+  };
+}
+
 export async function readInboxReview(
   namespace: string,
   row: InboxRequest,
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
-  if (!space || row.state !== "open") return;
+  if (!space || !target || row.state !== "open") return;
   const scope = { namespace, space: space.slug };
   if (
+    words &&
     "headline" in words &&
     (target.kind === "task" || target.kind === "result")
   ) {
-    const task = await call(getTaskReview, { ...scope, task: target.id });
+    const task = await call(readTask, {
+      ...scope,
+      task: target.id,
+      include_outline: true,
+      limit: 20,
+    });
     if (
       task.task_id !== target.id ||
       task.space.id !== space.id ||
-      task.result.version !== words.version
+      task.result_version !== words.version
     )
       throw new WebApiError(
         409,
@@ -342,11 +442,11 @@ export async function readInboxReview(
         "problem",
         "This task result changed. Open the request again.",
       );
-    return { kind: "result", task };
+    return servedResultReview(task, namespace);
   }
 
-  if (!("proposals" in words)) return;
   if (target.kind === "goal") {
+    if (!words || !("proposals" in words)) return;
     const approval = row.decisions.find(
       (decision) => decision.operation === "approve_goal",
     );
@@ -378,73 +478,8 @@ export async function readInboxReview(
     invalidProjection();
   }
 
-  if (target.kind !== "knowledge" || !row.key) return;
-  const request = row.key;
-  const selected = words.proposals.flatMap((proposal) =>
-    "change" in proposal ? [proposal] : [],
-  );
-  if (!selected.length || selected.length !== words.proposals.length)
-    invalidProjection();
-  const byId = new Map<string, KnowledgeReview>();
-  let cursor: string | undefined;
-  const cursors = new Set<string>();
-  for (let reads = 0; reads <= selected.length; reads++) {
-    const page = await call(listKnowledgeProposalBatch, {
-      ...scope,
-      batch: request,
-      limit: 50,
-      cursor,
-    });
-    for (const group of page.items) {
-      for (const proposal of group.proposals) {
-        if (proposal.request.id !== row.id || proposal.request.key !== request)
-          invalidProjection();
-        if (byId.has(proposal.id)) invalidProjection();
-        if (selected.some(({ id }) => id === proposal.id))
-          byId.set(proposal.id, proposal);
-      }
-    }
-    if (!page.next_cursor || byId.size === selected.length) break;
-    if (cursors.has(page.next_cursor)) invalidProjection();
-    cursors.add(page.next_cursor);
-    cursor = page.next_cursor;
+  if (target.kind === "entry") {
+    // TODO(#1073): decide the proposal in the pane
+    return;
   }
-
-  const proposals = await Promise.all(
-    selected.map(async (proposal) => {
-      const area = byId.get(proposal.id);
-      if (!area || area.change.hash !== proposal.change.hash)
-        invalidProjection();
-      const reviewed = {
-        ...area,
-        title: proposal.title,
-        placement: proposal.placement,
-        effects: proposal.effects,
-        change: { ...proposal.change, folder: area.change.folder },
-      };
-      const content = reviewed.change.entry;
-      const contentReadable =
-        content === null || typeof content.body === "string";
-      if (Array.isArray(reviewed.change.difference))
-        return { ...reviewed, complete: contentReadable };
-      if (reviewed.written_for === null || !contentReadable)
-        return { ...reviewed, complete: false };
-      const before = await call(getKnowledgeVersion, {
-        ...scope,
-        entry: reviewed.entry.id,
-        r: reviewed.written_for,
-      });
-      if (
-        before.id !== reviewed.entry.id ||
-        (before.space && before.space.id !== space.id)
-      )
-        invalidProjection();
-      return {
-        ...reviewed,
-        complete: typeof before.body === "string",
-        previousBody: typeof before.body === "string" ? before.body : undefined,
-      };
-    }),
-  );
-  return { kind: "knowledge", proposals };
 }

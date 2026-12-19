@@ -332,7 +332,7 @@ export function ResultReview({
               {result.decisions.map(({ text, checkpoint }, index) => (
                 <li key={index}>
                   <p>{text}</p>
-                  {renderCheckpoint?.(checkpoint)}
+                  {checkpoint && renderCheckpoint?.(checkpoint)}
                 </li>
               ))}
             </ul>
@@ -360,7 +360,9 @@ export function ResultReview({
                   {...context}
                   item={item}
                   agent={task.agent}
-                  checkpoint={renderCheckpoint?.(item.checkpoint)}
+                  checkpoint={
+                    item.checkpoint && renderCheckpoint?.(item.checkpoint)
+                  }
                 />
               ))}
             </ul>
@@ -377,7 +379,7 @@ export function ResultReview({
                 <li key={index}>
                   <p>{text}</p>
                   {passage && <Evidence {...context} fact={passage} />}
-                  {renderCheckpoint?.(checkpoint)}
+                  {checkpoint && renderCheckpoint?.(checkpoint)}
                 </li>
               ))}
             </ul>
@@ -390,19 +392,24 @@ export function ResultReview({
               term: "Next step",
               description: result.next || <NoneStated />,
             },
-            {
-              term: "Confidence",
-              description: (
-                <>
-                  {confidenceLevels[result.confidence.level]}
-                  {result.confidence.reason.trim() && (
-                    <p className={css.muted}>
-                      {task.agent.name} says <q>{result.confidence.reason}</q>
-                    </p>
-                  )}
-                </>
-              ),
-            },
+            ...(result.confidence
+              ? [
+                  {
+                    term: "Confidence",
+                    description: (
+                      <>
+                        {confidenceLevels[result.confidence.level]}
+                        {result.confidence.reason.trim() && (
+                          <p className={css.muted}>
+                            {task.agent.name} says{" "}
+                            <q>{result.confidence.reason}</q>
+                          </p>
+                        )}
+                      </>
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
         <EvidenceSection

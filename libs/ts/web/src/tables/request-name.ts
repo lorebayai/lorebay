@@ -11,3 +11,15 @@ export function knowledgeProposalName(request: {
   if (request.task) return `${changes} from ${request.task.key}`;
   return `${request.requester_agent_name ?? request.requested_by} proposes ${changes}`;
 }
+
+/** Names an agent's join request, with the space when it has one. */
+export function agentJoinName(request: {
+  requester_agent_name: string | null;
+  requested_by: string;
+  space: { name: string } | null;
+}): string {
+  const name = request.requester_agent_name ?? request.requested_by;
+  return request.space
+    ? `${name}'s request to work in ${request.space.name}`
+    : `${name}'s request to join`;
+}

@@ -867,10 +867,12 @@ export function InboxClient({
     fields: Extract<InboxIntent, { kind: "decision" }>["fields"],
     undo?: boolean,
   ) {
-    const row = focusedRequest?.row;
+    const row =
+      focusedRequest?.row ??
+      (undo && selected && "row" in selected ? selected.row : undefined);
     if (
-      !focusedRequest?.canDecide ||
       !row ||
+      (focusedRequest && !focusedRequest.canDecide) ||
       !scoped(subject, row.id, row.space?.id)
     )
       return;
@@ -880,7 +882,7 @@ export function InboxClient({
       kind: "decision" as const,
       request: asRequestAddress(row),
       operation: decision.operation as InboxOperation,
-      targetId: row.target.id,
+      targetId: row.target?.id ?? row.id,
       bound: decision.bound,
       fields,
       undo,
@@ -1408,7 +1410,12 @@ export function InboxClient({
               ? "Reassigned"
               : "Passed on",
         actor: entry.by?.name,
-        text: `${entry.from.name} → ${entry.to.name} · ${entry.reason}`,
+        text: [
+          [entry.from?.name, entry.to?.name].filter(Boolean).join(" → "),
+          entry.reason,
+        ]
+          .filter(Boolean)
+          .join(" · "),
         channel: undefined,
         target: entry.not_me,
       })),
@@ -1493,10 +1500,10 @@ export function InboxClient({
         query.tab,
         editorRow.space?.id ?? "",
         editorRow.id,
-        editorRow.target.kind,
-        editorRow.target.id,
-        String(editorRow.target.version),
-        editorRow.waits_on.id,
+        editorRow.target?.kind ?? "",
+        editorRow.target?.id ?? "",
+        String(editorRow.target?.version ?? ""),
+        editorRow.waits_on?.id ?? "",
       ]
         .map((value) => `${String(value.length)}:${value}`)
         .join(""),
@@ -1773,7 +1780,7 @@ export function InboxClient({
                     ? {
                         intent: "reassign",
                         eligible,
-                        assignedTo: focusedRow.waits_on.name,
+                        assignedTo: focusedRow.waits_on?.name ?? "",
                       }
                     : {
                         intent: "hand-off",
