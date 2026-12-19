@@ -9,6 +9,7 @@ import {
   spaceFileThumbnail,
   taskOf,
   type LibraryFile,
+  type SpaceFilePins,
 } from "./space-files-data";
 import { spaceActor } from "./spaces-shared";
 
@@ -49,13 +50,16 @@ export function fileDrafts(files: readonly LibraryFile[]): FileDraft[] {
     });
 }
 
-export function largestFiles(catalog: Catalog): LargestFile[] {
+export function largestFiles(
+  catalog: Catalog,
+  pins: SpaceFilePins,
+): LargestFile[] {
   return Object.values(catalog.versions).flatMap((item) => {
     const copies = item.versions.filter(({ deleted }) => !deleted);
     if (!copies.length) return [];
     const bytes = copies.reduce((total, copy) => total + copy.bytes, 0);
     if (bytes <= 0) return [];
-    const pinned = catalog.pinSeed[item.record.id]?.version;
+    const pinned = pins[item.record.id]?.version;
     let hasCheck = false;
     let hasResult = false;
     let checkKey: string | undefined;

@@ -1827,7 +1827,7 @@ function SpaceFilesStory({
         openFile(draft.id);
       },
     })),
-    largest: largestFiles(catalog).map((file) => ({
+    largest: largestFiles(catalog, pins).map((file) => ({
       ...file,
       onOpen: () => {
         openFile(file.id);
