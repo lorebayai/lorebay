@@ -3094,7 +3094,6 @@ components:
   figure-tip-value: {size: 0.875rem}
   figure-column-plot: {height: 116px, padding: 22px}
   organization-settings: {width: 1104px}
-  organization-settings-handoff: {width: 448px}
   audit-row: {height: 68px}
   vendor-bar: {height: 10px}
   track-record-cell: {width: 14px, padding: 3px, rounded: 3px}

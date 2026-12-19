@@ -5,7 +5,7 @@ import {
   type ConfirmDialogSection,
 } from "@lorebay/ui/confirm-dialog";
 import { Notice } from "@lorebay/ui/notice";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgentPromptCopy } from "../join-prompt/join-view";
 import { AgentMark, type AgentMarkProps } from "@lorebay/ui/agent-mark";
 import {
@@ -283,6 +283,7 @@ function DisconnectConfirmation({
   return (
     <ConfirmDialog
       {...presence}
+      className={endsTool ? styles.effects : undefined}
       variant="counted-effects"
       confirmDisabled={offline || dialog.blocked}
       confirmLoading={dialog.phase === "saving" || undefined}
@@ -306,15 +307,33 @@ function DisconnectConfirmation({
       sections={
         endsTool
           ? [
-              { heading: "Access", rows: [[subject.tool, "1 sign-in ends"]] },
+              {
+                heading: "Access",
+                rows: [
+                  [
+                    subject.tool,
+                    <Fragment key="ends">
+                      1 <span className={styles.nowrap}>sign-in</span> ends
+                    </Fragment>,
+                  ],
+                ],
+              },
               {
                 heading: "Agents affected",
                 rows: subject.agents.map((agent) => {
-                  const value = dialog.blocked
-                    ? "No other sign-in works for it"
-                    : agent.keepsWorking
-                      ? "Keeps working through another sign-in"
-                      : `Sign in again from ${subject.tool} to reach ${subject.namespace}`;
+                  const value = dialog.blocked ? (
+                    <Fragment key="no-other">
+                      No other <span className={styles.nowrap}>sign-in</span>{" "}
+                      works for it
+                    </Fragment>
+                  ) : agent.keepsWorking ? (
+                    <Fragment key="keeps-working">
+                      Keeps working through another{" "}
+                      <span className={styles.nowrap}>sign-in</span>
+                    </Fragment>
+                  ) : (
+                    `Sign in again from ${subject.tool} to reach ${subject.namespace}`
+                  );
                   return agent.harness || agent.tone
                     ? ([
                         <AgentMark

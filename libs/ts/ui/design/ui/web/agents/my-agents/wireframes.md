@@ -97,14 +97,20 @@ Stories in Storybook
 ## My agents on a phone
 
 The Me tab, in the desktop’s order.
-The chevron opens the agent. The dock opens either the join sheet or the
-waiting decision pane, with answers pinned at the foot.
+The chevron opens the agent. Each row’s chevron and ⋯ menu are 44×44 and
+sit side by side without overlapping. The dock opens either the join
+sheet or the waiting decision pane, with answers pinned at the foot. The
+list ends in the workspace footer, so its last card scrolls fully above
+the Review dock.
 
 From six agents, chips in words, such as "1 to answer", "1 failed" and "4
 working", sit above the rows, with the group headings.
 
 Stories in Storybook
 
+- Agent list and waiting on a phone
+- The agent list on a phone
+- Agent details on a phone
 - My agents on a phone
 - Roster on a phone
 - Waiting on you on a phone

@@ -19,3 +19,23 @@
   padding: 0;
   list-style: none;
 }
+
+.nowrap {
+  white-space: nowrap;
+}
+
+@media (width <= 640px) {
+  .effects dl {
+    gap: 0;
+  }
+
+  .effects dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3xs);
+    padding-block: var(--space-xs);
+  }
+
+  .effects dl > div + div {
+    border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  }
+}

@@ -335,6 +335,13 @@
     grid-template: none / auto minmax(0, 1fr);
   }
 
+  .rowSelection {
+    min-inline-size: var(--space-target-touch);
+    min-block-size: var(--space-target-touch);
+    justify-content: center;
+    margin-inline-end: var(--space-2xs);
+  }
+
   .mark {
     grid-row-end: span 4;
   }

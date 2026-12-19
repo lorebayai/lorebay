@@ -40,6 +40,7 @@ type StoryProps = Pick<
 > & {
   phone?: boolean;
   items?: readonly RegistryAgentRecord[];
+  initialFilters?: RegistryFilters;
   search?: string;
   refuse?: boolean;
   /** Reads the registry in pages, with the next page in this state. */
@@ -65,6 +66,7 @@ const registryPages = (
 function RegistryStory({
   phone = false,
   items = registryItems,
+  initialFilters,
   search = "",
   refuse = false,
   more,
@@ -72,7 +74,7 @@ function RegistryStory({
 }: StoryProps) {
   const session = useSpaceStorySession();
   const [query, setQuery] = useState(search);
-  const [filters, setFilters] = useState<RegistryFilters>({});
+  const [filters, setFilters] = useState<RegistryFilters>(initialFilters ?? {});
   const [settings, showSettings] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const frame = {
@@ -193,6 +195,37 @@ export const RegistryOnAPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const RegistryNarrowedOnAPhone: Story = {
+  name: "Agents registry narrowed on a phone",
+  args: { phone: true, initialFilters: { sponsor: "miles" } },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RegistryFiltersOnAPhone: Story = {
+  name: "Agents registry filters on a phone",
+  args: { phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Filters" }));
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText("Search and filter agents"),
+    ).toBeVisible();
+  },
+};
+
+export const SelectedAgentsOnAPhone: Story = {
+  name: "Selected agents on a phone",
+  args: { phone: true, initialSelection: ["quill", "lark"] },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const LongNamesOnAPhone: Story = {
+  name: "Long names on a phone",
+  args: { phone: true, items: registryLargeItems },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const NoAgentsYet: Story = {
   name: "No agents yet",
   args: { items: [] },
@@ -260,6 +293,13 @@ const openDisconnect: NonNullable<Story["play"]> = async ({
 
 export const DisconnectSelectedAgents: Story = {
   name: "Disconnect selected agents",
+  play: openDisconnect,
+};
+
+export const DisconnectSelectedAgentsOnAPhone: Story = {
+  name: "Disconnect selected agents on a phone",
+  args: { phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
   play: openDisconnect,
 };
 

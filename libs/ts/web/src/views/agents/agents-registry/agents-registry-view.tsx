@@ -8,17 +8,21 @@ import {
   RegistryListRow,
 } from "@lorebay/ui/agent-registry";
 import { BulkAction, BulkActionBar } from "@lorebay/ui/bulk-action-bar";
+import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { Delayed } from "@lorebay/ui/delayed";
 import { Link } from "@lorebay/ui/link";
 import { LoadMore } from "@lorebay/ui/load-more";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+} from "@lorebay/ui/phone-sheet";
 import { SearchField } from "@lorebay/ui/search-field";
-import { SettingsHandoff } from "@lorebay/ui/settings-layout";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { Monitor } from "lucide-react";
 import {
   Fragment,
   useContext,
@@ -28,11 +32,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { FrameWebBase } from "../../../shell/app-frame";
+import { FrameWebBase, PhoneWorkspaceFooter } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
 import {
   allowedRouteHref,
-  basedRouteHref,
   followRouteLink,
   type RouteNavigation,
 } from "../../../shell/route-navigation";
@@ -247,6 +250,9 @@ function RegistryFiltersBar({
   query,
   searchRef,
   onQuery,
+  phone,
+  filterButton,
+  activeFilterCount,
 }: {
   options: RegistryChoices;
   filters: RegistryFilters;
@@ -254,39 +260,85 @@ function RegistryFiltersBar({
   query: string;
   searchRef: RefObject<HTMLInputElement | null>;
   onQuery: (query: string) => void;
+  phone: boolean;
+  filterButton: RefObject<HTMLButtonElement | null>;
+  activeFilterCount: number;
 }) {
+  const [open, setOpen] = useState(false);
+  function filterFields(inSheet: boolean) {
+    return (
+      <>
+        <SearchField
+          inputRef={searchRef}
+          className={inSheet ? styles.sheetField : styles.search}
+          label="Search agents"
+          placeholder="Search agents"
+          value={query}
+          onValueChange={onQuery}
+        />
+        {menus.map(({ id, label, any, search }) => {
+          const value = filters[id] ?? "";
+          const listed = [{ value: "", label: any }, ...options[id]];
+          return (
+            <div
+              className={inSheet ? styles.sheetField : styles.filter}
+              key={id}
+            >
+              <Choice
+                named
+                label={label}
+                phone={phone}
+                search={search}
+                value={value}
+                choices={
+                  listed.some((choice) => choice.value === value)
+                    ? listed
+                    : [...listed, { value, label: "Current filter" }]
+                }
+                onChange={(next) => {
+                  onChange({ ...filters, [id]: next || undefined });
+                }}
+              />
+            </div>
+          );
+        })}
+      </>
+    );
+  }
+  if (phone) {
+    return (
+      <div className={styles.filters} role="group" aria-label="Agent filters">
+        <Button
+          ref={filterButton}
+          className={styles.filterButton}
+          type="button"
+          variant="secondary"
+          size="touch"
+          onClick={() => {
+            setOpen(true);
+          }}
+        >
+          {activeFilterCount > 0
+            ? `Filters · ${String(activeFilterCount)}`
+            : "Filters"}
+        </Button>
+        <PhoneSheet open={open} onOpenChange={setOpen}>
+          <PhoneSheetContent
+            title="Search and filter agents"
+            finalFocus={() => filterButton.current}
+          >
+            <div className={styles.sheetBody}>
+              <div className={styles.sheetFields}>{filterFields(true)}</div>
+              <PhoneSheetAction variant="primary">Done</PhoneSheetAction>
+            </div>
+          </PhoneSheetContent>
+        </PhoneSheet>
+      </div>
+    );
+  }
   return (
     <div className={styles.filters} role="group" aria-label="Agent filters">
-      <SearchField
-        inputRef={searchRef}
-        className={styles.search}
-        label="Search agents"
-        placeholder="Search agents"
-        value={query}
-        onValueChange={onQuery}
-      />
-      {menus.map(({ id, label, any, search }) => {
-        const value = filters[id] ?? "";
-        const listed = [{ value: "", label: any }, ...options[id]];
-        return (
-          <div className={styles.filter} key={id}>
-            <Choice
-              named
-              label={label}
-              search={search}
-              value={value}
-              choices={
-                listed.some((choice) => choice.value === value)
-                  ? listed
-                  : [...listed, { value, label: "Current filter" }]
-              }
-              onChange={(next) => {
-                onChange({ ...filters, [id]: next || undefined });
-              }}
-            />
-          </div>
-        );
-      })}
+      {filterFields(false)}
     </div>
   );
 }
@@ -339,6 +391,7 @@ function RegistryRow({
   onSelect,
   end,
   called,
+  phone,
 }: {
   agent: RegistryAgentRecord;
   called: string;
@@ -349,6 +402,7 @@ function RegistryRow({
   selected: boolean;
   onSelect?: (checked: boolean) => void;
   end?: ReactNode;
+  phone: boolean;
 }) {
   const { disconnected, spaces, private_spaces } = agent;
   const seen = registryLastSeen(agent, asOf);
@@ -372,6 +426,7 @@ function RegistryRow({
             <span className={styles.selectionSpacer} aria-hidden="true" />
           ) : (
             <Checkbox
+              className={phone ? styles.touchCheckbox : undefined}
               aria-label={`Select ${called}`}
               checked={selected}
               onCheckedChange={(checked) => {
@@ -517,8 +572,6 @@ function RegistryScope({
   initialSelection = [],
   disconnect,
   navigation,
-  backHref: suppliedBackHref,
-  onBack,
   agentRegistryTop,
   bringInHref,
   agentRegistryRowEnd,
@@ -539,6 +592,7 @@ function RegistryScope({
   );
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const filterButton = useRef<HTMLButtonElement>(null);
   const { page } = result;
   const query = suppliedQuery ?? defaultQuery;
   const withReceipt = (agent: RegistryAgentRecord) => {
@@ -588,6 +642,9 @@ function RegistryScope({
   const stale = availability === "stale";
   const narrowed =
     query.trim() !== "" || Object.values(filters).some((value) => value);
+  const activeFilterCount =
+    Object.values(filters).filter((value) => Boolean(value)).length +
+    (query.trim() !== "" ? 1 : 0);
   // Unpaged sample lists treat missing sponsors as empty; paged lists trust the query.
   const noAgents = page
     ? shown && !narrowed && agents.length === 0
@@ -611,9 +668,15 @@ function RegistryScope({
       (row && row.querySelector<HTMLElement>('[role="checkbox"]')) ||
       row ||
       search.current ||
+      filterButton.current ||
       null;
     target?.scrollIntoView({ block: "nearest" });
     return target;
+  }
+
+  function focusFilters() {
+    if (phone) filterButton.current?.focus();
+    else search.current?.focus();
   }
 
   function changeQuery(next: string) {
@@ -703,32 +766,40 @@ function RegistryScope({
     return false;
   }
 
-  if (phone) {
-    const backHref =
-      navigation.namespace &&
-      allowedRouteHref(
-        base,
-        navigation,
-        suppliedBackHref ??
-          basedRouteHref(base, "namespace_settings", {
-            namespace: navigation.namespace,
-          }),
-        "namespace_settings",
-      );
-    return (
-      <SettingsHandoff
-        icon={Monitor}
-        message="Manage agents on a computer."
-        backLabel={backHref ? `Back to ${namespace.name} settings` : undefined}
-        backHref={backHref && !onBack ? backHref : undefined}
-        onBack={(event) => {
-          if (onBack) onBack();
-          else if (backHref)
-            followRouteLink(event, backHref, navigation.onNavigate);
-        }}
-      />
-    );
-  }
+  const selectionBar = disconnect ? (
+    <BulkActionBar
+      selectedCount={selected.length}
+      labels={{
+        cleared: disconnected
+          ? `${counted(disconnected, "agent")} disconnected`
+          : "Selection cleared",
+      }}
+      outcome={
+        currentReview?.kind === "failed"
+          ? {
+              kind: "failed",
+              message: "Couldn’t check what disconnecting changes. Try again.",
+            }
+          : undefined
+      }
+      actions={
+        <>
+          <BulkAction variant="ghost" onClick={clearPicks}>
+            Cancel
+          </BulkAction>
+          <BulkAction
+            ref={trigger}
+            disabled={stale}
+            loading={currentReview?.kind === "pending"}
+            loadingLabel="Checking…"
+            onClick={() => void preview()}
+          >
+            Disconnect
+          </BulkAction>
+        </>
+      }
+    />
+  ) : null;
 
   return (
     <section className={styles.stage} aria-label="Agents">
@@ -769,6 +840,9 @@ function RegistryScope({
             searchRef={search}
             onQuery={changeQuery}
             onChange={changeFilters}
+            phone={phone}
+            filterButton={filterButton}
+            activeFilterCount={activeFilterCount}
           />
           <div className={styles.list}>
             {availability === "loading" ? (
@@ -781,7 +855,7 @@ function RegistryScope({
                 action={{
                   label: "Try again",
                   onClick: () => {
-                    search.current?.focus();
+                    focusFilters();
                     if (onRetry) onRetry();
                     else window.location.reload();
                   },
@@ -799,6 +873,7 @@ function RegistryScope({
                     viewerId={viewerId}
                     asOf={asOf}
                     selected={selected.some(({ id }) => id === agent.id)}
+                    phone={phone}
                     end={agentRegistryRowEnd?.[agent.id]}
                     onSelect={
                       disconnect
@@ -823,47 +898,13 @@ function RegistryScope({
               <NoListMatches
                 message="No match"
                 onClear={() => {
-                  search.current?.focus();
+                  focusFilters();
                   changeQuery("");
                   changeFilters({});
                 }}
               />
             )}
-            {disconnect && (
-              <BulkActionBar
-                selectedCount={selected.length}
-                labels={{
-                  cleared: disconnected
-                    ? `${counted(disconnected, "agent")} disconnected`
-                    : "Selection cleared",
-                }}
-                outcome={
-                  currentReview?.kind === "failed"
-                    ? {
-                        kind: "failed",
-                        message:
-                          "Couldn’t check what disconnecting changes. Try again.",
-                      }
-                    : undefined
-                }
-                actions={
-                  <>
-                    <BulkAction variant="ghost" onClick={clearPicks}>
-                      Cancel
-                    </BulkAction>
-                    <BulkAction
-                      ref={trigger}
-                      disabled={stale}
-                      loading={currentReview?.kind === "pending"}
-                      loadingLabel="Checking…"
-                      onClick={() => void preview()}
-                    >
-                      Disconnect
-                    </BulkAction>
-                  </>
-                }
-              />
-            )}
+            {!phone && selectionBar}
           </div>
           {page && shown && (
             <AgentRosterMore
@@ -871,7 +912,7 @@ function RegistryScope({
               continuation={page.continuation}
               narrowed={narrowed}
               empty={visible.length === 0}
-              onNoMatch={() => search.current?.focus()}
+              onNoMatch={focusFilters}
             />
           )}
         </>
@@ -940,6 +981,7 @@ function RegistryScope({
         )}
       {currentReview?.kind === "ready" && (
         <AgentDepartureDialog
+          presentation={phone ? "full" : "dialog"}
           departure={{
             organization: namespace.name,
             agents: currentReview.agents.map((agent) => ({
@@ -978,6 +1020,11 @@ function RegistryScope({
           }}
           onConfirm={() => confirm(currentReview)}
         />
+      )}
+      {phone && disconnect && (selected.length > 0 || disconnected > 0) && (
+        <PhoneWorkspaceFooter>
+          <div className={styles.workspaceDock}>{selectionBar}</div>
+        </PhoneWorkspaceFooter>
       )}
     </section>
   );

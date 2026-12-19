@@ -31,3 +31,14 @@ Stories in Storybook
 
 - Disconnect a shared tool
 - Disconnect a shared tool on a phone
+
+## Disconnect a sign-in on a phone
+
+Story: Disconnect a sign-in on a phone.
+
+The same sign-in confirmation on a phone. Its Access and Agents affected
+groups stack each label over its value in one column with a hairline
+between rows. "1 sign-in ends", "No other sign-in works for it" and
+"Keeps working through another sign-in" keep "sign-in" on one line.
+Disconnect this tool and Keep it sit full width at the sheet’s foot, the
+main action first.

@@ -251,6 +251,7 @@ function AgentSignInRecord({
   labelExtra,
   hintExtra,
   action,
+  iconAction,
   fact,
 }: {
   name: string;
@@ -260,6 +261,7 @@ function AgentSignInRecord({
   labelExtra?: ReactNode;
   hintExtra?: ReactNode;
   action?: ReactNode;
+  iconAction?: boolean;
   fact?: boolean;
 }) {
   const tool = <AgentToolName tool={name} harness={harness} />;
@@ -273,7 +275,9 @@ function AgentSignInRecord({
     </span>
   ) : (
     <SettingsRow
-      className={styles.signIn}
+      className={[styles.signIn, iconAction && styles.signInIconAction]
+        .filter(Boolean)
+        .join(" ")}
       variant="stacked"
       label={tool}
       value={
@@ -481,6 +485,7 @@ function AgentRecordCards({
                     <IconButton
                       label={`Open ${space.name}`}
                       icon={ChevronRight}
+                      size={phone ? "touch" : "md"}
                       render={<a href={href} />}
                       onClick={(event) => {
                         followRouteLink(event, href, navigation.onNavigate);
@@ -558,6 +563,7 @@ function AgentRecordCards({
                   </span>
                 ) : undefined
               }
+              iconAction={Boolean(tool.onOpen && !tool.openLabel)}
               action={
                 tool.onOpen ? (
                   tool.openLabel ? (
@@ -572,6 +578,7 @@ function AgentRecordCards({
                     <IconButton
                       label={`Open ${tool.name} sign-in, ${tool.detail}`}
                       icon={ChevronRight}
+                      size={phone ? "touch" : "md"}
                       onClick={tool.onOpen}
                     />
                   )
@@ -626,6 +633,7 @@ function AgentRecordCards({
                 <IconButton
                   icon={ChevronRight}
                   label={`About ${identity.vendor}`}
+                  size={phone ? "touch" : "md"}
                   onClick={record.onVendor}
                 />
               ),
@@ -847,7 +855,7 @@ function AgentRecordFacts({
                       render={
                         <IconButton
                           icon={Ellipsis}
-                          size={phone ? "md" : "sm"}
+                          size={phone ? "touch" : "sm"}
                           label={`Actions for ${space.name}`}
                           disabled={offline}
                         />
@@ -896,7 +904,7 @@ function AgentRecordFacts({
                     render={
                       <IconButton
                         icon={Info}
-                        size={phone ? "md" : "sm"}
+                        size={phone ? "touch" : "sm"}
                         label={`Details for ${item.tool}, used ${item.used}`}
                       />
                     }
@@ -930,7 +938,7 @@ function AgentRecordFacts({
                     render={
                       <IconButton
                         icon={Ellipsis}
-                        size={phone ? "md" : "sm"}
+                        size={phone ? "touch" : "sm"}
                         label={`Actions for ${item.tool}, used ${item.used}`}
                         disabled={offline}
                       />
