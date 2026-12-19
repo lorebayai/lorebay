@@ -1,4 +1,4 @@
-import { FrameWebBase } from "../shell/app-frame";
+import { AppFrame, FrameWebBase } from "../shell/app-frame";
 import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
 import { matchRoute, routePath } from "../routes";
@@ -948,7 +948,7 @@ export function PeopleAgentsStory({
     ),
     webBase,
   );
-  const framed = me.linksToMe(
+  const view = (
     <MyAgentsView
       key={organization}
       frame={mountedFrame}
@@ -1175,7 +1175,12 @@ export function PeopleAgentsStory({
       myAgentsBand={myAgentsBand}
       myAgentsSetupLine={myAgentsSetupLine}
       agentRefusalEnd={agentRefusalEnd}
-    />,
+    />
+  );
+  const framed = me.linksToMe(
+    <AppFrame {...mountedFrame} area="agents" hideDesktopHeader>
+      {view}
+    </AppFrame>,
   );
   return (
     <SpaceStoryLinks navigate={me.navigatePackage}>{framed}</SpaceStoryLinks>

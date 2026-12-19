@@ -14,6 +14,7 @@ import {
 import type { AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
+import { newIdempotencyKey } from "../../shell/action-result";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
 import {
@@ -21,6 +22,7 @@ import {
   type MyAgentsViewProps,
 } from "../../views/agents/my-agents/my-agents-view";
 import type {
+  AgentDecision,
   AgentOrder,
   AgentRecord,
 } from "../../views/agents/my-agents/model";
@@ -36,9 +38,25 @@ import {
   type AgentPageFacts,
   type AgentsQuery,
 } from "./agents-data";
+import { networkResult } from "./network-result";
+import {
+  decisionIntent,
+  holdFromResult,
+  refreshErrorCodes,
+  requestUnavailable,
+  sendDecision,
+} from "./request-decision";
+import {
+  projectFocusedRequest,
+  type FocusedRequestModel,
+} from "./request-projection";
 import { useAgentDisconnect } from "./use-agent-disconnect";
 import { useAgentRoster } from "./use-agent-roster";
 import { usePhone } from "./use-phone";
+
+function holdDelay(until: number) {
+  return Math.max(0, until - Date.now()) + 150;
+}
 
 export type MyAgentsClientProps = {
   namespace: {
@@ -165,6 +183,19 @@ export function MyAgentsClient({
   }
   const shownQuery = queryState.shown;
   const [receipt, setReceipt] = useState<string>();
+  const [selection, setSelection] =
+    useState<MyAgentsViewProps["selection"]>(null);
+  const [decisions, setDecisions] = useState<Record<string, AgentDecision>>({});
+  const holdTimers = useRef(new Map<string, number>());
+  useEffect(
+    () => () => {
+      for (const timer of holdTimers.current.values()) {
+        window.clearTimeout(timer);
+      }
+      holdTimers.current.clear();
+    },
+    [],
+  );
   const pendingQuery = useRef(shownQuery);
   const lastNavKey = useRef(searchKey(initialQuery, preservedNamespace));
   const nextSeq = useRef(0);
@@ -306,9 +337,31 @@ export function MyAgentsClient({
     webBase,
     facts: roster.facts,
   };
-  const liveRecords = roster.liveItems.map(
-    (item) => agentRow(item, formatOptions).record,
-  );
+  const modelsByAgent = new Map<string, FocusedRequestModel>();
+  const modelsById = new Map<string, FocusedRequestModel>();
+  for (const [agentId, detail] of Object.entries(
+    roster.facts.waitingRequests,
+  )) {
+    const model = projectFocusedRequest(detail, {
+      webBase,
+      now: roster.nowMs,
+      timeZone,
+      namespace: namespace.slug,
+      reader: viewerId,
+    });
+    modelsByAgent.set(agentId, model);
+    modelsById.set(model.request.id, model);
+  }
+  const liveRecords = roster.liveItems.map((item) => {
+    const record = agentRow(item, formatOptions).record;
+    if (item.status !== "waiting_on_you") return record;
+    const model = modelsByAgent.get(item.id);
+    return model ? { ...record, request: model.request } : record;
+  });
+  const effectiveSelection =
+    selection?.kind === "request" && !modelsById.has(selection.id)
+      ? null
+      : selection;
   const historyRecords = roster.historyItems.flatMap((item) => {
     const mapped = agentRow(item, formatOptions);
     if (!mapped.historyLine) return [];
@@ -356,12 +409,142 @@ export function MyAgentsClient({
     ? "offline-cached"
     : "ready";
 
-  const onSelection: MyAgentsViewProps["onSelection"] = (selection) => {
-    if (selection?.kind !== "agent") return;
-    const found =
-      liveRecords.find(({ id }) => id === selection.id) ??
-      historyRecords.find(({ id }) => id === selection.id);
-    if (found) openAgentPage(found.name);
+  const onSelection: MyAgentsViewProps["onSelection"] = (next) => {
+    if (next?.kind === "agent") {
+      const found =
+        liveRecords.find(({ id }) => id === next.id) ??
+        historyRecords.find(({ id }) => id === next.id);
+      if (found) openAgentPage(found.name);
+      return;
+    }
+    if (next?.kind === "join") return;
+    setSelection(next);
+  };
+
+  const canAnswer = (id: string) => {
+    const model = modelsById.get(id);
+    return Boolean(
+      model &&
+      model.status === "pending" &&
+      model.allowedVerbs.length > 0 &&
+      !roster.offline,
+    );
+  };
+
+  const clearDecision = (id: string) => {
+    setDecisions((current) => {
+      if (!current[id]) return current;
+      return Object.fromEntries(
+        Object.entries(current).filter(([key]) => key !== id),
+      );
+    });
+  };
+
+  const scheduleReload = (id: string, until: number) => {
+    const previous = holdTimers.current.get(id);
+    if (previous !== undefined) window.clearTimeout(previous);
+    const timer = window.setTimeout(() => {
+      holdTimers.current.delete(id);
+      void reloadAll();
+    }, holdDelay(until));
+    holdTimers.current.set(id, timer);
+  };
+
+  const onDecision: MyAgentsViewProps["onDecision"] = async (
+    id,
+    verb,
+    answer,
+    _pointer,
+    details,
+  ) => {
+    const model = modelsById.get(id);
+    if (!model || roster.offline) return;
+    const intent = decisionIntent(model, verb, answer, details);
+    if (!intent) return;
+    const result = await networkResult(
+      () => sendDecision(model.writeTarget, intent, newIdempotencyKey()),
+      requestUnavailable,
+    );
+    if (!result.ok) {
+      setReceipt(result.detail ?? requestUnavailable);
+      if (refreshErrorCodes.has(result.code)) void reloadAll();
+      return;
+    }
+    if (intent.kind === "option") {
+      const hold = holdFromResult(result.value);
+      if (hold) {
+        const undo = async () => {
+          const previous = holdTimers.current.get(id);
+          if (previous !== undefined) {
+            window.clearTimeout(previous);
+            holdTimers.current.delete(id);
+          }
+          const undone = await networkResult(
+            () =>
+              sendDecision(
+                model.writeTarget,
+                { kind: "undo", version: intent.version },
+                newIdempotencyKey(),
+              ),
+            requestUnavailable,
+          );
+          if (!undone.ok) {
+            setReceipt(undone.detail ?? requestUnavailable);
+            if (refreshErrorCodes.has(undone.code)) void reloadAll();
+            return;
+          }
+          clearDecision(id);
+          void reloadAll();
+        };
+        setDecisions((current) => ({
+          ...current,
+          [id]: {
+            outcome: { verb: "Answered", answer: hold.optionLabel },
+            undo: () => {
+              void undo();
+            },
+          },
+        }));
+        scheduleReload(id, hold.until);
+        return;
+      }
+      setDecisions((current) => ({
+        ...current,
+        [id]: { outcome: { verb: "Answered", answer: intent.label } },
+      }));
+      void reloadAll();
+      return;
+    }
+    if (intent.kind === "text") {
+      setDecisions((current) => ({
+        ...current,
+        [id]: { outcome: { verb: "Answered", answer: intent.text } },
+      }));
+      void reloadAll();
+      return;
+    }
+    if (intent.kind === "approve") {
+      setDecisions((current) => ({
+        ...current,
+        [id]: {
+          outcome: { verb: "Approved", answer: model.request.question },
+        },
+      }));
+      void reloadAll();
+      return;
+    }
+    if (intent.kind !== "decline") return;
+    setDecisions((current) => ({
+      ...current,
+      [id]: {
+        outcome: {
+          verb: "Declined",
+          answer: model.request.question,
+          message: intent.reason ? `Declined · ${intent.reason}` : undefined,
+        },
+      },
+    }));
+    void reloadAll();
   };
 
   const onOpenHistory = (record: AgentRecord) => {
@@ -398,8 +581,11 @@ export function MyAgentsClient({
       otherNamespaces={otherNamespaces}
       spaces={spaces}
       state={viewState}
-      selection={null}
+      selection={effectiveSelection}
       onSelection={onSelection}
+      canAnswer={canAnswer}
+      decisions={decisions}
+      onDecision={onDecision}
       onOpenHistory={onOpenHistory}
       actionsFor={(id) =>
         liveById.has(id)

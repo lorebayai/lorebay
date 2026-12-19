@@ -13,15 +13,21 @@ import {
   FocusedRequestRecovery,
   FocusedRequestView,
 } from "../../views/spaces/requests/focused-request/focused-request-view";
-import { answerRequestAction, decideApprovalAction } from "../actions/request";
 import { networkResult } from "./network-result";
+import {
+  decisionIntent,
+  holdFromResult,
+  refreshErrorCodes,
+  requestUnavailable,
+  sendDecision,
+  type ClientHold,
+  type WriteIntent,
+} from "./request-decision";
 import type {
   FocusedRequestHold,
   FocusedRequestModel,
 } from "./request-projection";
 import { usePhone } from "./use-phone";
-
-const requestUnavailable = "Lorebay couldn’t record that decision. Try again.";
 
 function normalizeAlreadyDecidedText(detail: string): string {
   return detail
@@ -29,30 +35,6 @@ function normalizeAlreadyDecidedText(detail: string): string {
     .replace(/ CLI, ([^:]+?) at (\d{2}:\d{2}):/u, " via CLI ($1) at $2:")
     .replace(/ CLI at (\d{2}:\d{2}):/u, " via CLI at $1:");
 }
-
-const refreshErrorCodes = new Set([
-  "request.version_changed",
-  "request.already_decided",
-  "request.already_withdrawn",
-  "request.already_stale",
-  "access.forbidden",
-  "access.role_not_allowed",
-  "request.not_decider",
-  "not_found.generic",
-]);
-
-type ClientHold = {
-  optionId: string;
-  optionLabel: string;
-  until: number;
-};
-
-type WriteIntent =
-  | { kind: "undo"; version: number }
-  | { kind: "option"; optionId: string; label: string; version: number }
-  | { kind: "text"; text: string; version: number }
-  | { kind: "approve"; version: number }
-  | { kind: "decline"; reason?: string; version: number };
 
 type FailedWrite = {
   intent: WriteIntent;
@@ -89,39 +71,6 @@ function sameWriteIntent(
     case "decline":
       return left.kind === "decline" && left.reason === right.reason;
   }
-}
-
-function holdFromResult(result: {
-  hold?:
-    | {
-        kind: string;
-        state: string;
-        option?: { id: string; label: string };
-        deadline?: string;
-        server_time?: string;
-      }
-    | null
-    | undefined;
-}): ClientHold | undefined {
-  const hold = result.hold;
-  if (
-    !hold ||
-    hold.kind !== "pick" ||
-    hold.state !== "held" ||
-    !hold.option ||
-    !hold.deadline ||
-    !hold.server_time
-  )
-    return undefined;
-  const remaining = Math.max(
-    0,
-    Date.parse(hold.deadline) - Date.parse(hold.server_time),
-  );
-  return {
-    optionId: hold.option.id,
-    optionLabel: hold.option.label,
-    until: Date.now() + remaining,
-  };
 }
 
 export function FocusedRequestClient({
@@ -213,46 +162,10 @@ export function FocusedRequestClient({
     setError(undefined);
     setErrorCode(undefined);
     try {
-      const result = await networkResult(async () => {
-        switch (intent.kind) {
-          case "undo":
-            return answerRequestAction({
-              ...currentModel.writeTarget,
-              undo: true,
-              version: intent.version,
-              idempotencyKey,
-            });
-          case "option":
-            return answerRequestAction({
-              ...currentModel.writeTarget,
-              option: intent.optionId,
-              version: intent.version,
-              idempotencyKey,
-            });
-          case "text":
-            return answerRequestAction({
-              ...currentModel.writeTarget,
-              text: intent.text,
-              version: intent.version,
-              idempotencyKey,
-            });
-          case "approve":
-            return decideApprovalAction({
-              ...currentModel.writeTarget,
-              operation: "approve_request",
-              version: intent.version,
-              idempotencyKey,
-            });
-          case "decline":
-            return decideApprovalAction({
-              ...currentModel.writeTarget,
-              operation: "decline_request",
-              reason: intent.reason,
-              version: intent.version,
-              idempotencyKey,
-            });
-        }
-      }, requestUnavailable);
+      const result = await networkResult(
+        () => sendDecision(currentModel.writeTarget, intent, idempotencyKey),
+        requestUnavailable,
+      );
 
       if (!result.ok) {
         if (result.code === "unavailable") {
@@ -340,43 +253,9 @@ export function FocusedRequestClient({
     _pointer?: boolean,
     details?: DecisionDetails,
   ) {
-    if (busy || !currentModel.allowedVerbs.includes(verb)) return;
-
-    if (verb === "Answered") {
-      const version = currentModel.decisionVersions.answer;
-      if (version === undefined) return;
-      const pickedOptionId = details?.pickedOptionId;
-      if (pickedOptionId !== undefined) {
-        submitIntent({
-          kind: "option",
-          optionId: pickedOptionId,
-          label: answer,
-          version,
-        });
-      } else {
-        submitIntent({ kind: "text", text: answer, version });
-      }
-      return;
-    }
-
-    if (verb === "Approved" || verb === "Declined") {
-      const declineReason =
-        verb === "Declined" ? details?.reason?.trim() : undefined;
-      const version =
-        verb === "Approved"
-          ? currentModel.decisionVersions.approve
-          : currentModel.decisionVersions.decline;
-      if (version === undefined) return;
-      if (verb === "Approved") {
-        submitIntent({ kind: "approve", version });
-      } else {
-        submitIntent({
-          kind: "decline",
-          reason: declineReason || undefined,
-          version,
-        });
-      }
-    }
+    if (busy) return;
+    const intent = decisionIntent(currentModel, verb, answer, details);
+    if (intent) submitIntent(intent);
   }
 
   const recovery = failedWrite ? (

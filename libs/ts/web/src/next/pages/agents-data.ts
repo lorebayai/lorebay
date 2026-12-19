@@ -19,6 +19,7 @@ import {
   type ResolvedAgentRequest,
 } from "../../api/agents";
 import type { Person } from "../../api/people";
+import { requestDetail } from "../../api/requests";
 import { basedRouteHref } from "../../shell/route-navigation";
 import type { AgentViewRecord } from "../../views/agents/my-agents/agent-detail";
 import type {
@@ -64,6 +65,7 @@ export type AgentsQuery = {
 export const agentPageFactsSchema = z.object({
   taskTitles: z.record(z.string(), z.string()),
   waitingQuestions: z.record(z.string(), z.string()),
+  waitingRequests: z.record(z.string(), requestDetail),
   actorNames: z.record(z.string(), z.string()),
 });
 
@@ -77,6 +79,7 @@ export function emptyAgentPageFacts(): AgentPageFacts {
   return {
     taskTitles: {},
     waitingQuestions: {},
+    waitingRequests: {},
     actorNames: {},
   };
 }
@@ -88,6 +91,7 @@ export function mergeAgentPageFacts(
   return {
     taskTitles: { ...current.taskTitles, ...next.taskTitles },
     waitingQuestions: { ...current.waitingQuestions, ...next.waitingQuestions },
+    waitingRequests: { ...current.waitingRequests, ...next.waitingRequests },
     actorNames: { ...current.actorNames, ...next.actorNames },
   };
 }

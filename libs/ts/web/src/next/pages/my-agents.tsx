@@ -116,6 +116,7 @@ async function readMyAgents(
     namespace.slug,
     initialPage.items,
     viewerId,
+    { requests: true },
   );
 
   return {
