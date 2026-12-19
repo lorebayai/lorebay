@@ -212,7 +212,7 @@ export function WidgetPhoneEditor<
               const itemRemovable =
                 typeof removable === "function" ? removable(item) : removable;
               const hasSizes = !!itemSizes && itemSizes.length > 0;
-              const oneLine = !hasSizes && !itemRemovable;
+              const oneLine = !hasSizes;
               const moves = (
                 <div className={css.moves} data-phone-moves="">
                   <IconButton
@@ -246,6 +246,7 @@ export function WidgetPhoneEditor<
                   className={css.row}
                   data-column-item={item.id}
                   data-lifted={active || undefined}
+                  data-one-line={oneLine || undefined}
                 >
                   <div data-column-surface="" className={css.surface}>
                     <div className={css.head}>
@@ -269,6 +270,7 @@ export function WidgetPhoneEditor<
                         }}
                       />
                       <span className={css.name}>{widget}</span>
+                      {oneLine && moves}
                       {itemRemovable && (
                         <IconButton
                           icon={X}
@@ -282,44 +284,41 @@ export function WidgetPhoneEditor<
                           }}
                         />
                       )}
-                      {oneLine && moves}
                     </div>
                     {!oneLine && (
                       <div className={css.controls}>
-                        {hasSizes && (
-                          <WidgetGridControls
-                            phone
-                            item={{
-                              key: item.id,
-                              id: item.kind,
-                              size: item.size,
-                              scope: item.scope,
-                            }}
-                            title={widget}
-                            labels={labels}
-                            allowedSizes={itemSizes}
-                            spaces={spacesFor?.(item) ?? []}
-                            disabled={active}
-                            onResize={(size) => {
-                              onItemsChange(
-                                items.map((other) =>
-                                  other.id === item.id
-                                    ? { ...other, size }
-                                    : other,
-                                ),
-                              );
-                            }}
-                            onScope={(scope) => {
-                              onItemsChange(
-                                items.map((other) =>
-                                  other.id === item.id
-                                    ? { ...other, scope }
-                                    : other,
-                                ),
-                              );
-                            }}
-                          />
-                        )}
+                        <WidgetGridControls
+                          phone
+                          item={{
+                            key: item.id,
+                            id: item.kind,
+                            size: item.size,
+                            scope: item.scope,
+                          }}
+                          title={widget}
+                          labels={labels}
+                          allowedSizes={itemSizes}
+                          spaces={spacesFor?.(item) ?? []}
+                          disabled={active}
+                          onResize={(size) => {
+                            onItemsChange(
+                              items.map((other) =>
+                                other.id === item.id
+                                  ? { ...other, size }
+                                  : other,
+                              ),
+                            );
+                          }}
+                          onScope={(scope) => {
+                            onItemsChange(
+                              items.map((other) =>
+                                other.id === item.id
+                                  ? { ...other, scope }
+                                  : other,
+                              ),
+                            );
+                          }}
+                        />
                         {moves}
                       </div>
                     )}

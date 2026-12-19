@@ -55,10 +55,10 @@ Stories: Two widgets added, and on a phone.
 
 With Drafts and Largest files added, the draft layout shows each of them
 with Remove and no size control. On desktop that is Remove beside the
-grip; on a phone the default rows stay on one line with the moves at the
-end, while an added row takes two lines: the name and Remove first, the
-moves under it. Removing has no confirmation, and Cancel restores the
-saved layout.
+grip. On a phone every row with no size control stays on one line: the
+grip, the name, then the moves and Remove at the end, all 44px. A long
+name truncates with an ellipsis before it pushes the buttons. Removing has
+no confirmation, and Cancel restores the saved layout.
 
 ## Added widgets
 
@@ -73,15 +73,15 @@ library has the filter or order.
 Story: Editing on a phone.
 
 On a phone, Edit layout opens full screen titled “Edit layout”, with Back in
-the header. Each default widget takes one row: a grip, the widget's name
-and Move up and Move down at the row's end; a row for an added widget
-takes two lines, with Remove beside the name. Move up is disabled on the
-first row and Move down on the last, and the grip uses the same pointer
-and keyboard move as on a computer. Add widget sits above the rows and
-opens the gallery in a sheet. There is no size control on Files widgets.
-Cancel restores the saved order. Save and Cancel stack full width at the
-foot, Save first, and Save writes the same layout a computer shows. A
-layout conflict keeps the same choice in a full-screen dialog, actions
+the header. Each row takes one line: a grip, the widget's name, then Move
+up, Move down and Remove at the row's end, all 44px; a long name
+truncates with an ellipsis before it pushes the buttons. Move up is
+disabled on the first row and Move down on the last, and the grip uses the
+same pointer and keyboard move as on a computer. Add widget sits above the
+rows and opens the gallery in a sheet. There is no size control on Files
+widgets. Cancel restores the saved order. Save and Cancel stack full width
+at the foot, Save first, and Save writes the same layout a computer shows.
+A layout conflict keeps the same choice in a full-screen dialog, actions
 stacked, Save mine first.
 
 Stories in Storybook

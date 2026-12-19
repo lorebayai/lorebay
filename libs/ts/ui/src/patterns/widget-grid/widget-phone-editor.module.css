@@ -77,6 +77,13 @@
   overflow-wrap: anywhere;
 }
 
+.row[data-one-line] .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
 .remove {
   flex: none;
 }
@@ -95,6 +102,10 @@
   align-items: center;
   order: 1;
   margin-inline-start: auto;
+}
+
+.row[data-one-line] .moves {
+  order: 0;
 }
 
 .empty {
