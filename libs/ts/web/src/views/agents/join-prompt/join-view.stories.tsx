@@ -178,6 +178,30 @@ export const WaitingForClaudeCodePhone: Story = {
   name: "Waiting for Claude Code on a phone",
 };
 
+export const WaitingForCodex: Story = {
+  ...story("connect-codex-waiting"),
+  name: "Waiting for Codex",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Copy the command" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Copy all" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Check connection" }),
+    ).toBeVisible();
+    await expect(page.getByText(/Waiting for Codex…/u)).toBeVisible();
+  },
+};
+
+export const WaitingForCodexPhone: Story = {
+  ...story("connect-codex-waiting", true),
+  name: "Waiting for Codex on a phone",
+  play: WaitingForCodex.play,
+};
+
 export const ToolConnected: Story = {
   ...story("connected"),
   name: "Tool connected",

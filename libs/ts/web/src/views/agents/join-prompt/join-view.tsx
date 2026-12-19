@@ -854,8 +854,10 @@ export function JoinToolConnection({
   const size = phone && !summary ? "touch" : "lg";
   return (
     <>
-      {tool && connection === "ready" && (
-        <>
+      {tool &&
+        (connection === "ready" ||
+          connection === "waiting" ||
+          connection === "expired") && (
           <JoinToolInstructions
             key={tool.id}
             tool={tool}
@@ -870,10 +872,11 @@ export function JoinToolConnection({
             onAdmin={onAdmin}
             summary={summary}
           />
-          <Button size={size} disabled={offline} onClick={onCheck}>
-            Check connection
-          </Button>
-        </>
+        )}
+      {tool && connection === "ready" && (
+        <Button size={size} disabled={offline} onClick={onCheck}>
+          Check connection
+        </Button>
       )}
       {isReleased("admin_links", released) &&
         tool?.kind === "chat" &&
@@ -908,11 +911,6 @@ export function JoinToolConnection({
               ? `Waiting for ${tool.label}…`
               : `Connection expired for ${tool.label}.`}
           </p>
-          {tool.kind === "other" && tool.skillHref && (
-            <JoinSkillLink href={tool.skillHref} navigation={navigation}>
-              Lorebay’s skill
-            </JoinSkillLink>
-          )}
           <Button size={size} disabled={offline} onClick={onCheck}>
             {connection === "waiting" ? "Check connection" : "Try again"}
           </Button>
