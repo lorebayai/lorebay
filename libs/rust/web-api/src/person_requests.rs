@@ -875,7 +875,7 @@ impl TryFrom<PersonRequest> for PersonRequestResponse {
     type Error = ApiProblem;
     fn try_from(request: PersonRequest) -> Result<Self, Self::Error> {
         Ok(Self {
-            details: request.details.try_into()?,
+            details: (*request.details).try_into()?,
             from_task_key: request.from_task_key,
             decided_by: request.decided_by,
             decided_at: optional_time(request.decided_at)?,

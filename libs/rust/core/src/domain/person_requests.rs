@@ -39,8 +39,9 @@ use crate::{
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequest {
+    // Every request write returns one through deep futures; a boxed record keeps their frames small.
     #[serde(flatten)]
-    pub details: PersonRequestListItem,
+    pub details: Box<PersonRequestListItem>,
     pub from_task_id: Option<Secret<String>>,
     pub from_task_key: Option<String>,
     pub decided_by: Option<String>,
@@ -631,7 +632,7 @@ async fn project_submissions(
     .map(|((details, row), proposal_ids)| SubmittedPersonRequest {
         say: None,
         person_request: PersonRequest {
-            details,
+            details: Box::new(details),
             from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
             from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
             decided_by: row
@@ -771,6 +772,7 @@ pub(super) async fn person_request_result(
     )
     .await?
     .pop()
+    .map(Box::new)
     .ok_or(PersonRequestError::NotFound)?;
     let task = if let Some(task) = row.from_task_id {
         TaskRepository::builder()
