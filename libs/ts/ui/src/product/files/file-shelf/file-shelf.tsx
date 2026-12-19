@@ -33,6 +33,7 @@ export type FileShelfItem = {
   reviewAge?: string;
   href?: string;
   onOpen?: () => void;
+  draft?: boolean;
 };
 
 export function FileShelf({
@@ -103,14 +104,25 @@ export function FileShelf({
     >
       {items.map(
         (
-          { id, title, preview, author, state, note, reviewAge, href, onOpen },
+          {
+            id,
+            title,
+            preview,
+            author,
+            state,
+            note,
+            reviewAge,
+            href,
+            onOpen,
+            draft,
+          },
           index,
         ) => {
           const words = `${shelfId}-${String(index)}`;
           const body = (
             <>
               <span className={css.cover}>
-                <FileThumbnail preview={preview} fit="wide" />
+                <FileThumbnail preview={preview} fit="wide" draft={draft} />
               </span>
               <InlineOverflow as="span" className={css.title}>
                 <strong>{title}</strong>

@@ -8,9 +8,18 @@ import {
   type StorageProps,
   type StorageUsage,
 } from "@lorebay/ui/storage";
+import type { WidgetGalleryGroup } from "@lorebay/ui/widget-gallery";
 import { Rows } from "@lorebay/ui/widget-content";
+import type { WidgetFrameDesktopSize } from "@lorebay/ui/widget-frame";
 import { ChevronRight, Link2 } from "lucide-react";
+import { isReleased } from "../../../../capabilities";
 import { PromptCopyAction } from "../../prompt-copy-action";
+import {
+  Drafts,
+  LargestFiles,
+  type FileDraft,
+  type LargestFile,
+} from "./further-widgets";
 
 type FileRow = { id: string; title: string; note?: string; open?: () => void };
 export type FileWidgetData = {
@@ -31,7 +40,112 @@ export type FileWidgetData = {
     | "onTrimOlderVersions"
     | "trimDisabled"
   > & { usage: StorageUsage };
+  drafts?: readonly FileDraft[];
+  largest?: readonly LargestFile[];
 };
+
+const galleryQuestions = {
+  Outcomes: "Are my goals getting done?",
+  "Catch-up": "What changed while I was away?",
+  Agents: "What are my agents doing?",
+  Shortcuts: "Where do I go next?",
+  Upkeep: "Is it sound and within its limits?",
+} as const;
+
+export type FurtherFileWidget = {
+  id: string;
+  title: string;
+  group: keyof typeof galleryQuestions;
+  description: string;
+  size: WidgetFrameDesktopSize;
+  gate?: "seen_state" | "recent_files";
+};
+
+export const furtherFileWidgets: readonly FurtherFileWidget[] = [
+  {
+    id: "accepted-lately",
+    title: "Accepted lately",
+    group: "Outcomes",
+    description: "Results accepted in the last 30 days.",
+    size: "M",
+  },
+  {
+    id: "by-goal",
+    title: "By goal",
+    group: "Outcomes",
+    description: "Requested files and links by goal.",
+    size: "M",
+  },
+  {
+    id: "since-you-looked",
+    title: "Since you looked",
+    group: "Catch-up",
+    description: "New files, versions and verdicts since you last looked.",
+    size: "S",
+    gate: "seen_state",
+  },
+  {
+    id: "drafts",
+    title: "Drafts",
+    group: "Agents",
+    description: "The latest drafts in working tasks.",
+    size: "M",
+  },
+  {
+    id: "recent-files",
+    title: "Your recent files",
+    group: "Shortcuts",
+    description: "Files you opened and files your agents made.",
+    size: "M",
+    gate: "recent_files",
+  },
+  {
+    id: "kinds",
+    title: "Kinds",
+    group: "Shortcuts",
+    description: "Requested files and links by kind.",
+    size: "S",
+  },
+  {
+    id: "largest",
+    title: "Largest files",
+    group: "Upkeep",
+    description: "Stored files by size, versions included.",
+    size: "M",
+  },
+];
+
+export type FileGalleryGroup = Omit<WidgetGalleryGroup, "widgets"> & {
+  widgets: readonly Omit<
+    WidgetGalleryGroup["widgets"][number],
+    "renderPreview"
+  >[];
+};
+
+export function fileGalleryGroups(
+  released: ReadonlySet<string>,
+): FileGalleryGroup[] {
+  const groups = new Map<string, FileGalleryGroup["widgets"][number][]>();
+  for (const entry of furtherFileWidgets) {
+    if (entry.gate && !isReleased(entry.gate, released)) continue;
+    const widgets = groups.get(entry.group) ?? [];
+    groups.set(entry.group, [
+      ...widgets,
+      {
+        id: entry.id,
+        title: entry.title,
+        description: entry.description,
+        defaultSize: entry.size,
+      },
+    ]);
+  }
+  return [...groups].map(([group, widgets]) => ({
+    id: group,
+    title: group,
+    question: galleryQuestions[group as keyof typeof galleryQuestions],
+    widgets,
+  }));
+}
 export function FileWidgetBody({
   kind,
   content,
@@ -79,6 +193,14 @@ export function FileWidgetBody({
           {content.isLead && <p>Owners and admins pin files here</p>}
         </>
       );
+    case "drafts":
+      return content.drafts ? (
+        <Drafts drafts={content.drafts} size="S" preview />
+      ) : null;
+    case "largest":
+      return content.largest ? (
+        <LargestFiles files={content.largest} size="S" preview />
+      ) : null;
     // The page draws its own Storage; this case is the layout gallery's preview.
     case "storage": {
       if (!content.storage) return null;

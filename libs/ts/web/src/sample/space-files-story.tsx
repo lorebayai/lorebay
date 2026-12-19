@@ -64,12 +64,17 @@ import type { StorageBreakdown, StorageProjection } from "@lorebay/ui/storage";
 import { formatStorage } from "@lorebay/ui/storage-bar";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import {
+  ChartColumnIncreasing,
   Check,
   CircleHelp,
   ClipboardCheck,
+  Clock,
+  FilePenLine,
   Files,
   HardDrive,
+  History,
   Pin,
+  Target,
 } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import {
@@ -100,6 +105,7 @@ import { sharedFrame } from "./frame";
 import { requiredFixture } from "./required-fixture";
 import { tested as faqTested } from "./task-rows";
 import { fileHref } from "./space-files";
+import { fileDrafts, largestFiles } from "./space-file-widgets";
 import { currentSpaceAccess, goalAfterMemberChange } from "./space-access";
 import { listGoalFixtures } from "./space-goals";
 import {
@@ -172,6 +178,20 @@ const trendOrder = order.map((item) =>
 const otherOrder = [0, 2, 1, 3, 4, 5].map((index) =>
   requiredFixture(order[index], "Files layout"),
 );
+const addedOrder: readonly PageWidget[] = [
+  ...order,
+  { id: "drafts", kind: "drafts", size: "M" },
+  { id: "largest", kind: "largest", size: "M" },
+];
+const limitOrder: readonly PageWidget[] = [
+  ...order,
+  { id: "accepted-lately", kind: "accepted-lately", size: "M" },
+  { id: "by-goal", kind: "by-goal", size: "M" },
+  { id: "since-you-looked", kind: "since-you-looked", size: "S" },
+  { id: "drafts", kind: "drafts", size: "M" },
+  { id: "recent-files", kind: "recent-files", size: "M" },
+  { id: "largest", kind: "largest", size: "M" },
+];
 const icons = {
   latest: Files,
   review: ClipboardCheck,
@@ -179,6 +199,13 @@ const icons = {
   pinned: Pin,
   storage: HardDrive,
   evidence: Check,
+  "accepted-lately": Check,
+  "by-goal": Target,
+  "since-you-looked": History,
+  drafts: FilePenLine,
+  "recent-files": Clock,
+  kinds: Files,
+  largest: ChartColumnIncreasing,
 };
 const standardFields = [
   "kind",
@@ -376,7 +403,16 @@ function SpaceFilesStory({
     linkSession,
     "crew",
     "files",
-    state === "storage-trend" ? trendOrder : order,
+    state === "storage-trend"
+      ? trendOrder
+      : state === "limit"
+        ? limitOrder
+        : state === "added" || state === "added-saved"
+          ? addedOrder
+          : order,
+  );
+  const [galleryOpen, setGalleryOpen] = useState(
+    state === "gallery" || state === "limit",
   );
   const [trimOpen, setTrimOpen] = useState(state === "trim");
   const [trimNote, setTrimNote] = useState("");
@@ -586,7 +622,16 @@ function SpaceFilesStory({
         : {});
   const revisionMode =
     selection.layout ??
-    (["editing", "conflict", "layout-race"].includes(state) ? "edit" : "saved");
+    ([
+      "editing",
+      "conflict",
+      "layout-race",
+      "gallery",
+      "added",
+      "limit",
+    ].includes(state)
+      ? "edit"
+      : "saved");
 
   function address(changes: FileStorySelection) {
     setSelection((current) => ({ ...current, ...changes }));
@@ -1549,7 +1594,7 @@ function SpaceFilesStory({
 
   const resultGroups = new Map<string, LibraryFile[]>();
   for (const file of projected) {
-    if (!file.task || file.parent) continue;
+    if (!file.task || file.parent || file.draft) continue;
     const group = resultGroups.get(file.task) ?? [];
     resultGroups.set(file.task, [...group, file]);
   }
@@ -1804,6 +1849,18 @@ function SpaceFilesStory({
         : undefined,
       trimDisabled: !eligible.length,
     },
+    drafts: fileDrafts(projected).map((draft) => ({
+      ...draft,
+      onOpen: () => {
+        openFile(draft.id);
+      },
+    })),
+    largest: largestFiles(catalog).map((file) => ({
+      ...file,
+      onOpen: () => {
+        openFile(file.id);
+      },
+    })),
   };
   const widgets = Object.fromEntries(
     Object.entries(widgetNames).map(([key, title]) => {
@@ -1816,11 +1873,23 @@ function SpaceFilesStory({
           storage: "storage",
           evidence: "evidence",
           pinned: undefined,
+          "accepted-lately": undefined,
+          "by-goal": undefined,
+          "since-you-looked": undefined,
+          drafts: undefined,
+          "recent-files": undefined,
+          kinds: undefined,
+          largest: undefined,
         } as const
       )[id];
       const actions: Record<
         WidgetKey,
-        { selection?: FileStorySelection; filters?: FilterSelections }
+        | {
+            selection?: FileStorySelection;
+            filters?: FilterSelections;
+            seeAll?: boolean;
+          }
+        | undefined
       > = {
         latest: { filters: { role: ["requested"] } },
         review: { selection: { preset: "to-review" } },
@@ -1831,6 +1900,13 @@ function SpaceFilesStory({
           selection: { order: "goal" },
         },
         storage: {},
+        "accepted-lately": { filters: { review: ["accepted"] } },
+        "by-goal": { selection: { order: "goal" } },
+        "since-you-looked": undefined,
+        drafts: undefined,
+        "recent-files": undefined,
+        kinds: {},
+        largest: undefined,
       };
       const action = actions[id];
       return [
@@ -1838,19 +1914,20 @@ function SpaceFilesStory({
         {
           name: title,
           icon: icons[id],
-
-          onOpen: () => {
-            address({
-              library: "panel",
-              preset: "all",
-              record: "",
-              review: "",
-              order: undefined,
-              ...action.selection,
-            });
-            setLocalFilters(action.filters ?? {});
-            setPhoneFiltersOpen(false);
-          },
+          onOpen: action
+            ? () => {
+                address({
+                  library: "panel",
+                  preset: "all",
+                  record: "",
+                  review: "",
+                  order: undefined,
+                  ...action.selection,
+                });
+                setLocalFilters(action.filters ?? {});
+                setPhoneFiltersOpen(false);
+              }
+            : undefined,
           onRetry:
             id === failed
               ? () => {
@@ -1918,6 +1995,7 @@ function SpaceFilesStory({
   const closeEdit = () => {
     address({ layout: "saved" });
     setConflict(false);
+    setGalleryOpen(false);
   };
   const saveLayout = (next: readonly PageWidget[]) => {
     setItems(next);
@@ -1932,6 +2010,15 @@ function SpaceFilesStory({
             if (state === "layout-race" || state === "conflict")
               setConflict(true);
             else saveLayout(next);
+          },
+          gallery: {
+            open: galleryOpen,
+            onOpenChange: setGalleryOpen,
+            onAdded: (kind) => {
+              const title =
+                (widgetNames as Partial<Record<string, string>>)[kind] ?? kind;
+              setReceipt(`${title} added`);
+            },
           },
           conflict: conflict
             ? {

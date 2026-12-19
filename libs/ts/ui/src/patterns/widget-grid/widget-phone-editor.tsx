@@ -43,8 +43,8 @@ export type WidgetPhoneEditorProps<
   title: string;
   items: readonly T[];
   name: (kind: string) => string;
-  sizes?: readonly Size[];
-  removable: boolean;
+  sizes?: readonly Size[] | ((item: T) => readonly Size[] | undefined);
+  removable: boolean | ((item: T) => boolean);
   spacesFor?: (item: T) => readonly { id: string; label: string }[];
   tools?: ReactNode;
   notices?: ReactNode;
@@ -115,7 +115,12 @@ export function WidgetPhoneEditor<
     );
     const button =
       pending.kind === "remove"
-        ? row?.querySelector<HTMLButtonElement>("[data-phone-remove]")
+        ? (row?.querySelector<HTMLButtonElement>(
+            "[data-phone-remove]:not(:disabled)",
+          ) ??
+          row?.querySelector<HTMLButtonElement>(
+            "[data-column-grip]:not(:disabled), button:not(:disabled)",
+          ))
         : row?.querySelector<HTMLButtonElement>(
             `[data-phone-move="${pending.action}"]:not(:disabled)`,
           );
@@ -146,7 +151,7 @@ export function WidgetPhoneEditor<
 
   function remove(item: T, index: number) {
     const widget = name(item.kind);
-    const next = items[index + 1] ?? items[index - 1];
+    const next = items[index + 1];
     focusNext.current = next
       ? { kind: "remove", id: next.id }
       : { kind: "add" };
@@ -202,8 +207,12 @@ export function WidgetPhoneEditor<
             {items.map((item, index) => {
               const active = lift?.id === item.id;
               const widget = name(item.kind);
-              const hasSizes = !!sizes && sizes.length > 0;
-              const oneLine = !hasSizes && !removable;
+              const itemSizes =
+                typeof sizes === "function" ? sizes(item) : sizes;
+              const itemRemovable =
+                typeof removable === "function" ? removable(item) : removable;
+              const hasSizes = !!itemSizes && itemSizes.length > 0;
+              const oneLine = !hasSizes && !itemRemovable;
               const moves = (
                 <div className={css.moves} data-phone-moves="">
                   <IconButton
@@ -260,7 +269,7 @@ export function WidgetPhoneEditor<
                         }}
                       />
                       <span className={css.name}>{widget}</span>
-                      {removable && (
+                      {itemRemovable && (
                         <IconButton
                           icon={X}
                           label={labels.remove(widget)}
@@ -288,7 +297,7 @@ export function WidgetPhoneEditor<
                             }}
                             title={widget}
                             labels={labels}
-                            allowedSizes={sizes}
+                            allowedSizes={itemSizes}
                             spaces={spacesFor?.(item) ?? []}
                             disabled={active}
                             onResize={(size) => {

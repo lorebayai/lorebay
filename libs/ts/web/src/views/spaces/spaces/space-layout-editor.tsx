@@ -29,6 +29,9 @@ export type SpaceLayout = {
       overwrite: (items: readonly PageWidget[], template?: string) => void;
     };
     catalog?: {
+      context?: "home" | "overview" | "files";
+      limit?: number;
+      limitReason?: string;
       groups: readonly (Omit<WidgetGalleryGroup, "widgets"> & {
         widgets: readonly Omit<
           WidgetGalleryGroup["widgets"][number],
@@ -74,15 +77,20 @@ export function useSpaceLayout(
     }
   }
   function chooser(templates: boolean) {
-    if (!catalog) return;
+    if (!catalog || (templates && !catalog.templates.length)) return;
     const onOpenChange = templates ? catalog.onTemplates : catalog.onGallery;
+    const full =
+      catalog.limit !== undefined && draft.length >= catalog.limit
+        ? catalog.limitReason
+        : undefined;
     return {
       open: templates ? catalog.templatesOpen : catalog.galleryOpen,
       onOpenChange,
       content: (
         <WidgetGallery
-          context="overview"
+          context={catalog.context ?? "overview"}
           presentation={templates ? "template-picker" : "widget-picker"}
+          full={full}
           templates={catalog.templates.map((t) => ({
             ...t,
             items: t.items.map((item) => ({ id: item.kind, size: item.size })),
@@ -118,6 +126,8 @@ export function useSpaceLayout(
               )
               .map((item) => item.id),
             add: (item) => {
+              if (catalog.limit !== undefined && draft.length >= catalog.limit)
+                return undefined;
               const id = item.id + "-" + crypto.randomUUID();
               setDraft((rows) => [
                 ...rows,
@@ -139,7 +149,7 @@ export function useSpaceLayout(
     };
   }
   const reset =
-    catalog && template
+    catalog && catalog.templates.length && template
       ? () => {
           applyTemplate(template);
         }
@@ -181,7 +191,7 @@ export function useSpaceLayout(
     },
     onReset: versions ? undefined : reset,
     gallery: chooser(false),
-    templates: chooser(true),
+    templates: catalog && catalog.templates.length ? chooser(true) : undefined,
     conflict: editor.conflict
       ? {
           title: editor.conflict.title,

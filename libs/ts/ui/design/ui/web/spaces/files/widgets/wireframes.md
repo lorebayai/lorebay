@@ -19,6 +19,31 @@ Stories: No checks, and on a phone.
 Stories: Every check covered, and on a phone.
 Stories: No files, with checks, and on a phone.
 
+## Drafts
+
+Stories: Added widgets, and on a phone.
+
+The Drafts widget is a dashed shelf of FileShelf cards, one per file with
+a draft in a working task. Each card shows the version and how long ago it
+was written, with the agent mark; at L it adds the chapter name where the
+file has one. Its orders are most recently written, by goal and by agent
+A–Z. S shows 3 drafts, M 5 and L 8; on a phone it is a sideways shelf.
+With none it says "No drafts in progress". It has no See all, because the
+library has no drafts filter.
+
+## Largest files
+
+Stories: Added widgets, and on a phone.
+
+The Largest files widget lists stored files by size, versions included.
+Each row has the thumbnail, the title, a size bar scaled to the largest
+file, a Kept chip for a check or result and the version count. S shows 3
+files, M 5 and L 8, with "Reclaimable: <size>" at L, formatted with the
+storage amount formatter. Its orders are largest first, most versions and
+oldest of the large files. With none it says "No stored files". On a
+phone it stays rows. It has no See all, because the library has no largest
+order.
+
 ## Storage near the limit
 
 Stories: Storage near the limit, and on a phone.

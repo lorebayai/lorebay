@@ -40,6 +40,10 @@ export type PageWidget = {
   kind: string;
   size: WidgetGridItem["size"];
 };
+export type WidgetControls = {
+  sizes: readonly WidgetGridItem["size"][];
+  removable: boolean;
+};
 type LayoutChooser = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -71,6 +75,7 @@ export type WidgetPageProps = {
   edit?: WidgetPageEdit;
   phone?: boolean;
   variant: "configurable" | "reorder-only";
+  controls?: (item: PageWidget) => WidgetControls | undefined;
 };
 
 function Columns({
@@ -80,10 +85,11 @@ function Columns({
   edit,
   phone,
   variant,
+  controls,
   saveRef,
 }: Pick<
   WidgetPageProps,
-  "items" | "name" | "renderWidget" | "edit" | "phone" | "variant"
+  "items" | "name" | "renderWidget" | "edit" | "phone" | "variant" | "controls"
 > & { saveRef: RefObject<HTMLButtonElement | null> }) {
   const instructions = useId();
   const [announcement, say] = useState("");
@@ -164,6 +170,11 @@ function Columns({
     >
       {items.map((item) => {
         const active = lift?.id === item.id;
+        const itemControls =
+          controls?.(item) ??
+          (variant === "configurable"
+            ? { sizes: widgetSizes, removable: true }
+            : undefined);
         return (
           <div
             className={css.widget}
@@ -192,13 +203,13 @@ function Columns({
                       cancelKeyboard(item.id);
                     }}
                   />
-                  {variant === "configurable" && (
+                  {itemControls && (
                     <WidgetGridControls
                       variant="columns"
                       item={{ key: item.id, id: item.kind, size: item.size }}
                       title={name(item.kind)}
                       labels={labels}
-                      allowedSizes={["S", "M", "L"]}
+                      allowedSizes={itemControls.sizes}
                       spaces={[]}
                       disabled={active}
                       onResize={(size) => {
@@ -209,16 +220,22 @@ function Columns({
                         );
                       }}
                       onScope={() => {}}
-                      onRemove={() => {
-                        const index = edit.items.indexOf(item);
-                        recoverFocus(
-                          (edit.items[index + 1] ?? edit.items[index - 1])
-                            ?.id ?? "",
-                        );
-                        edit.onItemsChange(
-                          edit.items.filter((other) => other.id !== item.id),
-                        );
-                      }}
+                      onRemove={
+                        itemControls.removable
+                          ? () => {
+                              const index = edit.items.indexOf(item);
+                              recoverFocus(
+                                (edit.items[index + 1] ?? edit.items[index - 1])
+                                  ?.id ?? "",
+                              );
+                              edit.onItemsChange(
+                                edit.items.filter(
+                                  (other) => other.id !== item.id,
+                                ),
+                              );
+                            }
+                          : undefined
+                      }
                     />
                   )}
                 </div>
@@ -255,6 +272,7 @@ export function WidgetPage({
   edit,
   phone,
   variant,
+  controls,
 }: WidgetPageProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const addTrigger = useRef<HTMLButtonElement>(null);
@@ -391,6 +409,7 @@ export function WidgetPage({
           edit={phone ? undefined : editing}
           phone={phone}
           variant={variant}
+          controls={controls}
           saveRef={saveTrigger}
         />
         {editing && !phone && (
@@ -409,8 +428,13 @@ export function WidgetPage({
           title={labels.edit}
           items={current}
           name={name}
-          sizes={variant === "configurable" ? widgetSizes : undefined}
-          removable={variant === "configurable"}
+          sizes={(item) =>
+            controls?.(item)?.sizes ??
+            (variant === "configurable" ? widgetSizes : undefined)
+          }
+          removable={(item) =>
+            controls?.(item)?.removable ?? variant === "configurable"
+          }
           tools={
             <>
               {templates && (
