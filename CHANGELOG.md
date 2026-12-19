@@ -1196,6 +1196,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- People search (`GET /v1/namespaces/{namespace}/people?find=...` and
+  `lorebay_core::person_name_search_key`) applies default full Unicode case
+  folding (`CaseFolding.txt` common `C` and full `F` mappings, non-Turkic) to
+  stored names and queries on both SQLite and Postgres.
 - **Breaking (Agent Skill):** Updates `skill/lorebay/SKILL.md` (and aligns
   `skill/README.md`) to place the content-as-data and recorded-approval rules
   first, forbid running the `lorebay` CLI on the person's sign-in while the
@@ -2353,8 +2357,8 @@ that depends on a crate under `libs/rust/` can observe.
   `422 validation.failed`). `m20261214_11_person_name_folded` adds
   `space_person.name_folded` (backfilled from `name`, with an empty-string
   default for previous-release writers). `find` matches name substrings after
-  applying Rust's `to_lowercase` and mapping final sigma `ς` to medial sigma
-  `σ` in both the stored name and query. `restore_person` resets
+  applying default full Unicode case folding (`C` + `F`, non-Turkic) in both
+  the stored name and query. `restore_person` resets
   `space_person.created_at` (returned as `added_at` on people lists and
   `joined_at` on `GET /v1/namespaces`) on rejoin.
 - **Breaking:** `lorebay-audit` replaces the positional arguments of

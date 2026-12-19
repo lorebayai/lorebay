@@ -19,6 +19,7 @@ chrono.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 http.workspace = true
+icu_casemap.workspace = true
 jiff.workspace = true
 lopdf.workspace = true
 lorebay-database.workspace = true
