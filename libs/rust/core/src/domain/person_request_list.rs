@@ -173,6 +173,49 @@ pub struct RequestReceipts {
     pub addressed: Option<Value>,
 }
 
+#[derive(Clone, Debug, Serialize, TypedBuilder, ToSchema)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestHeldUp {
+    pub id: String,
+    pub key: String,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder, ToSchema)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestAcknowledgement {
+    pub by: ApiTime,
+    pub relayed: bool,
+    #[schema(required = true)]
+    pub not_me: Option<Value>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestHandOffKind {
+    HandOff,
+    PassedOn,
+    Reassigned,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestHandOff {
+    pub kind: RequestHandOffKind,
+    pub from: Option<PersonRequestPerson>,
+    pub to: Option<PersonRequestPerson>,
+    pub by: Option<PersonRequestPerson>,
+    pub reason: String,
+    pub at: i64,
+    pub not_me: Option<Value>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder, ToSchema)]
+#[builder(field_defaults(setter(into)))]
+pub struct RequestFold {
+    pub id: String,
+    pub count: i64,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestEntry {
@@ -280,6 +323,12 @@ pub struct PersonRequestListItem {
     pub verb: String,
     pub space: Option<SpaceIdentity>,
     pub blocking: bool,
+    pub holds_up: Vec<RequestHeldUp>,
+    pub due: Option<ApiTime>,
+    pub acknowledged: Option<RequestAcknowledgement>,
+    pub hand_offs: Vec<RequestHandOff>,
+    pub held_space_detail: Option<String>,
+    pub fold: Option<RequestFold>,
     pub agent_open_count: Option<i64>,
     pub task: Option<RequestTaskRef>,
     pub id: String,
@@ -287,7 +336,7 @@ pub struct PersonRequestListItem {
     pub status: PersonRequestStatus,
     pub state: RequestState,
     pub asker: RequestAsker,
-    pub asked_at: i64,
+    pub asked_at: ApiTime,
     pub requested_by: String,
     pub requester_agent_id: Option<String>,
     pub requester_agent_name: Option<String>,
@@ -564,6 +613,14 @@ impl RequestProjection<'_> {
             verb: request_wire_verb(&row.kind).into(),
             space: self.space_identity(row.space_id)?,
             blocking: (row.blocking || join) && row.status == "pending",
+            holds_up: self.holds_up(row),
+            due: row
+                .if_no_answer_at
+                .map(|at| ApiTime(at.with_timezone(&Utc))),
+            acknowledged: None,
+            hand_offs: hand_offs(&history),
+            held_space_detail: None,
+            fold: None,
             agent_open_count: self.agent_open_count(row),
             task: self.task(row),
             id: row.id.to_string(),
@@ -573,7 +630,7 @@ impl RequestProjection<'_> {
             status: PersonRequestStatus::try_from(row.status.as_str())?,
             state,
             asker,
-            asked_at: wire_time(row.created_at),
+            asked_at: ApiTime(row.created_at.with_timezone(&Utc)),
             requested_by: person_name(self.names, row.requested_by)?,
             requester_agent_id: row.requester_agent_id.map(|id| id.to_string()),
             requester_agent_name: row
@@ -613,6 +670,19 @@ impl RequestProjection<'_> {
                     .ok_or(PersonRequestError::NotFound)
             })
             .transpose()
+    }
+
+    fn holds_up(&self, row: &space_person_request::Model) -> Vec<RequestHeldUp> {
+        if !row.blocking || row.status != "pending" {
+            return Vec::new();
+        }
+        self.task(row)
+            .map(|task| RequestHeldUp {
+                id: task.task_id,
+                key: task.key,
+            })
+            .into_iter()
+            .collect()
     }
 
     fn task(&self, row: &space_person_request::Model) -> Option<RequestTaskRef> {
@@ -1127,6 +1197,22 @@ impl RequestProjection<'_> {
         }
         decisions
     }
+}
+
+// Every stored assignment is a passing on: Core has no hand off or reassign operation.
+fn hand_offs(history: &[RequestAssignment]) -> Vec<RequestHandOff> {
+    history
+        .iter()
+        .map(|assignment| RequestHandOff {
+            kind: RequestHandOffKind::PassedOn,
+            from: assignment.from.clone(),
+            to: assignment.to.clone(),
+            by: None,
+            reason: assignment.cause.clone(),
+            at: assignment.at,
+            not_me: None,
+        })
+        .collect()
 }
 
 fn request_state(row: &space_person_request::Model) -> Result<RequestState, PersonRequestError> {

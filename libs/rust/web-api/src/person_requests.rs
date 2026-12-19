@@ -19,12 +19,13 @@ use lorebay_core::{
     PersonRequest, PersonRequestAction, PersonRequestContent, PersonRequestEntry,
     PersonRequestError, PersonRequestFilters, PersonRequestListItem, PersonRequestPerson,
     PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, PersonRequestWrite, RequestAsker, RequestAssignment, RequestState,
-    RevisedPersonRequest, SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget,
-    WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage,
-    approve_person_request, decode_task_id, list_inbox_requests, list_person_requests,
-    list_waiting_requests, prepare_person_request_withdrawal, read_person_request,
-    read_person_request_after_withdrawal, read_person_request_by_proposal_id,
+    PersonRequestTarget, PersonRequestWrite, RequestAcknowledgement, RequestAsker,
+    RequestAssignment, RequestFold, RequestHandOff, RequestHandOffKind, RequestHeldUp,
+    RequestState, RevisedPersonRequest, SubmittedPersonRequest, TaskTarget,
+    VersionedKnowledgeTarget, WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView,
+    WaitingRequestsPage, approve_person_request, decode_task_id, list_inbox_requests,
+    list_person_requests, list_waiting_requests, prepare_person_request_withdrawal,
+    read_person_request, read_person_request_after_withdrawal, read_person_request_by_proposal_id,
     read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
     record_pickup_if_needed, reject_person_request, revise_person_request, submit_person_requests,
     withdraw_person_request,
@@ -231,6 +232,22 @@ pub(crate) struct RequestAssignmentResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct RequestHandOffResponse {
+    kind: RequestHandOffKind,
+    #[schema(required = true)]
+    from: Option<PersonRequestPerson>,
+    #[schema(required = true)]
+    to: Option<PersonRequestPerson>,
+    #[schema(required = true)]
+    by: Option<PersonRequestPerson>,
+    reason: String,
+    at: ApiTime,
+    #[schema(required = true)]
+    not_me: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeProposalResponse {
     id: String,
     action: ApiPersonRequestAction,
@@ -317,6 +334,16 @@ pub(crate) struct PersonRequestListItemResponse {
     #[schema(required = true)]
     space: Option<TaskSpaceResponse>,
     blocking: bool,
+    holds_up: Vec<RequestHeldUp>,
+    #[schema(required = true)]
+    due: Option<ApiTime>,
+    #[schema(required = true)]
+    acknowledged: Option<RequestAcknowledgement>,
+    hand_offs: Vec<RequestHandOffResponse>,
+    #[schema(required = true)]
+    held_space_detail: Option<String>,
+    #[schema(required = true)]
+    fold: Option<RequestFold>,
     #[schema(required = true)]
     agent_open_count: Option<i64>,
     #[schema(required = true)]
@@ -604,6 +631,21 @@ impl From<PersonRequestEntry> for PersonRequestEntryResponse {
         }
     }
 }
+impl TryFrom<RequestHandOff> for RequestHandOffResponse {
+    type Error = ApiProblem;
+    fn try_from(hand_off: RequestHandOff) -> Result<Self, Self::Error> {
+        Ok(Self {
+            kind: hand_off.kind,
+            from: hand_off.from,
+            to: hand_off.to,
+            by: hand_off.by,
+            reason: hand_off.reason,
+            at: api_time(hand_off.at)?,
+            not_me: hand_off.not_me,
+        })
+    }
+}
+
 impl TryFrom<RequestAssignment> for RequestAssignmentResponse {
     type Error = ApiProblem;
     fn try_from(assignment: RequestAssignment) -> Result<Self, Self::Error> {
@@ -789,6 +831,16 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             verb: item.verb,
             space: item.space.map(Into::into),
             blocking: item.blocking,
+            holds_up: item.holds_up,
+            due: item.due,
+            acknowledged: item.acknowledged,
+            hand_offs: item
+                .hand_offs
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+            held_space_detail: item.held_space_detail,
+            fold: item.fold,
             agent_open_count: item.agent_open_count,
             task: item.task.map(|task| RequestTaskResponse {
                 task_id: task.task_id,
@@ -799,7 +851,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             status: item.status.into(),
             state: item.state,
             asker: item.asker,
-            asked_at: api_time(item.asked_at)?,
+            asked_at: item.asked_at,
             requested_by: item.requested_by,
             requester_agent_id: item.requester_agent_id,
             requester_agent_name: item.requester_agent_name,
