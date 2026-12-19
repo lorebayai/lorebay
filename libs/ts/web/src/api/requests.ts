@@ -477,6 +477,7 @@ export const requestDetail = z.object({
   task: z.object({ task_id: z.string(), key: z.string() }).nullable(),
   cause: z.string().nullable(),
   reason: z.string().nullable(),
+  agent_join: z.object({ state: z.string() }).optional(),
   agent_open_count: count.nullable(),
   from_task_key: z.string().nullable(),
   decided_by: z.string().nullable(),

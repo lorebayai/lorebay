@@ -143,7 +143,7 @@ pub async fn approve_request(
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
     let target = PersonRequestTarget::Space { space, request };
     if let Some(row) = peek_agent_join(write, caller, target).await? {
-        return approve_join_request(write, caller, &row, input.version).await;
+        return approve_join_request(write, caller, row.id, input.version).await;
     }
     decide(
         write,
@@ -167,7 +167,7 @@ pub async fn approve_request_in_namespace(
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
     let target = PersonRequestTarget::Id(request);
     if let Some(row) = peek_agent_join(write, caller, target).await? {
-        return approve_join_request(write, caller, &row, input.version).await;
+        return approve_join_request(write, caller, row.id, input.version).await;
     }
     decide(
         write,
@@ -192,7 +192,7 @@ pub async fn decline_request(
 ) -> Result<DecidedRequest, PersonRequestError> {
     let target = PersonRequestTarget::Space { space, request };
     if let Some(row) = peek_agent_join(write, caller, target).await? {
-        return decline_join_request(write, caller, &row, input).await;
+        return decline_join_request(write, caller, row.id, input).await;
     }
     decide(
         write,
@@ -216,7 +216,7 @@ pub async fn decline_request_in_namespace(
 ) -> Result<DecidedRequest, PersonRequestError> {
     let target = PersonRequestTarget::Id(request);
     if let Some(row) = peek_agent_join(write, caller, target).await? {
-        return decline_join_request(write, caller, &row, input).await;
+        return decline_join_request(write, caller, row.id, input).await;
     }
     decide(
         write,
@@ -262,23 +262,26 @@ async fn peek_agent_join(
 async fn approve_join_request(
     write: &mut Write<'_>,
     caller: &Caller,
-    row: &space_person_request::Model,
+    request_uuid: Uuid,
     version: Option<i64>,
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
+    let request_id = request_uuid.to_string();
+    let prepared = super::agent_members::prepare_join_decision(write, caller, &request_id, true)
+        .await
+        .map_err(map_agent_membership_error)?;
     if version.is_some_and(|version| version < 1) {
         return Err(invalid("version", "Provide a positive version."));
     }
     if caller.channel != Some(ActorChannel::Web) {
-        return non_web_join_approve(write, caller, row, version).await;
+        return non_web_join_approve(write, caller, &prepared, version).await;
     }
-    if row.status == "pending" {
-        check_version(write, row, version).await?;
+    if prepared.parent.status == "pending" {
+        check_version(write, &prepared.parent, version).await?;
     }
-    let request_id = row.id.to_string();
-    super::agent_members::decide_agent_join_in(write, caller, &request_id, true)
+    super::agent_members::finish_join_decision(write, caller, &prepared, true)
         .await
         .map_err(map_agent_membership_error)?;
-    let request = rebuild_join_request(write, caller, row).await?;
+    let request = rebuild_join_request(write, caller, &prepared.parent).await?;
     let approved_repeat = request.details.status == PersonRequestStatus::Resolved
         && request
             .details
@@ -287,7 +290,7 @@ async fn approve_join_request(
             .is_some_and(|resolution| resolution.decision == "ok_agent");
     if !approved_repeat {
         return Err(PersonRequestError::AlreadyDecided(
-            closed_join_message(write, row).await?,
+            closed_join_message(write, &prepared.parent).await?,
         ));
     }
     Ok(ApproveRequestOutcome::Done(Box::new(DecidedRequest {
@@ -299,45 +302,31 @@ async fn approve_join_request(
 async fn non_web_join_approve(
     write: &mut Write<'_>,
     caller: &Caller,
-    row: &space_person_request::Model,
+    prepared: &super::agent_members::PreparedJoinDecision,
     version: Option<i64>,
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
-    let request_id = row.id.to_string();
-    write
-        .begin_operation(
-            caller,
-            WriteOperation::OkAgent,
-            CallTarget::Object(TargetKind::Request, &request_id),
-        )
-        .await??;
-    let approvals = AgentApprovalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .in_request(row.id)
-        .await?;
-    let target = super::agent_members::join_decision_target(write, caller, row, &approvals, true)
-        .await
-        .map_err(map_agent_membership_error)?;
-    if row.status == "pending" && target.state == "pending" {
-        check_version(write, row, version).await?;
-        let waiting_on = non_web_join_waiting_line(write, caller, row, target.member_id).await?;
+    let parent = &prepared.parent;
+    let target = prepared.target();
+    if parent.status == "pending" && target.state == "pending" {
+        check_version(write, parent, version).await?;
+        let waiting_on = non_web_join_waiting_line(write, caller, parent, target.member_id).await?;
         write.finish_without_record();
         return Ok(ApproveRequestOutcome::Waiting(StepUpWait {
             waiting_on,
-            request_id,
+            request_id: parent.id.to_string(),
             detail: JOIN_OK_WEB_ONLY_DETAIL.to_owned(),
         }));
     }
-    if row.status == "resolved" && row.resolution_decision.as_deref() == Some("ok_agent") {
+    if parent.status == "resolved" && parent.resolution_decision.as_deref() == Some("ok_agent") {
         write.finish_without_record();
-        let request = rebuild_join_request(write, caller, row).await?;
+        let request = rebuild_join_request(write, caller, parent).await?;
         return Ok(ApproveRequestOutcome::Done(Box::new(DecidedRequest {
             request,
             removed: Vec::new(),
         })));
     }
     Err(PersonRequestError::AlreadyDecided(
-        closed_join_message(write, row).await?,
+        closed_join_message(write, parent).await?,
     ))
 }
 
@@ -375,9 +364,13 @@ async fn non_web_join_waiting_line(
 async fn decline_join_request(
     write: &mut Write<'_>,
     caller: &Caller,
-    row: &space_person_request::Model,
+    request_uuid: Uuid,
     input: RequestDecline,
 ) -> Result<DecidedRequest, PersonRequestError> {
+    let request_id = request_uuid.to_string();
+    let prepared = super::agent_members::prepare_join_decision(write, caller, &request_id, false)
+        .await
+        .map_err(map_agent_membership_error)?;
     if input.version.is_some_and(|version| version < 1) {
         return Err(invalid("version", "Provide a positive version."));
     }
@@ -391,14 +384,13 @@ async fn decline_join_request(
             "Declining an agent's join does not take a reason.",
         ));
     }
-    if row.status == "pending" {
-        check_version(write, row, input.version).await?;
+    if prepared.parent.status == "pending" {
+        check_version(write, &prepared.parent, input.version).await?;
     }
-    let request_id = row.id.to_string();
-    super::agent_members::decide_agent_join_in(write, caller, &request_id, false)
+    super::agent_members::finish_join_decision(write, caller, &prepared, false)
         .await
         .map_err(map_agent_membership_error)?;
-    let request = rebuild_join_request(write, caller, row).await?;
+    let request = rebuild_join_request(write, caller, &prepared.parent).await?;
     Ok(DecidedRequest {
         request,
         removed: Vec::new(),

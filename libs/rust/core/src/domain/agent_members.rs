@@ -534,12 +534,35 @@ pub async fn decide_agent_join(
         .await
 }
 
+pub(super) struct PreparedJoinDecision {
+    operation: WriteOperation,
+    pub(super) parent: space_person_request::Model,
+    rows: Vec<space_agent_approval::Model>,
+    target_index: usize,
+}
+
+impl PreparedJoinDecision {
+    pub(super) fn target(&self) -> &space_agent_approval::Model {
+        &self.rows[self.target_index]
+    }
+}
+
 pub async fn decide_agent_join_in(
     write: &mut Write<'_>,
     caller: &Caller,
     request: &str,
     approve: bool,
 ) -> Result<AgentAdmission, AgentMembershipError> {
+    let prepared = prepare_join_decision(write, caller, request, approve).await?;
+    finish_join_decision(write, caller, &prepared, approve).await
+}
+
+pub(super) async fn prepare_join_decision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: &str,
+    approve: bool,
+) -> Result<PreparedJoinDecision, AgentMembershipError> {
     let operation = if approve {
         WriteOperation::OkAgent
     } else {
@@ -560,20 +583,46 @@ pub async fn decide_agent_join_in(
         .in_request(require_stored_id(request)?)
         .await?;
     let target = join_decision_target(write, caller, &parent, &rows, approve).await?;
+    let target_index = rows
+        .iter()
+        .position(|row| row.id == target.id)
+        .ok_or(AgentMembershipError::NotFound)?;
+    Ok(PreparedJoinDecision {
+        operation,
+        parent,
+        rows,
+        target_index,
+    })
+}
+
+pub(super) async fn finish_join_decision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    prepared: &PreparedJoinDecision,
+    approve: bool,
+) -> Result<AgentAdmission, AgentMembershipError> {
+    let target = prepared.target();
     let membership = MemberRepository::builder()
         .connection(write.transaction())
         .build()
         .by_id(target.member_id)
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
-    if parent.status != "pending" || (approve && target.state != "pending") {
+    if prepared.parent.status != "pending" || (approve && target.state != "pending") {
         if !approve {
-            return refuse_closed_join(write.transaction(), &parent, &membership).await;
+            return refuse_closed_join(write.transaction(), &prepared.parent, &membership).await;
         }
         write.finish_without_record();
         return admission_for_member(write.transaction(), &membership).await;
     }
-    let resolved = apply_join_decision(write, caller, &parent, (&rows, target), approve).await?;
+    let resolved = apply_join_decision(
+        write,
+        caller,
+        &prepared.parent,
+        (&prepared.rows, target),
+        approve,
+    )
+    .await?;
     let updated = MemberRepository::builder()
         .connection(write.transaction())
         .build()
@@ -583,9 +632,9 @@ pub async fn decide_agent_join_in(
     record_join_decision_events(
         write,
         caller,
-        (&parent, &membership, &updated),
+        (&prepared.parent, &membership, &updated),
         resolved,
-        operation,
+        prepared.operation,
     )?;
     admission_for_member(write.transaction(), &updated).await
 }
@@ -688,7 +737,7 @@ async fn check_withdrawn_join(
     Ok(())
 }
 
-pub(super) async fn join_decision_target<'a>(
+async fn join_decision_target<'a>(
     write: &Write<'_>,
     caller: &Caller,
     parent: &space_person_request::Model,

@@ -914,3 +914,39 @@ async fn assert_join_approve_path(
     .await;
     assert_eq!(repeat_approved["resolution"]["decision"], "ok_agent");
 }
+
+#[tokio::test]
+async fn non_lead_join_decline_refuses_role_before_validation() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let patch = request(
+        &server,
+        &alice,
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"agent_ok": true}),
+    )
+    .await;
+    body(patch, StatusCode::OK).await;
+    pending_member_join(&server, &alice, "Join gated").await;
+    let rows = list(&server, &alice, &requests_path()).await;
+    let join_id = rows[0]["id"].as_str().unwrap();
+    let non_lead_decline = request(
+        &server,
+        &bob,
+        Method::POST,
+        &by_key(&format!("{join_id}/decline")),
+        json!({"reason": "No"}),
+    )
+    .await;
+    assert_problem(
+        non_lead_decline,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    server.stop().await;
+}

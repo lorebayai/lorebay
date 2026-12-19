@@ -23,3 +23,20 @@ export function agentJoinName(request: {
     ? `${name}'s request to work in ${request.space.name}`
     : `${name}'s request to join`;
 }
+
+/** True when a request read represents a space-lead agent join approval. */
+export function isAgentJoinRequest(request: {
+  agent_join?: { state: string };
+  decisions: readonly { operation: string }[];
+  resolution?: { decision: string } | null;
+}): boolean {
+  return (
+    Boolean(request.agent_join) ||
+    request.decisions.some(
+      ({ operation }) =>
+        operation === "ok_agent" || operation === "decline_agent",
+    ) ||
+    request.resolution?.decision === "ok_agent" ||
+    request.resolution?.decision === "decline_agent"
+  );
+}

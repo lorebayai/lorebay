@@ -950,7 +950,7 @@ async fn knowledge_proposal_carries_list_words_with_differences() {
     let second_batch = json!({
         "proposals": [
             {"action": "create", "path": "notes/New", "summary": "Short note", "content": "Hello world", "rationale": "Add note"},
-            {"action": "change", "target_key": entry["key"], "version": 1, "summary": "Updated summary", "rationale": "Clarify"}
+            {"action": "change", "target_key": entry["key"], "version": 1, "summary": "Updated [-summary-] \\ test", "rationale": "Clarify"}
         ]
     });
     let batch_resp = request(&server, &agent, Method::POST, &submit_path(), second_batch).await;
@@ -998,13 +998,7 @@ async fn assert_proposal_list_words(
             words[0]["target"],
             json!({"kind": "entry", "id": entry["id"], "key": entry["key"]})
         );
-        let diff = words[0]["difference"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let diff = words[0]["difference"].to_string();
         assert!(
             diff.contains("words unchanged)")
                 && diff.contains("[-old-]")
@@ -1012,12 +1006,14 @@ async fn assert_proposal_list_words(
             "{diff}"
         );
     }
-    assert_eq!(
-        find_row(&listed, &batch["id"])["words"]["proposals"]
+    let batch_words = &find_row(&listed, &batch["id"])["words"]["proposals"];
+    assert_eq!(batch_words.as_array().unwrap().len(), 2);
+    assert!(
+        batch_words[1]["difference"]
             .as_array()
             .unwrap()
-            .len(),
-        2
+            .contains(&json!("Summary: Updated \\[-summary\\-] \\\\ test")),
+        "{batch_words}"
     );
     let single = read(server, owner, first["key"].as_str().unwrap()).await;
     assert_eq!(

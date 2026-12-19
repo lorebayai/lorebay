@@ -42,16 +42,16 @@ fn create_difference(child: &proposal::Model, entry: &entry::Model) -> Vec<Strin
     let new_rule = child.new_rule.unwrap_or(entry.rule);
     let summary = child.new_summary.as_deref().unwrap_or_default();
     let body = child.new_content.as_deref().unwrap_or_default();
-    let mut rows = vec![format!("Creates {new_path}")];
+    let mut rows = vec![format!("Creates {}", escape_marks(new_path))];
     if child.new_display_name.is_some() && !child.clear_display_name {
         let name = display_name_or_derived(new_path, child.new_display_name.as_deref());
-        rows.push(format!("Name: {name}"));
+        rows.push(format!("Name: {}", escape_marks(&name)));
     }
     if new_rule {
         rows.push("Becomes a Rule".to_owned());
     }
     if !summary.is_empty() {
-        rows.push(format!("Summary: {summary}"));
+        rows.push(format!("Summary: {}", escape_marks(summary)));
     }
     if !body.is_empty() {
         rows.push(diff_body("", body, new_rule));
@@ -86,7 +86,7 @@ fn delete_difference(
     let old_body = baseline
         .and_then(|version| version.content.as_deref())
         .unwrap_or_default();
-    let mut rows = vec![format!("Removes {old_path}")];
+    let mut rows = vec![format!("Removes {}", escape_marks(old_path))];
     if old_rule {
         rows.push("Takes off Rule".to_owned());
     }
@@ -165,10 +165,18 @@ fn change_difference(
 
     let mut rows = Vec::new();
     if new_path != old.path {
-        rows.push(format!("Moves {} to {new_path}", old.path));
+        rows.push(format!(
+            "Moves {} to {}",
+            escape_marks(old.path),
+            escape_marks(new_path)
+        ));
     }
     if new_name != old_name {
-        rows.push(format!("Name: {old_name} → {new_name}"));
+        rows.push(format!(
+            "Name: {} → {}",
+            escape_marks(&old_name),
+            escape_marks(&new_name)
+        ));
     }
     if !old.rule && new_rule {
         rows.push("Becomes a Rule".to_owned());
@@ -176,7 +184,11 @@ fn change_difference(
         rows.push("Takes off Rule".to_owned());
     }
     if new_summary != old.summary {
-        rows.push(format!("Summary: {new_summary}"));
+        if new_summary.is_empty() {
+            rows.push("Removes summary".to_owned());
+        } else {
+            rows.push(format!("Summary: {}", escape_marks(new_summary)));
+        }
     }
     if new_body != old.body {
         rows.push(diff_body(old.body, new_body, rule_change));
@@ -388,6 +400,12 @@ fn nth_word_from_end(tokens: &[&str], count: usize) -> usize {
         }
     }
     0
+}
+
+fn escape_marks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    push_escaped(&mut out, text);
+    out
 }
 
 fn push_escaped(out: &mut String, text: &str) {

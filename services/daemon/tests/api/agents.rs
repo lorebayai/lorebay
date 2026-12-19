@@ -2973,7 +2973,6 @@ async fn list_agents_derives_connection_states_and_filters() {
     let server = Server::configured_with_users(
         &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |config| {
-            config["release"]["inbox"] = json!(true);
             config["timers"]["sign_in_unused"] = json!("2s");
         },
     )
