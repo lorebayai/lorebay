@@ -5,7 +5,6 @@ import {
 } from "../../api/space-settings";
 import { routePath } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
-import { parseConnectStep } from "../../views/agents/join-prompt/connect-steps";
 import type { JoinTool } from "../../views/agents/join-prompt/join-view";
 
 const toolLabels: Readonly<Record<JoinPromptTool, string>> = {
@@ -49,16 +48,6 @@ function namespaceSlugFromAddress(address: string): string {
   return segments.at(-1) ?? "";
 }
 
-function shellCommand(step: string): string | undefined {
-  const block = parseConnectStep(step).find(
-    (entry) =>
-      entry.kind === "code" &&
-      ["bash", "sh", "shell"].includes(entry.lang) &&
-      entry.text.trim() !== "",
-  );
-  return block?.kind === "code" ? block.text.trim() : undefined;
-}
-
 export function joinTool(
   code: JoinPromptTool,
   answer: JoinPromptAnswer,
@@ -96,10 +85,6 @@ export function joinTool(
       kind: "other",
       ...(step ? { steps: step } : {}),
     };
-  }
-  const command = step ? shellCommand(step) : undefined;
-  if (command) {
-    return { id: code, label, kind: "coding", command };
   }
   return {
     id: code,

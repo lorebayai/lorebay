@@ -69,9 +69,18 @@ export const namespaceTarget: JoinTarget = {
   prompt: `Join ${world.org.name} through ${addressFor()}. Keep ${world.org.name}’s material out of other organizations.`,
 };
 
+function serverConnectStep(tool: "codex" | "cursor", address: string): string {
+  const version = "0.1.4";
+  if (tool === "codex") {
+    return `Run:\n\`\`\`bash\ncodex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v${version} && codex plugin add lorebay@lorebay && codex mcp add lorebay --url ${address}\n\`\`\`\nSign in when the browser opens; codex mcp login lorebay repeats sign-in. Turn the checkpoint stop reminder off or on per repository with \`$lorebay:stop-reminder [on|off]\`, change the saved agent or space with \`$lorebay:choose [--agent <agent>] [--space <space>] [--folder]\`, clear it with \`$lorebay:clear-choice [--folder]\`, and inspect the active session with \`$lorebay:status\`. Add to ~/.codex/config.toml:\n\`\`\`toml\nsandbox_mode = "workspace-write"\n[sandbox_workspace_write]\nnetwork_access = true\n[mcp_servers.lorebay]\nurl = "${address}"\ndefault_tools_approval_mode = "approve"\n\`\`\``;
+  }
+  return `Add Lorebay's MCP address ${address} to cursor. Load Lorebay's skill from https://github.com/lorebayai/lorebay/tree/v${version}/skill. Open the tool's MCP sign-in, which opens your browser; sign in and confirm. Get this join prompt again with tool=cursor to check: connected_tool reports the tool connected once it signs in.`;
+}
+
 export function joinTools(
   server: string,
   namespace = { name: world.org.name, href: namespacePath },
+  { serverSteps = false }: { serverSteps?: boolean } = {},
 ): readonly JoinTool[] {
   const host =
     server
@@ -105,12 +114,19 @@ export function joinTools(
       kind: "coding",
       command: "claude plugin install lorebay",
     },
-    {
-      id: "codex",
-      label: "Codex",
-      kind: "coding",
-      command: `codex mcp add lorebay --url ${commandAddress}`,
-    },
+    serverSteps
+      ? {
+          id: "codex",
+          label: "Codex",
+          kind: "coding",
+          steps: serverConnectStep("codex", address),
+        }
+      : {
+          id: "codex",
+          label: "Codex",
+          kind: "coding",
+          command: `codex mcp add lorebay --url ${commandAddress}`,
+        },
   ];
   return [
     ...common,

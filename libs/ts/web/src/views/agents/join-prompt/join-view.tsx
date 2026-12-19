@@ -721,7 +721,7 @@ function JoinToolInstructions({
           )}
         </>
       )}
-      {tool.command && (
+      {(tool.command || tool.steps) && (
         <Disclosure>
           <DisclosureTrigger variant="line">Plugin commands</DisclosureTrigger>
           <DisclosurePanel>

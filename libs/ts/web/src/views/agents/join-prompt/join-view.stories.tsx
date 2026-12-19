@@ -118,6 +118,29 @@ export const ConnectAToolPhone: Story = {
   name: "Connect a tool on a phone",
 };
 
+export const ConnectCodex: Story = {
+  ...story("connect-codex"),
+  name: "Connect Codex",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Copy the command" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Copy all" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByText(/sandbox_mode = "workspace-write"/u),
+    ).toBeVisible();
+  },
+};
+
+export const ConnectCodexPhone: Story = {
+  ...story("connect-codex", true),
+  name: "Connect Codex on a phone",
+  play: ConnectCodex.play,
+};
+
 export const PickATool: Story = { ...story("pick-tool"), name: "Pick a tool" };
 
 export const PickAToolPhone: Story = {
