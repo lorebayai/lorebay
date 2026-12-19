@@ -1,9 +1,13 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
 
-import { getPersonRequest } from "../../api/requests";
+import {
+  getNamespacePersonRequest,
+  getPersonRequest,
+} from "../../api/requests";
 import { getTaskRequest, readTask } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
+import { isKnowledgeProposal } from "../../tables/request-notice";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
@@ -11,6 +15,7 @@ import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import LinkNoticePage from "./link-notice";
+import { readKnowledgeBatch } from "./knowledge-batch";
 import { words, type Search } from "./query-values";
 import { guardedRead } from "./read-guard";
 import {
@@ -78,7 +83,10 @@ async function readTaskPage(
               error.status === 404 ||
               error.status === 403)
           ) {
-            return null;
+            return call(getNamespacePersonRequest, {
+              namespace: page.namespace.slug,
+              request: focusedKey,
+            }).catch(() => null);
           }
           throw error;
         })
@@ -90,24 +98,45 @@ async function readTaskPage(
     ((focusedRaw.space && focusedRaw.space.id !== task.space.id) ||
       focusedRaw.task?.task_id !== task.task_id)
   ) {
-    notFound();
+    return { kind: "notice", request: focusedRaw.id } as const;
   }
+  const knowledgeProposal =
+    focusedRaw != null && isKnowledgeProposal(focusedRaw);
+  const knowledge =
+    focusedRaw && knowledgeProposal && focusedRaw.status === "pending"
+      ? await readKnowledgeBatch(
+          page.namespace.slug,
+          task.space.slug,
+          focusedRaw.id,
+        ).catch((error: unknown) => {
+          if (error instanceof WebApiError)
+            return {
+              detail:
+                error.detail ??
+                "Lorebay couldn’t load the decision’s review. Try again.",
+            };
+          throw error;
+        })
+      : undefined;
   if (
     focusedRaw &&
     focusedRaw.kind !== "result" &&
+    !knowledgeProposal &&
     !isSupportedFocusedRequest(focusedRaw)
   ) {
     notFound();
   }
   const now = Date.now();
   const focusedRequest =
-    focusedRaw && isSupportedFocusedRequest(focusedRaw)
+    focusedRaw && (isSupportedFocusedRequest(focusedRaw) || knowledgeProposal)
       ? projectFocusedRequest(focusedRaw, {
           webBase: host.bases.web,
           now,
           timeZone,
           namespace: page.namespace.slug,
           reader: page.namespace.person_id,
+          task: { key: task.key, title: task.title },
+          ...(knowledge !== undefined ? { knowledge } : {}),
         })
       : undefined;
   return {
@@ -158,7 +187,12 @@ export async function TaskRoute({
     ) : (
       <SpacePageFailure address={address} detail={result.detail} />
     );
-  if (result.value.kind === "notice") return <LinkNoticePage />;
+  if (result.value.kind === "notice")
+    return (
+      <LinkNoticePage
+        request={"request" in result.value ? result.value.request : undefined}
+      />
+    );
   const {
     namespace,
     space,

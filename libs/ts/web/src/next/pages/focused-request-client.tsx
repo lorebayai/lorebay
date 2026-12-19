@@ -8,11 +8,14 @@ import type { RouteNavigation } from "../../shell/route-navigation";
 import type {
   DecisionDetails,
   Outcome,
+  Request,
 } from "../../views/spaces/requests/request";
 import {
   FocusedRequestRecovery,
   FocusedRequestView,
 } from "../../views/spaces/requests/focused-request/focused-request-view";
+import type { KnowledgeReviewActions } from "../../views/spaces/requests/waiting-on-you/review-evidence";
+import type { DecisionReview } from "../../api/decision-review";
 import { networkResult } from "./network-result";
 import {
   clientHold,
@@ -47,20 +50,75 @@ function sameWriteIntent(
   left: WriteIntent | undefined,
   right: WriteIntent,
 ): boolean {
-  if (!left || left.kind !== right.kind || left.version !== right.version) {
-    return false;
-  }
+  if (!left || left.kind !== right.kind) return false;
   switch (right.kind) {
+    case "approve_knowledge":
+      return (
+        left.kind === "approve_knowledge" &&
+        left.proposal === right.proposal &&
+        left.hash === right.hash
+      );
+    case "decline_knowledge":
+      return (
+        left.kind === "decline_knowledge" &&
+        left.proposal === right.proposal &&
+        left.hash === right.hash &&
+        left.selectedId === right.selectedId &&
+        left.text === right.text
+      );
     case "undo":
     case "approve":
-      return true;
+      return left.kind === right.kind && left.version === right.version;
     case "option":
-      return left.kind === "option" && left.optionId === right.optionId;
+      return (
+        left.kind === "option" &&
+        left.version === right.version &&
+        left.optionId === right.optionId
+      );
     case "text":
-      return left.kind === "text" && left.text === right.text;
+      return (
+        left.kind === "text" &&
+        left.version === right.version &&
+        left.text === right.text
+      );
     case "decline":
-      return left.kind === "decline" && left.reason === right.reason;
+      return (
+        left.kind === "decline" &&
+        left.version === right.version &&
+        left.reason === right.reason
+      );
   }
+}
+
+type KnowledgeProposal = Extract<
+  DecisionReview,
+  { kind: "knowledge" }
+>["proposals"][number];
+type SettledProposal = KnowledgeProposal & {
+  state: "approved" | "declined";
+};
+
+function withSettledProposals(
+  request: Request,
+  status: FocusedRequestModel["status"],
+  settled: Readonly<Record<string, SettledProposal>>,
+): Request {
+  if (request.reviewError) return request;
+  const review = request.review;
+  if (review && review.kind !== "knowledge") return request;
+  const live = review?.kind === "knowledge" ? review.proposals : [];
+  if (!live.length && status !== "pending") return request;
+  const proposals = live.map((proposal) => {
+    const done = settled[proposal.id];
+    return done && done.change.hash === proposal.change.hash ? done : proposal;
+  });
+  for (const done of Object.values(settled))
+    if (!live.some(({ id }) => id === done.id)) proposals.push(done);
+  if (!proposals.length) return request;
+  return {
+    ...request,
+    review: { kind: "knowledge", proposals },
+  };
 }
 
 export function FocusedRequestClient({
@@ -96,6 +154,9 @@ export function FocusedRequestClient({
   const [error, setError] = useState<string>();
   const [errorCode, setErrorCode] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [settled, setSettled] = useState<
+    Readonly<Record<string, SettledProposal>>
+  >({});
 
   if (tracked !== model) {
     setTracked(model);
@@ -104,6 +165,7 @@ export function FocusedRequestClient({
       setError(undefined);
       setErrorCode(undefined);
       setFailedWrite(undefined);
+      setSettled({});
     } else if (model?.status !== "pending") {
       setFailedWrite(undefined);
     }
@@ -165,7 +227,11 @@ export function FocusedRequestClient({
         setFailedWrite(undefined);
         setErrorCode(result.code);
         setError(result.detail ?? requestUnavailable);
-        if (refreshErrorCodes.has(result.code)) {
+        if (
+          refreshErrorCodes.has(result.code) ||
+          intent.kind === "approve_knowledge" ||
+          intent.kind === "decline_knowledge"
+        ) {
           if (intent.kind === "undo") setHold(undefined);
           router.refresh();
         }
@@ -212,6 +278,33 @@ export function FocusedRequestClient({
           });
           router.refresh();
           return;
+        case "approve_knowledge":
+        case "decline_knowledge": {
+          const value = result.value;
+          if ("kind" in value && value.kind === "waiting") {
+            setError(
+              "detail" in value && typeof value.detail === "string"
+                ? value.detail
+                : requestUnavailable,
+            );
+            router.refresh();
+            return;
+          }
+          const state =
+            intent.kind === "approve_knowledge" ? "approved" : "declined";
+          const review = currentModel.request.review;
+          const proposal =
+            review?.kind === "knowledge"
+              ? review.proposals.find(({ id }) => id === intent.proposal)
+              : undefined;
+          if (proposal)
+            setSettled((previous) => ({
+              ...previous,
+              [proposal.id]: { ...proposal, state },
+            }));
+          router.refresh();
+          return;
+        }
       }
     } finally {
       setBusy(false);
@@ -243,6 +336,47 @@ export function FocusedRequestClient({
     const intent = decisionIntent(currentModel, verb, answer, details);
     if (intent) submitIntent(intent);
   }
+
+  const request = withSettledProposals(
+    currentModel.request,
+    currentModel.status,
+    settled,
+  );
+  const knowledgeReview: KnowledgeReviewActions | undefined =
+    currentModel.status === "pending"
+      ? {
+          approve: (id) => {
+            if (settled[id]) return undefined;
+            const hash = currentModel.knowledge[id]?.approve;
+            return hash
+              ? () => {
+                  if (!busy)
+                    submitIntent({
+                      kind: "approve_knowledge",
+                      proposal: id,
+                      hash,
+                    });
+                }
+              : undefined;
+          },
+          decline: (id) => {
+            if (settled[id]) return undefined;
+            const hash = currentModel.knowledge[id]?.decline;
+            return hash
+              ? (_reason, details) => {
+                  if (!busy)
+                    submitIntent({
+                      kind: "decline_knowledge",
+                      proposal: id,
+                      hash,
+                      selectedId: details?.reasonChoice ?? null,
+                      text: details?.reasonText,
+                    });
+                }
+              : undefined;
+          },
+        }
+      : undefined;
 
   const recovery = failedWrite ? (
     <FocusedRequestRecovery
@@ -281,7 +415,8 @@ export function FocusedRequestClient({
       variant={variant}
       open={variant === "drawer" ? !closing : undefined}
       onClose={variant === "drawer" ? closeDrawer : undefined}
-      request={currentModel.request}
+      request={request}
+      knowledgeReview={knowledgeReview}
       actor={currentModel.actor}
       space={currentModel.space}
       provenance={currentModel.provenance}

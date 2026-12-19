@@ -1,7 +1,16 @@
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
-import type { PersonRequestDetail } from "../../api/requests";
-import { isAgentJoinRequest } from "../../tables/request-name";
+import type { DecisionReview } from "../../api/decision-review";
+import {
+  requiresInboxHandoff,
+  type PersonRequestDetail,
+} from "../../api/requests";
+import {
+  isAgentJoinRequest,
+  knowledgeProposalName,
+} from "../../tables/request-name";
+import { isKnowledgeProposal } from "../../tables/request-notice";
+import { hasReview } from "../../tables/review-decision";
 import { routePath } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
 import {
@@ -50,6 +59,7 @@ export type FocusedRequestModel = {
   notice?: Receipt;
   staleDecisionText?: string;
   readOnlyHint?: string;
+  knowledge: Readonly<Record<string, { approve?: string; decline?: string }>>;
   writeTarget: RequestWriteTarget;
 };
 
@@ -100,16 +110,23 @@ function clockAt(iso: string, timeZone: string, now: number): string {
 
 function buildTarget(
   req: PersonRequestDetail,
-  ctx: { webBase: string; namespace: string },
+  ctx: {
+    webBase: string;
+    namespace: string;
+    task?: { key: string; title: string };
+  },
 ): Target {
   const spaceSlug = req.space?.slug;
   const spaceId = req.space?.id ?? "";
   if (req.task && spaceSlug) {
+    const knowledge = isKnowledgeProposal(req);
     return {
       spaceId,
       section: "tasks",
-      objectKey: req.task.key,
-      title: req.target?.title ?? req.task.key,
+      objectKey: knowledge ? (ctx.task?.key ?? req.task.key) : req.task.key,
+      title: knowledge
+        ? (ctx.task?.title ?? req.task.key)
+        : (req.target?.title ?? req.task.key),
       href: basedRouteHref(ctx.webBase, "task", {
         namespace: ctx.namespace,
         space: spaceSlug,
@@ -287,6 +304,8 @@ export function projectFocusedRequest(
     timeZone: string;
     namespace: string;
     reader?: string;
+    task?: { key: string; title: string };
+    knowledge?: DecisionReview | { detail: string };
   },
 ): FocusedRequestModel {
   const createdMs = Date.parse(req.created_at);
@@ -327,11 +346,13 @@ export function projectFocusedRequest(
     : undefined;
 
   const target = buildTarget(req, ctx);
-  const kind = requestKind(req.kind);
+  const knowledgeProposal = isKnowledgeProposal(req);
+  const kind = knowledgeProposal ? "Review" : requestKind(req.kind);
   const words = req.words;
 
-  const questionText =
-    words && "question" in words
+  const questionText = knowledgeProposal
+    ? knowledgeProposalName(req)
+    : words && "question" in words
       ? words.question
       : words && "action" in words
         ? words.action
@@ -371,6 +392,14 @@ export function projectFocusedRequest(
     decline?: number;
   } = {};
   const allowedVerbs: string[] = [];
+  const knowledge: Record<string, { approve?: string; decline?: string }> = {};
+  const knowledgeResult = ctx.knowledge;
+  const review =
+    knowledgeResult && "kind" in knowledgeResult ? knowledgeResult : undefined;
+  const reviewError =
+    knowledgeResult && "detail" in knowledgeResult
+      ? knowledgeResult.detail
+      : undefined;
   if (req.status === "pending") {
     for (const decision of req.decisions) {
       const verb = decisionVerbByOperation[decision.operation];
@@ -385,6 +414,20 @@ export function projectFocusedRequest(
         decisionVersions.approve = version;
       } else if (decision.operation === "decline_request") {
         decisionVersions.decline = version;
+      } else if (
+        decision.operation === "approve_knowledge" ||
+        decision.operation === "decline_knowledge"
+      ) {
+        const proposal = decision.bound.proposal;
+        const hash = decision.bound.hash;
+        if (typeof proposal !== "string" || typeof hash !== "string") continue;
+        if (!hasReview(decision, review, req.words)) continue;
+        const entry = (knowledge[proposal] ??= {});
+        if (decision.operation === "approve_knowledge") {
+          if (!requiresInboxHandoff(decision)) entry.approve = hash;
+        } else {
+          entry.decline = hash;
+        }
       }
     }
   }
@@ -472,11 +515,14 @@ export function projectFocusedRequest(
     person: !req.requester_agent_id,
     approval,
     targetRequestId: key,
+    review,
+    reviewError,
   };
 
   const readOnlyHint =
     req.status === "pending" &&
     allowedVerbs.length === 0 &&
+    (!knowledgeProposal || Object.keys(knowledge).length === 0) &&
     req.waits_on &&
     (!ctx.reader || req.waits_on.id !== ctx.reader)
       ? `Only ${req.waits_on.name} can ${req.kind === "question" ? "answer" : "decide"}.`
@@ -500,6 +546,7 @@ export function projectFocusedRequest(
     notice,
     staleDecisionText,
     readOnlyHint,
+    knowledge,
     writeTarget: {
       namespace: ctx.namespace,
       space: req.space?.slug,
