@@ -1212,7 +1212,6 @@ function TaskState({
                 !served &&
                 (scene.kind === "delivered" || scene.kind === "result") &&
                 !historical &&
-                !sample.stale &&
                 activeVersion > 0
               ? {
                   spaceId: scene.spaceId,
@@ -1856,6 +1855,7 @@ function TaskState({
       singleKeyShortcuts={shortcuts}
       onSingleKeyShortcutsChange={setShortcuts}
       scrollPhoneWorkspace
+      phonePage={phone ? "full" : undefined}
       onSignOut={() => {
         navigate(routePath("sign_in"));
       }}
@@ -1957,9 +1957,7 @@ export function AddressedTaskStory({
     <TaskRecordStory
       key={href}
       fullPage
-      state={
-        selected ? fixtureState(task, "default") : (canonical ?? "working")
-      }
+      state={selected ? fixtureState(task) : (canonical ?? "working")}
       phone={phone}
 
       task={task}

@@ -2,7 +2,11 @@ import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
-import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+} from "@lorebay/ui/phone-sheet";
 import {
   Popover,
   PopoverContent,
@@ -717,7 +721,17 @@ export function ChecksSummary({
               </div>
             }
           >
-            {null}
+            {view.canDecideResult && view.decisionAsk?.kind === "verdict" ? (
+              <PhoneSheetAction
+                variant="primary"
+                data-review-from-tested=""
+                onClick={() => {
+                  view.openReview();
+                }}
+              >
+                Review version {String(view.version)}
+              </PhoneSheetAction>
+            ) : null}
           </PhoneSheetContent>
         </PhoneSheet>
       </>

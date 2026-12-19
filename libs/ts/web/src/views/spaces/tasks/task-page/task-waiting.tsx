@@ -19,7 +19,7 @@ import { isAskForReader, isUnrequestedDelivery } from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
 import { AsksCount } from "./result-page";
-import { showsReviewBar } from "./review-bar";
+import { showsReviewBar, showsReviewDock } from "./review-bar";
 import { ChecksSummary } from "./tested-popover";
 import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
 import type { SponsorQuestionTopic, TaskView } from "./use-task";
@@ -573,5 +573,34 @@ export function Side({
       <AcceptanceAuthorityNotice view={view} />
       <Facts view={view} />
     </aside>
+  );
+}
+
+/** The phone dock while a result's review waits on the reader. */
+export function ReviewDock({ view }: { view: TaskView }) {
+  if (!showsReviewDock(view)) return null;
+  return (
+    <Dock
+      id="task-review-dock"
+      variant="workspace"
+      label="Waiting on you"
+      className={css.reviewDock}
+    >
+      <div className={css.reviewDockBody}>
+        <p className={css.reviewDockLabel}>Waiting on you</p>
+        <div className={css.reviewDockActions}>
+          <AsksCount view={view} />
+          <ChecksSummary view={view} />
+          <Button
+            variant="primary"
+            size="touch"
+            data-review-open=""
+            onClick={view.openReview}
+          >
+            Review
+          </Button>
+        </div>
+      </div>
+    </Dock>
   );
 }

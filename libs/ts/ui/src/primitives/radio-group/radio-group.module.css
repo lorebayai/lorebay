@@ -118,7 +118,8 @@
   padding-block: 10px;
 }
 
-.group[data-variant="rows"] .option + .option {
+.group[data-variant="rows"]
+  :is(.option + .option, .optionCard + .optionCard > .option) {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
@@ -241,21 +242,88 @@
   color: var(--color-on-primary-subtle);
 }
 
-.group[data-variant="cards"][data-size="phone"] .option {
+.optionCard {
+  display: contents;
+}
+
+.group[data-variant="cards"] .optionCard[data-detail] {
+  display: grid;
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radio-card-rounded);
+  background: var(--color-surface-raised);
+  transition:
+    border-color var(--duration-fast) var(--easing-button-hover),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+.group[data-variant="cards"] .optionCard[data-detail] > .option {
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  transition: none;
+}
+
+.group[data-variant="cards"] .optionCard[data-detail] > .option:active {
+  transform: none;
+}
+
+.group[data-variant="cards"]
+  .optionCard[data-detail]
+  > .option:has(.radio[data-checked]) {
+  border-color: transparent;
+  outline: none;
+}
+
+.group[data-variant="cards"]
+  .optionCard[data-detail]
+  > .option:has(.radio:focus-visible) {
+  outline: none;
+}
+
+.group[data-variant="cards"]
+  .optionCard[data-detail]:has(.radio[data-checked]) {
+  border-color: var(--color-primary);
+  outline: var(--space-border) solid var(--color-primary);
+}
+
+.group[data-variant="cards"]
+  .optionCard[data-detail]:has(.radio:focus-visible) {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.group[data-variant="cards"] .optionCard[data-detail] > .detail {
+  min-inline-size: 0;
+  padding: 0 var(--space-sm) var(--space-md) 14px;
+}
+
+.group[data-variant="cards"][data-size="phone"]
+  .optionCard[data-detail]
+  > .detail {
+  padding-inline: var(--space-sm);
+}
+
+.group[data-variant="cards"][data-size="phone"] .option,
+.group[data-variant="cards"][data-layout="inline"] .option {
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "icon copy radio" ". meta meta";
   grid-template-rows: auto auto;
 }
 
-.group[data-variant="cards"][data-size="phone"] .copy {
+.group[data-variant="cards"][data-size="phone"] .copy,
+.group[data-variant="cards"][data-layout="inline"] .copy {
   grid-column-end: -1;
 }
 
-.group[data-variant="cards"][data-size="phone"] .label {
+.group[data-variant="cards"][data-size="phone"] .label,
+.group[data-variant="cards"][data-layout="inline"] .label {
   padding-inline-end: calc(var(--radio-size) + var(--space-sm));
 }
 
-.group[data-variant="cards"][data-size="phone"] .icon {
+.group[data-variant="cards"][data-size="phone"] .icon,
+.group[data-variant="cards"][data-layout="inline"] .icon {
   margin-block-end: 0;
 }
 

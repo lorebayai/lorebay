@@ -27,3 +27,15 @@ export function showsReviewBar(view: TaskView) {
     view.decisionAsk?.kind === "verdict"
   );
 }
+
+/** The review dock waits on the phone above navigation while a review waits on the reader. */
+export function showsReviewDock(view: TaskView) {
+  return (
+    view.phone &&
+    !view.embedded &&
+    (view.scene.kind === "result" || view.scene.kind === "delivered") &&
+    !view.historyRequest &&
+    view.canDecideResult &&
+    view.decisionAsk?.kind === "verdict"
+  );
+}

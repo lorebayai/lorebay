@@ -1,0 +1,222 @@
+.popover {
+  inline-size: min(420px, calc(100vw - 2 * var(--space-md)));
+  max-block-size: min(78dvh, var(--available-height, 78dvh));
+  padding: var(--space-md);
+  overflow: hidden;
+  --radio-card-width: 100%;
+}
+
+.sheet[data-variant="question"] {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.sheet[data-variant="question"] > :last-child {
+  max-block-size: none;
+}
+
+.title {
+  flex: none;
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.sheetBody {
+  min-block-size: 100%;
+}
+
+.panel {
+  --radio-card-width: 100%;
+
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-block-size: 0;
+  gap: var(--space-sm);
+}
+
+.panel[data-phone] {
+  min-block-size: 100%;
+}
+
+.body,
+.scroll {
+  display: grid;
+  align-content: start;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  margin: -4px;
+}
+
+.panel[data-phone] .scroll {
+  gap: var(--space-md);
+}
+
+.choices {
+  display: contents;
+}
+
+.checks {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.checksButton {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-block-size: var(--space-control-lg);
+  padding: var(--space-sm) 14px;
+  color: var(--color-on-surface);
+  font: var(--type-label-button);
+  text-align: start;
+  background: var(--color-surface-raised);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radio-card-rounded);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    border-color var(--duration-fast) var(--easing-button-hover);
+}
+
+.checksButton:hover:not(:disabled) {
+  border-color: var(--color-outline-strong);
+}
+
+.checksButton:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.checksButton:disabled {
+  cursor: default;
+}
+
+.panel[data-phone] .checksButton {
+  min-block-size: var(--space-target-touch);
+}
+
+.checksLine {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  align-items: center;
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+}
+
+.checksLine > :first-child {
+  color: var(--color-on-surface);
+}
+
+.pips {
+  display: inline-flex;
+  align-items: center;
+}
+
+.chevron {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  color: var(--color-on-surface-muted);
+}
+
+.tested ul {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0;
+  padding-inline-start: var(--space-md);
+  font: var(--type-body-sm);
+}
+
+.tested {
+  --task-row-bleed: var(--space-xs);
+  --task-row-padding-inline: var(--space-xs);
+
+  max-block-size: 300px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-xs);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.authority {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.hiddenText {
+  display: flex;
+  gap: var(--space-2xs);
+  align-items: center;
+  margin-block-start: var(--space-3xs);
+  color: var(--color-warning);
+  font: var(--type-body-xs);
+}
+
+.hiddenText svg {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.reasonFields {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.duplicateField {
+  min-inline-size: 0;
+}
+
+.panel[data-phone] .duplicateField input {
+  min-block-size: var(--space-target-touch);
+}
+
+.error {
+  min-inline-size: 0;
+}
+
+.footer {
+  display: flex;
+  justify-content: end;
+  gap: var(--space-xs);
+  padding-block-start: var(--space-xs);
+  background: var(--color-surface-overlay);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.footer[data-phone] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block-start: var(--space-sm);
+  background: var(--color-surface-raised);
+}
+
+.footer[data-phone] .submit {
+  inline-size: 100%;
+}
+
+.staleActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.body[data-phone] .staleActions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}

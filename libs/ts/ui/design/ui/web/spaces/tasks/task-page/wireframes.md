@@ -38,9 +38,9 @@ Story: Task page, waiting on a person.
 
 ## Task page, a result waiting for review
 
-The result is the page. T-19 opens Crew FAQ in Changes, with one row of files above it: each file is a tab with its count of asks, and Changes | Whole file sits at the row's end. Harbor's asks sit in a 300px margin beside the passages they are about, each with the same number as the mark on its passage; where the column is narrower than 964px, they sit under their passage. Under the title, one review bar holds Harbor's line and how long ago it asked, the asks count, the checks summary and `Review`. The asks count brings the next ask into view and focuses it. `Review` opens one dialog with Tested and the verdicts (`Accept version N`, `Request changes…`, `Decline…`) for an eligible decider, keeping the target version visible and showing acceptance rules when a Contributor's own agent produced the result. Request changes requires a single-line reason up to 2,000 characters and an optional tag; Decline requires a reason choice (or non-self `T-n` task key on duplicate). Details and History sit at the end of the title row; Details opens a drawer with the record, reviewer notes, earlier verdicts and every file, and History opens How it got here.
+The result is the page. T-19 opens Crew FAQ in Changes, with one row of files above it: each file is a tab with its count of asks, and Changes | Whole file sits at the row's end. Harbor's asks sit in a 300px margin beside the passages they are about, each with the same number as the mark on its passage; where the column is narrower than 964px, they sit under their passage. Under the title, one review bar holds Harbor's line and how long ago it asked, the asks count, the checks summary and `Review`. The asks count brings the next ask into view and focuses it. `Review` opens one review sheet: a popover under Review on a computer, a tall sheet on a phone. Its heading names the version, a line with the pips and count opens Tested, and the verdicts sit as choice rows (`Accept version N`, `Request changes`, `Decline`) for an eligible decider, with the acceptance rule in place of Accept when a Contributor's own agent produced the result. Request changes opens a reason with the tags Incomplete, Needs evidence and Has errors and requires words; Decline opens a reason choice and a duplicate task key for Duplicate of…. One submit names the chosen verdict (`Accept version N`, `Send changes`, `Decline`) and stays hidden until a verdict is chosen. Details and History sit at the end of the title row; Details opens a drawer with the record, reviewer notes, earlier verdicts and every file, and History opens How it got here.
 
-On a phone the page scrolls under the title, with the agent and the version above the files as chips. The notes sit under their passage, and the dock opens Review at thumb reach. Closing a verdict restores focus to the updated status or task menu. In the side panel the result reads in one narrow column and the decision is pinned under the task.
+On a phone the page draws its own sticky header row (Back to Tasks, Details, More) instead of the shell header and space sections, then the title on one line where it fits, the facts line with the agent and the version, and the files as chips. The notes sit under their passage. While a review waits, the workspace dock holds `Waiting on you`, the asks count, the checks summary and a 44px `Review`; the page ends above it. Closing a verdict restores focus to the updated status or task menu. In the side panel the result reads in one narrow column and the decision is pinned under the task.
 
 Story: Task page, a result waiting for review.
 
@@ -60,19 +60,25 @@ Story: Tested open · an item open.
 
 ## Request changes
 
-The current version’s decision takes a reason and says when Harbor receives it.
+The review sheet opens with Request changes chosen. Its row opens the tags Incomplete, Needs evidence and Has errors, the required words field and the hint `Harbor gets your words at its next call.`; `Send changes` stays disabled until the words are written.
 
 Story: Request changes.
 
+## Decline
+
+The review sheet opens with Decline chosen. Its row opens the reason chips Duplicate of…, Not needed and Wrong approach, and the duplicate task key when Duplicate of… is chosen. `Decline` is in the danger style and stays disabled until a reason is chosen (and, for a duplicate, another task key is valid).
+
+Story: Decline.
+
 ## Task page, delivered with no review
 
-Lark delivers the launch week summary to Elena, and the summary is the page. Under the title, in place of the review bar, the No review asked card offers `Accept result` (`Accept version N` for live versioned results) and `Ask for review` to a reader who may accept, while `More` retains allowed verdict actions (including `Accept result…` on `No reviewer yet` and unassigned `To review` tasks). The checks summary sits under the status line.
+Lark delivers the launch week summary to Elena, and the summary is the page. When the result also brings files, Summary leads the files row and is chosen at first, so the summary comes back after any file. Under the title, in place of the review bar, the No review asked card offers `Accept result` (`Accept version N` for live versioned results) and `Ask for review` to a reader who may accept, while `More` retains allowed verdict actions (including `Accept result…` on `No reviewer yet` and unassigned `To review` tasks). The checks summary sits under the status line.
 
 Story: Task page, delivered with no review.
 
 ## Task page, returned
 
-Elena’s reason appears in status. Miles can copy the next-attempt prompt. The task menu (`More`) gives `Accept result…` (for a reader who may accept) and `Decline…` allowed for the current version on page, panel, and phone.
+Elena’s reason appears in status. Miles can copy the next-attempt prompt. The task menu (`More`) gives Review, `Accept result…` (for a reader who may accept) and `Decline…` allowed for the current version on page, panel, and phone. Each action opens the review sheet with that verdict chosen.
 
 Story: Task page, returned.
 
@@ -96,9 +102,27 @@ Story: Cancel a task.
 
 ## Phone, a result waiting for review
 
-Crew FAQ opens with the agent, the version and the files as chips above the text. The ask sits under its passage and the checks summary sits in the line of facts. The dock opens Review with Tested and the verdicts stacked at thumb reach.
+Crew FAQ opens under its own sticky header row: Back to Tasks, Details as ⓘ and the task menu, with no shell header or space section tabs. The title sits on one line where it fits; the facts line shows the agent and the version, and the files sit as chips above the text. The ask sits under its passage. The dock holds `Waiting on you`, the asks count, the checks summary and a 44px `Review`; the page ends above the dock without covering its last line.
 
 Story: Phone, a result waiting for review.
+
+## Phone, Tested
+
+The checks summary in the dock opens Tested as a tall sheet. Tested lists each item with its evidence, and while a review waits ends with a full-width `Review version N` that opens the review sheet.
+
+Story: Phone · Tested.
+
+## Phone, the review sheet
+
+A tall phone sheet headed with the task’s reference and name, then `Review version N`. The pips line opens Tested, the verdicts are choice rows sized for touch, a chosen verdict opens its fields in place, and the submit sits full width at the sheet’s foot. The title stays in view above the sheet.
+
+Story: Phone · the review sheet.
+
+## Phone, the task menu
+
+The task menu opens as a phone sheet holding History, copy link, cancel and every action the computer menu has, with Review when a result can be reviewed.
+
+Story: Phone · the task menu.
 
 ## Phone, a wide table
 

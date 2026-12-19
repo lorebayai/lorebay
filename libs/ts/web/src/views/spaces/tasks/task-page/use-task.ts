@@ -322,11 +322,13 @@ export interface TaskPageViewProps extends SceneNavigation {
   navigate: (href: string) => void;
   onRetry: () => void;
   onLatest: () => void;
+  /** `reviewRevision` is the review revision the reader decided on; the server refuses it once another verdict lands. */
   onVerdict: (
     verdict: Verdict,
     version: number,
     reason?: string,
     details?: DecisionDetails,
+    reviewRevision?: number,
   ) => boolean | TaskRequestOutcome | Promise<boolean | TaskRequestOutcome>;
   onAnswer: TaskRequestAction<[ask: Ask, answer: TaskAnswer, channel: string]>;
   onApproval?: TaskRequestAction<[ask: Ask, decision: TaskApproval]>;
@@ -451,7 +453,8 @@ export function useTask(
   const [detailsOpen, setDetailsShown] = useState(
     props.initialDetails ?? false,
   );
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(props.dialog != null);
+  const [reviewKey, setReviewKey] = useState(0);
   const tab =
     base.kind === "result" || base.kind === "delivered" ? "result" : props.tab;
   const writable = !!props.navigation.permissions?.has("write_content");
@@ -791,6 +794,37 @@ export function useTask(
       currentVerdict === "changes" ||
       (base.kind === "delivered" && decisionAsk?.kind !== "verdict") ||
       (base.kind === "result" && !decisionAsk));
+  const reviewFromLink =
+    decisionOpen &&
+    decisionAsk?.kind === "verdict" &&
+    canDecideResult &&
+    (base.kind === "result" || base.kind === "delivered") &&
+    !props.embedded;
+  if (reviewFromLink && !reviewOpen) setReviewOpen(true);
+  const reviewRequested = reviewOpen || verdictDialog !== null;
+  const liveRevision =
+    props.liveResult &&
+    matchesLiveTaskResult(
+      props.liveResult,
+      props.spaceId,
+      props.taskId,
+      version,
+    )
+      ? props.liveResult.reviewRevision
+      : undefined;
+  const [reviewBinding, setReviewBinding] = useState<{
+    version: number;
+    revision?: number;
+  }>();
+  if (!reviewRequested && reviewBinding) setReviewBinding(undefined);
+  else if (reviewRequested && !reviewBinding && canDecideResult && !stale)
+    setReviewBinding({ version, revision: liveRevision });
+  const reviewChanged =
+    reviewRequested &&
+    reviewBinding !== undefined &&
+    !props.pendingVerdict &&
+    (reviewBinding.version !== version ||
+      reviewBinding.revision !== liveRevision);
   const { tested } = props;
   const canCheck =
     canAct && Boolean(props.onTest) && version === latestVersion && !stale;
@@ -856,12 +890,48 @@ export function useTask(
     props.onChapterChange(chapter);
   }
 
-  function latest() {
-    props.onDialogChange(null);
-    setReviewOpen(false);
-    setMode("ask");
+  function bringLatest() {
     if (latestVersion !== undefined) props.onVersionChange(latestVersion);
     props.onLatest();
+  }
+
+  function rebindReview() {
+    setReviewBinding(undefined);
+    setReviewKey((key) => key + 1);
+  }
+
+  function latest() {
+    props.onClearDecisionError?.();
+    rebindReview();
+    bringLatest();
+  }
+
+  function closeReview() {
+    props.onDialogChange(null);
+    setReviewOpen(false);
+    openDecision(false);
+    setMode("ask");
+  }
+
+  function reviewLatest() {
+    if (!canDecideResult) {
+      closeReview();
+      return;
+    }
+    setReviewOpen(true);
+    latest();
+  }
+
+  function openReview(chosen: Verdict | null = null) {
+    if (!canDecideResult) return;
+    props.onClearDecisionError?.();
+    setMode("ask");
+    setReviewOpen(true);
+    rebindReview();
+    if (chosen) props.onDialogChange(chosen);
+    else if (verdictDialog !== null) props.onDialogChange(null);
+    if (stale || (latestVersion !== undefined && version !== latestVersion))
+      bringLatest();
   }
 
   const attempted = useRef<string | undefined>(undefined);
@@ -908,10 +978,9 @@ export function useTask(
       !canDecideResult ||
       (verdictDialog === "accepted" && !canAccept) ||
       (verdictDialog === "changes" && !canRequestChanges);
-    if (verdictDialog !== null && (changed || dialogBlocked)) {
+    if (verdictDialog !== null && dialogBlocked) {
       onDialogChange(null);
     }
-    if (reviewOpen && (changed || !canDecideResult)) setReviewOpen(false);
     const modeBlocked =
       !canDecideResult || (props.mode === "changes" && !canRequestChanges);
     if (
@@ -955,6 +1024,8 @@ export function useTask(
       props.pendingVerdict ||
       !canDecideResult ||
       stale ||
+      reviewChanged ||
+      (reviewRequested && !reviewBinding) ||
       version !== latestVersion ||
       (next === "accepted" && !canAccept) ||
       (next === "changes" && (!canRequestChanges || !reason?.trim())) ||
@@ -975,6 +1046,7 @@ export function useTask(
       version,
       next === "declined" ? undefined : reason,
       decline ?? details,
+      reviewBinding ? reviewBinding.revision : liveRevision,
     );
     if (typeof outcome === "boolean") {
       if (!outcome) {
@@ -1002,6 +1074,7 @@ export function useTask(
           setMode("ask");
           openDecision(false);
           props.onDialogChange(null);
+          setReviewOpen(false);
           return;
         }
         if (answer.conflict === "version_changed") {
@@ -1227,20 +1300,9 @@ export function useTask(
         (next === "changes" && !canRequestChanges)
       )
         return;
-      setMode(
-        next === "declined"
-          ? "decline"
-          : next === "changes"
-            ? "changes"
-            : "ask",
-      );
-      props.onDialogChange(next);
+      openReview(next);
     },
-    closeVerdictDialog: () => {
-      props.onDialogChange(null);
-      setReviewOpen(false);
-      setMode("ask");
-    },
+    closeVerdictDialog: closeReview,
     decidedNow,
     animateVerdict,
     mode,
@@ -1250,6 +1312,7 @@ export function useTask(
     canAct,
     canAccept: canAccept && canDecideResult,
     canDecideResult,
+    canRequestChanges,
     canRequestReview,
     canCancelTask,
     isSponsor,
@@ -1321,11 +1384,15 @@ export function useTask(
     setTab,
     detailsOpen,
     setDetailsOpen,
-    reviewOpen: reviewOpen && canDecideResult,
+    reviewOpen: reviewRequested && (canDecideResult || reviewChanged),
+    reviewKey,
+    reviewVersion: reviewBinding?.version ?? version,
+    reviewRevision: reviewBinding?.revision,
+    reviewChanged,
+    reviewLatest,
+    currentVerdict,
     openReview: () => {
-      if (!canDecideResult) return;
-      setMode("ask");
-      setReviewOpen(true);
+      openReview(null);
     },
     previewFile,
     resultFile,

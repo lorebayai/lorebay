@@ -1431,15 +1431,13 @@ export function listTaskFixtures(
   return scoped.map((task) => taskFixtureDetails(task, space, authority));
 }
 
-export function fixtureState(task: TaskRequestOrigin, state: string) {
+export function fixtureState(task: TaskRequestOrigin) {
   if (
     task.key === "T-51" &&
     task.version === 1 &&
     task.result === launchWeek.name
   )
     return "delivered";
-  if (state === "change-request") return "changes";
-  if (state === "decline-result") return "decline";
   if (task.status === "returned") return "returned";
   if (
     task.group === "review" ||

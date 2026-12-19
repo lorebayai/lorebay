@@ -273,6 +273,7 @@ export function useTaskReview(
     submittedVersion: number,
     note?: string,
     details?: DecisionDetails,
+    submittedRevision?: number,
   ): Promise<TaskRequestOutcome> {
     const binding = callbacks.liveResult;
     if (
@@ -289,7 +290,7 @@ export function useTaskReview(
       return { ok: false, error: verdictUnavailable };
     }
 
-    const revision = binding.reviewRevision;
+    const revision = submittedRevision ?? binding.reviewRevision;
     let payload:
       | { verdict: "accepted" }
       | { verdict: "changes"; reason: string; tag?: TaskReturnTag }
@@ -357,7 +358,7 @@ export function useTaskReview(
     }
     const { key } = verdictAttempt.current;
     const callTask = source.task;
-    const callScope = `${binding.taskId}:${String(binding.version)}:${String(binding.reviewRevision)}`;
+    const callScope = `${binding.taskId}:${String(binding.version)}:${String(revision)}`;
 
     verdictPendingRef.current = true;
     setVerdictPending(true);

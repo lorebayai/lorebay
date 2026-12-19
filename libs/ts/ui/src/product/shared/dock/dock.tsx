@@ -35,6 +35,8 @@ interface WorkspaceDockProps {
   variant: "workspace";
   label: string;
   summary?: ReactNode;
+  className?: string;
+  id?: string;
   children: ReactNode;
 }
 
@@ -44,7 +46,8 @@ export function Dock(props: DockProps) {
   if (props.variant === "workspace") {
     return (
       <section
-        className={styles.dock}
+        id={props.id}
+        className={cx(styles.dock, props.className)}
         data-dock=""
         data-variant={props.variant}
         aria-label={props.label}

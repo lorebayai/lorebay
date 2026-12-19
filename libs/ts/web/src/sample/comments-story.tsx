@@ -221,6 +221,7 @@ function StoryPage({
             }
       }
       spacePageLayout={host !== "result"}
+      phonePage={host === "result" ? "full" : undefined}
       scrollPhoneWorkspace={
         tab !== "result" ||
         !resultComments ||

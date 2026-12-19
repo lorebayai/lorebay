@@ -38,6 +38,10 @@
   display: none;
 }
 
+.phoneFactsLine:empty {
+  display: none;
+}
+
 .phoneFactsLine {
   display: flex;
   flex-wrap: wrap;
@@ -68,6 +72,17 @@
   gap: var(--space-sm);
   min-block-size: 100%;
   padding: var(--space-sm) 0 0;
+}
+
+.page[data-phone][data-review-dock] {
+  margin-block-end: calc(-1 * var(--shell-inset-bottom, var(--space-lg)));
+}
+
+.page[data-phone][data-review-dock] .main {
+  padding-block-end: calc(
+    var(--task-review-dock-height, 0px) + var(--space-sm)
+  );
+  margin-block-end: calc(-1 * var(--task-review-dock-height, 0px));
 }
 
 .header {
@@ -276,6 +291,94 @@
   display: block;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.phoneHeaderRow {
+  position: sticky;
+  z-index: 3;
+  inset-block-start: calc(-1 * var(--space-sm));
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+  justify-content: space-between;
+  margin-inline: calc(-1 * var(--space-xs));
+  margin-block-end: calc(var(--space-xs) - var(--space-sm));
+  padding: var(--space-2xs) var(--space-xs);
+  background: var(--color-surface);
+}
+
+.phoneHeaderActions {
+  display: inline-flex;
+  gap: var(--space-2xs);
+  align-items: center;
+  flex: none;
+}
+
+.phoneBack {
+  display: inline-flex;
+  gap: var(--space-xs);
+  align-items: center;
+  min-block-size: var(--space-target-touch);
+  color: var(--color-on-surface);
+  font: var(--type-label-button-touch);
+  text-decoration: none;
+}
+
+.phoneBack svg {
+  inline-size: var(--space-icon-md);
+  block-size: var(--space-icon-md);
+}
+
+.phoneBack:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+  border-radius: var(--radius-md);
+}
+
+.reviewDock.reviewDock[data-variant="workspace"][data-dock] {
+  --button-touch-height: var(--space-target-touch);
+
+  position: sticky;
+  z-index: 3;
+  inset-block-end: 0;
+  margin-block-start: auto;
+  padding: var(--space-sm) max(var(--space-sm), env(safe-area-inset-left))
+    max(var(--space-sm), env(safe-area-inset-bottom));
+  background: var(--color-surface-raised);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+@media (width <= 1024px) and (height <= 480px) {
+  .reviewDock.reviewDock[data-variant="workspace"][data-dock] {
+    position: static;
+  }
+}
+
+.reviewDockBody {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.reviewDockLabel {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+
+.reviewDockActions {
+  display: flex;
+  gap: var(--space-2xs);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.reviewDockActions > button {
+  padding-inline: calc(var(--space-xs) - 2px);
+}
+
+.reviewDockActions > :last-child {
+  margin-inline-start: auto;
 }
 
 .phoneFacts {

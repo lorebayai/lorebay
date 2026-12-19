@@ -398,6 +398,11 @@ a:is(.area, .tab, .section) {
     min-width: 0;
   }
 
+  .frame[data-phone-page="full"] .workspace > header,
+  .frame[data-phone-page="full"] .phoneSections {
+    display: none;
+  }
+
   .dock {
     display: block;
   }

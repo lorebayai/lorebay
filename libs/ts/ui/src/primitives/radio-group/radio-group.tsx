@@ -25,12 +25,15 @@ export type RadioGroupProps = Omit<
   className?: string;
   variant?: "rows" | "cards";
   size?: "default" | "phone";
+  /** Puts a card's icon beside its copy instead of above it. */
+  layout?: "inline";
 };
 
 export function RadioGroup({
   className,
   variant = "rows",
   size = "default",
+  layout,
   ...props
 }: RadioGroupProps) {
   return (
@@ -39,6 +42,7 @@ export function RadioGroup({
       className={cx(styles.group, className)}
       data-variant={variant}
       data-size={size}
+      data-layout={layout}
     />
   );
 }
@@ -130,6 +134,8 @@ export type RadioOptionProps = Pick<RadioProps, "value" | "disabled"> & {
   disabledReason?: string;
   icon?: LucideIcon;
   meta?: ReactNode;
+  /** Fields that open inside the chosen card, below its label. */
+  detail?: ReactNode;
 };
 
 export function RadioOption({
@@ -140,6 +146,7 @@ export function RadioOption({
   disabledReason,
   icon,
   meta,
+  detail,
 }: RadioOptionProps) {
   const id = useId();
   const labelId = `${id}-label`;
@@ -154,43 +161,50 @@ export function RadioOption({
     .filter(Boolean)
     .join(" ");
 
+  // One wrapper for every option, so opening a detail never remounts the focused radio.
   return (
-    <label className={styles.option} htmlFor={id}>
-      <Radio
-        id={id}
-        value={value}
-        disabled={disabled}
-        aria-labelledby={labelId}
-        aria-describedby={describedBy || undefined}
-      >
-        <RadioIndicator />
-      </Radio>
-      {icon && (
-        <span className={styles.icon}>
-          <Icon icon={icon} />
-        </span>
-      )}
-      <span className={styles.copy}>
-        <span id={labelId} className={styles.label}>
-          {label}
-        </span>
-        {description != null && (
-          <span id={descriptionId} className={styles.description}>
-            {description}
+    <div
+      className={styles.optionCard}
+      data-detail={detail != null || undefined}
+    >
+      <label className={styles.option} htmlFor={id}>
+        <Radio
+          id={id}
+          value={value}
+          disabled={disabled}
+          aria-labelledby={labelId}
+          aria-describedby={describedBy || undefined}
+        >
+          <RadioIndicator />
+        </Radio>
+        {icon && (
+          <span className={styles.icon}>
+            <Icon icon={icon} />
           </span>
         )}
-        {disabledReason && (
-          <span id={reasonId} className={styles.reason}>
-            <Icon icon={Lock} />
-            <span>{disabledReason}</span>
+        <span className={styles.copy}>
+          <span id={labelId} className={styles.label}>
+            {label}
+          </span>
+          {description != null && (
+            <span id={descriptionId} className={styles.description}>
+              {description}
+            </span>
+          )}
+          {disabledReason && (
+            <span id={reasonId} className={styles.reason}>
+              <Icon icon={Lock} />
+              <span>{disabledReason}</span>
+            </span>
+          )}
+        </span>
+        {meta != null && (
+          <span id={metaId} className={styles.meta}>
+            {meta}
           </span>
         )}
-      </span>
-      {meta != null && (
-        <span id={metaId} className={styles.meta}>
-          {meta}
-        </span>
-      )}
-    </label>
+      </label>
+      {detail != null && <div className={styles.detail}>{detail}</div>}
+    </div>
   );
 }

@@ -102,3 +102,9 @@
 .count {
   margin-inline-start: var(--space-2xs);
 }
+
+@media (pointer: coarse) {
+  .more {
+    min-block-size: var(--space-target-touch);
+  }
+}

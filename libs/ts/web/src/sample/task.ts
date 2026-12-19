@@ -292,6 +292,7 @@ variants["delivered-tested"] = scenes.delivered;
 variants["delivered-verdict"] = scenes.delivered;
 variants["accepted-actions"] = baseVariants["accepted-others"];
 variants["returned-actions"] = baseVariants["returned-other"];
+variants["review-sheet"] = scenes.review;
 
 const quietOther: Scene = {
   ...baseVariants["working-quiet"],
@@ -1035,15 +1036,11 @@ function baseTaskSample(
         : undefined,
     acceptanceAuthority: "An owner or admin of Crew launch may accept it.",
     mode:
-      state === "accepted-actions"
-        ? "changes"
-        : state === "cancel-lead"
-          ? "cancel"
-          : state === "changes" || state === "decline" || state === "cancel"
-            ? state
-            : state === "ask-for-review"
-              ? "reviewers"
-              : "ask",
+      state === "cancel-lead" || state === "cancel"
+        ? "cancel"
+        : state === "ask-for-review"
+          ? "reviewers"
+          : "ask",
     tab:
       state === "file-open" || fileState
         ? "files"
@@ -1063,21 +1060,25 @@ function baseTaskSample(
     verdict:
       state === "accepted" || fileState === "accepted" ? "accepted" : undefined,
     dialog:
-      state === "accepted-actions"
+      state === "changes" || state === "accepted-actions"
         ? "changes"
-        : state === "delivered-verdict" || state === "returned-actions"
-          ? "accepted"
-          : undefined,
+        : state === "decline"
+          ? "declined"
+          : [
+                "delivered-verdict",
+                "returned-actions",
+                "hidden-text",
+                "stale",
+                "may-not-accept",
+                "review-sheet",
+              ].includes(state)
+            ? "accepted"
+            : undefined,
     decisionOpen: [
-      "changes",
-      "decline",
       "waiting-answer",
       "approval",
       "gate-step-up",
       "gate",
-      "stale",
-      "hidden-text",
-      "may-not-accept",
     ].includes(state),
     chapter:
       state === "history" || state === "when"

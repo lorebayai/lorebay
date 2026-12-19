@@ -40,6 +40,9 @@ interface ResultItem {
   file?: FileRecord;
 }
 
+// Result ids are UUIDs or slugs; the colon keeps the summary tab from naming a file.
+const SUMMARY = ":summary";
+
 function resultItems(view: TaskView): ResultItem[] {
   const requested = view.reading?.fileId;
   const asks = (id: string) =>
@@ -240,7 +243,10 @@ export function ResultPage({ view }: { view: TaskView }) {
   const body = delivered ? view.content.delivered : undefined;
   const hasBody = Boolean(body?.markdown || body?.document);
   const found = resultItems(view);
-  const items = found;
+  const summaryTab = hasBody && found.length > 0;
+  const items = summaryTab
+    ? [{ id: SUMMARY, title: "Summary", asks: 0 }, ...found]
+    : found;
   const requested = view.reading?.fileId;
   const [picked, setPicked] = useState<{
     version: number;
@@ -248,13 +254,13 @@ export function ResultPage({ view }: { view: TaskView }) {
   }>();
   if (view.historyRequest) return null;
   const fallback = hasBody
-    ? undefined
-    : (items.find(({ id }) => id === requested) ?? items[0])?.id;
+    ? SUMMARY
+    : (found.find(({ id }) => id === requested) ?? found[0])?.id;
   const selected =
     [view.previewFile, view.resultFile].find(
-      (id) => id && items.some((item) => item.id === id),
+      (id) => id && found.some((item) => item.id === id),
     ) ?? fallback;
-  const item = items.find(({ id }) => id === selected);
+  const item = found.find(({ id }) => id === selected);
   const mode: ReadingMode =
     picked?.version === view.version
       ? picked.mode
@@ -267,7 +273,8 @@ export function ResultPage({ view }: { view: TaskView }) {
   };
   const barShown = showsReviewBar(view);
   const select = (id: string) => {
-    if (view.hasResultDocument(id)) view.selectReadingFile(id);
+    if (id === SUMMARY) view.closeFilePreview();
+    else if (view.hasResultDocument(id)) view.selectReadingFile(id);
     else view.openFilePreview(id);
   };
   const warning = (id: string) => {
@@ -276,8 +283,8 @@ export function ResultPage({ view }: { view: TaskView }) {
     );
     return file && <FileWarning file={file} />;
   };
-  const content =
-    !selected || !item ? null : item.doc ? (
+  const content = item ? (
+    item.doc ? (
       <ResultReader
         version={view.version}
         fileId={item.id}
@@ -307,7 +314,10 @@ export function ResultPage({ view }: { view: TaskView }) {
         }
         phone={view.phone}
       />
-    ) : null;
+    ) : null
+  ) : hasBody ? (
+    <DeliveredWork view={view} content={body} />
+  ) : null;
   const lead = view.phone
     ? reading && (
         <ModeLine version={view.version} mode={mode} onChange={onMode} />
@@ -326,7 +336,6 @@ export function ResultPage({ view }: { view: TaskView }) {
     ) : null;
   return (
     <div className={css.result} data-phone={view.phone || undefined}>
-      {hasBody && <DeliveredWork view={view} content={body} />}
       {view.phone || !row ? (
         <>
           {row}

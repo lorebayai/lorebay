@@ -9,13 +9,6 @@ import {
   sceneScopeKey,
 } from "../../../../shell/route-navigation";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogContent,
-  DialogClose,
-  DialogTitle,
-} from "@lorebay/ui/dialog";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -37,7 +30,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type RefObject,
 } from "react";
 import { stylesFor } from "../tasks-list/task-appearance";
 import {
@@ -45,12 +37,7 @@ import {
   type DecisionCapture,
 } from "../../requests/step-up/step-up-view";
 import { ApprovalStepUp } from "./approval";
-import {
-  CompactVerdictEffect,
-  Foot,
-  ReviewEvidence,
-  Verdict,
-} from "./decision";
+import { CompactVerdictEffect, Foot, ReviewEvidence } from "./decision";
 import { CancelTaskDialog } from "./decision-dialogs";
 import { LoadingTask, MissingTask, useServerMarkup } from "./edges";
 import { TaskActors, TaskNavigation } from "./frame";
@@ -58,7 +45,7 @@ import { PriorVerdict } from "./prior-verdict";
 import { projectTaskFile, taskSourceHref } from "./files-model";
 import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
-import { Header } from "./task-header";
+import { Header, PhoneHeaderRow } from "./task-header";
 import { TaskRequestPager } from "./task-request-controls";
 import {
   AcceptanceAuthorityNotice,
@@ -68,15 +55,16 @@ import {
   DeliveredActs,
   NoReviewerCard,
   readOnlyRequest,
+  ReviewDock,
   ReviewStrip,
   Side,
 } from "./task-waiting";
+import { ReviewSheet } from "./review-sheet";
 import { DetailsDrawer } from "./details-drawer";
 import { FileCard } from "./file-card";
-import { hasDetails, isResultPage } from "./review-bar";
-import { useTask, type TaskPageViewProps, type TaskView } from "./use-task";
+import { hasDetails, isResultPage, showsReviewDock } from "./review-bar";
+import { useTask, type TaskPageViewProps } from "./use-task";
 import { failureReporter } from "./views";
-import dialogCss from "./decision-dialogs.module.css";
 import css from "./page.module.css";
 
 export type { TaskPageViewProps } from "./use-task";
@@ -204,62 +192,6 @@ export function TaskPageView(props: TaskPageViewProps) {
   );
 }
 
-function ExtraVerdict({
-  view,
-  focusRoot,
-}: {
-  view: TaskView;
-  focusRoot: RefObject<HTMLElement | null>;
-}) {
-  const reviewing = view.reviewOpen;
-  if (!reviewing && (!view.verdictDialog || !view.supplementVerdicts))
-    return null;
-  const title = reviewing
-    ? `Review version ${String(view.version)}`
-    : view.verdictDialog === "changes"
-      ? "Request changes"
-      : view.verdictDialog === "declined"
-        ? "Decline result"
-        : "Review result";
-  return (
-    <Dialog
-      open
-      presentation={view.phone ? "sheet" : "dialog"}
-      onOpenChange={(open) => {
-        if (!open) view.closeVerdictDialog();
-      }}
-    >
-      <DialogBackdrop />
-      <DialogContent
-        className={dialogCss.dialog}
-        data-phone={view.phone || undefined}
-        initialFocus="content"
-        finalFocus={() => {
-          const root = focusRoot.current;
-          if (view.decidedNow)
-            return root?.querySelector<HTMLElement>("[data-task-status]");
-          if (
-            view.scene.kind === "delivered" &&
-            (view.verdictDialog === "accepted" || reviewing)
-          ) {
-            const accept = root?.querySelector<HTMLElement>(
-              "[data-delivered-accept]",
-            );
-            if (accept) return accept;
-          }
-          return root?.querySelector<HTMLElement>("[data-task-menu]");
-        }}
-      >
-        <div className={[dialogCss.body, dialogCss.verdictBody].join(" ")}>
-          <DialogTitle className={dialogCss.title}>{title}</DialogTitle>
-          <Verdict view={view} standalone onLeave={view.closeVerdictDialog} />
-        </div>
-        <DialogClose className={dialogCss.close} />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function TaskPage({
   props,
   paymentCapture,
@@ -268,6 +200,7 @@ function TaskPage({
   paymentCapture: DecisionCapture;
 }) {
   const view = useTask(props, paymentCapture);
+  const reviewDockActive = showsReviewDock(view);
   const { phone, scene, setTight } = view;
   const serverMarkup = useServerMarkup();
   const page = useRef<HTMLElement>(null);
@@ -350,6 +283,29 @@ function TaskPage({
     view.tight,
     view.verdict,
   ]);
+
+  useLayoutEffect(() => {
+    const pageEl = page.current;
+    if (!pageEl) return;
+    const dockEl = pageEl.querySelector<HTMLElement>("#task-review-dock");
+    if (!dockEl) {
+      pageEl.style.removeProperty("--task-review-dock-height");
+      return;
+    }
+    const measure = () => {
+      pageEl.style.setProperty(
+        "--task-review-dock-height",
+        `${String(dockEl.getBoundingClientRect().height)}px`,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(dockEl);
+    return () => {
+      observer.disconnect();
+      pageEl.style.removeProperty("--task-review-dock-height");
+    };
+  }, [phone, view.historyRequest, reviewDockActive]);
 
   useLayoutEffect(() => {
     if (!view.decidedNow) return;
@@ -457,7 +413,6 @@ function TaskPage({
       )}
     </ConfirmDialogPresence>
   );
-  const extraVerdict = <ExtraVerdict view={view} focusRoot={page} />;
   if (props.embedded) {
     const chip = scene.status && stylesFor[scene.status];
     const tone = chip?.statusTone === "quiet" ? "neutral" : chip?.statusTone;
@@ -684,7 +639,6 @@ function TaskPage({
           </Modal>
         )}
         {cancel}
-        {extraVerdict}
       </article>
     );
   }
@@ -701,10 +655,12 @@ function TaskPage({
       );
     return (
       <article ref={page} className={css.panelBody} data-task-panel="">
+        <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
         {!view.historyRequest &&
           view.stale &&
           !view.verdictDialog &&
+          !view.reviewOpen &&
           view.decisionAsk?.kind !== "verdict" &&
           (view.latestVersion !== undefined ||
             view.verdictConflict?.kind === "version_changed") && (
@@ -730,7 +686,7 @@ function TaskPage({
         )}
         {pinnedActions && <SidePanelActions main={pinnedActions} />}
         {cancel}
-        {extraVerdict}
+        <ReviewSheet view={view} />
         {detailed && <DetailsDrawer view={view} />}
       </article>
     );
@@ -738,10 +694,12 @@ function TaskPage({
 
   const content = (
     <>
+      <PhoneHeaderRow view={view} />
       <Header view={view} />
       {props.spaceBanner}
       {view.stale &&
         !view.verdictDialog &&
+        !view.reviewOpen &&
         !(
           view.decisionAsk?.kind === "verdict" &&
           (!phone || view.showDecision)
@@ -785,7 +743,8 @@ function TaskPage({
       )}
     </>
   );
-  const dock = phone && !view.historyRequest && (
+  const reviewDock = reviewDockActive ? <ReviewDock view={view} /> : null;
+  const dock = phone && !view.historyRequest && !reviewDock && (
     <Dock
       className={css.phoneDock}
       action={waiting}
@@ -839,6 +798,7 @@ function TaskPage({
       ref={page}
       className={css.page}
       data-task-view=""
+      data-review-dock={reviewDockActive || undefined}
       data-server-markup={serverMarkup || undefined}
       data-tight={view.tight || undefined}
       data-phone={phone || undefined}
@@ -856,16 +816,18 @@ function TaskPage({
             {additionalActions}
           </div>
           {dock}
+          {reviewDock}
         </>
       ) : (
         <>
           {content}
           {dock}
+          {reviewDock}
           {additionalActions}
         </>
       )}
       {cancel}
-      {extraVerdict}
+      <ReviewSheet view={view} />
       {detailed && <DetailsDrawer view={view} />}
     </article>
   );
