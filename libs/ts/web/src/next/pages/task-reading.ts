@@ -148,7 +148,13 @@ export function projectReading({
   const documents: Doc[] = [];
   const loaded = new Map<
     string,
-    { doc: Doc; starts: number[]; version: number; order: number }
+    {
+      doc: Doc;
+      starts: number[];
+      version: number;
+      order: number;
+      pre: boolean;
+    }
   >();
   for (const readingFile of readingFiles(result)) {
     const file = files.get(readingFile.id);
@@ -162,6 +168,7 @@ export function projectReading({
       starts,
       version: readingFile.version,
       order: documents.length - 1,
+      pre: preformattedKinds.has(file.kind),
     });
   }
 
@@ -195,6 +202,7 @@ export function projectReading({
       author: agent,
       label: `${agent} asks`,
       quote: passage.quote,
+      quotePre: file.pre,
       words: note.text,
     };
     let place = byBlock.get(key);

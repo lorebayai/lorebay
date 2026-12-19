@@ -24,6 +24,7 @@ export interface ReadingNote {
   label?: string;
   shortLabel?: string;
   quote?: string;
+  quotePre?: boolean;
   words?: string;
   reviewLine?: string;
   date?: string;
@@ -126,7 +127,10 @@ export function PassageNotes({
   return (
     <div className={css.notes}>
       {items.map(
-        ({ author, label, shortLabel, quote, words, date, age }, index) => (
+        (
+          { author, label, shortLabel, quote, quotePre, words, date, age },
+          index,
+        ) => (
           <Note
             key={index}
             author={author}
@@ -148,7 +152,11 @@ export function PassageNotes({
             }
             date={date}
           >
-            {quote && <q>{quote}</q>}
+            {quote && (
+              <span className={css.quote} data-pre={quotePre || undefined}>
+                {quote}
+              </span>
+            )}
             {words && <q>{words}</q>}
             {index === 0 && tools}
           </Note>
