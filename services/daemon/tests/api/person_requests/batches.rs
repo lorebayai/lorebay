@@ -690,10 +690,14 @@ fn assert_join_and_proposal_schemas(document: &Value) {
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve",
         "/v1/namespaces/{namespace}/requests/{request}/approve",
     ] {
-        let content = &document["paths"][path]["post"]["responses"]["202"]["content"];
+        let schema = &document["paths"][path]["post"]["responses"]["202"]["content"]["application/json"]
+            ["schema"];
+        let wrapper = schema["allOf"].as_array().expect(path);
+        let delivery_properties = wrapper[1]["properties"].as_object().expect(path);
+        assert!(delivery_properties.contains_key("session_start"), "{path}");
+        assert!(delivery_properties.contains_key("space_context"), "{path}");
         assert_eq!(
-            content["application/json"]["schema"]["$ref"],
-            "#/components/schemas/WaitingApprovalResponse",
+            wrapper[0]["$ref"], "#/components/schemas/WaitingApprovalResponse",
             "{path}"
         );
     }
