@@ -3,7 +3,7 @@ description: Installs proto and moon, and retries once when the moon download ti
 inputs:
   cache:
     description: Toggle caching of the toolchain directory.
-    default: 'true'
+    default: "true"
 runs:
   using: composite
   steps:
