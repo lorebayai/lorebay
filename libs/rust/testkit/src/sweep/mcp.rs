@@ -23,6 +23,7 @@ pub const TOOLS: &[&str] = &[
     "get_file",
     "get_file_url",
     "get_knowledge",
+    "get_personal_context",
     "get_request",
     "get_session_start",
     "get_space",
@@ -38,9 +39,11 @@ pub const TOOLS: &[&str] = &[
     "list_requests",
     "list_spaces",
     "list_tasks",
+    "propose_personal_context",
     "return_task",
     "review_task",
     "revise_request",
+    "set_personal_context",
     "start_task",
     "withdraw_request",
     "upload_file",
@@ -180,10 +183,14 @@ fn arguments(name: &str, target: &Target) -> Value {
         "start_task" | "create_task" | "change_task" | "finish_task" | "cancel_task" => {
             task_arguments(name, target)
         }
-        "get_space" | "list_members" | "list_tasks" | "list_files" | "list_knowledge"
-        | "list_requests" => {
-            json!({"space_id":target.space["id"]})
-        }
+        "get_personal_context"
+        | "get_space"
+        | "list_members"
+        | "list_tasks"
+        | "list_files"
+        | "list_knowledge"
+        | "list_requests" => json!({"space_id":target.space["id"]}),
+        "set_personal_context" | "propose_personal_context" => personal_context_arguments(target),
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
@@ -317,4 +324,12 @@ fn task_arguments(name: &str, target: &Target) -> Value {
         }
         _ => json!({"task_id":task_id, "reason":{"code":"not_needed", "words":"foreign cancel"}}),
     }
+}
+
+fn personal_context_arguments(target: &Target) -> Value {
+    json!({
+        "space_id": target.space["id"],
+        "text": "tenant-private-marker",
+        "revision": "00000000-0000-0000-0000-000000000000",
+    })
 }

@@ -19,6 +19,7 @@ mod idempotency;
 mod knowledge;
 mod people;
 mod person_requests;
+mod personal_context;
 mod task_lifecycle;
 mod task_review;
 mod update;

@@ -22,6 +22,7 @@ use super::idempotency::{Written, first_id, record_id, recorded, recorded_ids, w
 
 mod files;
 mod knowledge;
+mod personal_context;
 
 pub(super) async fn call(
     state: &LibraryState,
@@ -73,6 +74,15 @@ pub(super) async fn call(
         ToolName::WithdrawRequest => return knowledge::withdraw(state, caller, &arguments).await,
         ToolName::GetPersonRequest => {
             return knowledge::person_request(state, caller, &arguments).await;
+        }
+        ToolName::GetPersonalContext => {
+            return personal_context::get(state, caller, &arguments).await;
+        }
+        ToolName::SetPersonalContext => {
+            return personal_context::set(state, caller, &arguments).await;
+        }
+        ToolName::ProposePersonalContext => {
+            return personal_context::propose(state, caller, &arguments).await;
         }
     }?;
     Ok(CallToolResult::structured(result))

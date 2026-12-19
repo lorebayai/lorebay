@@ -1,6 +1,8 @@
 use lorebay_core::{
-    KnowledgeChanges, KnowledgeError, KnowledgeFilters, KnowledgeTarget, NewKnowledgeEntry,
-    PersonRequestContent, PersonRequestFilters, PersonRequestStatus, VersionedKnowledgeTarget,
+    FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, KnowledgeChanges, KnowledgeError, KnowledgeFilters,
+    KnowledgeTarget, NewKnowledgeEntry, PersonRequestContent, PersonRequestFilters,
+    PersonRequestStatus, ProposePersonalContextInput, SetPersonalContextInput,
+    VersionedKnowledgeTarget,
 };
 
 use super::Arguments;
@@ -132,5 +134,30 @@ impl Arguments {
             version,
         )
         .map_err(Into::into)
+    }
+
+    pub fn personal_context_selectors(&self) -> Vec<String> {
+        FORBIDDEN_PERSONAL_CONTEXT_SELECTORS
+            .iter()
+            .filter(|key| self.values.contains_key(**key))
+            .map(|key| (*key).to_owned())
+            .collect()
+    }
+
+    pub fn set_personal_context_input(&self) -> Result<SetPersonalContextInput, ToolError> {
+        Ok(SetPersonalContextInput::builder()
+            .proposal_id(self.optional_id("proposal_id"))
+            .revision(self.optional_string("revision"))
+            .selectors(self.personal_context_selectors())
+            .text(self.string("text")?)
+            .build())
+    }
+
+    pub fn propose_personal_context_input(&self) -> Result<ProposePersonalContextInput, ToolError> {
+        Ok(ProposePersonalContextInput::builder()
+            .revision(self.optional_string("revision"))
+            .selectors(self.personal_context_selectors())
+            .text(self.string("text")?)
+            .build())
     }
 }

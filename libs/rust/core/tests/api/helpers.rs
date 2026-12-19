@@ -4,7 +4,7 @@ use std::future::Future;
 use std::mem::take;
 use std::ops::{Bound, Range};
 use std::panic::{AssertUnwindSafe, resume_unwind};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -679,6 +679,13 @@ impl PersonalContextJournal for PersonalContextErasure {
 #[derive(Default)]
 pub struct JournalingBlobStore {
     entries: Mutex<BTreeMap<String, Bytes>>,
+    fail_append: AtomicBool,
+}
+
+impl JournalingBlobStore {
+    pub fn set_fail_append(&self, fail: bool) {
+        self.fail_append.store(fail, Ordering::Relaxed);
+    }
 }
 
 type BlobFut<'a, T> = BoxFuture<'a, Result<T, StorageError>>;
@@ -701,6 +708,9 @@ impl BlobStore for JournalingBlobStore {
         }
     }
     fn append_journal<'a>(&'a self, name: &'a str, entry: Bytes) -> BlobFut<'a, ()> {
+        if self.fail_append.load(Ordering::Relaxed) {
+            return Box::pin(async { Err(StorageError::Unsupported("journal append failed")) });
+        }
         self.entries
             .lock()
             .unwrap()

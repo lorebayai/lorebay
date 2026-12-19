@@ -55,9 +55,14 @@ returns whole-space active member counts on every page. Times are epoch
 milliseconds.
 
 On protocol versions with an initialization handshake, `initialize.instructions`
-introduces Lorebay and its rules on requests, decisions and writes. On
-2026-07-28, each successful `get_session_start` result opens with the same
-introduction as its first text content block.
+introduces Lorebay and its rules on requests, decisions, writes and Personal
+context. On 2026-07-28, each successful `get_session_start` result opens with
+the same introduction as its first text content block.
+
+`get_personal_context`, `set_personal_context` and `propose_personal_context`
+read, directly save or propose private Personal context per person and space,
+using route-only idempotency (storing no submitted text) and returning
+`Cache-Control: private, no-store`.
 
 `link_file` records or updates an external `http`/`https` link on a held
 working or waiting task. `list_files` pages a space's library (grouped by

@@ -7,6 +7,7 @@ use lorebay_storage::{
     ErasureRegistry, PurgeClass, Scope, ScopeKind, StorageError, covering_tombstones,
 };
 use lorebay_types::Secret;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
 use thiserror::Error;
@@ -135,6 +136,9 @@ pub struct GetPersonalContextResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposals: Option<Vec<PersonalContextProposal>>,
     pub revision: String,
+    #[builder(default = String::new())]
+    #[serde(skip_serializing)]
+    pub space_name: String,
     pub text: Option<String>,
     pub updated_at: Option<ApiTime>,
     pub writer: Option<PersonalContextWriter>,
@@ -163,6 +167,9 @@ pub struct SetPersonalContextResult {
     pub outcome: &'static str,
     pub removed: Vec<RemovedTextItem>,
     pub revision: String,
+    #[builder(default = String::new())]
+    #[serde(skip_serializing)]
+    pub space_name: String,
     pub updated_at: ApiTime,
     pub writer: PersonalContextWriter,
 }
@@ -206,6 +213,9 @@ pub struct ProposePersonalContextResult {
     pub proposal: PersonalContextProposal,
     pub removed: Vec<RemovedTextItem>,
     pub revision: String,
+    #[builder(default = String::new())]
+    #[serde(skip_serializing)]
+    pub space_name: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -784,6 +794,7 @@ async fn read_personal_context_in(
         disclosure: PERSONAL_CONTEXT_DISCLOSURE,
         proposals,
         revision: current_revision.to_string(),
+        space_name: authorized.space.name,
         text,
         updated_at,
         writer,
@@ -884,6 +895,7 @@ async fn apply_set_personal_context(
             outcome: "done",
             removed: sanitized.removed,
             revision: current_revision.to_string(),
+            space_name: locked.space.name,
             updated_at: ApiTime(existing.updated_at.with_timezone(&Utc)),
             writer,
         });
@@ -899,16 +911,17 @@ async fn persist_changed_personal_context(
     sanitized: SanitizedPersonalContext,
 ) -> Result<SetPersonalContextResult, PersonalContextError> {
     write.commit_agent_write_charge().await??;
-    let active_doc_exists = has_active_doc(&locked, current_revision);
     let active_proposal_exists = locked.proposals.iter().any(|row| {
         row.context_owner == locked.person.context_owner && row.revision == current_revision
     });
-    let needs_erasure = active_doc_exists || active_proposal_exists;
-    let registry = if needs_erasure {
-        Some(write.personal_context_erasure()?.registry().clone())
-    } else {
-        None
-    };
+    let needs_erasure = has_active_doc(&locked, current_revision) || active_proposal_exists;
+    let registry = needs_erasure
+        .then(|| {
+            write
+                .personal_context_erasure()
+                .map(|j| j.registry().clone())
+        })
+        .transpose()?;
     let now = stored_time(write.state().now_millis()?)?;
     let new_revision = Uuid::now_v7();
     let writer_agent_id = caller.agent_id();
@@ -916,19 +929,13 @@ async fn persist_changed_personal_context(
     let repo = PersonalContextRepository::builder()
         .connection(write.transaction())
         .build();
-    repo.upsert_doc(doc::ActiveModel {
-        id: Set(Uuid::now_v7()),
-        tenant_id: Set(keys.0),
-        space_id: Set(keys.1),
-        person_id: Set(keys.2),
-        context_owner: Set(locked.person.context_owner),
-        revision: Set(new_revision),
-        text: Set(sanitized.text),
-        writer_agent_id: Set(writer_agent_id),
-        approved_by_person_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-    })
+    repo.upsert_doc(doc_active_model(
+        keys,
+        (locked.person.context_owner, new_revision),
+        sanitized.text,
+        (writer_agent_id, None),
+        now,
+    ))
     .await?;
     if active_proposal_exists {
         repo.delete_proposals_for_revision(keys, (locked.person.context_owner, current_revision))
@@ -953,6 +960,7 @@ async fn persist_changed_personal_context(
         outcome: "done",
         removed: sanitized.removed,
         revision: new_revision.to_string(),
+        space_name: locked.space.name,
         updated_at: ApiTime(now.with_timezone(&Utc)),
         writer,
     })
@@ -1091,6 +1099,7 @@ async fn apply_propose_personal_context(
         proposal,
         removed: sanitized.removed,
         revision: current_revision.to_string(),
+        space_name: locked.space.name,
     })
 }
 
@@ -1156,19 +1165,13 @@ async fn apply_approve_personal_context_proposal(
     let repo = PersonalContextRepository::builder()
         .connection(write.transaction())
         .build();
-    repo.upsert_doc(doc::ActiveModel {
-        id: Set(Uuid::now_v7()),
-        tenant_id: Set(keys.0),
-        space_id: Set(keys.1),
-        person_id: Set(keys.2),
-        context_owner: Set(locked.person.context_owner),
-        revision: Set(new_revision),
-        text: Set(proposal.text.clone()),
-        writer_agent_id: Set(Some(proposal.writer_agent_id)),
-        approved_by_person_id: Set(Some(locked.person.id)),
-        created_at: Set(now),
-        updated_at: Set(now),
-    })
+    repo.upsert_doc(doc_active_model(
+        keys,
+        (locked.person.context_owner, new_revision),
+        proposal.text.clone(),
+        (Some(proposal.writer_agent_id), Some(locked.person.id)),
+        now,
+    ))
     .await?;
     repo.delete_proposals_for_revision(keys, (locked.person.context_owner, current_revision))
         .await?;
@@ -1265,6 +1268,28 @@ fn take_active_proposal(
         })
         .cloned()
         .ok_or(PersonalContextError::ProposalNotFound)
+}
+
+fn doc_active_model(
+    keys: (Uuid, Uuid, Uuid),
+    (context_owner, revision): (Uuid, Uuid),
+    text: String,
+    (writer_agent_id, approved_by_person_id): (Option<Uuid>, Option<Uuid>),
+    now: DateTimeWithTimeZone,
+) -> doc::ActiveModel {
+    doc::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        tenant_id: Set(keys.0),
+        space_id: Set(keys.1),
+        person_id: Set(keys.2),
+        context_owner: Set(context_owner),
+        revision: Set(revision),
+        text: Set(text),
+        writer_agent_id: Set(writer_agent_id),
+        approved_by_person_id: Set(approved_by_person_id),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
 }
 
 fn active_doc_row(locked: &LockedPersonalContext, current_revision: Uuid) -> Option<&doc::Model> {

@@ -10,14 +10,14 @@ use uuid::Uuid;
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody,
     CheckpointHeadline, CheckpointSteps, ConfidenceLevel, DecisionInput, DeclineTaskInput,
-    HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OpenNoteInput, OpenNoteKind, OrgRole,
-    PageArgument, PageOptions, PeopleListOptions, PeopleSort, ResultConfidence, ReturnTaskInput,
-    ReviewTaskInput, ReviewerRef, SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode,
-    TaskCancelReason, TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding,
-    TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery,
-    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
-    VerifiedItemInput, VerifyTaskInput, WriteOperation,
+    FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint,
+    OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions, PeopleListOptions, PeopleSort,
+    ResultConfidence, ReturnTaskInput, ReviewTaskInput, ReviewerRef, SpaceMemberFilters,
+    SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChangeError, TaskChanges,
+    TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup,
+    TaskGroupError, TaskGroupQuery, TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState, TaskStateError,
+    TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -695,10 +695,28 @@ pub(crate) fn validate_schema(
     if skips_paging(tool, caller, values) {
         errors.retain(|error| !PAGING_FIELDS.contains(&error.field.as_ref()));
     }
+    if skips_personal_context_fields(tool) {
+        errors.retain(|error| {
+            !FORBIDDEN_PERSONAL_CONTEXT_SELECTORS.contains(&error.field.as_ref())
+                && !(error.field == "revision" && error.code == "required")
+        });
+    }
     if !errors.is_empty() {
         return Err(ToolError::validation_fields(errors));
     }
     Ok(())
+}
+
+// Core checks personal-context selectors and missing revision after caller and space access.
+fn skips_personal_context_fields(tool: &RegisteredTool) -> bool {
+    matches!(
+        tool.handler,
+        ToolHandler::Core(
+            ToolName::GetPersonalContext
+                | ToolName::SetPersonalContext
+                | ToolName::ProposePersonalContext
+        )
+    )
 }
 
 // A preview ignores paging, and Core checks a history's once the caller may read the task.
