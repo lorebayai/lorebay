@@ -22,6 +22,7 @@ pub(crate) mod helpers;
 mod attribution;
 mod change;
 mod filters;
+mod passages;
 mod results;
 
 #[tokio::test]

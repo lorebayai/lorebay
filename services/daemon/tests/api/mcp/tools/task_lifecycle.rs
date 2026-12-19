@@ -335,7 +335,6 @@ async fn assert_final_readback(
         for item in deliverables {
             if let Some(map) = item.as_object_mut() {
                 map.remove("file_name");
-                map.remove("version");
             }
         }
     }
@@ -949,8 +948,8 @@ async fn assert_mcp_structured_readback(server: &Server, peer: &Value, task: &Va
         }],
         "verified_count": "0 of 1 checked",
         "open": [
-            {"kind": "note", "text": "Monitor logs", "if_happens": null, "checkpoint": cp_id},
-            {"kind": "watch_for", "text": "Queue depth", "if_happens": "Scale workers", "checkpoint": cp_id}
+            {"kind": "note", "text": "Monitor logs", "if_happens": null, "checkpoint": cp_id, "passage": null},
+            {"kind": "watch_for", "text": "Queue depth", "if_happens": "Scale workers", "checkpoint": cp_id, "passage": null}
         ],
         "next": "Run post-deploy check",
         "confidence": {"level": "medium", "reason": "Pending independent check"},

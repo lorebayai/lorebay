@@ -12,6 +12,7 @@ use super::people::people_names;
 use super::stored::{require_stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::task_leases::{TASK_FINISHED, TaskFinishDelivery, renew, task_event_with_delivery};
+use super::task_passages::check_passages;
 use super::task_result_sections::prepare_result_sections;
 use super::task_results::{promote_draft_to_done, upsert_draft_result};
 use super::task_review::{
@@ -340,8 +341,9 @@ pub(super) async fn apply_result(
     (key, now, sanitizer): (&str, i64, &mut TextSanitizer),
 ) -> Result<(), TaskError> {
     let prepared = prepare_result_sections(key, result, sanitizer)?;
+    let passage_file_ids = check_passages(transaction, task, &prepared.open).await?;
     task.result_headline = prepared.headline.clone();
-    upsert_draft_result(transaction, caller, task, prepared, now).await?;
+    upsert_draft_result(transaction, caller, task, (prepared, passage_file_ids), now).await?;
     bump_result_revision(task, now)?;
     Ok(())
 }

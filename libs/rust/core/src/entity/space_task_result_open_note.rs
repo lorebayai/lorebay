@@ -18,6 +18,12 @@ pub struct Model {
     pub text: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub if_happens: Option<String>,
+    pub passage_file_id: Option<Uuid>,
+    pub passage_version: Option<i64>,
+    pub passage_start: Option<i64>,
+    pub passage_end: Option<i64>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub passage_quote: Option<String>,
     pub checkpoint_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
 }

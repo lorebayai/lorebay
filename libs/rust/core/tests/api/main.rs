@@ -62,6 +62,7 @@ mod person_requests;
 )]
 mod personal_context;
 mod task_claims;
+mod task_passages;
 #[expect(
     clippy::unwrap_used,
     reason = "tenant foreign-key assertions fail the scenario"
@@ -518,6 +519,7 @@ async fn delete_task_keeps_rows_and_files_when_product_rolls_back() {
                 space: SPACE,
                 key: &agent_file.key,
                 range: None,
+                version: None,
             },
         )
         .await

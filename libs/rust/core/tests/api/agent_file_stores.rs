@@ -1868,6 +1868,7 @@ async fn assert_link_agent_read_and_refusals(
                 space: SPACE,
                 key: &file.key,
                 range: None,
+                version: None,
             },
         )
         .await

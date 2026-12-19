@@ -221,7 +221,7 @@ pub(super) async fn file_detail(
     })
 }
 
-const CURRENT_FILE_VERSION: u64 = 1;
+pub(super) const CURRENT_FILE_VERSION: u64 = 1;
 
 pub(super) fn file_summary(
     file: space_agent_file::Model,

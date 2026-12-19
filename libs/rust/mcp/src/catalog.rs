@@ -584,7 +584,7 @@ fn decline_task() -> (ToolName, Tool) {
 fn change_task() -> (ToolName, Tool) {
     tool(
         ToolName::ChangeTask,
-        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned, Done, Failed and Canceled tasks cannot be changed here (task.state_invalid); claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft; title-only edits leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title.",
+        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned, Done, Failed and Canceled tasks cannot be changed here (task.state_invalid); claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft; title-only edits leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), version, lines {start, end}, quote}: lines of one of the task's Markdown, plain text, code, JSON or CSV files at the version the result gives; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch or task.passage_out_of_range.",
         json!({
             "task_id":{"type":"string"},
             "title": task_title_schema(),
@@ -598,7 +598,7 @@ fn change_task() -> (ToolName, Tool) {
 fn finish_task() -> (ToolName, Tool) {
     tool(
         ToolName::FinishTask,
-        "End a held Working or Waiting task as done or failed using task_id (titles are changed through change_task; finished and Planned tasks return task.state_invalid). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title.",
+        "End a held Working or Waiting task as done or failed using task_id (titles are changed through change_task; finished and Planned tasks return task.state_invalid). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {file (file ID), version, lines {start, end}, quote}: lines of one of the task's Markdown, plain text, code, JSON or CSV files at the version the result gives; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch or task.passage_out_of_range.",
         json!({
             "task_id":{"type":"string"},
             "state":{"type":"string", "enum":["done", "failed"]},
@@ -677,7 +677,8 @@ fn task_result_schema() -> Value {
                     "properties":{
                         "kind":{"type":"string", "enum":["note", "watch_for"], "default":"note"},
                         "text":{"type":"string", "minLength":1},
-                        "if_happens":{"type":"string", "minLength":1}
+                        "if_happens":{"type":"string", "minLength":1},
+                        "passage":{"type":"object","properties":{"file":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1},"lines":{"type":"object","properties":{"start":{"type":"integer","minimum":1},"end":{"type":"integer","minimum":1}},"required":["start","end"],"additionalProperties":false},"quote":{"type":"string","minLength":1,"maxLength":300}},"required":["file","version","lines","quote"],"additionalProperties":false}
                     },
                     "required":["text"],
                     "additionalProperties":false
