@@ -29,6 +29,10 @@
   grid-template-columns: minmax(0, 38rem);
 }
 
+.split[data-empty] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .queue,
 .group {
   display: grid;

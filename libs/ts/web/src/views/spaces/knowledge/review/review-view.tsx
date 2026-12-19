@@ -422,7 +422,11 @@ function KnowledgeReview({
       </header>
       {spaceBanner}
       <OutcomeLine outcome={outcome} />
-      <div className={css.split} data-single={!current || undefined}>
+      <div
+        className={css.split}
+        data-single={!current || undefined}
+        data-empty={(!hasWaiting && !current) || undefined}
+      >
         <div className={css.queue}>
           {!hasWaiting && !current && (
             <PageListState
