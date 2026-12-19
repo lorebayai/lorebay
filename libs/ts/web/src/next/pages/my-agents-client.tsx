@@ -473,8 +473,6 @@ export function MyAgentsClient({
     model: FocusedRequestModel,
     version: number,
   ) => {
-    clearHoldTimer(id);
-    scheduledHolds.current.delete(id);
     const undone = await networkResult(
       () =>
         sendDecision(
@@ -489,6 +487,8 @@ export function MyAgentsClient({
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
       return;
     }
+    clearHoldTimer(id);
+    scheduledHolds.current.delete(id);
     clearDecision(id);
     void reloadAll();
   };
