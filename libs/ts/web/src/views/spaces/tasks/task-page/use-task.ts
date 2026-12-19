@@ -845,6 +845,7 @@ export function useTask(
 
   function openHistory(chapter: number) {
     setTab("result");
+    setDetailsOpen(false);
     openDecision(false);
     setChapterToken((token) => token + 1);
     props.onChapterChange(chapter);
