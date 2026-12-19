@@ -1,6 +1,10 @@
-import type { DecisionDetails } from "../../views/spaces/requests/request";
+import type {
+  DecisionDetails,
+  Outcome,
+} from "../../views/spaces/requests/request";
 import { answerRequestAction, decideApprovalAction } from "../actions/request";
 import type {
+  FocusedRequestHold,
   FocusedRequestModel,
   RequestWriteTarget,
 } from "./request-projection";
@@ -24,6 +28,28 @@ export type ClientHold = {
   optionLabel: string;
   until: number;
 };
+
+export function holdDelay(until: number) {
+  return Math.max(0, until - Date.now()) + 150;
+}
+
+export function clientHold(
+  hold: FocusedRequestHold | undefined,
+): ClientHold | undefined {
+  if (!hold) return undefined;
+  return {
+    optionId: hold.optionId,
+    optionLabel: hold.optionLabel,
+    until: Date.now() + hold.remainingMs,
+  };
+}
+
+export function holdOutcome(
+  hold: Pick<ClientHold, "optionLabel"> | undefined,
+  outcome: Outcome | undefined,
+): Outcome | undefined {
+  return hold ? { verb: "Answered", answer: hold.optionLabel } : outcome;
+}
 
 export type WriteIntent =
   | { kind: "undo"; version: number }
@@ -100,6 +126,13 @@ export function decisionIntent(
     return { kind: "decline", reason: declineReason || undefined, version };
   }
   return undefined;
+}
+
+export function undoIntent(
+  model: Pick<FocusedRequestModel, "decisionVersions">,
+): { kind: "undo"; version: number } | undefined {
+  const version = model.decisionVersions.answer;
+  return version === undefined ? undefined : { kind: "undo", version };
 }
 
 export async function sendDecision(

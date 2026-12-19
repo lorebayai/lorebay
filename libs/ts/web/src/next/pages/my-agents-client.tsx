@@ -5,6 +5,7 @@ import {
   startTransition,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -40,11 +41,16 @@ import {
 } from "./agents-data";
 import { networkResult } from "./network-result";
 import {
+  clientHold,
   decisionIntent,
+  holdDelay,
   holdFromResult,
+  holdOutcome,
   refreshErrorCodes,
   requestUnavailable,
   sendDecision,
+  undoIntent,
+  type ClientHold,
 } from "./request-decision";
 import {
   projectFocusedRequest,
@@ -53,10 +59,6 @@ import {
 import { useAgentDisconnect } from "./use-agent-disconnect";
 import { useAgentRoster } from "./use-agent-roster";
 import { usePhone } from "./use-phone";
-
-function holdDelay(until: number) {
-  return Math.max(0, until - Date.now()) + 150;
-}
 
 export type MyAgentsClientProps = {
   namespace: {
@@ -187,6 +189,8 @@ export function MyAgentsClient({
     useState<MyAgentsViewProps["selection"]>(null);
   const [decisions, setDecisions] = useState<Record<string, AgentDecision>>({});
   const holdTimers = useRef(new Map<string, number>());
+  const seededDecisions = useRef(new Set<string>());
+  const scheduledHolds = useRef(new Map<string, string>());
   useEffect(
     () => () => {
       for (const timer of holdTimers.current.values()) {
@@ -442,15 +446,119 @@ export function MyAgentsClient({
     });
   };
 
-  const scheduleReload = (id: string, until: number) => {
+  const clearHoldTimer = (id: string) => {
     const previous = holdTimers.current.get(id);
-    if (previous !== undefined) window.clearTimeout(previous);
+    if (previous !== undefined) {
+      window.clearTimeout(previous);
+      holdTimers.current.delete(id);
+    }
+  };
+
+  const scheduleReload = (id: string, until: number) => {
+    clearHoldTimer(id);
     const timer = window.setTimeout(() => {
       holdTimers.current.delete(id);
       void reloadAll();
     }, holdDelay(until));
     holdTimers.current.set(id, timer);
   };
+
+  const recordDecision = (id: string, decision: AgentDecision) => {
+    seededDecisions.current.delete(id);
+    setDecisions((current) => ({ ...current, [id]: decision }));
+  };
+
+  const undoHeldDecision = async (
+    id: string,
+    model: FocusedRequestModel,
+    version: number,
+  ) => {
+    clearHoldTimer(id);
+    scheduledHolds.current.delete(id);
+    const undone = await networkResult(
+      () =>
+        sendDecision(
+          model.writeTarget,
+          { kind: "undo", version },
+          newIdempotencyKey(),
+        ),
+      requestUnavailable,
+    );
+    if (!undone.ok) {
+      setReceipt(undone.detail ?? requestUnavailable);
+      if (refreshErrorCodes.has(undone.code)) void reloadAll();
+      return;
+    }
+    clearDecision(id);
+    void reloadAll();
+  };
+
+  const syncFetchedDecisions = useEffectEvent(() => {
+    const seeded = new Map<string, AgentDecision>();
+    const seededIds = new Set<string>();
+    const held = new Map<string, ClientHold>();
+    const holdKeys = new Map<string, string>();
+    for (const model of modelsById.values()) {
+      const hold =
+        model.status === "pending" ? clientHold(model.hold) : undefined;
+      const outcome = holdOutcome(hold, model.outcome);
+      if (!outcome) continue;
+      seededIds.add(model.id);
+      if (hold) {
+        held.set(model.id, hold);
+        holdKeys.set(
+          model.id,
+          `${hold.optionId}:${hold.optionLabel}:${String(model.hold?.remainingMs ?? 0)}`,
+        );
+      }
+      const version = hold ? undoIntent(model)?.version : undefined;
+      seeded.set(
+        model.id,
+        version !== undefined
+          ? {
+              outcome,
+              undo: () => {
+                void undoHeldDecision(model.id, model, version);
+              },
+            }
+          : { outcome },
+      );
+    }
+    const previousSeeded = seededDecisions.current;
+    setDecisions((current) => {
+      let changed = false;
+      const next: Record<string, AgentDecision> = {};
+      for (const [id, decision] of Object.entries(current)) {
+        if (seeded.has(id) || previousSeeded.has(id) || !modelsById.has(id)) {
+          changed = true;
+          continue;
+        }
+        next[id] = decision;
+      }
+      for (const [id, decision] of seeded) {
+        next[id] = decision;
+        changed = true;
+      }
+      return changed ? next : current;
+    });
+    seededDecisions.current = seededIds;
+    for (const [id, key] of holdKeys) {
+      if (scheduledHolds.current.get(id) === key) continue;
+      const hold = held.get(id);
+      if (!hold) continue;
+      scheduleReload(id, hold.until);
+      scheduledHolds.current.set(id, key);
+    }
+    for (const id of [...scheduledHolds.current.keys()]) {
+      if (holdKeys.has(id)) continue;
+      scheduledHolds.current.delete(id);
+      clearHoldTimer(id);
+    }
+  });
+
+  useEffect(() => {
+    syncFetchedDecisions();
+  }, [roster.facts.waitingRequests]);
 
   const onDecision: MyAgentsViewProps["onDecision"] = async (
     id,
@@ -475,77 +583,43 @@ export function MyAgentsClient({
     if (intent.kind === "option") {
       const hold = holdFromResult(result.value);
       if (hold) {
-        const undo = async () => {
-          const previous = holdTimers.current.get(id);
-          if (previous !== undefined) {
-            window.clearTimeout(previous);
-            holdTimers.current.delete(id);
-          }
-          const undone = await networkResult(
-            () =>
-              sendDecision(
-                model.writeTarget,
-                { kind: "undo", version: intent.version },
-                newIdempotencyKey(),
-              ),
-            requestUnavailable,
-          );
-          if (!undone.ok) {
-            setReceipt(undone.detail ?? requestUnavailable);
-            if (refreshErrorCodes.has(undone.code)) void reloadAll();
-            return;
-          }
-          clearDecision(id);
-          void reloadAll();
-        };
-        setDecisions((current) => ({
-          ...current,
-          [id]: {
-            outcome: { verb: "Answered", answer: hold.optionLabel },
-            undo: () => {
-              void undo();
-            },
+        recordDecision(id, {
+          outcome: { verb: "Answered", answer: hold.optionLabel },
+          undo: () => {
+            void undoHeldDecision(id, model, intent.version);
           },
-        }));
+        });
         scheduleReload(id, hold.until);
         return;
       }
-      setDecisions((current) => ({
-        ...current,
-        [id]: { outcome: { verb: "Answered", answer: intent.label } },
-      }));
+      recordDecision(id, {
+        outcome: { verb: "Answered", answer: intent.label },
+      });
       void reloadAll();
       return;
     }
     if (intent.kind === "text") {
-      setDecisions((current) => ({
-        ...current,
-        [id]: { outcome: { verb: "Answered", answer: intent.text } },
-      }));
+      recordDecision(id, {
+        outcome: { verb: "Answered", answer: intent.text },
+      });
       void reloadAll();
       return;
     }
     if (intent.kind === "approve") {
-      setDecisions((current) => ({
-        ...current,
-        [id]: {
-          outcome: { verb: "Approved", answer: model.request.question },
-        },
-      }));
+      recordDecision(id, {
+        outcome: { verb: "Approved", answer: model.request.question },
+      });
       void reloadAll();
       return;
     }
     if (intent.kind !== "decline") return;
-    setDecisions((current) => ({
-      ...current,
-      [id]: {
-        outcome: {
-          verb: "Declined",
-          answer: model.request.question,
-          message: intent.reason ? `Declined · ${intent.reason}` : undefined,
-        },
+    recordDecision(id, {
+      outcome: {
+        verb: "Declined",
+        answer: model.request.question,
+        message: intent.reason ? `Declined · ${intent.reason}` : undefined,
       },
-    }));
+    });
     void reloadAll();
   };
 

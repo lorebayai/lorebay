@@ -15,18 +15,19 @@ import {
 } from "../../views/spaces/requests/focused-request/focused-request-view";
 import { networkResult } from "./network-result";
 import {
+  clientHold,
   decisionIntent,
+  holdDelay,
   holdFromResult,
+  holdOutcome,
   refreshErrorCodes,
   requestUnavailable,
   sendDecision,
+  undoIntent,
   type ClientHold,
   type WriteIntent,
 } from "./request-decision";
-import type {
-  FocusedRequestHold,
-  FocusedRequestModel,
-} from "./request-projection";
+import type { FocusedRequestModel } from "./request-projection";
 import { usePhone } from "./use-phone";
 
 function normalizeAlreadyDecidedText(detail: string): string {
@@ -41,17 +42,6 @@ type FailedWrite = {
   idempotencyKey: string;
   detail: string;
 };
-
-function clientHold(
-  hold: FocusedRequestHold | undefined,
-): ClientHold | undefined {
-  if (!hold) return undefined;
-  return {
-    optionId: hold.optionId,
-    optionLabel: hold.optionLabel,
-    until: Date.now() + hold.remainingMs,
-  };
-}
 
 function sameWriteIntent(
   left: WriteIntent | undefined,
@@ -123,11 +113,10 @@ export function FocusedRequestClient({
 
   useEffect(() => {
     if (!hold) return;
-    const delay = Math.max(0, hold.until - Date.now()) + 150;
     const timer = setTimeout(() => {
       setHold(undefined);
       router.refresh();
-    }, delay);
+    }, holdDelay(hold.until));
     return () => {
       clearTimeout(timer);
     };
@@ -152,10 +141,7 @@ export function FocusedRequestClient({
   const currentModel = model;
   const activeHold = currentModel.status === "pending" ? hold : undefined;
   const outcome =
-    optimisticOutcome ??
-    (activeHold
-      ? { verb: "Answered", answer: activeHold.optionLabel }
-      : currentModel.outcome);
+    optimisticOutcome ?? holdOutcome(activeHold, currentModel.outcome);
 
   async function runWrite(intent: WriteIntent, idempotencyKey: string) {
     setBusy(true);
@@ -242,9 +228,9 @@ export function FocusedRequestClient({
   }
 
   function handleUndo() {
-    const version = currentModel.decisionVersions.answer;
-    if (!activeHold || busy || version === undefined) return;
-    submitIntent({ kind: "undo", version });
+    if (!activeHold || busy) return;
+    const intent = undoIntent(currentModel);
+    if (intent) submitIntent(intent);
   }
 
   function handleDecision(
