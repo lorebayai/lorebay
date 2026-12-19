@@ -1018,7 +1018,11 @@ export function filesResultTask(
 ): Task | undefined {
   if (!key) return;
   const attached = catalog.filter(
-    (file) => file.task === key && !file.parent && file.role !== "supporting",
+    (file) =>
+      file.task === key &&
+      !file.parent &&
+      !file.draft &&
+      file.role !== "supporting",
   );
   const lead =
     attached.find(({ review }) => review === "to-review") ??
