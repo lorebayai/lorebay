@@ -356,7 +356,11 @@ async fn preview_share(
             Ok(Some(body["preview"].clone()))
         }
         Err(Failure::Server { body, .. })
-            if body[CODE] == KNOWLEDGE_PATH_TAKEN
+            if body["status"] == 409
+                && matches!(
+                    body[CODE].as_str(),
+                    Some(KNOWLEDGE_PATH_TAKEN | CONTEXT_CHANGED)
+                )
                 && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
                     .await? =>
         {

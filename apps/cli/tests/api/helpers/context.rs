@@ -368,6 +368,30 @@ pub async fn assert_set_exit_8_replay(
     context_revision(server, space).await
 }
 
+pub fn propose_knowledge_args<'a>(
+    space: &'a str,
+    rev: &'a str,
+    (lines, path, summary): (&'a str, &'a str, &'a str),
+    extra: &[&'a str],
+) -> Vec<&'a str> {
+    let mut args = vec![
+        "context",
+        "propose-knowledge",
+        "--lines",
+        lines,
+        "--path",
+        path,
+        "--summary",
+        summary,
+        "--space",
+        space,
+        "--revision",
+        rev,
+    ];
+    args.extend_from_slice(extra);
+    args
+}
+
 pub fn format_offset_time(rfc3339: &str, east_seconds: i32) -> String {
     let parsed = DateTime::parse_from_rfc3339(rfc3339).unwrap();
     let offset = FixedOffset::east_opt(east_seconds).unwrap();

@@ -6,9 +6,9 @@ use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_agent_person_only_refusals, assert_approve_and_agreed_set,
     assert_json_error, assert_other_person_isolated, assert_set_exit_8_replay,
-    assert_set_stdin_and_file, assert_success, assert_tz_display, clear_cached_spaces,
-    context_revision, create, propose_context, run_in_home, save_agent_credentials, set_context,
-    show_context, team,
+    assert_set_stdin_and_file, assert_success, assert_tz_display, body, clear_cached_spaces,
+    context_revision, create, list_items, propose_context, propose_knowledge_args, run_in_home,
+    save_agent_credentials, set_context, show_context, team,
 };
 use crate::network::{FAIL_CONTEXT_WRITE_KEYED, LOSE_CONTEXT_DELETE, LOSE_CONTEXT_WRITE, Proxy};
 
@@ -169,29 +169,11 @@ async fn context_propose_approve_and_decline_manage_private_proposals() {
     server.login().await;
     let space = create(&server, "Annual plans").await;
     let rev0 = context_revision(&server, &space).await;
-    let p_args = [
-        "context",
-        "propose",
-        "--space",
-        &space,
-        "--revision",
-        &rev0,
-        "--text",
-        "No",
-        "--json",
-    ];
+    let base = ["--space", space.as_str(), "--revision", rev0.as_str()];
+    let p_args = [&["context", "propose", "--text", "No", "--json"][..], &base].concat();
     assert_json_error(&server.run(&p_args).await, 1, "knowledge.agent_only");
     let agent_home = save_agent_credentials(&server, "agent-home", &server.agent("Planner").await);
-    let prop_args = [
-        "context",
-        "propose",
-        "--space",
-        &space,
-        "--revision",
-        &rev0,
-        "--body-file",
-        "-",
-    ];
+    let prop_args = [&["context", "propose", "--body-file", "-"][..], &base].concat();
     let proposed = run_in_home(
         &server,
         &agent_home,
@@ -210,15 +192,7 @@ async fn context_propose_approve_and_decline_manage_private_proposals() {
     assert!(
         String::from_utf8_lossy(&show.stdout).contains(&format!("Proposed by Planner · {prop_id}"))
     );
-    let dec_args = [
-        "context",
-        "decline",
-        prop_id,
-        "--space",
-        &space,
-        "--revision",
-        &rev0,
-    ];
+    let dec_args = [&["context", "decline", prop_id][..], &base].concat();
     assert_eq!(
         server.run(&dec_args).await.stdout,
         b"Private proposal declined. Personal context unchanged.\n"
@@ -236,36 +210,26 @@ async fn context_propose_knowledge_previews_cancels_and_shares_lines() {
         .as_str()
         .unwrap()
         .to_owned();
-    let cancel_args = [
-        "context",
-        "propose-knowledge",
-        "--lines",
-        "2",
-        "--path",
-        "notes/beta.md",
-        "--summary",
-        "Beta summary",
-        "--space",
+    let cancel_args =
+        propose_knowledge_args(&space, &rev1, ("2", "notes/beta.md", "Beta summary"), &[]);
+    let cancelled = server.run(&cancel_args).await;
+    assert_eq!(cancelled.status.code(), Some(2));
+    let cancel_err = String::from_utf8_lossy(&cancelled.stderr);
+    for expected in [
+        "Path: notes/beta.md",
+        "Name: Beta.md",
+        "Audience:",
+        "Body:\nBeta",
+        "Run it again with --yes.",
+    ] {
+        assert!(cancel_err.contains(expected), "{cancel_err}");
+    }
+    let share_args = propose_knowledge_args(
         &space,
-        "--revision",
         &rev1,
-    ];
-    assert_eq!(server.run(&cancel_args).await.status.code(), Some(2));
-    let share_args = [
-        "context",
-        "propose-knowledge",
-        "--lines",
-        "1-2",
-        "--path",
-        "notes/team.md",
-        "--summary",
-        "Team sk-proj-0123456789abcdef",
-        "--space",
-        &space,
-        "--revision",
-        &rev1,
-        "--yes",
-    ];
+        ("1-2", "notes/team.md", "Team sk-proj-0123456789abcdef"),
+        &["--yes"],
+    );
     let shared = server.run(&share_args).await;
     assert_success(&shared);
     let stderr = String::from_utf8_lossy(&shared.stderr);
@@ -453,4 +417,57 @@ async fn context_refuses_other_person_proposal_and_agent_person_only_calls() {
     let prop_id = propose_context(&server, &agent_home, &space, &rev0, "Owner").await;
     assert_other_person_isolated(&server, &space, &prop_id).await;
     assert_agent_person_only_refusals(&server, &agent_home, &space, &rev0, &prop_id).await;
+}
+
+#[tokio::test]
+async fn context_propose_knowledge_exit_8_rerun_replays_after_edit() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Annual plans").await;
+    let rev0 = context_revision(&proxy.server, &space).await;
+    let rev1 = set_context(&proxy.server, &space, &rev0, "Alpha\nBeta").await["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pk = |l, p, s| propose_knowledge_args(&space, &rev1, (l, p, s), &["--yes", "--json"]);
+    assert_json_error(
+        &proxy.server.run(&pk("9", "notes/bad.md", "Bad")).await,
+        2,
+        "validation.failed",
+    );
+    let args = pk("1", "notes/share.md", "Share");
+    proxy
+        .fault
+        .store(FAIL_CONTEXT_WRITE_KEYED, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&args).await.status.code(), Some(8));
+    let previewed = proxy.server.run(&args).await;
+    assert_success(&previewed);
+    assert!(String::from_utf8_lossy(&previewed.stderr).contains("\"preview\""));
+    let lost = pk("2", "notes/lost.md", "Lost");
+    proxy.fault.store(LOSE_CONTEXT_WRITE, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&lost).await.status.code(), Some(8));
+    let pending_key = proxy.server.credentials()["pending"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    set_context(&proxy.server, &space, &rev1, "Alpha\nBeta\nEdited").await;
+    proxy.requests.lock().await.clear();
+    let replayed = proxy.server.run(&lost).await;
+    assert_success(&replayed);
+    assert!(replayed.stderr.is_empty());
+    assert_eq!(body(&replayed)["requests"][0]["key"], "R-2");
+    let reqs = proxy.requests.lock().await;
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0]["status"], 409);
+    assert_eq!(reqs[1]["key"], pending_key);
+    assert!(
+        proxy.server.credentials()["pending"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+    let list = proxy
+        .server
+        .run(&["request", "list", "--space", &space, "--json"])
+        .await;
+    assert_eq!(list_items(&list).len(), 2);
 }
