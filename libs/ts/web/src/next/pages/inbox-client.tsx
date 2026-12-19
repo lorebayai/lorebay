@@ -83,6 +83,8 @@ import {
   resolutionOutcome,
   reversalBinding,
   updateActivity,
+  withSettledProposals,
+  type SettledProposals,
 } from "./inbox-projection";
 import { networkResult } from "./network-result";
 
@@ -386,6 +388,9 @@ export function InboxClient({
   const [readOverrides, setReadOverrides] = useState<Record<string, boolean>>(
     {},
   );
+  const [settledProposals, setSettledProposals] = useState<SettledProposals>(
+    {},
+  );
   const sequence = useRef(0);
   const windowRead = useRef<"refresh" | "older" | undefined>(undefined);
   const focusSequence = useRef(0);
@@ -580,7 +585,13 @@ export function InboxClient({
     replaceOrigin();
   }, [data, scope]);
 
-  const focusedRequest = detail?.kind === "request" ? detail : undefined;
+  const focusedRequest = useMemo(
+    () =>
+      detail?.kind === "request"
+        ? withSettledProposals(detail, settledProposals)
+        : undefined,
+    [detail, settledProposals],
+  );
   const currentHold = focusedRequest?.row.hold;
   const activeClock = currentHold?.state === "held" ? currentHold : undefined;
   const clockRow = focusedRequest?.row.id;
@@ -811,6 +822,12 @@ export function InboxClient({
         setFailedWrites((previous) =>
           previous.filter((item) => item.accepted !== accepted),
         );
+        if (
+          intent.kind === "decision" &&
+          (intent.operation === "approve_knowledge" ||
+            intent.operation === "decline_knowledge")
+        )
+          void refresh(latest.current.filters);
         return false;
       }
       acceptedWrites.current.delete(accepted);
@@ -1108,13 +1125,36 @@ export function InboxClient({
         if (
           intent.operation === "approve_knowledge" ||
           intent.operation === "decline_knowledge"
-        )
+        ) {
+          const state =
+            intent.operation === "approve_knowledge" ? "approved" : "declined";
+          const review =
+            focusedRequest?.row.id === subject.id &&
+            focusedRequest.review &&
+            "value" in focusedRequest.review
+              ? focusedRequest.review.value
+              : undefined;
+          const proposal =
+            review?.kind === "knowledge"
+              ? review.proposals.find(
+                  ({ id, change }) =>
+                    id === binding.targetId && change.hash === binding.version,
+                )
+              : undefined;
+          if (proposal)
+            setSettledProposals((previous) => ({
+              ...previous,
+              [subject.id]: {
+                ...previous[subject.id],
+                [proposal.id]: { ...proposal, state },
+              },
+            }));
           setReceipt({
             row: subject.id,
             message: value.detail ?? "The decision was recorded.",
             refused: false,
           });
-        else applied = terminal;
+        } else applied = terminal;
       }
       void refresh(latest.current.filters);
     });

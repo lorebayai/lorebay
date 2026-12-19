@@ -1468,6 +1468,11 @@ const decisionStories = {
       "2 approved · 1 declined",
     ),
   },
+  "knowledge-change-approved": {
+    base: "knowledge-review",
+    outcome: decisionFixture("Approved", "1 Knowledge change"),
+  },
+  "knowledge-change-refused": { base: "knowledge-review" },
   "requesting-result-changes": { base: "result-review", reason: 0 },
   "declining-result": { base: "result-review", reason: 1 },
   "result-accepted": {

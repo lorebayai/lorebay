@@ -112,8 +112,7 @@ const proposer = z.discriminatedUnion("kind", [
   named.extend({ kind: z.literal("person") }),
   z.object({ kind: z.literal("lorebay") }),
 ]);
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- The schema defines the exported KnowledgeReview type.
-const batchProposal = requestKnowledgeReview
+export const knowledgeProposalReview = requestKnowledgeReview
   .extend({
     request: linked,
     entry: linked.extend({ path: z.string() }),
@@ -140,7 +139,7 @@ const batchProposal = requestKnowledgeReview
       (similar === undefined || written_for === null),
   );
 
-export type KnowledgeReview = z.output<typeof batchProposal>;
+export type KnowledgeReview = z.output<typeof knowledgeProposalReview>;
 
 const quoted = z.object({ quoted: z.string(), by: named });
 const goalText = z.object({

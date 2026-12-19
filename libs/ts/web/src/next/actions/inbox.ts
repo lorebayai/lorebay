@@ -455,12 +455,32 @@ async function prepareDecision(
   const { request, targetId, operation, bound, fields, undo } = intent;
   if (operation === "confirm_goal") changed();
   const row = await readFocusedRequest(scope.namespace, request);
-  if ((row.target?.id ?? row.id) !== targetId) changed();
+  const taskDecision =
+    operation === "accept_task" ||
+    operation === "return_task" ||
+    operation === "decline_task";
+  const knowledgeDecision =
+    operation === "approve_knowledge" || operation === "decline_knowledge";
+  if (knowledgeDecision) {
+    if (
+      row.state !== "open" ||
+      !row.space ||
+      !request.space ||
+      row.space.id !== request.space.id ||
+      row.space.slug !== request.space.slug ||
+      !row.words ||
+      !("proposals" in row.words) ||
+      !row.words.proposals.some(({ id }) => id === bound.proposal)
+    )
+      changed();
+  } else if ((row.target?.id ?? row.id) !== targetId) changed();
   const authorized = row.decisions.find(
     (decision) =>
       decision.operation === operation && sameBinding(decision.bound, bound),
   );
-  if (!authorized || requiresInboxHandoff(authorized)) changed();
+  if (knowledgeDecision) {
+    if (authorized && requiresInboxHandoff(authorized)) changed();
+  } else if (!authorized || requiresInboxHandoff(authorized)) changed();
   if (
     undo &&
     (operation !== "answer_request" ||
@@ -469,12 +489,6 @@ async function prepareDecision(
   )
     changed();
 
-  const taskDecision =
-    operation === "accept_task" ||
-    operation === "return_task" ||
-    operation === "decline_task";
-  const knowledgeDecision =
-    operation === "approve_knowledge" || operation === "decline_knowledge";
   const goalProposal =
     operation === "approve_goal" ||
     (operation === "decline_goal" && !!row.words && "proposals" in row.words);
@@ -482,15 +496,8 @@ async function prepareDecision(
   if (goalProposal && bound.goal !== row.target?.id) changed();
   const open = row.state === "open";
   const review =
-    open && (taskDecision || knowledgeDecision || goalProposal)
+    open && (taskDecision || goalProposal)
       ? await readInboxReview(scope.namespace, row)
-      : undefined;
-  const proposal =
-    review?.kind === "knowledge"
-      ? review.proposals.find(
-          ({ id, change }) =>
-            id === bound.proposal && change.hash === bound.hash,
-        )
       : undefined;
   if (open) {
     if (
@@ -503,14 +510,6 @@ async function prepareDecision(
       goalProposal &&
       review?.kind !== "goal" &&
       review?.kind !== "goal-terms"
-    )
-      changed();
-    if (
-      knowledgeDecision &&
-      (!proposal ||
-        proposal.state !== "open" ||
-        (operation === "approve_knowledge" &&
-          (!proposal.complete || proposal.rule_change || proposal.out_of_date)))
     )
       changed();
     if (!review && operation !== "answer_request" && request.space)
@@ -526,7 +525,7 @@ async function prepareDecision(
   if (taskDecline?.data === "duplicate" && !fields.ofKey && !fields.of)
     invalidTaskDecline("Enter another task’s key in this space.");
 
-  if (!undo) {
+  if (!undo && authorized) {
     const entered = {
       ...fields,
       of: fields.of ?? fields.ofKey,

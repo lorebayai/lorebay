@@ -241,6 +241,7 @@ function withAssignment(
     return request;
   });
 }
+const knowledgeChanged = "Proposal changed since you opened it.";
 const approvalChanged =
   "Tide changed the amount from $1,240 to $1,310. Decide again.";
 const spaces = Object.fromEntries(
@@ -499,12 +500,16 @@ export function InboxStory({
       ? {
           [preset.target]: approvalChanged,
         }
-      : state === "pick-error"
+      : state === "knowledge-change-refused"
         ? {
-            [preset.target]:
-              "“Use the Rule as written” wasn’t recorded. Pick again.",
+            [preset.target]: knowledgeChanged,
           }
-        : {},
+        : state === "pick-error"
+          ? {
+              [preset.target]:
+                "“Use the Rule as written” wasn’t recorded. Pick again.",
+            }
+          : {},
   );
   const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
   const [destination, setDestination] = useState<string>();

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
+import { knowledgeProposalReview } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
 
 const time = z.iso.datetime({ precision: 3 });
@@ -78,6 +79,31 @@ export const knowledgeWrite = z.union([
     removed: z.array(z.string()).default([]),
   }),
 ]);
+
+const meta = { surface: "web_api", caller: "web_session" } as const;
+
+const proposalLink = z.object({
+  id: z.string(),
+  key: z.string(),
+  short_link: z.string().nullable(),
+});
+const proposalGroup = z.object({
+  kind: z.enum(["batch", "folder"]),
+  section: z.enum(["waiting_on_you", "also_decide", "own_party"]),
+  title: z.string(),
+  request: proposalLink.optional(),
+  proposals: z.array(knowledgeProposalReview),
+});
+
+export const listKnowledgeProposals = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
+  input: scope.extend(paging.shape).extend({ batch: z.string().optional() }),
+  answer: page(proposalGroup).extend({
+    hidden_rules: z.number().int().nonnegative(),
+  }),
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export const listKnowledge = {
   method: "GET",
@@ -157,7 +183,6 @@ export const editKnowledge = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-const meta = { surface: "web_api", caller: "web_session" } as const;
 const nullableStr = z.string().nullable();
 const requestStatus = z.enum([
   "approved",
