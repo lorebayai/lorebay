@@ -17,7 +17,7 @@ use lorebay_http::{
 use lorebay_jobs::ProcessRole;
 use lorebay_problem::{ExitCodes, Problem};
 use lorebay_types::Surface;
-use lorebay_web_api::{WebApiState, file_routes, gated_routes, personal_context_routes};
+use lorebay_web_api::{WebApiState, file_routes};
 use tower::{ServiceExt, service_fn};
 use url::Url;
 
@@ -315,7 +315,6 @@ fn branches(
 
 fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut v1 = web_api_routes(state, listener)
-        .merge(personal_context_routes())
         .merge(discovery::routes())
         .merge(gate(
             Router::new().route(
@@ -346,7 +345,7 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut routes = lorebay_auth::routes()
-        .merge(gated_routes())
+        .merge(lorebay_web_api::routes())
         .merge(file_routes())
         .merge(previews::operation_routes(state))
         .merge(gate(

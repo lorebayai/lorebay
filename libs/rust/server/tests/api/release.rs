@@ -1510,6 +1510,14 @@ fn assert_documented_outcome(
             body["detail"],
             format!("This Lorebay server doesn't support {feature}.")
         );
+        if columns[1].contains("/personal-context") {
+            assert!(
+                response
+                    .to_ascii_lowercase()
+                    .contains("cache-control: private, no-store"),
+                "the 501 carries private cache headers: {response}"
+            );
+        }
     } else if let Some(status) = columns.get(4).filter(|&&flag| flag != "email") {
         assert!(
             response.starts_with(&format!("HTTP/1.1 {status} ")),
@@ -1664,12 +1672,12 @@ get /v1/namespaces/{namespace}/spaces/{space}/members web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/members web_api public
 delete /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public
 patch /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public
-get /v1/namespaces/{namespace}/spaces/{space}/personal-context - public
-post /v1/namespaces/{namespace}/spaces/{space}/personal-context - public
-delete /v1/namespaces/{namespace}/spaces/{space}/personal-context - public
-post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals - public
-post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/approve - public
-post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline - public
+get /v1/namespaces/{namespace}/spaces/{space}/personal-context web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/personal-context web_api public
+delete /v1/namespaces/{namespace}/spaces/{space}/personal-context web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/approve web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/requests web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/ask web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval web_api public
