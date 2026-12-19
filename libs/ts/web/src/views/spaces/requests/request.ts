@@ -1,7 +1,7 @@
 import { requestAddress } from "@lorebay/ui/widget-content";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
-import type { RequestKind } from "@lorebay/ui/request-chip";
+import { requestPhrase, type RequestKind } from "@lorebay/ui/request-chip";
 import type { DecisionReview } from "../../../api/decision-review";
 import type { OwnAgentApproval } from "./own-agent-approval/model";
 
@@ -12,7 +12,37 @@ export type Target = {
   title: string;
   href?: string;
   objectKey?: string;
+  /** Set for a Question or an Approval asked with no task or goal; `title` is then its asker's line. */
+  spaceOnly?: true;
 };
+
+export function spaceOnlyTarget(
+  spaceId: string,
+  asker: string,
+  kind: RequestKind,
+): Target {
+  const name = asker.trim();
+  return {
+    spaceId,
+    section: "tasks",
+    title: name ? `${name} ${requestPhrase(kind)}` : kind,
+    spaceOnly: true,
+  };
+}
+
+export function shownTarget(target: Target): Target | undefined {
+  return target.spaceOnly ? undefined : target;
+}
+
+export function requestByline(
+  request: Pick<Request, "asker" | "who" | "target">,
+): string {
+  return request.target.spaceOnly
+    ? request.target.title
+    : [request.who ?? request.asker, request.target.title]
+        .filter(Boolean)
+        .join(" · ");
+}
 
 export function ageText(minutes: number) {
   if (minutes >= 1440) return `${String(Math.floor(minutes / 1440))} d`;

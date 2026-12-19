@@ -101,6 +101,8 @@ export default async function RequestPage({
     canonical.search = new URL(address, host.bases.web).search;
     redirect(canonical.href);
   }
+  // The space root serves no Overview, so a request with no target shows its link notice here (addresses §5.14).
+  if (!req.target) return <LinkNoticePage />;
   const model = projectFocusedRequest(req, {
     webBase: host.bases.web,
     now,

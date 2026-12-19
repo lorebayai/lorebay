@@ -10,7 +10,9 @@ a row opens its decision with the target in view. The asker's recommended
 answer comes first and is filled. A pick stays in view with Undo for ten
 seconds, including after reloading, and records when that time passes.
 Goal kinds and You can also decide sit in the same list, and the pane's ⋯
-offers Hand off… and Answer later… where the request allows them.
+offers Hand off… and Answer later… where the request allows them. A
+question asked with no task or goal shows its space alone, with no target
+link, and its row names its asker.
 
 The chat hint sits under the question or approval actions when the request
 waits on the reader and they have a chat for it. The hint clears during Undo,
@@ -20,6 +22,7 @@ Stories in Storybook
 
 - Waiting on you, questions and results, then open the question
 - Waiting on you, every kind
+- Question · no target
 - Approval
 - You can also decide
 
@@ -102,3 +105,4 @@ Stories in Storybook
 
 - Waiting on you on a phone, questions and results, then open the question
 - Waiting on you on a phone, every kind
+- Question · no target · phone

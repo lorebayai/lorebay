@@ -171,7 +171,8 @@ pub struct ResolvedAgentRequest {
     pub space: Option<ResolvedRequestSpace>,
     pub state: String,
     pub asker: ResolvedRequestAsker,
-    pub target: ResolvedRequestTarget,
+    #[schema(required = true)]
+    pub target: Option<ResolvedRequestTarget>,
     #[schema(required = true)]
     pub words: Option<RequestWords>,
     pub resolution: RequestResolution,
@@ -708,37 +709,20 @@ fn map_resolved_agent_request(
         id: space.id,
         slug: space.slug,
     });
-    let target = match item.target {
-        Some(target) => ResolvedRequestTarget {
-            kind: target.kind,
-            id: target.id,
-            key: target.key,
-            title: target.title,
-            version: target.version.unwrap_or(1),
-        },
-        None => {
-            let agent_id = row
-                .requester_agent_id
-                .ok_or_else(|| anyhow::anyhow!("Agent join request has no agent"))?;
-            let title = item
-                .requester_agent_name
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("Agent join request has no agent name"))?;
-            ResolvedRequestTarget {
-                kind: "agent".to_owned(),
-                id: agent_id.to_string(),
-                key: None,
-                title,
-                version: 1,
-            }
-        }
-    };
+    let target = item.target.map(|target| ResolvedRequestTarget {
+        kind: target.kind,
+        id: target.id,
+        key: target.key,
+        title: target.title,
+        version: target.version.unwrap_or(1),
+    });
     let asker = match row.requester_agent_id {
         Some(agent_id) => ResolvedRequestAsker::Agent {
             id: agent_id.to_string(),
             name: item
                 .requester_agent_name
-                .unwrap_or_else(|| target.title.clone()),
+                .or_else(|| target.as_ref().map(|target| target.title.clone()))
+                .unwrap_or_default(),
             sponsor: row.requested_by.to_string(),
         },
         None => ResolvedRequestAsker::Person {

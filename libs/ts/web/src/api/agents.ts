@@ -155,13 +155,28 @@ const resolvedAgentRequest = z.object({
   verb: z.string(),
   space: z.object({ id: z.string(), slug: z.string() }).nullable(),
   state: z.string(),
-  target: z.object({
-    kind: z.string(),
-    id: z.string(),
-    key: z.string().nullable(),
-    title: z.string(),
-    version: z.int(),
-  }),
+  asker: z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("agent"),
+      id: z.string(),
+      name: z.string(),
+      sponsor: z.string(),
+    }),
+    z.object({
+      kind: z.literal("person"),
+      id: z.string(),
+      name: z.string(),
+    }),
+  ]),
+  target: z
+    .object({
+      kind: z.string(),
+      id: z.string(),
+      key: z.string().nullable(),
+      title: z.string(),
+      version: z.int(),
+    })
+    .nullable(),
   resolution: z.object({
     by: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
     resolved_at: timestamp,

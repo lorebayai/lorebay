@@ -6,6 +6,7 @@ import { routePath } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
 import {
   ageText,
+  spaceOnlyTarget,
   type Outcome,
   type Receipt,
   type Request,
@@ -156,11 +157,11 @@ function buildTarget(
       href,
     };
   }
-  return {
+  return spaceOnlyTarget(
     spaceId,
-    section: "tasks",
-    title: req.space ? "" : "Direct request",
-  };
+    req.requester_agent_name ?? req.requested_by,
+    requestKind(req.kind),
+  );
 }
 
 function buildStaleDecisionText(

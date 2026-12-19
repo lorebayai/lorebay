@@ -16,6 +16,7 @@ import {
 import {
   needsStepUp,
   requestHref,
+  shownTarget,
   type Decide,
   type Request,
 } from "../request";
@@ -298,7 +299,8 @@ function decisionsFor(
     return {
       yes: values ? `Approve ${values}` : "Approve",
       verb: "Approved",
-      answer: values || request.target.title,
+      answer:
+        values || (shownTarget(request.target)?.title ?? request.question),
       others: [
         {
           label: "Decline…",

@@ -27,9 +27,11 @@ import type {
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import {
   ageText,
+  spaceOnlyTarget,
   type Outcome,
   type Receipt,
   type Request,
+  type Target,
 } from "../../views/spaces/requests/request";
 import type { InboxDetail, InboxFocus, InboxScope } from "../actions/inbox";
 import type {
@@ -197,7 +199,7 @@ function shownTitle(row: InboxRequest) {
   if (isAgentJoin(row)) return agentJoinName(row);
   if (row.kind === "proposal")
     return knowledgeProposalName({ ...row, target: null });
-  return row.key ?? "";
+  return undefined;
 }
 
 export function requestView(
@@ -226,18 +228,18 @@ export function requestView(
             ? words.ask
             : "needs" in words
               ? words.needs
-              : shownTitle(row);
+              : (shownTitle(row) ?? "");
   const minutes = (now - Date.parse(row.asked_at)) / minute;
-  const target = focus?.target;
+  const focusTarget = focus?.target;
   const space = row.space;
   const scoped = space && { namespace: scope.namespace, space: space.slug };
   const href =
-    scoped && target
-      ? target.kind === "knowledge"
-        ? routePath("knowledge", { ...scoped, path: target.path })
-        : target.kind === "request"
-          ? routePath("request", { ...scoped, key: target.key })
-          : routePath(target.kind, { ...scoped, key: target.key })
+    scoped && focusTarget
+      ? focusTarget.kind === "knowledge"
+        ? routePath("knowledge", { ...scoped, path: focusTarget.path })
+        : focusTarget.kind === "request"
+          ? routePath("request", { ...scoped, key: focusTarget.key })
+          : routePath(focusTarget.kind, { ...scoped, key: focusTarget.key })
       : undefined;
   const section =
     row.target?.kind === "goal"
@@ -248,6 +250,16 @@ export function requestView(
   const requiresStepUp =
     focus?.canRead && row.decisions.some(requiresInboxHandoff);
   const askingPerson = row.asker.kind === "person";
+  const target: Target =
+    !row.target && row.kind !== "proposal" && !isAgentJoin(row)
+      ? spaceOnlyTarget(space?.id ?? "", row.asker.name ?? "", kind)
+      : {
+          spaceId: space?.id ?? "",
+          section,
+          title: shownTitle(row) ?? "",
+          href,
+          objectKey: row.target?.key ?? undefined,
+        };
   return {
     id: row.id,
     kind,
@@ -257,13 +269,7 @@ export function requestView(
     age: ageText(Math.floor(minutes)),
     minutes,
     question,
-    target: {
-      spaceId: space?.id ?? "",
-      section,
-      title: shownTitle(row),
-      href,
-      objectKey: row.target?.key ?? undefined,
-    },
+    target,
     targetRequestId: row.key ?? undefined,
     blocking: row.blocking,
     meanwhile: words.meanwhile,

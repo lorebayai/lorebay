@@ -249,7 +249,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         });
       });
 
-      await test.step("standalone space requests render at the request address and respect access controls", async () => {
+      await test.step("standalone space requests resolve to their canonical request address and refuse a non-decider", async () => {
         const focused = new FocusedRequestPage(
           session.page,
           org.web ?? discovery.bases.web,
@@ -274,22 +274,6 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
             values: [{ name: "Target", value: "Docs portal" }],
           }),
         );
-        const secondApproval = toolRecord<{ id: string; key: string }>(
-          await toolWrite(agent, "ask_approval", {
-            space_id: space.id,
-            to: spaces.items[0]?.caller_person_id,
-            action: "Announce release in changelog feed",
-            values: [{ name: "Channel", value: "Changelog" }],
-          }),
-        );
-        const reasonlessApproval = toolRecord<{ id: string; key: string }>(
-          await toolWrite(agent, "ask_approval", {
-            space_id: space.id,
-            to: spaces.items[0]?.caller_person_id,
-            action: "Update release tag index",
-            values: [{ name: "Tag", value: "v3.2.0" }],
-          }),
-        );
 
         const observerSession = await signIn(org, observer);
         const observerView = new FocusedRequestPage(
@@ -300,10 +284,6 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
           org.slug,
           space.slug,
           standaloneApproval.key,
-        );
-        await observerView.expectReadOnly(
-          "Publish v3.2 release notes publicly",
-          false,
         );
         cliRefusal(
           await observerSession.cli.run(
@@ -330,22 +310,6 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
             .locator('a[aria-current="page"]')
             .filter({ hasText: /^(Overview|Goals|Tasks|Knowledge)$/u }),
         ).toHaveCount(0);
-        await focused.holdQuestionOption("Archive old notes", false);
-        await session.page.reload();
-        await expect(
-          session.page.getByRole("button", { name: "Undo", exact: true }),
-        ).toBeVisible();
-        await focused.undoHeldQuestion(false);
-        await focused.answerInOwnWords(
-          "Archive notes older than two quarters after tagging.",
-          false,
-        );
-        await session.page.reload();
-        await expect(
-          session.page.getByText(
-            "Archive notes older than two quarters after tagging.",
-          ),
-        ).toBeVisible();
 
         await session.page.goto(
           focused.namespaceRequestAddress(org.slug, standaloneApproval.id).href,
@@ -354,31 +318,6 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
           focused.requestAddress(org.slug, space.slug, standaloneApproval.key)
             .href,
         );
-        await focused.approve(false);
-        await session.page.reload();
-        await expect(session.page.getByText(/Approved/i)).toBeVisible();
-
-        await focused.openSpaceRequest(
-          org.slug,
-          space.slug,
-          secondApproval.key,
-        );
-        await focused.decline("Wait for partner sign-off first.", false);
-        await session.page.reload();
-        await expect(session.page.getByText(/Declined/i)).toBeVisible();
-        await expect(
-          session.page.getByText("Wait for partner sign-off first."),
-        ).toBeVisible();
-
-        await focused.openSpaceRequest(
-          org.slug,
-          space.slug,
-          reasonlessApproval.key,
-        );
-        await focused.decline("", false);
-        await session.page.reload();
-        await expect(session.page.getByText(/declined/iu)).toBeVisible();
-        await expect(session.page.getByText(/“Declined”/u)).toHaveCount(0);
 
         const missingSpaceReq = await session.page.goto(
           focused.requestAddress(org.slug, space.slug, "R-99999").href,

@@ -12,6 +12,16 @@ export function knowledgeProposalName(request: {
   return `${request.requester_agent_name ?? request.requested_by} proposes ${changes}`;
 }
 
+/** Names a Question or an Approval by its asker, as a request with no target is named. */
+export function askedName(request: {
+  kind: string;
+  requested_by: string;
+  requester_agent_name: string | null;
+}): string | undefined {
+  if (request.kind !== "question" && request.kind !== "approval") return;
+  return `${request.requester_agent_name ?? request.requested_by}'s ${request.kind}`;
+}
+
 /** Names an agent's join request, with the space when it has one. */
 export function agentJoinName(request: {
   requester_agent_name: string | null;

@@ -73,7 +73,11 @@ import {
   InlineDecision,
   InlineDecisionEvidence,
 } from "../../spaces/requests/waiting-on-you/inline-decision";
-import type { Decide, Request } from "../../spaces/requests/request";
+import {
+  shownTarget,
+  type Decide,
+  type Request,
+} from "../../spaces/requests/request";
 import { RequestTarget } from "../../spaces/requests/request-target";
 import {
   DisconnectDialog,
@@ -402,6 +406,7 @@ function AgentRequest({
 }) {
   if (!phone)
     return <p className={styles.inlineQuestion}>{request.question}</p>;
+  const shown = shownTarget(request.target);
   const space = record.spaces.find(({ id }) => id === request.target.spaceId);
   return (
     <div className={styles.request}>
@@ -412,17 +417,21 @@ function AgentRequest({
         )}{" "}
         asks{"\u00a0"}· {request.age}
       </p>
-      <p className={styles.requestTarget}>
-        {space && `${space.name}\u00a0· `}
-        <RequestTarget
-          target={request.target}
-          navigation={
-            inlineAgentRequest(request)
-              ? navigation
-              : { ...navigation, restrictedTo: [] }
-          }
-        />
-      </p>
+      {(space || shown) && (
+        <p className={styles.requestTarget}>
+          {space && (shown ? `${space.name}\u00a0· ` : space.name)}
+          {shown && (
+            <RequestTarget
+              target={request.target}
+              navigation={
+                inlineAgentRequest(request)
+                  ? navigation
+                  : { ...navigation, restrictedTo: [] }
+              }
+            />
+          )}
+        </p>
+      )}
       <DialogTitle className={styles.question} render={<h2 />}>
         “{request.question}”
       </DialogTitle>
@@ -1079,15 +1088,19 @@ export function MyAgentsView({
     >
       <p className={styles.requestTarget}>
         {answer.name} asks{"\u00a0"}· {answer.request.age}
-        {"\u00a0· "}
-        <RequestTarget
-          target={answer.request.target}
-          navigation={
-            inlineAgentRequest(answer.request)
-              ? navigation
-              : { ...navigation, restrictedTo: [] }
-          }
-        />
+        {shownTarget(answer.request.target) && (
+          <>
+            {"\u00a0· "}
+            <RequestTarget
+              target={answer.request.target}
+              navigation={
+                inlineAgentRequest(answer.request)
+                  ? navigation
+                  : { ...navigation, restrictedTo: [] }
+              }
+            />
+          </>
+        )}
       </p>
       {answer.request.meanwhile && (
         <p className={styles.meanwhile}>

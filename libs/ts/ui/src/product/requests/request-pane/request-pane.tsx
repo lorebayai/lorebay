@@ -137,7 +137,7 @@ export function PhonePane({
 
 export type RequestRefProps = Omit<PartProps<"div">, "children"> & {
   space: { href: string; label: string };
-  target: { href: string; title: string; objectKey?: string };
+  target?: { href: string; title: string; objectKey?: string };
 };
 
 export function RequestRef({
@@ -155,18 +155,20 @@ export function RequestRef({
         children: (
           <>
             <Link href={space.href}>{space.label}</Link>
-            <span className={styles.referenceTarget}>
-              <Link href={target.href}>
-                {target.objectKey && (
-                  <>
-                    <span className={styles.referenceKey}>
-                      {target.objectKey}
-                    </span>{" "}
-                  </>
-                )}
-                {target.title}
-              </Link>
-            </span>
+            {target && (
+              <span className={styles.referenceTarget}>
+                <Link href={target.href}>
+                  {target.objectKey && (
+                    <>
+                      <span className={styles.referenceKey}>
+                        {target.objectKey}
+                      </span>{" "}
+                    </>
+                  )}
+                  {target.title}
+                </Link>
+              </span>
+            )}
           </>
         ),
       },
