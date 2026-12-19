@@ -229,9 +229,10 @@ async fn set_personal_context_secret_body_retry_and_key_reused() {
     pc_ok(&server, &agent, "set_personal_context", json!({
         "space_id": sid, "revision": rev0, "proposal_id": pid, "text": "Agreed text", "idempotency_key": key
     })).await;
-    let (_, retry) = call_pc(&server, &agent, "set_personal_context", json!({
+    let (headers, retry) = call_pc(&server, &agent, "set_personal_context", json!({
         "space_id": sid, "revision": rev0, "proposal_id": pid, "text": "Different secret body", "idempotency_key": key, "session_id": "fresh-replay-sess"
     })).await;
+    assert_eq!(headers[CACHE_CONTROL], "private, no-store");
     assert_eq!(
         retry["content"],
         json!([{"type": "text", "text": "Already recorded. Read Personal context again."}])

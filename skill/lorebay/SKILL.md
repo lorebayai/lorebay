@@ -116,8 +116,8 @@ Find a lost task ID, such as after compaction, from session start or by listing
 your own party's `working` and `waiting` tasks and recent `done` ones. Pick by
 title and last activity time, asking the person if unsure.
 
-After every task write, check the task title in the response to confirm the write
-went to the right task. When a write is refused:
+After every task write, check the task title in the response to confirm the
+write went to the right task. When a write is refused:
 
 - **Another agent holds the task:** tell the person who holds it. Record
   further work on your own task; a person's request does not transfer a hold.

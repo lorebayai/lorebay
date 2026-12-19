@@ -142,7 +142,7 @@ pub(super) fn get_personal_context() -> (ToolName, Tool) {
 pub(super) fn set_personal_context() -> (ToolName, Tool) {
     tool(
         ToolName::SetPersonalContext,
-        "Directly save your sponsoring person's private Personal context in a space by space_id, full replacement text, and current revision from get_personal_context. Keep unrelated lines intact and show the returned save disclosure. Save only when the person explicitly asks in the same private chat or clearly agrees to a pending proposal (passing its proposal_id and the exact proposed text; on a stale revision, read again and get a new choice rather than retrying without proposal_id). Never store transcripts, never open or cancel a task solely for Personal context, and never submit private text to shared Knowledge.",
+        "Directly save your sponsoring person's private Personal context in a space by space_id, full replacement text, and current revision from get_personal_context. Keep unrelated lines intact and show the save disclosure. Save only when the person explicitly asks in the same private chat or clearly agrees to a pending proposal (passing its proposal_id and the exact proposed text; on a stale revision, read again and get a new choice rather than retrying without proposal_id). Never store transcripts, never open or cancel a task solely for Personal context, and never submit private text to shared Knowledge.",
         json!({
             "space_id": space_id(),
             "text": {"type": "string"},
