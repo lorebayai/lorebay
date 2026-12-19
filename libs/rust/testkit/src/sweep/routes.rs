@@ -359,7 +359,7 @@ pub async fn provision(
     namespace: &OrgHandle,
 ) -> Result<Target> {
     let space = provision_space(server, owner, namespace).await?;
-    let (agent, join_code) =
+    let (agent, join_code, _) =
         provision_agent(server, owner, namespace, &space, "sweep-agent").await?;
     let task = tool(
         server,
@@ -620,7 +620,7 @@ pub(super) async fn provision_agent(
     namespace: &OrgHandle,
     space: &Value,
     name: &str,
-) -> Result<(TokenHandle, String)> {
+) -> Result<(TokenHandle, String, Value)> {
     let agent = server
         .host
         .mint_token(owner, namespace, AuthKind::AgentSignIn)
@@ -647,7 +647,7 @@ pub(super) async fn provision_agent(
         joined["outcome"] == "done" && joined["join"] == "joined",
         "fixture agent did not join: {joined}"
     );
-    Ok((agent, text(&prompt, "join_code")?.to_owned()))
+    Ok((agent, text(&prompt, "join_code")?.to_owned(), joined))
 }
 
 async fn provision_files(

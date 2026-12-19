@@ -25,12 +25,14 @@ pub async fn run(
     let pc = format!("{base}/personal-context");
     let members = format!("{base}/members");
     promote(server, &fixture.alice, &members, &fixture.bob, "owner").await?;
-    let (ben_agent, _) =
+    let (ben_agent, _, _) =
         provision_agent(server, &fixture.bob, org, &target.space, "ben-agent").await?;
     invisible(server, fixture, target, &pc, &ben_agent).await?;
     record(ledger, "invisible");
     identical_refusals(server, fixture, target, &pc, &ben_agent).await?;
     record(ledger, "identical_refusals");
+    super::same_space_mcp::run(server, fixture, org, (target, &pc), &ben_agent).await?;
+    record(ledger, "mcp");
     decide_race(server, fixture, target, &pc).await?;
     record(ledger, "decide_race");
     viewer(server, fixture, &pc, &members).await?;

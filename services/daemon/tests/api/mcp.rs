@@ -787,6 +787,11 @@ fn assert_agent_tools(tools: &[Value], core_count: usize) {
     assert_eq!(tools[core_count]["name"], "join_space");
     assert_eq!(tools[core_count + 1]["name"], "create_space");
     assert_eq!(tools[core_count + 2]["name"], "get_session_start");
+    assert!(
+        tools[core_count + 2]["description"]
+            .as_str()
+            .is_some_and(|description| description.contains("Personal context"))
+    );
     for tool in &tools[core_count..] {
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
         assert_eq!(

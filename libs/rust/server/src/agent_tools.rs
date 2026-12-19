@@ -63,7 +63,7 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
 
 fn start_tool(state: AuthState) -> McpTool {
     McpTool::builder().origin(lorebay_mcp::ToolOrigin::ServerBuiltIn).name("get_session_start")
-        .description("Read your identity, session binding, held tasks, waiting requests and space Rules and map. Supply agent_id to bind a carried agent to this session, and space_id for the session's space.")
+        .description("Read your identity, session binding, held tasks, waiting requests, space Rules, any Personal context for the space and its map. Supply agent_id to bind a carried agent to this session, and space_id for the session's space.")
         .input_schema(json!({"type":"object","properties":{"agent_id":{"type":"string","format":"uuid"},"session_id":{"type":"string"},"space_id":{"type":"string","format":"uuid"}},"additionalProperties":false}).as_object().cloned().unwrap_or_default())
         .handler(Arc::new(move |caller:Caller,value:Value|{let state=state.clone();async move {
             let args:StartArguments=serde_json::from_value(value).map_err(invalid_input)?;
