@@ -691,6 +691,7 @@ fn assert_mcp_revision_record(
     expected["from_task_id"] = from_task_id.clone();
     expected["was_outdated"] = json!(was_outdated);
     expected["proposal_id"] = web_record["proposals"][0]["id"].clone();
+    expected["decisions"] = json!([]);
     for child in expected["proposals"].as_array_mut().unwrap() {
         child["decisions"] = json!([]);
     }

@@ -372,7 +372,7 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
     let parent = &submitted[0];
     let entry = &parent.person_request.details.proposals[0].target;
     assert_eq!(entry.key.as_deref(), Some("K-1"));
-    assert!(entry.version.is_none());
+    assert_eq!(entry.version, Some(1));
     let lookup = KnowledgeTarget::new(None, Some(entry.id.clone()))?;
     assert_proposed_visibility(fixture, &lookup).await?;
     let taken = fixture
