@@ -1,0 +1,181 @@
+import type {
+  DecisionDetails,
+  Outcome,
+} from "../../views/spaces/requests/request";
+import { answerRequestAction, decideApprovalAction } from "../actions/request";
+import type {
+  FocusedRequestHold,
+  FocusedRequestModel,
+  RequestWriteTarget,
+} from "./request-projection";
+
+export const requestUnavailable =
+  "Lorebay couldn’t record that decision. Try again.";
+
+export const refreshErrorCodes = new Set([
+  "request.version_changed",
+  "request.already_decided",
+  "request.already_withdrawn",
+  "request.already_stale",
+  "access.forbidden",
+  "access.role_not_allowed",
+  "request.not_decider",
+  "not_found.generic",
+]);
+
+export type ClientHold = {
+  optionId: string;
+  optionLabel: string;
+  until: number;
+};
+
+export function holdDelay(until: number) {
+  return Math.max(0, until - Date.now()) + 150;
+}
+
+export function clientHold(
+  hold: FocusedRequestHold | undefined,
+): ClientHold | undefined {
+  if (!hold) return undefined;
+  return {
+    optionId: hold.optionId,
+    optionLabel: hold.optionLabel,
+    until: Date.now() + hold.remainingMs,
+  };
+}
+
+export function holdOutcome(
+  hold: Pick<ClientHold, "optionLabel"> | undefined,
+  outcome: Outcome | undefined,
+): Outcome | undefined {
+  return hold ? { verb: "Answered", answer: hold.optionLabel } : outcome;
+}
+
+export type WriteIntent =
+  | { kind: "undo"; version: number }
+  | { kind: "option"; optionId: string; label: string; version: number }
+  | { kind: "text"; text: string; version: number }
+  | { kind: "approve"; version: number }
+  | { kind: "decline"; reason?: string; version: number };
+
+export function holdFromResult(result: {
+  hold?:
+    | {
+        kind: string;
+        state: string;
+        option?: { id: string; label: string };
+        deadline?: string;
+        server_time?: string;
+      }
+    | null
+    | undefined;
+}): ClientHold | undefined {
+  const hold = result.hold;
+  if (
+    !hold ||
+    hold.kind !== "pick" ||
+    hold.state !== "held" ||
+    !hold.option ||
+    !hold.deadline ||
+    !hold.server_time
+  )
+    return undefined;
+  const remaining = Math.max(
+    0,
+    Date.parse(hold.deadline) - Date.parse(hold.server_time),
+  );
+  return {
+    optionId: hold.option.id,
+    optionLabel: hold.option.label,
+    until: Date.now() + remaining,
+  };
+}
+
+export function decisionIntent(
+  model: FocusedRequestModel,
+  verb: string,
+  answer: string,
+  details?: DecisionDetails,
+): WriteIntent | undefined {
+  if (!model.allowedVerbs.includes(verb)) return undefined;
+
+  if (verb === "Answered") {
+    const version = model.decisionVersions.answer;
+    if (version === undefined) return undefined;
+    const pickedOptionId = details?.pickedOptionId;
+    if (pickedOptionId !== undefined) {
+      return {
+        kind: "option",
+        optionId: pickedOptionId,
+        label: answer,
+        version,
+      };
+    }
+    return { kind: "text", text: answer, version };
+  }
+
+  if (verb === "Approved" || verb === "Declined") {
+    const declineReason =
+      verb === "Declined" ? details?.reason?.trim() : undefined;
+    const version =
+      verb === "Approved"
+        ? model.decisionVersions.approve
+        : model.decisionVersions.decline;
+    if (version === undefined) return undefined;
+    if (verb === "Approved") return { kind: "approve", version };
+    return { kind: "decline", reason: declineReason || undefined, version };
+  }
+  return undefined;
+}
+
+export function undoIntent(
+  model: Pick<FocusedRequestModel, "decisionVersions">,
+): { kind: "undo"; version: number } | undefined {
+  const version = model.decisionVersions.answer;
+  return version === undefined ? undefined : { kind: "undo", version };
+}
+
+export async function sendDecision(
+  writeTarget: RequestWriteTarget,
+  intent: WriteIntent,
+  idempotencyKey: string,
+) {
+  switch (intent.kind) {
+    case "undo":
+      return answerRequestAction({
+        ...writeTarget,
+        undo: true,
+        version: intent.version,
+        idempotencyKey,
+      });
+    case "option":
+      return answerRequestAction({
+        ...writeTarget,
+        option: intent.optionId,
+        version: intent.version,
+        idempotencyKey,
+      });
+    case "text":
+      return answerRequestAction({
+        ...writeTarget,
+        text: intent.text,
+        version: intent.version,
+        idempotencyKey,
+      });
+    case "approve":
+      return decideApprovalAction({
+        ...writeTarget,
+        operation: "approve_request",
+        version: intent.version,
+        idempotencyKey,
+      });
+    case "decline":
+      return decideApprovalAction({
+        ...writeTarget,
+        operation: "decline_request",
+        reason: intent.reason,
+        version: intent.version,
+        idempotencyKey,
+      });
+  }
+}

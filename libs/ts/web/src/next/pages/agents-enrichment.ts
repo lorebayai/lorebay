@@ -6,6 +6,11 @@ import {
   type ListedAgent,
 } from "../../api/agents";
 import type { Endpoint } from "../../api/endpoint";
+import {
+  getNamespacePersonRequest,
+  getPersonRequest,
+  type PersonRequestDetail,
+} from "../../api/requests";
 import { readTask, type TaskDetail } from "../../api/tasks";
 import { call } from "../../server/caller";
 import {
@@ -13,6 +18,7 @@ import {
   taskTitleKey,
   type AgentPageFacts,
 } from "./agents-data";
+import { isSupportedFocusedRequest } from "./request-projection";
 
 const requestWireWords = z
   .object({
@@ -37,6 +43,11 @@ const requestWireWords = z
   .optional();
 
 const requestWireRow = z.object({
+  id: z.string().min(1),
+  space: z
+    .object({ slug: z.string().min(1) })
+    .nullable()
+    .optional(),
   requester_agent_id: z.string().nullable().optional(),
   asker: z.object({ kind: z.string(), id: z.string() }).optional(),
   words: requestWireWords,
@@ -54,19 +65,6 @@ const listWaitingWire = {
     items: z.array(requestWireRow),
     also_decide: z.array(requestWireRow).optional(),
   }),
-  surface: "inbox",
-  caller: "web_session",
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
-const readSpaceRequestWire = {
-  method: "GET",
-  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
-  input: z.object({
-    namespace: z.string().min(1),
-    space: z.string().min(1),
-    request: z.string().min(1),
-  }),
-  answer: requestWireRow,
   surface: "inbox",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
@@ -107,18 +105,36 @@ function requestAgentId(row: RequestWireRow): string | undefined {
   return undefined;
 }
 
-function requestLine(words: RequestWireRow["words"]): string | undefined {
+async function readRequestDetail(
+  namespace: string,
+  request: string,
+  spaceSlug?: string | null,
+): Promise<PersonRequestDetail> {
+  return spaceSlug
+    ? call(getPersonRequest, { namespace, space: spaceSlug, request })
+    : call(getNamespacePersonRequest, { namespace, request });
+}
+
+function requestLine(
+  words: RequestWireRow["words"] | PersonRequestDetail["words"],
+): string | undefined {
   if (!words) return undefined;
-  return (
-    trimLine(words.question) ??
-    trimLine(words.needs) ??
-    trimLine(words.headline) ??
-    trimLine(words.action) ??
-    trimLine(words.ask) ??
-    trimLine(words.proposals?.[0]?.difference?.[0]) ??
-    trimLine(words.proposals?.[0]?.target?.key) ??
-    trimLine(words.checks?.[0]?.wording)
-  );
+  const candidates: (string | undefined)[] = [];
+  if ("question" in words) candidates.push(words.question);
+  if ("needs" in words) candidates.push(words.needs);
+  if ("headline" in words) candidates.push(words.headline);
+  if ("action" in words) candidates.push(words.action);
+  if ("ask" in words) candidates.push(words.ask);
+  if ("proposals" in words) {
+    candidates.push(words.proposals?.[0]?.difference?.[0]);
+    candidates.push(words.proposals?.[0]?.target?.key);
+  }
+  if ("checks" in words) candidates.push(words.checks?.[0]?.wording);
+  for (const value of candidates) {
+    const line = trimLine(value);
+    if (line) return line;
+  }
+  return undefined;
 }
 
 async function runBounded<T, R>(
@@ -141,16 +157,18 @@ async function runBounded<T, R>(
   return results;
 }
 
-/** Reads task titles, waiting questions, and disconnect actor names for a page of agents. */
+/** Reads task titles, waiting questions, requests, and disconnect actor names for a page of agents. */
 export async function readAgentPageFacts(
   namespaceSlug: string,
   items: readonly ListedAgent[],
   viewerPersonId?: string,
+  { requests = false }: { requests?: boolean } = {},
 ): Promise<AgentPageFacts> {
   if (!items.length) return emptyAgentPageFacts();
 
   const taskTitles: Record<string, string> = {};
   const waitingQuestions: Record<string, string> = {};
+  const waitingRequests: Record<string, PersonRequestDetail> = {};
   const actorNames: Record<string, string> = {};
 
   const uniqueTasks = new Map<
@@ -178,6 +196,15 @@ export async function readAgentPageFacts(
       (item.status === "waiting_on_you" || item.status === "waiting_on"),
   );
   const waitingAgentIds = new Set(waitingAgents.map(({ id }) => id));
+  const waitingOnYou = new Set(
+    items
+      .filter(
+        (item) =>
+          item.disconnected === null && item.status === "waiting_on_you",
+      )
+      .map(({ id }) => id),
+  );
+  const waitingRows = new Map<string, RequestWireRow>();
 
   const missingActors = new Set<string>();
   const queueActor = (actor: string | null | undefined, item: ListedAgent) => {
@@ -238,9 +265,13 @@ export async function readAgentPageFacts(
           const agentId = requestAgentId(req);
           if (!agentId) continue;
           if (!waitingAgentIds.has(agentId)) continue;
-          if (waitingQuestions[agentId]) continue;
-          const line = requestLine(req.words);
-          if (line) waitingQuestions[agentId] = line;
+          if (!waitingQuestions[agentId]) {
+            const line = requestLine(req.words);
+            if (line) waitingQuestions[agentId] = line;
+          }
+          if (waitingOnYou.has(agentId) && !waitingRows.has(agentId)) {
+            waitingRows.set(agentId, req);
+          }
         }
       } catch {
         // Leave partial questions unset when inbox waiting read is refused.
@@ -276,6 +307,34 @@ export async function readAgentPageFacts(
     })(),
   ]);
 
+  if (requests && waitingRows.size) {
+    const fetched = await runBounded(
+      [...waitingRows.entries()],
+      6,
+      async ([agentId, row]) => {
+        try {
+          const detail = await readRequestDetail(
+            namespaceSlug,
+            row.id,
+            row.space?.slug,
+          );
+          return { agentId, detail };
+        } catch {
+          return undefined;
+        }
+      },
+    );
+    for (const hit of fetched) {
+      if (!hit) continue;
+      if (
+        isSupportedFocusedRequest(hit.detail) &&
+        hit.detail.status === "pending"
+      ) {
+        waitingRequests[hit.agentId] = hit.detail;
+      }
+    }
+  }
+
   const fallbackRequests: {
     agentId: string;
     spaceSlug: string;
@@ -299,28 +358,38 @@ export async function readAgentPageFacts(
   if (fallbackRequests.length) {
     const fetched = await runBounded(fallbackRequests, 6, async (target) => {
       try {
-        const req = await call(readSpaceRequestWire, {
-          namespace: namespaceSlug,
-          space: target.spaceSlug,
-          request: target.requestId,
-        });
-        return { agentId: target.agentId, req };
+        const detail = await readRequestDetail(
+          namespaceSlug,
+          target.requestId,
+          target.spaceSlug,
+        );
+        return { agentId: target.agentId, detail };
       } catch {
         return undefined;
       }
     });
     for (const hit of fetched) {
       if (!hit || waitingQuestions[hit.agentId]) continue;
-      const agentId = requestAgentId(hit.req);
+      const agentId = hit.detail.requester_agent_id;
       if (agentId && agentId !== hit.agentId) continue;
-      const line = requestLine(hit.req.words);
+      const line = requestLine(hit.detail.words);
       if (line) waitingQuestions[hit.agentId] = line;
+      if (
+        requests &&
+        waitingOnYou.has(hit.agentId) &&
+        !waitingRequests[hit.agentId] &&
+        isSupportedFocusedRequest(hit.detail) &&
+        hit.detail.status === "pending"
+      ) {
+        waitingRequests[hit.agentId] = hit.detail;
+      }
     }
   }
 
   return {
     taskTitles,
     waitingQuestions,
+    waitingRequests,
     actorNames,
   };
 }

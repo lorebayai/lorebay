@@ -148,7 +148,9 @@ export async function GET(request: Request): Promise<Response> {
     const [facts, disconnectedCount] = await Promise.all([
       registryScope
         ? Promise.resolve(undefined)
-        : readAgentPageFacts(record.slug, page.items, viewerId),
+        : readAgentPageFacts(record.slug, page.items, viewerId, {
+            requests: true,
+          }),
       parsedRegistryQuery && !cursor && !resolvedRequestsCursor
         ? countDisconnectedAgents(
             record.slug,

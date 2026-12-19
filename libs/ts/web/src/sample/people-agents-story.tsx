@@ -1,4 +1,4 @@
-import { FrameWebBase } from "../shell/app-frame";
+import { AppFrame, FrameWebBase } from "../shell/app-frame";
 import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
 import { matchRoute, routePath } from "../routes";
@@ -155,7 +155,15 @@ function startingSelection(
     ].includes(mode)
   )
     return { kind: "join" };
-  if (["default", "waiting", "own-page", "answer-held"].includes(mode))
+  if (
+    [
+      "default",
+      "waiting",
+      "own-page",
+      "approval-no-task",
+      "answer-held",
+    ].includes(mode)
+  )
     return { kind: "request", id: launchRequestId };
   return null;
 }
@@ -357,21 +365,26 @@ function acceptedAgentSubject(
   verb = "Answered",
 ): AgentAnswerSubject | undefined {
   const request = record.request;
-  if (!request || !request.target.objectKey || !request.target.href) return;
-  const target = matchRoute(request.target.href)?.params;
-  if (
-    !target ||
-    target.namespace !== world.org.slug ||
-    target.space !== request.target.spaceId ||
-    target.key !== request.target.objectKey
-  )
-    return;
+  if (!request) return;
   const action = decisionActions(request).inline[verb];
   if (!action || action.targetId !== request.id) return;
+  if (request.target.href) {
+    const target = matchRoute(request.target.href)?.params;
+    if (
+      !target ||
+      !request.target.objectKey ||
+      target.namespace !== world.org.slug ||
+      target.space !== request.target.spaceId ||
+      target.key !== request.target.objectKey
+    )
+      return;
+  } else if (request.kind !== "Approval") return;
+  const spaceId = request.target.spaceId || record.spaces[0]?.id;
+  if (!spaceId) return;
   return {
-    namespace: target.namespace,
-    spaceId: request.target.spaceId,
-    recordId: request.target.objectKey,
+    namespace: world.org.slug,
+    spaceId,
+    recordId: request.target.objectKey ?? spaceId,
     agentId: record.id,
     requestId: request.id,
     version: action.version,
@@ -752,7 +765,11 @@ export function PeopleAgentsStory({
     if (!ownsOrganization || !canWrite) return false;
     const record = records.find(({ request }) => request?.id === id);
     if (!requestSession || !reader) {
-      const subject = record && acceptedAgentSubject(record, actorId);
+      const subject =
+        record &&
+        (acceptedAgentSubject(record, actorId) ??
+          acceptedAgentSubject(record, actorId, "Approved") ??
+          acceptedAgentSubject(record, actorId, "Declined"));
       return (
         !!subject &&
         record.connection === "live" &&
@@ -774,7 +791,10 @@ export function PeopleAgentsStory({
   for (const record of records) {
     const request = record.request;
     if (!request) continue;
-    const subject = acceptedAgentSubject(record, actorId);
+    const subject =
+      acceptedAgentSubject(record, actorId) ??
+      acceptedAgentSubject(record, actorId, "Approved") ??
+      acceptedAgentSubject(record, actorId, "Declined");
     const accepted =
       subject && answerStore.agentAnswers[agentAnswerKey(subject)];
     if (accepted) {
@@ -948,7 +968,7 @@ export function PeopleAgentsStory({
     ),
     webBase,
   );
-  const framed = me.linksToMe(
+  const view = (
     <MyAgentsView
       key={organization}
       frame={mountedFrame}
@@ -1175,7 +1195,12 @@ export function PeopleAgentsStory({
       myAgentsBand={myAgentsBand}
       myAgentsSetupLine={myAgentsSetupLine}
       agentRefusalEnd={agentRefusalEnd}
-    />,
+    />
+  );
+  const framed = me.linksToMe(
+    <AppFrame {...mountedFrame} area="agents" hideDesktopHeader>
+      {view}
+    </AppFrame>,
   );
   return (
     <SpaceStoryLinks navigate={me.navigatePackage}>{framed}</SpaceStoryLinks>

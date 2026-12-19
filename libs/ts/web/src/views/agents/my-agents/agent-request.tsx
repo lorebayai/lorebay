@@ -20,6 +20,7 @@ export function inlineAgentRequest(request: Request) {
   if (needsStepUp(request)) return request;
   if (request.kind === "Question")
     return request.options ? request : { ...request, options: [] };
+  if (request.kind === "Approval") return request;
 }
 
 export function AgentFocusedRequest({

@@ -5,6 +5,7 @@ import {
   startTransition,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import {
 import type { AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
+import { newIdempotencyKey } from "../../shell/action-result";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
 import {
@@ -21,6 +23,7 @@ import {
   type MyAgentsViewProps,
 } from "../../views/agents/my-agents/my-agents-view";
 import type {
+  AgentDecision,
   AgentOrder,
   AgentRecord,
 } from "../../views/agents/my-agents/model";
@@ -36,6 +39,23 @@ import {
   type AgentPageFacts,
   type AgentsQuery,
 } from "./agents-data";
+import { networkResult } from "./network-result";
+import {
+  clientHold,
+  decisionIntent,
+  holdDelay,
+  holdFromResult,
+  holdOutcome,
+  refreshErrorCodes,
+  requestUnavailable,
+  sendDecision,
+  undoIntent,
+  type ClientHold,
+} from "./request-decision";
+import {
+  projectFocusedRequest,
+  type FocusedRequestModel,
+} from "./request-projection";
 import { useAgentDisconnect } from "./use-agent-disconnect";
 import { useAgentRoster } from "./use-agent-roster";
 import { usePhone } from "./use-phone";
@@ -165,6 +185,21 @@ export function MyAgentsClient({
   }
   const shownQuery = queryState.shown;
   const [receipt, setReceipt] = useState<string>();
+  const [selection, setSelection] =
+    useState<MyAgentsViewProps["selection"]>(null);
+  const [decisions, setDecisions] = useState<Record<string, AgentDecision>>({});
+  const holdTimers = useRef(new Map<string, number>());
+  const seededDecisions = useRef(new Set<string>());
+  const scheduledHolds = useRef(new Map<string, string>());
+  useEffect(
+    () => () => {
+      for (const timer of holdTimers.current.values()) {
+        window.clearTimeout(timer);
+      }
+      holdTimers.current.clear();
+    },
+    [],
+  );
   const pendingQuery = useRef(shownQuery);
   const lastNavKey = useRef(searchKey(initialQuery, preservedNamespace));
   const nextSeq = useRef(0);
@@ -306,9 +341,33 @@ export function MyAgentsClient({
     webBase,
     facts: roster.facts,
   };
-  const liveRecords = roster.liveItems.map(
-    (item) => agentRow(item, formatOptions).record,
-  );
+  const modelsByAgent = new Map<string, FocusedRequestModel>();
+  const modelsById = new Map<string, FocusedRequestModel>();
+  for (const [agentId, detail] of Object.entries(
+    roster.facts.waitingRequests,
+  )) {
+    const model = projectFocusedRequest(detail, {
+      webBase,
+      now: roster.nowMs,
+      timeZone,
+      namespace: namespace.slug,
+      reader: viewerId,
+    });
+    modelsByAgent.set(agentId, model);
+    modelsById.set(model.id, model);
+  }
+  const liveRecords = roster.liveItems.map((item) => {
+    const record = agentRow(item, formatOptions).record;
+    if (item.status !== "waiting_on_you") return record;
+    const model = modelsByAgent.get(item.id);
+    return model
+      ? { ...record, request: { ...model.request, id: model.id } }
+      : record;
+  });
+  const effectiveSelection =
+    selection?.kind === "request" && !modelsById.has(selection.id)
+      ? null
+      : selection;
   const historyRecords = roster.historyItems.flatMap((item) => {
     const mapped = agentRow(item, formatOptions);
     if (!mapped.historyLine) return [];
@@ -356,12 +415,212 @@ export function MyAgentsClient({
     ? "offline-cached"
     : "ready";
 
-  const onSelection: MyAgentsViewProps["onSelection"] = (selection) => {
-    if (selection?.kind !== "agent") return;
-    const found =
-      liveRecords.find(({ id }) => id === selection.id) ??
-      historyRecords.find(({ id }) => id === selection.id);
-    if (found) openAgentPage(found.name);
+  const onSelection: MyAgentsViewProps["onSelection"] = (next) => {
+    if (next?.kind === "agent") {
+      const found =
+        liveRecords.find(({ id }) => id === next.id) ??
+        historyRecords.find(({ id }) => id === next.id);
+      if (found) openAgentPage(found.name);
+      return;
+    }
+    if (next?.kind === "join") return;
+    setSelection(next);
+  };
+
+  const canAnswer = (id: string) => {
+    const model = modelsById.get(id);
+    return Boolean(
+      model &&
+      model.status === "pending" &&
+      model.allowedVerbs.length > 0 &&
+      !roster.offline,
+    );
+  };
+
+  const clearDecision = (id: string) => {
+    setDecisions((current) => {
+      if (!current[id]) return current;
+      return Object.fromEntries(
+        Object.entries(current).filter(([key]) => key !== id),
+      );
+    });
+  };
+
+  const clearHoldTimer = (id: string) => {
+    const previous = holdTimers.current.get(id);
+    if (previous !== undefined) {
+      window.clearTimeout(previous);
+      holdTimers.current.delete(id);
+    }
+  };
+
+  const scheduleReload = (id: string, until: number) => {
+    clearHoldTimer(id);
+    const timer = window.setTimeout(() => {
+      holdTimers.current.delete(id);
+      void reloadAll();
+    }, holdDelay(until));
+    holdTimers.current.set(id, timer);
+  };
+
+  const recordDecision = (id: string, decision: AgentDecision) => {
+    seededDecisions.current.delete(id);
+    setDecisions((current) => ({ ...current, [id]: decision }));
+  };
+
+  const undoHeldDecision = async (
+    id: string,
+    model: FocusedRequestModel,
+    version: number,
+  ) => {
+    const undone = await networkResult(
+      () =>
+        sendDecision(
+          model.writeTarget,
+          { kind: "undo", version },
+          newIdempotencyKey(),
+        ),
+      requestUnavailable,
+    );
+    if (!undone.ok) {
+      setReceipt(undone.detail ?? requestUnavailable);
+      if (refreshErrorCodes.has(undone.code)) void reloadAll();
+      return;
+    }
+    clearHoldTimer(id);
+    scheduledHolds.current.delete(id);
+    clearDecision(id);
+    void reloadAll();
+  };
+
+  const syncFetchedDecisions = useEffectEvent(() => {
+    const seeded = new Map<string, AgentDecision>();
+    const seededIds = new Set<string>();
+    const held = new Map<string, ClientHold>();
+    const holdKeys = new Map<string, string>();
+    for (const model of modelsById.values()) {
+      const hold =
+        model.status === "pending" ? clientHold(model.hold) : undefined;
+      const outcome = holdOutcome(hold, model.outcome);
+      if (!outcome) continue;
+      seededIds.add(model.id);
+      if (hold) {
+        held.set(model.id, hold);
+        holdKeys.set(
+          model.id,
+          `${hold.optionId}:${hold.optionLabel}:${String(model.hold?.remainingMs ?? 0)}`,
+        );
+      }
+      const version = hold ? undoIntent(model)?.version : undefined;
+      seeded.set(
+        model.id,
+        version !== undefined
+          ? {
+              outcome,
+              undo: () => {
+                void undoHeldDecision(model.id, model, version);
+              },
+            }
+          : { outcome },
+      );
+    }
+    const previousSeeded = seededDecisions.current;
+    setDecisions((current) => {
+      let changed = false;
+      const next: Record<string, AgentDecision> = {};
+      for (const [id, decision] of Object.entries(current)) {
+        if (seeded.has(id) || previousSeeded.has(id) || !modelsById.has(id)) {
+          changed = true;
+          continue;
+        }
+        next[id] = decision;
+      }
+      for (const [id, decision] of seeded) {
+        next[id] = decision;
+        changed = true;
+      }
+      return changed ? next : current;
+    });
+    seededDecisions.current = seededIds;
+    for (const [id, key] of holdKeys) {
+      if (scheduledHolds.current.get(id) === key) continue;
+      const hold = held.get(id);
+      if (!hold) continue;
+      scheduleReload(id, hold.until);
+      scheduledHolds.current.set(id, key);
+    }
+    for (const id of [...scheduledHolds.current.keys()]) {
+      if (holdKeys.has(id)) continue;
+      scheduledHolds.current.delete(id);
+      clearHoldTimer(id);
+    }
+  });
+
+  useEffect(() => {
+    syncFetchedDecisions();
+  }, [roster.facts.waitingRequests]);
+
+  const onDecision: MyAgentsViewProps["onDecision"] = async (
+    id,
+    verb,
+    answer,
+    _pointer,
+    details,
+  ) => {
+    const model = modelsById.get(id);
+    if (!model || roster.offline) return;
+    const intent = decisionIntent(model, verb, answer, details);
+    if (!intent) return;
+    const result = await networkResult(
+      () => sendDecision(model.writeTarget, intent, newIdempotencyKey()),
+      requestUnavailable,
+    );
+    if (!result.ok) {
+      setReceipt(result.detail ?? requestUnavailable);
+      if (refreshErrorCodes.has(result.code)) void reloadAll();
+      return;
+    }
+    if (intent.kind === "option") {
+      const hold = holdFromResult(result.value);
+      if (hold) {
+        recordDecision(id, {
+          outcome: { verb: "Answered", answer: hold.optionLabel },
+          undo: () => {
+            void undoHeldDecision(id, model, intent.version);
+          },
+        });
+        scheduleReload(id, hold.until);
+        return;
+      }
+      recordDecision(id, {
+        outcome: { verb: "Answered", answer: intent.label },
+      });
+      void reloadAll();
+      return;
+    }
+    if (intent.kind === "text") {
+      recordDecision(id, {
+        outcome: { verb: "Answered", answer: intent.text },
+      });
+      void reloadAll();
+      return;
+    }
+    if (intent.kind === "approve") {
+      recordDecision(id, {
+        outcome: { verb: "Approved", answer: model.request.question },
+      });
+      void reloadAll();
+      return;
+    }
+    if (intent.kind !== "decline") return;
+    recordDecision(id, {
+      outcome: {
+        verb: "Declined",
+        answer: model.request.question,
+        message: intent.reason ? `Declined · ${intent.reason}` : undefined,
+      },
+    });
+    void reloadAll();
   };
 
   const onOpenHistory = (record: AgentRecord) => {
@@ -398,8 +657,11 @@ export function MyAgentsClient({
       otherNamespaces={otherNamespaces}
       spaces={spaces}
       state={viewState}
-      selection={null}
+      selection={effectiveSelection}
       onSelection={onSelection}
+      canAnswer={canAnswer}
+      decisions={decisions}
+      onDecision={onDecision}
       onOpenHistory={onOpenHistory}
       actionsFor={(id) =>
         liveById.has(id)

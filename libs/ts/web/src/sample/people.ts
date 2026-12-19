@@ -457,6 +457,26 @@ export function rosterSample(mode: string): AgentRecord[] {
           }
         : item,
     );
+  if (mode === "approval-no-task")
+    return records.map((item) =>
+      item.id === larkRecord.id
+        ? {
+            ...item,
+            line: "Can the launch note go to every customer?",
+            request: {
+              ...larkRecord.request,
+              kind: "Approval",
+              question: "Can the launch note go to every customer?",
+              options: undefined,
+              target: {
+                spaceId: crew.id,
+                section: "tasks",
+                title: launchNote.title,
+              },
+            },
+          }
+        : item,
+    );
   if (mode !== "worst-case") return [...records];
 
   const bases = [moss, cedar, tern, briar] as const;

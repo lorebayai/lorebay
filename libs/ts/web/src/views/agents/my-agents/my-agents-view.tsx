@@ -63,12 +63,10 @@ import {
   type RouteNavigation,
 } from "../../../shell/route-navigation";
 import {
-  AppFrame,
   FrameWebBase,
   PhoneWorkspaceFooter,
   type AppFrameProps,
 } from "../../../shell/app-frame";
-import { FrameContext } from "../../../shell/frame-context";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { NoListMatches, OfflineNotice } from "../../../shell/state-view";
 import {
@@ -570,7 +568,6 @@ export function MyAgentsView({
   setupCardLine,
 }: MyAgentsViewProps) {
   const webBase = useContext(FrameWebBase);
-  const outerFrame = Boolean(useContext(FrameContext));
   const rosterHeading = useId();
   const rosterId = useId();
   const {
@@ -613,21 +610,11 @@ export function MyAgentsView({
   }, [selection]);
 
   function inFrame(content: ReactNode, footer?: ReactNode) {
-    const dock = footer ? (
-      <PhoneWorkspaceFooter>{footer}</PhoneWorkspaceFooter>
-    ) : undefined;
-    if (outerFrame)
-      return (
-        <>
-          {content}
-          {dock}
-        </>
-      );
     return (
-      <AppFrame {...frame} area="agents" hideDesktopHeader>
+      <>
         {content}
-        {dock}
-      </AppFrame>
+        {footer && <PhoneWorkspaceFooter>{footer}</PhoneWorkspaceFooter>}
+      </>
     );
   }
 
@@ -1111,7 +1098,6 @@ export function MyAgentsView({
   ) : null;
 
   const dock =
-    outerFrame ||
     !phone ||
     noAgents ||
     selection ||
