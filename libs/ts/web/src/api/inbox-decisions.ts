@@ -10,7 +10,7 @@ const time = z.iso.datetime({ precision: 3 });
 const version = z.int().positive();
 const namespace = z.object({ namespace: z.string().min(1) });
 const space = namespace.extend({ space: z.string().min(1) });
-const task = space.extend({ task: id, version });
+const task = space.extend({ task: z.string().min(1), version });
 const proposal = space.extend({ proposal: id, hash: z.string() });
 const goal = space.extend({ goal: id, request: id });
 const reason = z.string().optional();
@@ -113,7 +113,7 @@ export const targetWrites = {
     task
       .extend({
         reason: z.enum(["duplicate", "not_needed", "wrong_approach"]),
-        of: id.optional(),
+        of: z.string().min(1).optional(),
       })
       .strict()
       .refine((value) => (value.reason === "duplicate") === !!value.of),

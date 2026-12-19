@@ -72,7 +72,7 @@ const fields = z.strictObject({
   text: z.string().optional(),
   reason: z.string().optional(),
   tag: z.enum(["incomplete", "needs_evidence", "has_errors"]).optional(),
-  of: z.uuidv7().optional(),
+  of: z.string().min(1).optional(),
   ofKey: z
     .string()
     .regex(/^T-[1-9][0-9]*$/u)
@@ -126,7 +126,7 @@ const intentSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("decision"),
     request: requestAddress,
-    targetId: z.uuidv7(),
+    targetId: z.string().min(1),
     operation: operationSchema,
     bound: z.record(z.string(), z.unknown()),
     fields,
@@ -346,10 +346,16 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
         ])
       : [undefined, undefined];
     const handoff =
-      row.link && navigation && isReleased("step_up", navigation.released)
-        ? allowedRouteHref(host.bases.web, navigation, row.link, stepUpRoutes, {
-            spaceId: row.space?.id,
-          })
+      row.short_link && navigation && isReleased("step_up", navigation.released)
+        ? allowedRouteHref(
+            host.bases.web,
+            navigation,
+            row.short_link,
+            stepUpRoutes,
+            {
+              spaceId: row.space?.id,
+            },
+          )
         : undefined;
     const timeZone =
       canDecide &&
@@ -397,8 +403,10 @@ async function prepareGoal(
   const { request, revision, goal } = intent;
   const row = await readFocusedRequest(scope.namespace, request);
   if (
+    !row.target ||
     row.target.id !== goal ||
     row.target.kind !== "goal" ||
+    !row.words ||
     !("checks" in row.words)
   )
     changed();
@@ -447,7 +455,7 @@ async function prepareDecision(
   const { request, targetId, operation, bound, fields, undo } = intent;
   if (operation === "confirm_goal") changed();
   const row = await readFocusedRequest(scope.namespace, request);
-  if (row.target.id !== targetId) changed();
+  if ((row.target?.id ?? row.id) !== targetId) changed();
   const authorized = row.decisions.find(
     (decision) =>
       decision.operation === operation && sameBinding(decision.bound, bound),
@@ -469,9 +477,9 @@ async function prepareDecision(
     operation === "approve_knowledge" || operation === "decline_knowledge";
   const goalProposal =
     operation === "approve_goal" ||
-    (operation === "decline_goal" && "proposals" in row.words);
-  if (taskDecision && bound.task !== row.target.id) changed();
-  if (goalProposal && bound.goal !== row.target.id) changed();
+    (operation === "decline_goal" && !!row.words && "proposals" in row.words);
+  if (taskDecision && bound.task !== row.target?.id) changed();
+  if (goalProposal && bound.goal !== row.target?.id) changed();
   const open = row.state === "open";
   const review =
     open && (taskDecision || knowledgeDecision || goalProposal)
@@ -563,7 +571,8 @@ async function prepareDecision(
     case "answer_request": {
       if (
         option !== undefined &&
-        (!("options" in row.words) ||
+        (!row.words ||
+          !("options" in row.words) ||
           !row.words.options.some((item) => item.id === option))
       )
         changed();

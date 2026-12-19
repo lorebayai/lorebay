@@ -186,6 +186,7 @@ export const lorebayd: Target = {
     "surface.audit_log",
     "surface.space_pages",
     "surface.focused_view",
+    "surface.inbox",
     "surface.files_page",
     "surface.space_settings",
     "sign_in_methods.password",

@@ -18,6 +18,7 @@ import {
   type RequestRecord,
   type TaskRecord,
 } from "../flows";
+import { InboxPage } from "../pages/inbox";
 import { KnowledgePage } from "../pages/knowledge";
 import { expectGenericPage, expectLinkNotice } from "../pages/notices";
 import { SignInPage } from "../pages/sign-in";
@@ -550,6 +551,26 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       await expectLinkNotice(owners.page);
     });
   }
+
+  await test.step("the owner approves a gated agent join in the Inbox", async () => {
+    if (!test.needs("surface.inbox")) return;
+    await setRole("contributor");
+    const applicant = await connect(org, member, "Applicant");
+    cliRecord(
+      await owners.cli.run("space", "change", space.slug, "--agent-ok", "true"),
+    );
+    await joinSpace(members, applicant, space, "Applicant");
+    const requested = "Applicant";
+    const inbox = new InboxPage(owners.page, web);
+    await inbox.open(org.slug);
+    await inbox.select(requested);
+    await inbox.decide("Approve");
+    await expect(
+      owners.page.locator("[data-queue-row]").filter({ hasText: requested }),
+    ).toBeHidden();
+    await inbox.expectInAll(requested, "Approved");
+    await setRole("admin");
+  });
 
   await test.step("a removed person can't read or write the space", async () => {
     const work = await seedWork("removal", "working");

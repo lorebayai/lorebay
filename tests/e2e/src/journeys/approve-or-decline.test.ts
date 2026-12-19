@@ -18,6 +18,7 @@ import {
   type TaskRecord,
 } from "../flows";
 
+import { InboxPage } from "../pages/inbox";
 import { expectLinkNotice } from "../pages/notices";
 import { KnowledgePage } from "../pages/knowledge";
 import { FocusedRequestPage } from "../pages/request";
@@ -403,5 +404,34 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         await expectLinkNotice(session.page);
       });
     }
+  });
+
+  await test.step("the Inbox proposal link opens the Knowledge decision and All shows it resolved", async () => {
+    if (!test.needs("surface.inbox")) return;
+    const current = await showEntry(session, space, entry.key);
+    const proposed = await proposeEntryChange(
+      agent,
+      task_id,
+      entry.id,
+      current.version,
+      "# Release\n\nTag, announce, and archive.",
+    );
+    const web = org.web ?? discovery.bases.web;
+    const inbox = new InboxPage(session.page, web);
+    await inbox.open(org.slug);
+    await inbox.select("Checklist.md");
+    const pane = session.page.getByLabel("Selected record");
+    await pane.getByRole("link", { name: /Checklist\.md/u }).click();
+    await expect(session.page).toHaveURL(
+      new RegExp(
+        `/knowledge/release/checklist\\.md\\?request=${proposed.key}$`,
+      ),
+    );
+    await session.page
+      .getByRole("button", { name: "Approve", exact: true })
+      .click();
+    await expect(session.page.getByText(/Approved by/i)).toBeVisible();
+    await inbox.open(org.slug);
+    await inbox.expectInAll("Checklist.md", "Approved");
   });
 });

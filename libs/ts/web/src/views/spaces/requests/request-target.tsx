@@ -17,7 +17,9 @@ export function requestTargetHref(
 ) {
   const { section, objectKey, spaceId, href } = target;
   if (section === "knowledge")
-    return allowedRouteHref(base, navigation, href, "knowledge", { spaceId });
+    return allowedRouteHref(base, navigation, href, ["knowledge", "request"], {
+      spaceId,
+    });
   const record = section === "goals" ? "goal" : "task";
   return allowedRouteHref(
     base,

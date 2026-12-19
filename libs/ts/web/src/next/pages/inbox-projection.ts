@@ -9,6 +9,10 @@ import {
 } from "../../api/requests";
 import type { InboxUpdate } from "../../api/notifications";
 import { routePath, type RouteId } from "../../routes";
+import {
+  agentJoinName,
+  knowledgeProposalName,
+} from "../../tables/request-name";
 import type { NotificationGroup } from "../../slots";
 import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
 import {
@@ -77,11 +81,12 @@ function bindingOf(
   const version = bound.hash ?? bound.version ?? bound.revision;
   return {
     operation,
-    targetId: typeof targetId === "string" ? targetId : row.target.id,
+    targetId:
+      typeof targetId === "string" ? targetId : (row.target?.id ?? row.id),
     version:
       typeof version === "string" || typeof version === "number"
         ? version
-        : row.target.version,
+        : (row.target?.version ?? 1),
     label,
   };
 }
@@ -122,7 +127,7 @@ function hasReview(
       );
     }
     case "decline_goal":
-      if (!("proposals" in row.words)) return true;
+      if (!row.words || !("proposals" in row.words)) return true;
       return review?.kind === "goal" || review?.kind === "goal-terms";
     case "approve_goal":
       return review?.kind === "goal" || review?.kind === "goal-terms";
@@ -177,13 +182,21 @@ export function decisionActions(
   return { inline, changes };
 }
 
+function shownTitle(row: InboxRequest) {
+  if (row.target) return row.target.title;
+  if (row.kind === "agent_join") return agentJoinName(row);
+  if (row.kind === "proposal")
+    return knowledgeProposalName({ ...row, target: null });
+  return row.key ?? "";
+}
+
 export function requestView(
   row: InboxRequest,
   scope: InboxScope,
   now: number,
   focus?: Extract<InboxDetail, { kind: "request" }>,
 ): Request {
-  const words = row.words;
+  const words = (row.words ?? {}) as NonNullable<InboxRequest["words"]>;
   const kind = (
     {
       answer: "Question",
@@ -203,7 +216,7 @@ export function requestView(
             ? words.ask
             : "needs" in words
               ? words.needs
-              : row.target.title;
+              : shownTitle(row);
   const minutes = (now - Date.parse(row.asked_at)) / minute;
   const target = focus?.target;
   const space = row.space;
@@ -212,12 +225,14 @@ export function requestView(
     scoped && target
       ? target.kind === "knowledge"
         ? routePath("knowledge", { ...scoped, path: target.path })
-        : routePath(target.kind, { ...scoped, key: target.key })
+        : target.kind === "request"
+          ? routePath("request", { ...scoped, key: target.key })
+          : routePath(target.kind, { ...scoped, key: target.key })
       : undefined;
   const section =
-    row.target.kind === "goal"
+    row.target?.kind === "goal"
       ? "goals"
-      : row.target.kind === "knowledge"
+      : row.target?.kind === "entry"
         ? "knowledge"
         : "tasks";
   const requiresStepUp =
@@ -228,16 +243,16 @@ export function requestView(
     kind,
     asker: row.asker.name ?? "",
     askerSponsor: row.asker.kind === "agent" ? row.asker.sponsor : undefined,
-    assignedTo: row.waits_on.name,
+    assignedTo: row.waits_on?.name ?? "",
     age: ageText(Math.floor(minutes)),
     minutes,
     question,
     target: {
       spaceId: space?.id ?? "",
       section,
-      title: row.target.title,
+      title: shownTitle(row),
       href,
-      objectKey: row.target.key ?? undefined,
+      objectKey: row.target?.key ?? undefined,
     },
     targetRequestId: row.key ?? undefined,
     blocking: row.blocking,
@@ -319,7 +334,7 @@ export function questionReceiptTrail(
     addressed &&
     row.space &&
     target?.kind === "task" &&
-    (!row.task || row.task.task_id === row.target.id) &&
+    (!row.task || row.task.task_id === row.target?.id) &&
     focus?.navigation
       ? allowedRouteHref(
           base,

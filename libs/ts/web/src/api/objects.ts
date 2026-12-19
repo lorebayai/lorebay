@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { goalTerms, knowledgeVersion, taskReview } from "./decision-review";
+import { goalTerms } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
@@ -94,11 +94,6 @@ export const getTask = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-export const getTaskReview = {
-  ...getTask,
-  answer: getTask.answer.extend(taskReview.shape),
-} as const;
-
 const requestPerson = z.object({ id: z.string(), name: z.string() });
 const requestDecision = z.object({ operation: z.string() });
 
@@ -175,11 +170,6 @@ export const getKnowledge = {
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
-export const getKnowledgeVersion = {
-  ...getKnowledge,
-  answer: getKnowledge.answer.extend(knowledgeVersion.shape),
-} as const;
 
 /** Lists file groups, including attachments under their checks. */
 export const listFiles = {
