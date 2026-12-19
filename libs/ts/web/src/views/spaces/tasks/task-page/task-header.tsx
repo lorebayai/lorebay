@@ -1,11 +1,19 @@
 import { IconButton } from "@lorebay/ui/icon-button";
+import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
-import { X } from "lucide-react";
+import { ArrowLeft, Info, X } from "lucide-react";
 import { useRef } from "react";
+import { routePath } from "../../../../routes";
 import { TaskAvailability } from "./edges";
 import { Mark, Name, Named, TaskStatus } from "./frame";
 import { VerdictName } from "./request-details";
-import { isResultPage, showsReviewBar } from "./review-bar";
+import {
+  hasDetails,
+  isResultPage,
+  showsReviewBar,
+  showsReviewDock,
+} from "./review-bar";
+import { TaskLink } from "./frame";
 import { ChecksSummary } from "./tested-popover";
 import { TitleTools, VersionSelect } from "./title-tools";
 import type { TaskView } from "./use-task";
@@ -72,31 +80,63 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
     !view.historyRequest &&
     (scene.word === "Working" || scene.word.startsWith("Waiting")) &&
     Boolean(view.returnReason || view.returnTag);
+  const tasksHref = routePath("tasks", {
+    namespace: view.namespace,
+    space: view.spaceSlug,
+  });
+  const phoneHeader = phone && !view.onCloseFocus;
   return (
     <header ref={header} className={css.header}>
+      {phoneHeader && (
+        <div className={css.phoneHeaderRow} data-phone-header="">
+          <TaskLink className={css.phoneBack} href={tasksHref}>
+            <Icon icon={ArrowLeft} />
+            <span>Back to Tasks</span>
+          </TaskLink>
+          <span className={css.phoneHeaderActions}>
+            {hasDetails(view) && (
+              <IconButton
+                icon={Info}
+                label="Details"
+                size="touch"
+                onClick={() => {
+                  view.setDetailsOpen(true);
+                }}
+              />
+            )}
+            <TitleTools view={view} phoneHeader />
+          </span>
+        </div>
+      )}
       <div className={css.titleRow}>
-        {phone && !view.onCloseFocus && <TitleTools view={view} />}
         {view.onCloseFocus ? (
           <>
             <Title>{scene.title}</Title>
-            <IconButton icon={X} label="Close" onClick={view.onCloseFocus} />
+            <IconButton
+              icon={X}
+              label="Close"
+              size={phone ? "touch" : "md"}
+              onClick={view.onCloseFocus}
+            />
           </>
         ) : (
-          <Title data-clamp={(phone && isResultPage(view)) || undefined}>
-            {scene.title}
-          </Title>
+          <Title>{scene.title}</Title>
         )}
         {!phone && <TitleTools view={view} />}
       </div>
       {closeFocusVerdicts && <TitleTools view={view} />}
-      {phone && isResultPage(view) && (
+      {phone && !view.onCloseFocus && (
         <div className={css.phoneFactsLine}>
-          <span className={css.phoneAgent}>
-            <Mark name={scene.agent} />
-            <Name name={scene.agent} />
-          </span>
+          {isResultPage(view) && (
+            <span className={css.phoneAgent}>
+              <Mark name={scene.agent} />
+              <Name name={scene.agent} />
+            </span>
+          )}
           <VersionSelect view={view} />
-          <ChecksSummary view={view} />
+          {isResultPage(view) && !showsReviewDock(view) && (
+            <ChecksSummary view={view} />
+          )}
         </div>
       )}
       <TaskStatus
@@ -120,6 +160,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       {(view.verdictConflict?.kind === "already_decided" ||
         (view.verdictConflict?.kind === "version_changed" &&
           !view.verdictDialog &&
+          !view.reviewOpen &&
           !(
             view.decisionAsk?.kind === "verdict" &&
             (!phone || view.showDecision)

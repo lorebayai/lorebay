@@ -43,6 +43,7 @@ export function LoadingTask({
       }}
       role="status"
       aria-busy="true"
+      tabIndex={0}
       className={[pageCss.page, css.loading].join(" ")}
       data-wide=""
       data-server-markup={serverMarkup || undefined}

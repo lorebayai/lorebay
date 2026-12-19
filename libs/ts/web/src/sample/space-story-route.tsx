@@ -4363,7 +4363,7 @@ function SpaceStoryRouteBody({
       view = (
         <Task
           key={href}
-          state={fixtureState(record, "default")}
+          state={fixtureState(record)}
           phone={phone}
 
           task={record}

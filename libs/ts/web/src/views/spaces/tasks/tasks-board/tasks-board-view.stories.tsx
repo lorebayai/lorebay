@@ -115,6 +115,28 @@ export const BoardChangesPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const BoardChangeRequest: Story = {
+  name: "Board · Request changes",
+  args: { state: "board-change-request" },
+};
+
+export const BoardChangeRequestPhone: Story = {
+  name: "Board · Request changes on a phone",
+  args: { state: "board-change-request", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const BoardDeclineResult: Story = {
+  name: "Board · Decline",
+  args: { state: "board-decline-result" },
+};
+
+export const BoardDeclineResultPhone: Story = {
+  name: "Board · Decline on a phone",
+  args: { state: "board-decline-result", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const BoardDragDone: Story = {
   name: "Board Drag Done",
   args: { state: "board-drag-done" },

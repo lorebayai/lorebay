@@ -71,7 +71,16 @@ function story(host: CommentHost, state: CommentScenario): Story {
             }),
           );
         } else {
-          await userEvent.click(await scope.findByRole("button", comments));
+          const launcher = scope.queryByRole("button", comments);
+          if (launcher) await userEvent.click(launcher);
+          else {
+            await userEvent.click(
+              scope.getByRole("button", {
+                name: "More for Crew FAQ and emails",
+              }),
+            );
+            await userEvent.click(await scope.findByRole("menuitem", comments));
+          }
         }
         await waitFor(() => {
           if (!canvasElement.querySelector("[data-comments-panel]"))

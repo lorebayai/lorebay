@@ -92,7 +92,13 @@ export function VersionSelect({ view }: { view: TaskView }) {
   );
 }
 
-export function TitleTools({ view }: { view: TaskView }) {
+export function TitleTools({
+  view,
+  phoneHeader = false,
+}: {
+  view: TaskView;
+  phoneHeader?: boolean;
+}) {
   const { scene } = view;
   const verdictOnly = view.phone && Boolean(view.onCloseFocus);
   const [action, setAction] = useState<{ task: string; sponsor: boolean }>();
@@ -114,8 +120,10 @@ export function TitleTools({ view }: { view: TaskView }) {
   const showTools =
     !view.historyRequest &&
     Boolean(
-      (!verdictOnly && (view.resultComments || versionHere)) ||
-      resultPage ||
+      (!phoneHeader && !verdictOnly && (view.resultComments || versionHere)) ||
+      (!phoneHeader && resultPage) ||
+      (phoneHeader && (view.resultComments || resultPage)) ||
+      phoneHistory ||
       link ||
       canCancelTask ||
       view.supplementVerdicts,
@@ -144,13 +152,18 @@ export function TitleTools({ view }: { view: TaskView }) {
     <span
       className={css.tools}
       data-phone={view.phone || undefined}
-      data-result-comments={Boolean(view.resultComments) || undefined}
+      data-result-comments={
+        (!phoneHeader && Boolean(view.resultComments)) || undefined
+      }
       data-extra-result-actions={
-        Boolean(view.resultComments && versionHere) || undefined
+        (!phoneHeader && Boolean(view.resultComments && versionHere)) ||
+        undefined
       }
     >
-      {!verdictOnly && versionHere && <VersionSelect view={view} />}
-      {view.resultComments && !verdictOnly && (
+      {!phoneHeader && !verdictOnly && versionHere && (
+        <VersionSelect view={view} />
+      )}
+      {!phoneHeader && view.resultComments && !verdictOnly && (
         <Button
           variant="ghost"
           size={view.phone ? "touch" : "md"}
@@ -164,12 +177,13 @@ export function TitleTools({ view }: { view: TaskView }) {
           {commentLauncher(view.resultComments, " ")}
         </Button>
       )}
-      {resultPage && !verdictOnly && (
+      {!phoneHeader && resultPage && !verdictOnly && (
         <>
           {view.phone ? (
             <IconButton
               icon={Info}
               label="Details"
+              size="touch"
               onClick={() => {
                 view.setDetailsOpen(true);
               }}
@@ -201,7 +215,11 @@ export function TitleTools({ view }: { view: TaskView }) {
           )}
         </>
       )}
-      {(link || canCancelTask || view.supplementVerdicts || phoneHistory) && (
+      {(link ||
+        canCancelTask ||
+        view.supplementVerdicts ||
+        phoneHistory ||
+        (phoneHeader && (view.resultComments || resultPage))) && (
         <Menu presentation={view.phone ? "sheet" : "popover"}>
           <MenuTrigger
             render={
@@ -209,12 +227,22 @@ export function TitleTools({ view }: { view: TaskView }) {
                 ref={menu}
                 icon={Ellipsis}
                 label={`More for ${scene.title}`}
+                size={view.phone ? "touch" : "md"}
                 data-task-menu=""
                 data-cancel-task={canCancelTask || undefined}
               />
             }
           />
           <MenuContent aria-label="Task actions">
+            {view.phone && view.resultComments && (
+              <MenuItem
+                onSelect={() => {
+                  view.openResultComments();
+                }}
+              >
+                {commentLauncher(view.resultComments, " ")}
+              </MenuItem>
+            )}
             {phoneHistory && (
               <MenuItem
                 onSelect={() => {
@@ -224,8 +252,24 @@ export function TitleTools({ view }: { view: TaskView }) {
                 History
               </MenuItem>
             )}
+            {view.phone && view.canDecideResult && !view.supplementVerdicts && (
+              <MenuItem
+                onSelect={() => {
+                  view.openReview();
+                }}
+              >
+                Review
+              </MenuItem>
+            )}
             {view.supplementVerdicts && (
               <>
+                <MenuItem
+                  onSelect={() => {
+                    view.openReview();
+                  }}
+                >
+                  Review
+                </MenuItem>
                 {view.canAccept &&
                   view.scene.word !== "Accepted" &&
                   (view.scene.word === "Returned" ||

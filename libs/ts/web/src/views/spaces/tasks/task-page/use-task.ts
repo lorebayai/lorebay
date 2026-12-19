@@ -451,7 +451,8 @@ export function useTask(
   const [detailsOpen, setDetailsShown] = useState(
     props.initialDetails ?? false,
   );
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(props.dialog != null);
+  const [reviewKey, setReviewKey] = useState(0);
   const tab =
     base.kind === "result" || base.kind === "delivered" ? "result" : props.tab;
   const writable = !!props.navigation.permissions?.has("write_content");
@@ -856,12 +857,26 @@ export function useTask(
     props.onChapterChange(chapter);
   }
 
-  function latest() {
-    props.onDialogChange(null);
-    setReviewOpen(false);
-    setMode("ask");
+  function bringLatest() {
     if (latestVersion !== undefined) props.onVersionChange(latestVersion);
     props.onLatest();
+  }
+
+  function latest() {
+    props.onClearDecisionError?.();
+    bringLatest();
+  }
+
+  function openReview(chosen: Verdict | null = null) {
+    if (!canDecideResult) return;
+    props.onClearDecisionError?.();
+    setMode("ask");
+    setReviewOpen(true);
+    setReviewKey((key) => key + 1);
+    if (chosen) props.onDialogChange(chosen);
+    else if (verdictDialog !== null) props.onDialogChange(null);
+    if (stale || (latestVersion !== undefined && version !== latestVersion))
+      bringLatest();
   }
 
   const attempted = useRef<string | undefined>(undefined);
@@ -908,10 +923,9 @@ export function useTask(
       !canDecideResult ||
       (verdictDialog === "accepted" && !canAccept) ||
       (verdictDialog === "changes" && !canRequestChanges);
-    if (verdictDialog !== null && (changed || dialogBlocked)) {
+    if (verdictDialog !== null && dialogBlocked) {
       onDialogChange(null);
     }
-    if (reviewOpen && (changed || !canDecideResult)) setReviewOpen(false);
     const modeBlocked =
       !canDecideResult || (props.mode === "changes" && !canRequestChanges);
     if (
@@ -1002,6 +1016,7 @@ export function useTask(
           setMode("ask");
           openDecision(false);
           props.onDialogChange(null);
+          setReviewOpen(false);
           return;
         }
         if (answer.conflict === "version_changed") {
@@ -1227,14 +1242,7 @@ export function useTask(
         (next === "changes" && !canRequestChanges)
       )
         return;
-      setMode(
-        next === "declined"
-          ? "decline"
-          : next === "changes"
-            ? "changes"
-            : "ask",
-      );
-      props.onDialogChange(next);
+      openReview(next);
     },
     closeVerdictDialog: () => {
       props.onDialogChange(null);
@@ -1250,6 +1258,7 @@ export function useTask(
     canAct,
     canAccept: canAccept && canDecideResult,
     canDecideResult,
+    canRequestChanges,
     canRequestReview,
     canCancelTask,
     isSponsor,
@@ -1321,11 +1330,10 @@ export function useTask(
     setTab,
     detailsOpen,
     setDetailsOpen,
-    reviewOpen: reviewOpen && canDecideResult,
+    reviewOpen: (reviewOpen || verdictDialog !== null) && canDecideResult,
+    reviewKey,
     openReview: () => {
-      if (!canDecideResult) return;
-      setMode("ask");
-      setReviewOpen(true);
+      openReview(null);
     },
     previewFile,
     resultFile,

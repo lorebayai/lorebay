@@ -130,6 +130,8 @@ export type RadioOptionProps = Pick<RadioProps, "value" | "disabled"> & {
   disabledReason?: string;
   icon?: LucideIcon;
   meta?: ReactNode;
+  /** Fields that open inside the chosen card, below its label. */
+  detail?: ReactNode;
 };
 
 export function RadioOption({
@@ -140,6 +142,7 @@ export function RadioOption({
   disabledReason,
   icon,
   meta,
+  detail,
 }: RadioOptionProps) {
   const id = useId();
   const labelId = `${id}-label`;
@@ -154,7 +157,7 @@ export function RadioOption({
     .filter(Boolean)
     .join(" ");
 
-  return (
+  const option = (
     <label className={styles.option} htmlFor={id}>
       <Radio
         id={id}
@@ -192,5 +195,12 @@ export function RadioOption({
         </span>
       )}
     </label>
+  );
+  if (detail == null) return option;
+  return (
+    <div className={styles.optionCard}>
+      {option}
+      <div className={styles.detail}>{detail}</div>
+    </div>
   );
 }

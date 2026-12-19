@@ -276,8 +276,8 @@ export function ResultPage({ view }: { view: TaskView }) {
     );
     return file && <FileWarning file={file} />;
   };
-  const content =
-    !selected || !item ? null : item.doc ? (
+  const content = item ? (
+    item.doc ? (
       <ResultReader
         version={view.version}
         fileId={item.id}
@@ -307,7 +307,10 @@ export function ResultPage({ view }: { view: TaskView }) {
         }
         phone={view.phone}
       />
-    ) : null;
+    ) : null
+  ) : hasBody ? (
+    <DeliveredWork view={view} content={body} />
+  ) : null;
   const lead = view.phone
     ? reading && (
         <ModeLine version={view.version} mode={mode} onChange={onMode} />
@@ -326,7 +329,6 @@ export function ResultPage({ view }: { view: TaskView }) {
     ) : null;
   return (
     <div className={css.result} data-phone={view.phone || undefined}>
-      {hasBody && <DeliveredWork view={view} content={body} />}
       {view.phone || !row ? (
         <>
           {row}
@@ -341,9 +343,13 @@ export function ResultPage({ view }: { view: TaskView }) {
           }}
         >
           {row}
-          <TabsPanel value={selected ?? ""} className={css.panel}>
-            {content}
-          </TabsPanel>
+          {item ? (
+            <TabsPanel value={selected ?? ""} className={css.panel}>
+              {content}
+            </TabsPanel>
+          ) : (
+            content
+          )}
         </Tabs>
       )}
       {item && item.id === view.reading?.fileId && <FileThread view={view} />}

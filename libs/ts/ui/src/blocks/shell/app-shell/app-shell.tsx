@@ -69,6 +69,8 @@ export interface AppShellProps {
   scrollDesktopNavigation?: boolean;
   hideDesktopHeader?: boolean;
   phoneWorkspaceFooter?: ReactNode;
+  /** Hides the shell's phone header and space sections for a page that draws its own. */
+  phonePage?: "full";
 }
 
 function NavigationItem({
@@ -227,6 +229,7 @@ export function AppShell({
   scrollDesktopNavigation,
   hideDesktopHeader,
   phoneWorkspaceFooter,
+  phonePage,
 }: AppShellProps) {
   const frame = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
@@ -258,6 +261,7 @@ export function AppShell({
       <div
         ref={frame}
         className={styles.frame}
+        data-phone-page={phonePage}
         data-sidebar={sidebar != null || undefined}
         data-scroll-phone-workspace={scrollPhoneWorkspace || undefined}
         data-scroll-desktop-navigation={scrollDesktopNavigation || undefined}

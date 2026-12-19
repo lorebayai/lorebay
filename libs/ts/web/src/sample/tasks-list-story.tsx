@@ -59,15 +59,14 @@ import {
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
-import { ResultVerdictActions } from "../views/spaces/requests/waiting-on-you/result-verdict";
 import { Modal } from "@lorebay/ui/space-list";
-import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { ConfirmDialogPresence } from "../shell/confirm-dialog-presence";
 import { viewStateKey } from "../shell/route-navigation";
 import { PromptCopyAction } from "../views/spaces/prompt-copy-action";
-import { Field, FieldLabel } from "@lorebay/ui/field";
+import { ReviewSheetBody } from "../views/spaces/tasks/task-page/review-sheet";
+import reviewSheetCss from "../views/spaces/tasks/task-page/review-sheet.module.css";
 import type { ReviewMove } from "@lorebay/ui/review-drag";
-import { Textarea } from "@lorebay/ui/textarea";
 import { world } from "@lorebay/ui/story-data";
 import { Ellipsis } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -415,15 +414,32 @@ function TasksListScenario({
   const [settled, setSettled] = useState(
     state === "accept" ? "T-19" : undefined,
   );
-  const [decision, setDecision] = useState<{
-    key: string;
-    move: ReviewMove | "decline";
-    version: number;
-    status: Task["status"];
-    waiter: string | undefined;
-    lastVerdict: object | undefined;
-  }>();
-  const [reason, setReason] = useState("");
+  const [decision, setDecision] = useState<
+    | {
+        key: string;
+        move: ReviewMove | "decline";
+        version: number;
+        status: Task["status"];
+        waiter: string | undefined;
+        lastVerdict: object | undefined;
+      }
+    | undefined
+  >(() => {
+    if (state !== "change-request" && state !== "decline-result")
+      return undefined;
+    const task = tasks.find(({ key }) => key === "T-19");
+    if (!task || task.version === undefined) return undefined;
+    return {
+      key: task.key,
+      move: state === "change-request" ? "changes" : "decline",
+      version: task.version,
+      status: task.status,
+      waiter: task.waiter,
+      lastVerdict: task.href
+        ? results[task.href]?.[task.version]?.decision
+        : undefined,
+    };
+  });
   const [cancelTask, setCancelTask] = useState<string>();
   const recordRoot = useRef<HTMLDivElement>(null);
   const [join, setJoin] = useState(false);
@@ -629,7 +645,6 @@ function TasksListScenario({
       (move === "changes" && task.status === "returned")
     )
       return;
-    setReason("");
     setDecision({
       key: task.key,
       move,
@@ -656,7 +671,7 @@ function TasksListScenario({
     pending &&
     addressedSample(
       taskSample(
-        fixtureState(pending, state),
+        fixtureState(pending),
         phone,
 
         false,
@@ -1246,7 +1261,7 @@ function TasksListScenario({
               return (
                 <Fragment key={task.key}>
                   <TaskRecordStory
-                    state={fixtureState(task, state)}
+                    state={fixtureState(task)}
                     compact={address.mode === "board" ? "board" : "list"}
                     availability={access.availability}
                     unavailableReason={unavailableReason}
@@ -1373,103 +1388,96 @@ function TasksListScenario({
               )
             }
           />
-          {decision?.move === "decline" && pending && (
-            <Modal
-              phone={phone}
-              scrollBody
-              title={`Decline version ${String(decision.version)}`}
-              onClose={() => {
-                setDecision(undefined);
-              }}
-            >
-              <ResultVerdictActions
-                asker={pending.agent}
-                currentTaskKey={pending.key}
-                phone={phone}
-                canAccept={false}
-                canRequestChanges={false}
-                initialMode="decline"
-                dialog
-                onCancel={() => {
-                  setDecision(undefined);
-                }}
-                onDecide={(_verdict, reason) => {
-                  if (!reason?.trim()) return;
-                  if (
-                    decisionCurrent &&
-                    commit(decision.key, "declined", decision.version, reason)
-                  )
+          {decision &&
+            pending &&
+            (() => {
+              const chosen =
+                decision.move === "accept"
+                  ? "accepted"
+                  : decision.move === "changes"
+                    ? "changes"
+                    : "declined";
+              const body = (
+                <ReviewSheetBody
+                  key={`${pending.key}:${String(decision.version)}:${decision.move}`}
+                  version={decision.version}
+                  agent={pending.agent}
+                  chosen={chosen}
+                  mayAccept={pending.mayAccept}
+                  authority={
+                    decisionSample?.acceptanceAuthority ??
+                    "An owner or admin of this space may accept it."
+                  }
+                  currentTaskKey={pending.key}
+                  duplicateTaskKeys={
+                    new Set(
+                      tasks
+                        .map(({ key }) => key)
+                        .filter((key) => key !== pending.key),
+                    )
+                  }
+                  checks={{
+                    pips: tested?.length ? <Pips items={tested} /> : undefined,
+                    words: tested?.length
+                      ? checkedWords(tested)
+                      : "None stated",
+                    content: tested?.length ? (
+                      <ul>
+                        {tested.map((item) => (
+                          <li key={item.id}>{item.title}</li>
+                        ))}
+                      </ul>
+                    ) : undefined,
+                  }}
+                  phone={phone}
+                  onSubmit={(verdict, reason, _pointer, details) => {
+                    if (!decisionCurrent) return;
+                    if (
+                      commit(
+                        decision.key,
+                        verdict,
+                        decision.version,
+                        reason,
+                        details,
+                      )
+                    )
+                      setDecision(undefined);
+                  }}
+                  onCancel={() => {
                     setDecision(undefined);
-                }}
-              />
-            </Modal>
-          )}
-          <ConfirmDialogPresence
-            presentation={phone ? "sheet" : "dialog"}
-            selection={
-              decision && decision.move !== "decline" && pending
-                ? { decision, pending, decisionCurrent, reason, tested }
-                : undefined
-            }
-          >
-            {(
-              { decision, pending, decisionCurrent, reason, tested },
-              presence,
-            ) => (
-              <ConfirmDialog
-                {...presence}
-                presentation={phone ? "sheet" : "dialog"}
-                onOpenChange={(open) => {
-                  if (!open) setDecision(undefined);
-                }}
-                title={
-                  decision.move === "accept"
-                    ? `Accept version ${String(decision.version)}`
-                    : `Request changes to version ${String(decision.version)}`
-                }
-                description={`${pending.title}. ${pending.agent} hears at its next call. ${pending.sponsor} gets the verdict.`}
-                cancelLabel="Keep it in To review"
-                confirmLabel={
-                  decision.move === "accept"
-                    ? `Accept version ${String(decision.version)}`
-                    : "Request changes"
-                }
-                confirmDisabled={
-                  !decisionCurrent ||
-                  (decision.move === "changes" && !reason.trim())
-                }
-                onConfirm={() => {
-                  if (decisionCurrent)
-                    commit(
-                      decision.key,
-                      decision.move === "accept" ? "accepted" : "changes",
-                      decision.version,
-                      reason.trim() || undefined,
-                    );
-                  setDecision(undefined);
-                }}
-              >
-                {tested?.length ? (
-                  <p>
-                    Tested <Pips items={tested} /> {checkedWords(tested)}
-                  </p>
-                ) : (
-                  <p>Tested · None stated</p>
-                )}
-                {decision.move === "changes" && (
-                  <Field>
-                    <FieldLabel>What needs to change?</FieldLabel>
-                    <Textarea
-                      value={reason}
-                      onChange={(event) => {
-                        setReason(event.target.value);
-                      }}
-                    />
-                  </Field>
-                )}
-              </ConfirmDialog>
-            )}
-          </ConfirmDialogPresence>
+                  }}
+                />
+              );
+              return phone ? (
+                <PhoneSheet
+                  open
+                  onOpenChange={(next) => {
+                    if (!next) setDecision(undefined);
+                  }}
+                >
+                  <PhoneSheetContent
+                    className={reviewSheetCss.sheet}
+                    variant="question"
+                    size="tall"
+                    context={`${pending.key} · ${pending.title}`}
+                    title={`Review version ${String(decision.version)}`}
+                  >
+                    {body}
+                  </PhoneSheetContent>
+                </PhoneSheet>
+              ) : (
+                <Modal
+                  phone={false}
+                  scrollBody
+                  title={`Review version ${String(decision.version)}`}
+                  onClose={() => {
+                    setDecision(undefined);
+                  }}
+                >
+                  {body}
+                </Modal>
+              );
+            })()}
         </div>
       )}
     </SampleAppFrame>

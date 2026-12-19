@@ -464,7 +464,13 @@ const ownPartyContributorScene: Scene = {
   },
 };
 
-export const servedReleased: ReadonlySet<string> = new Set(["space_pages"]);
+export const servedReleased: ReadonlySet<string> = new Set([
+  "space_pages",
+  "home",
+  "inbox",
+  "feed",
+  "me_tab",
+]);
 
 export const servedScenes: Record<string, Scene> = {
   "served-done": doneScene,

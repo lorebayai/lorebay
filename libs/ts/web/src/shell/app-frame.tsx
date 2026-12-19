@@ -212,6 +212,7 @@ export interface AppFrameProps {
   scrollDesktopNavigation?: boolean;
   hideDesktopHeader?: boolean;
   phoneWorkspaceFooter?: ReactNode;
+  phonePage?: "full";
   onInboxNavigate?: () => void;
   back?: { label: string; href: string };
   searchGroups?: readonly CommandPaletteGroup[];
@@ -420,6 +421,7 @@ export function AppFrame({
   scrollDesktopNavigation,
   hideDesktopHeader,
   phoneWorkspaceFooter,
+  phonePage,
   back,
   searchGroups,
   searchRecent,
@@ -1286,6 +1288,7 @@ export function AppFrame({
         }
         hideDesktopHeader={hideDesktopHeader}
         phoneWorkspaceFooter={resolvedPhoneFooter}
+        phonePage={phonePage}
         phoneTabs={phoneTabs}
         areasLabel="Areas"
         phoneTabsLabel="Phone navigation"
