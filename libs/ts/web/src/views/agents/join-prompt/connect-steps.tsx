@@ -1,7 +1,7 @@
 "use client";
 
 import { CodeBlock } from "@lorebay/ui/code-block";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import styles from "./connect-steps.module.css";
 
 type StepBlock =
@@ -71,14 +71,37 @@ export function blockLabel(lang: string): string {
   }
 }
 
-export function TextLines({ text }: { text: string }) {
+function inlineCode(text: string): ReactNode {
+  const parts: ReactNode[] = [];
+  let offset = 0;
+  for (const match of text.matchAll(/`([^`]+)`/gu)) {
+    const index = match.index;
+    if (index > offset) parts.push(text.slice(offset, index));
+    parts.push(
+      <code key={index} className={styles.inlineCode}>
+        {match[1]}
+      </code>,
+    );
+    offset = index + match[0].length;
+  }
+  if (offset < text.length) parts.push(text.slice(offset));
+  return parts.length > 0 ? parts : text;
+}
+
+export function TextLines({
+  text,
+  inlineCode: drawInlineCode = false,
+}: {
+  text: string;
+  inlineCode?: boolean;
+}) {
   const lines = text.split("\n");
   return (
     <>
       {lines.map((line, index) => (
         <Fragment key={index}>
           {index > 0 && <br />}
-          {line}
+          {drawInlineCode ? inlineCode(line) : line}
         </Fragment>
       ))}
     </>
@@ -98,7 +121,7 @@ export function ConnectSteps({
         if (block.kind === "text") {
           return (
             <p key={index}>
-              <TextLines text={block.text} />
+              <TextLines text={block.text} inlineCode />
             </p>
           );
         }
