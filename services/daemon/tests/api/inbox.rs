@@ -28,19 +28,22 @@ use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
     Directory, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
     call, create_space, decode_claims, exchange_client_with, join_agent_in_space, list_page, login,
-    request,
+    request, two_people,
 };
 
 #[tokio::test]
 async fn get_inbox_counts_answers_browser_session() {
     let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
-    let cfg = |config: &mut Value| {
-        config["release"]["inbox"] = json!(true);
-        config["identity"]["sign_up"] = json!("open");
-    };
-    let server = Server::configured_with_users(&users, cfg).await;
+    let server = two_people().await;
     let discovery: Value = server.get("/v1/discovery").await.json().await.unwrap();
     assert_eq!(discovery["capabilities"]["notifier_channels"], json!([]));
+    let surfaces = discovery["surfaces"].as_array().unwrap();
+    for surface in ["inbox", "notifications", "unsubscribe"] {
+        assert!(
+            surfaces.contains(&json!(surface)),
+            "{surface}: {surfaces:?}"
+        );
+    }
 
     let device = URL_SAFE_NO_PAD.encode([1_u8; 32]);
     let mut sessions = Vec::new();
@@ -62,7 +65,7 @@ async fn get_inbox_counts_answers_browser_session() {
     wait_for_unread(&server, bob, "team", 1).await.unwrap();
     let alice = login(&server, TEST_USERNAME).await;
 
-    let (server, second) = check_inbox_restart_and_erase(server, &users, cfg, &alice, bob)
+    let (server, second) = check_inbox_restart_and_erase(server, &users, &alice, bob)
         .await
         .unwrap();
 
@@ -113,7 +116,6 @@ async fn assert_inbox_openapi(server: &Server) {
 async fn check_inbox_restart_and_erase(
     server: Server,
     users: &[(&str, &str)],
-    cfg: impl Fn(&mut Value) + Clone + Send + Sync + 'static,
     alice: &Value,
     bob: &str,
 ) -> Result<(Server, Value)> {
@@ -129,8 +131,7 @@ async fn check_inbox_restart_and_erase(
     wait_for_unread(&server, bob, "team", 2).await?;
     let team_id = team_tenant_id(&server, alice).await?;
 
-    let server =
-        Server::restart_with_users_configured(server.stop().await, users, cfg.clone()).await;
+    let server = Server::restart_with_users(server.stop().await, users).await;
     sleep(Duration::from_millis(250)).await;
     assert_eq!(unread_count(&server, bob, "team").await?, 2);
 
@@ -149,7 +150,7 @@ async fn check_inbox_restart_and_erase(
 
     let dir = server.stop().await;
     erase_space(&dir, team_id, first_id).await?;
-    let server = Server::restart_with_users_configured(dir, users, cfg).await;
+    let server = Server::restart_with_users(dir, users).await;
     wait_for_unread(&server, bob, "team", 2).await?;
     Ok((server, second))
 }
@@ -576,21 +577,23 @@ async fn assert_inbox_nonbrowser_callers(server: &Server, space_slug: &str) {
 }
 
 async fn assert_inbox_release_gate(server: Server, access: &str) {
-    let server = Server::restart(server.stop().await).await;
+    let server = Server::restart_configured(server.stop().await, |c| {
+        c["release"]["inbox"] = json!(false);
+    })
+    .await;
     let cli = server.tokens().await;
     let cli_token = cli["access_token"].as_str().unwrap();
-    for (bearer, status, code) in [
-        (
-            access,
-            StatusCode::NOT_IMPLEMENTED,
-            "server.feature_unsupported",
-        ),
-        ("bad", StatusCode::UNAUTHORIZED, "auth.unauthorized"),
+    let gate = (StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported");
+    let miss = (StatusCode::NOT_FOUND, "not_found.generic");
+    for (bearer, (status, code)) in [
+        (access, gate),
+        ("bad", (StatusCode::UNAUTHORIZED, "auth.unauthorized")),
     ] {
         for path in [
             "/v1/namespaces/team/inbox/counts",
             "/v1/namespaces/team/inbox",
             "/v1/namespaces/team/inbox/up_7k2m",
+            "/v1/namespaces/team/requests?view=inbox",
         ] {
             let response = server
                 .internal(Method::GET, path, "127.0.0.1")
@@ -606,28 +609,16 @@ async fn assert_inbox_release_gate(server: Server, access: &str) {
             }
         }
     }
-    let pub_list = server
-        .json(
-            Method::GET,
-            "/api/v1/namespaces/team/inbox",
-            Value::Null,
-            Some(cli_token),
-        )
-        .await;
-    assert_problem(
-        pub_list,
-        StatusCode::NOT_IMPLEMENTED,
-        "server.feature_unsupported",
-    )
-    .await;
-    for path in [
-        "/api/v1/namespaces/team/inbox/counts",
-        "/api/v1/namespaces/team/inbox/mark-read",
+    for (path, (status, code)) in [
+        ("/api/v1/namespaces/team/inbox", gate),
+        ("/api/v1/namespaces/team/requests?view=inbox", gate),
+        ("/api/v1/namespaces/team/inbox/counts", miss),
+        ("/api/v1/namespaces/team/inbox/mark-read", miss),
     ] {
         let res = server
             .json(Method::GET, path, Value::Null, Some(cli_token))
             .await;
-        assert_problem(res, StatusCode::NOT_FOUND, "not_found.generic").await;
+        assert_problem(res, status, code).await;
     }
     assert_mark_read_release_gate(&server, access, cli_token).await;
     server.stop().await;
@@ -1298,7 +1289,6 @@ fn assert_digest_mail(mail: &RecordedMail, expected: &str) {
 }
 
 fn mailgun_cfg(c: &mut Value, iss: &Value, stub_url: &Url, digest: Option<&str>) {
-    c["release"]["inbox"] = json!(true);
     c["release"]["web_api"] = json!(true);
     c["release"]["profile"] = json!(true);
     c["identity"]["sign_up"] = json!("open");

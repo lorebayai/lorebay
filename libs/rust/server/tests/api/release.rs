@@ -86,12 +86,12 @@ async fn release_override_turns_a_default_off_surface_on() {
     let fixture = Fixture::new().await;
     let sources = configuration_sources(
         &fixture,
-        json!({"personal_spaces": true, "inbox": true, "web_api": false}),
+        json!({"personal_spaces": true, "inbox": false, "web_api": false}),
     );
     let config = ServerConfig::load(&sources).unwrap();
     let actual = reported(config, &[]).await;
     assert!(actual["personal_spaces"]);
-    assert!(actual["inbox"]);
+    assert!(!actual["inbox"]);
     assert!(!actual["web_api"]);
     assert!(actual["mcp"]);
     let mut sources = configuration_sources(&fixture, json!({"personal_spaces": 1, "mcp": "yes"}));
@@ -331,7 +331,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     live presence focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings personal_spaces";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "account_deletion appearance
-    single_key_shortcuts inbox personal_spaces";
+    single_key_shortcuts personal_spaces";
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     previews rich_previews seen_state knowledge_search file_search space_looks
@@ -1301,12 +1301,11 @@ async fn assert_release_documents() {
         json!({"web_api":false,"sign_in":false}),
         json!({"cli_sign_in":false}),
         json!({"oauth":false}),
-        json!({"inbox":true}),
+        json!({"inbox":false}),
         json!({"audit_log":false}),
         json!({"live":false}),
         json!({"presence":false}),
         json!({"api_reference":false}),
-        json!({"inbox":true,"web_api":false}),
     ] {
         let mut fixture = Fixture::new().await;
         configure(&mut fixture.config);

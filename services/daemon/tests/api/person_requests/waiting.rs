@@ -17,7 +17,7 @@ use url::Url;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     create_password_session_ok, create_space, list_page, list_response, login, namespace_path,
-    namespace_space_path, request, two_people,
+    namespace_space_path, password_session, request, two_people,
 };
 use crate::idempotency::replay;
 use crate::knowledge::helpers::create as create_knowledge;
@@ -35,12 +35,6 @@ async fn namespace_request_reads_disambiguate_only_readable_spaces_and_hide_own_
     let bob = login(&server, "bob").await;
     let request1 = submit(&server, &alice, creation("team-entry")).await;
     let path = namespace_path("/requests");
-    assert_problem(
-        list_response(&path, &server, &alice, &[("view", "inbox")]).await,
-        StatusCode::NOT_IMPLEMENTED,
-        "server.feature_unsupported",
-    )
-    .await;
     assert_eq!(
         list_page(&server, &alice, &format!("{path}/R-1"), &[]).await,
         request1
@@ -331,11 +325,7 @@ async fn web_inbox_page(server: &Server, web: &Value, path: &str, query: &[(&str
     reason = "one inbox read journey covers paging across a resolution, ordering and refusals"
 )]
 async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
-    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
-    let server = Server::configured_with_users(&users, |c| {
-        c["release"]["inbox"] = json!(true);
-    })
-    .await;
+    let server = two_people().await;
     let alice = server.tokens().await;
     create_space(&server, &alice, "Team").await;
     let web = create_password_session_ok(&server, DEVICE_A).await;
@@ -491,6 +481,58 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
             &server,
             &web,
             "/v1/namespaces/other/requests",
+            &[("view", "inbox")],
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn inbox_view_isolates_second_account_and_second_tenant() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &alice, "alice").await;
+    let asked = body(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!("{}/ask", requests_path()),
+            json!({"to": to, "question": "Approve?", "options": [{"label": "Yes"}]}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let alice_web = create_password_session_ok(&server, DEVICE_A).await;
+    let team_inbox = namespace_path("/requests");
+    let visible = web_inbox_page(&server, &alice_web, &team_inbox, &[("view", "inbox")]).await;
+    assert_eq!(visible["items"].as_array().unwrap().len(), 1);
+    assert_eq!(visible["items"][0]["id"], asked["id"]);
+
+    let bob_resp = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            password_session("bob", TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(bob_resp.status(), StatusCode::CREATED);
+    let bob_web: Value = bob_resp.json().await.unwrap();
+    let bob_team = web_inbox_page(&server, &bob_web, &team_inbox, &[("view", "inbox")]).await;
+    assert_eq!(bob_team["items"], json!([]));
+    assert_problem(
+        web_inbox_response(
+            &server,
+            &bob_web,
+            &format!("/v1/namespaces/{TEST_USERNAME}/requests"),
             &[("view", "inbox")],
         )
         .await,
