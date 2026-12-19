@@ -294,15 +294,20 @@ export function useJoinControl({
         if (step) {
           setSteps((current) => ({ ...current, [parsed.data]: step }));
         }
-        if (ownServer && answer.connected_tool === parsed.data) {
-          setConnection("connected");
-          setConnectedTool(parsed.data);
+        if (answer.connected_tool === parsed.data) {
+          if (ownServer) {
+            setConnection("connected");
+            setConnectedTool(parsed.data);
+          } else {
+            setConnection("ready");
+          }
         } else {
+          if (connectedTool === parsed.data) setConnectedTool(null);
           setConnection("ready");
         }
       })();
     },
-    [currentSpace, failed, namespace.slug, ownServer, webBase],
+    [connectedTool, currentSpace, failed, namespace.slug, ownServer, webBase],
   );
 
   const onCheck = useCallback(() => {
@@ -340,12 +345,14 @@ export function useJoinControl({
         setConnection("connected");
         setConnectedTool(parsed.data);
       } else {
+        if (connectedTool === parsed.data) setConnectedTool(null);
         onReceipt(
           `${label} hasn’t connected yet. Finish signing in from ${label}, then check again.`,
         );
       }
     })();
   }, [
+    connectedTool,
     currentSpace,
     failed,
     namespace.slug,
