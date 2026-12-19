@@ -110,6 +110,14 @@
   display: flow-root;
 }
 
+.page[data-phone] .header h1[data-clamp] {
+  display: -webkit-box;
+  overflow: clip;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 .page[data-phone] .header h1 {
   text-wrap: pretty;
 }

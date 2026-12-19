@@ -32,8 +32,6 @@ import { DeliveredWork } from "./views";
 import { showsReviewBar } from "./review-bar";
 import css from "./result-page.module.css";
 
-const RESULT = "result";
-
 interface ResultItem {
   id: string;
   title: string;
@@ -242,17 +240,14 @@ export function ResultPage({ view }: { view: TaskView }) {
   const body = delivered ? view.content.delivered : undefined;
   const hasBody = Boolean(body?.markdown || body?.document);
   const found = resultItems(view);
-  const items: readonly ResultItem[] =
-    found.length && hasBody
-      ? [{ id: RESULT, title: "Result", asks: 0 }, ...found]
-      : found;
+  const items = found;
   const requested = view.reading?.fileId;
   const [picked, setPicked] = useState<{
     version: number;
     mode: ReadingMode;
   }>();
   const fallback = hasBody
-    ? RESULT
+    ? undefined
     : (items.find(({ id }) => id === requested) ?? items[0])?.id;
   const selected =
     [view.previewFile, view.resultFile].find(
@@ -271,10 +266,6 @@ export function ResultPage({ view }: { view: TaskView }) {
   };
   const barShown = showsReviewBar(view);
   const select = (id: string) => {
-    if (id === RESULT) {
-      view.closeFilePreview();
-      return;
-    }
     if (view.hasResultDocument(id)) view.selectReadingFile(id);
     else view.openFilePreview(id);
   };
@@ -285,9 +276,7 @@ export function ResultPage({ view }: { view: TaskView }) {
     return file && <FileWarning file={file} />;
   };
   const content =
-    !selected || !item ? null : item.id === RESULT ? (
-      <DeliveredWork view={view} content={body} />
-    ) : item.doc && !view.historyRequest ? (
+    !selected || !item ? null : item.doc && !view.historyRequest ? (
       <ResultReader
         version={view.version}
         fileId={item.id}
@@ -336,6 +325,9 @@ export function ResultPage({ view }: { view: TaskView }) {
     ) : null;
   return (
     <div className={css.result} data-phone={view.phone || undefined}>
+      {hasBody && !view.historyRequest && (
+        <DeliveredWork view={view} content={body} />
+      )}
       {view.phone || !row ? (
         <>
           {row}

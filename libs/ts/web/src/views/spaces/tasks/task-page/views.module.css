@@ -413,15 +413,8 @@
   font: var(--type-body-sm);
 }
 
-.sheet {
-  overflow: clip;
-  background: var(--color-surface-raised);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sheet);
-}
-
-.markdownSheet {
-  padding: var(--space-md);
+.delivered {
+  min-inline-size: 0;
 }
 
 .markdownWrap {

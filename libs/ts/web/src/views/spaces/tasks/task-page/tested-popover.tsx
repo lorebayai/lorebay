@@ -653,7 +653,11 @@ export function ChecksSummary({
   );
   const summary = (
     <span className={tested.body}>
-      {view.tested.length > 0 && <Pips items={view.tested} />}
+      {view.tested.length > 0 ? (
+        <Pips items={view.tested} />
+      ) : (
+        <span>Tested</span>
+      )}
       <bdi>{words}</bdi>
     </span>
   );
@@ -673,7 +677,7 @@ export function ChecksSummary({
           variant="ghost"
           size="touch"
           className={[tested.summary, className].filter(Boolean).join(" ")}
-          aria-label={`Tested, ${words}`}
+          aria-label={view.tested.length > 0 ? `Tested, ${words}` : undefined}
           aria-haspopup="dialog"
           onClick={() => {
             setOpen(true);
@@ -706,7 +710,7 @@ export function ChecksSummary({
           <Button
             variant="ghost"
             className={[tested.summary, className].filter(Boolean).join(" ")}
-            aria-label={`Tested, ${words}`}
+            aria-label={view.tested.length > 0 ? `Tested, ${words}` : undefined}
           />
         }
       >

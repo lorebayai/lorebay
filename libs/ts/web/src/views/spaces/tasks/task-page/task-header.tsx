@@ -82,7 +82,9 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
             <IconButton icon={X} label="Close" onClick={view.onCloseFocus} />
           </>
         ) : (
-          <Title>{scene.title}</Title>
+          <Title data-clamp={(phone && isResultPage(view)) || undefined}>
+            {scene.title}
+          </Title>
         )}
         {!phone && <TitleTools view={view} />}
       </div>
