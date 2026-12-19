@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { at, sameAddress } from "../address";
 
-/** A task's page in a space, with its history, files and cancel dialog. */
+/** A task's page in a space, with its history and cancel dialog. */
 export class TaskPage {
   constructor(
     private readonly page: Page,
@@ -280,29 +280,6 @@ export class TaskPage {
     await expect(
       scope.getByRole("definition").filter({ hasText: `${agent} says` }),
     ).toContainText(headline);
-  }
-
-  async openFiles(): Promise<void> {
-    await this.page.getByRole("tab", { name: "Files", exact: true }).click();
-  }
-
-  /** Expects the Files tab to list a file with its summary. */
-  async expectFile(name: string, summary: string): Promise<void> {
-    const row = this.page.getByRole("listitem").filter({ hasText: name });
-    await expect(row).toContainText(summary);
-  }
-
-  /** Expects the Files tab's Links to list a link with its host, and its preview to open the address. */
-  async expectLink(title: string, address: string): Promise<void> {
-    const row = this.page
-      .getByRole("region", { name: "Links", exact: true })
-      .getByRole("listitem")
-      .filter({ hasText: title });
-    await expect(row).toContainText(new URL(address).host);
-    await row.getByRole("button", { name: title }).first().click();
-    const source = this.page.getByRole("link", { name: "Open source" });
-    await expect(source).toHaveAttribute("href", address);
-    await expect(source).toHaveAttribute("target", "_blank");
   }
 
   private async openMenu(title: string): Promise<void> {

@@ -235,18 +235,6 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
 
       const taskPage = new TaskPage(session.page, web);
       await taskPage.open(org.slug, space.slug, key);
-      await taskPage.openFiles();
-      await session.page.getByRole("button", { name: /^bugs\.txt\b/ }).click();
-      await expect(filePanel).toBeVisible();
-      await expect(
-        filePanel.getByRole("heading", {
-          level: 2,
-          name: "bugs.txt",
-          exact: true,
-        }),
-      ).toBeVisible();
-      await filePanel.press("Escape");
-      await expect(filePanel).toBeHidden();
       await taskPage.expectTitle("Write the bug report");
 
       await session.page.goto(fileAddress.href);
