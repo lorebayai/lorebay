@@ -101,7 +101,7 @@ export function RemoveSomeoneView({
       const current = chosen[id];
       return [
         id,
-        !phone && current && recipients?.some(({ id }) => id === current)
+        current && recipients?.some(({ id }) => id === current)
           ? current
           : (defaultId ?? ""),
       ];
@@ -143,9 +143,13 @@ export function RemoveSomeoneView({
       </Modal>
     );
   function recipient(handoff: MemberHandoff) {
-    if (!phone && handoff.recipients?.length) {
+    if (handoff.recipients?.length) {
+      const selected = handoff.recipients.find(
+        ({ id }) => id === recipients[handoff.id],
+      );
       return (
         <Select
+          presentation={phone ? "sheet" : "auto"}
           value={recipients[handoff.id]}
           onValueChange={(value) => {
             if (
@@ -155,10 +159,15 @@ export function RemoveSomeoneView({
               setChosen((entries) => ({ ...entries, [handoff.id]: value }));
           }}
         >
-          <SelectTrigger aria-label={`Pass to · ${handoff.label}`}>
-            <SelectValue />
+          <SelectTrigger
+            className={css.recipientTrigger}
+            aria-label={`Pass to · ${handoff.label}`}
+          >
+            <SelectValue>{selected?.name}</SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent
+            sheetTitle={phone ? `Pass ${handoff.label} to` : undefined}
+          >
             <SelectList>
               {handoff.recipients.map(({ id, name }) => (
                 <SelectItem value={id} key={id}>
@@ -190,7 +199,7 @@ export function RemoveSomeoneView({
           <span>{access}</span>
         </span>
       }
-      presentation={phone ? "sheet" : "dialog"}
+      presentation={phone ? "full" : "dialog"}
       confirmLabel={action}
       cancelLabel={cancel}
       tone={demoting ? "default" : "danger"}
@@ -276,7 +285,7 @@ export function RemoveSomeoneView({
               {requestList.some(
                 (handoff) =>
                   Boolean(handoff.records?.length) ||
-                  (!phone && Boolean(handoff.recipients?.length)),
+                  Boolean(handoff.recipients?.length),
               ) ? (
                 requestList.map((handoff) => (
                   <ConsequenceGroup key={handoff.id} label={handoff.label}>
@@ -306,9 +315,6 @@ export function RemoveSomeoneView({
                 </>
               )}
             </section>
-          )}
-          {phone && options.some(({ recipients }) => recipients?.length) && (
-            <p>Choose who gets their work on a computer.</p>
           )}
         </div>
       )}

@@ -1332,7 +1332,7 @@ function Roster({
       )}
       <ConfirmDialogPresence
         presentation={({ data }) =>
-          phone && !data.refusal ? "sheet" : "dialog"
+          phone && !data.refusal ? "full" : "dialog"
         }
         selection={
           !personal &&

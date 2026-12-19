@@ -6,6 +6,7 @@ import { routePath } from "../routes";
 import { sampleActor } from "./story-account";
 import { withStoryPins } from "./story-pin-controls";
 import {
+  SpaceAddress,
   SpaceSettingsView,
   type SpaceSetting,
   type SpaceSettingsConfirmation,
@@ -250,12 +251,14 @@ function SpaceSettingsScenario({
   spaceBanner,
   spaceAdvancedSettings,
   visibilityConfirmNotice,
+  initialPhoneSection,
 }: {
   state?: string;
   phone?: boolean;
   spaceBanner?: ReactNode;
   spaceAdvancedSettings?: ReactNode;
   visibilityConfirmNotice?: ReactNode;
+  initialPhoneSection?: "general" | "access" | "agents" | "danger" | "advanced";
 }) {
   const routeScope = intersectSampleRouteScope(useContext(SampleRouteScope));
   const personal = state.startsWith("personal");
@@ -493,7 +496,12 @@ function SpaceSettingsScenario({
     return {
       id: key,
       label,
-      value: key === "slug" ? "lorebay.example.com" + href : space[key],
+      value:
+        key === "slug" ? (
+          <SpaceAddress address={"lorebay.example.com" + href} />
+        ) : (
+          space[key]
+        ),
       hint: key === "slug" ? hint : undefined,
       saved: saved === key,
       edit: writable
@@ -1185,7 +1193,8 @@ function SpaceSettingsScenario({
         {({ compact }) => (
           <>
             <SpaceSettingsView
-              phone={phone || (personal && compact)}
+              phone={phone || compact}
+              initialPhoneSection={initialPhoneSection}
               state={availability}
               navigation={{
                 ...routeScope,

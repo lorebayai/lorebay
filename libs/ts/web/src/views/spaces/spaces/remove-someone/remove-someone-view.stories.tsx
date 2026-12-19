@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, waitFor, within } from "storybook/test";
 import { MembersStory } from "../../../../sample/members-story";
 
 const meta = {
@@ -44,13 +45,34 @@ export const RemoveEmptyPhone: Story = {
 
 export const PhoneRemove: Story = {
   name: "Remove on a phone",
-  args: { state: "phone-remove" },
+  args: { state: "phone-remove", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const PhoneRemovePhone: Story = {
   name: "Phone Remove Phone",
   args: { state: "phone-remove", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const PickWhoTakesWorkOnAPhone: Story = {
+  name: "Pick who takes the work on a phone",
+  args: { state: "remove-work", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByText("2 goals passing on"));
+    await userEvent.click(
+      await page.findByRole("combobox", {
+        name: "Pass to · Crew launch webinar",
+      }),
+    );
+    await waitFor(async () => {
+      await expect(
+        await page.findByText("Pass Crew launch webinar to"),
+      ).toBeVisible();
+    });
+  },
 };
 
 export const OwnershipRecipient: Story = {
