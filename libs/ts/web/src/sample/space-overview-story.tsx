@@ -1106,6 +1106,7 @@ function OverviewStory({
             !pinAccess.lead || !pinAccess.writable ? undefined : (
               <div ref={editPinTray}>
                 <PinnedList
+                  phone={phone}
                   items={editPins}
                   onPinnedChange={(id, next, intent) => {
                     const pin = savedPins.find(

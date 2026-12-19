@@ -202,6 +202,34 @@ export function WidgetPhoneEditor<
             {items.map((item, index) => {
               const active = lift?.id === item.id;
               const widget = name(item.kind);
+              const hasSizes = !!sizes && sizes.length > 0;
+              const oneLine = !hasSizes && !removable;
+              const moves = (
+                <div className={css.moves} data-phone-moves="">
+                  <IconButton
+                    icon={ChevronUp}
+                    label={labels.moveUp(widget)}
+                    size="touch"
+                    data-phone-move="up"
+                    disabled={active || items.length < 2 || index === 0}
+                    onClick={() => {
+                      moveBy(item, index, -1);
+                    }}
+                  />
+                  <IconButton
+                    icon={ChevronDown}
+                    label={labels.moveDown(widget)}
+                    size="touch"
+                    data-phone-move="down"
+                    disabled={
+                      active || items.length < 2 || index === items.length - 1
+                    }
+                    onClick={() => {
+                      moveBy(item, index, 1);
+                    }}
+                  />
+                </div>
+              );
               return (
                 <div
                   key={item.id}
@@ -245,69 +273,47 @@ export function WidgetPhoneEditor<
                           }}
                         />
                       )}
+                      {oneLine && moves}
                     </div>
-                    <div className={css.controls}>
-                      {sizes && sizes.length > 0 && (
-                        <WidgetGridControls
-                          phone
-                          item={{
-                            key: item.id,
-                            id: item.kind,
-                            size: item.size,
-                            scope: item.scope,
-                          }}
-                          title={widget}
-                          labels={labels}
-                          allowedSizes={sizes}
-                          spaces={spacesFor?.(item) ?? []}
-                          disabled={active}
-                          onResize={(size) => {
-                            onItemsChange(
-                              items.map((other) =>
-                                other.id === item.id
-                                  ? { ...other, size }
-                                  : other,
-                              ),
-                            );
-                          }}
-                          onScope={(scope) => {
-                            onItemsChange(
-                              items.map((other) =>
-                                other.id === item.id
-                                  ? { ...other, scope }
-                                  : other,
-                              ),
-                            );
-                          }}
-                        />
-                      )}
-                      <div className={css.moves} data-phone-moves="">
-                        <IconButton
-                          icon={ChevronUp}
-                          label={labels.moveUp(widget)}
-                          size="touch"
-                          data-phone-move="up"
-                          disabled={active || items.length < 2 || index === 0}
-                          onClick={() => {
-                            moveBy(item, index, -1);
-                          }}
-                        />
-                        <IconButton
-                          icon={ChevronDown}
-                          label={labels.moveDown(widget)}
-                          size="touch"
-                          data-phone-move="down"
-                          disabled={
-                            active ||
-                            items.length < 2 ||
-                            index === items.length - 1
-                          }
-                          onClick={() => {
-                            moveBy(item, index, 1);
-                          }}
-                        />
+                    {!oneLine && (
+                      <div className={css.controls}>
+                        {hasSizes && (
+                          <WidgetGridControls
+                            phone
+                            item={{
+                              key: item.id,
+                              id: item.kind,
+                              size: item.size,
+                              scope: item.scope,
+                            }}
+                            title={widget}
+                            labels={labels}
+                            allowedSizes={sizes}
+                            spaces={spacesFor?.(item) ?? []}
+                            disabled={active}
+                            onResize={(size) => {
+                              onItemsChange(
+                                items.map((other) =>
+                                  other.id === item.id
+                                    ? { ...other, size }
+                                    : other,
+                                ),
+                              );
+                            }}
+                            onScope={(scope) => {
+                              onItemsChange(
+                                items.map((other) =>
+                                  other.id === item.id
+                                    ? { ...other, scope }
+                                    : other,
+                                ),
+                              );
+                            }}
+                          />
+                        )}
+                        {moves}
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
               );

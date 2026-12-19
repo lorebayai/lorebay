@@ -79,6 +79,23 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
+.phoneList {
+  margin: 0;
+  padding: 0;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  list-style: none;
+}
+
+.phoneListItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-block: var(--space-sm);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
 .listName {
   /* A rem basis moves the action below once large text leaves no room for the name. */
   flex: 1 1 8rem;
