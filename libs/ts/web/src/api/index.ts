@@ -11,6 +11,7 @@ export * from "./namespaces";
 export * from "./notifications";
 export * from "./objects";
 export * from "./people";
+export * from "./personal-context";
 export * from "./requests";
 export * from "./space-members";
 export * from "./space-settings";

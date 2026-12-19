@@ -15,6 +15,7 @@ import {
 import { readKnowledgeReviewData } from "../../server/knowledge-review";
 import { viewStateKey } from "../../shell/route-navigation";
 import { noticeDate } from "../../tables/notice-change";
+import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { KnowledgeClient } from "./knowledge-client";
 import LinkNoticePage from "./link-notice";
@@ -198,6 +199,21 @@ export default async function KnowledgePage({
     space.slug,
   );
 
+  const personalContext:
+    { sessionKey: string; access: PersonalContextAccess } | undefined =
+    namespace.person_id && space.role
+      ? {
+          sessionKey: `${namespace.person_id}:${space.id}`,
+          access:
+            space.role === "viewer"
+              ? {
+                  kind: "read",
+                  reason: `Viewer in ${space.name} · set by ${space.name}. You can only read Personal context.`,
+                }
+              : { kind: "write" },
+        }
+      : undefined;
+
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
@@ -212,6 +228,7 @@ export default async function KnowledgePage({
         webBase={webBase}
         spaceName={space.name}
         role={space.role ?? null}
+        personalContext={personalContext}
         viewer={viewer}
         resolved={resolved}
         review={review}

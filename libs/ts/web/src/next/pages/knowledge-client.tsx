@@ -39,6 +39,7 @@ import {
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
+import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import {
   customFolderPathSegments,
   hasDraftChanges,
@@ -87,6 +88,7 @@ import {
   type KnowledgeConflict,
 } from "../actions/knowledge";
 import css from "./knowledge.module.css";
+import { personalContextSource } from "./personal-context-source";
 import { usePhone } from "./use-phone";
 
 export interface KnowledgeClientProps {
@@ -99,6 +101,10 @@ export interface KnowledgeClientProps {
   webBase: string;
   spaceName: string;
   role: "owner" | "admin" | "contributor" | "viewer" | null;
+  personalContext?: {
+    sessionKey: string;
+    access: PersonalContextAccess;
+  };
   viewer: { name: string; initials: string };
   resolved: ResolvedKnowledge;
   review?: KnowledgeReviewData;
@@ -230,6 +236,7 @@ function KnowledgeWorkspace({
   webBase,
   spaceName,
   role,
+  personalContext,
   viewer,
   resolved,
   review,
@@ -320,6 +327,18 @@ function KnowledgeWorkspace({
     return undefined;
   });
 
+  const contextSource = useMemo(
+    () =>
+      personalContext
+        ? personalContextSource(
+            { webBase, namespace: scene.namespace, space: scene.spaceSlug },
+            () => {
+              router.refresh();
+            },
+          )
+        : undefined,
+    [personalContext, router, scene.namespace, scene.spaceSlug, webBase],
+  );
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState<KnowledgeOrder>("name");
   const [editor, setEditor] = useState<EditorSession | undefined>(() =>
@@ -1285,6 +1304,11 @@ function KnowledgeWorkspace({
         webBase={webBase}
         spaceName={spaceName}
         root={resolved.root}
+        personalContext={
+          personalContext && contextSource
+            ? { ...personalContext, source: contextSource }
+            : undefined
+        }
         location={{
           path: resolved.path,
           entryId: currentEntry?.id,
