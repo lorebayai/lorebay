@@ -175,7 +175,6 @@ export async function connectTool(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           client_name: tool,
-          posts: false,
           redirect_uris: [callback.redirect],
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],

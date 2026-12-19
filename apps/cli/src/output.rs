@@ -271,15 +271,18 @@ pub(crate) fn hint_multiline(text: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn extract_delivery(body: &Value) -> Option<(&'static str, Value)> {
+fn find_delivery(body: &Value) -> Option<(&'static str, &Value)> {
     ["session_start", "space_context"]
         .into_iter()
         .find_map(|key| {
             body.get(key)
                 .filter(|value| value.is_object())
-                .cloned()
                 .map(|value| (key, value))
         })
+}
+
+pub(crate) fn extract_delivery(body: &Value) -> Option<(&'static str, Value)> {
+    find_delivery(body).map(|(key, value)| (key, value.clone()))
 }
 
 pub(crate) fn format_removed_item(item: &Value) -> Option<String> {
@@ -509,10 +512,13 @@ fn write_delivery_text(stdout: &mut impl Write, outcome: &Outcome) -> Result<()>
         .delivery
         .as_ref()
         .map(|(_, value)| value)
+        .or_else(|| find_delivery(&outcome.body).map(|(_, value)| value))
         .or_else(|| {
-            ["session_start", "space_context"]
-                .into_iter()
-                .find_map(|key| outcome.body.get(key).filter(|value| value.is_object()))
+            outcome
+                .body
+                .as_array()
+                .and_then(|items| items.iter().find_map(find_delivery))
+                .map(|(_, value)| value)
         });
     if let Some(text) = delivery
         .and_then(|value| value.get("text"))

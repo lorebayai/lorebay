@@ -546,7 +546,10 @@ pub async fn assert_agent_list_delivery(
     );
     let plain_list = run_in_home(server, a2, &["task", "list", "--space", open], None).await;
     assert_success(&plain_list);
-    assert!(String::from_utf8_lossy(&plain_list.stdout).contains("You are working in Open."));
+    let list_out = String::from_utf8_lossy(&plain_list.stdout);
+    let table_at = list_out.find("Group\tKey\tTitle").unwrap();
+    let delivery_at = list_out.find("You are working in Open.").unwrap();
+    assert!(table_at < delivery_at);
     let json_list = run_in_home(
         server,
         a3,
@@ -569,4 +572,64 @@ pub async fn assert_agent_list_delivery(
             .contains("You are working in Open.")
     );
     assert!(lines[26]["next"].is_string());
+}
+
+pub async fn assert_agent_followed_by_delivery(
+    server: &Server,
+    gated_id: &str,
+    (open, gated): (&str, &str),
+) {
+    let request = server
+        .run(&[
+            "request",
+            "change",
+            "K-1",
+            "--space",
+            open,
+            "--version",
+            "1",
+            "--content",
+            "Updated",
+            "--json",
+        ])
+        .await;
+    assert_success(&request);
+    let key = body(&request)["requests"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let a4 = admit_agent(server, "a4", "OpenerPlain", gated_id).await;
+    assert_success(&run_in_home(server, &a4, &["context", "show", "--space", gated], None).await);
+    let plain = run_in_home(server, &a4, &["open", &key, "--space", open], None).await;
+    assert_success(&plain);
+    let plain_out = String::from_utf8_lossy(&plain.stdout);
+    let entry_at = plain_out.find("Key: K-1").unwrap();
+    let delivery_at = plain_out.find("You are working in Open.").unwrap();
+    assert!(entry_at < delivery_at);
+    let a5 = admit_agent(server, "a5", "OpenerJson", gated_id).await;
+    let start = run_in_home(
+        server,
+        &a5,
+        &["context", "show", "--space", gated, "--json"],
+        None,
+    )
+    .await;
+    assert_success(&start);
+    let json_out = run_in_home(
+        server,
+        &a5,
+        &["open", &key, "--space", open, "--json"],
+        None,
+    )
+    .await;
+    assert_success(&json_out);
+    let lines = stdout_json_lines(&json_out);
+    assert_eq!(lines.len(), 2);
+    assert!(
+        lines[0]["space_context"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Open.")
+    );
+    assert!(lines[1].get("space_context").is_none());
 }

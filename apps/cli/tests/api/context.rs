@@ -4,11 +4,11 @@ use std::sync::atomic::Ordering;
 use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, admit_agent, assert_agent_list_delivery,
-    assert_agent_person_only_refusals, assert_agent_record_delivery, assert_approve_and_agreed_set,
-    assert_json_error, assert_other_person_isolated, assert_set_exit_8_replay,
-    assert_set_stdin_and_file, assert_success, assert_tz_display, body, clear_cached_spaces,
-    context_revision, create, create_gated_space, list_items, propose_context,
+    SECOND_USERNAME, Server, admit_agent, assert_agent_followed_by_delivery,
+    assert_agent_list_delivery, assert_agent_person_only_refusals, assert_agent_record_delivery,
+    assert_approve_and_agreed_set, assert_json_error, assert_other_person_isolated,
+    assert_set_exit_8_replay, assert_set_stdin_and_file, assert_success, assert_tz_display, body,
+    clear_cached_spaces, context_revision, create, create_gated_space, list_items, propose_context,
     propose_knowledge_args, run_in_home, save_agent_credentials, seed_knowledge_entries,
     set_context, show_context, team,
 };
@@ -487,9 +487,11 @@ async fn agent_cli_renders_session_start_and_space_context_on_record_and_list() 
     let plain_rec = run_in_home(&server, &a1, &["context", "show", "--space", &gated], None).await;
     assert_success(&plain_rec);
     let rec_out = String::from_utf8_lossy(&plain_rec.stdout);
-    assert!(
-        rec_out.contains("You are working in Gated.") && rec_out.contains("Prefer terse replies")
-    );
+    let header_at = rec_out.find("Personal context · Gated").unwrap();
+    let context_at = rec_out.find("Prefer terse replies").unwrap();
+    let delivery_at = rec_out.find("You are working in Gated.").unwrap();
+    assert!(header_at < context_at && context_at < delivery_at);
     assert_agent_record_delivery(&server, (&a1, &a3), (&open, &gated)).await;
     assert_agent_list_delivery(&server, (&a2, &a3), (&open, &gated)).await;
+    assert_agent_followed_by_delivery(&server, &gated_id, (&open, &gated)).await;
 }

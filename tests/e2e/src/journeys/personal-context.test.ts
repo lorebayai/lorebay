@@ -435,7 +435,7 @@ test("core/spaces/knowledge: Exclude another party, a team bot and a token, lose
 
   await test.step("leaving erases Personal context and rejoining starts empty", async () => {
     cliRecord(
-      await teammates.cli.run(
+      await owners.cli.run(
         "member",
         "remove",
         teammate.username,
@@ -668,7 +668,7 @@ test("core/spaces/knowledge: Preview, cancel and send a single saved line from t
     );
 
     const entries = cliItems<{ readonly path: string; readonly key: string }>(
-      await owners.cli.run("knowledge", "list", "--space", space.slug),
+      await owners.cli.run("knowledge", "list", "notes", "--space", space.slug),
     );
     const contribEntry = entries.find(
       (entry) => entry.path === "notes/contrib.md",
