@@ -10,6 +10,7 @@ import {
   knowledgeProposalName,
 } from "../../tables/request-name";
 import { isKnowledgeProposal } from "../../tables/request-notice";
+import { hasReview } from "../../tables/review-decision";
 import { routePath } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
 import {
@@ -392,6 +393,13 @@ export function projectFocusedRequest(
   } = {};
   const allowedVerbs: string[] = [];
   const knowledge: Record<string, { approve?: string; decline?: string }> = {};
+  const knowledgeResult = ctx.knowledge;
+  const review =
+    knowledgeResult && "kind" in knowledgeResult ? knowledgeResult : undefined;
+  const reviewError =
+    knowledgeResult && "detail" in knowledgeResult
+      ? knowledgeResult.detail
+      : undefined;
   if (req.status === "pending") {
     for (const decision of req.decisions) {
       const verb = decisionVerbByOperation[decision.operation];
@@ -413,6 +421,7 @@ export function projectFocusedRequest(
         const proposal = decision.bound.proposal;
         const hash = decision.bound.hash;
         if (typeof proposal !== "string" || typeof hash !== "string") continue;
+        if (!hasReview(decision, review, req.words)) continue;
         const entry = (knowledge[proposal] ??= {});
         if (decision.operation === "approve_knowledge") {
           if (!requiresInboxHandoff(decision)) entry.approve = hash;
@@ -483,14 +492,6 @@ export function projectFocusedRequest(
         : "",
     };
   }
-
-  const knowledgeResult = ctx.knowledge;
-  const review =
-    knowledgeResult && "kind" in knowledgeResult ? knowledgeResult : undefined;
-  const reviewError =
-    knowledgeResult && "detail" in knowledgeResult
-      ? knowledgeResult.detail
-      : undefined;
 
   const key = req.key ?? undefined;
   const request: Request = {

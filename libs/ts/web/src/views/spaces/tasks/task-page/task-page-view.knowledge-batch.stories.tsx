@@ -9,6 +9,7 @@ import {
 } from "../../../../sample/focused-request";
 import { TaskStory } from "../../../../sample/task-story";
 import { sampleBases } from "../../../../sample/ways-in";
+import { hasReview } from "../../../../tables/review-decision";
 import type { Request } from "../../requests/request";
 import { FocusedRequestView } from "../../requests/focused-request/focused-request-view";
 import type { KnowledgeReviewActions } from "../../requests/waiting-on-you/review-evidence";
@@ -28,16 +29,43 @@ function allOpen(request: Request): Request {
   };
 }
 
+function withIncomplete(request: Request): Request {
+  const review = request.review;
+  if (review?.kind !== "knowledge") return request;
+  return {
+    ...request,
+    review: {
+      kind: "knowledge",
+      proposals: review.proposals.map((proposal) =>
+        proposal.id === "plan-limits"
+          ? {
+              ...proposal,
+              complete: false,
+              out_of_date: false,
+              previousBody: undefined,
+            }
+          : proposal,
+      ),
+    },
+  };
+}
+
 function KnowledgeBatchStory({
   phone = false,
   openAll = false,
+  incomplete = false,
 }: {
   phone?: boolean;
   openAll?: boolean;
+  incomplete?: boolean;
 }) {
-  const [request, setRequest] = useState<Request>(() =>
-    openAll ? allOpen(focusedKnowledgeBatch) : focusedKnowledgeBatch,
-  );
+  const [request, setRequest] = useState<Request>(() => {
+    let initial = openAll
+      ? allOpen(focusedKnowledgeBatch)
+      : focusedKnowledgeBatch;
+    if (incomplete) initial = withIncomplete(initial);
+    return initial;
+  });
   function settle(id: string, state: "approved" | "declined") {
     setRequest((current) => {
       const review = current.review;
@@ -55,17 +83,31 @@ function KnowledgeBatchStory({
   }
   const proposals =
     request.review?.kind === "knowledge" ? request.review.proposals : [];
-  const open = (id: string) =>
-    proposals.find((proposal) => proposal.id === id)?.state === "open";
+  const offers = (
+    id: string,
+    operation: "approve_knowledge" | "decline_knowledge",
+  ) => {
+    const proposal = proposals.find((entry) => entry.id === id);
+    return (
+      proposal !== undefined &&
+      hasReview(
+        {
+          operation,
+          bound: { proposal: id, hash: proposal.change.hash },
+        },
+        request.review,
+      )
+    );
+  };
   const knowledgeReview: KnowledgeReviewActions = {
     approve: (id) =>
-      open(id)
+      offers(id, "approve_knowledge")
         ? () => {
             settle(id, "approved");
           }
         : undefined,
     decline: (id) =>
-      open(id)
+      offers(id, "decline_knowledge")
         ? () => {
             settle(id, "declined");
           }
@@ -119,5 +161,16 @@ export const BatchPartlyDecided: Story = {
 export const BatchPartlyDecidedPhone: Story = {
   name: "Phone, a Knowledge batch partly decided",
   args: { phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const BatchIncomplete: Story = {
+  name: "Task page, a Knowledge batch with an incomplete proposal",
+  args: { openAll: true, incomplete: true },
+};
+
+export const BatchIncompletePhone: Story = {
+  name: "Phone, a Knowledge batch with an incomplete proposal",
+  args: { openAll: true, incomplete: true, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
