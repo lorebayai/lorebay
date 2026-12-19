@@ -84,6 +84,20 @@ export const TestedEvidenceFilePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const FileCommentsStayWithFile: Story = {
+  name: "File comments stay with their file",
+  args: { state: "review" },
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
+    const thread = { name: "Comments on this file" };
+    await expect(await view.findByRole("region", thread)).toBeVisible();
+    await userEvent.click(view.getByRole("tab", { name: /^Launch email/u }));
+    await waitFor(async () => {
+      await expect(view.queryByRole("region", thread)).not.toBeInTheDocument();
+    });
+  },
+};
+
 export const FileOpen: Story = {
   name: "Details open · files",
   args: { state: "file-open" },

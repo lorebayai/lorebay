@@ -346,7 +346,7 @@ export function ResultPage({ view }: { view: TaskView }) {
           </TabsPanel>
         </Tabs>
       )}
-      <FileThread view={view} />
+      {item && item.id === view.reading?.fileId && <FileThread view={view} />}
       {view.result && !barShown && (
         <ResultReview
           review={view.result}
