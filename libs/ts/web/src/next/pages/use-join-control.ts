@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   joinPromptAnswer,
@@ -127,6 +127,9 @@ export function useJoinControl({
   const [adoptedJoin, setAdoptedJoin] = useState<InitialJoin | undefined>(
     initialJoin,
   );
+  useEffect(() => {
+    requestSeq.current += 1;
+  }, [initialJoin]);
   if (initialJoin !== adoptedSeed) {
     setAdoptedSeed(initialJoin);
     if (
