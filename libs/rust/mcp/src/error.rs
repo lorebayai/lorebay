@@ -3,8 +3,8 @@ use std::error::Error;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, CheckpointStepsError, KnowledgeError, KnowledgeInputError,
-    PersonError, PersonRequestError, SpaceAccessError, SpaceError, SpaceMemberError,
-    TaskChangeError, TaskError, TaskTextError, TenantError,
+    PersonError, PersonRequestError, PersonalContextError, RemovedTextItem, SpaceAccessError,
+    SpaceError, SpaceMemberError, TaskChangeError, TaskError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -22,8 +22,9 @@ pub(super) struct ToolError {
     code: String,
     detail: String,
     errors: Vec<InvalidField>,
-    suggestion: Option<String>,
-    notice: Option<String>,
+    removed: Box<[RemovedTextItem]>,
+    suggestion: Option<Box<str>>,
+    notice: Option<Box<str>>,
 }
 
 impl ToolError {
@@ -36,12 +37,12 @@ impl ToolError {
     }
 
     pub fn with_notice(mut self, notice: String) -> Self {
-        self.notice = Some(notice);
+        self.notice = Some(notice.into_boxed_str());
         self
     }
 
     pub fn take_notice(&mut self) -> Option<String> {
-        self.notice.take()
+        self.notice.take().map(Into::into)
     }
 
     pub fn timeout_notice(&self) -> Option<&str> {
@@ -63,8 +64,9 @@ impl ToolError {
                 code: error.code.clone(),
                 detail: error.detail.clone(),
                 errors: error.errors.clone(),
+                removed: Box::default(),
                 suggestion: None,
-                notice: error.notice.clone(),
+                notice: error.notice.clone().map(String::into_boxed_str),
             };
         }
         if let Some(error) = error.downcast_ref::<SpaceError>() {
@@ -113,6 +115,7 @@ impl ToolError {
             code: problem.code.code.into(),
             detail: problem.detail,
             errors: problem.errors,
+            removed: Box::default(),
             suggestion: None,
             notice: None,
         }
@@ -145,6 +148,9 @@ impl ToolError {
 
     pub fn into_result(self) -> CallToolResult {
         let mut value = json!({"code": self.code, "detail": self.detail, "errors": problem_fields(&self.errors)});
+        if !self.removed.is_empty() {
+            value["removed"] = json!(self.removed);
+        }
         if let Some(suggestion) = self.suggestion {
             value["suggestion"] = json!(suggestion);
         }
@@ -156,6 +162,7 @@ impl ToolError {
             code: code.into(),
             detail,
             errors: Vec::new(),
+            removed: Box::default(),
             suggestion: None,
             notice: None,
         }
@@ -167,6 +174,7 @@ impl ToolError {
             code: problem.code.code.into(),
             detail: problem.detail,
             errors: problem.errors,
+            removed: Box::default(),
             suggestion: None,
             notice: None,
         }
@@ -201,7 +209,7 @@ impl ToolError {
             }
             SpaceError::SlugTaken { suggestion, .. } => {
                 let mut problem = Self::operation(error.code(), error.to_string());
-                problem.suggestion = Some(suggestion.clone());
+                problem.suggestion = Some(suggestion.clone().into_boxed_str());
                 problem
             }
             SpaceError::InvalidCursor => Self::invalid_cursor(),
@@ -461,5 +469,33 @@ fn problem_fields(errors: &[lorebay_problem::InvalidField]) -> Vec<Value> {
 impl From<CheckpointStepsError> for ToolError {
     fn from(error: CheckpointStepsError) -> Self {
         Self::validation_field("steps", "invalid", &error.to_string())
+    }
+}
+
+impl From<PersonalContextError> for ToolError {
+    fn from(error: PersonalContextError) -> Self {
+        match error {
+            PersonalContextError::Access(error) => Self::from_space_access(&error),
+            PersonalContextError::Caller(error) => Self::from_caller(&error),
+            PersonalContextError::Database(error) => Self::unexpected(&error),
+            PersonalContextError::Internal(error) => Self::unexpected(error.as_ref()),
+            PersonalContextError::Archived(_)
+            | PersonalContextError::Held { .. }
+            | PersonalContextError::NotFound
+            | PersonalContextError::ProposalNotFound
+            | PersonalContextError::ProposalPending { .. }
+            | PersonalContextError::RevisionChanged => Self::from_operation(error.code(), &error),
+            PersonalContextError::Validation {
+                code,
+                detail,
+                field,
+                removed,
+            } => {
+                let mut err = Self::validation_field(field, code, &detail);
+                err.removed = removed.into_boxed_slice();
+                err
+            }
+            PersonalContextError::ConfirmRequired(_) | _ => Self::internal(),
+        }
     }
 }
