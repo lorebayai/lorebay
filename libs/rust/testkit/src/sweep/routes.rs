@@ -71,6 +71,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
     ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/personal-context",
+    ),
     ("GET", "/v1/namespaces/{namespace}/tasks"),
     ("GET", "/v1/namespaces/{namespace}"),
     ("GET", "/v1/namespaces/{namespace}/agents"),
@@ -117,6 +121,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/members"),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/personal-context",
+    ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/requests"),
     (
         "GET",
@@ -208,6 +216,22 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule",
     ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/personal-context",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/approve",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline",
+    ),
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
@@ -335,7 +359,8 @@ pub async fn provision(
     namespace: &OrgHandle,
 ) -> Result<Target> {
     let space = provision_space(server, owner, namespace).await?;
-    let (agent, join_code) = provision_agent(server, owner, namespace, &space).await?;
+    let (agent, join_code) =
+        provision_agent(server, owner, namespace, &space, "sweep-agent").await?;
     let task = tool(
         server,
         namespace,
@@ -589,11 +614,12 @@ async fn identifiers(
     ))
 }
 
-async fn provision_agent(
+pub(super) async fn provision_agent(
     server: &RunningServer,
     owner: &PersonHandle,
     namespace: &OrgHandle,
     space: &Value,
+    name: &str,
 ) -> Result<(TokenHandle, String)> {
     let agent = server
         .host
@@ -614,7 +640,7 @@ async fn provision_agent(
         namespace,
         &agent,
         "join_space",
-        json!({"name":"sweep-agent", "code":prompt["join_code"]}),
+        json!({"name":name, "code":prompt["join_code"]}),
     )
     .await?;
     ensure!(

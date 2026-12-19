@@ -14,6 +14,8 @@ Neither router installs a global fallback. A space's path segment is its slug
 or its ID, and an item's is its key, such as `T-41`, or its ID. Full task
 answers include their space's ID, current slug and name.
 
+Personal context routes live under `.../spaces/{space}/personal-context`, with proposals under `/proposals` and their `/approve` and `/decline` decisions. They are caller-relative: owner selectors are refused, responses carry `Cache-Control: private, no-store`, and a keyed repeat answers `{outcome, replayed}` without reading the stored text.
+
 `knowledge/propose` accepts `{proposals: [...], task_id?: ...}` and returns
 `{requests: [...]}`. Each parent names `waits_on`, assignment history and
 its proposals. A single child supplies the top-level target; a batch has a

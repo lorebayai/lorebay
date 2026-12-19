@@ -4,9 +4,9 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     CallerError, CheckpointStepsError, KnowledgeError, KnowledgeInputError, KnowledgeProposal,
-    PersonRequestError, Refusal, SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError,
-    TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError,
-    TaskTextError, TenantError,
+    PersonRequestError, PersonalContextError, Refusal, SpaceAccessError, SpaceError,
+    SpaceInputError, SpaceMemberError, TaskAccessError, TaskChangeError, TaskError,
+    TaskFilterError, TaskGroupError, TaskStateError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -271,6 +271,14 @@ impl From<lorebay_core::AgentMembershipError> for ApiProblem {
 impl From<SpaceInputError> for ApiProblem {
     fn from(error: SpaceInputError) -> Self {
         Self::invalid(error.field(), error.field_code(), error.to_string())
+    }
+}
+
+impl From<PersonalContextError> for ApiProblem {
+    fn from(error: PersonalContextError) -> Self {
+        error
+            .problem()
+            .map_or_else(|| Self::internal(&error), Self::from)
     }
 }
 

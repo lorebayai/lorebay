@@ -436,6 +436,25 @@ impl LibraryState {
         self.personal_context_erasure.as_deref()
     }
 
+    /// Journals a replayed write's erasure entry before its receipt; no-op without an entry.
+    pub(crate) async fn journal_replayed_erasure(
+        &self,
+        entry_id: Option<Uuid>,
+    ) -> InterfaceResult<()> {
+        let Some(entry_id) = entry_id else {
+            return Ok(());
+        };
+        let journal = self
+            .personal_context_erasure()
+            .context("personal context erasure journal is not configured")?;
+        journal
+            .journal(&ErasureRecord {
+                entry_id,
+                tombstone_ids: Vec::new(),
+            })
+            .await
+    }
+
     pub(crate) async fn personal_context_access(
         &self,
         transaction: &DatabaseTransaction,

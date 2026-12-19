@@ -40,8 +40,12 @@ where
                 .map_err(E::from)
         })
         .await?;
-    if outcome.is_some() {
+    if let Some(found) = &outcome {
         authorize_repeat(state, call.caller, call.operation, call.target).await?;
+        state
+            .journal_replayed_erasure(found.erasure_entry_id)
+            .await
+            .map_err(E::from)?;
     }
     Ok(outcome)
 }
@@ -81,6 +85,10 @@ where
         Err(Exit::Failed(error)) => Err(error),
         Err(Exit::Repeated(outcome)) => {
             authorize_repeat(state, call.caller, call.operation, call.target).await?;
+            state
+                .journal_replayed_erasure(outcome.erasure_entry_id)
+                .await
+                .map_err(E::from)?;
             Ok(Written::Repeated(outcome))
         }
     }

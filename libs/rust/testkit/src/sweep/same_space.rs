@@ -1,0 +1,463 @@
+use anyhow::{Result, ensure};
+use futures_util::future::join_all;
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{OrgHandle, PersonHandle, RunningServer, TokenHandle, TwoTenants};
+
+use super::Ledger;
+use super::routes::{Target, problem, provision_agent, read};
+use super::text;
+
+pub async fn run(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    org: &OrgHandle,
+    target: &Target,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let base = format!(
+        "/v1/namespaces/{}/spaces/{}",
+        org.slug,
+        text(&target.space, "slug")?
+    );
+    let pc = format!("{base}/personal-context");
+    let members = format!("{base}/members");
+    promote(server, &fixture.alice, &members, &fixture.bob, "owner").await?;
+    let (ben_agent, _) =
+        provision_agent(server, &fixture.bob, org, &target.space, "ben-agent").await?;
+    invisible(server, fixture, target, &pc, &ben_agent).await?;
+    record(ledger, "invisible");
+    identical_refusals(server, fixture, target, &pc, &ben_agent).await?;
+    record(ledger, "identical_refusals");
+    decide_race(server, fixture, target, &pc).await?;
+    record(ledger, "decide_race");
+    viewer(server, fixture, &pc, &members).await?;
+    record(ledger, "viewer");
+    rejoin_retry(server, fixture, org, target).await?;
+    record(ledger, "rejoin_retry");
+    Ok(())
+}
+
+fn record(ledger: &mut Ledger, step: &str) {
+    ledger.insert(format!("case same_space_{step}"));
+}
+
+async fn promote(
+    server: &RunningServer,
+    actor: &PersonHandle,
+    members: &str,
+    person: &PersonHandle,
+    role: &str,
+) -> Result<()> {
+    let response = server
+        .request(
+            Method::PATCH,
+            &format!("{members}/{}", person.username),
+            Some(&actor.browser),
+        )
+        .json(&json!({"role": role}))
+        .send()
+        .await?;
+    ensure!(
+        response.status() == StatusCode::OK,
+        "change member role: {}",
+        response.text().await?
+    );
+    Ok(())
+}
+
+async fn invisible(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    target: &Target,
+    pc: &str,
+    ben_agent: &TokenHandle,
+) -> Result<()> {
+    let initial = read(server, pc, &fixture.alice.browser).await?;
+    let revision = text(&initial, "revision")?;
+    let saved = server
+        .request(Method::POST, pc, Some(&fixture.alice.browser))
+        .json(&json!({"revision": revision, "text": "ana-private-marker"}))
+        .send()
+        .await?;
+    ensure!(saved.status() == StatusCode::OK, "Ana save");
+    let saved: Value = saved.json().await?;
+    let proposal = server
+        .request(
+            Method::POST,
+            &format!("{pc}/proposals"),
+            Some(&target.agent),
+        )
+        .json(&json!({
+            "revision": text(&saved, "revision")?,
+            "text": "ana-proposal-marker"
+        }))
+        .send()
+        .await?;
+    ensure!(proposal.status() == StatusCode::CREATED, "Ana proposal");
+    let proposal: Value = proposal.json().await?;
+    let proposal_id = text(&proposal["proposal"], "id")?;
+    for token in [&fixture.bob.browser, ben_agent] {
+        let body = read(server, pc, token).await?;
+        ensure!(body["text"].is_null(), "Ben read leaked text: {body}");
+        ensure!(
+            body.get("proposals")
+                .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)),
+            "Ben read leaked proposals: {body}"
+        );
+        let rendered = body.to_string();
+        for marker in ["ana-private-marker", "ana-proposal-marker", proposal_id] {
+            ensure!(!rendered.contains(marker), "Ben read leaked {marker}");
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one refusal sweep compares each paired problem body and selector boundary"
+)]
+async fn identical_refusals(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    target: &Target,
+    pc: &str,
+    ben_agent: &TokenHandle,
+) -> Result<()> {
+    let ben = read(server, pc, &fixture.bob.browser).await?;
+    let ben_revision = text(&ben, "revision")?;
+    let ana_before = read(server, pc, &fixture.alice.browser).await?;
+    let ana_revision = text(&ana_before, "revision")?;
+    let proposal_id = ana_before["proposals"][0]["id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("Ana proposal id"))?;
+    let fresh = Uuid::now_v7();
+    let first = problem(
+        server
+            .request(
+                Method::POST,
+                &format!("{pc}/proposals/{proposal_id}/approve"),
+                Some(&fixture.bob.browser),
+            )
+            .json(&json!({"revision": ben_revision}))
+            .send()
+            .await?,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await?;
+    let second = problem(
+        server
+            .request(
+                Method::POST,
+                &format!("{pc}/proposals/{fresh}/approve"),
+                Some(&fixture.bob.browser),
+            )
+            .json(&json!({"revision": ben_revision}))
+            .send()
+            .await?,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await?;
+    ensure!(first == second, "foreign proposal refusals differ");
+    let stale = problem(
+        server
+            .request(Method::POST, pc, Some(&fixture.bob.browser))
+            .json(&json!({"revision": ana_revision, "text": "probe"}))
+            .send()
+            .await?,
+        StatusCode::CONFLICT,
+        "knowledge.context_changed",
+    )
+    .await?;
+    let zero = problem(
+        server
+            .request(Method::POST, pc, Some(&fixture.bob.browser))
+            .json(&json!({"revision": "0", "text": "probe"}))
+            .send()
+            .await?,
+        StatusCode::CONFLICT,
+        "knowledge.context_changed",
+    )
+    .await?;
+    ensure!(stale == zero, "stale revision refusals differ");
+    let selector = "Choose a space. Personal context always belongs to you.";
+    let first = problem(
+        server
+            .request(Method::POST, pc, Some(&fixture.bob.browser))
+            .json(&json!({
+                "revision": ben_revision,
+                "text": "probe",
+                "person_id": target.person_id
+            }))
+            .send()
+            .await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await?;
+    let second = problem(
+        server
+            .request(Method::POST, pc, Some(&fixture.bob.browser))
+            .json(&json!({
+                "revision": ben_revision,
+                "text": "probe",
+                "person_id": Uuid::now_v7().to_string()
+            }))
+            .send()
+            .await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await?;
+    ensure!(first == second, "selector refusals differ");
+    ensure!(first["detail"] == selector, "selector detail");
+    let query = problem(
+        server
+            .request(
+                Method::GET,
+                &format!("{pc}?owner=alice"),
+                Some(&fixture.bob.browser),
+            )
+            .send()
+            .await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await?;
+    ensure!(query["detail"] == selector, "query selector detail");
+    let ben_agent_read = read(server, pc, ben_agent).await?;
+    let ben_agent_revision = text(&ben_agent_read, "revision")?;
+    let first = problem(
+        server
+            .request(Method::POST, pc, Some(ben_agent))
+            .json(&json!({
+                "revision": ben_agent_revision,
+                "text": "probe",
+                "proposal_id": proposal_id
+            }))
+            .send()
+            .await?,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await?;
+    let second = problem(
+        server
+            .request(Method::POST, pc, Some(ben_agent))
+            .json(&json!({
+                "revision": ben_agent_revision,
+                "text": "probe",
+                "proposal_id": Uuid::now_v7().to_string()
+            }))
+            .send()
+            .await?,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await?;
+    ensure!(first == second, "agent proposal refusals differ");
+    ensure!(
+        read(server, pc, &fixture.alice.browser).await? == ana_before,
+        "foreign refusals changed Ana's Personal context"
+    );
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one concurrency scenario sends three decided actions together"
+)]
+async fn decide_race(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    target: &Target,
+    pc: &str,
+) -> Result<()> {
+    let before = read(server, pc, &fixture.alice.browser).await?;
+    let revision = text(&before, "revision")?.to_owned();
+    let existing = before["proposals"][0]["id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("Ana proposal id"))?
+        .to_owned();
+    let response = server
+        .request(
+            Method::POST,
+            &format!("{pc}/proposals"),
+            Some(&target.agent),
+        )
+        .json(&json!({"revision": revision, "text": "ana-proposal-marker-2"}))
+        .send()
+        .await?;
+    let status = response.status();
+    let body: Value = response.json().await?;
+    let proposal = if status == StatusCode::CREATED {
+        text(&body["proposal"], "id")?.to_owned()
+    } else {
+        ensure!(
+            status == StatusCode::CONFLICT && body["code"] == "knowledge.context_proposal_pending",
+            "second proposal: {status} {body}"
+        );
+        existing
+    };
+    let approve = server
+        .request(
+            Method::POST,
+            &format!("{pc}/proposals/{proposal}/approve"),
+            Some(&fixture.alice.browser),
+        )
+        .json(&json!({"revision": revision}))
+        .send();
+    let decline = server
+        .request(
+            Method::POST,
+            &format!("{pc}/proposals/{proposal}/decline"),
+            Some(&fixture.alice.browser),
+        )
+        .json(&json!({"revision": revision}))
+        .send();
+    let set = server
+        .request(Method::POST, pc, Some(&fixture.alice.browser))
+        .json(&json!({"revision": revision, "text": "ana-race-marker"}))
+        .send();
+    let responses = join_all([approve, decline, set]).await;
+    let mut statuses = Vec::new();
+    for response in responses {
+        statuses.push(response?.status());
+    }
+    let successes = statuses.iter().filter(|status| status.is_success()).count();
+    ensure!(successes == 1, "decide race successes: {statuses:?}");
+    for status in statuses {
+        ensure!(
+            status.is_success()
+                || status == StatusCode::NOT_FOUND
+                || status == StatusCode::CONFLICT,
+            "decide race status: {status}"
+        );
+    }
+    Ok(())
+}
+
+async fn viewer(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    pc: &str,
+    members: &str,
+) -> Result<()> {
+    promote(server, &fixture.alice, members, &fixture.bob, "viewer").await?;
+    let ben = read(server, pc, &fixture.bob.browser).await?;
+    let problem = problem(
+        server
+            .request(Method::POST, pc, Some(&fixture.bob.browser))
+            .json(&json!({
+                "revision": text(&ben, "revision")?,
+                "text": "viewer-write"
+            }))
+            .send()
+            .await?,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await?;
+    ensure!(
+        problem["code"] == "access.role_not_allowed",
+        "viewer refusal"
+    );
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one rejoin flow covers keyed save, removal, re-add, and replay"
+)]
+async fn rejoin_retry(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    org: &OrgHandle,
+    target: &Target,
+) -> Result<()> {
+    let base = format!(
+        "/v1/namespaces/{}/spaces/{}",
+        org.slug,
+        text(&target.space, "slug")?
+    );
+    let pc = format!("{base}/personal-context");
+    let members = format!("{base}/members");
+    promote(server, &fixture.alice, &members, &fixture.bob, "owner").await?;
+    let ben = read(server, &pc, &fixture.bob.browser).await?;
+    let key = Uuid::now_v7().to_string();
+    let save_body = json!({
+        "revision": text(&ben, "revision")?,
+        "text": "ben-private-marker"
+    });
+    let saved = server
+        .request(Method::POST, &pc, Some(&fixture.bob.browser))
+        .header("Idempotency-Key", &key)
+        .json(&save_body)
+        .send()
+        .await?;
+    ensure!(saved.status() == StatusCode::OK, "Ben keyed save");
+    let agents_path = format!("/v1/namespaces/{}/agents", org.slug);
+    let agents = read(server, &agents_path, &fixture.bob.browser).await?;
+    let agent_id = agents["items"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("agents"))?
+        .iter()
+        .find(|agent| agent["name"] == "ben-agent")
+        .and_then(|agent| agent["id"].as_str())
+        .ok_or_else(|| anyhow::anyhow!("ben-agent not listed"))?;
+    let removed_agent = server
+        .request(
+            Method::DELETE,
+            &format!("{base}/agents/{agent_id}"),
+            Some(&fixture.bob.browser),
+        )
+        .json(&json!({"confirm":true}))
+        .send()
+        .await?;
+    ensure!(
+        removed_agent.status() == StatusCode::OK,
+        "remove Ben's agent"
+    );
+    let removed = server
+        .request(
+            Method::DELETE,
+            &format!("{members}/{}", fixture.bob.username),
+            Some(&fixture.alice.browser),
+        )
+        .json(&json!({"confirm":true}))
+        .send()
+        .await?;
+    ensure!(removed.status() == StatusCode::OK, "remove Ben");
+    let added = server
+        .request(Method::POST, &members, Some(&fixture.alice.browser))
+        .json(&json!({"person": fixture.bob.username, "role": "owner"}))
+        .send()
+        .await?;
+    ensure!(added.status() == StatusCode::CREATED, "re-add Ben");
+    let repeated = server
+        .request(Method::POST, &pc, Some(&fixture.bob.browser))
+        .header("Idempotency-Key", &key)
+        .json(&save_body)
+        .send()
+        .await?;
+    ensure!(repeated.status() == StatusCode::OK, "repeat after rejoin");
+    let body: Value = repeated.json().await?;
+    ensure!(
+        body == json!({"outcome":"done","replayed":true}),
+        "repeat receipt: {body}"
+    );
+    let after = read(server, &pc, &fixture.bob.browser).await?;
+    ensure!(
+        after["text"].is_null(),
+        "repeat reapplied Ben's text: {after}"
+    );
+    ensure!(
+        !after.to_string().contains("ben-private-marker"),
+        "Ben's text leaked after removal"
+    );
+    Ok(())
+}
