@@ -64,7 +64,10 @@ import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { ConfirmDialogPresence } from "../shell/confirm-dialog-presence";
 import { viewStateKey } from "../shell/route-navigation";
 import { PromptCopyAction } from "../views/spaces/prompt-copy-action";
-import { ReviewSheetBody } from "../views/spaces/tasks/task-page/review-sheet";
+import {
+  ReviewSheetBody,
+  type ReviewStale,
+} from "../views/spaces/tasks/task-page/review-sheet";
 import reviewSheetCss from "../views/spaces/tasks/task-page/review-sheet.module.css";
 import type { ReviewMove } from "@lorebay/ui/review-drag";
 import { world } from "@lorebay/ui/story-data";
@@ -152,6 +155,12 @@ const shelfGoalStates: Record<
   New: "new",
   Achieved: "achieved",
   Dropped: "dropped",
+};
+
+const verdictWords: Record<Verdict, string> = {
+  accepted: "accepted",
+  changes: "returned",
+  declined: "declined",
 };
 
 function availability(state: string): TasksListViewProps["state"] {
@@ -645,28 +654,68 @@ function TasksListScenario({
       (move === "changes" && task.status === "returned")
     )
       return;
-    setDecision({
+    setDecision(decisionOn(task, task.version, move));
+  }
+  function decisionOn(
+    task: Task,
+    version: number,
+    move: ReviewMove | "decline",
+  ) {
+    return {
       key: task.key,
       move,
-      version: task.version,
+      version,
       status: task.status,
       waiter: task.waiter,
       lastVerdict:
-        (task.href && results[task.href]?.[task.version]?.decision) ||
-        undefined,
-    });
+        (task.href && results[task.href]?.[version]?.decision) || undefined,
+    };
+  }
+  // The sheet drops a verdict the task no longer allows, so the refreshed review keeps its move.
+  function reviewLatest(task: Task, move: ReviewMove | "decline") {
+    setDecision(
+      task.version === undefined || !task.mayReview || !canAct
+        ? undefined
+        : decisionOn(task, task.version, move),
+    );
   }
 
   const pending = decision && tasks.find(({ key }) => key === decision.key);
-  const decisionCurrent = Boolean(
+  const recordedVerdict =
+    decision && pending?.href
+      ? results[pending.href]?.[decision.version]?.decision
+      : undefined;
+  const decisionStale = Boolean(
     decision &&
-    pending?.href &&
-    pending.version === decision.version &&
-    pending.status === decision.status &&
-    pending.waiter === decision.waiter &&
-    results[pending.href]?.[decision.version]?.decision ===
-      decision.lastVerdict,
+    pending &&
+    (pending.version !== decision.version ||
+      pending.status !== decision.status ||
+      pending.waiter !== decision.waiter ||
+      recordedVerdict !== decision.lastVerdict),
   );
+  const decisionCurrent = Boolean(decision && pending?.href && !decisionStale);
+  const reviewStale: ReviewStale | undefined =
+    decision && pending && decisionStale
+      ? {
+          message:
+            pending.version !== decision.version
+              ? `Nothing was recorded. ${
+                  pending.version === undefined
+                    ? "A newer result version is available."
+                    : `The result is at version ${String(pending.version)}.`
+                } The answer was for version ${String(decision.version)}.`
+              : recordedVerdict
+                ? `Nothing new was recorded. ${pending.key} was already ${verdictWords[recordedVerdict.verdict]} by ${recordedVerdict.actor}.`
+                : `Nothing was recorded. ${pending.key} changed while you were reviewing it.`,
+          latestLabel:
+            pending.version === undefined
+              ? "Review latest version"
+              : `Review version ${String(pending.version)}`,
+          onLatest: () => {
+            reviewLatest(pending, decision.move);
+          },
+        }
+      : undefined;
   const decisionSample =
     pending &&
     addressedSample(
@@ -1430,6 +1479,7 @@ function TasksListScenario({
                       </ul>
                     ) : undefined,
                   }}
+                  stale={reviewStale}
                   phone={phone}
                   onSubmit={(verdict, reason, _pointer, details) => {
                     if (!decisionCurrent) return;

@@ -20,6 +20,7 @@ import {
 import {
   useId,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
   type SyntheticEvent,
@@ -97,13 +98,12 @@ export function ReviewSheetBody({
   onSubmit,
   onCancel,
 }: ReviewSheetBodyProps) {
-  const [picked, setPicked] = useState<ResultVerdict | null>(() =>
-    (chosen === "accepted" && mayAccept) ||
-    (chosen === "changes" && mayRequestChanges) ||
-    chosen === "declined"
-      ? chosen
-      : null,
-  );
+  const [pickedState, setPicked] = useState<ResultVerdict | null>(chosen);
+  const picked =
+    (pickedState === "accepted" && !mayAccept) ||
+    (pickedState === "changes" && !mayRequestChanges)
+      ? null
+      : pickedState;
   const [changeValue, setChangeValue] = useState<ReasonFieldValue>(blankReason);
   const [declineValue, setDeclineValue] =
     useState<ReasonFieldValue>(blankReason);
@@ -111,6 +111,13 @@ export function ReviewSheetBody({
   const [testedOpen, setTestedOpen] = useState(false);
   const duplicateId = useId();
   const formId = useId();
+  const latestAction = useRef<HTMLButtonElement>(null);
+  const staleShown = Boolean(stale);
+  // The stale notice replaces the form, so focus moves to its way back when the focused field went with it.
+  useLayoutEffect(() => {
+    if (staleShown && document.activeElement === document.body)
+      latestAction.current?.focus();
+  }, [staleShown]);
 
   const changeWords = changeValue.text.trim();
   const duplicate = declineValue.selectedId === "duplicate";
@@ -173,6 +180,7 @@ export function ReviewSheetBody({
         <OutcomeLine outcome={{ kind: "refused", message: stale.message }} />
         <div className={css.staleActions}>
           <Button
+            ref={latestAction}
             variant="primary"
             size={phone ? "touch" : "lg"}
             onClick={stale.onLatest}
