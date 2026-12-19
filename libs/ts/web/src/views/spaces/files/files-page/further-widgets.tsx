@@ -180,6 +180,7 @@ export type LargestFile = {
   kept: readonly LargestKept[];
   reclaimableBytes: number;
   ageDays: number;
+  onOpen?: () => void;
 };
 
 export type LargestFilesOrder = (typeof largestOrders)[number]["value"];
@@ -243,6 +244,14 @@ export function LargestFiles({
       <ul className={css.largestList} aria-label="Largest files">
         {shown.map((file) => (
           <li key={file.id} className={css.largestRow}>
+            {file.onOpen && (
+              <button
+                type="button"
+                className={css.largestOpen}
+                aria-label={file.title}
+                onClick={file.onOpen}
+              />
+            )}
             <span className={css.largestThumb}>
               <FileThumbnail preview={file.preview} size="xs" />
             </span>

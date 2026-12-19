@@ -8,7 +8,9 @@
 }
 
 .largestRow {
+  position: relative;
   display: flex;
+  min-block-size: 2.75rem;
   align-items: flex-start;
   gap: var(--space-sm);
   min-inline-size: 0;
@@ -25,6 +27,20 @@
 
 .largestRow:last-child {
   padding-block-end: 0;
+}
+
+.largestOpen {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.largestOpen:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
 .largestThumb {
