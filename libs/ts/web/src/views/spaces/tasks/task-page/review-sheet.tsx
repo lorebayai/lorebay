@@ -106,6 +106,7 @@ export function ReviewSheetBody({
   const [duplicateKey, setDuplicateKey] = useState("");
   const [testedOpen, setTestedOpen] = useState(false);
   const duplicateId = useId();
+  const formId = useId();
 
   const changeWords = changeValue.text.trim();
   const duplicate = declineValue.selectedId === "duplicate";
@@ -235,6 +236,7 @@ export function ReviewSheetBody({
         {picked && submitLabel && (
           <Button
             type="submit"
+            form={formId}
             variant={picked === "declined" ? "danger" : "primary"}
             size={phone ? "touch" : "lg"}
             loading={pending}
@@ -248,11 +250,7 @@ export function ReviewSheetBody({
     ) : null;
 
   return (
-    <form
-      className={css.form}
-      data-phone={phone || undefined}
-      onSubmit={submit}
-    >
+    <div className={css.panel} data-phone={phone || undefined}>
       <div className={css.scroll}>
         {checksLine}
         {!mayAccept && (
@@ -260,121 +258,124 @@ export function ReviewSheetBody({
             {authority || "An owner or admin of this space may accept it."}
           </p>
         )}
-        <RadioGroup
-          name="verdict"
-          aria-label="Verdict"
-          variant="cards"
-          size={phone ? "phone" : "default"}
-          layout="inline"
-          value={picked}
-          onValueChange={(value) => {
-            setPicked(verdictValue(value));
-          }}
-        >
-          {mayAccept && (
+        {/* Tested holds check forms of its own, so the verdict form wraps only the choices; the submit joins it by id. */}
+        <form id={formId} className={css.choices} onSubmit={submit}>
+          <RadioGroup
+            name="verdict"
+            aria-label="Verdict"
+            variant="cards"
+            size={phone ? "phone" : "default"}
+            layout="inline"
+            value={picked}
+            onValueChange={(value) => {
+              setPicked(verdictValue(value));
+            }}
+          >
+            {mayAccept && (
+              <RadioOption
+                value="accepted"
+                icon={Check}
+                disabled={pending}
+                label={`Accept version ${String(version)}`}
+                description={
+                  <>
+                    Closes this review and tells {agent}.
+                    {hiddenText > 0 && (
+                      <span className={css.hiddenText}>
+                        <Icon icon={EyeOff} />
+                        {hiddenText === 1
+                          ? "1 file has hidden text"
+                          : `${String(hiddenText)} files have hidden text`}
+                      </span>
+                    )}
+                  </>
+                }
+              />
+            )}
+            {mayRequestChanges && (
+              <RadioOption
+                value="changes"
+                icon={Pencil}
+                disabled={pending}
+                label="Request changes"
+                description={`${agent} tries again with your words.`}
+                detail={
+                  picked === "changes" ? (
+                    <ReasonField
+                      label="What should change?"
+                      variant="required"
+                      size={phone ? "phone" : "default"}
+                      options={changeTags}
+                      placeholder="Say it in your own words"
+                      hint={`${agent} gets your words at its next call.`}
+                      maxLength={2_000}
+                      disabled={pending}
+                      value={changeValue}
+                      onValueChange={setChangeValue}
+                    />
+                  ) : undefined
+                }
+              />
+            )}
             <RadioOption
-              value="accepted"
-              icon={Check}
+              value="declined"
+              icon={X}
               disabled={pending}
-              label={`Accept version ${String(version)}`}
-              description={
-                <>
-                  Closes this review and tells {agent}.
-                  {hiddenText > 0 && (
-                    <span className={css.hiddenText}>
-                      <Icon icon={EyeOff} />
-                      {hiddenText === 1
-                        ? "1 file has hidden text"
-                        : `${String(hiddenText)} files have hidden text`}
-                    </span>
-                  )}
-                </>
-              }
-            />
-          )}
-          {mayRequestChanges && (
-            <RadioOption
-              value="changes"
-              icon={Pencil}
-              disabled={pending}
-              label="Request changes"
-              description={`${agent} tries again with your words.`}
+              label="Decline"
+              description="Closes this review with a reason."
               detail={
-                picked === "changes" ? (
-                  <ReasonField
-                    label="What should change?"
-                    variant="required"
-                    size={phone ? "phone" : "default"}
-                    options={changeTags}
-                    placeholder="Say it in your own words"
-                    hint={`${agent} gets your words at its next call.`}
-                    maxLength={2_000}
-                    disabled={pending}
-                    value={changeValue}
-                    onValueChange={setChangeValue}
-                  />
+                picked === "declined" ? (
+                  <div className={css.reasonFields}>
+                    <ReasonField
+                      label="Why decline?"
+                      variant="required"
+                      size={phone ? "phone" : "default"}
+                      options={declineResult}
+                      placeholder="Say it in your own words"
+                      maxLength={2_000}
+                      disabled={pending}
+                      value={declineValue}
+                      onValueChange={setDeclineValue}
+                    />
+                    {duplicate && (
+                      <Field
+                        className={css.duplicateField}
+                        invalid={duplicateInvalid}
+                      >
+                        <FieldLabel htmlFor={duplicateId}>
+                          Duplicate task key
+                        </FieldLabel>
+                        <Input
+                          id={duplicateId}
+                          required
+                          disabled={pending}
+                          placeholder="T-41"
+                          value={duplicateKey}
+                          onChange={(event) => {
+                            setDuplicateKey(event.target.value);
+                          }}
+                        />
+                        {duplicateInvalid && (
+                          <FieldError>
+                            Enter another task’s key, such as T-41.
+                          </FieldError>
+                        )}
+                      </Field>
+                    )}
+                  </div>
                 ) : undefined
               }
             />
+          </RadioGroup>
+          {error && (
+            <div className={css.error}>
+              <OutcomeLine outcome={{ kind: "refused", message: error }} />
+            </div>
           )}
-          <RadioOption
-            value="declined"
-            icon={X}
-            disabled={pending}
-            label="Decline"
-            description="Closes this review with a reason."
-            detail={
-              picked === "declined" ? (
-                <div className={css.reasonFields}>
-                  <ReasonField
-                    label="Why decline?"
-                    variant="required"
-                    size={phone ? "phone" : "default"}
-                    options={declineResult}
-                    placeholder="Say it in your own words"
-                    maxLength={2_000}
-                    disabled={pending}
-                    value={declineValue}
-                    onValueChange={setDeclineValue}
-                  />
-                  {duplicate && (
-                    <Field
-                      className={css.duplicateField}
-                      invalid={duplicateInvalid}
-                    >
-                      <FieldLabel htmlFor={duplicateId}>
-                        Duplicate task key
-                      </FieldLabel>
-                      <Input
-                        id={duplicateId}
-                        required
-                        disabled={pending}
-                        placeholder="T-41"
-                        value={duplicateKey}
-                        onChange={(event) => {
-                          setDuplicateKey(event.target.value);
-                        }}
-                      />
-                      {duplicateInvalid && (
-                        <FieldError>
-                          Enter another task’s key, such as T-41.
-                        </FieldError>
-                      )}
-                    </Field>
-                  )}
-                </div>
-              ) : undefined
-            }
-          />
-        </RadioGroup>
-        {error && (
-          <div className={css.error}>
-            <OutcomeLine outcome={{ kind: "refused", message: error }} />
-          </div>
-        )}
+        </form>
       </div>
       {footer}
-    </form>
+    </div>
   );
 }
 

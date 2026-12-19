@@ -140,6 +140,43 @@ export const PhoneReviewSheet: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ReviewSheetCheckSendsNoVerdict: Story = {
+  name: "Review sheet · recording a check sends no verdict",
+  args: { state: "review-sheet" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const submit = await page.findByRole("button", {
+      name: /^Accept version \d+$/u,
+    });
+    const popup = submit.closest<HTMLElement>("[role='dialog']");
+    if (!popup) throw new Error("The review sheet is not a dialog");
+    const sheet = within(popup);
+    await userEvent.click(sheet.getByRole("button", { name: /^Tested/u }));
+    await userEvent.click(
+      await sheet.findByRole("button", {
+        name: /Reads clearly to a dispatcher/u,
+      }),
+    );
+    await userEvent.click(
+      await sheet.findByRole("button", { name: "Check this" }),
+    );
+    await userEvent.click(await sheet.findByRole("button", { name: "Fail" }));
+    await userEvent.type(
+      await sheet.findByRole("textbox", { name: "What did you see?" }),
+      "Too much jargon for a dispatcher.",
+    );
+    await userEvent.click(
+      sheet.getByRole("button", { name: "Record failure" }),
+    );
+    await waitFor(async () => {
+      await expect(
+        sheet.queryByRole("button", { name: "Record failure" }),
+      ).not.toBeInTheDocument();
+    });
+    await expect(submit).toBeVisible();
+  },
+};
+
 export const PhoneTaskMenu: Story = {
   name: "Phone · the task menu",
   args: { state: "review", phone: true },

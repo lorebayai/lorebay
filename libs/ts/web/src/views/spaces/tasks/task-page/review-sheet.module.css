@@ -24,7 +24,7 @@
   min-block-size: 100%;
 }
 
-.form {
+.panel {
   --radio-card-width: 100%;
 
   display: grid;
@@ -34,7 +34,7 @@
   gap: var(--space-sm);
 }
 
-.form[data-phone] {
+.panel[data-phone] {
   min-block-size: 100%;
 }
 
@@ -54,8 +54,12 @@
   margin: -4px;
 }
 
-.form[data-phone] .scroll {
+.panel[data-phone] .scroll {
   gap: var(--space-md);
+}
+
+.choices {
+  display: contents;
 }
 
 .checks {
@@ -97,7 +101,7 @@
   cursor: default;
 }
 
-.form[data-phone] .checksButton {
+.panel[data-phone] .checksButton {
   min-block-size: var(--space-target-touch);
 }
 
@@ -178,7 +182,7 @@
   min-inline-size: 0;
 }
 
-.form[data-phone] .duplicateField input {
+.panel[data-phone] .duplicateField input {
   min-block-size: var(--space-target-touch);
 }
 
