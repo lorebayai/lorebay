@@ -139,7 +139,7 @@
 }
 
 .hint {
-  margin-block-start: 6px;
+  margin-block-end: 6px;
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
 }

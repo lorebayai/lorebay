@@ -100,6 +100,9 @@ export function MarkdownEditor({
       <label className={styles.label} htmlFor={fieldId}>
         Body
       </label>
+      <p id={hintId} className={styles.hint}>
+        Markdown works here
+      </p>
       <div className={styles.editor}>
         <div className={styles.bar}>
           <SegmentedControl
@@ -250,9 +253,6 @@ export function MarkdownEditor({
           </div>
         )}
       </div>
-      <p id={hintId} className={styles.hint}>
-        Markdown works here
-      </p>
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
     </>
   );

@@ -331,7 +331,10 @@ export function EntryEditor({
                 size="lg"
                 className={css.editorChoiceTrigger}
                 aria-describedby={
-                  creating && draft.name.trim() && !namingFolder
+                  creating &&
+                  draft.name.trim() &&
+                  draft.folder.trim() &&
+                  !namingFolder
                     ? placementId
                     : undefined
                 }
@@ -358,11 +361,14 @@ export function EntryEditor({
                 </SelectList>
               </SelectContent>
             </Select>
-            {creating && draft.name.trim() && !namingFolder && (
-              <p className={css.placement} id={placementId}>
-                {placement}
-              </p>
-            )}
+            {creating &&
+              draft.name.trim() &&
+              draft.folder.trim() &&
+              !namingFolder && (
+                <p className={css.placement} id={placementId}>
+                  {placement}
+                </p>
+              )}
           </div>
           {canMarkRule && (
             <div className={css.editorChoice}>
