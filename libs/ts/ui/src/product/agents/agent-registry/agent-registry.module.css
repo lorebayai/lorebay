@@ -336,7 +336,7 @@
   }
 
   .rowSelection {
-    min-inline-size: var(--space-target-touch);
+    min-inline-size: var(--checkbox-size);
     min-block-size: var(--space-target-touch);
     justify-content: center;
     margin-inline-end: var(--space-2xs);

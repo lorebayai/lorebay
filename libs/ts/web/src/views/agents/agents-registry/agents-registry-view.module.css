@@ -147,10 +147,3 @@
     )
     max(calc(var(--space-sm) + var(--space-3xs)), env(safe-area-inset-right));
 }
-
-@media (width <= 640px), (pointer: coarse) {
-  .selectionSpacer {
-    inline-size: var(--space-target-touch);
-    block-size: var(--space-target-touch);
-  }
-}
