@@ -106,7 +106,7 @@ function lastDispatchedKey(local: readonly QueryEntry[]): string | undefined {
   return undefined;
 }
 
-export function MyAgentsClient({
+function MyAgentsClientInNamespace({
   namespace,
   viewerId,
   username,
@@ -754,4 +754,8 @@ export function MyAgentsClient({
       agentRefusalEnd={agentRefusalEnd}
     />
   );
+}
+
+export function MyAgentsClient(props: MyAgentsClientProps) {
+  return <MyAgentsClientInNamespace key={props.namespace.slug} {...props} />;
 }
