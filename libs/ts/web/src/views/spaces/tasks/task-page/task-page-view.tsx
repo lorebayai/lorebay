@@ -23,7 +23,7 @@ import { TaskFold } from "../tasks-list/task-fold";
 import { FactList } from "@lorebay/ui/fact-list";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Icon } from "@lorebay/ui/icon";
-import { Group, Row } from "@lorebay/ui/space-list";
+import { Group, Modal, Row } from "@lorebay/ui/space-list";
 import { FileText } from "lucide-react";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { StatusLine } from "@lorebay/ui/status-line";
@@ -72,6 +72,7 @@ import {
   Side,
 } from "./task-waiting";
 import { DetailsDrawer } from "./details-drawer";
+import { FileCard } from "./file-card";
 import { hasDetails, isResultPage } from "./review-bar";
 import { useTask, type TaskPageViewProps, type TaskView } from "./use-task";
 import { failureReporter } from "./views";
@@ -473,6 +474,7 @@ function TaskPage({
     );
     const returned = scene.word === "Returned";
     const recordedReason = view.verdict ? undefined : view.verdictReason;
+    const previewed = view.files.find(({ id }) => id === view.previewFile);
     const reporter =
       scene.kind === "failed" ? failureReporter(scene, failed) : null;
     const status =
@@ -670,6 +672,16 @@ function TaskPage({
               </Group>
             )}
           </div>
+        )}
+        {previewed && (
+          <Modal
+            phone={phone}
+            title={previewed.filename ?? previewed.title}
+            scrollBody
+            onClose={view.closeFilePreview}
+          >
+            <FileCard file={previewed} phone={phone} />
+          </Modal>
         )}
         {cancel}
         {extraVerdict}

@@ -596,7 +596,13 @@ export function TestedRows({
   );
 }
 
-export function TestedContent({ view }: { view: TaskView }) {
+export function TestedContent({
+  view,
+  onOpenEvidence,
+}: {
+  view: TaskView;
+  onOpenEvidence?: (file: FileRecord) => void;
+}) {
   const recovery =
     view.checkRecovery &&
     (!view.canCheck || view.version !== view.checkRecovery.version)
@@ -628,7 +634,11 @@ export function TestedContent({ view }: { view: TaskView }) {
   return (
     <>
       {recoveryLine}
-      <TestedRows key={`${view.taskId}:${String(view.version)}`} view={view} />
+      <TestedRows
+        key={`${view.taskId}:${String(view.version)}`}
+        view={view}
+        onOpenEvidence={onOpenEvidence}
+      />
     </>
   );
 }
@@ -651,6 +661,10 @@ export function ChecksSummary({
   const [open, setOpen] = useState(
     Boolean(view.initialTested || view.initialCheck || view.initialTestedRow),
   );
+  const openEvidence = (file: FileRecord) => {
+    setOpen(false);
+    view.openFilePreview(file.id);
+  };
   const summary = (
     <span className={tested.body}>
       {view.tested.length > 0 ? (
@@ -693,7 +707,7 @@ export function ChecksSummary({
             context={view.tested.length > 0 ? words : undefined}
             detail={
               <div className={tested.sheet}>
-                <TestedContent view={view} />
+                <TestedContent view={view} onOpenEvidence={openEvidence} />
               </div>
             }
           >
@@ -719,7 +733,7 @@ export function ChecksSummary({
       <PopoverContent align="end" className={tested.popover}>
         <PopoverTitle className={tested.heading}>{title}</PopoverTitle>
         <div className={tested.rows}>
-          <TestedContent view={view} />
+          <TestedContent view={view} onOpenEvidence={openEvidence} />
         </div>
       </PopoverContent>
     </Popover>

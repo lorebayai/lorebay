@@ -446,7 +446,9 @@ export function useTask(
     props.taskId,
     version,
   );
-  const [detailsOpen, setDetailsOpen] = useState(props.initialDetails ?? false);
+  const [detailsOpen, setDetailsShown] = useState(
+    props.initialDetails ?? false,
+  );
   const [reviewOpen, setReviewOpen] = useState(false);
   const tab =
     base.kind === "result" || base.kind === "delivered" ? "result" : props.tab;
@@ -1079,9 +1081,25 @@ export function useTask(
     }));
   }
 
+  function onResultPage(id: string) {
+    return (
+      (base.kind === "result" || base.kind === "delivered") &&
+      !props.embedded &&
+      (props.documents.some((doc) => doc.id === id) ||
+        props.files.some((file) => file.id === id && file.group === "review"))
+    );
+  }
+
+  function setDetailsOpen(open: boolean) {
+    if (!open && previewFile && !onResultPage(previewFile))
+      props.onPreviewFileChange(null);
+    setDetailsShown(open);
+  }
+
   function openFilePreview(id: string) {
     props.onPreviewFileChange(id);
     if (base.kind !== "result" && base.kind !== "delivered") setTab("files");
+    else if (!props.embedded) setDetailsShown(!onResultPage(id));
   }
 
   function openResultFile({ id, place }: FileRecord) {
@@ -1304,6 +1322,7 @@ export function useTask(
     previewFile,
     resultFile,
     hasResultDocument,
+    onResultPage,
     openFilePreview,
     closeFilePreview: () => {
       props.onPreviewFileChange(null);

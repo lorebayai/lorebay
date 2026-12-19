@@ -133,15 +133,25 @@ function TestedLabel({ view }: { view: TaskView }) {
   );
 }
 
-function CompactTested({ view }: { view: TaskView }) {
+function CompactTested({
+  view,
+  onLeave,
+}: {
+  view: TaskView;
+  onLeave?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const [fileId, setFileId] = useState<string>();
   const panelId = useId();
   const file = view.files.find(({ id }) => id === fileId);
 
   function openEvidence(evidence: FileRecord) {
-    if (evidence.document || evidence.tombstone) setFileId(evidence.id);
-    else view.openFilePreview(evidence.id);
+    if (evidence.document || evidence.tombstone) {
+      setFileId(evidence.id);
+      return;
+    }
+    onLeave?.();
+    view.openFilePreview(evidence.id);
   }
 
   return (
@@ -251,11 +261,11 @@ function ReviewBody({
 function ReviewChecks(props: ReviewTested) {
   if ("summary" in props)
     return <ResultCard name="Tested" presentation="pips" {...props.summary} />;
-  const { view } = props;
+  const { view, onLeave } = props;
   return (
     <>
       {view.tested.length ? (
-        <CompactTested view={view} />
+        <CompactTested view={view} onLeave={onLeave} />
       ) : view.embedded ? (
         <p className={decisionCss.evidenceEmpty}>Tested · None stated</p>
       ) : (

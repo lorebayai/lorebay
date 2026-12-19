@@ -63,6 +63,27 @@ export const FileTestedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const TestedEvidenceFile: Story = {
+  name: "Tested evidence opens its file in Details",
+  args: { state: "file-tested" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /plan-sheet-check\.csv/u }),
+    );
+    await expect(
+      await page.findByRole("region", { name: "File view · Plan sheet check" }),
+    ).toBeVisible();
+  },
+};
+
+export const TestedEvidenceFilePhone: Story = {
+  ...TestedEvidenceFile,
+  name: "Tested evidence opens its file in Details on a phone",
+  args: { state: "file-tested", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const FileOpen: Story = {
   name: "Details open · files",
   args: { state: "file-open" },

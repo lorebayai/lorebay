@@ -9,36 +9,17 @@ import {
   DrawerTitle,
 } from "@lorebay/ui/drawer";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
-import { useState } from "react";
 import { DetailsTab } from "./details-tab";
-import { FilesTab } from "./files-tab";
 import { Facts } from "./task-facts";
+import { TaskFilesTab } from "./task-files-tab";
 import type { TaskView } from "./use-task";
 import css from "./details-drawer.module.css";
 
 function TaskFiles({ view }: { view: TaskView }) {
-  const [openFile, setOpenFile] = useState<string | null>(null);
   if (!view.files.length) return null;
   return (
     <section className={css.files} aria-label="Files">
-      <FilesTab
-        files={view.files}
-        openFileId={openFile}
-        hasResultDocument={view.hasResultDocument}
-        onOpenFile={setOpenFile}
-        onOpenResult={view.openResultFile}
-        onCloseFile={() => {
-          setOpenFile(null);
-        }}
-        onNavigate={view.navigate}
-        phone={view.phone}
-        version={
-          view.files.some(({ version }) => version !== undefined)
-            ? view.version
-            : undefined
-        }
-        sceneWord={view.scene.word}
-      />
+      <TaskFilesTab view={view} active={view.detailsOpen} />
     </section>
   );
 }
