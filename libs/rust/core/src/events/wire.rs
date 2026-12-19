@@ -94,7 +94,7 @@ pub const KNOWLEDGE_EDITED: EventKind = EventKind {
     name: "knowledge.edited",
     version: 1,
 };
-/// `SubmitPersonRequest`: proposals appended to an already open parent.
+/// `SubmitPersonRequest`: proposals opened on a new parent or appended to an already open parent.
 pub const KNOWLEDGE_PROPOSED: EventKind = EventKind {
     name: "knowledge.proposed",
     version: 1,

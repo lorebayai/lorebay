@@ -796,8 +796,17 @@ async fn approve_person_request_fails_when_contributor_approves_own_partys_perso
     let agent = authorize_for(&server, &bob, "Writer").await;
     let task = create_task(&server, &agent, "team", "Work").await;
     submit_from_task(&server, &agent, &task).await;
-    for key in [request_key(1), request_key(2)] {
-        assert_problem(
+    for (key, detail) in [
+        (
+            request_key(1),
+            "You proposed this, so an owner or admin approves it",
+        ),
+        (
+            request_key(2),
+            "Your agent proposed this, so an owner or admin approves it",
+        ),
+    ] {
+        let problem = assert_problem(
             request(
                 &server,
                 &bob,
@@ -810,6 +819,7 @@ async fn approve_person_request_fails_when_contributor_approves_own_partys_perso
             "access.role_not_allowed",
         )
         .await;
+        assert_eq!(problem["detail"], detail);
         assert_eq!(read(&server, &bob, &key).await["status"], "pending");
     }
 }
@@ -821,14 +831,31 @@ async fn approve_person_request_succeeds_when_admin_approves_own_person_request(
     space_member(&server, &owner, Method::PATCH, "admin").await;
     let bob = login(&server, "bob").await;
     submit(&server, &bob, creation("Admin guide")).await;
+    let approved = approve(&server, &bob, &request_key(1)).await;
+    assert_eq!(approved["decided_by"], "bob");
     assert_eq!(
-        approve(&server, &bob, &request_key(1)).await["decided_by"],
-        "bob"
+        approved["proposals"][0]["approval_mark"],
+        "bob's own proposal"
     );
+    let current = entry(&server, &bob, &knowledge_key(1)).await;
+    assert_eq!(current["applied_by"], "bob");
+    assert_eq!(current["approval_mark"], "bob's own proposal");
+    let agent = authorize_for(&server, &bob, "Writer").await;
+    let task = create_task(&server, &agent, "team", "Work").await;
+    submit_from_task(&server, &agent, &task).await;
+    let approved_agent = approve(&server, &bob, &request_key(2)).await;
     assert_eq!(
-        entry(&server, &bob, &knowledge_key(1)).await["applied_by"],
-        "bob"
+        approved_agent["proposals"][0]["approval_mark"],
+        "bob's own agent's work"
     );
+    let versions = list_page(
+        &server,
+        &bob,
+        &format!("{}/{}/history", knowledge_path(), knowledge_key(1)),
+        &[],
+    )
+    .await;
+    assert_eq!(versions["items"][0]["approval_mark"], "bob's own proposal");
 }
 
 #[tokio::test]

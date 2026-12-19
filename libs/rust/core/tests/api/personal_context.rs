@@ -1,4 +1,5 @@
 mod backup_restore;
+mod propose_knowledge;
 
 use std::env;
 use std::error::Error;

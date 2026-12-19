@@ -271,8 +271,15 @@ pub enum PersonRequestError {
     NotFound,
     #[error("Needs redoing · the entry changed since{}.", written_for.map(|v| format!(" (written for version {v})")).unwrap_or_default())]
     Outdated { written_for: Option<i64> },
-    #[error("A contributor cannot approve their own party's request")]
-    OwnParty,
+    #[error(
+        "{}",
+        if *agent_proposed {
+            "Your agent proposed this, so an owner or admin approves it"
+        } else {
+            "You proposed this, so an owner or admin approves it"
+        }
+    )]
+    OwnParty { agent_proposed: bool },
     #[error("Proposal changed since you opened it.")]
     ProposalChanged { proposal: Box<KnowledgeProposal> },
     #[error("Entry was removed.")]
@@ -322,7 +329,7 @@ impl PersonRequestError {
             Self::InvalidHash | Self::InvalidDuplicateOf | Self::InvalidReason => {
                 "validation.failed"
             }
-            Self::OwnParty => "person_request.own_party",
+            Self::OwnParty { .. } => "person_request.own_party",
             Self::Task(error) => error.code(),
         }
     }

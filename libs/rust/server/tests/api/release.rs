@@ -1675,6 +1675,7 @@ patch /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/personal-context web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/personal-context web_api public
 delete /v1/namespaces/{namespace}/spaces/{space}/personal-context web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/personal-context/propose web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/approve web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline web_api public

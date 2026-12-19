@@ -315,26 +315,58 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         if let Some(agent_id) = agent_id {
             filter = filter.add(Column::AgentId.eq(agent_id));
         }
-        let candidates: Vec<(Uuid, Option<Uuid>)> = Entity::find()
+        self.lock_member_subset(tenant_id, space_id, Some(filter), move |_, row_agent| {
+            if row_agent.is_some() {
+                agent_lock
+            } else {
+                human_lock
+            }
+        })
+        .await
+    }
+
+    pub async fn lock_space_for_personal_context_promotion(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        person_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.lock_member_subset(tenant_id, space_id, None, |row_account, row_agent| {
+            if row_account == person_id && row_agent.is_none() {
+                LockType::NoKeyUpdate
+            } else {
+                LockType::Share
+            }
+        })
+        .await
+    }
+
+    async fn lock_member_subset(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        filter: Option<Condition>,
+        mode: impl Fn(Uuid, Option<Uuid>) -> LockType,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
             .select_only()
-            .columns([Column::Id, Column::AgentId])
+            .columns([Column::Id, Column::AccountId, Column::AgentId])
             .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::SpaceId.eq(space_id))
-            .filter(filter)
+            .filter(Column::SpaceId.eq(space_id));
+        if let Some(filter) = filter {
+            query = query.filter(filter);
+        }
+        let candidates: Vec<(Uuid, Uuid, Option<Uuid>)> = query
             .order_by_asc(Column::Id)
             .into_tuple()
             .all(self.connection)
             .await?;
         let postgres = self.connection.get_database_backend() == DbBackend::Postgres;
         let mut locked = Vec::with_capacity(candidates.len());
-        for (member_id, row_agent) in candidates {
+        for (member_id, row_account, row_agent) in candidates {
             let mut query = Entity::find_by_id(member_id).filter(Column::TenantId.eq(tenant_id));
             if postgres {
-                query = query.lock(if row_agent.is_some() {
-                    agent_lock
-                } else {
-                    human_lock
-                });
+                query = query.lock(mode(row_account, row_agent));
             }
             if let Some(row) = query.one(self.connection).await? {
                 locked.push(row);

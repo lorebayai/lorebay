@@ -162,6 +162,10 @@ pub(crate) struct KnowledgeEntryResponse {
     applied_by: Option<String>,
     #[schema(required = true)]
     applied_at: Option<ApiTime>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    approval_mark: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -174,6 +178,10 @@ pub(crate) struct KnowledgeVersionResponse {
     applied_at: ApiTime,
     #[schema(required = true)]
     request_key: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    approval_mark: Option<String>,
 }
 
 impl From<KnowledgeVersionKind> for ApiKnowledgeVersionKind {
@@ -247,6 +255,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .content(entry.content)
             .applied_by(entry.applied_by)
             .applied_at(optional_time(entry.applied_at)?)
+            .approval_mark(entry.approval_mark)
             .build())
     }
 }
@@ -262,6 +271,7 @@ impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
             .applied_by(version.applied_by)
             .applied_at(api_time(version.applied_at)?)
             .request_key(version.request_key)
+            .approval_mark(version.approval_mark)
             .build())
     }
 }

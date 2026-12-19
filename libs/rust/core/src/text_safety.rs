@@ -9,7 +9,7 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::domain::format_count;
+use crate::domain::{KNOWLEDGE_SUMMARY_MAX_CHARACTERS, format_count};
 use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length};
 
 pub const PERSONAL_CONTEXT_MAX_CHARACTERS: usize = 2_000;
@@ -76,6 +76,22 @@ pub struct TextSanitizer {
 impl RemovedTextItem {
     /// Human-readable line-scoped removal warning; never echoes removed bytes.
     pub fn warning(&self) -> String {
+        if self.field == "summary" {
+            return match (self.kind, self.count) {
+                (RemovedTextKind::Hidden, 1) => {
+                    "1 hidden character removed from the summary.".to_owned()
+                }
+                (RemovedTextKind::Hidden, count) => {
+                    format!("{count} hidden characters removed from the summary.")
+                }
+                (RemovedTextKind::Secret, 1) => {
+                    "1 secret removed from the summary. Rotate it.".to_owned()
+                }
+                (RemovedTextKind::Secret, count) => {
+                    format!("{count} secrets removed from the summary. Rotate them.")
+                }
+            };
+        }
         match (self.kind, self.count) {
             (RemovedTextKind::Hidden, 1) => {
                 format!("1 hidden character removed on line {}.", self.line)
@@ -91,6 +107,27 @@ impl RemovedTextItem {
                 "{count} secrets removed from Personal context on line {}. Rotate them.",
                 self.line
             ),
+        }
+    }
+
+    /// Human-readable line-scoped detection warning for refused Personal context shares.
+    pub(crate) fn detection_warning(&self) -> String {
+        match (self.kind, self.count) {
+            (RemovedTextKind::Hidden, 1) => {
+                format!("1 hidden character detected on line {}.", self.line)
+            }
+            (RemovedTextKind::Hidden, count) => {
+                format!("{count} hidden characters detected on line {}.", self.line)
+            }
+            (RemovedTextKind::Secret, 1) => {
+                format!("1 secret detected on line {}. Rotate it.", self.line)
+            }
+            (RemovedTextKind::Secret, count) => {
+                format!(
+                    "{count} secrets detected on line {}. Rotate them.",
+                    self.line
+                )
+            }
         }
     }
 }
@@ -182,6 +219,138 @@ pub fn sanitize_personal_context(
         return Err(PersonalContextTextError::NulByte);
     }
     let norm = normalize_line_endings(text);
+    let (cleaned, removed) = scan_text_removals(norm, "text", None, 0);
+    if cleaned.trim().is_empty() {
+        return Err(PersonalContextTextError::Blank { removed });
+    }
+    let actual = cleaned.chars().count();
+    if actual > PERSONAL_CONTEXT_MAX_CHARACTERS {
+        return Err(PersonalContextTextError::TooManyCharacters { actual, removed });
+    }
+    Ok(SanitizedPersonalContext {
+        removed,
+        text: cleaned,
+    })
+}
+
+/// Returns line-scoped removal warnings for a valid Knowledge proposal summary, or empty when clean or invalid.
+pub fn personal_context_summary_warnings(summary: &str) -> Vec<String> {
+    sanitize_personal_context_summary(summary)
+        .map(|(_, items)| summary_removal_warnings(&items))
+        .unwrap_or_default()
+}
+
+pub(crate) const SUMMARY_RANGE_MESSAGE: &str = "Give a one-line summary of 1 to 120 characters.";
+
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub(crate) enum PersonalContextSelectionError {
+    #[error(
+        "{}",
+        append_detection_warnings(
+            "These lines need editing before you can share them.".to_owned(),
+            removed,
+        )
+    )]
+    NeedsEditing { removed: Vec<RemovedTextItem> },
+}
+
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub(crate) enum SummarySanitizeError {
+    #[error("{}", append_warnings(SUMMARY_RANGE_MESSAGE.to_owned(), removed))]
+    Blank { removed: Vec<RemovedTextItem> },
+    #[error("{}", append_warnings(SUMMARY_RANGE_MESSAGE.to_owned(), removed))]
+    MultiLine { removed: Vec<RemovedTextItem> },
+    #[error("Remove the null character.")]
+    NulByte,
+    #[error("{}", append_warnings(SUMMARY_RANGE_MESSAGE.to_owned(), removed))]
+    TooLong { removed: Vec<RemovedTextItem> },
+}
+
+impl PersonalContextSelectionError {
+    pub(crate) fn detail(&self) -> String {
+        self.to_string()
+    }
+
+    pub(crate) fn removed(&self) -> &[RemovedTextItem] {
+        match self {
+            Self::NeedsEditing { removed } => removed,
+        }
+    }
+}
+
+impl SummarySanitizeError {
+    pub(crate) fn detail(&self) -> String {
+        self.to_string()
+    }
+
+    pub(crate) const fn field_code(&self) -> &'static str {
+        match self {
+            Self::Blank { .. } => "required",
+            Self::MultiLine { .. } | Self::NulByte => "invalid",
+            Self::TooLong { .. } => "too_long",
+        }
+    }
+
+    pub(crate) fn removed(&self) -> &[RemovedTextItem] {
+        match self {
+            Self::Blank { removed } | Self::MultiLine { removed } | Self::TooLong { removed } => {
+                removed
+            }
+            Self::NulByte => &[],
+        }
+    }
+}
+
+pub(crate) fn split_lines_lf(text: &str) -> Vec<&str> {
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .collect()
+}
+
+pub(crate) fn check_personal_context_selection(
+    selected: &str,
+    first_line: usize,
+) -> Result<(), PersonalContextSelectionError> {
+    let norm = normalize_line_endings(selected);
+    let (cleaned, removed) = scan_text_removals(norm, "body", None, first_line.saturating_sub(1));
+    if selected.contains('\0') || !removed.is_empty() || cleaned != selected {
+        return Err(PersonalContextSelectionError::NeedsEditing { removed });
+    }
+    Ok(())
+}
+
+pub(crate) fn sanitize_personal_context_summary(
+    raw: &str,
+) -> Result<(String, Vec<RemovedTextItem>), SummarySanitizeError> {
+    if raw.contains('\0') {
+        return Err(SummarySanitizeError::NulByte);
+    }
+    let norm = normalize_line_endings(raw);
+    let (cleaned, removed) = scan_text_removals(norm, "summary", Some(1), 0);
+    let chars = cleaned.chars().count();
+    if !cleaned.contains('\n') && chars > KNOWLEDGE_SUMMARY_MAX_CHARACTERS {
+        return Err(SummarySanitizeError::TooLong { removed });
+    }
+    if cleaned.trim().is_empty() {
+        return Err(SummarySanitizeError::Blank { removed });
+    }
+    if cleaned.contains('\n') {
+        return Err(SummarySanitizeError::MultiLine { removed });
+    }
+    Ok((cleaned, removed))
+}
+
+pub(crate) fn summary_removal_warnings(items: &[RemovedTextItem]) -> Vec<String> {
+    items.iter().map(RemovedTextItem::warning).collect()
+}
+
+fn scan_text_removals(
+    norm: String,
+    field: &'static str,
+    fixed_line: Option<usize>,
+    line_offset: usize,
+) -> (String, Vec<RemovedTextItem>) {
     let line_starts: Vec<usize> = once(0)
         .chain(norm.match_indices('\n').map(|(index, _)| index + 1))
         .collect();
@@ -189,7 +358,9 @@ pub fn sanitize_personal_context(
     let mut orig: Vec<usize> = (0..cleaned.len()).collect();
     let mut counts: BTreeMap<(usize, RemovedTextKind), usize> = BTreeMap::new();
     let mut record = |orig_at: usize, kind: RemovedTextKind| {
-        let line = line_starts.partition_point(|&start| start <= orig_at);
+        let line = fixed_line.unwrap_or_else(|| {
+            line_starts.partition_point(|&start| start <= orig_at) + line_offset
+        });
         *counts.entry((line, kind)).or_default() += 1;
     };
     strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
@@ -204,26 +375,16 @@ pub fn sanitize_personal_context(
             record(at, RemovedTextKind::Hidden);
         });
     }
-    let removed: Vec<_> = counts
+    let removed = counts
         .into_iter()
         .map(|((line, kind), count)| RemovedTextItem {
             count,
-            field: "text",
+            field,
             kind,
             line,
         })
         .collect();
-    if cleaned.trim().is_empty() {
-        return Err(PersonalContextTextError::Blank { removed });
-    }
-    let actual = cleaned.chars().count();
-    if actual > PERSONAL_CONTEXT_MAX_CHARACTERS {
-        return Err(PersonalContextTextError::TooManyCharacters { actual, removed });
-    }
-    Ok(SanitizedPersonalContext {
-        removed,
-        text: cleaned,
-    })
+    (cleaned, removed)
 }
 
 /// Stops at the first secret; never returns the secret's text.
@@ -243,6 +404,14 @@ pub(crate) fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> 
     for item in removed {
         base.push(' ');
         base.push_str(&item.warning());
+    }
+    base
+}
+
+pub(crate) fn append_detection_warnings(mut base: String, items: &[RemovedTextItem]) -> String {
+    for item in items {
+        base.push(' ');
+        base.push_str(&item.detection_warning());
     }
     base
 }

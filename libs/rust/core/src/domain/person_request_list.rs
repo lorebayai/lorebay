@@ -277,6 +277,9 @@ pub struct KnowledgeProposal {
     pub base_name_explicit: bool,
     pub decided_by: Option<String>,
     pub decided_at: Option<i64>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_mark: Option<String>,
     pub reject_reason: Option<String>,
     pub decline_reason: Option<DeclineReason>,
     pub decline_duplicate_of: Option<DuplicateEntryRef>,
@@ -1111,6 +1114,11 @@ impl RequestProjection<'_> {
         hash: &str,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
         let rule_change = super::knowledge_rules::is_rule_change(entry, child);
+        let decided_by = child
+            .decided_by
+            .map(|id| person_name(self.names, id))
+            .transpose()?;
+        let approval_mark = proposal_approval_mark(child, decided_by.as_deref());
         Ok(KnowledgeProposal {
             id: child.id.to_string(),
             action: proposal_action(&child.action)?,
@@ -1149,11 +1157,9 @@ impl RequestProjection<'_> {
                 super::knowledge::display_name_or_derived(path, child.base_display_name.as_deref())
             }),
             base_name_explicit: child.base_display_name.is_some(),
-            decided_by: child
-                .decided_by
-                .map(|id| person_name(self.names, id))
-                .transpose()?,
+            decided_by,
             decided_at: child.decided_at.map(wire_time),
+            approval_mark,
             reject_reason: None,
             decline_reason: None,
             decline_duplicate_of: None,
@@ -1253,6 +1259,14 @@ fn request_state(row: &space_person_request::Model) -> Result<RequestState, Pers
         PersonRequestStatus::Withdrawn => RequestState::Withdrawn,
         PersonRequestStatus::Stale => RequestState::Stale,
     })
+}
+
+pub(super) fn own_party_approval_mark(decider_name: &str, agent_proposed: bool) -> String {
+    if agent_proposed {
+        format!("{decider_name}'s own agent's work")
+    } else {
+        format!("{decider_name}'s own proposal")
+    }
 }
 
 fn person_name(names: &HashMap<String, String>, id: Uuid) -> Result<String, PersonRequestError> {
@@ -1638,6 +1652,14 @@ fn request_wire_verb(kind: &str) -> &'static str {
         "question" => "answer",
         "knowledge" | "result" => "review",
         _ => "review",
+    }
+}
+
+fn proposal_approval_mark(child: &proposal::Model, decided_by: Option<&str>) -> Option<String> {
+    if child.status == "approved" && child.decided_by == Some(child.requested_by) {
+        decided_by.map(|name| own_party_approval_mark(name, child.requester_agent_id.is_some()))
+    } else {
+        None
     }
 }
 

@@ -9,35 +9,42 @@ use axum::{Json, Router};
 use lorebay_core::{
     ApprovePersonalContextProposalResult, DecidePersonalContextProposalInput,
     DeclinePersonalContextProposalResult, DeletePersonalContextInput, DeletePersonalContextResult,
-    ProposePersonalContextInput, ProposePersonalContextResult, SetPersonalContextInput,
-    SetPersonalContextResult, WriteCall, WriteOperation, Written,
-    approve_personal_context_proposal, decline_personal_context_proposal, delete_personal_context,
-    get_personal_context_with_selectors, propose_personal_context, set_personal_context,
-    write_once,
+    ProposeKnowledgeFromPersonalContextInput, ProposePersonalContextInput,
+    ProposePersonalContextResult, SetPersonalContextInput, SetPersonalContextResult, WriteCall,
+    WriteOperation, Written, approve_personal_context_proposal,
+    authorize_personal_context_propose_repeat, decline_personal_context_proposal,
+    delete_personal_context, get_personal_context_with_selectors,
+    personal_context_summary_warnings, propose_knowledge_from_personal_context,
+    propose_personal_context, read_space, read_submitted_person_requests, set_personal_context,
+    validate_propose_knowledge_selectors, write_once,
 };
 use lorebay_http::{
-    IdempotencyItem, IdempotencyKey, RecordedOutcome, WriteOutcome, idempotency_layer,
+    IdempotencyItem, IdempotencyKey, RecordedOutcome, WriteOutcome, idempotency_layer, malformed,
 };
 use lorebay_problem::ProblemDocument;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::person_requests::SubmittedBatchResponse;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 
 use records::{
     ApprovePersonalContextResponse, DecideRequest, DeclinePersonalContextResponse,
     DeletePersonalContextResponse, DeleteRequest, PersonalContextResponse, PrivateRepeatResponse,
-    ProposePersonalContextResponse, ProposeRequest, SetPersonalContextResponse, SetRequest,
+    ProposeKnowledgeRequest, ProposePersonalContextResponse, ProposeRequest,
+    SetPersonalContextResponse, SetRequest,
 };
 
 mod records;
 
 const PERSONAL_CONTEXT_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/personal-context";
+const PROPOSE_KNOWLEDGE_ROUTE: &str =
+    "/v1/namespaces/{namespace}/spaces/{space}/personal-context/propose";
 const PROPOSALS_ROUTE: &str =
     "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals";
 const APPROVE_ROUTE: &str =
@@ -57,6 +64,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/spaces/{space}/personal-context",
             get(read::<S>).post(set::<S>).delete(delete::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/personal-context/propose",
+            post(propose_knowledge::<S>),
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/personal-context/proposals",
@@ -622,5 +633,170 @@ pub(crate) async fn decline<S: WebApiState>(
         )
             .into_response()),
         Written::Repeated(outcome) => Ok(receipt(outcome)),
+    }
+}
+
+#[derive(Serialize)]
+struct CanonicalProposeArgs<'a> {
+    revision: &'a Option<String>,
+    first_line: Option<i64>,
+    last_line: Option<i64>,
+    path: &'a Option<String>,
+    summary: &'a Option<String>,
+    confirm: bool,
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/personal-context/propose",
+    operation_id = "propose_knowledge_from_personal_context",
+    description = "Query keys are free-form; owner selectors and disallowed proposal fields are refused.",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("Idempotency-Item" = Option<u32>, Header, nullable = false, description = "Refused; send each Personal context change on its own"),
+    ),
+    request_body = ProposeKnowledgeRequest,
+    responses(
+        (status = 201, body = SubmittedBatchResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "token.personal_context_not_allowed; agent_sign_in.audience_not_allowed; caller.person_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.archived; space.held; knowledge.context_changed; knowledge.path_taken", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed (with removed or preview, or a refused Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "HTTP extractors keep the documented authentication, path, key, and body order"
+)]
+pub(crate) async fn propose_knowledge<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    ApiQuery(query): ApiQuery<BTreeMap<String, String>>,
+    key: Option<IdempotencyKey>,
+    item: Option<IdempotencyItem>,
+    ApiJson(raw): ApiJson<Value, PERSONAL_CONTEXT_BODY_MAX_BYTES>,
+) -> Result<Response, ApiProblem> {
+    let Some(object) = raw.as_object() else {
+        return Err(ApiProblem::from(malformed()));
+    };
+    let selectors: Vec<String> = query.keys().chain(object.keys()).cloned().collect();
+    authorize_personal_context_propose_repeat(state.library(), &caller, &path.space).await?;
+    refuse_item(item)?;
+    let request: ProposeKnowledgeRequest =
+        serde_json::from_value(raw).map_err(|_| ApiProblem::from(malformed()))?;
+    validate_propose_knowledge_selectors(&selectors)?;
+    let (space, keyed) =
+        propose_knowledge_keyed(&state, &caller, &path.space, key, &request).await?;
+    let input = ProposeKnowledgeFromPersonalContextInput::builder()
+        .revision(request.revision)
+        .first_line(request.first_line)
+        .last_line(request.last_line)
+        .path(request.path)
+        .summary(request.summary)
+        .confirm(request.confirm.unwrap_or(false))
+        .selectors(selectors)
+        .build();
+    propose_knowledge_write(&state, &caller, &space, keyed.as_ref(), input).await
+}
+
+async fn propose_knowledge_keyed<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    space_slug: &str,
+    key: Option<IdempotencyKey>,
+    request: &ProposeKnowledgeRequest,
+) -> Result<(String, Option<lorebay_http::KeyedWrite>), ApiProblem> {
+    let Some(key) = key else {
+        return Ok((space_slug.to_owned(), None));
+    };
+    let space_id = read_space(state.library(), caller, space_slug).await?.id;
+    let space_uuid = Uuid::parse_str(&space_id).map_err(anyhow::Error::from)?;
+    let args = CanonicalProposeArgs {
+        revision: &request.revision,
+        first_line: request.first_line,
+        last_line: request.last_line,
+        path: &request.path,
+        summary: &request.summary,
+        confirm: request.confirm.unwrap_or(false),
+    };
+    let keyed = keyed_write(
+        caller,
+        Some(key),
+        ("POST", PROPOSE_KNOWLEDGE_ROUTE, vec![space_uuid]),
+        Some(&args),
+    )?;
+    Ok((space_id, keyed))
+}
+
+async fn propose_knowledge_write<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    space: &str,
+    keyed: Option<&lorebay_http::KeyedWrite>,
+    input: ProposeKnowledgeFromPersonalContextInput,
+) -> Result<Response, ApiProblem> {
+    let summary = input.summary.clone();
+    let call = WriteCall {
+        caller,
+        keyed,
+        operation: WriteOperation::SubmitPersonRequest,
+        target: lorebay_core::CallTarget::Space(space),
+    };
+    match write_once(state.library(), call, async |write| {
+        let submitted =
+            propose_knowledge_from_personal_context(write, caller, space, input).await?;
+        let proposal_uuid = submitted
+            .proposal_ids
+            .first()
+            .map(|id| Uuid::parse_str(id))
+            .transpose()
+            .map_err(anyhow::Error::from)?
+            .ok_or_else(|| ApiProblem::internal(anyhow::anyhow!("Missing proposal ID").as_ref()))?;
+        let outcome = RecordedOutcome {
+            status: 201,
+            result_ids: vec![proposal_uuid],
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((submitted, outcome))
+    })
+    .await?
+    {
+        Written::First(submitted) => Ok((
+            StatusCode::CREATED,
+            Json(SubmittedBatchResponse::from_submitted(vec![submitted])?),
+        )
+            .into_response()),
+        Written::Repeated(outcome) => {
+            authorize_personal_context_propose_repeat(state.library(), caller, space).await?;
+            let mut submitted =
+                read_submitted_person_requests(state.library(), caller, &outcome.result_ids)
+                    .await?;
+            let warnings = summary
+                .as_deref()
+                .map(personal_context_summary_warnings)
+                .unwrap_or_default();
+            if let Some(first) = submitted.first_mut() {
+                first.removed = warnings;
+            }
+            Ok((
+                StatusCode::CREATED,
+                Json(SubmittedBatchResponse::from_submitted(submitted)?),
+            )
+                .into_response())
+        }
     }
 }

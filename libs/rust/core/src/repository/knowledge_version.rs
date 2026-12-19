@@ -26,6 +26,8 @@ pub(crate) struct KnowledgeVersionRow {
     pub applied_by: Uuid,
     pub created_at: DateTimeWithTimeZone,
     pub person_request_number: Option<i64>,
+    pub person_request_requested_by: Option<Uuid>,
+    pub person_request_requester_agent_id: Option<Uuid>,
 }
 
 impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
@@ -97,6 +99,14 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
                 Column::CreatedAt,
             ])
             .column_as(PersonRequestColumn::Number, "person_request_number")
+            .column_as(
+                PersonRequestColumn::RequestedBy,
+                "person_request_requested_by",
+            )
+            .column_as(
+                PersonRequestColumn::RequesterAgentId,
+                "person_request_requester_agent_id",
+            )
             .join(JoinType::LeftJoin, Relation::SpacePersonRequest.def())
             .filter(Column::KnowledgeId.eq(stored_id(entry)));
         if let Some(before) = before {

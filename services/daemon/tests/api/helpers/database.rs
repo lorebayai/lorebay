@@ -186,6 +186,24 @@ pub async fn wait_for_postgres_locks(database: &DatabaseConnection, expected: us
     .unwrap();
 }
 
+pub async fn inject_legacy_personal_context_text(server: &Server, person_id: &str, text: &str) {
+    // Write-only setup simulating a legacy row containing un-sanitized secrets or hidden chars.
+    let database = server.directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_personal_context"))
+                .value(Alias::new("text"), text)
+                .and_where(
+                    Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(person_id).unwrap()),
+                )
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+}
+
 pub async fn backdate_device_last_signed_in(server: &Server, account: &str, device_hash: &str) {
     let database = server.directory.open_database().await;
     let cutoff = Utc::now() - TimeDelta::days(401);

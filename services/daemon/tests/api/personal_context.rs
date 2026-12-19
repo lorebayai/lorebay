@@ -11,11 +11,11 @@ use crate::helpers::{
     exchange_client_with, list_page, named_agent_id, namespace_space_path,
 };
 
-fn pc_path() -> String {
+pub(crate) fn pc_path() -> String {
     format!("{}/personal-context", namespace_space_path("team"))
 }
 
-fn assert_private(response: Response) -> Response {
+pub(crate) fn assert_private(response: Response) -> Response {
     assert_eq!(
         response.headers()["cache-control"],
         "private, no-store",
