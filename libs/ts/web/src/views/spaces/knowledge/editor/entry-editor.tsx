@@ -7,6 +7,7 @@ import { Input } from "@lorebay/ui/input";
 import { MarkdownEditor } from "@lorebay/ui/markdown-editor";
 import { DatePicker } from "@lorebay/ui/date-picker";
 import { DiffView } from "@lorebay/ui/diff-view";
+import { Field, FieldLabel } from "@lorebay/ui/field";
 import {
   Meter,
   MeterIndicator,
@@ -253,6 +254,10 @@ export function EntryEditor({
           );
           return;
         }
+        if (!draft.folder.trim()) {
+          setError("Choose a folder for this entry.");
+          return;
+        }
         const intendedSlug = slugifyKnowledgeSegment(draft.name);
         if (
           (creating || !sameEntryPath(draft, initial)) &&
@@ -303,7 +308,7 @@ export function EntryEditor({
           <div className={css.editorChoice}>
             <Select
               presentation={phone ? "sheet" : "popover"}
-              value={selectedFolderKey}
+              value={selectedFolderKey || null}
               onValueChange={(value) => {
                 if (value === "new") setNamingFolder(true);
                 else if (typeof value === "string") {
@@ -331,8 +336,12 @@ export function EntryEditor({
                     : undefined
                 }
               >
-                <SelectValue>
-                  {namingFolder ? "New folder…" : draft.folder}
+                <SelectValue placeholder="Choose a folder">
+                  {namingFolder
+                    ? "New folder…"
+                    : draft.folder.trim()
+                      ? draft.folder
+                      : undefined}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent className={css.sheetInset}>
@@ -426,22 +435,39 @@ export function EntryEditor({
             }}
           />
         </label>
-        <label className={css.summaryField}>
-          <VisuallyHidden>Summary</VisuallyHidden>
-          <Textarea
-            variant="document-summary"
-            data-draft-summary=""
-            rows={1}
-            maxRows={5}
-            required
-            maxLength={120}
-            value={draft.summary}
-            placeholder="Summary"
-            onChange={(event) => {
-              update({ ...draft, summary: event.target.value });
-            }}
-          />
-        </label>
+        {phone ? (
+          <Field className={css.summaryPhone}>
+            <FieldLabel>Summary</FieldLabel>
+            <Textarea
+              data-draft-summary=""
+              rows={2}
+              maxRows={5}
+              required
+              maxLength={120}
+              value={draft.summary}
+              onChange={(event) => {
+                update({ ...draft, summary: event.target.value });
+              }}
+            />
+          </Field>
+        ) : (
+          <label className={css.summaryField}>
+            <VisuallyHidden>Summary</VisuallyHidden>
+            <Textarea
+              variant="document-summary"
+              data-draft-summary=""
+              rows={1}
+              maxRows={5}
+              required
+              maxLength={120}
+              value={draft.summary}
+              placeholder="Summary"
+              onChange={(event) => {
+                update({ ...draft, summary: event.target.value });
+              }}
+            />
+          </label>
+        )}
         {draft.summary.length >= 100 && (
           <small>{draft.summary.length} of 120</small>
         )}

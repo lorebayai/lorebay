@@ -299,14 +299,6 @@
   }
 }
 
-.root[data-variant="inline"] .label {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
 .root[data-variant="inline"] .editor {
   border: 0;
   border-radius: 0;

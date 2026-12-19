@@ -241,6 +241,7 @@ export function MarkdownEditor({
               <MarkdownView
                 markdown={value}
                 variant="compact"
+                topDepth="first"
                 entries={entryLinks}
               />
             ) : (

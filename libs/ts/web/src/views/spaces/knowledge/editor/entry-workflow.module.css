@@ -143,12 +143,13 @@
 .phoneDock > [data-space-dock] {
   position: static;
   margin-inline: 0;
-  padding-inline: var(--space-md);
+  padding-inline-start: max(var(--space-md), env(safe-area-inset-left));
+  padding-inline-end: max(var(--space-md), env(safe-area-inset-right));
 }
 
 .phoneDockActions {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
   gap: var(--space-xs);
 }
 

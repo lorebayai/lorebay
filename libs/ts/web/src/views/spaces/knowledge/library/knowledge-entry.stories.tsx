@@ -44,6 +44,14 @@ export const HistoryPhone: Story = {
   ...story("history", true),
   name: "Entry history on a phone",
 };
+export const HistoryEarlier: Story = {
+  ...story("history-earlier"),
+  name: "Entry history · earlier version",
+};
+export const HistoryEarlierPhone: Story = {
+  ...story("history-earlier", true),
+  name: "Entry history · earlier version on a phone",
+};
 export const RelayedApproval: Story = {
   ...story("relayed-approval"),
   name: "Relayed approval",

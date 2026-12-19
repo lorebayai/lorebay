@@ -674,6 +674,7 @@ function KnowledgeScenario({
             location={location}
             query={query}
             phone={phone}
+            spacePageLayout
 
             edge={libraryEdges.has(edge) ? edge : undefined}
             waiting={waiting}

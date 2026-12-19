@@ -102,7 +102,7 @@
   }
 
   .sharePicker {
-    --line-picker-max-height: min(12.5rem, 28dvh);
+    --line-picker-max-height: none;
   }
 
   .text,

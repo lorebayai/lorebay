@@ -89,11 +89,13 @@ Stories in Storybook
 
 The saved text becomes numbered lines. One press sets the first line and the
 next press the last, with a pointer, a finger or the keyboard. The person
-names the new entry's path and gives its one-line summary.
+names the new entry's path and gives its one-line summary. On a phone every
+line shows, the last included.
 
 Stories in Storybook
 
 - Choosing lines
+- Choosing the last lines
 - Path already taken
 - Changed while choosing lines
 

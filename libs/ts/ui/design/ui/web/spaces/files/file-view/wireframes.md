@@ -4,11 +4,15 @@ The File view screen's text wireframes, one state per heading. [Files screens](.
 
 ## File view
 
+An older version's banner names the newer version and links to it. The link
+is a 44px target on a phone.
+
 Stories in Storybook
 
 - File view
 - Crew FAQ
 - Older file version
+- Older file version on a phone
 - Read-only space
 - Pin a physical file version
 

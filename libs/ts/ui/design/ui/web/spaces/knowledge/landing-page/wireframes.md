@@ -59,7 +59,8 @@ Stories in Storybook
 The path bar and rows share one container. Search opens from
 the header at any level, and Personal context from More for Knowledge on the
 first one. A row opens its entry in place. The dock opens the waiting action
-in a sheet.
+in a sheet. Stat labels wrap inside their tile, the title keeps the page's gap
+below the space tabs, and avatars keep the side margin.
 
 Stories in Storybook
 
