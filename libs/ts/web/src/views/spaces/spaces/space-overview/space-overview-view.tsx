@@ -343,9 +343,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     ]),
   );
   const layout = useSpaceLayout(
-    lead && canWrite && !props.phone
-      ? props.layout
-      : { items: props.layout.items },
+    lead && canWrite ? props.layout : { items: props.layout.items },
     (kind) => {
       const widget = widgets[kind];
       return widget ? (
@@ -517,6 +515,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               </div>
             ) : (
               props.counts
+            )}
+            {props.phone && editAction && (
+              <div className={css.phoneEdit}>{editAction}</div>
             )}
             {!props.phone && (editAction || setupMenu) && (
               <div className={css.edit}>

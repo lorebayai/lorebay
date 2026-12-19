@@ -584,3 +584,31 @@
     justify-self: end;
   }
 }
+
+.widgetControls[data-phone] {
+  display: contents;
+}
+
+.widgetControls[data-phone] .phoneSizes {
+  order: 0;
+  flex: none;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.widgetControls[data-phone] .phoneSizes > .size {
+  min-inline-size: var(--space-target-touch);
+  font: var(--type-label-md);
+}
+
+.widgetControls[data-phone] .phoneScope {
+  order: 2;
+  flex: none;
+  max-inline-size: 100%;
+}
+
+.widgetControls[data-phone] .phoneChips {
+  order: 3;
+  flex: 1 1 8rem;
+  min-inline-size: 0;
+}

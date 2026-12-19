@@ -152,3 +152,19 @@
     grid-column: 1 / -1;
   }
 }
+
+.chooserBody {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  min-block-size: 0;
+  max-block-size: min(70dvh, 36rem);
+}
+
+.chooserScroll {
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}

@@ -28,4 +28,25 @@ one.
 
 Story: Phone, the Files page.
 
+For a space lead, Edit layout sits beside All files.
+
 - Pinned link at its card on a phone
+
+## Phone, editing the layout
+
+On a phone, Edit layout opens full screen titled “Edit layout”, with Back in
+the header. The page has one row per widget in phone order: a grip, the
+widget’s name and Move up and Move down at the row’s end. Move up is
+disabled on the first row and Move down on the last, and the grip uses the
+same pointer and keyboard move as a computer. There is no gallery, no size
+control and no Remove: the Files layout reorders only. Cancel restores the
+saved order. Save and Cancel stack full width at the foot, Save first, and
+Save writes the same layout a computer shows. A layout conflict keeps the
+same choice in a full-screen dialog, actions stacked, Save mine first.
+
+Stories in Storybook
+
+- Results shelf on a phone
+- Editing on a phone
+- Editing · a widget moved on a phone
+- Layout changed on a phone

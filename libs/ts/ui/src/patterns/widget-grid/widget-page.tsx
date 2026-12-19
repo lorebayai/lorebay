@@ -23,10 +23,16 @@ import {
 } from "../../primitives/dialog";
 import { IconButton } from "../../primitives/icon-button";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+} from "../phone-sheet";
 import { WidgetGridControls } from "./widget-grid-controls";
 import { useColumnWidgetReorder } from "./column-reorder";
 import { widgetGridLabels } from "./labels";
-import type { WidgetGridItem } from "./layout";
+import { widgetSizes, type WidgetGridItem } from "./layout";
+import { WidgetPhoneEditor } from "./widget-phone-editor";
 import css from "./widget-page.module.css";
 
 export type PageWidget = {
@@ -254,7 +260,7 @@ export function WidgetPage({
   const addTrigger = useRef<HTMLButtonElement>(null);
   const templateTrigger = useRef<HTMLButtonElement>(null);
   const saveTrigger = useRef<HTMLButtonElement>(null);
-  const editing = phone ? undefined : edit;
+  const editing = edit;
   const current = editing?.items ?? items;
   const gallery = editing?.gallery;
   const templates = editing?.templates;
@@ -272,6 +278,7 @@ export function WidgetPage({
           close: "Close templates",
         }
       : undefined;
+  const labels = widgetGridLabels("overview");
   const saving = useRef(false);
   const isEditing = editing !== undefined;
   useEffect(() => {
@@ -292,7 +299,7 @@ export function WidgetPage({
       data-phone={phone || undefined}
     >
       {header(
-        !phone && onEdit && !editing && (
+        onEdit && !editing && (
           <Button
             variant="ghost"
             leadingIcon={LayoutGrid}
@@ -305,7 +312,7 @@ export function WidgetPage({
         ),
       )}
       {before}
-      {editing && (
+      {editing && !phone && (
         <div className={css.toolbar}>
           <h2>Edit layout</h2>
           <div className={css.actions}>
@@ -371,18 +378,22 @@ export function WidgetPage({
           </div>
         </div>
       )}
-      {editing?.afterToolbar}
-      <div className={css.work} data-editing={editing ? "" : undefined}>
+      {editing && !phone && editing.afterToolbar}
+      <div
+        className={css.work}
+        data-editing={editing && !phone ? "" : undefined}
+        inert={phone && editing ? true : undefined}
+      >
         <Columns
           items={current}
           name={name}
           renderWidget={renderWidget}
-          edit={editing}
+          edit={phone ? undefined : editing}
           phone={phone}
           variant={variant}
           saveRef={saveTrigger}
         />
-        {editing && (
+        {editing && !phone && (
           <aside className={css.phoneOrder} aria-label="Phone order">
             <h3>On a phone</h3>
             <ol>
@@ -393,7 +404,85 @@ export function WidgetPage({
           </aside>
         )}
       </div>
-      {chooser && (
+      {phone && editing && (
+        <WidgetPhoneEditor
+          title={labels.edit}
+          items={current}
+          name={name}
+          sizes={variant === "configurable" ? widgetSizes : undefined}
+          removable={variant === "configurable"}
+          tools={
+            <>
+              {templates && (
+                <Button
+                  variant="ghost"
+                  size="touch"
+                  leadingIcon={LayoutGrid}
+                  aria-haspopup="dialog"
+                  ref={templateTrigger}
+                  onClick={() => {
+                    templates.onOpenChange(true);
+                  }}
+                >
+                  Templates
+                </Button>
+              )}
+              {editing.onReset && (
+                <Button
+                  variant="ghost"
+                  size="touch"
+                  leadingIcon={RotateCcw}
+                  onClick={editing.onReset}
+                >
+                  Reset to template
+                </Button>
+              )}
+              {gallery && (
+                <Button
+                  variant="ghost"
+                  size="touch"
+                  leadingIcon={Plus}
+                  aria-haspopup="dialog"
+                  ref={addTrigger}
+                  onClick={() => {
+                    gallery.onOpenChange(true);
+                  }}
+                >
+                  Add widget
+                </Button>
+              )}
+              {editing.afterToolbar}
+            </>
+          }
+          onItemsChange={editing.onItemsChange}
+          onSave={() => {
+            saving.current = true;
+            editing.onSave();
+          }}
+          onCancel={() => {
+            editing.onCancel();
+            returnFocus();
+          }}
+          addRef={addTrigger}
+          saveRef={saveTrigger}
+        />
+      )}
+      {chooser && phone && (
+        <PhoneSheet open onOpenChange={chooser.onOpenChange}>
+          <PhoneSheetContent
+            title={chooser.title}
+            finalFocus={() =>
+              gallery?.open ? addTrigger.current : templateTrigger.current
+            }
+          >
+            <div className={css.chooserBody}>
+              <div className={css.chooserScroll}>{chooser.content}</div>
+              <PhoneSheetAction variant="primary">Done</PhoneSheetAction>
+            </div>
+          </PhoneSheetContent>
+        </PhoneSheet>
+      )}
+      {chooser && !phone && (
         <Dialog open onOpenChange={chooser.onOpenChange}>
           <DialogBackdrop />
           <DialogContent
@@ -414,6 +503,7 @@ export function WidgetPage({
       {conflict && (
         <Dialog
           open
+          presentation={phone ? "dialog" : undefined}
           onOpenChange={(open) => {
             if (!open) conflict.onDismiss();
           }}
@@ -421,6 +511,7 @@ export function WidgetPage({
           <DialogBackdrop />
           <DialogContent
             className={css.conflict}
+            layout={phone ? "full" : undefined}
             initialFocus="content"
             finalFocus={() => saveTrigger.current ?? trigger.current}
           >

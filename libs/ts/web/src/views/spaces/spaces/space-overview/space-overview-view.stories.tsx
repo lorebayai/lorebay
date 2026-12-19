@@ -1,3 +1,4 @@
+import { expect, userEvent, within } from "storybook/test";
 import { personalFirstSpaceStory } from "../../../../sample/personal-first-space-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SpaceOverviewStory } from "../../../../sample/space-overview-story";
@@ -71,6 +72,23 @@ export const EditingPhone: Story = {
   name: "Editing on a phone",
   args: { state: "editing", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EditMovedPhone: Story = {
+  name: "Editing · a widget moved on a phone",
+  args: { state: "editing", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("dialog", { name: "Edit layout" });
+    await userEvent.click(
+      await within(dialog).findByRole("button", { name: "Move Goals down" }),
+    );
+    const list = within(dialog).getByRole("list", { name: "Widgets" });
+    await expect(within(list).getAllByRole("listitem")[1]).toHaveTextContent(
+      "Goals",
+    );
+  },
 };
 
 export const Failed: Story = {
@@ -368,6 +386,12 @@ export const MixedPinsViewerPhone: Story = {
 export const EditPinned: Story = {
   name: "Manage pins in Edit layout",
   args: { state: "edit-pinned" },
+};
+
+export const ManagePinsPhone: Story = {
+  name: "Manage pins in Edit layout on a phone",
+  args: { state: "edit-pinned", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const HomePinLimit: Story = {

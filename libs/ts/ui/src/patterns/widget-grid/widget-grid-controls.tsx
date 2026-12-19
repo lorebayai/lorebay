@@ -2,6 +2,7 @@
 
 import { ChevronDown, X } from "lucide-react";
 import { Icon } from "../../icon";
+import { cx } from "../../styles/cx";
 import { Button } from "../../primitives/button";
 import { IconButton } from "../../primitives/icon-button";
 import {
@@ -31,10 +32,12 @@ export function WidgetGridControls({
   disabled,
   onResize,
   onScope,
+  phone,
   onRemove,
 }: {
   item: WidgetGridItem;
   variant?: "columns";
+  phone?: boolean;
   title: string;
   labels: WidgetGridLabels;
   allowedSizes: readonly WidgetGridItem["size"][];
@@ -42,7 +45,7 @@ export function WidgetGridControls({
   disabled: boolean;
   onResize: (size: WidgetGridItem["size"]) => void;
   onScope: (scope: readonly string[]) => void;
-  onRemove: (pointer: boolean) => void;
+  onRemove?: (pointer: boolean) => void;
 }) {
   const scope = item.scope ?? [];
   const first = spaces.find(({ id }) => id === scope[0])?.label ?? scope[0];
@@ -52,9 +55,14 @@ export function WidgetGridControls({
       ? `${first}, +${String(scope.length - 1)}`
       : first;
   return (
-    <div className={styles.widgetControls} data-variant={variant}>
+    <div
+      className={styles.widgetControls}
+      data-variant={variant}
+      data-phone={phone ? "" : undefined}
+    >
       <SegmentedControl
-        className={styles.sizes}
+        className={cx(styles.sizes, phone && styles.phoneSizes)}
+        size={phone ? "touch" : undefined}
         aria-label={labels.sizeOf(title)}
         value={item.size}
         onValueChange={(value) => {
@@ -78,13 +86,17 @@ export function WidgetGridControls({
         ))}
       </SegmentedControl>
       {spaces.length > 0 && (
-        <Menu presentation={variant === "columns" ? "popover" : undefined}>
+        <Menu
+          presentation={
+            phone ? "sheet" : variant === "columns" ? "popover" : undefined
+          }
+        >
           <MenuTrigger
             render={
               <Button
                 variant="ghost"
-                size="sm"
-                className={styles.scope}
+                size={phone ? "touch" : "sm"}
+                className={cx(styles.scope, phone && styles.phoneScope)}
                 aria-label={`${labels.spacesFor(title)}: ${variant === "columns" && scope.length ? `Spaces, ${scopeLabel}` : scopeLabel}`}
                 disabled={disabled}
               >
@@ -133,14 +145,14 @@ export function WidgetGridControls({
           </MenuContent>
         </Menu>
       )}
-      {variant === "columns" && scope.length > 0 && (
-        <div className={styles.scopeChips}>
+      {(variant === "columns" || phone) && scope.length > 0 && (
+        <div className={cx(styles.scopeChips, phone && styles.phoneChips)}>
           {scope.map((id) => {
             const name = spaces.find((space) => space.id === id)?.label ?? id;
             return (
               <Button
                 key={id}
-                size="sm"
+                size={phone ? "touch" : "sm"}
                 trailingIcon={X}
                 aria-label={`Clear space filter ${name} from ${title}`}
                 onClick={(event) => {
@@ -157,16 +169,18 @@ export function WidgetGridControls({
           })}
         </div>
       )}
-      <IconButton
-        icon={X}
-        label={labels.remove(title)}
-        size="sm"
-        className={styles.remove}
-        disabled={disabled}
-        onClick={(event) => {
-          onRemove(event.detail > 0);
-        }}
-      />
+      {onRemove && (
+        <IconButton
+          icon={X}
+          label={labels.remove(title)}
+          size="sm"
+          className={styles.remove}
+          disabled={disabled}
+          onClick={(event) => {
+            onRemove(event.detail > 0);
+          }}
+        />
+      )}
     </div>
   );
 }

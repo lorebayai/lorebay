@@ -1,0 +1,123 @@
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.tools > :not(button) {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+}
+
+.notices {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.board {
+  position: relative;
+  min-inline-size: 0;
+  overflow-anchor: none;
+}
+
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  list-style: none;
+}
+
+.row {
+  position: relative;
+  min-inline-size: 0;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row[data-lifted] {
+  z-index: 2;
+}
+
+.surface {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  padding-block: var(--space-sm);
+}
+
+.row[data-lifted] .surface {
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-float);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.grip {
+  flex: none;
+  touch-action: none;
+  cursor: grab;
+}
+
+.row[data-lifted] .grip {
+  cursor: grabbing;
+}
+
+.name {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.remove {
+  flex: none;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.moves {
+  display: flex;
+  flex: none;
+  align-items: center;
+  order: 1;
+  margin-inline-start: auto;
+}
+
+.empty {
+  margin: 0;
+  padding-block: var(--space-lg);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-align: center;
+}
+
+.dropLine {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-surface);
+  pointer-events: none;
+}
+
+.after {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}

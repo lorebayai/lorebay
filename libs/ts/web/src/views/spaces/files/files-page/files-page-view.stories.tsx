@@ -1,4 +1,4 @@
-import { expect } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import { sampleBases } from "../../../../sample/ways-in";
@@ -259,5 +259,23 @@ export const ViewerWithoutFileActions: Story = {
     await expect(
       canvas.queryByRole("button", { name: "Edit layout" }),
     ).not.toBeInTheDocument();
+  },
+};
+
+export const EditMovedPhone: Story = {
+  ...story("editing", true),
+  name: "Editing · a widget moved on a phone",
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("dialog", { name: "Edit layout" });
+    await userEvent.click(
+      await within(dialog).findByRole("button", {
+        name: "Move Latest results down",
+      }),
+    );
+    const list = within(dialog).getByRole("list", { name: "Widgets" });
+    await expect(within(list).getAllByRole("listitem")[1]).toHaveTextContent(
+      "Latest results",
+    );
   },
 };

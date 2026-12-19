@@ -26,6 +26,9 @@ export interface WidgetGridLabels {
   phonePreview: string;
   room: (size: Exclude<WidgetGridItem["size"], "L">) => string;
   move: (widget: string) => string;
+  moveUp: (widget: string) => string;
+  moveDown: (widget: string) => string;
+  movedTo: (widget: string, position: number, count: number) => string;
   sizeOf: (widget: string) => string;
   sizes: Record<WidgetGridItem["size"], string>;
   allSpaces: string;
@@ -66,6 +69,10 @@ export function widgetGridLabels(
     phonePreview: "On your phone",
     room: (size) => `Room for an ${size} widget`,
     move: (widget) => `Move ${widget}`,
+    moveUp: (widget) => `Move ${widget} up`,
+    moveDown: (widget) => `Move ${widget} down`,
+    movedTo: (widget, position, count) =>
+      `Moved ${widget} to position ${String(position)} of ${String(count)}.`,
     sizeOf: (widget) => `Size of ${widget}`,
     sizes: {
       S: "S, a third of a row",

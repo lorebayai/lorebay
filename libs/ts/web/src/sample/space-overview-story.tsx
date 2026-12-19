@@ -1103,7 +1103,7 @@ function OverviewStory({
       ? {
           template,
           afterToolbar:
-            phone || !pinAccess.lead || !pinAccess.writable ? undefined : (
+            !pinAccess.lead || !pinAccess.writable ? undefined : (
               <div ref={editPinTray}>
                 <PinnedList
                   items={editPins}

@@ -1,6 +1,6 @@
 import { routePath } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
-import { expect, fn, waitFor, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
@@ -125,6 +125,26 @@ export const Editing: Story = {
 export const EditingPhone: Story = {
   ...story("edit", true),
   name: "Editing on a phone",
+};
+
+export const EditMovedPhone: Story = {
+  ...story("edit", true),
+  name: "Editing · a widget moved on a phone",
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("dialog", {
+      name: "Editing your Home",
+    });
+    await userEvent.click(
+      await within(dialog).findByRole("button", {
+        name: "Move Waiting on you down",
+      }),
+    );
+    const list = within(dialog).getByRole("list", { name: "Widgets" });
+    await expect(within(list).getAllByRole("listitem")[1]).toHaveTextContent(
+      "Waiting on you",
+    );
+  },
 };
 export const EditChanged: Story = {
   ...story("edit-changed"),

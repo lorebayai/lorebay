@@ -49,6 +49,30 @@ with its `homeUpkeep` place, where a server may add widgets.
 
 Story: Home, editing the layout.
 
+## Phone, editing the layout
+
+On a phone, Edit layout opens full screen titled “Editing your Home”, with
+Back in the header. The tools row holds Templates, Reset to template and
+Add widget. One row per widget follows in phone order: a grip, the widget’s
+name and Remove at the row’s end, then its size S, M or L, Move up and
+Move down. Home adds Spaces and its chips when the widget can be limited.
+Move up is disabled on the first row and Move down on the last; with one
+widget, the grip and both moves are disabled. Remove has no confirmation,
+and Cancel restores everything. With no widgets, one line says “No widgets.
+Add one from the gallery.” Templates and the gallery open in phone sheets
+with Done at the foot; the gallery’s categories wrap above its cards.
+Pinned items follows the widgets when pins are released. Save and Cancel
+stack full width at the foot, Save first, and Save writes the same layout
+a computer shows.
+
+Stories in Storybook
+
+- Editing on a phone
+- Editing · a widget moved on a phone
+- Gallery on a phone
+- Templates on a phone
+- Resize and filter on a phone
+
 ## Home changed on another device
 
 Saving over a newer layout keeps the person in Edit layout. The toolbar
@@ -102,6 +126,8 @@ the phone header, which holds the namespace menu and Search. Waiting on
 you leads while a request waits. The question names its asker, presents
 the recommended option first and links the other requests in its foot. A
 goal's health and check pips share one line when they fit.
+
+For an owner, Edit layout sits under the heading.
 
 Story: Phone, Home.
 

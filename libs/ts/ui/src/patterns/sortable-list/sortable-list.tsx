@@ -209,6 +209,7 @@ export interface SortableListProps {
   onReorder: (items: SortableListEntry[]) => void;
   savedMessage?: string;
   zoneChangeMessage?: (zone: string) => string;
+  zoneHeadingLevel?: 2 | 3;
   labels?: Partial<SortableListLabels>;
 }
 
@@ -219,6 +220,7 @@ export function SortableList({
   onReorder,
   savedMessage,
   zoneChangeMessage,
+  zoneHeadingLevel = 3,
   labels: customLabels,
 }: SortableListProps) {
   const labels = { ...defaultListLabels, ...customLabels };
@@ -545,6 +547,7 @@ export function SortableList({
     );
   }
 
+  const ZoneHeading = zoneHeadingLevel === 2 ? "h2" : "h3";
   const children = zones.flatMap((zone, zoneIndex) => {
     const entries = order.filter((entry) => entry.zone === zone.id);
     const visible = entries.filter((entry) => entry.id !== pointer?.id);
@@ -581,7 +584,7 @@ export function SortableList({
         data-sort-heading=""
         data-sort-motion=""
       >
-        <h3>{zone.label}</h3>
+        <ZoneHeading>{zone.label}</ZoneHeading>
       </div>,
       ...rows,
     ];
