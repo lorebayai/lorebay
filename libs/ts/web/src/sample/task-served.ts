@@ -629,6 +629,103 @@ const servedPassagesProps = projectTask(servedPassagesTask, {
   placedNotes: servedPassagesReading.placed,
 });
 
+const servedHandoffText =
+  "# Handoff checklist\r\n" +
+  "Owners share the handoff link in the header.\r\n" +
+  "Support moves to Fleet on Monday.\r\n";
+const servedFilesResult = {
+  headline: "Drafted the Crew FAQ and handoff checklist for review.",
+  deliverables: [
+    {
+      id: "faq",
+      key: "F-1",
+      name: "T-82/faq.md",
+      title: "Crew FAQ",
+      kind: "markdown",
+      summary: "FAQ answers on users and teams",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedPassagesText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:20:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+    {
+      id: "handoff",
+      key: "F-2",
+      name: "T-82/handoff.md",
+      title: "Handoff checklist",
+      kind: "markdown",
+      summary: "Handoff steps for owners",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedHandoffText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:21:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+  ],
+  decisions: [],
+  verified: [],
+  open: [
+    {
+      kind: "note",
+      text: "Keep the heading plain so the help center can match it.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "faq", key: "F-1", name: "T-82/faq.md" },
+        version: 1,
+        lines: { start: 1, end: 1 },
+        quote: "FAQ",
+      },
+    },
+    {
+      kind: "note",
+      text: "Use the checklist title the field team already knows.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "handoff", key: "F-2", name: "T-82/handoff.md" },
+        version: 1,
+        lines: { start: 1, end: 1 },
+        quote: "Handoff checklist",
+      },
+    },
+  ],
+  next: null,
+  confidence: null,
+  empty_sections: [],
+} satisfies TaskResult;
+const servedFilesTask = {
+  ...servedPassagesTask,
+  task_id: "0195e8c2-7a31-7b4e-9a55-6b7c2f3a4d11",
+  key: "T-82",
+  title: "Crew FAQ and handoff checklist for the support launch",
+  result: servedFilesResult,
+} satisfies TaskDetail;
+const servedFilesReading = projectReading({
+  result: servedFilesResult,
+  texts: new Map([
+    ["faq:1", servedPassagesText],
+    ["handoff:1", servedHandoffText],
+  ]),
+  agent: "Harbor",
+});
+const servedFilesProps = projectTask(servedFilesTask, {
+  reader: "elena",
+  space: { role: "owner" },
+  writable: true,
+  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  checkpoints: [],
+  result: servedFilesResult,
+  placedNotes: servedFilesReading.placed,
+});
+
 export const servedScenes: Record<string, Scene> = {
   "served-done": doneScene,
   "served-links": doneScene,
@@ -658,6 +755,7 @@ export const servedScenes: Record<string, Scene> = {
   "served-version-changed": versionChangedSceneV1,
   "served-own-party-contributor": ownPartyContributorScene,
   "served-passages": servedPassagesProps.scene,
+  "served-passages-two-files": servedFilesProps.scene,
 };
 
 const doneMarkdown = `## What changed
@@ -1506,10 +1604,14 @@ export function servedSample<T extends object>(
   acceptanceAuthority?: string;
 } {
   if (!Object.hasOwn(servedScenes, state)) return sample;
-  if (state === "served-passages") {
+  if (state === "served-passages" || state === "served-passages-two-files") {
+    const props =
+      state === "served-passages" ? servedPassagesProps : servedFilesProps;
+    const reading =
+      state === "served-passages" ? servedPassagesReading : servedFilesReading;
     return {
       ...sample,
-      ...servedPassagesProps,
+      ...props,
       layout: "page" as const,
       version: 1,
       latestVersion: 1,
@@ -1529,8 +1631,8 @@ export function servedSample<T extends object>(
       earlierTested: [],
       fileComments: [],
       planSheet: "",
-      documents: servedPassagesReading.documents,
-      reading: servedPassagesReading.reading,
+      documents: reading.documents,
+      reading: reading.reading,
       resultChoices: undefined,
     };
   }

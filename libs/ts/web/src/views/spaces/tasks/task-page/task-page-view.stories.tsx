@@ -269,6 +269,55 @@ export const ServedPassagesPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ServedPassagesSecondFile: Story = {
+  name: "A result waiting for review with passages in two files, served",
+  args: { state: "served-passages-two-files" },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const askBlock = () => {
+      const block = canvasElement.querySelector<HTMLElement>(
+        "[data-block][data-ask]",
+      );
+      if (!block) throw new Error("missing ask block");
+      return within(block);
+    };
+    await waitFor(async () => {
+      await expect(
+        askBlock().getByText(
+          "Keep the heading plain so the help center can match it.",
+        ),
+      ).toBeVisible();
+    });
+    await userEvent.click(
+      canvas.getByRole("tab", { name: /Handoff checklist/u }),
+    );
+    await waitFor(async () => {
+      await expect(
+        canvas.getByRole("region", { name: "Handoff checklist" }),
+      ).toBeVisible();
+      await expect(
+        askBlock().getByText(
+          "Use the checklist title the field team already knows.",
+        ),
+      ).toBeVisible();
+    });
+    await userEvent.click(canvas.getByRole("tab", { name: /Crew FAQ/u }));
+    await waitFor(async () => {
+      await expect(
+        askBlock().getByText(
+          "Keep the heading plain so the help center can match it.",
+        ),
+      ).toBeVisible();
+    });
+  },
+};
+
+export const ServedPassagesSecondFilePhone: Story = {
+  name: "A result waiting for review with passages in two files, served on a phone",
+  args: { state: "served-passages-two-files", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const DoneWithMarkdownResult: Story = {
   name: "A done task with a Markdown result",
   args: { state: "served-done" },

@@ -123,6 +123,7 @@ export function TaskClient({
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const [resultFile, setResultFile] = useState<string>();
   const [chapter, setChapter] = useState<number>();
   const [mode, setMode] = useState<Mode>("ask");
   const [dialog, setDialog] = useState<Verdict | null>(null);
@@ -439,7 +440,8 @@ export function TaskClient({
         planSheet=""
         previewFile={previewFile}
         onPreviewFileChange={setPreviewFile}
-        onResultFileChange={noop}
+        resultFile={resultFile}
+        onResultFileChange={setResultFile}
         decisionOpen={decisionOpen}
         onDecisionOpenChange={(next) => {
           setDecisionOpen(next);
