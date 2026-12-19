@@ -385,7 +385,10 @@ async fn assert_openapi(address: SocketAddr) {
             .unwrap()
             .contains("Replay protection depends on the operation")
     );
-    let reference = document["paths"]["/v1/namespaces/{namespace}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].as_str().unwrap();
+    let reference = unwrap_delivery_ref(
+        &document["paths"]["/v1/namespaces/{namespace}"]["get"]["responses"]["200"]["content"]["application/json"]
+            ["schema"],
+    );
     let schema = document
         .pointer(reference.strip_prefix('#').unwrap())
         .unwrap();
@@ -641,7 +644,7 @@ fn assert_agents_list_openapi(document: &Value) {
 }
 
 fn assert_agents_list_schemas(document: &Value, operation: &Value) {
-    let page = resolve_schema(
+    let page = resolve_delivery_schema(
         document,
         &operation["responses"]["200"]["content"]["application/json"]["schema"],
     );
@@ -721,7 +724,7 @@ fn assert_agent_detail_openapi(document: &Value) {
     for status in ["401", "402", "403", "404", "422", "500", "501", "503"] {
         assert!(detail["responses"][status].is_object(), "detail {status}");
     }
-    let detail_schema = resolve_schema(
+    let detail_schema = resolve_delivery_schema(
         document,
         &detail["responses"]["200"]["content"]["application/json"]["schema"],
     );
@@ -788,7 +791,7 @@ fn assert_agent_prompt_openapi(document: &Value) {
     for status in ["401", "402", "403", "404", "422", "500", "501", "503"] {
         assert!(prompt["responses"][status].is_object(), "prompt {status}");
     }
-    let prompt_schema = resolve_schema(
+    let prompt_schema = resolve_delivery_schema(
         document,
         &prompt["responses"]["200"]["content"]["application/json"]["schema"],
     );
@@ -830,9 +833,9 @@ fn assert_audit_events_openapi(document: &Value) {
         assert_eq!(header["schema"]["minimum"], 0);
         assert!(header["description"].as_str().unwrap().contains(field));
     }
-    let page_ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
-        .as_str()
-        .unwrap();
+    let page_ref = unwrap_delivery_ref(
+        &operation["responses"]["200"]["content"]["application/json"]["schema"],
+    );
     let page = document
         .pointer(page_ref.strip_prefix('#').unwrap())
         .unwrap();
@@ -948,10 +951,10 @@ fn assert_problem_openapi(document: &Value) {
 }
 
 fn assert_list_openapi(document: &Value) {
-    let page_ref = document["paths"]["/v1/namespaces"]["get"]["responses"]["200"]["content"]
-        ["application/json"]["schema"]["$ref"]
-        .as_str()
-        .unwrap();
+    let page_ref = unwrap_delivery_ref(
+        &document["paths"]["/v1/namespaces"]["get"]["responses"]["200"]["content"]["application/json"]
+            ["schema"],
+    );
     let page = document
         .pointer(page_ref.strip_prefix('#').unwrap())
         .unwrap();
@@ -1033,11 +1036,26 @@ fn assert_people_openapi(document: &Value) {
     assert_people_response_schema(document, people_op);
 }
 
+fn unwrap_delivery_ref(schema: &Value) -> &str {
+    let wrapper = schema["allOf"].as_array().unwrap();
+    let delivery_properties = wrapper[1]["properties"].as_object().unwrap();
+    assert!(delivery_properties.contains_key("session_start"));
+    assert!(delivery_properties.contains_key("space_context"));
+    wrapper[0]["$ref"].as_str().unwrap()
+}
+
+fn resolve_delivery_schema<'a>(document: &'a Value, schema: &'a Value) -> &'a Value {
+    let wrapper = schema["allOf"].as_array().unwrap();
+    let delivery_properties = wrapper[1]["properties"].as_object().unwrap();
+    assert!(delivery_properties.contains_key("session_start"));
+    assert!(delivery_properties.contains_key("space_context"));
+    resolve_schema(document, &wrapper[0])
+}
+
 fn assert_people_response_schema(document: &Value, people_op: &Value) {
-    let people_page_ref =
-        people_op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
-            .as_str()
-            .unwrap();
+    let people_page_ref = unwrap_delivery_ref(
+        &people_op["responses"]["200"]["content"]["application/json"]["schema"],
+    );
     let people_page = document
         .pointer(people_page_ref.strip_prefix('#').unwrap())
         .unwrap();

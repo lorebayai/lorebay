@@ -1,7 +1,9 @@
+use std::sync::PoisonError;
+
 use anyhow::Error;
 use axum::extract::{FromRef, FromRequestParts, MatchedPath};
 use axum::http::{HeaderMap, header, request::Parts};
-use lorebay_core::{Caller, CallerError, TenantError};
+use lorebay_core::{Caller, CallerError, DeliveryCaller, TenantError};
 use lorebay_http::{TargetNamespace, mark_target_namespace};
 use lorebay_types::Secret;
 use typed_builder::TypedBuilder;
@@ -95,11 +97,18 @@ where
             .agent_timers(&state.agent_timers)
             .server_words(&state.library.settings().server_words)
             .build();
-        match authenticate(&access, &parts.headers, &parts.extensions, WEB_API_SURFACE).await {
-            Ok(Some(caller)) => agent_namespace_boundary(&state, parts, caller).await,
-            Ok(None) => Err(AuthProblem::unauthorized()),
-            Err(error) => Err(verification_problem(error)),
+        let caller =
+            match authenticate(&access, &parts.headers, &parts.extensions, WEB_API_SURFACE).await {
+                Ok(Some(caller)) => agent_namespace_boundary(&state, parts, caller).await?,
+                Ok(None) => return Err(AuthProblem::unauthorized()),
+                Err(error) => return Err(verification_problem(error)),
+            };
+        if matches!(caller, VerifiedCaller::Agent(_))
+            && let Some(slot) = parts.extensions.get::<DeliveryCaller>()
+        {
+            *slot.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(caller.library_caller());
         }
+        Ok(caller)
     }
 }
 

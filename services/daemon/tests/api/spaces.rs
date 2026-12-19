@@ -224,13 +224,18 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
         walk(&server, &agent.tokens, &path, "7", 31).await,
         expected_agent
     );
-    assert_eq!(
-        read(&server, &agent.tokens, "space-2").await,
-        *expected_agent
-            .iter()
-            .find(|space| space["slug"] == "space-2")
-            .unwrap()
-    );
+    let expected_space_2 = expected_agent
+        .iter()
+        .find(|space| space["slug"] == "space-2")
+        .unwrap();
+    let mut space_2 = read(&server, &agent.tokens, "space-2").await;
+    let context = space_2
+        .as_object_mut()
+        .unwrap()
+        .remove("space_context")
+        .expect("reading space-2 delivers its space_context");
+    assert_eq!(context["space_id"], expected_space_2["id"]);
+    assert_eq!(space_2, *expected_space_2);
     assert_q_filtering(&server, &path, (&alice, &agent.tokens), filtered_expected).await;
     assert_bob_and_limits(&server, &path, &alice, &bob).await;
     assert_invalid_pagination(&server, &alice, &bob).await;

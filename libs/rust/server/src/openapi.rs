@@ -1,17 +1,21 @@
+use std::collections::BTreeSet;
 use std::fmt::{Debug, Formatter, Result as FormatResult};
 
 use axum::http::Method;
 use axum::routing::MethodRouter;
+use lorebay_auth::SpaceContextResponse;
 use lorebay_http::{INTERNAL_EXTENSION, filter_openapi, openapi_route};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Released, Surface};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
-use utoipa::OpenApi as DeriveOpenApi;
 use utoipa::openapi::path::Operation;
+use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, SchemaType, Type};
 use utoipa::openapi::security::SecurityRequirement;
-use utoipa::openapi::{InfoBuilder, OpenApi, RefOr, Schema, Server};
+use utoipa::openapi::{InfoBuilder, OpenApi, Ref, RefOr, Schema, Server};
+use utoipa::{OpenApi as DeriveOpenApi, PartialSchema};
 
+use crate::delivery::is_skipped_delivery_path;
 use crate::{HostRoute, Listener, ServerError};
 
 #[derive(Clone, TypedBuilder)]
@@ -56,6 +60,7 @@ pub(crate) fn documents(
         document.merge(host.clone());
     }
     strip_closed_notification_settings(&mut document, released);
+    attach_delivery_schemas(&mut document, routes);
     document.info = InfoBuilder::new()
         .title(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
@@ -145,6 +150,101 @@ fn strip_closed_notification_settings(document: &mut OpenApi, released: &Release
     {
         narrow_one_of(schema, keep_index);
     }
+}
+
+fn attach_delivery_schemas(document: &mut OpenApi, routes: &[HostRoute]) {
+    let components = document.components.get_or_insert_default();
+    components.schemas.insert(
+        "SpaceContextResponse".to_owned(),
+        SpaceContextResponse::schema(),
+    );
+    let object_schemas: BTreeSet<String> = components
+        .schemas
+        .iter()
+        .filter(|(_, schema)| is_object_schema(schema, &BTreeSet::new()))
+        .map(|(name, _)| name.clone())
+        .collect();
+    for (path, item) in &mut document.paths.paths {
+        if host_route(routes, path).is_some()
+            || path == "/v1/me/notification-settings"
+            || is_skipped_delivery_path(path)
+        {
+            continue;
+        }
+        for (method, operation) in [
+            ("delete", item.delete.as_mut()),
+            ("get", item.get.as_mut()),
+            ("patch", item.patch.as_mut()),
+            ("post", item.post.as_mut()),
+            ("put", item.put.as_mut()),
+        ] {
+            let Some(operation) = operation else {
+                continue;
+            };
+            if !core_surfaces(path, method).contains(&"web_api") {
+                continue;
+            }
+            attach_operation_delivery(operation, &object_schemas);
+        }
+    }
+}
+
+fn attach_operation_delivery(operation: &mut Operation, object_schemas: &BTreeSet<String>) {
+    for (status, response) in &mut operation.responses.responses {
+        if !status.starts_with('2')
+            || status == "204"
+            || status.len() != 3
+            || !status.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            continue;
+        }
+        let RefOr::T(response) = response else {
+            continue;
+        };
+        let Some(RefOr::T(media)) = response.content.get_mut("application/json") else {
+            continue;
+        };
+        let Some(schema) = media.schema.as_ref() else {
+            continue;
+        };
+        if !is_object_schema(schema, object_schemas) {
+            continue;
+        }
+        let original = schema.clone();
+        media.schema = Some(RefOr::T(Schema::AllOf(
+            AllOfBuilder::new()
+                .item(original)
+                .item(delivery_fields_schema())
+                .build(),
+        )));
+    }
+}
+
+fn is_object_schema(schema: &RefOr<Schema>, object_schemas: &BTreeSet<String>) -> bool {
+    match schema {
+        RefOr::Ref(reference) => reference
+            .ref_location
+            .strip_prefix("#/components/schemas/")
+            .is_some_and(|name| object_schemas.contains(name)),
+        RefOr::T(Schema::Object(object)) => {
+            matches!(object.schema_type, SchemaType::Type(Type::Object))
+        }
+        RefOr::T(Schema::AllOf(all_of)) => all_of
+            .items
+            .iter()
+            .any(|item| is_object_schema(item, object_schemas)),
+        _ => false,
+    }
+}
+
+fn delivery_fields_schema() -> RefOr<Schema> {
+    ObjectBuilder::new()
+        .property("session_start", Ref::from_schema_name("NamedStartResponse"))
+        .property(
+            "space_context",
+            Ref::from_schema_name("SpaceContextResponse"),
+        )
+        .into()
 }
 
 fn narrow_one_of(schema: &mut RefOr<Schema>, index: usize) {
