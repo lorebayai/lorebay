@@ -890,7 +890,10 @@ impl DepartureRows {
             cause,
         );
         transition.metadata = BTreeMap::from([
-            ("kind".into(), serde_json::json!(row.kind)),
+            (
+                "kind".into(),
+                serde_json::json!(super::person_request_list::request_wire_kind(row)),
+            ),
             ("blocking".into(), serde_json::json!(row.blocking)),
             ("waits_on_before".into(), serde_json::json!(row.waits_on)),
             ("waits_on_after".into(), Value::Null),

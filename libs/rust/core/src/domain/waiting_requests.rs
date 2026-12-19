@@ -178,7 +178,7 @@ pub async fn list_waiting_requests(
                 handle,
                 caller,
                 WaitingRead {
-                    kinds: &state.settings().request_kinds,
+                    state,
                     options: &options,
                     filters: &filters,
                     after: after.as_ref(),
@@ -194,7 +194,7 @@ pub async fn list_waiting_requests(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct WaitingRead<'a> {
-    kinds: &'a crate::RequestKinds,
+    state: &'a LibraryState,
     options: &'a PageOptions,
     filters: &'a WaitingRequestFilters,
     after: Option<&'a WaitingAfter>,
@@ -232,7 +232,7 @@ async fn waiting_page(
     let more = rows.len() > read.options.page_size as usize;
     rows.truncate(read.options.page_size as usize);
     let items = project_requests_at(
-        (handle, read.kinds),
+        (handle, read.state),
         &caller.tenant_id,
         Some(caller),
         &rows,
@@ -324,7 +324,7 @@ async fn waiting_summary(
 }
 
 async fn resolved_items(
-    (handle, kinds): (OperationHandle<'_>, &crate::RequestKinds),
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     rows: &[space_person_request::Model],
     now: DateTime<Utc>,
@@ -343,7 +343,7 @@ async fn resolved_items(
         .collect::<Result<_, _>>()?;
     let names = people_names(handle.transaction(), &caller.tenant_id, &decider_ids).await?;
     project_requests_at(
-        (handle, kinds),
+        (handle, state),
         &caller.tenant_id,
         Some(caller),
         rows,
@@ -415,7 +415,7 @@ async fn waiting_bands(
         )
         .await?;
     let also_decide = project_requests_at(
-        (handle, read.kinds),
+        (handle, read.state),
         &caller.tenant_id,
         Some(caller),
         &also_rows,
@@ -431,7 +431,7 @@ async fn waiting_bands(
         .resolved(selection, cutoff, (total == 0).then_some(5))
         .await?;
     let resolved =
-        resolved_items((handle, read.kinds), caller, &resolved_rows, repository.now).await?;
+        resolved_items((handle, read.state), caller, &resolved_rows, repository.now).await?;
     Ok((Some(also_decide), Some(resolved)))
 }
 
@@ -480,12 +480,8 @@ pub(super) fn validate_request_filters(
     for value in [space, agent].into_iter().flatten() {
         super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
     }
-    if kind.is_some_and(|kind| {
-        !matches!(
-            kind,
-            "proposal" | "agent_join" | "question" | "approval" | "result"
-        )
-    }) || agent.is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > 100)
+    if kind.is_some_and(|kind| !matches!(kind, "proposal" | "question" | "approval" | "result"))
+        || agent.is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > 100)
     {
         return Err(PersonRequestError::InvalidFilter);
     }

@@ -110,13 +110,8 @@ async fn read_agent_waiting_unlocked(
         &eligible,
     )
     .await?;
-    let (requests, readable, elsewhere) = waiting_requests(
-        (handle, &state.settings().request_kinds),
-        caller,
-        &allowed,
-        now,
-    )
-    .await?;
+    let (requests, readable, elsewhere) =
+        waiting_requests((handle, state), caller, &allowed, now).await?;
     let arrival_floor_seq = AgentArrivalRepository::builder()
         .connection(handle.transaction())
         .build()
@@ -231,7 +226,7 @@ pub(super) async fn session_start_space_allowed(
 }
 
 async fn waiting_requests(
-    (handle, kinds): (OperationHandle<'_>, &crate::RequestKinds),
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     allowed: &[Uuid],
     now: DateTime<Utc>,
@@ -266,7 +261,7 @@ async fn waiting_requests(
         .await?;
     let (readable, _) = repository.head(&inside).await?;
     let requests = project_requests_at(
-        (handle, kinds),
+        (handle, state),
         &caller.tenant_id,
         Some(caller),
         &rows,

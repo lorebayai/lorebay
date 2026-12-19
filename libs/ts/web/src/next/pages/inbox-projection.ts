@@ -182,9 +182,19 @@ export function decisionActions(
   return { inline, changes };
 }
 
+function isAgentJoin(row: InboxRequest) {
+  return (
+    row.resolution?.decision === "ok_agent" ||
+    row.resolution?.decision === "decline_agent" ||
+    row.decisions.some(
+      (d) => d.operation === "ok_agent" || d.operation === "decline_agent",
+    )
+  );
+}
+
 function shownTitle(row: InboxRequest) {
   if (row.target) return row.target.title;
-  if (row.kind === "agent_join") return agentJoinName(row);
+  if (isAgentJoin(row)) return agentJoinName(row);
   if (row.kind === "proposal")
     return knowledgeProposalName({ ...row, target: null });
   return row.key ?? "";

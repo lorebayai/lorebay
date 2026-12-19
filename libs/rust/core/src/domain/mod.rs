@@ -18,6 +18,7 @@ pub use inbox_requests::*;
 pub use join_prompt_connect::JOIN_PROMPT_TOOLS;
 pub(crate) use knowledge::display_name_or_derived;
 pub use knowledge::*;
+mod knowledge_diff;
 pub use knowledge_error::*;
 pub use knowledge_history::*;
 pub use knowledge_input::*;

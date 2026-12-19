@@ -90,7 +90,6 @@ where
 {
     let now_ms = state.now_millis().map_err(AgentListError::from)?;
     let claim_lease = state.settings().task_timers.claim_lease;
-    let kinds = &state.settings().request_kinds;
     state
         .run_read(caller, "get_agent", CallTarget::None, async |handle| {
             handle
@@ -107,7 +106,7 @@ where
                 ..Default::default()
             };
             let list_facts =
-                load_facts_in_tx((handle, kinds), caller, request, (now, claim_lease)).await?;
+                load_facts_in_tx((handle, state), caller, request, (now, claim_lease)).await?;
             let agent = list_facts
                 .agents
                 .get(&agent_id)
@@ -173,18 +172,11 @@ async fn load_agent_waiting_requests(
             row.number.map(|number| WaitingProposal {
                 id: row.id.to_string(),
                 key: format_key(KeyKind::Request, number),
-                kind: waiting_wire_kind(&row.kind).to_owned(),
+                kind: super::person_request_list::request_wire_kind(&row).to_owned(),
                 short_link: None,
             })
         })
         .collect())
-}
-
-fn waiting_wire_kind(kind: &str) -> &str {
-    match kind {
-        "knowledge" => "proposal",
-        other => other,
-    }
 }
 
 async fn build_agent_prompt(

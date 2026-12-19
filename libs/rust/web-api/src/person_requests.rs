@@ -1449,7 +1449,7 @@ async fn finish_approve<S: WebApiState>(
     Ok((StatusCode::OK, Json(WriteResult::done(response))).into_response())
 }
 
-enum ApproveExit {
+pub(crate) enum ApproveExit {
     Problem(ApiProblem),
     Waiting(StepUpWait),
 }

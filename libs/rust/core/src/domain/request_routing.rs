@@ -287,6 +287,10 @@ fn handoff_record(
     (
         object_refs("request", row.id, row.space_id),
         [
+            (
+                "kind".to_owned(),
+                json!(super::person_request_list::request_wire_kind(row)),
+            ),
             ("before".to_owned(), json!({"waits_on": row.waits_on})),
             ("after".to_owned(), json!({"waits_on": waiter})),
             ("cause".to_owned(), json!(cause)),

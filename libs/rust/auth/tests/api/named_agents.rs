@@ -16,16 +16,17 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    AllowAll, Allowance, AskQuestion, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
-    ChangeConsumer, DecidedRequest, Event, HeldJoin, HostRequestKind, IneligibleReason,
-    KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget, NewKnowledgeEntry, NewSpace,
-    PageOptions, PersonDetails, PersonRequestContent, PersonRequestSource, PersonalContextAccess,
-    RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole,
-    VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation,
-    approve_request_in_namespace, ask_question, change_person, create_knowledge_entry,
-    create_space_as_owner, get_space_join_prompt, list_agent_waiting_requests,
-    list_knowledge_versions, list_waiting_requests, read_person_request_by_id, read_space,
-    remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
+    AllowAll, Allowance, ApproveRequestOutcome, AskQuestion, CallContext, CallOperation,
+    CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin,
+    HostRequestKind, IneligibleReason, KindDecision, KindDecisionAsk, KindOperation,
+    KnowledgeTarget, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonRequestContent,
+    PersonRequestSource, PersonalContextAccess, RequestApproval, RequestForm, RequestKinds,
+    RouteAsk, SpaceJoinPrompt, SpaceRole, VersionedKnowledgeTarget, WaitingRequestFilters, Write,
+    WriteOperation, approve_request_in_namespace, ask_question, change_person,
+    create_knowledge_entry, create_space_as_owner, get_space_join_prompt,
+    list_agent_waiting_requests, list_knowledge_versions, list_waiting_requests,
+    read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
+    submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Secret;
@@ -795,7 +796,7 @@ async fn assert_decline_events(
     agent: &str,
 ) -> Result<()> {
     let space = uuid::Uuid::parse_str(space)?;
-    let events = wait_for_events(auth.database.connection(), 3, |event| {
+    let events = wait_for_events(auth.database.connection(), 5, |event| {
         event.refs.space_id == Some(space)
             && matches!(event.operation.as_str(), "JoinSpace" | "DeclineAgent")
     })
@@ -805,26 +806,30 @@ async fn assert_decline_events(
             .iter()
             .map(|event| event.kind.as_str())
             .collect::<Vec<_>>(),
-        ["member.joined", "agent.declined", "member.removed"]
+        [
+            "request.created",
+            "member.joined",
+            "agent.declined",
+            "member.removed",
+            "request.resolved",
+        ]
     );
-    assert_eq!(events[0].metadata["member_state"], "pending");
-    assert_eq!(events[2].metadata["before"], json!({"state":"pending"}));
-    assert_eq!(events[2].metadata["after"], json!({"state":"declined"}));
-    for event in &events {
+    assert_eq!(events[0].metadata["kind"], "approval");
+    assert_eq!(events[4].metadata["kind"], "approval");
+    assert_eq!(events[1].metadata["member_state"], "pending");
+    assert_eq!(events[3].metadata["before"], json!({"state":"pending"}));
+    assert_eq!(events[3].metadata["after"], json!({"state":"declined"}));
+    for (idx, event) in events.iter().enumerate() {
         assert_eq!(event.refs.space_id, Some(space));
-        assert_eq!(
-            event
-                .refs
-                .record
-                .as_ref()
-                .context("agent ref")?
-                .id
-                .to_string(),
-            agent
-        );
+        let rec = event.refs.record.as_ref().context("record ref")?;
+        if matches!(idx, 0 | 4) {
+            assert_eq!(rec.kind, "request");
+        } else {
+            assert_eq!(rec.id.to_string(), agent);
+        }
     }
     assert_eq!(
-        events[1].recipients,
+        events[2].recipients,
         [uuid::Uuid::parse_str(owner.person_id())?]
     );
     Ok(())
@@ -3046,7 +3051,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         )
         .await?;
         assert_eq!(lead_inbox.items.len(), 1);
-        assert_eq!(lead_inbox.items[0].kind, "agent_join");
+        assert_eq!(lead_inbox.items[0].kind, "approval");
         let decisions = serde_json::to_value(&lead_inbox.items[0].decisions)?;
         assert_eq!(decisions[0]["operation"], "ok_agent");
         assert_eq!(decisions[1]["operation"], "decline_agent");
@@ -3251,7 +3256,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         // A later decline occurrence makes the prefix include the repeated OK too.
         decline_event_flow(&auth, &unrestricted.library, &owner, token(&tool)?, alpha).await?;
         let team_space = uuid::Uuid::parse_str(&prompt.space.id)?;
-        let events = wait_for_events(auth.database.connection(), 3, |event| {
+        let events = wait_for_events(auth.database.connection(), 5, |event| {
             event.refs.space_id == Some(team_space)
                 && matches!(
                     event.operation.as_str(),
@@ -3263,21 +3268,28 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
             .iter()
             .map(|event| event.kind.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(kinds, ["member.joined", "agent.ok_given", "member.changed"]);
-        assert_eq!(events[0].metadata["member_state"], "pending");
-        assert_eq!(events[2].metadata["before"], json!({"state":"pending"}));
-        assert_eq!(events[2].metadata["after"], json!({"state":"active"}));
-        for event in &events {
-            assert_eq!(
-                event
-                    .refs
-                    .record
-                    .as_ref()
-                    .context("agent ref")?
-                    .id
-                    .to_string(),
-                alpha
-            );
+        assert_eq!(
+            kinds,
+            [
+                "request.created",
+                "member.joined",
+                "agent.ok_given",
+                "request.resolved",
+                "member.changed",
+            ]
+        );
+        assert_eq!(events[0].metadata["kind"], "approval");
+        assert_eq!(events[3].metadata["kind"], "approval");
+        assert_eq!(events[1].metadata["member_state"], "pending");
+        assert_eq!(events[4].metadata["before"], json!({"state":"pending"}));
+        assert_eq!(events[4].metadata["after"], json!({"state":"active"}));
+        for (idx, event) in events.iter().enumerate() {
+            let rec = event.refs.record.as_ref().context("record ref")?;
+            if matches!(idx, 0 | 3) {
+                assert_eq!(rec.kind, "request");
+            } else {
+                assert_eq!(rec.id.to_string(), alpha);
+            }
         }
         Box::pin(non_lead_decisions(&auth, (&person, &bob), &owner)).await?;
         Box::pin(approval_departures(
@@ -3852,12 +3864,16 @@ async fn approve_host_request(
     caller: &Caller,
     request_id: &str,
 ) -> Result<DecidedRequest> {
-    Ok(library
+    let ApproveRequestOutcome::Done(decided) = library
         .run_write(async |write| {
             approve_request_in_namespace(write, caller, request_id, RequestApproval::default())
                 .await
         })
-        .await?)
+        .await?
+    else {
+        anyhow::bail!("expected Done outcome");
+    };
+    Ok(*decided)
 }
 
 async fn approve_agent_host_request(

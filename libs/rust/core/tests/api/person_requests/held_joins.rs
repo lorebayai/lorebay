@@ -4,15 +4,15 @@ use std::sync::{Arc, Mutex};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AllowAll, Allowance,
-    AskHostRequest, CallContext, CallTarget, Caller, CallerPolicy, Event, HeldJoin, HostReason,
-    HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk, KindOperation, LibraryState,
-    NewSpace, PageOptions, PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind,
-    RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole, TaskState,
-    WaitingRequestFilters, Write, admit_named_agent, agent_join_code, approve_request_in_namespace,
-    ask_approval, ask_request, create_space_as_owner, decide_agent_join_in,
-    decline_request_in_namespace, list_waiting_requests, read_agent_admissions,
-    read_agent_session_start_spaces, read_person_request_by_id, read_space, remove_agent,
-    withdraw_host_request, withdraw_person_request,
+    ApproveRequestOutcome, AskHostRequest, CallContext, CallTarget, Caller, CallerPolicy, Event,
+    HeldJoin, HostReason, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
+    KindOperation, LibraryState, NewSpace, PageOptions, PersonRequestStatus, PersonRequestTarget,
+    Refusal, RefusalKind, RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk,
+    SpaceRole, TaskState, WaitingRequestFilters, Write, admit_named_agent, agent_join_code,
+    approve_request_in_namespace, ask_approval, ask_request, create_space_as_owner,
+    decide_agent_join_in, decline_request_in_namespace, list_waiting_requests,
+    read_agent_admissions, read_agent_session_start_spaces, read_person_request_by_id, read_space,
+    remove_agent, withdraw_host_request, withdraw_person_request,
 };
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
@@ -256,11 +256,14 @@ async fn pending_until_approved(fixture: &Fixture) -> anyhow::Result<()> {
     let refused = read_space(&state, &agent_caller, SPACE).await.unwrap_err();
     assert_eq!(refused.code(), "agent.join_waiting");
 
-    let approved = state
+    let ApproveRequestOutcome::Done(approved) = state
         .run_write(async |write| {
             approve_request_in_namespace(write, &host, &r_id, RequestApproval::default()).await
         })
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("expected Done");
+    };
     assert_eq!(
         approved.request.details.status,
         PersonRequestStatus::Resolved
@@ -1139,4 +1142,124 @@ async fn verify_decide_waits_for_post_lock(
         assert_eq!(deciding.await??.state, "active");
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn join_request_events_carry_approval_kind_without_words() {
+    with_postgres(async |fixture| join_events_scenario(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| join_events_scenario(fixture).await.unwrap()).await;
+}
+
+async fn join_events_scenario(fixture: &Fixture) -> anyhow::Result<()> {
+    let (req_a, req_b) = run_join_event_lifecycle(fixture).await?;
+    let events = lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 500)
+        .await?
+        .into_iter()
+        .filter(|event| {
+            event.kind.starts_with("request.")
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|r| r.id.to_string() == req_a || r.id.to_string() == req_b)
+        })
+        .collect::<Vec<_>>();
+    let kinds: Vec<_> = events.iter().map(|e| e.kind.as_str()).collect();
+    for expected in [
+        "request.created",
+        "request.passed_on",
+        "request.withdrawn",
+        "request.resolved",
+    ] {
+        assert!(kinds.contains(&expected), "missing {expected} in {kinds:?}");
+    }
+    for event in &events {
+        assert_eq!(event.metadata["kind"], "approval");
+        for forbidden in ["words", "text", "action", "values"] {
+            assert!(
+                event.metadata.get(forbidden).is_none(),
+                "{forbidden} in {:?}",
+                event.metadata
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn join_event_space(
+    fixture: &Fixture,
+) -> anyhow::Result<(lorebay_core::Space, Caller, Caller, Caller)> {
+    let bob = person(fixture, "bob").await?;
+    let carol = person(fixture, "carol").await?;
+    let dave = person(fixture, "dave").await?;
+    let space = create_space_as_owner(
+        &fixture.state,
+        &bob,
+        NewSpace::new("Events".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
+    )
+    .await?;
+    lorebay_core::add_space_member(&fixture.state, &bob, &space.id, "carol", SpaceRole::Owner)
+        .await?;
+    lorebay_core::add_space_member(
+        &fixture.state,
+        &bob,
+        &space.id,
+        "dave",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    Ok((space, bob, carol, dave))
+}
+
+async fn run_join_event_lifecycle(fixture: &Fixture) -> anyhow::Result<(String, String)> {
+    let (space, bob, carol, dave) = join_event_space(fixture).await?;
+    let id_a = Uuid::now_v7().to_string();
+    let req_a = join_held_agent(&fixture.state, &dave, &space.id, (&id_a, "Ev A", true))
+        .await?
+        .1
+        .request
+        .unwrap();
+    let waiter = read_person_request_by_id(&fixture.state, &bob, &req_a)
+        .await?
+        .0
+        .details
+        .waits_on
+        .unwrap();
+    let (waiter_name, actor) = if waiter.id == bob.person_id {
+        ("bob", carol)
+    } else {
+        ("carol", bob)
+    };
+    lorebay_core::remove_space_member(
+        &fixture.state,
+        &actor,
+        &space.slug,
+        waiter_name,
+        lorebay_core::RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    remove_agent(&fixture.state, &actor, &space.slug, &id_a, true).await?;
+    let id_b = Uuid::now_v7().to_string();
+    let req_b = join_held_agent(&fixture.state, &dave, &space.slug, (&id_b, "Ev B", true))
+        .await?
+        .1
+        .request
+        .unwrap();
+    let web_actor = Caller {
+        channel: Some(ActorChannel::Web),
+        ..actor
+    };
+    fixture
+        .state
+        .run_write(async |w| decide_agent_join_in(w, &web_actor, &req_b, true).await)
+        .await?;
+    wait_for_events(&fixture.database, 1, |e| {
+        e.kind == "request.resolved"
+            && e.refs
+                .record
+                .as_ref()
+                .is_some_and(|r| r.id.to_string() == req_b)
+    })
+    .await?;
+    Ok((req_a, req_b))
 }

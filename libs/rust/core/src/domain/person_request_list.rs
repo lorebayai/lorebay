@@ -38,7 +38,9 @@ use crate::repository::{
     PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
     TaskRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
-use crate::{CallTarget, Caller, HostTarget, LibraryState, OperationHandle, RequestKinds};
+use crate::{
+    AgentVendorMark, CallTarget, Caller, HostTarget, LibraryState, OperationHandle, VendorStrength,
+};
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(untagged)]
@@ -53,8 +55,31 @@ pub enum DecisionBound {
 #[serde(untagged)]
 pub enum RequestWords {
     Approval(ApprovalWords),
+    Proposal(ProposalWords),
     Question(QuestionWords),
     Result(ResultWords),
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ProposalWords {
+    pub proposals: Vec<ProposalWordItem>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ProposalWordItem {
+    pub id: String,
+    pub target: ProposalWordTarget,
+    pub difference: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ProposalWordTarget {
+    pub kind: String,
+    pub id: String,
+    pub key: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -399,9 +424,8 @@ pub async fn list_person_requests(
                     .map(|row| request_cursor(&binding, row))
                     .transpose()?;
                 let projection = (RequestProjectionMode::Summary, now);
-                let context = (handle, &state.settings().request_kinds);
                 let items = project_requests_at(
-                    context,
+                    (handle, state),
                     &caller.tenant_id,
                     Some(caller),
                     &rows,
@@ -439,14 +463,14 @@ pub(super) enum RequestProjectionMode {
 }
 
 pub(super) async fn project_requests(
-    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     tenant: &str,
     caller: Option<&Caller>,
     rows: &[space_person_request::Model],
     mode: RequestProjectionMode,
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
     project_requests_at(
-        (handle, kinds),
+        (handle, state),
         tenant,
         caller,
         rows,
@@ -456,7 +480,7 @@ pub(super) async fn project_requests(
 }
 
 pub(super) async fn project_requests_at(
-    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     tenant: &str,
     caller: Option<&Caller>,
     rows: &[space_person_request::Model],
@@ -488,12 +512,14 @@ pub(super) async fn project_requests_at(
     let (spaces, roles, tasks) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
     let agents = request_agents(handle, tenant, rows).await?;
+    let vendor_marks = join_vendor_marks(handle, state, tenant, rows, now).await?;
     let projection = RequestProjection {
-        kinds,
+        kinds: &state.settings().request_kinds,
         holds: &holds,
         now,
         approvals: &approvals,
         agents: &agents,
+        vendor_marks: &vendor_marks,
         children: &children,
         versions: &versions,
         duplicates: &duplicates,
@@ -509,6 +535,33 @@ pub(super) async fn project_requests_at(
         mode,
     };
     rows.iter().map(|row| projection.parent(row)).collect()
+}
+
+async fn join_vendor_marks(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    tenant: &str,
+    rows: &[space_person_request::Model],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, AgentVendorMark>, PersonRequestError> {
+    let agent_ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == "agent_join")
+        .filter_map(|row| row.requester_agent_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if agent_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(state
+        .agent_vendor_marks(
+            handle.transaction(),
+            super::stored::require_stored_id(tenant)?,
+            &agent_ids,
+            now,
+        )
+        .await?)
 }
 
 async fn request_agents(
@@ -561,11 +614,12 @@ fn projection_people(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RequestProjection<'a> {
-    kinds: &'a RequestKinds,
+    kinds: &'a crate::RequestKinds,
     holds: &'a [space_request_hold::Model],
     now: DateTime<Utc>,
     approvals: &'a [space_agent_approval::Model],
     agents: &'a HashMap<Uuid, String>,
+    vendor_marks: &'a HashMap<Uuid, AgentVendorMark>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
     duplicates: &'a [entry::Model],
@@ -602,7 +656,7 @@ impl RequestProjection<'_> {
             reason: row.reason.clone(),
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
-            words: request_words(row)?,
+            words: self.request_words(row)?,
             resolution: self.resolution(row, &proposals)?,
             receipts: Some(RequestReceipts {
                 picked_up_at: row
@@ -1206,6 +1260,99 @@ impl RequestProjection<'_> {
         }
         decisions
     }
+
+    fn request_words(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<Option<RequestWords>, PersonRequestError> {
+        let words = match row.kind.as_str() {
+            "agent_join" => self.join_approval_words(row)?,
+            "knowledge" => self.proposal_words(row)?,
+            _ => return request_words(row),
+        };
+        Ok(Some(words))
+    }
+
+    fn join_approval_words(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<RequestWords, PersonRequestError> {
+        let agent_name = row
+            .requester_agent_id
+            .and_then(|id| self.agents.get(&id).cloned())
+            .unwrap_or_default();
+        let space_name = row
+            .space_id
+            .and_then(|id| self.spaces.get(&id))
+            .map(|space| space.name.as_str())
+            .unwrap_or_default();
+        let sponsor_name = person_name(self.names, row.requested_by)?;
+        let mut values = vec![
+            ApprovalValue {
+                name: "Agent".into(),
+                value: agent_name.clone(),
+            },
+            ApprovalValue {
+                name: "Sponsor".into(),
+                value: sponsor_name,
+            },
+        ];
+        if let Some(mark) = row
+            .requester_agent_id
+            .and_then(|id| self.vendor_marks.get(&id))
+        {
+            values.push(ApprovalValue {
+                name: "Mark".into(),
+                value: format_vendor_mark(mark),
+            });
+        }
+        Ok(RequestWords::Approval(ApprovalWords {
+            action: format!("{agent_name}'s request to work in {space_name}"),
+            values,
+            meanwhile: None,
+        }))
+    }
+
+    fn proposal_words(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<RequestWords, PersonRequestError> {
+        let proposals = self
+            .children
+            .iter()
+            .filter(|(child, _)| child.request_id == row.id)
+            .map(|(child, entry)| {
+                let entry = entry
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
+                Ok(ProposalWordItem {
+                    id: child.id.to_string(),
+                    target: ProposalWordTarget {
+                        kind: "entry".to_owned(),
+                        id: entry.id.to_string(),
+                        key: format_key(KeyKind::Knowledge, entry.number),
+                    },
+                    difference: super::knowledge_diff::proposal_difference(
+                        child,
+                        entry,
+                        self.versions,
+                    ),
+                })
+            })
+            .collect::<Result<Vec<_>, PersonRequestError>>()?;
+        Ok(RequestWords::Proposal(ProposalWords { proposals }))
+    }
+}
+
+fn format_vendor_mark(mark: &AgentVendorMark) -> String {
+    match mark.strength {
+        Some(VendorStrength::Verified) => format!("{} · verified", mark.vendor_name),
+        Some(VendorStrength::Declared) => {
+            format!("{} · declared by the tool, not verified", mark.vendor_name)
+        }
+        Some(VendorStrength::SelfDescribed) => "self-described".to_owned(),
+        None => format!("{} · unverified", mark.vendor_name),
+    }
 }
 
 // A Knowledge request resolves on its last proposal's decision, which only the proposal stores.
@@ -1615,10 +1762,15 @@ async fn projection_history(
                 .collect::<Vec<_>>(),
         )
         .await?;
-    let pairs = children
-        .iter()
-        .filter_map(|(child, _)| child.base_version.map(|v| (child.knowledge_id, v)))
-        .collect::<BTreeSet<_>>();
+    let mut pairs = BTreeSet::new();
+    for (child, entry) in &children {
+        if let Some(version) = child.base_version {
+            pairs.insert((child.knowledge_id, version));
+        }
+        if let Some(version) = entry.as_ref().and_then(|entry| entry.latest_version) {
+            pairs.insert((child.knowledge_id, version));
+        }
+    }
     let versions = KnowledgeVersionRepository::builder()
         .connection(handle.transaction())
         .build()
@@ -1637,8 +1789,8 @@ async fn projection_history(
 }
 
 pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
-    if row.kind == "agent_join" {
-        "agent_join"
+    if matches!(row.kind.as_str(), "agent_join" | "approval") {
+        "approval"
     } else if row.kind == "knowledge" {
         "proposal"
     } else {

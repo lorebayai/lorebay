@@ -390,7 +390,7 @@ export async function previewViewerRoleAction(
     let passingRequests = 0;
     for (const request of pendingRequests) {
       if (request.status !== "pending") continue;
-      if (request.kind !== "agent_join") {
+      if (!request.agent_join) {
         const taskAgent = request.task
           ? taskByAgent.get(request.task.task_id)
           : undefined;

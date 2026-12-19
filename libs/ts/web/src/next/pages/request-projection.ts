@@ -267,9 +267,16 @@ function buildResolvedState(
 }
 
 export function isSupportedFocusedRequest(
-  req: Pick<PersonRequestDetail, "kind">,
+  req: Pick<PersonRequestDetail, "kind" | "decisions" | "target">,
 ): boolean {
-  return req.kind === "question" || req.kind === "approval";
+  if (req.kind === "question") return true;
+  if (req.kind !== "approval") return false;
+  return (
+    !req.decisions.some(
+      ({ operation }) =>
+        operation === "ok_agent" || operation === "decline_agent",
+    ) && req.target?.kind !== "agent"
+  );
 }
 
 export function projectFocusedRequest(

@@ -68,8 +68,8 @@ namespace (`--namespace`). `--json` prints JSON lines, `count` (`task history`)
 and `next`; multiple task continuations go to stderr. `member list` nests agents
 in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve` and `request decline` take Approval or single Knowledge
-proposal keys or IDs; `approve` also opens browser for `agent_join` (`--no-wait`
-exits 5). `request answer` takes text or `--option <id>`, reads Question, binds
+proposal keys or IDs; `approve` also opens browser for join Approvals
+(`--no-wait` exits 5). `request answer` takes text or `--option <id>`, reads Question, binds
 version, prints receipt; revision names parent and `--proposal-id`. Task,
 Knowledge, request and file targets take `acme/team#T-1`; keys, IDs and `#T-1`
 need `--space` unless answering/approving/withdrawing by UUID in the namespace.

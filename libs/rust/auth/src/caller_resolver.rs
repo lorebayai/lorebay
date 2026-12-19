@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use axum::http::{Extensions, HeaderMap};
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, Caller, CallerError, CallerResolver, DeliveryAgentCheck,
-    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor, RequestAudience,
-    ServerWords, VerifiedDeliveryCaller,
+    ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerResolver,
+    DeliveryAgentCheck, PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor,
+    RequestAudience, ServerWords, VendorStrength, VerifiedDeliveryCaller,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -418,6 +419,17 @@ impl CallerResolver for SignInResolver {
             }))
         })
     }
+    fn agent_vendor_marks_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        agent_ids: &'a [Uuid],
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AgentVendorMark>>> {
+        Box::pin(
+            async move { load_agent_vendor_marks(transaction, tenant_id, agent_ids, now).await },
+        )
+    }
     fn resolve<'a>(
         &'a self,
         headers: &'a HeaderMap,
@@ -556,5 +568,97 @@ fn map_transaction_caller(
         Err(AccessError::AccountDeleted) => Err(CallerError::AccountDeleted.into()),
         Err(AccessError::Tenant(error)) => Err(error.into()),
         Err(error) => Err(error.into()),
+    }
+}
+
+async fn load_agent_vendor_marks(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    agent_ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, AgentVendorMark>> {
+    use crate::repository::agent::AgentRepository;
+
+    if agent_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let agents = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant_id, agent_ids)
+        .await?;
+    let strengths = weakest_live_strengths(transaction, tenant_id, agent_ids, now).await?;
+    Ok(agents
+        .into_iter()
+        .map(|agent| {
+            (
+                agent.id,
+                AgentVendorMark::builder()
+                    .vendor_name(agent.vendor_name)
+                    .strength(strengths.get(&agent.id).copied())
+                    .build(),
+            )
+        })
+        .collect())
+}
+
+async fn weakest_live_strengths(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    agent_ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, VendorStrength>> {
+    use crate::domain::stored::wire_time;
+    use crate::repository::{
+        agent_sign_in::AgentSignInRepository, agent_sign_in_agent::AgentSignInAgentRepository,
+    };
+
+    let links: Vec<_> = AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_agents(tenant_id, agent_ids)
+        .await?
+        .into_iter()
+        .filter(|link| link.ended_at.is_none())
+        .collect();
+    let sign_in_ids: Vec<Uuid> = links.iter().map(|link| link.agent_sign_in_id).collect();
+    let now_ms = now.timestamp_millis();
+    let live_strengths: HashMap<Uuid, (u8, VendorStrength)> = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids_with_client(tenant_id, &sign_in_ids)
+        .await?
+        .into_iter()
+        .filter(|(row, _)| row.ended_at.is_none() && wire_time(row.refresh_expires_at) > now_ms)
+        .filter_map(|(row, _)| {
+            parse_vendor_strength(&row.vendor_strength).map(|ranked| (row.id, ranked))
+        })
+        .collect();
+    let mut weakest: HashMap<Uuid, (u8, VendorStrength)> = HashMap::new();
+    for link in links {
+        let Some(&(rank, strength)) = live_strengths.get(&link.agent_sign_in_id) else {
+            continue;
+        };
+        weakest
+            .entry(link.agent_id)
+            .and_modify(|existing| {
+                if rank < existing.0 {
+                    *existing = (rank, strength);
+                }
+            })
+            .or_insert((rank, strength));
+    }
+    Ok(weakest
+        .into_iter()
+        .map(|(agent_id, (_, strength))| (agent_id, strength))
+        .collect())
+}
+
+fn parse_vendor_strength(value: &str) -> Option<(u8, VendorStrength)> {
+    match value {
+        "self_described" => Some((0, VendorStrength::SelfDescribed)),
+        "declared" => Some((1, VendorStrength::Declared)),
+        "verified" => Some((2, VendorStrength::Verified)),
+        _ => None,
     }
 }

@@ -1460,7 +1460,7 @@ async fn latest_pending_agent_join(server: &Server, space: &str) -> Value {
     assert_success(&list);
     list_items(&list)
         .into_iter()
-        .find(|row| row["kind"] == "agent_join")
+        .find(|row| row["kind"] == "approval" && row["agent_join"].is_object())
         .unwrap()
 }
 
@@ -1616,4 +1616,61 @@ async fn request_approve_reports_closed_agent_join_after_rejoin_without_handoff(
         .await;
     assert_eq!(current.status.code(), Some(5));
     assert_eq!(body(&current)["request_id"], fourth_id);
+}
+
+#[tokio::test]
+async fn request_list_show_and_decide_read_join_as_approval() {
+    let server = team().await;
+    let space = create(&server, "Join approval CLI").await;
+    contributor(&server, &space).await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--agent-ok", "true"])
+            .await,
+    );
+    let (_, key, req_id) = server.pending_agent_join(&space, "CLI Join").await;
+    let listed = server
+        .run(&["request", "list", "--space", &space, "--json"])
+        .await;
+    assert_success(&listed);
+    let row = list_items(&listed)
+        .into_iter()
+        .find(|r| r["id"] == req_id)
+        .unwrap();
+    assert_eq!(row["kind"], "approval");
+    assert_eq!(row["words"]["values"][2]["name"], "Mark");
+    let shown = show_person_request(&server, &space, &key).await;
+    assert_eq!(shown["kind"], "approval");
+    assert!(
+        shown["words"]["action"]
+            .as_str()
+            .unwrap()
+            .contains("CLI Join's request to work in")
+    );
+    let handoff = server
+        .run(&["request", "approve", &key, "--space", &space, "--no-wait"])
+        .await;
+    assert_eq!(handoff.status.code(), Some(5));
+    let refused_decline = server
+        .run_as(
+            SECOND_USERNAME,
+            &["request", "decline", &key, "--space", &space, "--json"],
+        )
+        .await;
+    assert_eq!(refused_decline.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused_decline.stderr).contains("access.role_not_allowed"));
+    let bad_reason = server
+        .run(&[
+            "request", "decline", &key, "--space", &space, "--reason", "No", "--json",
+        ])
+        .await;
+    assert_eq!(bad_reason.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad_reason.stderr).contains("validation.failed"));
+    let declined = server
+        .run(&["request", "decline", &key, "--space", &space, "--json"])
+        .await;
+    assert_success(&declined);
+    let shown_after = show_person_request(&server, &space, &key).await;
+    assert_eq!(shown_after["status"], "resolved");
+    assert_eq!(shown_after["resolution"]["decision"], "decline_agent");
 }

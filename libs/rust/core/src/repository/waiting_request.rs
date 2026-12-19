@@ -146,11 +146,11 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             );
         }
         if let Some(kind) = selection.kind {
-            query = query.filter(Column::Kind.eq(if kind == "proposal" {
-                "knowledge"
-            } else {
-                kind
-            }));
+            query = match kind {
+                "proposal" => query.filter(Column::Kind.eq("knowledge")),
+                "approval" => query.filter(Column::Kind.is_in(["approval", "agent_join"])),
+                other => query.filter(Column::Kind.eq(other)),
+            };
         }
         if let Some(agent) = selection.agent {
             query = match stored_id(agent) {

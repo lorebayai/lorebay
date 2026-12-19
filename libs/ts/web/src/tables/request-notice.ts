@@ -17,9 +17,19 @@ function isKnowledgeProposal(read: RequestRead): boolean {
   return read.kind === "proposal" && read.target?.kind !== "goal";
 }
 
+function isAgentJoin(read: RequestRead): boolean {
+  return (
+    read.decisions.some(
+      ({ operation }) =>
+        operation === "ok_agent" || operation === "decline_agent",
+    ) ||
+    (read.kind === "approval" && read.target?.kind === "agent")
+  );
+}
+
 function requestTitle(read: RequestRead): string {
-  if (read.kind === "agent_join") return agentJoinName(read);
   if (isKnowledgeProposal(read)) return knowledgeProposalName(read);
+  if (isAgentJoin(read)) return read.words?.action ?? agentJoinName(read);
   return (
     read.target?.title ??
     read.words?.question ??

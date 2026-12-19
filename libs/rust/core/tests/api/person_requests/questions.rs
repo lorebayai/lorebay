@@ -4,16 +4,16 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
-    ActorChannel, AgentDeparture, AskApproval, AskQuestion, AskedRequest, Caller, CancelTaskInput,
-    CreatedTask, DecidedRequest, Event, PageOptions, PersonRequest, PersonRequestError,
-    PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer,
-    RequestApproval, RequestDecline, SettleHeldDecisionsJob, SpaceRole, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, WaitingRequestFilters, answer_request, approve_request, ask_approval,
-    ask_question, cancel_task, change_space_member_role, change_task, decline_request, finish_task,
-    list_agent_waiting_requests, list_person_requests, list_waiting_requests, plan_task,
-    read_agent_waiting, read_events, read_person_request, record_pickup_if_needed,
-    record_request_pickup, remove_agent, withdraw_person_request,
+    ActorChannel, AgentDeparture, ApproveRequestOutcome, AskApproval, AskQuestion, AskedRequest,
+    Caller, CancelTaskInput, CreatedTask, DecidedRequest, Event, PageOptions, PersonRequest,
+    PersonRequestError, PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position,
+    RequestAnswer, RequestApproval, RequestDecline, SettleHeldDecisionsJob, SpaceRole,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request, approve_request,
+    ask_approval, ask_question, cancel_task, change_space_member_role, change_task,
+    decline_request, finish_task, list_agent_waiting_requests, list_person_requests,
+    list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
+    record_pickup_if_needed, record_request_pickup, remove_agent, withdraw_person_request,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
@@ -742,7 +742,7 @@ async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<(
     let task = fixture.task("Approval decisions").await;
     let one = approval(fixture, &fixture.agent, bob, Some(&task)).await?;
     assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
-    let approved = fixture
+    let ApproveRequestOutcome::Done(approved) = fixture
         .state
         .run_write(async |write| {
             approve_request(
@@ -754,7 +754,10 @@ async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<(
             )
             .await
         })
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("expected Done outcome");
+    };
     assert_eq!(
         approved.request.details.resolution.unwrap().decision,
         "approve_request"

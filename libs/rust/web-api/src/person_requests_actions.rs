@@ -1,10 +1,16 @@
-use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::post,
+};
 use lorebay_core::{
-    ApprovalValue, AskApproval, AskQuestion, AskQuestionOption, CallTarget, Caller, DecidedRequest,
-    IfNoAnswer, PersonRequest, RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write,
-    WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
-    approve_request, approve_request_in_namespace, ask_question, decline_request,
-    decline_request_in_namespace, read_person_request, read_person_request_by_id,
+    ApprovalValue, ApproveRequestOutcome, AskApproval, AskQuestion, AskQuestionOption, CallTarget,
+    Caller, DecidedRequest, IfNoAnswer, PersonRequest, RequestAnswer, RequestApproval,
+    RequestDecline, TargetKind, Write, WriteCall, WriteOperation, Written, answer_request,
+    answer_request_in_namespace, approve_request, approve_request_in_namespace, ask_question,
+    decline_request, decline_request_in_namespace, read_person_request, read_person_request_by_id,
     read_person_request_in_namespace, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
@@ -19,7 +25,7 @@ use crate::{
     WebApiState,
     extract::{ApiJson, ApiPath, NamespaceCaller},
     idempotency::{keyed_write, resolve_write_space},
-    person_requests::PersonRequestResponse,
+    person_requests::{ApproveExit, PersonRequestResponse, WaitingApprovalResponse},
     problems::ApiProblem,
 };
 
@@ -120,7 +126,7 @@ pub(crate) async fn ask<S: WebApiState>(
     ApiPath(path): ApiPath<ActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     perform(
         &state,
         &caller,
@@ -157,7 +163,7 @@ pub(crate) async fn ask_approval<S: WebApiState>(
     ApiPath(path): ApiPath<ActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     perform(
         &state,
         &caller,
@@ -194,7 +200,7 @@ pub(crate) async fn answer<S: WebApiState>(
     ApiPath(path): ApiPath<ActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     perform(
         &state,
         &caller,
@@ -231,7 +237,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
     ApiPath(path): ApiPath<NamespaceActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     perform(
         &state,
         &caller,
@@ -253,6 +259,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve", operation_id = "approve_request",
     params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
@@ -267,7 +274,7 @@ pub(crate) async fn approve<S: WebApiState>(
     ApiPath(path): ApiPath<ActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     perform(
         &state,
         &caller,
@@ -290,6 +297,7 @@ pub(crate) async fn approve<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/approve", operation_id = "approve_namespace_request",
     params(("namespace" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
         (status = 200, body = WriteResult<ActionResponse>),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
@@ -304,7 +312,7 @@ pub(crate) async fn approve_namespace<S: WebApiState>(
     ApiPath(path): ApiPath<NamespaceActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     perform(
         &state,
         &caller,
@@ -340,7 +348,7 @@ pub(crate) async fn decline<S: WebApiState>(
     ApiPath(path): ApiPath<ActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     perform(
         &state,
         &caller,
@@ -377,7 +385,7 @@ pub(crate) async fn decline_namespace<S: WebApiState>(
     ApiPath(path): ApiPath<NamespaceActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     perform(
         &state,
         &caller,
@@ -495,36 +503,51 @@ impl Action {
         caller: &Caller,
         space: Option<&str>,
         request: &str,
-    ) -> Result<(PersonRequest, Option<String>, Vec<String>), ApiProblem> {
+    ) -> Result<(PersonRequest, Option<String>, Vec<String>), ApproveExit> {
         let decided = match (self, space) {
             (Self::Ask(input), Some(space)) => {
-                let result = ask_question(write, caller, space, input).await?;
+                let result = ask_question(write, caller, space, input)
+                    .await
+                    .map_err(ApiProblem::from)
+                    .map_err(ApproveExit::Problem)?;
                 return Ok((result.request, result.say, result.removed));
             }
             (Self::AskApproval(input), Some(space)) => {
-                let result = lorebay_core::ask_approval(write, caller, space, input).await?;
+                let result = lorebay_core::ask_approval(write, caller, space, input)
+                    .await
+                    .map_err(ApiProblem::from)
+                    .map_err(ApproveExit::Problem)?;
                 return Ok((result.request, result.say, result.removed));
             }
             (Self::Answer(input), Some(space)) => {
-                answer_request(write, caller, space, request, input).await?
+                answer_request(write, caller, space, request, input)
+                    .await
+                    .map_err(ApiProblem::from)
+                    .map_err(ApproveExit::Problem)?
             }
             (Self::Answer(input), None) => {
-                answer_request_in_namespace(write, caller, request, input).await?
+                answer_request_in_namespace(write, caller, request, input)
+                    .await
+                    .map_err(ApiProblem::from)
+                    .map_err(ApproveExit::Problem)?
             }
-            (Self::Approve(input), Some(space)) => {
-                approve_request(write, caller, space, request, input).await?
-            }
-            (Self::Approve(input), None) => {
-                approve_request_in_namespace(write, caller, request, input).await?
+            (Self::Approve(input), space) => {
+                approve_outcome(write, caller, space, request, input).await?
             }
             (Self::Decline(input), Some(space)) => {
-                decline_request(write, caller, space, request, input).await?
+                decline_request(write, caller, space, request, input)
+                    .await
+                    .map_err(ApiProblem::from)
+                    .map_err(ApproveExit::Problem)?
             }
             (Self::Decline(input), None) => {
-                decline_request_in_namespace(write, caller, request, input).await?
+                decline_request_in_namespace(write, caller, request, input)
+                    .await
+                    .map_err(ApiProblem::from)
+                    .map_err(ApproveExit::Problem)?
             }
             (Self::Ask(_) | Self::AskApproval(_), None) => {
-                return Err(ApiProblem::not_found());
+                return Err(ApproveExit::Problem(ApiProblem::not_found()));
             }
         };
         let DecidedRequest { request, removed } = decided;
@@ -532,13 +555,35 @@ impl Action {
     }
 }
 
+async fn approve_outcome(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: Option<&str>,
+    request: &str,
+    input: RequestApproval,
+) -> Result<DecidedRequest, ApproveExit> {
+    let outcome = match space {
+        Some(space) => approve_request(write, caller, space, request, input).await,
+        None => approve_request_in_namespace(write, caller, request, input).await,
+    }
+    .map_err(ApiProblem::from)
+    .map_err(ApproveExit::Problem)?;
+    match outcome {
+        ApproveRequestOutcome::Done(decided) => Ok(*decided),
+        ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
+    }
+}
+
+type ActionWriteResult =
+    Result<lorebay_core::Written<(PersonRequest, Option<String>, Vec<String>)>, ApproveExit>;
+
 async fn perform<S: WebApiState>(
     state: &S,
     caller: &Caller,
     (path, key): (ActionTarget<'_>, Option<IdempotencyKey>),
     (operation, route): (WriteOperation, &str),
     body: Value,
-) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let (space, request, action) = prepare_action(state, caller, path, operation, &body).await?;
     let asking = request.is_empty();
     let mut ids = Vec::new();
@@ -564,7 +609,7 @@ async fn perform<S: WebApiState>(
     } else {
         StatusCode::OK
     };
-    let (request, say, removed) = match write_once(state.library(), call, async |write| {
+    let written = write_once(state.library(), call, async |write| {
         let result = action
             .write(write, caller, space.as_deref(), &request)
             .await?;
@@ -573,12 +618,21 @@ async fn perform<S: WebApiState>(
             result_ids: vec![Uuid::parse_str(&result.0.details.id).map_err(anyhow::Error::from)?],
             erasure_entry_id: None,
         };
-        Ok::<_, ApiProblem>((result, outcome))
+        Ok::<_, ApproveExit>((result, outcome))
     })
-    .await?
-    {
-        Written::First(result) => result,
-        Written::Repeated(outcome) => {
+    .await;
+    finish_action(state, caller, status, written).await
+}
+
+async fn finish_action<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    status: StatusCode,
+    written: ActionWriteResult,
+) -> Result<Response, ApiProblem> {
+    let (request, say, removed) = match written {
+        Ok(Written::First(result)) => result,
+        Ok(Written::Repeated(outcome)) => {
             let (request, _) = read_person_request_by_id(
                 state.library(),
                 caller,
@@ -587,6 +641,14 @@ async fn perform<S: WebApiState>(
             .await?;
             (request, None, Vec::new())
         }
+        Err(ApproveExit::Waiting(wait)) => {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(WaitingApprovalResponse::from(wait)),
+            )
+                .into_response());
+        }
+        Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
     Ok((
         status,
@@ -595,7 +657,8 @@ async fn perform<S: WebApiState>(
             say,
             removed,
         })),
-    ))
+    )
+        .into_response())
 }
 
 async fn prepare_action<S: WebApiState>(
