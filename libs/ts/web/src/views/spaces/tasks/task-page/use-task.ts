@@ -1463,6 +1463,7 @@ export function useTask(
     resultComments,
     resultCommentsHeading,
     openResultComments: () => {
+      setCompareOpen(false);
       props.onTabChange("result");
       setCommentJump((current) => current + 1);
     },
