@@ -27,7 +27,7 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update
       - name: Check Dependencies
@@ -49,7 +49,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update
       - name: Check Formatting
@@ -79,7 +79,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Configure Test Postgres
@@ -112,7 +112,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
       - name: Install Lychee
         run: bash ci/install-lychee.sh
       - name: Run Root Lint
@@ -140,7 +140,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
       - name: Check Types
         run: moon ci :typecheck --downstream none
 
@@ -153,7 +153,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
@@ -184,7 +184,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
@@ -213,7 +213,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
@@ -267,7 +267,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
       - name: Install Rust Toolchain
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache

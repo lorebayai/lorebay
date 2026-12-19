@@ -18,7 +18,7 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
         with:
           cache: false
       - name: Check Release Version
@@ -49,7 +49,7 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
         with:
           cache: false
       - name: Install Rust Toolchain
@@ -103,7 +103,7 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
         with:
           cache: false
       - name: Install Image Tools
@@ -133,7 +133,7 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
         with:
           cache: false
       - name: Download Smoked Digests
@@ -159,7 +159,7 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
         with:
           cache: false
       - name: Download Release Archives
@@ -209,7 +209,7 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
       - name: Setup Moon
-        uses: $/.github/actions/setup-moon
+        uses: ./.github/actions/setup-moon
         with:
           cache: false
       - name: Download Release Downloads
