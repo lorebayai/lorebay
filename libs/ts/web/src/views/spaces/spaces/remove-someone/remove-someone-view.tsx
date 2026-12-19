@@ -144,6 +144,9 @@ export function RemoveSomeoneView({
     );
   function recipient(handoff: MemberHandoff) {
     if (handoff.recipients?.length) {
+      const selected = handoff.recipients.find(
+        ({ id }) => id === recipients[handoff.id],
+      );
       return (
         <Select
           presentation={phone ? "sheet" : "auto"}
@@ -156,8 +159,11 @@ export function RemoveSomeoneView({
               setChosen((entries) => ({ ...entries, [handoff.id]: value }));
           }}
         >
-          <SelectTrigger aria-label={`Pass to · ${handoff.label}`}>
-            <SelectValue />
+          <SelectTrigger
+            className={css.recipientTrigger}
+            aria-label={`Pass to · ${handoff.label}`}
+          >
+            <SelectValue>{selected?.name}</SelectValue>
           </SelectTrigger>
           <SelectContent
             sheetTitle={phone ? `Pass ${handoff.label} to` : undefined}

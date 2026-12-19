@@ -174,6 +174,19 @@ export type SpaceSettingsViewProps = {
 
 type PhoneSection = NonNullable<SpaceSettingsViewProps["initialPhoneSection"]>;
 
+export function SpaceAddress({ address }: { address: string }) {
+  return (
+    <bdi className={css.address}>
+      {address.split(/(?<=[/.])/u).map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </bdi>
+  );
+}
+
 type SettingDefault = {
   defaultValue: string;
   saved?: boolean;
@@ -568,6 +581,7 @@ function Section({
   editable,
   locked = false,
   visibilityConfirmNotice,
+  hideHeading = false,
 }: {
   section: SpaceSettingsSection;
   edit?: string;
@@ -575,23 +589,27 @@ function Section({
   editable: boolean;
   locked?: boolean;
   visibilityConfirmNotice?: ReactNode;
+  hideHeading?: boolean;
 }) {
+  const resetAction = editable &&
+    section.reset?.onReset &&
+    !section.rows.every(atDefault) && (
+      <Reset
+        {...section.reset}
+        disabled={locked || section.rows.some(({ id }) => id === edit)}
+      />
+    );
   return (
     <Tray>
-      <TrayHeader
-        heading={section.title}
-        icon={section.icon}
-        actions={
-          editable &&
-          section.reset?.onReset &&
-          !section.rows.every(atDefault) && (
-            <Reset
-              {...section.reset}
-              disabled={locked || section.rows.some(({ id }) => id === edit)}
-            />
-          )
-        }
-      />
+      {hideHeading ? (
+        resetAction && <div className={css.sectionAction}>{resetAction}</div>
+      ) : (
+        <TrayHeader
+          heading={section.title}
+          icon={section.icon}
+          actions={resetAction}
+        />
+      )}
       <Card size="tight" className={css.rows}>
         {section.rows.map((row) => (
           <Fragment key={row.id}>
@@ -957,6 +975,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                     onEdit={props.onEdit}
                     editable={editable}
                     locked={locked}
+                    hideHeading
                   />
                 ))}
                 {props.spaceAdvancedSettings}
@@ -972,6 +991,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                     editable={activePhone.editable}
                     locked={locked}
                     visibilityConfirmNotice={props.visibilityConfirmNotice}
+                    hideHeading
                   />
                 </div>
               )

@@ -31,6 +31,7 @@ import { ActionDialog } from "../../shell/dialog-parts";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import {
+  SpaceAddress,
   SpaceSettingsView,
   type SpaceAdvancedSettings,
   type SpaceSetting,
@@ -671,7 +672,11 @@ export function SpaceSettingsClient({
     {
       id: "slug",
       label: "Address",
-      value: formatSpaceAddress(webBase, namespace.slug, space.slug),
+      value: (
+        <SpaceAddress
+          address={formatSpaceAddress(webBase, namespace.slug, space.slug)}
+        />
+      ),
       hint: "Old links work until another space takes the name.",
       saved: saved === "slug",
       edit: {

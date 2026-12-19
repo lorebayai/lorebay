@@ -6,6 +6,7 @@ import { routePath } from "../routes";
 import { sampleActor } from "./story-account";
 import { withStoryPins } from "./story-pin-controls";
 import {
+  SpaceAddress,
   SpaceSettingsView,
   type SpaceSetting,
   type SpaceSettingsConfirmation,
@@ -495,7 +496,12 @@ function SpaceSettingsScenario({
     return {
       id: key,
       label,
-      value: key === "slug" ? "lorebay.example.com" + href : space[key],
+      value:
+        key === "slug" ? (
+          <SpaceAddress address={"lorebay.example.com" + href} />
+        ) : (
+          space[key]
+        ),
       hint: key === "slug" ? hint : undefined,
       saved: saved === key,
       edit: writable

@@ -116,6 +116,17 @@
   padding: var(--space-xs) var(--space-sm);
 }
 
+.address {
+  overflow-wrap: normal;
+}
+
+.sectionAction {
+  display: flex;
+  justify-content: flex-end;
+  padding-block-start: var(--space-xs);
+  padding-inline: var(--space-xs);
+}
+
 .phoneSection {
   display: grid;
   gap: var(--space-md);
