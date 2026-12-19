@@ -108,6 +108,8 @@ export function TitleTools({ view }: { view: TaskView }) {
   const resultPage = hasDetails(view);
   const history = view.content.history;
   const lastCheckpoint = history?.at(-1);
+  const phoneHistory =
+    view.phone && resultPage && !verdictOnly ? lastCheckpoint : undefined;
   const versionHere = choices.length > 1 && !(view.phone && isResultPage(view));
   const showTools =
     !view.historyRequest &&
@@ -199,7 +201,7 @@ export function TitleTools({ view }: { view: TaskView }) {
           )}
         </>
       )}
-      {(link || canCancelTask || view.supplementVerdicts) && (
+      {(link || canCancelTask || view.supplementVerdicts || phoneHistory) && (
         <Menu presentation={view.phone ? "sheet" : "popover"}>
           <MenuTrigger
             render={
@@ -213,10 +215,10 @@ export function TitleTools({ view }: { view: TaskView }) {
             }
           />
           <MenuContent aria-label="Task actions">
-            {view.phone && resultPage && lastCheckpoint && (
+            {phoneHistory && (
               <MenuItem
                 onSelect={() => {
-                  view.openHistory(lastCheckpoint.number);
+                  view.openHistory(phoneHistory.number);
                 }}
               >
                 History
