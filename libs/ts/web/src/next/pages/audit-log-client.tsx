@@ -1,16 +1,21 @@
 "use client";
 
+import { Dock } from "@lorebay/ui/dock";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useRouter } from "next/navigation";
-import { useContext } from "react";
+import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { matchRoute, routes } from "../../routes";
 import { FrameWebBase } from "../../shell/app-frame";
 import { FrameContext } from "../../shell/frame-context";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
+import styles from "../../views/people/audit-log/audit-log-view.module.css";
 import { AuditLogExport } from "../../views/people/audit-log/audit-log-export";
-import { AuditLogView } from "../../views/people/audit-log/audit-log-view";
+import {
+  AuditLogPager,
+  AuditLogView,
+} from "../../views/people/audit-log/audit-log-view";
 import type {
   AuditEvent,
   AuditFilterChoice,
@@ -76,8 +81,14 @@ export function AuditLogClient({
 }) {
   const router = useRouter();
   const phone = useMedia(settingsCompactViewport);
+  const frame = useContext(FrameContext);
+  const setPhoneFooter = frame?.setPhoneWorkspaceFooter;
   const [shown, changeQuery] = useAddressQuery(query, auditSearch);
-  const filters = auditFilters(shown, today);
+  const filters = useMemo(() => auditFilters(shown, today), [shown, today]);
+  const ready =
+    availability === undefined ||
+    availability === "ready" ||
+    availability === "stale";
   const releasedSet = new Set(released);
   const permissionsSet = new Set(permissions);
 
@@ -116,6 +127,47 @@ export function AuditLogClient({
     return undefined;
   }
 
+  const exportAudit = useEffectEvent((nextFilters: AuditFilters) =>
+    handleExport(nextFilters),
+  );
+  const changePage = useEffectEvent((nextPage: number) => {
+    changeQuery({ page: nextPage });
+  });
+
+  useEffect(() => {
+    if (!setPhoneFooter) return;
+    if (!phone) {
+      setPhoneFooter(undefined);
+      return;
+    }
+    setPhoneFooter(
+      <div className={styles.workspaceDock}>
+        <Dock variant="workspace" label="Audit log actions">
+          {ready && (
+            <AuditLogPager
+              page={{ number: shown.page, hasNext }}
+              onPageChange={(nextPage) => {
+                changePage(nextPage);
+              }}
+            />
+          )}
+          <AuditLogExport
+            filters={filters}
+            onExport={(selected) => exportAudit(selected)}
+          />
+        </Dock>
+      </div>,
+    );
+  }, [setPhoneFooter, phone, ready, shown.page, hasNext, filters]);
+
+  // Keep the dock mounted across page and filter changes so its controls keep focus.
+  useEffect(() => {
+    if (!setPhoneFooter) return;
+    return () => {
+      setPhoneFooter(undefined);
+    };
+  }, [setPhoneFooter]);
+
   return (
     <SettingsSection
       title="Audit log"
@@ -147,7 +199,6 @@ export function AuditLogClient({
         }}
         availability={availability}
         onRetry={onRetry}
-        canReadSettings
       />
     </SettingsSection>
   );

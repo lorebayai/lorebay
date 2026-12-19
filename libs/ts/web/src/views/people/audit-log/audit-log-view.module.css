@@ -4,6 +4,14 @@
   min-inline-size: 0;
 }
 
+.workspaceDock {
+  padding-inline: max(
+      calc(var(--space-sm) + var(--space-3xs)),
+      env(safe-area-inset-left)
+    )
+    max(calc(var(--space-sm) + var(--space-3xs)), env(safe-area-inset-right));
+}
+
 .export {
   display: flex;
   flex-wrap: wrap;
@@ -18,6 +26,36 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs);
+}
+
+.filterButton {
+  min-block-size: var(--button-touch-height);
+}
+
+.sheetFilters {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.sheetField {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.sheetField > button {
+  inline-size: 100%;
+}
+
+.sheetRange {
+  inline-size: 100%;
+  justify-content: space-between;
+  min-block-size: var(--button-touch-height);
+}
+
+.sheetRange > span {
+  flex: 1;
+  text-align: start;
 }
 
 .events {
@@ -44,6 +82,10 @@
 
 .event time {
   padding-block: calc((var(--avatar-sm-size) - 1lh) / 2);
+}
+
+.target {
+  overflow-wrap: anywhere;
 }
 
 .loadingActor {
@@ -95,6 +137,28 @@
   justify-content: space-between;
 }
 
+.workspaceDock .export {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  gap: var(--space-xs);
+  inline-size: 100%;
+}
+
+.workspaceDock .exportButton {
+  inline-size: 100%;
+  min-block-size: var(--button-touch-height);
+}
+
+.workspaceDock .exportOutcome {
+  inline-size: 100%;
+}
+
+.workspaceDock .pager {
+  padding-block: 0;
+  border-block-start: 0;
+}
+
 @container settings-page (width < 30rem) {
   .export {
     display: contents;
@@ -112,6 +176,27 @@
 
   .event time {
     padding-block: 0;
+  }
+}
+
+.log[data-phone] .event {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3xs);
+}
+
+.log[data-phone] .event time {
+  padding-block: 0;
+}
+
+@media (width <= 640px), (pointer: coarse) {
+  .pager :is(button, a) {
+    min-inline-size: var(--button-touch-height);
+    min-block-size: var(--button-touch-height);
+  }
+
+  .sheetField button,
+  .sheetRange {
+    min-block-size: var(--button-touch-height);
   }
 }
 

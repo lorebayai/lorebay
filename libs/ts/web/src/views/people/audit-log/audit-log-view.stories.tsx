@@ -1,3 +1,4 @@
+import { Dock } from "@lorebay/ui/dock";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   auditExportEvent,
@@ -10,14 +11,19 @@ import {
 } from "../../../sample/audit-log";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { sharedFrame } from "../../../sample/frame";
 import { settingsStoryFrame } from "../../../sample/settings";
 import { storyFrameNamespaceSettings } from "../../../sample/story-frame";
 import { useSpaceStorySession } from "../../../sample/story-session";
 import { SettingsFrame } from "../../../shell/settings-frame";
 import { AuditLogExport } from "./audit-log-export";
-import { AuditLogView, type AuditLogViewProps } from "./audit-log-view";
+import styles from "./audit-log-view.module.css";
+import {
+  AuditLogPager,
+  AuditLogView,
+  type AuditLogViewProps,
+} from "./audit-log-view";
 import {
   auditActor,
   auditTarget,
@@ -125,6 +131,23 @@ function AuditStory({
     records.filter((event) => matches(event, filters)),
   );
   const size = pageSize;
+  const pageState = {
+    number: page,
+    count: Math.max(1, Math.ceil(visible.length / size)),
+  };
+  const ready =
+    availability === undefined ||
+    availability === "ready" ||
+    availability === "stale";
+  function handleExport(selected: AuditFilters) {
+    const csvRecords = newestAuditEvents(
+      records.filter((event) => matches(event, selected)),
+    );
+    downloadAuditCsv(csvRecords);
+    setRecords((prior) => [auditExportEvent(prior.length), ...prior]);
+    setPage(1);
+    return Promise.resolve(undefined);
+  }
   const frame = settingsStoryFrame(undefined, {
     singleKeyShortcuts: shortcuts,
     onSingleKeyShortcutsChange: setShortcuts,
@@ -143,21 +166,29 @@ function AuditStory({
       viewer={jordan}
       screen="audit-log"
       title={settings ? "Rowanfield settings" : "Audit log"}
+      phoneWorkspaceFooter={
+        phone ? (
+          <div className={styles.workspaceDock}>
+            <Dock variant="workspace" label="Audit log actions">
+              {ready && (
+                <AuditLogPager page={pageState} onPageChange={setPage} />
+              )}
+              <AuditLogExport
+                filters={filters}
+                initialOutcome={exportOutcome}
+                onExport={handleExport}
+              />
+            </Dock>
+          </div>
+        ) : undefined
+      }
       headerAction={({ compact }) =>
         !compact &&
         !settings && (
           <AuditLogExport
             filters={filters}
             initialOutcome={exportOutcome}
-            onExport={(selected) => {
-              const csvRecords = newestAuditEvents(
-                records.filter((event) => matches(event, selected)),
-              );
-              downloadAuditCsv(csvRecords);
-              setRecords((prior) => [auditExportEvent(prior.length), ...prior]);
-              setPage(1);
-              return Promise.resolve(undefined);
-            }}
+            onExport={handleExport}
           />
         )
       }
@@ -181,16 +212,9 @@ function AuditStory({
           who={choices.who}
           what={choices.what}
           today="2026-11-30"
-          page={{
-            number: page,
-            count: Math.max(1, Math.ceil(visible.length / size)),
-          }}
+          page={pageState}
           onPageChange={setPage}
           availability={availability}
-          canReadSettings
-          onBack={() => {
-            showSettings(true);
-          }}
         />
       )}
     </SettingsFrame>
@@ -344,5 +368,52 @@ export const ExportRefused: Story = {
 export const AuditLogPhone: Story = {
   name: "Audit log on a phone",
   args: { phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NarrowedPhone: Story = {
+  name: "The audit log narrowed on a phone",
+  args: { phone: true, initial: "agents" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FiltersPhone: Story = {
+  name: "Audit log filters on a phone",
+  args: { phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Filters" }));
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("Filter the audit log")).toBeVisible();
+  },
+};
+
+export const EmptyPhone: Story = {
+  name: "No events yet on a phone",
+  args: { phone: true, records: [], withPrivate: false },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const LoadFailedPhone: Story = {
+  name: "The audit log can’t load on a phone",
+  args: { phone: true, availability: "failed" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const LongNamesPhone: Story = {
+  name: "Long names and targets on a phone",
+  args: { phone: true, records: longEvents, withPrivate: false },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ExportCsvPhone: Story = {
+  name: "Export CSV on a phone",
+  args: {
+    phone: true,
+    exportOutcome: {
+      kind: "failed",
+      message: "Couldn’t export the audit log.",
+    },
+  },
   globals: { viewport: { value: "phone", isRotated: false } },
 };

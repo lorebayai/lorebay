@@ -68,6 +68,28 @@ same way, and the export shows as its own event at the top of the log.
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+## The audit log on a phone
+
+On a phone the audit log title and a Filters button lead the page. Each row
+keeps its time on its own line, then the actor, action and target wrap beneath
+it with nothing cut off. A dock at the foot holds the pager, Previous, the
+page count and Next, above a full-width Export CSV button; on a single page
+Export CSV stands alone. When the log is narrowed the Filters button shows how
+many filters are active, as Filters · 2.
+
+Storybook: Audit log on a phone · The audit log narrowed on a phone · No events
+yet on a phone · The audit log can’t load on a phone · Long names and targets
+on a phone · Export CSV on a phone.
+
+## Audit log filters on a phone
+
+Filters opens the Filter the audit log sheet. Who, What, Actor and Date range
+sit full width in the computer's order; Who and What open their search sheets,
+and Date range keeps its presets beside From and To. Done closes the sheet and
+returns to the Filters button.
+
+Storybook: Audit log filters on a phone.
+
 ## A log with nothing to show
 
 A log with no events says so. Filters that match nothing say "No match",
