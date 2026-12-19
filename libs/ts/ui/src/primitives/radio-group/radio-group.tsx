@@ -161,50 +161,50 @@ export function RadioOption({
     .filter(Boolean)
     .join(" ");
 
-  const option = (
-    <label className={styles.option} htmlFor={id}>
-      <Radio
-        id={id}
-        value={value}
-        disabled={disabled}
-        aria-labelledby={labelId}
-        aria-describedby={describedBy || undefined}
-      >
-        <RadioIndicator />
-      </Radio>
-      {icon && (
-        <span className={styles.icon}>
-          <Icon icon={icon} />
-        </span>
-      )}
-      <span className={styles.copy}>
-        <span id={labelId} className={styles.label}>
-          {label}
-        </span>
-        {description != null && (
-          <span id={descriptionId} className={styles.description}>
-            {description}
-          </span>
-        )}
-        {disabledReason && (
-          <span id={reasonId} className={styles.reason}>
-            <Icon icon={Lock} />
-            <span>{disabledReason}</span>
-          </span>
-        )}
-      </span>
-      {meta != null && (
-        <span id={metaId} className={styles.meta}>
-          {meta}
-        </span>
-      )}
-    </label>
-  );
-  if (detail == null) return option;
+  // One wrapper for every option, so opening a detail never remounts the focused radio.
   return (
-    <div className={styles.optionCard}>
-      {option}
-      <div className={styles.detail}>{detail}</div>
+    <div
+      className={styles.optionCard}
+      data-detail={detail != null || undefined}
+    >
+      <label className={styles.option} htmlFor={id}>
+        <Radio
+          id={id}
+          value={value}
+          disabled={disabled}
+          aria-labelledby={labelId}
+          aria-describedby={describedBy || undefined}
+        >
+          <RadioIndicator />
+        </Radio>
+        {icon && (
+          <span className={styles.icon}>
+            <Icon icon={icon} />
+          </span>
+        )}
+        <span className={styles.copy}>
+          <span id={labelId} className={styles.label}>
+            {label}
+          </span>
+          {description != null && (
+            <span id={descriptionId} className={styles.description}>
+              {description}
+            </span>
+          )}
+          {disabledReason && (
+            <span id={reasonId} className={styles.reason}>
+              <Icon icon={Lock} />
+              <span>{disabledReason}</span>
+            </span>
+          )}
+        </span>
+        {meta != null && (
+          <span id={metaId} className={styles.meta}>
+            {meta}
+          </span>
+        )}
+      </label>
+      {detail != null && <div className={styles.detail}>{detail}</div>}
     </div>
   );
 }

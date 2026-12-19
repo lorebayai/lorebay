@@ -1,7 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Layers, Lock, UserPlus, Users } from "lucide-react";
+import { Check, Layers, Lock, Pencil, UserPlus, Users } from "lucide-react";
 import { useId, useState } from "react";
+import { expect, userEvent, within } from "storybook/test";
 import { Button } from "../button";
+import { Textarea } from "../textarea";
 import { RadioExampleFrame } from "./radio-group.examples";
 import styles from "./radio-group-examples.module.css";
 import {
@@ -169,6 +171,56 @@ export const WorstCase: Story = {
   render: () => <VisibilityCards phone worst />,
 };
 export const NativeForm: Story = { render: () => <NativeFormExample /> };
+
+function DetailCards() {
+  const [value, setValue] = useState<string | null>("accept");
+  return (
+    <RadioGroup
+      name="verdict"
+      aria-label="Verdict"
+      variant="cards"
+      layout="inline"
+      value={value}
+      onValueChange={setValue}
+    >
+      <RadioOption
+        value="accept"
+        icon={Check}
+        label="Accept version 2"
+        description="Closes this review and tells Harbor."
+      />
+      <RadioOption
+        value="changes"
+        icon={Pencil}
+        label="Request changes"
+        description="Harbor tries again with your words."
+        detail={
+          value === "changes" ? (
+            <Textarea aria-label="What should change?" rows={3} />
+          ) : undefined
+        }
+      />
+    </RadioGroup>
+  );
+}
+
+export const DetailOpensInPlace: Story = {
+  render: () => <DetailCards />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const changes = canvas.getByRole("radio", { name: "Request changes" });
+    canvas.getByRole("radio", { name: "Accept version 2" }).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(
+      canvas.getByRole("textbox", { name: "What should change?" }),
+    ).toBeVisible();
+    await expect(canvas.getByRole("radio", { name: "Request changes" })).toBe(
+      changes,
+    );
+    await expect(changes).toBeChecked();
+    await expect(changes).toHaveFocus();
+  },
+};
 
 function WithoutScriptRows() {
   const legend = useId();
