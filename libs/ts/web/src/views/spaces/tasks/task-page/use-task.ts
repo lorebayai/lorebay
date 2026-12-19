@@ -13,6 +13,7 @@ import type { ResultVerdict as Verdict } from "../../requests/waiting-on-you/res
 import type {
   Doc,
   FileComment,
+  ReadingMode,
   ReviewReading,
 } from "@lorebay/ui/result-reader";
 import {
@@ -157,6 +158,8 @@ export interface ResultChoice {
   version: number;
   attempt: number;
   kind: "current" | "saved";
+  review?: string;
+  date?: string;
 }
 
 export type VoidedVerdict = EarlierVerdict & { mark: string };
@@ -455,6 +458,11 @@ export function useTask(
   );
   const [reviewOpen, setReviewOpen] = useState(props.dialog != null);
   const [reviewKey, setReviewKey] = useState(0);
+  const [pickedMode, setPickedMode] = useState<{
+    version: number;
+    mode: ReadingMode;
+  }>();
+  const [compareOpen, setCompareOpen] = useState(false);
   const tab =
     base.kind === "result" || base.kind === "delivered" ? "result" : props.tab;
   const writable = !!props.navigation.permissions?.has("write_content");
@@ -487,6 +495,12 @@ export function useTask(
     handledCommentJump.current = commentJump;
   }, [commentJump, phone, sourceComments, resultCommentsHeading, tab]);
   const latestVersion = props.latestVersion ?? (stale ? undefined : version);
+  const readingMode: ReadingMode =
+    pickedMode?.version === version
+      ? pickedMode.mode
+      : version > 1
+        ? "changes"
+        : "whole";
   const changeable =
     props.availability === "ready" && writable && !props.cancelReason;
   const canAct = changeable && props.canAct === true;
@@ -885,6 +899,7 @@ export function useTask(
     setTab("result");
     setDetailsOpen(false);
     setReviewOpen(false);
+    setCompareOpen(false);
     openDecision(false);
     setChapterToken((token) => token + 1);
     props.onChapterChange(chapter);
@@ -926,6 +941,7 @@ export function useTask(
     if (!canDecideResult) return;
     props.onClearDecisionError?.();
     setMode("ask");
+    setCompareOpen(false);
     setReviewOpen(true);
     rebindReview();
     if (chosen) props.onDialogChange(chosen);
@@ -1233,6 +1249,22 @@ export function useTask(
     setTight,
     latestVersion,
     latest,
+    readingMode,
+    setReadingMode(next: ReadingMode) {
+      setPickedMode({ version, mode: next });
+    },
+    compareOpen,
+    openCompare() {
+      setCompareOpen(true);
+    },
+    closeCompare() {
+      setCompareOpen(false);
+    },
+    chooseChoice(choice: ResultChoice) {
+      setCompareOpen(false);
+      if (props.onSelectChoice) props.onSelectChoice(choice.key);
+      else props.onVersionChange(choice.version);
+    },
     scene,
     ask,
     decisionAsk,

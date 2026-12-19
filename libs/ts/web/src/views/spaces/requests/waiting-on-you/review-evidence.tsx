@@ -1,7 +1,11 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
+import {
+  CheckPip,
+  CheckPipsTrack,
+  type CheckPipState,
+} from "@lorebay/ui/check-pips";
 import { DescriptionList } from "@lorebay/ui/description-list";
 import { DiffView } from "@lorebay/ui/diff-view";
 import {
@@ -286,10 +290,62 @@ export function ResultReview({
   const withHidden = result.deliverables.filter(({ hidden }) => hidden.length);
   const failed = result.verified.filter(({ state }) => state === "failed");
   const count = (items: readonly unknown[]) => items.length || noneStated;
+  const asked = result.open.filter(({ passage }) => passage);
+  const notes = result.open.filter(({ passage }) => !passage);
+  const pipsStates = result.verified
+    .map(({ state }) =>
+      state === "checked"
+        ? ("passed" as const)
+        : state === "claimed_pass"
+          ? ("says" as const)
+          : state === "failed"
+            ? ("failed" as const)
+            : ("unchecked" as const),
+    )
+    .sort(
+      (a, b) =>
+        ["passed", "says", "failed", "unchecked"].indexOf(a) -
+        ["passed", "says", "failed", "unchecked"].indexOf(b),
+    );
+  const checkedCount = pipsStates.filter((state) => state === "passed").length;
+  const checksWords = result.verified.length
+    ? task.verified_count.trim() ||
+      `${String(checkedCount)} of ${String(result.verified.length)} checked`
+    : noneStated;
+  const AskedHeading = section.heading;
   return (
     <section aria-label={label} className={css.review}>
       <Title className={css.title}>Result version {result.version}</Title>
       <p>{result.headline}</p>
+      {asked.length > 0 && (
+        <section className={css.asked} aria-label="Asked">
+          <AskedHeading className={css.askedTitle}>Asked</AskedHeading>
+          <ul className={css.askedList} role="list">
+            {asked.map(({ text, passage }, index) => (
+              <li key={index} className={css.askedItem}>
+                <span className={css.askedPassage}>
+                  <ReviewLink {...context} url={passage?.href}>
+                    {passage?.label}
+                  </ReviewLink>
+                  {passage?.attached && keepTogether(` · ${passage.attached}`)}
+                </span>
+                <div className={css.askCard}>
+                  <strong>{task.agent.name} asks</strong>
+                  <q>{text}</q>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className={css.askedChecks}>
+            <span>Tested</span>
+            {pipsStates.length > 0 && (
+              <CheckPipsTrack variant="task" states={pipsStates} />
+            )}
+            {pipsStates.length > 0 && <span aria-hidden="true">·</span>}
+            <span>{checksWords}</span>
+          </div>
+        </section>
+      )}
       <div className={css.sections}>
         <EvidenceSection
           {...section}
@@ -378,14 +434,13 @@ export function ResultReview({
         <EvidenceSection
           {...section}
           label="Reviewer notes"
-          holds={count(result.open)}
+          holds={count(notes)}
         >
-          {!!result.open.length && (
+          {!!notes.length && (
             <ul className={css.items} role="list">
-              {result.open.map(({ text, checkpoint, passage }, index) => (
+              {notes.map(({ text, checkpoint }, index) => (
                 <li key={index}>
                   <p>{text}</p>
-                  {passage && <Evidence {...context} fact={passage} />}
                   {checkpoint && renderCheckpoint?.(checkpoint)}
                 </li>
               ))}

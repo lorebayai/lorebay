@@ -1,0 +1,95 @@
+.trigger.trigger {
+  min-inline-size: 105px;
+}
+
+.popover {
+  inline-size: 280px;
+  padding: var(--space-2xs);
+}
+
+.rows {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+  min-block-size: var(--space-control-md);
+  padding: var(--space-xs) var(--space-sm);
+  color: var(--color-on-surface);
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+.row:hover {
+  background: var(--color-surface-hover);
+}
+
+.row:active {
+  background: var(--color-surface-sunken);
+}
+
+.row[aria-current="true"] {
+  background: var(--color-surface-sunken);
+}
+
+.row[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+.rowWords {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.rowWords strong {
+  font: var(--type-label-md);
+}
+
+.meta {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.check {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-primary);
+}
+
+.check svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.switchRow {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: var(--space-target-touch);
+  padding: var(--space-xs) var(--space-2xs);
+  font: var(--type-label-button-touch);
+}
+
+.compareAction.compareAction {
+  inline-size: 100%;
+}
+
+@media (pointer: coarse) {
+  .row {
+    min-block-size: var(--space-target-touch);
+  }
+}

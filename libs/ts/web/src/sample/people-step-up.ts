@@ -28,7 +28,6 @@ import {
   decisions,
   headline,
   nextStep,
-  otherNote,
   scenes,
   tested,
 } from "./task-rows";
@@ -182,6 +181,12 @@ function goalDecision(claimed: boolean, worst: boolean, revised = false) {
 
 const resultTaskId = required(result.target.objectKey, result.id);
 const resultVersion = 2;
+const faqPassage = (block: string) =>
+  `${routePath("file", {
+    namespace: world.org.slug,
+    space: "crew",
+    path: `${resultTaskId}/crew-faq.md`,
+  })}#${block}`;
 const goalId = required(goal.target.objectKey, goal.id);
 
 function stepUpAction(
@@ -439,7 +444,26 @@ export const stepUpRecords = {
                 checkpoint: item.id,
               };
             }),
-            open: [{ text: otherNote, checkpoint: "question" }],
+            open: [
+              {
+                text: "Is 25 the right user limit? I took it from the plan sheet.",
+                checkpoint: "question",
+                passage: {
+                  label: "Crew FAQ · answer 4",
+                  href: faqPassage("a4"),
+                  attached: null,
+                },
+              },
+              {
+                text: confidence.words,
+                checkpoint: "question",
+                passage: {
+                  label: "Crew FAQ · answer 9",
+                  href: faqPassage("a9"),
+                  attached: null,
+                },
+              },
+            ],
             next: nextStep,
             confidence: {
               level: "medium",

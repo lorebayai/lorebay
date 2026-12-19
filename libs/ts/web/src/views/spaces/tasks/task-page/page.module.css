@@ -716,3 +716,8 @@
 .page[data-phone] :is(.waitLink, .actionOrigin a) {
   --link-touch-hit-area: "";
 }
+
+.panelReview {
+  inline-size: 100%;
+  min-inline-size: 0;
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import { Badge } from "@lorebay/ui/badge";
+import { Button } from "@lorebay/ui/button";
 import { CommentThread } from "@lorebay/ui/comment-thread";
 import {
   ResultReader,
@@ -19,9 +20,10 @@ import {
   TabsTab,
 } from "@lorebay/ui/tabs";
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { CommentsPanel } from "../../comments/comments-panel";
+import { CompareView } from "./compare-view";
 import { FileCard, FileWarning } from "./file-card";
 import type { FileRecord } from "./files-model";
 import { Mark, Named } from "./frame";
@@ -30,6 +32,7 @@ import { renderTaskCheckpoint } from "./task-result-review";
 import type { TaskView } from "./use-task";
 import { DeliveredWork } from "./views";
 import { showsReviewBar } from "./review-bar";
+import { VersionSwitcher, resultChoices } from "./version-switcher";
 import css from "./result-page.module.css";
 
 interface ResultItem {
@@ -252,10 +255,6 @@ export function ResultPage({ view }: { view: TaskView }) {
     ? [{ id: SUMMARY, title: "Summary", asks: 0 }, ...found]
     : found;
   const requested = view.reading?.fileId;
-  const [picked, setPicked] = useState<{
-    version: number;
-    mode: ReadingMode;
-  }>();
   if (view.historyRequest) return null;
   const fallback = hasBody
     ? SUMMARY
@@ -265,18 +264,22 @@ export function ResultPage({ view }: { view: TaskView }) {
       (id) => id && found.some((item) => item.id === id),
     ) ?? fallback;
   const item = found.find(({ id }) => id === selected);
-  const canCompare = Boolean(item?.doc && !item.doc.singleVersion);
-  const mode: ReadingMode = !canCompare
-    ? "whole"
-    : picked?.version === view.version
-      ? picked.mode
-      : view.version > 1
-        ? "changes"
-        : "whole";
-  const reading = canCompare && view.version > 1;
+  const comparable = Boolean(item?.doc && !item.doc.singleVersion);
+  const mode: ReadingMode = comparable ? view.readingMode : "whole";
+  const reading = comparable && view.version > 1;
   const onMode = (next: ReadingMode) => {
-    setPicked({ version: view.version, mode: next });
+    view.setReadingMode(next);
   };
+  const latest = view.latestVersion ?? view.version;
+  const earlier = view.version < latest;
+  const compareDoc =
+    item?.doc ?? view.documents.find((doc) => !doc.singleVersion);
+  const choices = resultChoices(view);
+  const hasSwitcher = choices.length > 1;
+  const canCompare =
+    Boolean(compareDoc && !compareDoc.singleVersion) &&
+    latest > 1 &&
+    hasSwitcher;
   const barShown = showsReviewBar(view);
   const select = (id: string) => {
     if (id === SUMMARY) view.closeFilePreview();
@@ -329,6 +332,24 @@ export function ResultPage({ view }: { view: TaskView }) {
         <ModeLine version={view.version} mode={mode} onChange={onMode} />
       )
     : null;
+  const controls =
+    !view.phone && (reading || hasSwitcher || canCompare) ? (
+      <span className={css.filesControls}>
+        {reading && <ModeSwitch mode={mode} onChange={onMode} />}
+        <VersionSwitcher view={view} />
+        {canCompare && (
+          <Button
+            variant="ghost"
+            size="md"
+            onClick={() => {
+              view.openCompare();
+            }}
+          >
+            Compare
+          </Button>
+        )}
+      </span>
+    ) : null;
   const row =
     items.length > 0 ? (
       <FilesRow
@@ -337,32 +358,60 @@ export function ResultPage({ view }: { view: TaskView }) {
         phone={view.phone}
         onSelect={select}
       >
-        {!view.phone && reading && <ModeSwitch mode={mode} onChange={onMode} />}
+        {controls}
       </FilesRow>
     ) : null;
+  const bodyContent =
+    view.compareOpen && compareDoc ? (
+      <CompareView
+        view={view}
+        doc={compareDoc}
+        onDone={() => {
+          view.closeCompare();
+        }}
+      />
+    ) : view.phone || !row ? (
+      <>
+        {row}
+        {!row && controls && <div className={css.controlsOnly}>{controls}</div>}
+        {lead}
+        {content}
+      </>
+    ) : (
+      <Tabs
+        value={selected ?? ""}
+        onValueChange={(value) => {
+          if (value) select(value);
+        }}
+      >
+        {row}
+        <TabsPanel value={selected ?? ""} className={css.panel}>
+          {content}
+        </TabsPanel>
+      </Tabs>
+    );
   return (
     <div className={css.result} data-phone={view.phone || undefined}>
-      {view.phone || !row ? (
-        <>
-          {row}
-          {lead}
-          {content}
-        </>
-      ) : (
-        <Tabs
-          value={selected ?? ""}
-          onValueChange={(value) => {
-            if (value) select(value);
-          }}
-        >
-          {row}
-          <TabsPanel value={selected ?? ""} className={css.panel}>
-            {content}
-          </TabsPanel>
-        </Tabs>
+      {earlier && (
+        <div className={css.earlier}>
+          <p>
+            Reading version {String(view.version)} · version {String(latest)} is
+            the latest
+          </p>
+          <Button
+            variant="ghost"
+            size={view.phone ? "touch" : "md"}
+            onClick={view.latest}
+          >
+            Back to version {String(latest)}
+          </Button>
+        </div>
       )}
-      {item && item.id === view.reading?.fileId && <FileThread view={view} />}
-      {view.result && !barShown && (
+      {bodyContent}
+      {!view.compareOpen && item && item.id === view.reading?.fileId && (
+        <FileThread view={view} />
+      )}
+      {!view.compareOpen && view.result && !barShown && (
         <ResultReview
           review={view.result}
           phone={view.phone}
@@ -371,7 +420,7 @@ export function ResultPage({ view }: { view: TaskView }) {
           renderCheckpoint={renderTaskCheckpoint(view)}
         />
       )}
-      {view.resultComments && (
+      {!view.compareOpen && view.resultComments && (
         <CommentsPanel
           record={view.resultComments}
           layout="result"

@@ -4,14 +4,6 @@ import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
 import { commentLauncher } from "../../comments/comments-panel";
 import { Badge } from "@lorebay/ui/badge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectList,
-  SelectTrigger,
-  SelectValue,
-} from "@lorebay/ui/select";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -20,77 +12,8 @@ import { useRef, useState } from "react";
 import { AskSponsorDialog, StopPromptDialog } from "./decision-dialogs";
 import { hasDetails, isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
+import { VersionSwitcher, resultChoices } from "./version-switcher";
 import css from "./frame.module.css";
-
-function useChoices(view: TaskView) {
-  const choices =
-    view.resultChoices ??
-    view.resultVersions?.map((version) => ({
-      key: `saved:${String(version)}`,
-      label: `Version ${String(version)}`,
-      version,
-      attempt: version,
-      kind: "saved" as const,
-    })) ??
-    [];
-  const activeChoiceKey =
-    view.selectedChoice ??
-    (view.version > 0
-      ? `saved:${String(view.version)}`
-      : (choices[0]?.key ?? ""));
-  const activeChoice =
-    choices.find(({ key }) => key === activeChoiceKey) ?? choices[0];
-  return { choices, activeChoice };
-}
-
-/** Switches between a result's versions. */
-export function VersionSelect({ view }: { view: TaskView }) {
-  const { choices, activeChoice } = useChoices(view);
-  const loadingVersion = view.versionPage?.loading;
-  if (choices.length < 2) return null;
-  return (
-    <>
-      <Select
-        value={activeChoice?.key ?? ""}
-        readOnly={loadingVersion !== undefined}
-        onValueChange={(value) => {
-          if (!value) return;
-          const picked = choices.find(({ key }) => key === value);
-          if (!picked) return;
-          if (view.onSelectChoice) {
-            view.onSelectChoice(picked.key);
-          } else {
-            view.onVersionChange(picked.version);
-          }
-        }}
-      >
-        <SelectTrigger
-          className={css.version}
-          data-phone={view.phone || undefined}
-          aria-label="Result version"
-          data-result-version=""
-        >
-          <SelectValue>
-            {activeChoice?.label ?? `Version ${String(view.version)}`}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          <SelectList>
-            {choices.map((choice) => (
-              <SelectItem key={choice.key} value={choice.key}>
-                {choice.label}
-              </SelectItem>
-            ))}
-          </SelectList>
-        </SelectContent>
-      </Select>
-      <VisuallyHidden role="status">
-        {loadingVersion !== undefined &&
-          `Loading version ${String(loadingVersion)}`}
-      </VisuallyHidden>
-    </>
-  );
-}
 
 export function TitleTools({
   view,
@@ -110,7 +33,7 @@ export function TitleTools({
   const sponsorName = scene.sponsor.split(" ")[0] ?? scene.sponsor;
   const link = verdictOnly ? undefined : (view.shortLink ?? view.taskHref);
   const canCancelTask = !verdictOnly && view.canCancelTask;
-  const { choices } = useChoices(view);
+  const choices = resultChoices(view);
   const resultPage = hasDetails(view);
   const history = view.content.history;
   const lastCheckpoint = history?.at(-1);
@@ -160,9 +83,11 @@ export function TitleTools({
         undefined
       }
     >
-      {!phoneHeader && !verdictOnly && versionHere && (
-        <VersionSelect view={view} />
-      )}
+      {!phoneHeader &&
+        !view.phone &&
+        !verdictOnly &&
+        !resultPage &&
+        versionHere && <VersionSwitcher view={view} />}
       {!phoneHeader && view.resultComments && !verdictOnly && (
         <Button
           variant="ghost"

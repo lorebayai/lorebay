@@ -53,6 +53,7 @@
 
 .asks[data-phone] {
   min-block-size: var(--space-target-touch);
+  min-inline-size: var(--space-target-touch);
 }
 
 .modeLine {
@@ -102,4 +103,36 @@
 
 .modeLine span {
   margin-inline: var(--space-3xs);
+}
+
+.filesControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  justify-content: flex-end;
+  min-inline-size: 0;
+}
+
+.earlier {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-xs) var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-md);
+}
+
+.earlier p {
+  margin: 0;
+}
+
+.controlsOnly {
+  display: flex;
+  justify-content: flex-end;
+  min-inline-size: 0;
 }

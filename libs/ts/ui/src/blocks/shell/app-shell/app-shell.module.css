@@ -204,6 +204,7 @@
 .content {
   --shell-inset-top: 6px;
   --shell-inset-bottom: 32px;
+  --shell-pinned-offset: var(--top-bar-height);
 
   display: flex;
   flex: 1;
