@@ -280,6 +280,26 @@ pub trait CallerResolver: Send + Sync {
     ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
         Box::pin(async move { Ok(Some(caller.clone())) })
     }
+    /// Verifies and locks the agent sign-in graph and selected agent on the delivery write transaction.
+    fn verify_delivery_caller_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+        _session: Option<&'a str>,
+        _selection: DeliveryAgentCheck<'a>,
+    ) -> BoxFuture<'a, InterfaceResult<VerifiedDeliveryCaller>> {
+        Box::pin(async { Err(CallerError::AgentNotFound.into()) })
+    }
+    /// Checks the session's selected agent on an open transaction without locking the sign-in graph.
+    fn verify_delivery_agent_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+        _session: Option<&'a str>,
+        _selection: DeliveryAgentCheck<'a>,
+    ) -> BoxFuture<'a, InterfaceResult<AgentIdentity>> {
+        Box::pin(async { Err(CallerError::AgentNotFound.into()) })
+    }
     /// Checks whether the session has received the space's current admission Part 5 inside an open transaction.
     fn has_session_space_received_in_transaction<'a>(
         &'a self,
@@ -551,6 +571,30 @@ impl LibraryState {
     ) -> InterfaceResult<Option<Caller>> {
         self.caller
             .refresh_caller_in_transaction(transaction, caller)
+            .await
+    }
+
+    pub(crate) async fn verify_delivery_caller(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+        session: Option<&str>,
+        selection: DeliveryAgentCheck<'_>,
+    ) -> InterfaceResult<VerifiedDeliveryCaller> {
+        self.caller
+            .verify_delivery_caller_in_transaction(transaction, caller, session, selection)
+            .await
+    }
+
+    pub(crate) async fn verify_delivery_agent(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+        session: Option<&str>,
+        selection: DeliveryAgentCheck<'_>,
+    ) -> InterfaceResult<AgentIdentity> {
+        self.caller
+            .verify_delivery_agent_in_transaction(transaction, caller, session, selection)
             .await
     }
 
@@ -2135,6 +2179,7 @@ pub enum WriteOperation {
     PassPersonRequest,
     ProposePersonalContext,
     RecordRequestPickup,
+    RecordSpaceContextDelivery,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,
@@ -2153,6 +2198,22 @@ pub enum WriteOperation {
     VerifyTask,
     WithdrawPersonRequest,
     WithdrawRequest,
+}
+
+/// How delivery verification checks the agent inside the write transaction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeliveryAgentCheck<'a> {
+    Bound(&'a str),
+    Explicit(&'a str),
+    Implicit,
+}
+
+/// Fresh agent identity and posting flag verified under Auth's lock graph for delivery.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct VerifiedDeliveryCaller {
+    pub agent: AgentIdentity,
+    pub posts: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

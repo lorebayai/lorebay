@@ -30,6 +30,7 @@ pub(crate) fn no_space_exempt(operation: CallOperation) -> bool {
         operation,
         CallOperation::Write(
             WriteOperation::BindAgentSession
+                | WriteOperation::RecordSpaceContextDelivery
                 | WriteOperation::WithdrawRequest
                 | WriteOperation::JoinSpace
                 | WriteOperation::CreateSpace

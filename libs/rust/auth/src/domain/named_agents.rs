@@ -5,9 +5,10 @@ use std::time::SystemTime;
 use aws_lc_rs::rand;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller,
-    CallerError, CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation,
-    admit_named_agent, and_list, create_begun_space_for_agent, is_host_declined_agent, read_space,
-    rename_agent_memberships, space_address, space_for_join,
+    CallerError, CreatedAgentSpace, DeliveryAgentCheck, NewSpace, SpaceError, TenantError,
+    VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
+    create_begun_space_for_agent, is_host_declined_agent, read_space, rename_agent_memberships,
+    space_address, space_for_join,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -245,13 +246,26 @@ pub(crate) async fn selected_agent(
     let transaction = lorebay_database::begin_read(database).await?;
     let tenant = require_stored_id(tenant)?;
     let connection = require_stored_id(connection)?;
+    let result =
+        selected_agent_in_transaction(&transaction, tenant, connection, agent_id, session).await?;
+    transaction.commit().await?;
+    Ok(result)
+}
+
+pub(super) async fn selected_agent_in_transaction(
+    transaction: &DatabaseTransaction,
+    tenant: Uuid,
+    connection: Uuid,
+    agent_id: Option<&str>,
+    session: Option<&str>,
+) -> Result<Option<AgentIdentity>, NamedAgentError> {
     let links = AgentSignInAgentRepository::builder()
-        .connection(&transaction)
+        .connection(transaction)
         .build()
         .history_in_connection(tenant, connection)
         .await?;
     let carried = AgentRepository::builder()
-        .connection(&transaction)
+        .connection(transaction)
         .build()
         .by_ids(
             tenant,
@@ -259,7 +273,7 @@ pub(crate) async fn selected_agent(
         )
         .await?;
     let binding = AgentSessionRepository::builder()
-        .connection(&transaction)
+        .connection(transaction)
         .build()
         .binding(
             tenant,
@@ -277,26 +291,128 @@ pub(crate) async fn selected_agent(
             (active.len() == 1).then(|| active[0].agent_id)
         }),
     };
-    let result = if let Some(id) = selected {
-        let agent = carried
-            .iter()
-            .find(|row| row.id == id)
-            .ok_or(NamedAgentError::NotFound)?;
-        if agent.disconnected_at.is_some()
-            || links
-                .iter()
-                .any(|link| link.agent_id == id && link.ended_at.is_some())
-        {
-            return Err(disconnected_refusal(&transaction, tenant, connection, id)
-                .await?
-                .into());
-        }
-        Some(identity(agent))
-    } else {
-        None
+    let Some(id) = selected else {
+        return Ok(None);
     };
-    transaction.commit().await?;
-    Ok(result)
+    let agent = carried
+        .iter()
+        .find(|row| row.id == id)
+        .ok_or(NamedAgentError::NotFound)?;
+    if agent.disconnected_at.is_some()
+        || links
+            .iter()
+            .any(|link| link.agent_id == id && link.ended_at.is_some())
+    {
+        return Err(disconnected_refusal(transaction, tenant, connection, id)
+            .await?
+            .into());
+    }
+    Ok(Some(identity(agent)))
+}
+
+pub(crate) async fn verify_delivery_caller_in_transaction(
+    context: SignInLockContext<'_>,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    session: Option<&str>,
+    selection: DeliveryAgentCheck<'_>,
+) -> Result<VerifiedDeliveryCaller, NamedAgentError> {
+    validate_session_key(session)?;
+    let account_id = caller
+        .account_id
+        .as_deref()
+        .ok_or(NamedAgentError::NotFound)?;
+    let sign_in_id = caller
+        .agent_sign_in_id
+        .as_deref()
+        .ok_or(CallerError::AgentRequired)?;
+    let conn_id = require_stored_id(sign_in_id).map_err(|_| NamedAgentError::NotFound)?;
+    let agent_caller = AgentCaller::builder()
+        .tenant_id(caller.tenant_id.clone())
+        .account_id(account_id)
+        .person_id(caller.person_id.clone())
+        .tenant_kind(caller.tenant_kind)
+        .org_role(caller.org_role)
+        .agent_sign_in_id(sign_in_id)
+        .agent(caller.agent.clone())
+        .channel(caller.channel)
+        .build();
+    let (live, _) =
+        locked_graph_with_context(context, transaction, &agent_caller, AgentTenantLock::Write)
+            .await?;
+    let sign_in = live
+        .into_iter()
+        .find(|row| row.id == conn_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    let now = unix_millis(context.clock.now()).map_err(anyhow::Error::from)?;
+    if wire_time(sign_in.refresh_expires_at) <= now
+        || sign_in.sponsor_person_id.to_string() != caller.person_id
+    {
+        return Err(NamedAgentError::NotFound);
+    }
+    let agent = verify_delivery_agent(transaction, caller, session, selection).await?;
+    Ok(VerifiedDeliveryCaller {
+        agent,
+        posts: sign_in.posts,
+    })
+}
+
+pub(crate) async fn verify_delivery_agent(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    session: Option<&str>,
+    selection: DeliveryAgentCheck<'_>,
+) -> Result<AgentIdentity, NamedAgentError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let sign_in_id = caller
+        .agent_sign_in_id
+        .as_deref()
+        .ok_or(CallerError::AgentRequired)?;
+    let conn_id = require_stored_id(sign_in_id).map_err(|_| NamedAgentError::NotFound)?;
+    let expected_id = caller
+        .agent
+        .as_ref()
+        .map(|agent| agent.id.as_str())
+        .ok_or(NamedAgentError::NotFound)?;
+    match selection {
+        DeliveryAgentCheck::Bound(requested) => {
+            if requested != expected_id {
+                return Err(NamedAgentError::NotFound);
+            }
+            let agent_uuid = require_stored_id(requested).map_err(|_| NamedAgentError::NotFound)?;
+            let conn_key = conn_id.to_string();
+            let binding = AgentSessionRepository::builder()
+                .connection(transaction)
+                .build()
+                .binding(tenant, conn_id, session.unwrap_or(&conn_key))
+                .await?;
+            if binding.is_none_or(|row| row.agent_id != agent_uuid) {
+                return Err(NamedAgentError::NotFound);
+            }
+            Ok(identity(
+                &live_agent_in_connection(transaction, tenant, conn_id, agent_uuid).await?,
+            ))
+        }
+        DeliveryAgentCheck::Explicit(requested) => {
+            if requested != expected_id {
+                return Err(NamedAgentError::NotFound);
+            }
+            let agent_uuid = require_stored_id(requested).map_err(|_| NamedAgentError::NotFound)?;
+            Ok(identity(
+                &live_agent_in_connection(transaction, tenant, conn_id, agent_uuid).await?,
+            ))
+        }
+        DeliveryAgentCheck::Implicit => {
+            let selected =
+                selected_agent_in_transaction(transaction, tenant, conn_id, None, session)
+                    .await?
+                    .ok_or(NamedAgentError::NotFound)?;
+            if selected.id != expected_id {
+                return Err(NamedAgentError::NotFound);
+            }
+            Ok(selected)
+        }
+    }
 }
 
 pub async fn join_space(
@@ -387,7 +503,7 @@ async fn attach_join_part5(
             &part5,
         )
         .await;
-        answer.text = Some(part5.text);
+        answer.text = Some(part5.text.expose().clone());
         answer.rules = Some(part5.rules);
         answer.map = Some(part5.map);
     }

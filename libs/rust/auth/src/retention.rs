@@ -17,6 +17,11 @@ const AGENT_SIGN_IN_CHILDREN: &[RetentionChild] = &[
         parent_key: "id",
     },
     RetentionChild {
+        table: "space_agent_delivery",
+        foreign_key: "agent_sign_in_id",
+        parent_key: "id",
+    },
+    RetentionChild {
         table: "agent_session_space",
         foreign_key: "agent_sign_in_id",
         parent_key: "id",

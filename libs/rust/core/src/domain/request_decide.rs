@@ -1050,15 +1050,13 @@ pub(super) async fn admit_unblocked_members(
         if all_approvals.iter().any(|row| row.state == "pending") {
             continue;
         }
-        let mut active = member.clone().into_active_model();
-        active.state = Set("active".into());
-        active.admitted_at = Set(Some(fixed_now));
-        active.updated_at = Set(fixed_now);
-        MemberRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(active)
-            .await?;
+        super::agent_members::apply_agent_join_outcome(
+            write.transaction(),
+            &member,
+            true,
+            fixed_now,
+        )
+        .await?;
         if let Some(agent) = member.agent_id {
             AgentDepartureNoticeRepository::builder()
                 .connection(write.transaction())
@@ -1102,14 +1100,13 @@ async fn decline_attached_members(
         if member.state != "pending" {
             continue;
         }
-        let mut active = member.clone().into_active_model();
-        active.state = Set("declined".into());
-        active.updated_at = Set(fixed_now);
-        MemberRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(active)
-            .await?;
+        super::agent_members::apply_agent_join_outcome(
+            write.transaction(),
+            &member,
+            false,
+            fixed_now,
+        )
+        .await?;
         declined_ids.push(member.id);
         if let Some(agent) = member.agent_id {
             write.record_metadata(

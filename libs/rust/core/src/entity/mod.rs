@@ -13,6 +13,7 @@ pub mod moment_fact_scope;
 pub mod parked_event;
 pub mod space;
 pub mod space_agent_approval;
+pub mod space_agent_delivery;
 pub mod space_agent_file;
 pub mod space_checkpoint;
 pub mod space_knowledge;

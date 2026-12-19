@@ -35,7 +35,7 @@ use crate::repository::{
     SpaceSlugRepository, TaskRepository, TenantRepository,
 };
 use crate::{
-    CallTarget, Caller, LibraryState, Membership, MembershipPage, MembershipPosition,
+    CallContext, CallTarget, Caller, LibraryState, Membership, MembershipPage, MembershipPosition,
     OperationHandle, Write, WriteOperation, read_memberships, space_of_target,
 };
 
@@ -453,6 +453,42 @@ pub async fn read_agent_session_start_spaces(
     space_page(state, caller, options, None, SESSION_START_OPERATION).await
 }
 
+pub(super) async fn read_agent_session_start_spaces_in(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    options: PageOptions,
+) -> Result<Page<Space>, SpaceError> {
+    options.validate()?;
+    let call = CallContext {
+        caller,
+        operation: SESSION_START_OPERATION.into(),
+        target: CallTarget::None,
+        person_add: None,
+        new_agent: false,
+    };
+    state
+        .allow_call(handle.transaction(), &call)
+        .await?
+        .map_err(SpaceError::from)?;
+    let scope = serde_json::to_string(&(&caller.tenant_id, Option::<&str>::None))
+        .map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(
+        format!("spaces:{}", sha256_hex(&scope)),
+        CURSOR_VERSION,
+        caller,
+    );
+    let position = space_position(&binding, &options)?;
+    space_page_in(
+        state,
+        handle,
+        caller,
+        (options, None, SESSION_START_OPERATION),
+        (&binding, position),
+    )
+    .await
+}
+
 async fn space_page(
     state: &LibraryState,
     caller: &Caller,
@@ -471,52 +507,69 @@ async fn space_page(
     let position = space_position(&binding, &options)?;
     state
         .run_read(caller, operation, CallTarget::None, async |handle| {
-            handle.check_live_tenant(&caller.tenant_id).await?;
-            let caller_person = name_for(handle, caller).await?;
-            let request = MembershipPage {
-                person_id: caller.person_id(),
-                tenant_id: &caller.tenant_id,
-                after: position
-                    .as_ref()
-                    .map(|(space_name, space_id)| MembershipPosition {
-                        space_name,
-                        space_id,
-                    }),
-                limit: options.page_size + 1,
-                q,
-            };
-            let (spaces, has_more) = if operation == SESSION_START_OPERATION {
-                session_space_page(state, handle, caller, request).await?
-            } else {
-                let mut memberships = caller_memberships(handle, caller, request).await?;
-                let has_more = memberships.len() as u64 > options.page_size;
-                memberships.truncate(options.page_size as usize);
-                (
-                    membership_spaces(handle, caller, memberships).await?,
-                    has_more,
-                )
-            };
-            let items = build_spaces(
-                handle.transaction(),
-                &caller.tenant_id,
-                spaces,
-                &caller_person,
+            space_page_in(
+                state,
+                handle,
+                caller,
+                (options, q, operation),
+                (&binding, position),
             )
-            .await?;
-            let next_cursor = items
-                .last()
-                .filter(|_| has_more)
-                .map(|space| {
-                    Ok::<_, SpaceError>(encode_keyset(
-                        &binding,
-                        SortKey::Text(space.name.clone()),
-                        require_stored_id(&space.id)?,
-                    ))
-                })
-                .transpose()?;
-            Ok(Page { items, next_cursor })
+            .await
         })
         .await
+}
+
+async fn space_page_in(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (options, q, operation): (PageOptions, Option<&TaskKeyword>, &'static str),
+    (binding, position): (&CursorBinding, Option<(String, String)>),
+) -> Result<Page<Space>, SpaceError> {
+    handle.check_live_tenant(&caller.tenant_id).await?;
+    let caller_person = name_for(handle, caller).await?;
+    let request = MembershipPage {
+        person_id: caller.person_id(),
+        tenant_id: &caller.tenant_id,
+        after: position
+            .as_ref()
+            .map(|(space_name, space_id)| MembershipPosition {
+                space_name,
+                space_id,
+            }),
+        limit: options.page_size + 1,
+        q,
+    };
+    let (spaces, has_more) = if operation == SESSION_START_OPERATION {
+        session_space_page(state, handle, caller, request).await?
+    } else {
+        let mut memberships = caller_memberships(handle, caller, request).await?;
+        let has_more = memberships.len() as u64 > options.page_size;
+        memberships.truncate(options.page_size as usize);
+        (
+            membership_spaces(handle, caller, memberships).await?,
+            has_more,
+        )
+    };
+    let items = build_spaces(
+        handle.transaction(),
+        &caller.tenant_id,
+        spaces,
+        &caller_person,
+    )
+    .await?;
+    let next_cursor = items
+        .last()
+        .filter(|_| has_more)
+        .map(|space| {
+            Ok::<_, SpaceError>(encode_keyset(
+                binding,
+                SortKey::Text(space.name.clone()),
+                require_stored_id(&space.id)?,
+            ))
+        })
+        .transpose()?;
+    Ok(Page { items, next_cursor })
 }
 
 async fn session_space_page(
@@ -1096,11 +1149,11 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeletePersonalContext, DeleteReplacedRefreshTokens, DeleteSession, DeleteTask,
         DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, EndAbandonedStores,
         FinishTask, JoinSpace, LinkFile, MarkInboxRead, MarkUnusedAgentSignIn, OkAgent,
-        PassPersonRequest, ProposePersonalContext, RecordRequestPickup, RefuseAgentFile,
-        RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson,
-        ReturnTask, ReviewTask, RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode,
-        RuleKnowledge, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
-        WithdrawPersonRequest, WithdrawRequest,
+        PassPersonRequest, ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery,
+        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveMember,
+        RemovePerson, ReturnTask, ReviewTask, RevisePersonRequest, RollBackKnowledgeEntry,
+        RotateJoinCode, RuleKnowledge, SetPersonalContext, StartTask, SubmitPersonRequest,
+        VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
@@ -1184,6 +1237,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | MarkUnusedAgentSignIn
         | PassPersonRequest
         | RecordRequestPickup
+        | RecordSpaceContextDelivery
         | RefuseAgentFile
         | RemoveAgent
         | RemovePerson

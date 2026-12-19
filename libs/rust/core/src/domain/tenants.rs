@@ -19,7 +19,8 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{agent_activity, space_tenant};
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentArrivalRepository, AgentDepartureNoticeRepository, TenantRepository, TenantSlugRepository,
+    AgentArrivalRepository, AgentDepartureNoticeRepository, SpaceAgentDeliveryRepository,
+    TenantRepository, TenantSlugRepository,
 };
 use crate::{
     CREATOR_ACCOUNT_ID, CallTarget, Caller, CallerError, TENANT_KIND, TenantKind, Write,
@@ -331,6 +332,18 @@ async fn delete_tenant_with_target(
     };
     delete_tenant_retained_state(write, tenant.id).await?;
     erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await
+}
+
+/// Deletes `space_agent_delivery` rows for a tenant before removing Auth's `agent_sign_in_agent` links.
+pub async fn delete_tenant_agent_deliveries(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+) -> Result<(), DbErr> {
+    SpaceAgentDeliveryRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_tenant(tenant_id)
+        .await
 }
 
 async fn delete_tenant_retained_state(

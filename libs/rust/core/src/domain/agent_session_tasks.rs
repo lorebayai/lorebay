@@ -9,7 +9,7 @@ use super::stored::{require_stored_id, stored_time};
 use super::tasks::{namespace_task_items, namespace_task_spaces};
 use super::{NamespaceTaskSummary, TaskError, TaskState, TaskSummary};
 use crate::repository::{NamespaceTaskQuery, TaskRepository};
-use crate::{CallTarget, Caller, LibraryState};
+use crate::{CallContext, CallTarget, Caller, LibraryState, OperationHandle};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -35,42 +35,66 @@ pub async fn read_agent_session_start_tasks(
             caller,
             SESSION_START_OPERATION,
             CallTarget::None,
-            async |handle| {
-                check_active_person(handle, caller).await?;
-                let agent_id = require_stored_id(caller.agent()?)?;
-                let query = NamespaceTaskQuery::builder()
-                    .tenant_id(caller.tenant_id.as_str())
-                    .person_id(caller.person_id())
-                    .agent_id(Some(agent_id))
-                    .holder(Some(agent_id))
-                    .build();
-                let spaces =
-                    namespace_task_spaces(state, handle, caller, SESSION_START_OPERATION, &query)
-                        .await?;
-                let now = state.now_millis()?;
-                let repository = TaskRepository::builder()
-                    .connection(handle.transaction())
-                    .snapshot(Some((
-                        stored_time(now)?,
-                        state.settings().task_timers.claim_lease,
-                    )))
-                    .build();
-                let total = repository.count_namespace(&query, &spaces).await?;
-                if total == 0 {
-                    return Ok(AgentSessionTasks {
-                        text: String::new(),
-                        tasks: Vec::new(),
-                        more: SessionStartMore { tasks: 0 },
-                    });
-                }
-                let records = repository
-                    .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
-                    .await?;
-                let items = namespace_task_items(handle, caller, records, now).await?;
-                Ok(pack_session_start_tasks(items, total))
-            },
+            async |handle| read_agent_session_start_tasks_unlocked(state, handle, caller).await,
         )
         .await
+}
+
+pub(super) async fn read_agent_session_start_tasks_in(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+) -> Result<AgentSessionTasks, TaskError> {
+    let call = CallContext {
+        caller,
+        operation: SESSION_START_OPERATION.into(),
+        target: CallTarget::None,
+        person_add: None,
+        new_agent: false,
+    };
+    state
+        .allow_call(handle.transaction(), &call)
+        .await?
+        .map_err(TaskError::from)?;
+    read_agent_session_start_tasks_unlocked(state, handle, caller).await
+}
+
+async fn read_agent_session_start_tasks_unlocked(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+) -> Result<AgentSessionTasks, TaskError> {
+    check_active_person(handle, caller).await?;
+    let agent_id = require_stored_id(caller.agent()?)?;
+    let query = NamespaceTaskQuery::builder()
+        .tenant_id(caller.tenant_id.as_str())
+        .person_id(caller.person_id())
+        .agent_id(Some(agent_id))
+        .holder(Some(agent_id))
+        .build();
+    let spaces =
+        namespace_task_spaces(state, handle, caller, SESSION_START_OPERATION, &query).await?;
+    let now = state.now_millis()?;
+    let repository = TaskRepository::builder()
+        .connection(handle.transaction())
+        .snapshot(Some((
+            stored_time(now)?,
+            state.settings().task_timers.claim_lease,
+        )))
+        .build();
+    let total = repository.count_namespace(&query, &spaces).await?;
+    if total == 0 {
+        return Ok(AgentSessionTasks {
+            text: String::new(),
+            tasks: Vec::new(),
+            more: SessionStartMore { tasks: 0 },
+        });
+    }
+    let records = repository
+        .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
+        .await?;
+    let items = namespace_task_items(handle, caller, records, now).await?;
+    Ok(pack_session_start_tasks(items, total))
 }
 
 const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
