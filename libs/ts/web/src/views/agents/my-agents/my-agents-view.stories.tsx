@@ -140,6 +140,10 @@ export const RequestOnItsOwnPagePhone: Story = {
   ...story("own-page", true),
   name: "Request on its own page on a phone",
 };
+export const ApprovalWithoutTaskPhone: Story = {
+  ...story("approval-no-task", true),
+  name: "Approval without a task on a phone",
+};
 export const WaitingOnAnotherPerson: Story = {
   ...story("waiting-on-another"),
   name: "Waiting on another person",
