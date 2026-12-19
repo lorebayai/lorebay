@@ -18,7 +18,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Ellipsis, History, Info, MessageSquare } from "lucide-react";
 import { useRef, useState } from "react";
 import { AskSponsorDialog, StopPromptDialog } from "./decision-dialogs";
-import { isResultPage } from "./review-bar";
+import { hasDetails, isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
 import css from "./frame.module.css";
 
@@ -105,10 +105,10 @@ export function TitleTools({ view }: { view: TaskView }) {
   const link = verdictOnly ? undefined : (view.shortLink ?? view.taskHref);
   const canCancelTask = !verdictOnly && view.canCancelTask;
   const { choices } = useChoices(view);
-  const resultPage = isResultPage(view);
+  const resultPage = hasDetails(view);
   const history = view.content.history;
   const lastCheckpoint = history?.at(-1);
-  const versionHere = choices.length > 1 && !(view.phone && resultPage);
+  const versionHere = choices.length > 1 && !(view.phone && isResultPage(view));
   const showTools =
     !view.historyRequest &&
     Boolean(

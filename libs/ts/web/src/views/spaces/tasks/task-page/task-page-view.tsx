@@ -72,7 +72,7 @@ import {
   Side,
 } from "./task-waiting";
 import { DetailsDrawer } from "./details-drawer";
-import { isResultPage } from "./review-bar";
+import { hasDetails, isResultPage } from "./review-bar";
 import { useTask, type TaskPageViewProps, type TaskView } from "./use-task";
 import { failureReporter } from "./views";
 import dialogCss from "./decision-dialogs.module.css";
@@ -421,6 +421,7 @@ function TaskPage({
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
   const resultPage = isResultPage(view);
+  const detailed = hasDetails(view);
   const phoneFactsFirst = !result || Boolean(scene.noReviewerReason);
   const phoneFacts = phone && (
     <div className={css.phoneFacts}>
@@ -718,7 +719,7 @@ function TaskPage({
         {pinnedActions && <SidePanelActions main={pinnedActions} />}
         {cancel}
         {extraVerdict}
-        {resultPage && <DetailsDrawer view={view} />}
+        {detailed && <DetailsDrawer view={view} />}
       </article>
     );
   }
@@ -853,7 +854,7 @@ function TaskPage({
       )}
       {cancel}
       {extraVerdict}
-      {resultPage && <DetailsDrawer view={view} />}
+      {detailed && <DetailsDrawer view={view} />}
     </article>
   );
 }
