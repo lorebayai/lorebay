@@ -306,7 +306,7 @@ function taskStatus(
 
 const emptyDuplicates: ReadonlySet<string> = new Set();
 
-interface TaskFileOptions {
+export interface TaskFileOptions {
   duplicateNames?: ReadonlySet<string>;
   fileHref?: (name: string) => string | undefined;
   fileThumbnail?: (file: {
@@ -1018,7 +1018,7 @@ function projectHistoryLocations(
   return Object.keys(locations).length > 0 ? locations : undefined;
 }
 
-function deliverableFiles(
+export function deliverableFiles(
   deliverables: TaskResult["deliverables"],
   taskFiles: readonly TaskFile[],
   task: TaskDetail,

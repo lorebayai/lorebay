@@ -16,7 +16,8 @@ import {
 import { readTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
-import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
+import { duplicateStoredFileNames } from "./files-data";
+import { deliverableFiles } from "./task-projection";
 
 const size = 50;
 const filter = z.string().min(1);
@@ -340,36 +341,38 @@ function servedResultReview(
   } = task;
   const result = task.result;
   if (!agentId || !agentName || !result || task.result_version <= 0) return;
-  const duplicates = duplicateStoredFileNames(
-    task.files.map((file) =>
-      "link" in file
-        ? { name: "", link: file.link }
-        : { name: `${task.key}/${file.file_name}` },
+  const files = deliverableFiles(result.deliverables, task.files, task, {
+    duplicateNames: duplicateStoredFileNames(
+      task.files.map((file) =>
+        "link" in file
+          ? { name: "", link: file.link }
+          : { name: `${task.key}/${file.file_name}` },
+      ),
     ),
-  );
-  const deliverables = result.deliverables.flatMap((item) => {
-    if ("tombstone" in item) return [];
-    const existing = task.files.find((file) => file.id === item.id);
-    const targetPath =
-      existing && !("link" in existing)
-        ? spaceFileTargetPath(
-            { key: existing.key, name: `${task.key}/${existing.file_name}` },
-            duplicates,
-          )
-        : spaceFileTargetPath(item, duplicates);
-    return [
-      {
-        id: item.id,
-        key: item.key,
-        name: item.name,
-        kind: item.kind,
-        role: item.role ?? ("supporting" as const),
-        hidden: [],
-        short_link: routePath("file", {
+    fileHref: (path) =>
+      routePath("file", { namespace, space: task.space.slug, path }),
+  });
+  const deliverables = files.flatMap((file, index) => {
+    const item = result.deliverables[index];
+    if (!item) return [];
+    const shortLink = file.tombstone
+      ? undefined
+      : (file.href ??
+        routePath("file", {
           namespace,
           space: task.space.slug,
-          path: targetPath,
-        }),
+          path: item.key,
+        }));
+    return [
+      {
+        id: file.id,
+        key: item.key,
+        name: file.title,
+        kind: file.kind,
+        role: item.role ?? ("supporting" as const),
+        hidden: [],
+        ...(shortLink ? { short_link: shortLink } : {}),
+        ...(file.tombstone ? { tombstone: file.tombstone } : {}),
       },
     ];
   });

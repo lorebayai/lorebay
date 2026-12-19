@@ -32,11 +32,15 @@ const verified = z.object({
   state: z.enum(["failed", "checked", "claimed_pass", "not_run"]),
   checkpoint: id.optional(),
 });
-const resultFile = linked.extend({
+const resultFile = z.object({
+  id: z.string().min(1),
+  key: z.string(),
+  short_link: z.string().optional(),
   name: z.string(),
   kind: z.string(),
-  role: z.enum(["requested", "supporting"]),
+  role: z.enum(["requested", "supporting", "link"]),
   hidden: lines,
+  tombstone: z.string().optional(),
 });
 const taskResult = z.object({
   version: positive,

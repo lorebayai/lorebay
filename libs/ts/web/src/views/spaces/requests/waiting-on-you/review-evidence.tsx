@@ -156,7 +156,11 @@ const relatedReviews = {
   declined: "declined",
 } as const;
 const confidenceLevels = { high: "High", medium: "Medium", low: "Low" };
-const fileRoles = { requested: "Requested", supporting: "Supporting" };
+const fileRoles = {
+  requested: "Requested",
+  supporting: "Supporting",
+  link: "Link",
+};
 const noneStated = "None stated";
 
 function NoneStated({ words = noneStated }: { words?: string }) {
@@ -311,6 +315,9 @@ export function ResultReview({
                   <span className={[css.itemState, css.muted].join(" ")}>
                     {fileRoles[file.role]}
                   </span>
+                  {file.tombstone && (
+                    <p className={css.muted}>{file.tombstone}</p>
+                  )}
                   {!!file.hidden.length && (
                     <div>
                       <p className={css.muted}>Hidden text</p>
