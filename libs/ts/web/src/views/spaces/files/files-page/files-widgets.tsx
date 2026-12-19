@@ -63,48 +63,11 @@ export type FurtherFileWidget = {
 
 export const furtherFileWidgets: readonly FurtherFileWidget[] = [
   {
-    id: "accepted-lately",
-    title: "Accepted lately",
-    group: "Outcomes",
-    description: "Results accepted in the last 30 days.",
-    size: "M",
-  },
-  {
-    id: "by-goal",
-    title: "By goal",
-    group: "Outcomes",
-    description: "Requested files and links by goal.",
-    size: "M",
-  },
-  {
-    id: "since-you-looked",
-    title: "Since you looked",
-    group: "Catch-up",
-    description: "New files, versions and verdicts since you last looked.",
-    size: "S",
-    gate: "seen_state",
-  },
-  {
     id: "drafts",
     title: "Drafts",
     group: "Agents",
     description: "The latest drafts in working tasks.",
     size: "M",
-  },
-  {
-    id: "recent-files",
-    title: "Your recent files",
-    group: "Shortcuts",
-    description: "Files you opened and files your agents made.",
-    size: "M",
-    gate: "recent_files",
-  },
-  {
-    id: "kinds",
-    title: "Kinds",
-    group: "Shortcuts",
-    description: "Requested files and links by kind.",
-    size: "S",
   },
   {
     id: "largest",

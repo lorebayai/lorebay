@@ -116,36 +116,6 @@ export const TwoWidgetsAddedPhone: Story = {
     await addDraftsAndLargest(canvasElement);
   },
 };
-export const WidgetLimit: Story = {
-  ...story("limit"),
-  name: "Widget limit",
-  async play({ canvasElement }) {
-    const page = within(canvasElement.ownerDocument.body);
-    const dialog = await page.findByRole("dialog", { name: "Add a widget" });
-    await expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "A Files page holds up to 12 widgets. Remove one to add another.",
-    );
-    const add = await within(dialog).findByRole("button", {
-      name: "Add Kinds to the Files page",
-    });
-    await expect(add).toHaveAttribute("aria-disabled", "true");
-  },
-};
-export const WidgetLimitPhone: Story = {
-  ...story("limit", true),
-  name: "Widget limit on a phone",
-  async play({ canvasElement }) {
-    const page = within(canvasElement.ownerDocument.body);
-    const dialog = await page.findByRole("dialog", { name: "Add a widget" });
-    await expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "A Files page holds up to 12 widgets. Remove one to add another.",
-    );
-    const add = await within(dialog).findByRole("button", {
-      name: "Add Kinds to the Files page",
-    });
-    await expect(add).toHaveAttribute("aria-disabled", "true");
-  },
-};
 export const AddedWidgets: Story = {
   ...story("added-saved"),
   name: "Added widgets",
