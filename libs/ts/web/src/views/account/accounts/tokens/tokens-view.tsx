@@ -235,6 +235,7 @@ function TokensBody({
   return (
     <div
       className={styles.page}
+      data-compact={compact || undefined}
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&
@@ -281,7 +282,10 @@ function TokensBody({
         data-open={Boolean(selected) || undefined}
       >
         <div className={styles.groups}>
-          <SettingsTray heading="Personal tokens">
+          <SettingsTray
+            heading="Personal tokens"
+            trayClassName={compact ? styles.flatTray : undefined}
+          >
             {search && tokens.length > 0 && (
               <div className={styles.search}>
                 <SearchField
@@ -318,7 +322,10 @@ function TokensBody({
               />
             )}
           </SettingsTray>
-          <SettingsTray heading="Signed in on the command line">
+          <SettingsTray
+            heading="Signed in on the command line"
+            trayClassName={compact ? styles.flatTray : undefined}
+          >
             {terminals.length ? (
               <RecordList
                 items={terminals}

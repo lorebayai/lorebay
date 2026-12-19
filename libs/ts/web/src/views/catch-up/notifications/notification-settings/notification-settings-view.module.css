@@ -1,3 +1,9 @@
+.flatTray.flatTray {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(252px, 1fr);

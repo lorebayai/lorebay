@@ -304,6 +304,7 @@ function Preferences({
       <SettingsTray
         icon={Bell}
         heading="Email preferences"
+        trayClassName={compact ? styles.flatTray : undefined}
         description={
           email ? "These choices apply in every namespace." : undefined
         }

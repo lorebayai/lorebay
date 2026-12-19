@@ -190,7 +190,11 @@ export function SecurityView({
         const scrollBrowsers = phone && browsers.length > 5;
         const ways =
           methods.length > 0 ? (
-            <SettingsTray heading="Ways to sign in" icon={KeyRound}>
+            <SettingsTray
+              heading="Ways to sign in"
+              icon={KeyRound}
+              trayClassName={phone ? styles.flatTray : undefined}
+            >
               <div>
                 {methods.map((entry) => (
                   <SignInMethodRow
@@ -216,6 +220,7 @@ export function SecurityView({
             <SettingsTray
               heading="Two-step sign-in"
               icon={ShieldCheck}
+              trayClassName={phone ? styles.flatTray : undefined}
               description={
                 required
                   ? `${requiredBy} requires two-step sign-in.`
@@ -281,7 +286,11 @@ export function SecurityView({
             role="group"
             aria-label="Where you’re signed in"
           >
-            <SettingsTray heading="Where you’re signed in" icon={Monitor}>
+            <SettingsTray
+              heading="Where you’re signed in"
+              icon={Monitor}
+              trayClassName={phone ? styles.flatTray : undefined}
+            >
               <div
                 className={styles.browsers}
                 data-phone={phone || undefined}

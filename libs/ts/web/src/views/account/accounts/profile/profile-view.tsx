@@ -369,7 +369,11 @@ function ProfileContent({
         className={styles.profile}
         data-compact={compact || undefined}
       >
-        <SettingsTray heading="Your profile" icon={UserRound}>
+        <SettingsTray
+          heading="Your profile"
+          icon={UserRound}
+          trayClassName={compact ? styles.flatTray : undefined}
+        >
           <div>
             <div className={styles.identity}>
               <Avatar
@@ -398,7 +402,6 @@ function ProfileContent({
               <div className={styles.record} key={field}>
                 <SettingsRow
                   variant="profile"
-                  stackValue={compact}
                   label={profileFields[field]}
                   value={
                     field === "username" ? (
