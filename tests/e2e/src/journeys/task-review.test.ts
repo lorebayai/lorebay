@@ -14,7 +14,7 @@ import { InboxPage } from "../pages/inbox";
 import { expectLinkNotice } from "../pages/notices";
 import { TaskPage } from "../pages/tasks";
 
-test("core/spaces/tasks: Review a result and its next attempt", async ({
+test("core/spaces/tasks: Review a result", async ({
   target,
   discovery,
   page,
