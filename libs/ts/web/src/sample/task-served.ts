@@ -1,3 +1,4 @@
+import type { TaskDetail, TaskResult } from "../api/tasks";
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
 import type { FileRecord } from "../views/spaces/tasks/task-page/files-model";
 import type { HistoryChapter } from "../views/spaces/tasks/task-page/history/history";
@@ -11,6 +12,10 @@ import type {
   ResultChoice,
   TabId,
 } from "../views/spaces/tasks/task-page/use-task";
+// eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
+import { projectTask } from "../next/pages/task-projection";
+// eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
+import { projectReading } from "../next/pages/task-reading";
 import { routePath } from "../routes";
 import { scenes } from "./task-rows";
 
@@ -472,6 +477,451 @@ export const servedReleased: ReadonlySet<string> = new Set([
   "me_tab",
 ]);
 
+const servedPassagesText =
+  "# FAQ\r\n" +
+  "Users: 25\r\n" +
+  "Teams: 3\n" +
+  "\n" +
+  "## Where does phone support live?\n" +
+  "Phone support moves to Fleet on Monday. Add the support handoff link to the header before owners share the page.\n" +
+  "\n" +
+  "## What changes for existing crews?\n" +
+  "Existing crews keep their current user limit until their next renewal date. New crews start with the shared limit.\n";
+const servedPassagesResult = {
+  headline: "Drafted the Crew FAQ answers for review.",
+  deliverables: [
+    {
+      id: "faq",
+      key: "F-1",
+      name: "T-81/faq.md",
+      title: "Crew FAQ",
+      kind: "markdown",
+      summary: "FAQ answers on users and teams",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedPassagesText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:20:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+    {
+      id: "chart",
+      key: "F-2",
+      name: "T-81/chart.png",
+      title: "chart.png",
+      kind: "image",
+      summary: "Traction chart for the launch review",
+      role: "supporting",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: 48_210,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:21:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+  ],
+  decisions: [],
+  verified: [],
+  open: [
+    {
+      kind: "note",
+      text: "Keep the heading plain so the help center can match it.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "faq", key: "F-1", name: "T-81/faq.md" },
+        version: 1,
+        lines: { start: 1, end: 1 },
+        quote: "FAQ",
+      },
+    },
+    {
+      kind: "note",
+      text: "Check that 25 users is the limit before support sends this.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "faq", key: "F-1", name: "T-81/faq.md" },
+        version: 1,
+        lines: { start: 2, end: 2 },
+        quote: "Users: 25",
+      },
+    },
+    {
+      kind: "note",
+      text: "Add the support handoff link once the help center page is live.",
+      if_happens: null,
+      checkpoint: null,
+      passage: null,
+    },
+  ],
+  next: null,
+  confidence: null,
+  empty_sections: [],
+} satisfies TaskResult;
+const servedPassagesTask = {
+  task_id: "0195e8c2-7a31-7b4e-9a55-6b7c2f3a4d10",
+  key: "T-81",
+  title: "Crew FAQ answers for the support handoff",
+  state: "done",
+  attempt: 1,
+  review: "unreviewed",
+  review_words: null,
+  review_reason: null,
+  review_revision: 0,
+  state_reason: null,
+  state_changed_at: "2026-11-25T10:00:00Z",
+  group: "to_review",
+  person: "Elena Ortiz",
+  person_id: "elena",
+  agent_id: "harbor",
+  agent_name: "Harbor",
+  holder_id: null,
+  holder: null,
+  planner: "Elena Ortiz",
+  planner_agent_id: null,
+  planner_agent_name: null,
+  last_activity_at: "2026-11-25T10:00:00Z",
+  review_request: {
+    id: "0195e8c2-8b44-7c5f-8b66-7c8d3f4b5e21",
+    key: "R-81",
+    kind: "review",
+    waits_on: { id: "elena", name: "Elena Ortiz" },
+    asked_at: "2026-11-25T10:01:00Z",
+  },
+  flags: [],
+  waiting_request: null,
+  latest_checkpoint: null,
+  waiting_requests: [],
+  space: { id: "crew", slug: "crew", name: "Crew launch" },
+  parent: null,
+  checkpoint_count: 0,
+  state_changed_by: "Harbor",
+  state_changed_agent_id: "harbor",
+  state_changed_agent_name: "Harbor",
+  result: servedPassagesResult,
+  result_version: 1,
+  verdicts: [],
+  return_reason: null,
+  return_tag: null,
+  cancel_reason: null,
+  side_effects: null,
+  created_at: "2026-11-25T09:10:00Z",
+  started_at: "2026-11-25T09:12:00Z",
+  ended_at: "2026-11-25T10:00:00Z",
+  files: [],
+} satisfies TaskDetail;
+const servedPassagesReading = projectReading({
+  result: servedPassagesResult,
+  texts: new Map([["faq:1", servedPassagesText]]),
+  agent: "Harbor",
+});
+const servedPassagesProps = projectTask(servedPassagesTask, {
+  reader: "elena",
+  space: { role: "owner" },
+  writable: true,
+  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  checkpoints: [],
+  result: servedPassagesResult,
+  placedNotes: servedPassagesReading.placed,
+});
+
+const servedHandoffText =
+  "# Handoff checklist\r\n" +
+  "Owners share the handoff link in the header.\r\n" +
+  "Support moves to Fleet on Monday.\r\n";
+const servedFilesResult = {
+  headline: "Drafted the Crew FAQ and handoff checklist for review.",
+  deliverables: [
+    {
+      id: "faq",
+      key: "F-1",
+      name: "T-82/faq.md",
+      title: "Crew FAQ",
+      kind: "markdown",
+      summary: "FAQ answers on users and teams",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedPassagesText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:20:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+    {
+      id: "handoff",
+      key: "F-2",
+      name: "T-82/handoff.md",
+      title: "Handoff checklist",
+      kind: "markdown",
+      summary: "Handoff steps for owners",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedHandoffText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:21:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+  ],
+  decisions: [],
+  verified: [],
+  open: [
+    {
+      kind: "note",
+      text: "Keep the heading plain so the help center can match it.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "faq", key: "F-1", name: "T-82/faq.md" },
+        version: 1,
+        lines: { start: 1, end: 1 },
+        quote: "FAQ",
+      },
+    },
+    {
+      kind: "note",
+      text: "Use the checklist title the field team already knows.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "handoff", key: "F-2", name: "T-82/handoff.md" },
+        version: 1,
+        lines: { start: 1, end: 1 },
+        quote: "Handoff checklist",
+      },
+    },
+  ],
+  next: null,
+  confidence: null,
+  empty_sections: [],
+} satisfies TaskResult;
+const servedFilesTask = {
+  ...servedPassagesTask,
+  task_id: "0195e8c2-7a31-7b4e-9a55-6b7c2f3a4d11",
+  key: "T-82",
+  title: "Crew FAQ and handoff checklist for the support launch",
+  result: servedFilesResult,
+} satisfies TaskDetail;
+const servedFilesReading = projectReading({
+  result: servedFilesResult,
+  texts: new Map([
+    ["faq:1", servedPassagesText],
+    ["handoff:1", servedHandoffText],
+  ]),
+  agent: "Harbor",
+});
+const servedFilesProps = projectTask(servedFilesTask, {
+  reader: "elena",
+  space: { role: "owner" },
+  writable: true,
+  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  checkpoints: [],
+  result: servedFilesResult,
+  placedNotes: servedFilesReading.placed,
+});
+
+const servedCodeText =
+  "export function uniqueUsers(rows: string[]): number {\n" +
+  "  const seen = new Set<string>();\n" +
+  "\n" +
+  "  for (const row of rows) seen.add(row);\n" +
+  "  return seen.size;\n" +
+  "}\n";
+const servedCsvText =
+  "id,name,note\n" +
+  '1,Ada,"first line\n' +
+  "\n" +
+  'second line"\n' +
+  '2,Ben,"plain note"\n';
+const servedPreResult = {
+  headline: "Wrote the import helper and its row sheet for review.",
+  deliverables: [
+    {
+      id: "code",
+      key: "F-1",
+      name: "T-83/unique-users.ts",
+      title: "Unique users helper",
+      kind: "code",
+      summary: "Counts each person once",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedCodeText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:20:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+    {
+      id: "rows",
+      key: "F-2",
+      name: "T-83/rows.csv",
+      title: "Import rows",
+      kind: "csv",
+      summary: "Rows for the import check",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedCsvText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:21:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+  ],
+  decisions: [],
+  verified: [],
+  open: [
+    {
+      kind: "note",
+      text: "Confirm the rows loop counts each person once.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "code", key: "F-1", name: "T-83/unique-users.ts" },
+        version: 1,
+        lines: { start: 4, end: 4 },
+        quote: "for (const row of rows) seen.add(row);",
+      },
+    },
+    {
+      kind: "note",
+      text: "Confirm the quoted note keeps both lines.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "rows", key: "F-2", name: "T-83/rows.csv" },
+        version: 1,
+        lines: { start: 2, end: 4 },
+        quote: "first line",
+      },
+    },
+  ],
+  next: null,
+  confidence: null,
+  empty_sections: [],
+} satisfies TaskResult;
+const servedPreTask = {
+  ...servedPassagesTask,
+  task_id: "0195e8c2-7a31-7b4e-9a55-6b7c2f3a4d14",
+  key: "T-83",
+  title: "Unique users helper and import rows for the launch",
+  result: servedPreResult,
+} satisfies TaskDetail;
+const servedPreReading = projectReading({
+  result: servedPreResult,
+  texts: new Map([
+    ["code:1", servedCodeText],
+    ["rows:1", servedCsvText],
+  ]),
+  agent: "Harbor",
+});
+const servedPreProps = projectTask(servedPreTask, {
+  reader: "elena",
+  space: { role: "owner" },
+  writable: true,
+  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  checkpoints: [],
+  result: servedPreResult,
+  placedNotes: servedPreReading.placed,
+});
+
+const servedJsonText =
+  "[\n" +
+  "  {\n" +
+  '    "plan": "Crew",\n' +
+  '    "users": 25,\n' +
+  '    "teams": 3,\n' +
+  '    "handoff": "https://lorebay.example.com/crew/support-handoff?source=faq&plan=crew"\n' +
+  "  },\n" +
+  "\n" +
+  "  {\n" +
+  '    "plan": "Team",\n' +
+  '    "users": 10,\n' +
+  '    "teams": 2,\n' +
+  '    "handoff": "https://lorebay.example.com/team/support-handoff?source=faq&plan=team"\n' +
+  "  }\n" +
+  "]\n";
+const servedJsonResult = {
+  headline: "Confirmed the plan usage numbers for review.",
+  deliverables: [
+    {
+      id: "plans",
+      key: "F-1",
+      name: "T-84/plan-usage.json",
+      title: "Plan usage",
+      kind: "json",
+      summary: "Plan usage numbers and handoff links",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedJsonText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:20:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+  ],
+  decisions: [],
+  verified: [],
+  open: [
+    {
+      kind: "note",
+      text: "Confirm the Crew limit before this goes to support.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "plans", key: "F-1", name: "T-84/plan-usage.json" },
+        version: 1,
+        lines: { start: 3, end: 6 },
+        quote: '"plan": "Crew",',
+      },
+    },
+    {
+      kind: "note",
+      text: "Check the Team limit against the plan sheet.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "plans", key: "F-1", name: "T-84/plan-usage.json" },
+        version: 1,
+        lines: { start: 10, end: 13 },
+        quote: '"plan": "Team",',
+      },
+    },
+  ],
+  next: null,
+  confidence: null,
+  empty_sections: [],
+} satisfies TaskResult;
+const servedJsonTask = {
+  ...servedPassagesTask,
+  task_id: "0195e8c2-7a31-7b4e-9a55-6b7c2f3a4d15",
+  key: "T-84",
+  title: "Confirm plan usage numbers for the support handoff",
+  result: servedJsonResult,
+} satisfies TaskDetail;
+const servedJsonReading = projectReading({
+  result: servedJsonResult,
+  texts: new Map([["plans:1", servedJsonText]]),
+  agent: "Harbor",
+});
+const servedJsonProps = projectTask(servedJsonTask, {
+  reader: "elena",
+  space: { role: "owner" },
+  writable: true,
+  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  checkpoints: [],
+  result: servedJsonResult,
+  placedNotes: servedJsonReading.placed,
+});
+
 export const servedScenes: Record<string, Scene> = {
   "served-done": doneScene,
   "served-links": doneScene,
@@ -500,6 +950,10 @@ export const servedScenes: Record<string, Scene> = {
   "served-already-decided": alreadyDecidedScene,
   "served-version-changed": versionChangedSceneV1,
   "served-own-party-contributor": ownPartyContributorScene,
+  "served-passages": servedPassagesProps.scene,
+  "served-passages-two-files": servedFilesProps.scene,
+  "served-passages-pre": servedPreProps.scene,
+  "served-passages-json": servedJsonProps.scene,
 };
 
 const doneMarkdown = `## What changed
@@ -1348,6 +1802,55 @@ export function servedSample<T extends object>(
   acceptanceAuthority?: string;
 } {
   if (!Object.hasOwn(servedScenes, state)) return sample;
+  if (
+    state === "served-passages" ||
+    state === "served-passages-two-files" ||
+    state === "served-passages-pre" ||
+    state === "served-passages-json"
+  ) {
+    const props =
+      state === "served-passages"
+        ? servedPassagesProps
+        : state === "served-passages-two-files"
+          ? servedFilesProps
+          : state === "served-passages-pre"
+            ? servedPreProps
+            : servedJsonProps;
+    const reading =
+      state === "served-passages"
+        ? servedPassagesReading
+        : state === "served-passages-two-files"
+          ? servedFilesReading
+          : state === "served-passages-pre"
+            ? servedPreReading
+            : servedJsonReading;
+    return {
+      ...sample,
+      ...props,
+      layout: "page" as const,
+      version: 1,
+      latestVersion: 1,
+      tab: "result" as const,
+      initialDetails: false,
+      initialTested: false,
+      initialCheck: undefined,
+      initialTestedRow: undefined,
+      canAct: true,
+      canRequestReview: false,
+      canCancelTask: false,
+      reviewers: [] as readonly string[],
+      mode: "ask" as const,
+      chapter: undefined,
+      historyLocations: undefined,
+      nextAsk: undefined,
+      earlierTested: [],
+      fileComments: [],
+      planSheet: "",
+      documents: reading.documents,
+      reading: reading.reading,
+      resultChoices: undefined,
+    };
+  }
   const tab: TabId = state === "served-links" ? "files" : "result";
   const testedOpen =
     state === "served-viewer" ||

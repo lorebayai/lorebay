@@ -42,7 +42,9 @@ import {
   useTaskDecision,
   useTaskOutline,
 } from "./task-session";
+import { projectReading, readingFiles } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
+import { useResultTexts } from "./task-texts";
 import { useTaskReview } from "./use-task-review";
 import { usePhone } from "./use-phone";
 
@@ -121,6 +123,7 @@ export function TaskClient({
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const [resultFile, setResultFile] = useState<string>();
   const [chapter, setChapter] = useState<number>();
   const [mode, setMode] = useState<Mode>("ask");
   const [dialog, setDialog] = useState<Verdict | null>(null);
@@ -156,6 +159,17 @@ export function TaskClient({
     pinVersion,
     applyVerifiedItem,
   } = useResultVersions(source, task, detailsOpen ? "details" : tab);
+  const completed = selectedRow !== undefined || task.state === "done";
+  const shown = completed ? (selectedRow?.result ?? result) : null;
+  const files = shown ? readingFiles(shown) : [];
+  const { texts, pending } = useResultTexts(source, files);
+  const read = shown
+    ? projectReading({
+        result: shown,
+        texts,
+        agent: selectedRow?.agent_name ?? task.agent_name ?? task.person,
+      })
+    : undefined;
   const permissions = scene.navigation.permissions;
   const writable = permissions?.has("write_content") ?? false;
   const canAct = writable && canActInSpace(space);
@@ -296,6 +310,7 @@ export function TaskClient({
       }),
     fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
     downloadUrl,
+    placedNotes: read?.placed,
   });
   const review = useTaskReview(
     source,
@@ -351,7 +366,7 @@ export function TaskClient({
         taskHref={taskHref}
         layout={layout}
         device={phone ? "phone" : "desktop"}
-        availability="ready"
+        availability={pending ? "loading" : "ready"}
         version={version}
         latestVersion={latestVersion}
         resultVersions={
@@ -420,12 +435,13 @@ export function TaskClient({
         stale={Boolean(staleVersion)}
         staleFromVersion={staleVersion?.fromVersion}
         reviewers={[]}
-        // TODO(#1081): serve the result's text and each note's passage
-        documents={[]}
+        documents={read?.documents ?? []}
+        reading={read?.reading}
         planSheet=""
         previewFile={previewFile}
         onPreviewFileChange={setPreviewFile}
-        onResultFileChange={noop}
+        resultFile={resultFile}
+        onResultFileChange={setResultFile}
         decisionOpen={decisionOpen}
         onDecisionOpenChange={(next) => {
           setDecisionOpen(next);

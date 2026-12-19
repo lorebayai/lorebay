@@ -199,8 +199,10 @@ function Snapshot({
     if (start) {
       const bar =
         element.firstElementChild?.getBoundingClientRect().height ?? 0;
+      const target =
+        start.querySelector<HTMLElement>("[data-block-passage]") ?? start;
       element.scrollTop =
-        start.getBoundingClientRect().top -
+        target.getBoundingClientRect().top -
         element.getBoundingClientRect().top +
         element.scrollTop -
         bar -

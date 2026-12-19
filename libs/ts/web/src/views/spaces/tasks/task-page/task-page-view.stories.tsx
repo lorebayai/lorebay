@@ -224,6 +224,227 @@ export const AcceptedOthersPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ServedPassages: Story = {
+  name: "A result waiting for review with passages, served",
+  args: { state: "served-passages" },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await waitFor(async () => {
+      const blocks = [
+        ...canvasElement.querySelectorAll<HTMLElement>(
+          "[data-block][data-ask]",
+        ),
+      ];
+      await expect(blocks).toHaveLength(2);
+      await expect(blocks.map((block) => block.dataset.ask)).toEqual([
+        "1",
+        "2",
+      ]);
+      const first = blocks[0];
+      if (!first) throw new Error("missing first ask block");
+      await expect(
+        within(first).getByText(
+          "Keep the heading plain so the help center can match it.",
+        ),
+      ).toBeVisible();
+    });
+    await userEvent.click(canvas.getByRole("button", { name: "Details" }));
+    await userEvent.click(
+      await page.findByRole("button", { name: /Reviewer notes/u }),
+    );
+    await waitFor(async () => {
+      await expect(
+        page.getByText(
+          "Add the support handoff link once the help center page is live.",
+        ),
+      ).toBeVisible();
+    });
+  },
+};
+
+export const ServedPassagesPhone: Story = {
+  name: "A result waiting for review with passages, served on a phone",
+  args: { state: "served-passages", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ServedPassagesSecondFile: Story = {
+  name: "A result waiting for review with passages in two files, served",
+  args: { state: "served-passages-two-files" },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const askBlock = () => {
+      const block = canvasElement.querySelector<HTMLElement>(
+        "[data-block][data-ask]",
+      );
+      if (!block) throw new Error("missing ask block");
+      return within(block);
+    };
+    await waitFor(async () => {
+      await expect(
+        askBlock().getByText(
+          "Keep the heading plain so the help center can match it.",
+        ),
+      ).toBeVisible();
+    });
+    await userEvent.click(
+      canvas.getByRole("tab", { name: /Handoff checklist/u }),
+    );
+    await waitFor(async () => {
+      await expect(
+        canvas.getByRole("region", { name: "Handoff checklist" }),
+      ).toBeVisible();
+      await expect(
+        askBlock().getByText(
+          "Use the checklist title the field team already knows.",
+        ),
+      ).toBeVisible();
+    });
+    await userEvent.click(canvas.getByRole("tab", { name: /Crew FAQ/u }));
+    await waitFor(async () => {
+      await expect(
+        askBlock().getByText(
+          "Keep the heading plain so the help center can match it.",
+        ),
+      ).toBeVisible();
+    });
+  },
+};
+
+export const ServedPassagesSecondFilePhone: Story = {
+  name: "A result waiting for review with passages in two files, served on a phone",
+  args: { state: "served-passages-two-files", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ServedJsonPassages: Story = {
+  name: "A result with a JSON file and two passages, served",
+  args: { state: "served-passages-json" },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const preBlocks = () => [
+      ...canvasElement.querySelectorAll<HTMLElement>("[data-block] pre"),
+    ];
+    const expected = [
+      "[",
+      "  {",
+      '    "plan": "Crew",',
+      '    "users": 25,',
+      '    "teams": 3,',
+      '    "handoff": "https://lorebay.example.com/crew/support-handoff?source=faq&plan=crew"',
+      "  },",
+      "",
+      "  {",
+      '    "plan": "Team",',
+      '    "users": 10,',
+      '    "teams": 2,',
+      '    "handoff": "https://lorebay.example.com/team/support-handoff?source=faq&plan=team"',
+      "  }",
+      "]",
+      "",
+    ].join("\n");
+    await waitFor(async () => {
+      const asks = [
+        ...canvasElement.querySelectorAll<HTMLElement>(
+          "[data-block][data-ask]",
+        ),
+      ];
+      await expect(asks).toHaveLength(2);
+      await expect(asks.map((block) => block.dataset.ask)).toEqual(["1", "2"]);
+      const first = asks[0];
+      const second = asks[1];
+      if (!first || !second) throw new Error("missing JSON ask blocks");
+      await expect(
+        within(first).getByText(
+          "Confirm the Crew limit before this goes to support.",
+        ),
+      ).toBeVisible();
+      await expect(
+        within(second).getByText(
+          "Check the Team limit against the plan sheet.",
+        ),
+      ).toBeVisible();
+    });
+    await expect(canvas.getByRole("button", { name: "2 asks" })).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Read from the start" }),
+    );
+    await waitFor(async () => {
+      const blocks = preBlocks();
+      await expect(blocks).toHaveLength(3);
+      await expect(blocks.map((block) => block.textContent).join("\n")).toBe(
+        expected,
+      );
+    });
+  },
+};
+
+export const ServedJsonPassagesPhone: Story = {
+  name: "A result with a JSON file and two passages, served on a phone",
+  args: { state: "served-passages-json", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: ServedJsonPassages.play,
+};
+
+export const ServedPreformatted: Story = {
+  name: "A result with a code file and a CSV file, served",
+  args: { state: "served-passages-pre" },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const preBlocks = () => [
+      ...canvasElement.querySelectorAll<HTMLElement>("[data-block] pre"),
+    ];
+    const joined = () =>
+      preBlocks()
+        .map((block) => block.textContent)
+        .join("\n");
+    const code = [
+      "export function uniqueUsers(rows: string[]): number {",
+      "  const seen = new Set<string>();",
+      "",
+      "  for (const row of rows) seen.add(row);",
+      "  return seen.size;",
+      "}",
+      "",
+    ].join("\n");
+    const csv = [
+      "id,name,note",
+      '1,Ada,"first line',
+      "",
+      'second line"',
+      '2,Ben,"plain note"',
+      "",
+    ].join("\n");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Read from the start" }),
+    );
+    await waitFor(async () => {
+      await expect(preBlocks()).toHaveLength(2);
+      await expect(joined()).toBe(code);
+    });
+    await userEvent.click(canvas.getByRole("tab", { name: /Import rows/u }));
+    await waitFor(async () => {
+      await expect(
+        canvas.getByRole("region", { name: "Import rows" }),
+      ).toBeVisible();
+    });
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Read from the start" }),
+    );
+    await waitFor(async () => {
+      await expect(preBlocks()).toHaveLength(2);
+      await expect(joined()).toBe(csv);
+    });
+  },
+};
+
+export const ServedPreformattedPhone: Story = {
+  name: "A result with a code file and a CSV file, served on a phone",
+  args: { state: "served-passages-pre", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const DoneWithMarkdownResult: Story = {
   name: "A done task with a Markdown result",
   args: { state: "served-done" },

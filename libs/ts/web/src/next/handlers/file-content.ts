@@ -12,6 +12,7 @@ const querySchema = z.object({
   namespace: liveSlug,
   space: liveSlug,
   file: z.string().min(1),
+  v: z.coerce.number().int().positive().optional(),
 });
 
 const FORWARDED_HEADERS = [

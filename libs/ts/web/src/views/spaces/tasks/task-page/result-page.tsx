@@ -92,15 +92,19 @@ export function AsksCount({ view }: { view: TaskView }) {
         const blocks = Array.from(
           document.querySelectorAll<HTMLElement>("[data-block][data-ask]"),
         );
+        const target = (block: HTMLElement) =>
+          block.querySelector<HTMLElement>("[data-block-passage]") ?? block;
         const next =
-          blocks.find((block) => block.getBoundingClientRect().top > 40) ??
-          blocks[0];
+          blocks.find(
+            (block) => target(block).getBoundingClientRect().top > 40,
+          ) ?? blocks[0];
         if (next) {
-          next.scrollIntoView({
+          const place = target(next);
+          place.scrollIntoView({
             block: "start",
             behavior: reduced ? "instant" : "smooth",
           });
-          next.focus({ preventScroll: true });
+          place.focus({ preventScroll: true });
           return;
         }
         const first = view.reading?.places[0];
@@ -261,13 +265,15 @@ export function ResultPage({ view }: { view: TaskView }) {
       (id) => id && found.some((item) => item.id === id),
     ) ?? fallback;
   const item = found.find(({ id }) => id === selected);
-  const mode: ReadingMode =
-    picked?.version === view.version
+  const canCompare = Boolean(item?.doc && !item.doc.singleVersion);
+  const mode: ReadingMode = !canCompare
+    ? "whole"
+    : picked?.version === view.version
       ? picked.mode
       : view.version > 1
         ? "changes"
         : "whole";
-  const reading = Boolean(item?.doc) && view.version > 1;
+  const reading = canCompare && view.version > 1;
   const onMode = (next: ReadingMode) => {
     setPicked({ version: view.version, mode: next });
   };

@@ -102,7 +102,7 @@
   margin-block-start: 0;
 }
 
-.ink :is(h2, h3, h4, p, ul) {
+.ink :is(h2, h3, h4, p, ul, ol) {
   margin: 0;
 }
 
@@ -117,6 +117,78 @@
 .lead {
   color: var(--color-on-surface-muted);
   font: var(--type-body-lg);
+}
+
+.ink .pre {
+  margin: 0;
+  padding: var(--code-block-padding) var(--code-block-inline-padding);
+  color: var(--code-block-text-color);
+  font: var(--code-block-typography);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+  background: var(--code-block-background-color);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--code-block-rounded);
+}
+
+.ink .pre code {
+  font: inherit;
+  white-space: inherit;
+}
+
+.block[data-pre] + .block[data-pre] {
+  margin-block-start: 0;
+}
+
+.preGroup + .block,
+.block + .preGroup {
+  margin-block-start: var(--space-md);
+}
+
+.preGroup {
+  display: flex;
+  flex-direction: column;
+}
+
+@container reader (width < 992px) {
+  .preGroup > .block[data-pre] {
+    display: contents;
+  }
+
+  .preGroup > .block[data-pre] > .passage {
+    order: 0;
+  }
+
+  .preGroup > .block[data-pre] > .note {
+    order: 1;
+  }
+}
+
+.block[data-pre] > .passage {
+  display: grid;
+}
+
+.block[data-pre] + .block[data-pre] .pre {
+  padding-block-start: 0;
+  border-block-start: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.block[data-pre]:has(+ .block[data-pre]) .pre {
+  padding-block-end: calc(var(--pre-trail, 0) * 1lh);
+  border-block-end: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.ink .literal {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
 }
 
 .ink .heading {
@@ -284,6 +356,10 @@
     gap: 24px;
     align-items: start;
     max-inline-size: none;
+  }
+
+  .paper[data-notes] .block[data-pre]:has(> .note) {
+    align-items: stretch;
   }
 
   .block > .note {

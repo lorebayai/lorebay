@@ -185,6 +185,7 @@ const resultDeliverableFile = z.object({
   agent_id: z.string(),
   agent_name: z.string(),
   size: z.number().int().optional(),
+  version: z.number().int().optional(),
   scanned: z.boolean().optional(),
   link: resultLink.optional(),
   created_at: z.string(),
@@ -231,11 +232,19 @@ const resultVerifiedItem = z.object({
   outcomes: z.array(verifiedOutcome),
 });
 
+const notePassage = z.object({
+  file: z.object({ id: z.string(), key: z.string(), name: z.string() }),
+  version: z.number().int(),
+  lines: z.object({ start: z.number().int(), end: z.number().int() }),
+  quote: z.string(),
+});
+
 const resultOpenNote = z.object({
   kind: z.enum(["note", "watch_for"]),
   text: z.string(),
   if_happens: z.string().nullable(),
   checkpoint: z.string().nullable(),
+  passage: notePassage.nullish(),
 });
 
 const resultConfidence = z.object({

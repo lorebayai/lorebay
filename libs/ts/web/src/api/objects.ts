@@ -214,7 +214,10 @@ export const getFile = {
 export const readFileContent = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
-  input: scope.extend({ file: z.string().min(1) }),
+  input: scope.extend({
+    file: z.string().min(1),
+    v: z.number().int().positive().optional(),
+  }),
   answer: z.unknown(),
   surface: "web_api",
   caller: "web_session",

@@ -106,6 +106,21 @@
   display: block;
 }
 
+.note .quote {
+  display: block;
+  margin-block-end: var(--space-3xs);
+  padding-inline-start: 14px;
+  overflow: hidden;
+  color: var(--color-on-surface-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-inline-start: var(--space-3xs) solid var(--color-outline);
+}
+
+.note .quote[data-pre] {
+  font: var(--type-mono-md);
+}
+
 .note small {
   display: block;
   color: var(--color-on-surface-muted);

@@ -712,6 +712,7 @@ export function projectTask(
     taskHref,
     requestHref,
     downloadUrl,
+    placedNotes,
   }: {
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
@@ -734,6 +735,7 @@ export function projectTask(
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
     downloadUrl?: (fileId: string) => FileRecord["download"];
+    placedNotes?: ReadonlySet<number>;
   },
 ) {
   const isSponsor = isTaskSponsor(task, reader);
@@ -865,7 +867,7 @@ export function projectTask(
             words: completedResult.confidence.reason,
           }
         : undefined,
-      details: projectDetails(completedResult),
+      details: projectDetails(completedResult, placedNotes),
       historyLocations,
       taskRecord: selectedRow
         ? {
@@ -965,7 +967,10 @@ function confidenceLabel(level: "high" | "medium" | "low") {
   return CONFIDENCE_LABELS[level];
 }
 
-function projectDetails(result: TaskResult | null) {
+function projectDetails(
+  result: TaskResult | null,
+  placedNotes?: ReadonlySet<number>,
+) {
   if (!result) {
     return { next: "", decisions: [], deadEnds: [], notes: [] };
   }
@@ -975,8 +980,9 @@ function projectDetails(result: TaskResult | null) {
     deadEnds: result.decisions
       .map((decision) => decision.dead_ends?.trim() ?? "")
       .filter(Boolean),
-    // TODO(#1081): serve the result's text and each note's passage
-    notes: result.open.map(formatOpenNoteDetail),
+    notes: result.open
+      .filter((_, index) => !placedNotes?.has(index))
+      .map(formatOpenNoteDetail),
   };
 }
 

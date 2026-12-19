@@ -1,4 +1,7 @@
 .drawer {
+  --task-row-bleed: 0px;
+  --task-row-padding-inline: 0px;
+
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   inline-size: min(480px, 100vw);

@@ -23,6 +23,8 @@ export interface ReadingNote {
   author: string;
   label?: string;
   shortLabel?: string;
+  quote?: string;
+  quotePre?: boolean;
   words?: string;
   reviewLine?: string;
   date?: string;
@@ -124,30 +126,42 @@ export function PassageNotes({
   );
   return (
     <div className={css.notes}>
-      {items.map(({ author, label, shortLabel, words, date, age }, index) => (
-        <Note
-          key={index}
-          author={author}
-          renderAuthor={renderAuthor}
-          age={age}
-          number={index === 0 ? number : undefined}
-          title={
-            label &&
-            (shortLabel ? (
-              <>
-                <span className={css.fullLabel}>{renderName(label)}</span>
-                <span className={css.shortLabel}>{renderName(shortLabel)}</span>
-              </>
-            ) : (
-              renderName(label)
-            ))
-          }
-          date={date}
-        >
-          {words && <q>{words}</q>}
-          {index === 0 && tools}
-        </Note>
-      ))}
+      {items.map(
+        (
+          { author, label, shortLabel, quote, quotePre, words, date, age },
+          index,
+        ) => (
+          <Note
+            key={index}
+            author={author}
+            renderAuthor={renderAuthor}
+            age={age}
+            number={index === 0 ? number : undefined}
+            title={
+              label &&
+              (shortLabel ? (
+                <>
+                  <span className={css.fullLabel}>{renderName(label)}</span>
+                  <span className={css.shortLabel}>
+                    {renderName(shortLabel)}
+                  </span>
+                </>
+              ) : (
+                renderName(label)
+              ))
+            }
+            date={date}
+          >
+            {quote && (
+              <span className={css.quote} data-pre={quotePre || undefined}>
+                {quote}
+              </span>
+            )}
+            {words && <q>{words}</q>}
+            {index === 0 && tools}
+          </Note>
+        ),
+      )}
     </div>
   );
 }
@@ -181,20 +195,22 @@ export function ResultReader({
   const viewer = useRef<HTMLElement>(null);
   const revealEarlier = useRef(false);
   const honoredRequest = useRef<number | undefined>(undefined);
-  const mode =
-    controlledMode ??
-    (pickedMode?.version === version
-      ? pickedMode.mode
-      : version > 1
-        ? "changes"
-        : "whole");
   const readingDocument = documents.find(({ id }) => id === reading?.fileId);
   const doc =
     fileId === undefined
       ? (readingDocument ?? documents[0])
       : documents.find(({ id }) => id === fileId);
+  const comparable = Boolean(doc) && !doc?.singleVersion;
+  const mode = !comparable
+    ? "whole"
+    : (controlledMode ??
+      (pickedMode?.version === version
+        ? pickedMode.mode
+        : version > 1
+          ? "changes"
+          : "whole"));
   const fileWarning = doc && warning?.(doc.id);
-  const changes = version > 1 && mode === "changes";
+  const changes = version > 1 && mode === "changes" && comparable;
   const unchanged = changes && !doc?.pages.flat().some(blockChanged);
   const places =
     reading?.places.filter((place) => place.fileId === doc?.id) ?? [];
@@ -257,8 +273,10 @@ export function ResultReader({
         `[data-block="${CSS.escape(requestedPlace)}"]`,
       );
     if (place) {
-      place.scrollIntoView({ block: "nearest", behavior: "instant" });
-      place.focus({ preventScroll: true });
+      const target =
+        place.querySelector<HTMLElement>("[data-block-passage]") ?? place;
+      target.scrollIntoView({ block: "nearest", behavior: "instant" });
+      target.focus({ preventScroll: true });
       return;
     }
     viewer.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
@@ -289,7 +307,7 @@ export function ResultReader({
       aria-label={doc.name}
       tabIndex={-1}
     >
-      {modeControl && version > 1 && (
+      {modeControl && version > 1 && comparable && (
         <div className={css.bar}>
           <SegmentedControl
             className={css.modes}
