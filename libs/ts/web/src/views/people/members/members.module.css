@@ -232,6 +232,10 @@ a.row:active:not([aria-current]) {
   gap: var(--space-2xs);
 }
 
+.pane[data-phone] .roleTrigger {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
 .roleChoice,
 .saved {
   display: flex;

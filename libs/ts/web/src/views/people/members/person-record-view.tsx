@@ -591,6 +591,7 @@ function Record({
                 phone ? (
                   <Button
                     ref={picker}
+                    className={styles.roleTrigger}
                     variant="ghost"
                     size="touch"
                     trailingIcon={ChevronRight}
