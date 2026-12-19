@@ -155,6 +155,30 @@ export const CompareTwoVersionsPhone: Story = {
   },
 };
 
+export const CompareAsksCounter: Story = {
+  name: "Compare · asks counter returns to the reader",
+  args: { state: "review" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole("button", { name: "Compare" }));
+    await expect(
+      await view.findByRole("region", { name: "Compare versions" }),
+    ).toBeVisible();
+    await userEvent.click(view.getByRole("button", { name: "2 asks" }));
+    await waitFor(async () => {
+      const reader = await view.findByRole("region", {
+        name: "crew-faq.md",
+      });
+      const ask = reader.querySelector<HTMLElement>('[data-block="a4"]');
+      await expect(
+        view.queryByRole("region", { name: "Compare versions" }),
+      ).not.toBeInTheDocument();
+      await expect(ask).not.toBeNull();
+      await expect(ask).toHaveFocus();
+    });
+  },
+};
+
 export const ReviewVersion1Earlier: Story = {
   name: "Review version 1 · earlier version",
   args: { state: "earlier-version" },

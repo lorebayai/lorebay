@@ -111,7 +111,7 @@ export function AsksCount({ view }: { view: TaskView }) {
           return;
         }
         const first = view.reading?.places[0];
-        if (first) view.selectReadingFile(first.fileId, first.blockId);
+        if (first) view.revealInReader(first.fileId, first.blockId);
       }}
     >
       {count === 1 ? "1 ask" : `${String(count)} asks`}
@@ -286,7 +286,7 @@ export function ResultPage({ view }: { view: TaskView }) {
   const barShown = showsReviewBar(view);
   const select = (id: string) => {
     if (id === SUMMARY) view.closeFilePreview();
-    else if (view.hasResultDocument(id)) view.selectReadingFile(id);
+    else if (view.hasResultDocument(id)) view.revealInReader(id);
     else view.openFilePreview(id);
   };
   const warning = (id: string) => {

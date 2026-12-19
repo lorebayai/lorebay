@@ -917,6 +917,7 @@ export function useTask(
 
   function latest() {
     props.onClearDecisionError?.();
+    setCompareOpen(false);
     rebindReview();
     bringLatest();
   }
@@ -1162,8 +1163,9 @@ export function useTask(
     );
   }
 
-  function selectReadingFile(id: string, place?: string) {
+  function revealInReader(id: string, place?: string) {
     if (!hasResultDocument(id)) return;
+    setCompareOpen(false);
     props.onPreviewFileChange(null);
     props.onResultFileChange(id);
     setReadingRequest((prior) => ({
@@ -1194,6 +1196,7 @@ export function useTask(
   }
 
   function openFilePreview(id: string) {
+    setCompareOpen(false);
     props.onPreviewFileChange(id);
     if (base.kind !== "result" && base.kind !== "delivered") setTab("files");
     else if (!props.embedded) showDetails(!onResultPage(id));
@@ -1208,7 +1211,7 @@ export function useTask(
       return;
     }
     setTab("result");
-    selectReadingFile(id, place);
+    revealInReader(id, place);
   }
 
   return {
@@ -1479,7 +1482,7 @@ export function useTask(
     readingFileRequest:
       readingRequest?.id === resultFile ? readingRequest : undefined,
     openResultFile,
-    selectReadingFile,
+    revealInReader,
   };
 }
 

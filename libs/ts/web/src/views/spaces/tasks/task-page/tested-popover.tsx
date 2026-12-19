@@ -487,7 +487,7 @@ function Evidence({
         className={css.evidence}
         onClick={() => {
           if (onOpenEvidence) onOpenEvidence(file);
-          else view.openFilePreview(file.id);
+          else view.openResultFile(file);
         }}
       >
         <Icon icon={FileText} /> {evidence}
@@ -681,7 +681,7 @@ export function ChecksSummary({
   }
   const openEvidence = (file: FileRecord) => {
     setOpen(false);
-    view.openFilePreview(file.id);
+    view.openResultFile(file);
   };
   const summary = (
     <span className={tested.body}>

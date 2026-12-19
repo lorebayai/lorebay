@@ -151,7 +151,7 @@ function CompactTested({
       return;
     }
     onLeave?.();
-    view.openFilePreview(evidence.id);
+    view.openResultFile(evidence);
   }
 
   return (
