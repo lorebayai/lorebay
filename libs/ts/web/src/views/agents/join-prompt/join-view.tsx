@@ -483,12 +483,6 @@ function ToolList({
       </span>
     </Button>
   );
-  if (!phone && view === "connect")
-    return (
-      <div className={styles.toolList} role="group" aria-label="Tools">
-        {tools.map(choice)}
-      </div>
-    );
   const kinds = [
     { kind: "chat", label: "Chat app" },
     { kind: "coding", label: "Coding tool" },
