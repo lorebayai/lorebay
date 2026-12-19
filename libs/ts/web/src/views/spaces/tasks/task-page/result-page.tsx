@@ -261,13 +261,15 @@ export function ResultPage({ view }: { view: TaskView }) {
       (id) => id && found.some((item) => item.id === id),
     ) ?? fallback;
   const item = found.find(({ id }) => id === selected);
-  const mode: ReadingMode =
-    picked?.version === view.version
+  const canCompare = Boolean(item?.doc && !item.doc.singleVersion);
+  const mode: ReadingMode = !canCompare
+    ? "whole"
+    : picked?.version === view.version
       ? picked.mode
       : view.version > 1
         ? "changes"
         : "whole";
-  const reading = Boolean(item?.doc) && view.version > 1;
+  const reading = canCompare && view.version > 1;
   const onMode = (next: ReadingMode) => {
     setPicked({ version: view.version, mode: next });
   };

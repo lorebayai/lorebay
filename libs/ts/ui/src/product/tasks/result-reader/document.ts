@@ -28,6 +28,8 @@ export interface Doc {
   name: string;
   title: string;
   pages: readonly (readonly Block[])[];
+  /** The file has one version, so its changes cannot be computed. */
+  singleVersion?: boolean;
 }
 
 function changed(text: Text) {

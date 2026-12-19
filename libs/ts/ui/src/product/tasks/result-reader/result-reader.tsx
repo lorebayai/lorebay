@@ -195,20 +195,22 @@ export function ResultReader({
   const viewer = useRef<HTMLElement>(null);
   const revealEarlier = useRef(false);
   const honoredRequest = useRef<number | undefined>(undefined);
-  const mode =
-    controlledMode ??
-    (pickedMode?.version === version
-      ? pickedMode.mode
-      : version > 1
-        ? "changes"
-        : "whole");
   const readingDocument = documents.find(({ id }) => id === reading?.fileId);
   const doc =
     fileId === undefined
       ? (readingDocument ?? documents[0])
       : documents.find(({ id }) => id === fileId);
+  const comparable = Boolean(doc) && !doc?.singleVersion;
+  const mode = !comparable
+    ? "whole"
+    : (controlledMode ??
+      (pickedMode?.version === version
+        ? pickedMode.mode
+        : version > 1
+          ? "changes"
+          : "whole"));
   const fileWarning = doc && warning?.(doc.id);
-  const changes = version > 1 && mode === "changes";
+  const changes = version > 1 && mode === "changes" && comparable;
   const unchanged = changes && !doc?.pages.flat().some(blockChanged);
   const places =
     reading?.places.filter((place) => place.fileId === doc?.id) ?? [];
@@ -303,7 +305,7 @@ export function ResultReader({
       aria-label={doc.name}
       tabIndex={-1}
     >
-      {modeControl && version > 1 && (
+      {modeControl && version > 1 && comparable && (
         <div className={css.bar}>
           <SegmentedControl
             className={css.modes}

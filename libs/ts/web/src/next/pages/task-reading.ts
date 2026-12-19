@@ -123,6 +123,7 @@ export function textDocument(file: DeliverableFile, text: string) {
     name: file.title,
     title: file.title,
     pages: [blocks],
+    singleVersion: true,
   };
   return { doc, starts };
 }
