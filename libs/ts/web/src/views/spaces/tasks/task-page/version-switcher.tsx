@@ -126,6 +126,11 @@ export function VersionSwitcher({
   );
   const switchId = useId();
   const loadingVersion = view.versionPage?.loading;
+  const selectedDoc =
+    view.documents.find(({ id }) =>
+      [view.resultFile, view.previewFile, view.reading?.fileId].includes(id),
+    ) ?? view.documents[0];
+  const comparable = Boolean(selectedDoc && !selectedDoc.singleVersion);
   const latest =
     view.latestVersion ??
     choices.reduce(
@@ -155,7 +160,7 @@ export function VersionSwitcher({
       {choiceTitle(current)}
     </Button>
   );
-  const sheet = view.phone && latest > 1 && view.documents.length > 0 && (
+  const sheet = view.phone && latest > 1 && comparable && (
     <PhoneSheetAction
       variant="secondary"
       className={css.compareAction}
@@ -209,7 +214,7 @@ export function VersionSwitcher({
                 focusOrigin={focusOrigin}
                 onSelect={choose}
               />
-              {view.version > 1 && (
+              {view.version > 1 && comparable && (
                 <div className={css.switchRow}>
                   <label htmlFor={switchId}>Show changes</label>
                   <Switch

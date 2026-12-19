@@ -279,12 +279,7 @@ export function BlockView({
     case "list": {
       const items = block.items.map((item, index) => (
         <li key={index}>
-          <Words
-            text={item}
-            changes={changes}
-            version={version}
-            side={side}
-          />
+          <Words text={item} changes={changes} version={version} side={side} />
         </li>
       ));
       return block.ordered ? (

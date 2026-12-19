@@ -408,6 +408,12 @@ export const ServedPassages: Story = {
         ),
       ).toBeVisible();
     });
+    await expect(
+      canvas.queryByRole("button", { name: "Compare" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("group", { name: "Reading mode" }),
+    ).not.toBeInTheDocument();
     await userEvent.click(canvas.getByRole("button", { name: "Details" }));
     await userEvent.click(
       await page.findByRole("button", { name: /Reviewer notes/u }),

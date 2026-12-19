@@ -234,12 +234,9 @@ export function CompareView({
   onDone: () => void;
 }) {
   const latest = view.latestVersion ?? view.version;
-  const fallbackPair: Pair =
-    view.version > 1 ? [view.version - 1, view.version] : [1, 2];
-  const available = docs.map((doc) => ({
-    doc,
-    pair: normalPair(doc.pair ?? fallbackPair),
-  }));
+  const available = docs.flatMap((doc) =>
+    doc.pair ? [{ doc, pair: normalPair(doc.pair) }] : [],
+  );
   const [pair, setPair] = useState<Pair>(() => initialPair(available, latest));
   const [older, newer] = pair;
   const root = useRef<HTMLDivElement>(null);
