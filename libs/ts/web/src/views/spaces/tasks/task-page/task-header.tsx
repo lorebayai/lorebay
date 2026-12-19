@@ -19,6 +19,36 @@ import { TitleTools, VersionSelect } from "./title-tools";
 import type { TaskView } from "./use-task";
 import css from "./page.module.css";
 
+/** The phone toolbar, a sibling of the header so its sticky range spans the page. */
+export function PhoneHeaderRow({ view }: { view: TaskView }) {
+  if (!view.phone || view.onCloseFocus) return null;
+  const tasksHref = routePath("tasks", {
+    namespace: view.namespace,
+    space: view.spaceSlug,
+  });
+  return (
+    <div className={css.phoneHeaderRow} data-phone-header="">
+      <TaskLink className={css.phoneBack} href={tasksHref}>
+        <Icon icon={ArrowLeft} />
+        <span>Back to Tasks</span>
+      </TaskLink>
+      <span className={css.phoneHeaderActions}>
+        {hasDetails(view) && (
+          <IconButton
+            icon={Info}
+            label="Details"
+            size="touch"
+            onClick={() => {
+              view.setDetailsOpen(true);
+            }}
+          />
+        )}
+        <TitleTools view={view} phoneHeader />
+      </span>
+    </div>
+  );
+}
+
 export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
   const { scene, phone, versionPage } = view;
   const header = useRef<HTMLElement>(null);
@@ -80,34 +110,8 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
     !view.historyRequest &&
     (scene.word === "Working" || scene.word.startsWith("Waiting")) &&
     Boolean(view.returnReason || view.returnTag);
-  const tasksHref = routePath("tasks", {
-    namespace: view.namespace,
-    space: view.spaceSlug,
-  });
-  const phoneHeader = phone && !view.onCloseFocus;
   return (
     <header ref={header} className={css.header}>
-      {phoneHeader && (
-        <div className={css.phoneHeaderRow} data-phone-header="">
-          <TaskLink className={css.phoneBack} href={tasksHref}>
-            <Icon icon={ArrowLeft} />
-            <span>Back to Tasks</span>
-          </TaskLink>
-          <span className={css.phoneHeaderActions}>
-            {hasDetails(view) && (
-              <IconButton
-                icon={Info}
-                label="Details"
-                size="touch"
-                onClick={() => {
-                  view.setDetailsOpen(true);
-                }}
-              />
-            )}
-            <TitleTools view={view} phoneHeader />
-          </span>
-        </div>
-      )}
       <div className={css.titleRow}>
         {view.onCloseFocus ? (
           <>

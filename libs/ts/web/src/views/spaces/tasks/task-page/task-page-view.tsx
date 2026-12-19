@@ -45,7 +45,7 @@ import { PriorVerdict } from "./prior-verdict";
 import { projectTaskFile, taskSourceHref } from "./files-model";
 import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
-import { Header } from "./task-header";
+import { Header, PhoneHeaderRow } from "./task-header";
 import { TaskRequestPager } from "./task-request-controls";
 import {
   AcceptanceAuthorityNotice,
@@ -655,6 +655,7 @@ function TaskPage({
       );
     return (
       <article ref={page} className={css.panelBody} data-task-panel="">
+        <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
         {!view.historyRequest &&
           view.stale &&
@@ -693,6 +694,7 @@ function TaskPage({
 
   const content = (
     <>
+      <PhoneHeaderRow view={view} />
       <Header view={view} />
       {props.spaceBanner}
       {view.stale &&

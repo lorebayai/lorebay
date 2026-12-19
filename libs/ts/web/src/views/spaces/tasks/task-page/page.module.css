@@ -302,6 +302,7 @@
   align-items: center;
   justify-content: space-between;
   margin-inline: calc(-1 * var(--space-xs));
+  margin-block-end: calc(var(--space-xs) - var(--space-sm));
   padding: var(--space-2xs) var(--space-xs);
   background: var(--color-surface);
 }
