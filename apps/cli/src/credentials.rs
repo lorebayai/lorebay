@@ -32,6 +32,12 @@ pub(crate) struct CliSignIn {
     pub namespace: String,
     pub surfaces: Vec<String>,
     pub pending: Vec<PendingWrite>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[builder(default = Vec::new())]
+    pub private_pending: Vec<PrivatePendingWrite>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[builder(default = Vec::new())]
+    pub spaces: Vec<CachedSpace>,
     pub bases: Bases,
     pub token_endpoint: String,
     pub access_token: Secret<String>,
@@ -97,6 +103,48 @@ pub(crate) struct PendingWrite {
     )]
     #[builder(default = None)]
     pub write_target: Option<WriteTarget>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PrivateContextOp {
+    Approve,
+    Decline,
+    Delete,
+    Propose,
+    Set,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PrivateWriteIndex {
+    pub subcommand: PrivateContextOp,
+    pub namespace_id: Uuid,
+    pub space_id: Uuid,
+    pub revision: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub proposal_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PrivatePendingWrite {
+    #[serde(flatten)]
+    pub index: PrivateWriteIndex,
+    pub key: Uuid,
+    pub created_at: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CachedSpace {
+    pub space_slug: String,
+    pub namespace_id: Uuid,
+    pub space_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub space_name: Option<String>,
 }
 
 impl Store {
@@ -189,6 +237,50 @@ impl Store {
             .store(self.clone())
             .sign_in(sign_in)
             .build())
+    }
+
+    pub fn cached_space(&self, sign_in_id: Uuid, slug_or_id: &str) -> Result<Option<CachedSpace>> {
+        let saved = self.read()?;
+        let Some(entry) = saved.sign_ins.iter().find(|entry| entry.id == sign_in_id) else {
+            return Ok(None);
+        };
+        Ok(entry
+            .spaces
+            .iter()
+            .find(|space| {
+                space.space_slug == slug_or_id || space.space_id.to_string() == slug_or_id
+            })
+            .cloned())
+    }
+
+    pub async fn cache_spaces(&self, sign_in_id: Uuid, items: &[CachedSpace]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let _lock = self.lock().await?;
+        let mut saved = self.read()?;
+        let Some(entry) = saved
+            .sign_ins
+            .iter_mut()
+            .find(|entry| entry.id == sign_in_id)
+        else {
+            return Ok(());
+        };
+        let mut changed = false;
+        for item in items {
+            if entry.spaces.iter().any(|existing| existing == item) {
+                continue;
+            }
+            entry.spaces.retain(|existing| {
+                existing.space_id != item.space_id && existing.space_slug != item.space_slug
+            });
+            entry.spaces.push(item.clone());
+            changed = true;
+        }
+        if changed {
+            self.persist(&saved)?;
+        }
+        Ok(())
     }
 
     pub fn read(&self) -> Result<Saved> {

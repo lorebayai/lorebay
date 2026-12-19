@@ -25,7 +25,7 @@ use crate::constants::{
     RESOURCE, SIGN_IN_PATH,
 };
 
-use crate::credentials::{Bases, CliSignIn, Session, Store, now};
+use crate::credentials::{Bases, CliSignIn, PrivateWriteIndex, Session, Store, now};
 use crate::error::{Failure, Result};
 use crate::writes::WriteKey;
 
@@ -210,6 +210,28 @@ impl Http {
                 .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
                 .await?;
         }
+        result
+    }
+
+    pub async fn authorized_private_write(
+        &self,
+        session: &Session,
+        (method, path): (Method, &str),
+        body: Option<&Value>,
+        index: PrivateWriteIndex,
+    ) -> Result<Value> {
+        let store = &session.store;
+        let write = WriteKey::begin_private(store, &session.sign_in, index).await?;
+        let request = ApiRequest::builder()
+            .method(method)
+            .path(path)
+            .body(body)
+            .write(Some(&write))
+            .build();
+        let result = self.execute(session, request).await;
+        write
+            .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+            .await?;
         result
     }
 

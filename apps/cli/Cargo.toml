@@ -13,6 +13,7 @@ name = "lorebay"
 path = "src/main.rs"
 
 [dependencies]
+chrono.workspace = true
 clap.workspace = true
 httpdate.workspace = true
 lorebay-types.workspace = true

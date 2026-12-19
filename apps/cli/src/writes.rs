@@ -4,7 +4,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::constants::{CLI_CREDENTIALS, CONNECTION_EXIT};
-use crate::credentials::{CliSignIn, PendingWrite, Saved, Store, WriteTarget, now};
+use crate::credentials::{
+    CliSignIn, PendingWrite, PrivatePendingWrite, PrivateWriteIndex, Saved, Store, WriteTarget, now,
+};
 use crate::error::{Failure, Result};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -71,6 +73,59 @@ impl WriteKey {
         }))
     }
 
+    pub async fn begin_private(
+        store: &Store,
+        sign_in: &CliSignIn,
+        index: PrivateWriteIndex,
+    ) -> Result<Self> {
+        let _lock = store.lock().await?;
+        let mut saved = store.read()?;
+        let entry = saved
+            .sign_ins
+            .iter_mut()
+            .find(|entry| entry.id == sign_in.id)
+            .ok_or_else(Failure::login_required)?;
+        entry
+            .private_pending
+            .retain(|pending| now().saturating_sub(pending.created_at) < RETENTION_SECONDS);
+        let key = if let Some(pending) = entry
+            .private_pending
+            .iter()
+            .find(|pending| pending.index == index)
+        {
+            pending.key
+        } else {
+            let key = Uuid::now_v7();
+            entry.private_pending.push(
+                PrivatePendingWrite::builder()
+                    .index(index)
+                    .key(key)
+                    .created_at(now())
+                    .build(),
+            );
+            key
+        };
+        store.persist(&saved)?;
+        Ok(Self::builder().sign_in(sign_in.id).key(key).build())
+    }
+
+    pub async fn has_private_pending(
+        store: &Store,
+        sign_in: &CliSignIn,
+        index: &PrivateWriteIndex,
+    ) -> Result<bool> {
+        let _lock = store.lock().await?;
+        let saved = store.read()?;
+        let entry = saved
+            .sign_ins
+            .iter()
+            .find(|entry| entry.id == sign_in.id)
+            .ok_or_else(Failure::login_required)?;
+        Ok(entry.private_pending.iter().any(|pending| {
+            &pending.index == index && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
+        }))
+    }
+
     pub async fn finish(&self, store: &Store, exit: u8) -> Result<()> {
         if exit == CONNECTION_EXIT {
             return Ok(());
@@ -85,6 +140,9 @@ impl WriteKey {
             return Ok(());
         };
         entry.pending.retain(|pending| pending.key != self.key);
+        entry
+            .private_pending
+            .retain(|pending| pending.key != self.key);
         store.persist(&saved)
     }
 

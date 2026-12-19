@@ -210,8 +210,12 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
                 .or_else(|| outcome.body.pointer("/requests/0/removed"))
                 .and_then(Value::as_array)
             {
-                for line in removed.iter().filter_map(Value::as_str) {
-                    hint(line)?;
+                for item in removed {
+                    if let Some(line) = item.as_str() {
+                        hint(line)?;
+                    } else if let Some(line) = format_removed_item(item) {
+                        hint(&line)?;
+                    }
                 }
             }
             if let Some(next) = outcome.next {
@@ -262,6 +266,38 @@ pub(crate) fn help(text: &str) -> Result<()> {
 pub(crate) fn hint(text: &str) -> Result<()> {
     writeln!(io::stderr().lock(), "{}", safe(text))?;
     Ok(())
+}
+
+pub(crate) fn hint_multiline(text: &str) -> Result<()> {
+    writeln!(io::stderr().lock(), "{}", multiline(text))?;
+    Ok(())
+}
+
+pub(crate) fn format_removed_item(item: &Value) -> Option<String> {
+    let field = item.get("field")?.as_str()?;
+    let kind = item.get("kind")?.as_str()?;
+    let count = item.get("count")?.as_u64()?;
+    let line = item.get("line")?.as_u64()?;
+    if field == "summary" {
+        return Some(match (kind, count) {
+            ("hidden", 1) => "1 hidden character removed from the summary.".to_owned(),
+            ("hidden", count) => format!("{count} hidden characters removed from the summary."),
+            ("secret", 1) => "1 secret removed from the summary. Rotate it.".to_owned(),
+            ("secret", count) => format!("{count} secrets removed from the summary. Rotate them."),
+            _ => return None,
+        });
+    }
+    Some(match (kind, count) {
+        ("hidden", 1) => format!("1 hidden character removed on line {line}."),
+        ("hidden", count) => format!("{count} hidden characters removed on line {line}."),
+        ("secret", 1) => {
+            format!("1 secret removed from Personal context on line {line}. Rotate it.")
+        }
+        ("secret", count) => {
+            format!("{count} secrets removed from Personal context on line {line}. Rotate them.")
+        }
+        _ => return None,
+    })
 }
 
 pub(crate) fn confirm(action: &str, target: &str) -> Result<()> {
@@ -368,7 +404,7 @@ fn escape(text: &str, keep: &[char]) -> String {
         .collect()
 }
 
-fn multiline(text: &str) -> String {
+pub(crate) fn multiline(text: &str) -> String {
     escape(text, &['\n', '\t'])
 }
 

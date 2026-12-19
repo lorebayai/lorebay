@@ -2,16 +2,17 @@ use std::io::{self, IsTerminal, Write};
 
 use reqwest::Method;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::addressing::{self, Space};
-use crate::args::{AddedRole, JOIN_PROMPT_TOOLS, SpaceCommand};
+use crate::args::{AddedRole, JOIN_PROMPT_TOOLS, Page, SpaceCommand};
 use crate::constants::{NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
-use crate::credentials::Store;
+use crate::credentials::{CachedSpace, Store};
 use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::output::{Field, Fields, Outcome, shell_word};
 
-use super::{Listing, api_path, list_page};
+use super::{Listing, api_path, page_outcome, read_page};
 
 pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome> {
     match command {
@@ -39,21 +40,7 @@ pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome>
             tool,
             prompt_only,
         } => join_prompt(store, &space, tool, prompt_only).await,
-        SpaceCommand::List(page) => {
-            let session = addressing::resolve_sign_in(store, SPACE_GROUP)?;
-            let namespace = &session.sign_in.namespace;
-            list_page(
-                &session,
-                page,
-                Listing::builder()
-                    .path(api_path(&[NAMESPACES, namespace, SPACES])?)
-                    .command(format!("space list --namespace {}", shell_word(namespace)))
-                    .columns(vec!["Slug", "Name", "About", "Role"])
-                    .fields(vec!["slug", "name", "about", "role"])
-                    .build(),
-            )
-            .await
-        }
+        SpaceCommand::List(page) => list(store, page).await,
         SpaceCommand::RotateJoinCode { space } => rotate_prompt(store, &space).await,
         SpaceCommand::Show { space } => show(store, &space).await,
     }
@@ -63,7 +50,53 @@ pub(super) async fn read(space: &Space) -> Result<Outcome> {
     let body = Http::new()?
         .authorized(&space.session, Method::GET, &space.path(&[])?, None)
         .await?;
+    cache_space_value(&space.session.store, space.session.sign_in.id, &body).await?;
     Ok(space_output(body))
+}
+
+pub(super) fn cached_space_from_value(body: &Value) -> Option<CachedSpace> {
+    let space_slug = body["slug"].as_str()?.to_owned();
+    let namespace_id = Uuid::parse_str(body["namespace"]["id"].as_str()?).ok()?;
+    let space_id = Uuid::parse_str(body["id"].as_str()?).ok()?;
+    let space_name = body["name"].as_str().map(str::to_owned);
+    Some(
+        CachedSpace::builder()
+            .space_slug(space_slug)
+            .namespace_id(namespace_id)
+            .space_id(space_id)
+            .space_name(space_name)
+            .build(),
+    )
+}
+
+async fn cache_space_value(store: &Store, sign_in_id: Uuid, body: &Value) -> Result<()> {
+    if let Some(cached) = cached_space_from_value(body) {
+        store.cache_spaces(sign_in_id, &[cached]).await?;
+    }
+    Ok(())
+}
+
+async fn list(store: &Store, page: Page) -> Result<Outcome> {
+    let session = addressing::resolve_sign_in(store, SPACE_GROUP)?;
+    let namespace = &session.sign_in.namespace;
+    let listing = Listing::builder()
+        .path(api_path(&[NAMESPACES, namespace, SPACES])?)
+        .command(format!("space list --namespace {}", shell_word(namespace)))
+        .columns(vec!["Slug", "Name", "About", "Role"])
+        .fields(vec!["slug", "name", "about", "role"])
+        .build();
+    let body = read_page(&session, &page, &listing).await?;
+    let items: Vec<_> = body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(cached_space_from_value)
+        .collect();
+    session
+        .store
+        .cache_spaces(session.sign_in.id, &items)
+        .await?;
+    page_outcome(&listing, &body)
 }
 
 async fn change(store: &Store, space: &str, request: Value) -> Result<Outcome> {
@@ -76,6 +109,7 @@ async fn change(store: &Store, space: &str, request: Value) -> Result<Outcome> {
             Some(&request),
         )
         .await?;
+    cache_space_value(&space.session.store, space.session.sign_in.id, &body).await?;
     Ok(space_output(body))
 }
 
@@ -90,6 +124,7 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
             Some(&request),
         )
         .await?;
+    cache_space_value(&session.store, session.sign_in.id, &body).await?;
     Ok(space_output(body))
 }
 
