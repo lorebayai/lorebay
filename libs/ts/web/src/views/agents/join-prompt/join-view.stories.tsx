@@ -215,21 +215,38 @@ export const ToolConnectedPhone: Story = {
 export const ConnectionExpired: Story = {
   ...story("connect-expired"),
   name: "Connection expired",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Check connection" }),
+    ).toBeVisible();
+  },
 };
 
 export const ConnectionExpiredPhone: Story = {
   ...story("connect-expired", true),
   name: "Connection expired on a phone",
+  play: ConnectionExpired.play,
 };
 
 export const WaitingForAdmin: Story = {
   ...story("admin-waiting"),
   name: "Waiting for Admin",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Check connection" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Copy link again" }),
+    ).toBeVisible();
+  },
 };
 
 export const WaitingForAdminPhone: Story = {
   ...story("admin-waiting", true),
   name: "Waiting for Admin on a phone",
+  play: WaitingForAdmin.play,
 };
 
 export const PromptCopyRefused: Story = {

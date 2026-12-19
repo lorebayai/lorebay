@@ -855,6 +855,15 @@ export function JoinToolConnection({
     () => new Set<string>(),
   );
   const size = phone && !summary ? "touch" : "lg";
+  const checkAction = tool ? (
+    ownServer ? (
+      <Button size={size} disabled={offline} onClick={onCheck}>
+        Check connection
+      </Button>
+    ) : (
+      <p className={styles.hint}>The connection is checked on that server.</p>
+    )
+  ) : null;
   return (
     <>
       {tool &&
@@ -876,17 +885,7 @@ export function JoinToolConnection({
             summary={summary}
           />
         )}
-      {tool &&
-        connection === "ready" &&
-        (ownServer ? (
-          <Button size={size} disabled={offline} onClick={onCheck}>
-            Check connection
-          </Button>
-        ) : (
-          <p className={styles.hint}>
-            The connection is checked on that server.
-          </p>
-        ))}
+      {tool && connection === "ready" && checkAction}
       {isReleased("admin_links", released) &&
         tool?.kind === "chat" &&
         connection === "admin" && (
@@ -895,6 +894,7 @@ export function JoinToolConnection({
               Waiting for your admin · when it’s added, choose Connect in{" "}
               {tool.label}.
             </p>
+            {checkAction}
             {tool.id === "claude-app" ? (
               <div className={styles.illustration}>
                 <SetupIllustration picture="admin" />
@@ -920,15 +920,7 @@ export function JoinToolConnection({
               ? `Waiting for ${tool.label}…`
               : `Connection expired for ${tool.label}.`}
           </p>
-          {ownServer ? (
-            <Button size={size} disabled={offline} onClick={onCheck}>
-              {connection === "waiting" ? "Check connection" : "Try again"}
-            </Button>
-          ) : (
-            <p className={styles.hint}>
-              The connection is checked on that server.
-            </p>
-          )}
+          {checkAction}
         </section>
       )}
       {tool && connection === "connected" && (
