@@ -294,7 +294,7 @@ export function useJoinControl({
         if (step) {
           setSteps((current) => ({ ...current, [parsed.data]: step }));
         }
-        if (answer.connected_tool === parsed.data) {
+        if (ownServer && answer.connected_tool === parsed.data) {
           setConnection("connected");
           setConnectedTool(parsed.data);
         } else {
@@ -302,7 +302,7 @@ export function useJoinControl({
         }
       })();
     },
-    [currentSpace, failed, namespace.slug, webBase],
+    [currentSpace, failed, namespace.slug, ownServer, webBase],
   );
 
   const onCheck = useCallback(() => {
@@ -392,7 +392,8 @@ export function useJoinControl({
         if (toolId) {
           if (answer.connected_tool) {
             setConnectedTool(answer.connected_tool);
-            if (answer.connected_tool === toolId) setConnection("connected");
+            if (ownServer && answer.connected_tool === toolId)
+              setConnection("connected");
           } else if (toolId === connectedTool) {
             setConnectedTool(null);
             setConnection("ready");
@@ -408,6 +409,7 @@ export function useJoinControl({
       failed,
       memberSpaces,
       namespace.slug,
+      ownServer,
       spaceId,
       toolId,
       webBase,
