@@ -8,7 +8,10 @@ import type {
   JoinTarget,
   JoinTool,
 } from "../views/agents/join-prompt/join-view";
-import type { Request } from "../views/spaces/requests/request";
+import {
+  spaceOnlyTarget,
+  type Request,
+} from "../views/spaces/requests/request";
 
 const namespacePath = routePath("namespace", { namespace: world.org.slug });
 export const agentsHref = `${sampleBases.mcp}/${world.org.slug}`;
@@ -468,11 +471,7 @@ export function rosterSample(mode: string): AgentRecord[] {
               kind: "Approval",
               question: "Can the launch note go to every customer?",
               options: undefined,
-              target: {
-                spaceId: crew.id,
-                section: "tasks",
-                title: launchNote.title,
-              },
+              target: spaceOnlyTarget(crew.id, larkRecord.name, "Approval"),
             },
           }
         : item,
