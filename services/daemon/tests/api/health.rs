@@ -504,6 +504,7 @@ fn expected_migrations() -> Vec<String> {
         "07_create_requests",
         "08_create_files",
         "09_create_events",
+        "10_create_comments",
         "10_create_storage",
         "11_create_http",
         "12_create_jobs",
