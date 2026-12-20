@@ -18,6 +18,15 @@ impl crate::ExportError {
             Self::Caller(error) => return Some(error.problem()),
             Self::Access(error) => return error.problem(),
             Self::Tenant(TenantError::Caller(error)) => return Some(error.problem()),
+            Self::IdempotencyKeyRequired => {
+                return Some(lorebay_http::validation_failed(vec![
+                    InvalidField::builder()
+                        .field("Idempotency-Key")
+                        .code("required")
+                        .detail(self.to_string())
+                        .build(),
+                ]));
+            }
             Self::Running { .. } => lorebay_problem::EXPORT_RUNNING,
             Self::NotStarter { .. } => lorebay_problem::EXPORT_NOT_STARTER,
             Self::NotFound

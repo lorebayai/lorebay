@@ -1,6 +1,6 @@
 use std::io::{Cursor, Read};
 
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
@@ -8,11 +8,12 @@ use zip::ZipArchive;
 
 use super::agent_files::helpers::{complete, registration};
 use super::helpers::{
-    Server, TEST_TIMEOUT, TEST_USERNAME, assert_problem, done_result, list_page, login,
-    namespace_path, namespace_space_path, request,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
+    create_password_session_ok, create_space, done_result, list_page, login, namespace_path,
+    namespace_space_path, password_session, request,
 };
 use super::idempotency::send as send_keyed;
-use super::tasks::helpers::{SPACE, append, create, setup, space_member};
+use super::tasks::helpers::{SPACE, append, create, space_member};
 
 const KNOWLEDGE: &str = "# Release notes\n\nRecord the verified choices.\n";
 const CONTEXT: &str = "Only in my context";
@@ -21,7 +22,7 @@ const PART: usize = 8 * 1024 * 1024;
 
 #[tokio::test]
 async fn create_export_saves_space_zip_for_owner() {
-    let (server, owner, agent) = setup().await;
+    let (server, owner, agent) = setup_exports().await;
     let data = (0..PART + 10)
         .map(|index| (index % 251) as u8)
         .collect::<Vec<_>>();
@@ -31,9 +32,10 @@ async fn create_export_saves_space_zip_for_owner() {
     let exports = namespace_path("/exports");
     let body = json!({"space":SPACE});
     let key = Uuid::now_v7().to_string();
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
     let started = send_keyed(
         &server,
-        &owner,
+        &browser,
         (Method::POST, &exports, &key),
         body.clone(),
     )
@@ -54,7 +56,10 @@ async fn create_export_saves_space_zip_for_owner() {
     assert_eq!(done_result(repeated.json().await.unwrap())["id"], id);
 
     let content = format!("{path}/content");
-    let response = request(&server, &owner, Method::GET, &content, Value::Null).await;
+    let response = browser_request(&server, &browser, Method::GET, &content)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["content-type"], "application/zip");
     assert!(
@@ -67,9 +72,7 @@ async fn create_export_saves_space_zip_for_owner() {
     assert_eq!(ready["size"], bytes.len());
     assert_zip(&bytes, &data, (&knowledge, &task, &file), &requests);
 
-    let ranged = server
-        .internal(Method::GET, &content, "127.0.0.1")
-        .bearer_auth(owner["access_token"].as_str().unwrap())
+    let ranged = browser_request(&server, &browser, Method::GET, &content)
         .header("range", format!("bytes={}-{}", PART - 2, PART + 2))
         .send()
         .await
@@ -80,6 +83,24 @@ async fn create_export_saves_space_zip_for_owner() {
         &bytes[PART - 2..PART + 3]
     );
     server.stop().await;
+}
+
+async fn setup_exports() -> (Server, Value, Value) {
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| config["identity"]["fresh_sign_in_for"] = json!("15m"),
+    )
+    .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let agent = authorize_for(&server, &owner, "Research agent").await;
+    (server, owner, agent)
+}
+
+fn browser_request(server: &Server, tokens: &Value, method: Method, path: &str) -> RequestBuilder {
+    server
+        .internal(method, path, "127.0.0.1")
+        .bearer_auth(tokens["access_token"].as_str().unwrap())
 }
 
 async fn seed_export(
@@ -328,7 +349,7 @@ fn entry(zip: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Vec<u8> {
 
 #[tokio::test]
 async fn create_export_refuses_callers_who_may_not_export() {
-    let (server, owner, agent) = setup().await;
+    let (server, owner, agent) = setup_exports().await;
     let exports = namespace_path("/exports");
     let body = json!({"space":SPACE});
     let bob = login(&server, "bob").await;
@@ -359,16 +380,11 @@ async fn create_export_refuses_callers_who_may_not_export() {
     )
     .await;
     space_member(&server, &owner, Method::PATCH, "owner").await;
-    let started = done_result(
-        record(
-            &server,
-            &owner,
-            (Method::POST, &exports),
-            body,
-            StatusCode::CREATED,
-        )
-        .await,
-    );
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let key = Uuid::now_v7().to_string();
+    let started = send_keyed(&server, &browser, (Method::POST, &exports, &key), body).await;
+    assert_eq!(started.status(), StatusCode::CREATED);
+    let started = done_result(started.json().await.unwrap());
     let path = format!("{exports}/{}", started["id"].as_str().unwrap());
     for target in [&path, &format!("{path}/content")] {
         assert_problem(
@@ -379,6 +395,96 @@ async fn create_export_refuses_callers_who_may_not_export() {
         .await;
     }
     server.stop().await;
+}
+
+#[tokio::test]
+async fn export_start_and_save_take_a_sign_in_given_for_them_when_window_is_zero() {
+    let server =
+        Server::configured(|config| config["identity"]["fresh_sign_in_for"] = json!("0s")).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let exports = namespace_path("/exports");
+    let (started, start_browser) = start_export_at_zero(&server, &browser, &exports).await;
+    let path = format!("{exports}/{}", started["id"].as_str().unwrap());
+    let ready = ready_export(&server, &owner, &path).await;
+    let content = format!("{path}/content");
+    let refused = browser_request(&server, &start_browser, Method::GET, &content)
+        .header("Range", "bytes=0-3")
+        .send()
+        .await
+        .unwrap();
+    let save = assert_problem(
+        refused,
+        StatusCode::FORBIDDEN,
+        "session.fresh_sign_in_required",
+    )
+    .await;
+    let save_browser = sign_in_for_export(&server, &save).await;
+
+    let whole = browser_request(&server, &save_browser, Method::GET, &content)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(whole.status(), StatusCode::OK);
+    let bytes = whole.bytes().await.unwrap();
+    assert_eq!(ready["size"], bytes.len());
+    assert!(bytes.starts_with(b"PK\x03\x04"));
+    let ranged = browser_request(&server, &save_browser, Method::GET, &content)
+        .header("Range", "bytes=0-3")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(ranged.bytes().await.unwrap().as_ref(), &bytes[..4]);
+    server.stop().await;
+}
+
+async fn start_export_at_zero(server: &Server, browser: &Value, exports: &str) -> (Value, Value) {
+    let body = json!({"space": SPACE});
+    let key = Uuid::now_v7().to_string();
+
+    let keyless = browser_request(server, browser, Method::POST, exports)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let invalid = assert_problem(
+        keyless,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(invalid["errors"][0]["field"], "Idempotency-Key");
+    let refused = send_keyed(server, browser, (Method::POST, exports, &key), body.clone()).await;
+    let start = assert_problem(
+        refused,
+        StatusCode::FORBIDDEN,
+        "session.fresh_sign_in_required",
+    )
+    .await;
+    let by_scope = format!("{exports}?space={SPACE}");
+    let absent = browser_request(server, browser, Method::GET, &by_scope)
+        .send()
+        .await
+        .unwrap();
+    assert_problem(absent, StatusCode::NOT_FOUND, "not_found.generic").await;
+
+    let start_browser = sign_in_for_export(server, &start).await;
+    let started = send_keyed(server, &start_browser, (Method::POST, exports, &key), body).await;
+    assert_eq!(started.status(), StatusCode::CREATED);
+    let started = done_result(started.json().await.unwrap());
+    (started, start_browser)
+}
+
+async fn sign_in_for_export(server: &Server, problem: &Value) -> Value {
+    let mut body = password_session(TEST_USERNAME, TEST_PASSWORD);
+    body["fresh_challenge"] = json!(problem["challenge"].as_str().unwrap());
+    let session = server
+        .create_session("127.0.0.1", Some(DEVICE_A), None, body)
+        .await;
+    assert_eq!(session.status(), StatusCode::CREATED);
+    session.json().await.unwrap()
 }
 
 async fn ready_export(server: &Server, owner: &Value, path: &str) -> Value {

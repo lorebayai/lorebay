@@ -54,7 +54,7 @@ pub(crate) struct ExportPath {
     operation_id = "create_export",
     params(
         ("namespace" = String, Path, description = "The namespace slug"),
-        ("Idempotency-Key" = Option<String>, Header),
+        ("Idempotency-Key" = String, Header),
     ),
     request_body = ScopeRequest,
     responses(
@@ -62,7 +62,7 @@ pub(crate) struct ExportPath {
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; session.fresh_sign_in_required; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 408, description = "request.timeout", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "export.running; a refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
@@ -111,7 +111,7 @@ pub(crate) async fn create<S: WebApiState>(
         },
     };
     let export = match write_once(state.library(), call, async |write| {
-        let export = create_export_in(write, &caller, scope).await?;
+        let export = create_export_in(write, &caller, scope, keyed.as_ref()).await?;
         let outcome = RecordedOutcome {
             status: 201,
             result_ids: vec![export.id],
@@ -233,7 +233,7 @@ pub(crate) async fn by_id<S: WebApiState>(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; export.not_starter; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; export.not_starter; session.fresh_sign_in_required; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 408, description = "request.timeout", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
