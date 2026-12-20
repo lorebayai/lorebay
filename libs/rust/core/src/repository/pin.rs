@@ -4,8 +4,8 @@ use chrono::Utc;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, StorageError, covering_tombstones};
 use sea_orm::sea_query::{Alias, CaseStatement, Expr, ExprTrait, OnConflict, Query};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -98,6 +98,10 @@ impl PinRepository<'_> {
 
     pub async fn insert(&self, model: pin::ActiveModel) -> Result<pin::Model, DbErr> {
         pin::Entity::insert(model).exec_with_returning(self.0).await
+    }
+
+    pub async fn update(&self, model: pin::ActiveModel) -> Result<pin::Model, DbErr> {
+        model.update(self.0).await
     }
 
     pub async fn delete_and_compact(&self, row: &pin::Model) -> Result<(), DbErr> {

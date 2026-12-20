@@ -336,16 +336,16 @@ async fn reply_thread(
         .by_number(open.key, number)
         .await?
         .ok_or(CommentError::NotFound)?;
-    let root = match row.thread_id {
-        Some(id) => repo.by_id(open.key, id).await?,
-        None => None,
-    };
-    let mut rows = vec![row];
-    rows.extend(root);
-    open.resolve_comment_versions(tx, &rows, None).await?;
-    let row = &rows[0];
-    if !present_visible(open, row)
-        || (row.thread_id.is_some() && !rows.get(1).is_some_and(|root| open.version_visible(root)))
+    open.resolve_comment_versions(tx, from_ref(&row), None)
+        .await?;
+    if !present_visible(open, &row) {
+        return Err(CommentError::NotFound);
+    }
+    if let Some(id) = row.thread_id
+        && !repo
+            .by_id(open.key, id)
+            .await?
+            .is_some_and(|root| root.thread_id.is_none())
     {
         return Err(CommentError::NotFound);
     }

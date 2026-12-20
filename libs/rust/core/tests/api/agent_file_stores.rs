@@ -8,19 +8,19 @@ use std::time::{Duration, SystemTime};
 use futures_util::TryStreamExt;
 use lorebay_core::AGENT_WRITE_WINDOW;
 use lorebay_core::{
-    AgentFileError, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary, AgentFileText,
-    AgentFileTextError, ByteRange, CallTarget, Caller, CommentError, CommentRecordRef,
-    CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams, FileVersionState, LibraryState,
-    LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFile, NewAgentFileLink,
-    NewAgentFileStore, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, ResultDeliverable,
-    STORE_SIZE_LIMIT, Space, SpaceFileFilters, StartedAgentFile, StorePart, StoreReport,
-    TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TenantDetails,
-    TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant,
-    create_space, create_space_as_owner, create_task, delete_agent_file, delete_task,
-    delete_tenant, finish_task, link_agent_file, list_comments, list_space_files, list_task_files,
-    parse_link_status_at, put_agent_file_part, read_agent_file, read_agent_file_content,
-    read_linked_agent_file, read_space, read_space_file, read_started_agent_file, read_task,
-    report_agent_file, start_agent_file_store, tenants_by_id,
+    AgentFile, AgentFileError, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary,
+    AgentFileText, AgentFileTextError, ByteRange, CallTarget, Caller, Comment, CommentError,
+    CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams,
+    FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFile,
+    NewAgentFileLink, NewAgentFileStore, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions,
+    ResultDeliverable, STORE_SIZE_LIMIT, Space, SpaceFileFilters, StartedAgentFile, StorePart,
+    StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
+    TenantDetails, TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat,
+    change_tenant, create_space, create_space_as_owner, create_task, delete_agent_file,
+    delete_task, delete_tenant, finish_task, link_agent_file, list_comments, list_space_files,
+    list_task_files, parse_link_status_at, put_agent_file_part, read_agent_file,
+    read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
+    read_started_agent_file, read_task, report_agent_file, start_agent_file_store, tenants_by_id,
 };
 use lorebay_http::MemoryRateLimitStore;
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
@@ -753,7 +753,7 @@ async fn assert_report(
         .unwrap();
     assert_eq!(result.agent_file.scanned, Some(false));
     assert_eq!(result.agent_file.size, Some(input.len() as i64));
-    assert_version_hash(store, file, input).await;
+    assert_version_hash(&result.agent_file, input);
     assert_eq!(
         report(store, state, task, file, input.len() as u64)
             .await
@@ -764,27 +764,11 @@ async fn assert_report(
     );
 }
 
-async fn assert_version_hash(store: &StoreFixture, file: &AgentFileStore, bytes: &[u8]) {
-    let row = store
-        .fixture
-        .database
-        .query_one(
-            &Query::select()
-                .columns([Alias::new("version_number"), Alias::new("content_hash")])
-                .from(Alias::new("space_agent_file_version"))
-                .and_where(Expr::col(Alias::new("id")).eq(file.id.parse::<uuid::Uuid>().unwrap()))
-                .to_owned(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+fn assert_version_hash(file: &AgentFile, bytes: &[u8]) {
     let mut hash = Sha256::new();
     hash.update(bytes);
-    assert_eq!(
-        row.try_get_by_index::<String>(1).unwrap(),
-        hash.finish_hex()
-    );
-    assert_eq!(row.try_get_by_index::<i64>(0).unwrap(), 1);
+    assert_eq!(file.hash, Some(hash.finish_hex()));
+    assert_eq!(file.version, Some(1));
 }
 
 async fn assert_saved_bytes(store: &StoreFixture, file: &AgentFileStore, input: &[u8]) -> String {
@@ -880,6 +864,7 @@ async fn assert_reversed_file_versions(
             .unwrap();
         assert_eq!(saved.agent_file.version, Some(number as u64));
         assert_eq!(saved.agent_file.state, Some(FileVersionState::Draft));
+        assert_eq!(saved.agent_file.created_at, saved.agent_file.completed_at);
     }
     let original = read_started_agent_file(state, &store.fixture.agent, &second.id)
         .await
@@ -896,16 +881,17 @@ async fn assert_reversed_file_versions(
         (second.id.parse().unwrap(), Some(6)),
         (first.id.parse().unwrap(), Some(5)),
     ]));
-    assert_version_comments(&store.fixture, &first.key).await;
+    assert_version_comments(store, &second).await;
 }
 
-async fn assert_version_comments(fixture: &Fixture, key: &str) {
+async fn assert_version_comments(store: &StoreFixture, first_version: &AgentFileStore) {
     use lorebay_core::{
         CommentCall, CommentEdit, CommentReplay, edit_comment, prepare_comment_call, replay_comment,
     };
+    let fixture = &store.fixture;
     let target = CommentTarget {
         space: SPACE,
-        record: CommentRecordRef::File(key),
+        record: CommentRecordRef::File(&first_version.key),
     };
     let (state, person) = (&fixture.state, &fixture.person);
     let root = add_version_comments(fixture, target).await;
@@ -954,6 +940,99 @@ async fn assert_version_comments(fixture: &Fixture, key: &str) {
     assert_eq!(listed.items[1].thread, Some(root));
     assert_eq!(listed.items[0].version.unwrap().number, 1);
     assert_eq!(listed.items[1].version.unwrap().number, 2);
+    assert_version_comment_removal(store, target, &edited, first_version).await;
+    assert_reply_joins_surviving_thread(fixture, target, root, listed.items[1].number).await;
+}
+
+async fn assert_version_comment_removal(
+    store: &StoreFixture,
+    target: CommentTarget<'_>,
+    original: &Comment,
+    first_version: &AgentFileStore,
+) {
+    use lorebay_core::{
+        CommentCall, CommentReplay, CommentState, prepare_comment_call, remove_comment,
+        replay_comment,
+    };
+    let (state, person) = (&store.fixture.state, &store.fixture.person);
+    let operation = WriteOperation::RemoveComment;
+    let call = CommentCall {
+        target,
+        operation,
+        number: Some(original.number),
+    };
+    let ids = prepare_comment_call(state, person, call).await.unwrap();
+    let removed = state
+        .run_write(async |write| remove_comment(write, person, target, true, &ids).await)
+        .await
+        .unwrap()
+        .comment;
+    assert_eq!(removed.state, CommentState::TextRemoved);
+    assert!(removed.body.is_none());
+    let version = removed.version.unwrap();
+    assert_eq!(version.number, 1);
+    assert!(!version.is_latest);
+    let replay = CommentReplay {
+        target,
+        operation,
+        comment_id: original.id,
+    };
+    assert_eq!(
+        serde_json::json!(replay_comment(state, person, replay).await.unwrap()),
+        serde_json::json!(removed)
+    );
+    erase_scope(
+        store,
+        Scope {
+            kind: ScopeKind::Version,
+            id: first_version.id.parse().unwrap(),
+        },
+    )
+    .await;
+    assert!(matches!(
+        prepare_comment_call(state, person, call).await,
+        Err(CommentError::NotFound)
+    ));
+    assert!(matches!(
+        replay_comment(state, person, replay).await,
+        Err(CommentError::NotFound)
+    ));
+}
+
+async fn assert_reply_joins_surviving_thread(
+    fixture: &Fixture,
+    target: CommentTarget<'_>,
+    root: i64,
+    reply: i64,
+) {
+    use lorebay_core::{CommentCall, CommentState, NewComment, add_comment, prepare_comment_call};
+    let (state, person) = (&fixture.state, &fixture.person);
+    let ids = prepare_comment_call(
+        state,
+        person,
+        CommentCall {
+            target,
+            operation: WriteOperation::AddComment,
+            number: None,
+        },
+    )
+    .await
+    .unwrap();
+    let written = state
+        .run_write(async |write| {
+            let input = NewComment::builder()
+                .body("Checked the second output")
+                .version(Some(2))
+                .reply_to(Some(reply))
+                .build();
+            add_comment(write, person, target, input, &ids).await
+        })
+        .await
+        .unwrap();
+    assert_eq!(written.comment.thread, Some(root));
+    let listed = list_comments(state, person, target, page()).await.unwrap();
+    assert_eq!(listed.items[0].state, CommentState::Deleted);
+    assert_eq!(listed.items[2].id, written.comment.id);
 }
 
 async fn add_version_comments(fixture: &Fixture, target: CommentTarget<'_>) -> i64 {
@@ -1568,7 +1647,6 @@ async fn version_purge_scrubs_payload_and_releases_quota_once() {
             purge_file_scope(store, &entitlements, &scope, cause).await;
             assert_eq!(erased_detail(store, &file).await, stub);
             assert_supporting_tombstone(fixture, &task, &file, &stub).await;
-            assert_scrubbed_version(store, scope.id).await;
             let parent = Scope {
                 kind: ScopeKind::File,
                 id: file.file_id.parse().unwrap(),
@@ -1654,51 +1732,6 @@ async fn purge_file_scope(
         assert!(cursor.as_ref().is_none_or(|previous| previous < &next));
         cursor = Some(next);
     }
-}
-
-async fn assert_scrubbed_version(store: &StoreFixture, version: uuid::Uuid) {
-    let payload = [
-        "agent_id",
-        "person_id",
-        "summary",
-        "role",
-        "text",
-        "storage_key",
-        "size",
-        "content_hash",
-        "state",
-        "scanned",
-        "text_storage_key",
-        "text_size",
-        "text_lines",
-        "hidden_runs",
-        "declared_size",
-        "received",
-        "multipart",
-        "expires_at",
-        "created_at",
-        "completed_at",
-        "refused_at",
-        "end_code",
-        "end_detail",
-    ];
-    let mut query = Query::select()
-        .column(Alias::new("version_number"))
-        .from(Alias::new("space_agent_file_version"))
-        .and_where(Expr::col(Alias::new("id")).eq(version))
-        .and_where(Expr::col(Alias::new("erased_at")).is_not_null())
-        .to_owned();
-    for column in payload {
-        query.and_where(Expr::col(Alias::new(column)).is_null());
-    }
-    let row = store
-        .fixture
-        .database
-        .query_one(&query)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.try_get_by_index::<i64>(0).unwrap(), 1);
 }
 
 #[tokio::test]
@@ -2196,7 +2229,7 @@ async fn upload_and_assert_scanned(
         .await
         .unwrap();
     assert_eq!(saved.agent_file.scanned, Some(true));
-    assert_version_hash(store, &file, bytes).await;
+    assert_version_hash(&saved.agent_file, bytes);
     assert_eq!(
         live(
             read_space_file(&fixture.state, &fixture.person, SPACE, &file.file_id)

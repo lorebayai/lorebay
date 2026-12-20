@@ -7877,19 +7877,20 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
             ),
             lorebay_storage::Root::new("lorebay")?,
         );
-        let upload = lorebay_core::NewAgentFileStore::builder()
-            .size(4_u64)
-            .file(
-                lorebay_core::NewAgentFile::builder()
-                    .file_name(lorebay_core::AgentFileName::try_from(
-                        "proof.txt".to_owned(),
-                    )?)
-                    .summary(lorebay_core::AgentFileSummary::try_from(
-                        "Proof".to_owned(),
-                    )?)
-                    .build(),
-            )
-            .build();
+        let upload = |name: &str| -> Result<_> {
+            Ok(lorebay_core::NewAgentFileStore::builder()
+                .size(4_u64)
+                .file(
+                    lorebay_core::NewAgentFile::builder()
+                        .file_name(lorebay_core::AgentFileName::try_from(name.to_owned())?)
+                        .summary(lorebay_core::AgentFileSummary::try_from(
+                            "Proof".to_owned(),
+                        )?)
+                        .build(),
+                )
+                .build())
+        };
+        let first_upload = upload("proof.txt")?;
         let file = auth
             .library
             .run_write(async |write| {
@@ -7901,7 +7902,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
                         .path_space(Some("team"))
                         .task_id(task.task_id.expose().as_str())
                         .build(),
-                    upload.clone(),
+                    first_upload,
                 )
                 .await
             })
@@ -7993,6 +7994,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
         );
         assert!(harness.take_records().is_empty());
         assert_eq!(count_delivery_events(&auth.database, org).await?, 0);
+        let blocked_upload = upload("blocked.txt")?;
         for seconds in [10, 59] {
             harness.clock.set(t0 + Duration::from_secs(seconds));
             let response = auth
@@ -8006,7 +8008,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
                             .path_space(Some("team"))
                             .task_id(task.task_id.expose().as_str())
                             .build(),
-                        upload.clone(),
+                        blocked_upload.clone(),
                     )
                     .await
                 })
@@ -8063,6 +8065,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
         .await?;
         assert_eq!(read.files.len(), 1);
         harness.clock.set(t0 + Duration::from_secs(60));
+        let next_upload = upload("next.txt")?;
         let next = auth
             .library
             .run_write(async |write| {
@@ -8074,7 +8077,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
                         .path_space(Some("team"))
                         .task_id(task.task_id.expose().as_str())
                         .build(),
-                    upload,
+                    next_upload,
                 )
                 .await
             })

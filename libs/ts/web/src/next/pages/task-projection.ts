@@ -313,6 +313,7 @@ export interface TaskFileOptions {
     id: string;
     key: string;
     file_name: string;
+    version?: number;
   }) => string | undefined;
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
 }
@@ -730,6 +731,7 @@ export function projectTask(
       id: string;
       key: string;
       file_name: string;
+      version?: number;
     }) => string | undefined;
     waitingRequest?: TaskRequestDetail;
     taskHref?: string;
@@ -1082,13 +1084,17 @@ export function deliverableFiles(
       taskId: task.task_id,
       title: item.title,
       filename: item.title,
-      href: options.fileHref?.(targetPath),
+      href:
+        existing && "version" in existing && existing.version === item.version
+          ? options.fileHref?.(targetPath)
+          : undefined,
       thumbnail:
         kind === "image"
           ? options.fileThumbnail?.({
               id: item.id,
               key: item.key,
               file_name: item.title,
+              version: item.version,
             })
           : undefined,
       kind,

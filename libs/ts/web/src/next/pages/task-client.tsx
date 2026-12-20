@@ -309,7 +309,10 @@ export function TaskClient({
         space: scene.spaceSlug,
         path: name,
       }),
-    fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
+    fileThumbnail: (file) =>
+      file.version === undefined
+        ? spaceFileDownloadHref(webBase, scene, file.id)
+        : downloadUrl(file.id, file.version).url,
     downloadUrl,
     placedNotes: read?.placed,
   });

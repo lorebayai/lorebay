@@ -95,32 +95,40 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         Ok(result)
     }
 
-    pub async fn lock_for_completion(&self, candidate: &Model) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find()
-            .filter(Column::FileId.eq(candidate.file_id))
-            .filter(
-                Condition::any()
-                    .add(Column::Id.eq(candidate.id))
-                    .add(live_drafts()),
-            )
-            .order_by_asc(Column::Id);
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
+    pub async fn lock_for_completion(
+        &self,
+        candidate: &Model,
+        previous: Option<i64>,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut ids = vec![candidate.id];
+        if let Some(number) = previous {
+            ids.extend(
+                Entity::find()
+                    .filter(Column::FileId.eq(candidate.file_id))
+                    .filter(Column::VersionNumber.eq(number))
+                    .filter(live_drafts())
+                    .select_only()
+                    .column(Column::Id)
+                    .into_tuple::<Uuid>()
+                    .one(self.connection)
+                    .await?,
+            );
         }
-        Ok(query
-            .all(self.connection)
+        Ok(self
+            .lock_ids(ids)
             .await?
             .into_iter()
             .find(|row| row.id == candidate.id))
     }
 
-    pub async fn supersede_drafts(&self, file: Uuid) -> Result<(), DbErr> {
+    pub async fn supersede_draft(&self, file: Uuid, number: i64) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(
                 Column::State,
                 Expr::value(FileVersionState::Superseded.as_str()),
             )
             .filter(Column::FileId.eq(file))
+            .filter(Column::VersionNumber.eq(number))
             .filter(live_drafts())
             .exec(self.connection)
             .await?;

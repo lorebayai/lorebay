@@ -586,7 +586,9 @@ async fn persist_completed_file(
     let versions = AgentFileVersionRepository::builder()
         .connection(transaction)
         .build();
-    versions.supersede_drafts(parent.id).await?;
+    if let Some(previous) = parent.latest_version {
+        versions.supersede_draft(parent.id, previous).await?;
+    }
     let row = versions.update(row).await?;
     let mut parent = parent.into_active_model();
     parent.latest_version = Set(row.version_number);
@@ -1681,8 +1683,10 @@ async fn checked_store(
         parent
     };
     let versions = AgentFileVersionRepository::builder().connection(tx).build();
-    let row = if completing && candidate.completed_at.is_none() {
-        versions.lock_for_completion(&candidate).await?
+    let row = if lock && completing && candidate.completed_at.is_none() {
+        versions
+            .lock_for_completion(&candidate, parent.latest_version)
+            .await?
     } else {
         versions.by_id(candidate.id, lock).await?
     }

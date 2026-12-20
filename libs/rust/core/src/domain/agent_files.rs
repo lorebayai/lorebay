@@ -287,9 +287,7 @@ impl AgentFile {
                     .transpose()?,
             )
             .link(None)
-            .created_at(wire_time(stored.created_at.ok_or_else(|| {
-                DbErr::Type("Missing version creation time".into())
-            })?))
+            .created_at(completed_at)
             .completed_at(completed_at)
             .build())
     }
