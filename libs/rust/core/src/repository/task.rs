@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -417,10 +417,22 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        self.query()
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .all(self.connection)
-            .await
+        let unique: Vec<_> = ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                self.query()
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 
     pub async fn page_by_space_id(

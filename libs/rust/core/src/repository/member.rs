@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
@@ -438,12 +438,27 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     }
 
     pub async fn agents_in_spaces(&self, spaces: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::AgentId.is_not_null())
-            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .order_by_asc(Column::SpaceId)
-            .all(self.connection)
-            .await
+        if spaces.is_empty() {
+            return Ok(Vec::new());
+        }
+        let unique: Vec<_> = spaces
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::AgentId.is_not_null())
+                    .filter(Column::SpaceId.is_in(chunk.iter().copied()))
+                    .order_by_asc(Column::SpaceId)
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 
     pub async fn current_agents_in_spaces(
