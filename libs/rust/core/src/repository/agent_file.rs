@@ -380,6 +380,25 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn completed_by_task_and_file_name(
+        &self,
+        task: Uuid,
+        name: &str,
+        after: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TaskId.eq(task))
+            .filter(Column::FileName.eq(name))
+            .filter(Column::LinkAddress.is_null())
+            .filter(Column::CompletedAt.is_not_null())
+            .filter(Column::RefusedAt.is_null())
+            .filter(Column::Number.gt(after))
+            .order_by_asc(Column::Number)
+            .limit(50)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn completed_in_space(
         &self,
         space_id: &str,

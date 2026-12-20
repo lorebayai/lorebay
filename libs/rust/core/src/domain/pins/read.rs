@@ -59,17 +59,7 @@ pub async fn list_pins(
                 }
                 let binding = cursor_binding(format!("pins:{space_id}:{kind:?}"), 1, caller);
                 let anchors = decode_anchors(&binding, page.cursor.as_deref())?;
-                let target = CallTarget::Space(space);
-                let mut readable = Vec::new();
-                for (operation, kinds) in [
-                    ("get_file", &["file", "link"][..]),
-                    ("get_knowledge", &["entry"][..]),
-                ] {
-                    if read_operation_allowed(tx, state, caller, target, operation).await? {
-                        readable.extend_from_slice(kinds);
-                    }
-                }
-                let visible = ranked_pins(space_id, &readable);
+                let visible = visible_pins(tx, state, caller, (space, space_id)).await?;
                 let (count, mut rows) =
                     page_rows(tx, visible, kind, anchors, page.page_size).await?;
                 let next_cursor = next_cursor(&binding, &mut rows, page.page_size);
@@ -106,13 +96,71 @@ fn decode_anchors(
 
 const VISIBLE_PLACE: &str = "visible_place";
 
+pub(super) async fn visible_pins(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    caller: &Caller,
+    (reference, id): (&str, Uuid),
+) -> Result<SelectStatement, PinError> {
+    let mut readable = Vec::new();
+    for (operation, kinds) in [
+        ("get_file", &["file", "link"][..]),
+        ("get_knowledge", &["entry"][..]),
+    ] {
+        if read_operation_allowed(tx, state, caller, CallTarget::Space(reference), operation)
+            .await?
+        {
+            readable.extend_from_slice(kinds);
+        }
+    }
+    Ok(ranked_pins(id, &readable))
+}
+
+pub(super) async fn pin_places(
+    tx: &DatabaseTransaction,
+    visible: SelectStatement,
+    pin_id: Uuid,
+    destination: Option<i64>,
+) -> Result<(i64, Option<i64>, Option<i64>), PinError> {
+    use pin::Column::{Id, Place};
+    let ranked = Alias::new("pins");
+    let place = Expr::col((ranked.clone(), Alias::new(VISIBLE_PLACE)));
+    let query = Query::select()
+        .expr(Expr::col(Asterisk).count())
+        .expr(Expr::case(Expr::col((ranked.clone(), Id)).eq(pin_id), place.clone()).max())
+        .expr(Expr::case(place.eq(destination), Expr::col((ranked.clone(), Place))).max())
+        .from_subquery(visible, ranked)
+        .to_owned();
+    let row = tx
+        .query_one(&query)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Missing pin ranks"))?;
+    Ok((
+        row.try_get_by_index(0)?,
+        row.try_get_by_index(1)?,
+        row.try_get_by_index(2)?,
+    ))
+}
+
+pub(super) async fn render_pin(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    place: i64,
+    row: pin::Model,
+) -> Result<Pin, PinError> {
+    hydrate(tx, caller, &[(place, row)])
+        .await?
+        .pop()
+        .ok_or(PinError::NotFound)
+}
+
 fn ranked_pins(space: Uuid, readable: &[&str]) -> SelectStatement {
     use pin::{Column as P, Entity as Pins};
 
     let keeps_scope =
         |kind, column| Expr::not_exists(non_removal_tombstones(kind, Expr::col((Pins, column))));
     Query::select()
-        .columns([P::Id, P::TargetKind])
+        .columns([P::Id, P::TargetKind, P::Place])
         .expr_window_as(
             Func::cust(Alias::new("row_number")),
             WindowStatement::new().order_by(P::Place, Order::Asc).take(),
@@ -271,7 +319,7 @@ fn resume_place(ranked: &Alias, after: Uuid, next: Option<Uuid>) -> Expr {
     Func::coalesce(choices).into()
 }
 
-fn kind_key(kind: PinTargetKind) -> &'static str {
+pub(super) fn kind_key(kind: PinTargetKind) -> &'static str {
     match kind {
         PinTargetKind::Entry => "entry",
         PinTargetKind::File => "file",

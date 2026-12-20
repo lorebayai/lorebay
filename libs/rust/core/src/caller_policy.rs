@@ -274,6 +274,9 @@ impl Entitlements for AllowAll {
             | WriteOperation::CreateAccount
             | WriteOperation::CreateCliSignIn
             | WriteOperation::AddComment
+            | WriteOperation::AddPin
+            | WriteOperation::MovePin
+            | WriteOperation::RemovePin
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment
             | WriteOperation::CreateKnowledgeEntry

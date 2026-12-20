@@ -41,6 +41,8 @@ pub enum SpaceAccessError {
     NotFound,
     #[error("The space role does not allow this operation")]
     PermissionRequired,
+    #[error("Only Owners and Admins of {space} can pin.")]
+    PinRoleRequired { space: String },
     #[error("{0}")]
     SponsorRemoved(String),
     #[error("The target changed while the operation was being planned")]
@@ -60,7 +62,7 @@ impl SpaceAccessError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Held { .. } => "space.held",
             Self::NotFound => "space.not_found",
-            Self::PermissionRequired => "access.role_not_allowed",
+            Self::PermissionRequired | Self::PinRoleRequired { .. } => "access.role_not_allowed",
             Self::SponsorRemoved(_) => "space.sponsor_removed",
             Self::StalePlan => "server.timeout",
             Self::Tenant(error) => error.code(),

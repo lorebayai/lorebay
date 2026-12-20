@@ -57,6 +57,9 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::CreateAgentSignIn
         | WriteOperation::CreateCliSignIn
         | WriteOperation::AddComment
+        | WriteOperation::AddPin
+        | WriteOperation::MovePin
+        | WriteOperation::RemovePin
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment
         | WriteOperation::CreateKnowledgeEntry

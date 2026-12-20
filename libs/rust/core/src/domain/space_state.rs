@@ -251,6 +251,9 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         AcceptTask
         | AddCheckpoint
         | AddComment
+        | AddPin
+        | MovePin
+        | RemovePin
         | AddMember
         | AddRequestReminders
         | AnswerRequest
@@ -378,6 +381,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | AddCheckpoint
         | AddComment
         | AddMember
+        | AddPin
         | AddRequestReminders
         | AnswerRequest
         | ApprovePersonRequest
@@ -407,6 +411,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | JoinSpace
         | JoinSpaceAsOwner
         | LinkFile
+        | MovePin
         | OkAgent
         | PassPersonRequest
         | RecordRequestPickup
@@ -414,6 +419,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | RegisterAgentFile
         | RejectPersonRequest
         | RemoveAgent
+        | RemovePin
         | RestoreSpace
         | ReturnTask
         | ReviewTask

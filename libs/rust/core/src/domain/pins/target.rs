@@ -1,0 +1,467 @@
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use url::form_urlencoded;
+use uuid::Uuid;
+
+use super::super::agent_files::{completed_file_in_space, file_display_name};
+use super::super::key::{ItemRef, KeyKind, is_key_shaped as key, parse_key};
+use super::super::knowledge::{find_entry_in_space, resolved_display_name};
+use super::super::knowledge_proposals::proposal_visible;
+use super::super::person_requests::request_in_space;
+use super::super::space_access::{
+    AuthorizedSpace, check_caller_namespace, read_operation_allowed, tenant_space,
+};
+use super::super::stored::stored_id;
+use super::super::tasks::task_in_resolved_space;
+use super::{PinError, PinTargetKind};
+use crate::caller_policy::target_space_row;
+use crate::entity::{space_agent_file, space_task};
+use crate::repository::{AgentFileRepository, KnowledgeProposalRepository};
+use crate::{
+    CallTarget, Caller, KnowledgeTarget, LibraryState, OperationHandle, PersonRequest,
+    PersonRequestError, PersonRequestStatus, SpaceAccessError, TaskError, decode_task_id,
+};
+
+pub(super) struct Target {
+    pub kind: PinTargetKind,
+    pub id: Uuid,
+    pub outer: Uuid,
+    pub version: Option<Uuid>,
+    pub name: String,
+}
+
+pub(super) struct Resolver<'a> {
+    pub handle: OperationHandle<'a>,
+    pub state: &'a LibraryState,
+    pub caller: &'a Caller,
+    pub space: &'a AuthorizedSpace,
+    pub space_ref: &'a str,
+}
+
+impl Resolver<'_> {
+    pub async fn add(&self, input: &str, version: Option<i64>) -> Result<Target, PinError> {
+        if input.is_empty() || input.contains('\0') {
+            return Err(PinError::InvalidTarget("Send a valid record target."));
+        }
+        let base = self.state.settings().web_base.trim_end_matches('/');
+        let path = input
+            .strip_prefix(base)
+            .filter(|path| path.starts_with('/'))
+            .unwrap_or(input);
+        let target = if path.starts_with('/') {
+            self.address(path, version).await?
+        } else if key(KeyKind::File, input) || key(KeyKind::Knowledge, input) || is_uuid(input) {
+            match self.record(&record_identifier(input)).await {
+                Err(PinError::NotFound) if is_uuid(input) => {
+                    self.refuse_request_or_proposal(input).await?
+                }
+                other => other?,
+            }
+        } else if key(KeyKind::Task, input) || decode_task_id(input).is_some() {
+            return self.refuse_task(input).await;
+        } else if key(KeyKind::Request, input) {
+            self.request(input).await?;
+            return Err(PinError::NotOffered);
+        } else {
+            self.path(input, true).await?
+        };
+        // TODO(#1181): Refuse a file in an open Knowledge proposal.
+        check_version(target, version)
+    }
+
+    pub async fn record(&self, input: &str) -> Result<Target, PinError> {
+        let id = stored_id(input).is_some();
+        let file = parse_key(KeyKind::File, input).is_some();
+        let entry = parse_key(KeyKind::Knowledge, input).is_some();
+        if !id && !file && !entry {
+            return Err(PinError::InvalidTarget("Send a record key or ID."));
+        }
+        if id || file {
+            match self.file(input).await {
+                Err(PinError::NotFound) if id => {}
+                found => return found,
+            }
+        }
+        if id || entry {
+            match self
+                .entry(KnowledgeTarget::new(None, Some(input.to_owned())))
+                .await
+            {
+                Err(PinError::NotFound) if id => {}
+                found => return found,
+            }
+        }
+        Err(PinError::NotFound)
+    }
+
+    async fn refuse_request_or_proposal(&self, input: &str) -> Result<Target, PinError> {
+        match self.proposal(input).await {
+            Err(PinError::NotFound) => {
+                self.request(input).await?;
+                Err(PinError::NotOffered)
+            }
+            refusal => refusal,
+        }
+    }
+
+    async fn address(&self, path: &str, version: Option<i64>) -> Result<Target, PinError> {
+        let path = path.split_once('#').map_or(path, |(path, _)| path);
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        let path = path.trim_start_matches('/');
+        let tx = self.handle.transaction();
+        if let Some(token) = path.strip_prefix("s/") {
+            let target = CallTarget::ShortLink(token);
+            if self.allowed(target, "get_link").await?
+                && target_space_row(tx, self.caller, target)
+                    .await?
+                    .is_some_and(|space| space.id == self.space.space.id)
+            {
+                return Err(PinError::NotOffered);
+            }
+            return Err(PinError::NotFound);
+        }
+        // TODO(#1181): Resolve /f/ and /k/ record short links.
+        let route: Vec<_> = path.splitn(4, '/').collect();
+        let [namespace, space, kind, value] = route.as_slice() else {
+            return Err(PinError::NotFound);
+        };
+        check_caller_namespace(tx, self.caller, namespace)
+            .await
+            .map_err(SpaceAccessError::from)?;
+        if tenant_space(tx, self.caller, space).await?.0.id != self.space.space.id {
+            return Err(PinError::NotFound);
+        }
+        let value = decode_address_value(value)
+            .ok_or(PinError::InvalidTarget("Send a valid record address."))?;
+        let value = value.as_str();
+        match *kind {
+            "files" => {
+                let version = address_version(query, version)?;
+                let target = if key(KeyKind::File, value) || is_uuid(value) {
+                    self.file(&record_identifier(value)).await?
+                } else {
+                    self.path(value, false).await?
+                };
+                check_version(target, version)
+            }
+            "knowledge" => {
+                if let Some(proposal) = value.strip_prefix("proposals/") {
+                    return self.proposal(proposal).await;
+                }
+                let reference = if key(KeyKind::Knowledge, value) {
+                    value.to_ascii_uppercase()
+                } else {
+                    value.to_owned()
+                };
+                self.entry(KnowledgeTarget::from_reference(reference)).await
+            }
+            "tasks" => self.refuse_task(value).await,
+            "requests" => {
+                self.request(value).await?;
+                Err(PinError::NotOffered)
+            }
+            _ => Err(PinError::NotFound),
+        }
+    }
+
+    async fn path(&self, path: &str, include_entry: bool) -> Result<Target, PinError> {
+        let mut found = match path.split_once('/') {
+            Some((task, name)) if key(KeyKind::Task, task) => self.named_files(task, name).await?,
+            _ => Vec::new(),
+        };
+        if include_entry {
+            match self
+                .entry(KnowledgeTarget::new(Some(path.to_owned()), None))
+                .await
+            {
+                Ok(entry) => found.push(entry),
+                Err(PinError::NotFound) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if found.len() > 1 {
+            return Err(PinError::InvalidTarget(
+                "More than one record matches. Use its key or ID.",
+            ));
+        }
+        found.pop().ok_or(PinError::NotFound)
+    }
+
+    async fn named_files(&self, task: &str, name: &str) -> Result<Vec<Target>, PinError> {
+        if !self.allowed_in_space("get_file").await? {
+            return Ok(Vec::new());
+        }
+        let task = match self.task(task).await {
+            Err(PinError::NotFound) => return Ok(Vec::new()),
+            other => other?,
+        };
+        let files = AgentFileRepository::builder()
+            .connection(self.handle.transaction())
+            .build();
+        let mut found = Vec::new();
+        let mut after = 0;
+        while found.len() < 2 {
+            let rows = files
+                .completed_by_task_and_file_name(task.id, name, after)
+                .await?;
+            let Some(last) = rows.last() else { break };
+            after = last.number;
+            let scopes: Vec<_> = rows.iter().flat_map(|file| file_scopes(file.id)).collect();
+            let hidden = self.hidden(&scopes).await?;
+            let remaining = 2 - found.len();
+            found.extend(
+                rows.into_iter()
+                    .filter(|row| hidden.iter().all(|scope| scope.id != row.id))
+                    .take(remaining)
+                    .map(file_target),
+            );
+        }
+        Ok(found)
+    }
+
+    async fn file(&self, input: &str) -> Result<Target, PinError> {
+        if !self.allowed_in_space("get_file").await? {
+            return Err(PinError::NotFound);
+        }
+        let file = completed_file_in_space(
+            self.handle.transaction(),
+            self.space.space.id,
+            ItemRef::parse(KeyKind::File, input),
+        )
+        .await?
+        .ok_or(PinError::NotFound)?;
+        let [file_scope, version_scope] = file_scopes(file.id);
+        let mut scopes = vec![scope(ScopeKind::Record, file.task_id), file_scope];
+        scopes.extend(file.link_address.is_none().then_some(version_scope));
+        self.require_live(&scopes).await?;
+        Ok(file_target(file))
+    }
+
+    async fn entry(
+        &self,
+        target: Result<KnowledgeTarget, crate::KnowledgeInputError>,
+    ) -> Result<Target, PinError> {
+        let target = target.map_err(|_| PinError::NotFound)?;
+        if !self.allowed_in_space("get_knowledge").await? {
+            return Err(PinError::NotFound);
+        }
+        let entry = find_entry_in_space(
+            self.handle.transaction(),
+            &self.space.space.id.to_string(),
+            &target,
+        )
+        .await?
+        .filter(|entry| entry.latest_version.is_some() && entry.deleted_at.is_none())
+        .ok_or(PinError::NotFound)?;
+        self.require_live(&[scope(ScopeKind::Record, entry.id)])
+            .await?;
+        Ok(Target {
+            kind: PinTargetKind::Entry,
+            id: entry.id,
+            outer: entry.id,
+            version: None,
+            name: resolved_display_name(&entry),
+        })
+    }
+
+    async fn task(&self, input: &str) -> Result<space_task::Model, PinError> {
+        let normalized = if key(KeyKind::Task, input) {
+            input.to_ascii_uppercase()
+        } else {
+            input.to_owned()
+        };
+        let task = task_in_resolved_space(
+            self.handle.transaction(),
+            self.caller,
+            &self.space.space,
+            &normalized,
+        )
+        .await
+        .map_err(|error| match error {
+            TaskError::NotFound | TaskError::Access(crate::TaskAccessError::NotFound) => {
+                PinError::NotFound
+            }
+            other => PinError::Internal(other.into()),
+        })?;
+        self.require_live(&[scope(ScopeKind::Record, task.id)])
+            .await?;
+        Ok(task)
+    }
+
+    async fn refuse_task(&self, input: &str) -> Result<Target, PinError> {
+        if !self.allowed_in_space("get_task").await? {
+            return Err(PinError::NotFound);
+        }
+        self.task(input).await?;
+        Err(PinError::NotOffered)
+    }
+
+    async fn request(&self, input: &str) -> Result<PersonRequest, PinError> {
+        if !self.allowed_in_space("get_request").await? {
+            return Err(PinError::NotFound);
+        }
+        let key = record_identifier(input);
+        let (request, _) = request_in_space(
+            (self.handle, self.state),
+            self.caller,
+            self.space_ref,
+            ItemRef::parse(KeyKind::Request, &key),
+        )
+        .await
+        .map_err(|error| match error {
+            PersonRequestError::NotFound
+            | PersonRequestError::Access(
+                SpaceAccessError::NotFound | SpaceAccessError::PermissionRequired,
+            )
+            | PersonRequestError::Caller(crate::CallerError::Refused(_)) => PinError::NotFound,
+            other => PinError::Internal(other.into()),
+        })?;
+        self.require_live(&[scope(
+            ScopeKind::Record,
+            Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?,
+        )])
+        .await?;
+        Ok(request)
+    }
+
+    async fn proposal(&self, input: &str) -> Result<Target, PinError> {
+        let proposals = KnowledgeProposalRepository::builder()
+            .connection(self.handle.transaction())
+            .build();
+        let space = self.space.space.id;
+        let child = proposals
+            .in_space(space, &record_identifier(input))
+            .await?
+            .ok_or(PinError::NotFound)?;
+        let request = self.request(&child.request_id.to_string()).await?;
+        let visible = request
+            .details
+            .proposals
+            .iter()
+            .find(|proposal| proposal.id == child.id.to_string())
+            .ok_or(PinError::NotFound)?;
+        if visible.status == PersonRequestStatus::Pending {
+            let open = proposals
+                .open_meta(space, child.id)
+                .await?
+                .ok_or(PinError::NotFound)?;
+            if !self.allowed_in_space("list_knowledge_proposals").await?
+                || !proposal_visible(self.space.role, open.entry_rule || open.new_rule.is_some())
+            {
+                return Err(PinError::NotFound);
+            }
+        }
+        self.require_live(&[
+            scope(ScopeKind::Record, child.id),
+            scope(ScopeKind::Record, child.knowledge_id),
+        ])
+        .await?;
+        Err(PinError::NotOffered)
+    }
+
+    async fn allowed_in_space(&self, operation: &'static str) -> Result<bool, PinError> {
+        self.allowed(CallTarget::Space(self.space_ref), operation)
+            .await
+    }
+
+    async fn allowed(
+        &self,
+        target: CallTarget<'_>,
+        operation: &'static str,
+    ) -> Result<bool, PinError> {
+        Ok(read_operation_allowed(
+            self.handle.transaction(),
+            self.state,
+            self.caller,
+            target,
+            operation,
+        )
+        .await?)
+    }
+
+    async fn hidden(&self, scopes: &[Scope]) -> Result<Vec<Scope>, PinError> {
+        Ok(covering_tombstones(self.handle.transaction(), scopes)
+            .await
+            .map_err(anyhow::Error::from)?
+            .into_iter()
+            .filter(|row| row.cause != ErasureCause::Removal)
+            .map(|row| row.scope)
+            .collect())
+    }
+
+    async fn require_live(&self, scopes: &[Scope]) -> Result<(), PinError> {
+        if !self.hidden(scopes).await?.is_empty() {
+            return Err(PinError::NotFound);
+        }
+        Ok(())
+    }
+}
+
+fn file_target(file: space_agent_file::Model) -> Target {
+    let is_file = file.link_address.is_none();
+    Target {
+        kind: if is_file {
+            PinTargetKind::File
+        } else {
+            PinTargetKind::Link
+        },
+        id: file.id,
+        outer: file.task_id,
+        version: is_file.then_some(file.id),
+        name: file_display_name(&file),
+    }
+}
+
+fn scope(kind: ScopeKind, id: Uuid) -> Scope {
+    Scope { kind, id }
+}
+
+fn file_scopes(id: Uuid) -> [Scope; 2] {
+    [scope(ScopeKind::File, id), scope(ScopeKind::Version, id)]
+}
+
+fn record_identifier(input: &str) -> String {
+    Uuid::parse_str(input).map_or_else(|_| input.to_ascii_uppercase(), |id| id.to_string())
+}
+
+fn is_uuid(input: &str) -> bool {
+    Uuid::parse_str(input).is_ok()
+}
+
+fn address_version(query: &str, mut version: Option<i64>) -> Result<Option<i64>, PinError> {
+    for (_, value) in form_urlencoded::parse(query.as_bytes()).filter(|(key, _)| key == "v") {
+        let number = value
+            .parse::<i64>()
+            .ok()
+            .filter(|number| *number > 0)
+            .ok_or(PinError::InvalidVersion)?;
+        if version.is_some_and(|version| version != number) {
+            return Err(PinError::InvalidVersion);
+        }
+        version = Some(number);
+    }
+    Ok(version)
+}
+
+fn check_version(target: Target, version: Option<i64>) -> Result<Target, PinError> {
+    if version.is_some_and(|number| number != 1 || target.version.is_none()) {
+        return Err(PinError::NotFound);
+    }
+    Ok(target)
+}
+
+fn decode_address_value(value: &str) -> Option<String> {
+    let mut parts = value.split('%');
+    let mut decoded = parts.next()?.as_bytes().to_vec();
+    for part in parts {
+        let hex = part.get(..2)?;
+        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        decoded.push(u8::from_str_radix(hex, 16).ok()?);
+        decoded.extend_from_slice(part.get(2..)?.as_bytes());
+    }
+    if decoded.is_empty() || decoded.contains(&0) {
+        return None;
+    }
+    String::from_utf8(decoded).ok()
+}

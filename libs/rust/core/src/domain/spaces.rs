@@ -1131,6 +1131,13 @@ pub async fn authorize_repeat(
                     reach_space(handle, caller, slug).await?;
                     return Ok(());
                 }
+                RepeatAccess::Pin => {
+                    let CallTarget::Space(space) = target else {
+                        return Err(SpaceAccessError::NotFound.into());
+                    };
+                    super::pins::authorize_pin_write(handle, caller, space).await?;
+                    return Ok(());
+                }
                 RepeatAccess::Export => {
                     return super::exports::authorize_export_repeat(state, handle, caller, target)
                         .await;
@@ -1491,6 +1498,7 @@ pub async fn create_space_for_agent(
 enum RepeatAccess {
     Export,
     PersonalContext(super::personal_context::PersonalContextAction),
+    Pin,
     Reach,
     Roles(&'static [SpaceRole]),
 }
@@ -1502,7 +1510,7 @@ enum RepeatAccess {
 fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAccess, CallerError> {
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
-        AcceptTask, AddCheckpoint, AddComment, AddExportContents, AddMember, AddPerson,
+        AcceptTask, AddCheckpoint, AddComment, AddExportContents, AddMember, AddPerson, AddPin,
         AddRequestReminders, AnswerRequest, ApprovePersonRequest, ApprovePersonalContextProposal,
         ApproveRequest, ArchiveSpace, AskApproval, AskQuestion, BindAgentSession, CancelTask,
         ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings,
@@ -1517,14 +1525,18 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
         DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn,
         EditComment, EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile,
-        MarkInboxRead, MarkUnusedAgentSignIn, OkAgent, PassPersonRequest, ProposePersonalContext,
-        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
-        RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson, RestoreSpace, ReturnTask,
-        ReviewTask, RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        MarkInboxRead, MarkUnusedAgentSignIn, MovePin, OkAgent, PassPersonRequest,
+        ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile,
+        RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson, RemovePin,
+        RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest, RollBackKnowledgeEntry,
+        RotateJoinCode, RuleKnowledge, SetPersonalContext, StartTask, SubmitPersonRequest,
+        VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
+        AddPin | MovePin | RemovePin => {
+            caller.person()?;
+            Ok(RepeatAccess::Pin)
+        }
         ArchiveSpace | RestoreSpace => {
             caller.person()?;
             Ok(RepeatAccess::Roles(&[SpaceRole::Owner]))
