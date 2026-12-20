@@ -737,6 +737,12 @@ pub(crate) enum SpaceCommand {
         #[arg(long, value_enum, help = "Default role for joining agents")]
         agent_role: Option<AddedRole>,
     },
+    /// Join a space as an Owner through reach.
+    JoinAsOwner {
+        space: String,
+        #[arg(long, help = "Confirm after printing the preview")]
+        yes: bool,
+    },
     /// Read the current prompt for bringing an agent into a space.
     JoinPrompt {
         space: String,
@@ -745,7 +751,7 @@ pub(crate) enum SpaceCommand {
         #[arg(long, help = "Print only the text to paste to your agent")]
         prompt_only: bool,
     },
-    /// List one page of your spaces.
+    /// List one page of spaces you can find.
     List(Page),
     /// Rotate the space join code; existing members stay in.
     RotateJoinCode { space: String },

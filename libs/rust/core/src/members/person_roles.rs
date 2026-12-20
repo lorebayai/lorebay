@@ -7,6 +7,7 @@ use crate::entity::{member, space_person};
 pub(crate) struct PersonMemberRoles {
     own: SpaceRole,
     authorized: SpaceRole,
+    through_reach: bool,
 }
 
 impl PersonMemberRoles {
@@ -19,6 +20,14 @@ impl PersonMemberRoles {
         Ok(Self {
             own,
             authorized: own.capped(cap),
+            through_reach: false,
+        })
+    }
+
+    pub(crate) fn of_reach_join(person: &space_person::Model) -> Result<Self, DbErr> {
+        Ok(Self {
+            through_reach: true,
+            ..Self::of(person, SpaceRole::Owner)?
         })
     }
 
@@ -30,9 +39,14 @@ impl PersonMemberRoles {
         self.authorized
     }
 
+    pub(crate) fn through_reach(self) -> bool {
+        self.through_reach
+    }
+
     pub(crate) fn set_on(self, model: &mut member::ActiveModel) {
         model.own_role = Set(self.own().as_str().to_owned());
         model.role = Set(self.authorized().as_str().to_owned());
+        model.through_reach = Set(self.through_reach());
     }
 }
 

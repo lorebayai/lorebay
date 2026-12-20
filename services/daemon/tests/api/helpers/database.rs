@@ -32,6 +32,29 @@ pub async fn grant_org_admin(server: &Server, person: &Value, username: &str) {
     promote_person_admin(&server.directory, id).await;
 }
 
+pub async fn grant_reach(server: &Server, person: &Value, username: &str) {
+    let people = list_page(server, person, &namespace_path("/people"), &[]).await;
+    let id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == username)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let database = server.directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_person"))
+                .value(Alias::new("reach"), true)
+                .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(id).unwrap()))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+}
+
 pub struct Directory {
     directory: TempDir,
     listener: TcpListener,

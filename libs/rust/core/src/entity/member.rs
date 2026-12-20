@@ -28,6 +28,7 @@ pub struct Model {
     pub role: String,
     #[sea_orm(column_type = "Text")]
     pub own_role: String,
+    pub through_reach: bool,
     pub admitted_at: Option<DateTimeWithTimeZone>,
     pub removed_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]

@@ -401,6 +401,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
         WriteOperation::JoinSpace => "JoinSpace",
+        WriteOperation::JoinSpaceAsOwner => "JoinSpaceAsOwner",
         WriteOperation::LinkFile => "LinkFile",
         WriteOperation::MarkInboxRead => "MarkInboxRead",
         WriteOperation::MarkUnusedAgentSignIn => "MarkUnusedAgentSignIn",
@@ -491,6 +492,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
         WriteOperation::FinishTask => Some(TASK_FINISHED),
         WriteOperation::JoinSpace => None,
+        WriteOperation::JoinSpaceAsOwner => None,
         WriteOperation::LinkFile => Some(FILE_LINKED),
         WriteOperation::MarkInboxRead => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
@@ -643,6 +645,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::EndAbandonedStores
         | WriteOperation::FinishTask
         | WriteOperation::JoinSpace
+        | WriteOperation::JoinSpaceAsOwner
         | WriteOperation::LinkFile
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkUnusedAgentSignIn
@@ -747,6 +750,11 @@ async fn complete(
             member_moment(event);
             Ok(())
         }
+        MEMBER_JOINED | MEMBER_CHANGED
+            if event.metadata.get("reach") == Some(&Value::Bool(true)) =>
+        {
+            reach_join_moment(transaction, event).await
+        }
         MEMBER_CHANGED => {
             if made_owner_or_viewer(transaction, event).await? {
                 member_moment(event);
@@ -776,6 +784,26 @@ async fn complete(
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
+}
+
+async fn reach_join_moment(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
+    let space_id = event
+        .refs
+        .space_id
+        .context("a reach join names its space")?;
+    let tenant_id = event.tenant_id.context("a reach join names its tenant")?;
+    let actor = event.actor.as_ref().map(|actor| actor.person_id);
+    event.recipients = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(&tenant_id.to_string(), &space_id.to_string())
+        .await?
+        .into_iter()
+        .filter(|member| matches!(member.role.as_str(), "owner" | "admin"))
+        .filter(|member| Some(member.account_id) != actor)
+        .map(|member| member.account_id)
+        .collect();
+    Ok(())
 }
 
 // Carries the task's Base32 public ID on the event so it survives physical task deletion.

@@ -4,7 +4,7 @@ import type { DecisionReview } from "../../api/decision-review";
 import type { ReviewEvidence } from "../../api/goal-confirmation";
 
 import { getInboxCounts, listInbox } from "../../api/notifications";
-import { getGoal, getKnowledge, getSpace, getTask } from "../../api/objects";
+import { getGoal, getKnowledge, getTask } from "../../api/objects";
 import {
   getInboxNamespaceRequest,
   getInboxRequest,
@@ -16,6 +16,7 @@ import {
 import { readTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
+import { readSpace } from "../../server/space";
 import { duplicateStoredFileNames } from "./files-data";
 import { readKnowledgeBatch } from "./knowledge-batch";
 import { deliverableFiles } from "./task-projection";
@@ -277,7 +278,7 @@ export async function readAuthorizedSpace(
   namespace: string,
   space: NonNullable<InboxRequestAddress["space"]>,
 ) {
-  const record = await call(getSpace, { namespace, space: space.slug });
+  const record = await readSpace(namespace, space.slug);
   if (space.id !== record.id || space.slug !== record.slug) invalidProjection();
   return record;
 }

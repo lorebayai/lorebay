@@ -1653,6 +1653,7 @@ get /v1/namespaces/{namespace}/spaces/{space}/files/{file} web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/files/{file}/content web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/join web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/join-as-owner web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/join-prompt web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/knowledge web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge web_api public

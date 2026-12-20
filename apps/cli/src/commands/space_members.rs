@@ -137,7 +137,7 @@ async fn remove(
     Ok(Outcome::completion_with_body(body, "Member removed."))
 }
 
-fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result<()> {
+pub(super) fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result<()> {
     if matches!(mode, OutputMode::Json) {
         if yes || io::stdin().is_terminal() {
             writeln!(io::stderr().lock(), "{}", json!({"preview": preview}))?;
@@ -221,8 +221,19 @@ fn member_field(item: &Value, field: &str) -> String {
             })
             .collect::<Vec<_>>()
             .join(", "),
-        "role" if cap_lowers_role(item) => super::spaces::cap_label(&item["space_role_cap"])
-            .unwrap_or_else(|| super::display_field(item, field)),
+        "role" => {
+            let role = if cap_lowers_role(item) {
+                super::spaces::cap_label(&item["space_role_cap"])
+                    .unwrap_or_else(|| super::display_field(item, field))
+            } else {
+                super::display_field(item, field)
+            };
+            if item["through_reach"] == true {
+                format!("{role} · through reach")
+            } else {
+                role
+            }
+        }
         _ => item[field].as_str().unwrap_or_default().to_owned(),
     }
 }

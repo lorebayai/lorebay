@@ -480,6 +480,7 @@ pub(super) enum Member {
     State,
     Table,
     TenantId,
+    ThroughReach,
     UpdatedAt,
 }
 

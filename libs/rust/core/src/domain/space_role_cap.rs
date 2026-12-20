@@ -297,7 +297,7 @@ async fn plan_cap_change(
             continue;
         };
         let from = parse_role(&member.role)?;
-        let roles = PersonMemberRoles::of(person, parse_role(&member.own_role)?)?;
+        let roles = roles_under_cap(person, member)?;
         let successors = if from == SpaceRole::Owner && roles.authorized() != SpaceRole::Owner {
             successor_people(&members.iter().collect::<Vec<_>>(), &people, person.id)
                 .unwrap_or_default()
@@ -320,6 +320,17 @@ async fn plan_cap_change(
         roster,
         people,
     })
+}
+
+fn roles_under_cap(
+    person: &space_person::Model,
+    member: &member::Model,
+) -> Result<PersonMemberRoles, DbErr> {
+    if member.through_reach {
+        PersonMemberRoles::of_reach_join(person)
+    } else {
+        PersonMemberRoles::of(person, parse_role(&member.own_role)?)
+    }
 }
 
 async fn preview_change(

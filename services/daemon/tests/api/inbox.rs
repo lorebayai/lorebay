@@ -460,12 +460,21 @@ async fn get_inbox(server: &Server, bearer: &str, path: &str) -> Result<Value> {
 }
 
 async fn wait_for_inbox_item(server: &Server, bearer: &str, path: &str) -> Result<Value> {
+    wait_for_inbox_update(server, bearer, path, |_| true).await
+}
+
+pub(super) async fn wait_for_inbox_update(
+    server: &Server,
+    bearer: &str,
+    path: &str,
+    matches: impl Fn(&Value) -> bool,
+) -> Result<Value> {
     timeout(TEST_TIMEOUT, async {
         loop {
             let page = get_inbox(server, bearer, path).await?;
             if page["items"]
                 .as_array()
-                .is_some_and(|items| !items.is_empty())
+                .is_some_and(|items| items.iter().any(&matches))
             {
                 return Ok::<_, anyhow::Error>(page);
             }

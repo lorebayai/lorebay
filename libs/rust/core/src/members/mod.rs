@@ -4,6 +4,7 @@ use crate::{Membership, MembershipPage, OperationHandle, SpaceRole, TenantError}
 
 pub use crate::repository::SpaceMemberCounts;
 pub use create_space::{create_space_as_owner, create_space_as_owner_in};
+pub use reach::{ReachJoin, join_space_as_owner_in};
 pub use rules::{
     AgentRemovalPreview, MemberAddition, MemberRemovalPreview, PassingRequestsPreview,
     PreviewPerson, RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentIdentity,
@@ -51,6 +52,7 @@ pub async fn read_memberships(
 
 mod create_space;
 mod person_roles;
+mod reach;
 mod rules;
 
 mod departure;
