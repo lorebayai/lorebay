@@ -196,7 +196,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       await session.cli.run("task", "show", done.key, "--space", space.slug),
     );
     const abandoned = await start("Outdated research");
-    const lease = target.facts.taskClaimLeaseMs ?? 1_800_000;
+    const lease = target.facts.timers.claim_lease;
     test.setTimeout(lease + 120_000);
     await expect
       .poll(

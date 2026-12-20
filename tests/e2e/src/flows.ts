@@ -110,13 +110,20 @@ export function needsAll(...capabilities: readonly Capability[]): boolean {
   return missingNeeds(capabilities).length === 0;
 }
 
+function refusalOrg(org: Org | undefined, capability: Capability): Org {
+  if (!org) {
+    throw new Error(`needsWithRefusals needs an org to check ${capability}`);
+  }
+  return org;
+}
+
 /** Records every missing need and checks its documented refusal where the target's public surfaces can expose it. */
 export async function needsWithRefusals(
   {
     discovery,
     page,
     org,
-  }: { readonly discovery: Discovery; readonly page: Page; readonly org: Org },
+  }: { readonly discovery: Discovery; readonly page: Page; readonly org?: Org },
   ...capabilities: readonly Capability[]
 ): Promise<boolean> {
   const missing =
@@ -125,20 +132,22 @@ export async function needsWithRefusals(
   if (missing.length === 0) return true;
 
   const { api, mcp, web } = discovery.bases;
-  const post = {
-    method: "POST",
+  const anonymous = {
     credentials: "omit",
     redirect: "manual",
   } as const;
+  const post = { ...anonymous, method: "POST" };
   if (missing.includes("surface.mcp")) {
     await test.step("the unreleased MCP surface refuses a call", async () => {
-      expect((await fetch(at(mcp, org.slug), post)).status).toBe(501);
+      const { slug } = refusalOrg(org, "surface.mcp");
+      expect((await fetch(at(mcp, slug), post)).status).toBe(501);
     });
   }
   if (missing.includes("surface.web_api")) {
     await test.step("the unreleased Web API refuses a space write", async () => {
+      const { slug } = refusalOrg(org, "surface.web_api");
       const response = await fetch(
-        at(api, `v1/namespaces/${org.slug}/spaces`),
+        at(api, `v1/namespaces/${slug}/spaces`),
         post,
       );
       expect(response.status).toBe(501);
@@ -147,6 +156,16 @@ export async function needsWithRefusals(
   if (missing.includes("surface.oauth")) {
     await test.step("the unreleased OAuth surface refuses registration", async () => {
       expect((await fetch(at(api, "oauth/register"), post)).status).toBe(501);
+    });
+  }
+  if (missing.includes("surface.sign_in")) {
+    await test.step("the unreleased sign-in surface refuses a session call", async () => {
+      const response = await fetch(at(api, "v1/me/sessions/current"), {
+        ...anonymous,
+        method: "DELETE",
+      });
+      await response.body?.cancel();
+      expect(response.status).toBe(501);
     });
   }
   const listed = listedCapabilities(discovery);
@@ -162,7 +181,7 @@ export async function needsWithRefusals(
       listed.has("sign_in_methods.password")
     ) {
       await test.step("the unreleased CLI code page shows the link notice", async () => {
-        const person = personAt(org, 0);
+        const person = personAt(refusalOrg(org, "surface.cli_sign_in"), 0);
         await signInPage.signIn(loginOf(person), person.password);
         const codePage = await page.context().newPage();
         await new CliCodePage(codePage, web).expectUnavailable();
@@ -420,6 +439,18 @@ export async function openUnavailableInbox(
   await page.goto(address.href);
   await page.waitForURL((url) => sameAddress(url, address));
   await expectGenericPage(page);
+}
+
+/** Expects the link notice at an Inbox address on a server that hasn't released the Inbox. */
+export async function expectInboxUnreleased(
+  page: Page,
+  web: string,
+  namespace: string,
+): Promise<void> {
+  const address = inboxAddress(web, namespace);
+  await page.goto(address.href);
+  await page.waitForURL((url) => sameAddress(url, address));
+  await expectLinkNotice(page);
 }
 
 /** Whether the sign-in page links to Sign up for people without a setup link. */

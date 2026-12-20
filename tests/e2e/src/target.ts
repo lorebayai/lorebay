@@ -14,14 +14,28 @@ export interface Mailbox {
   readonly url: string;
 }
 
+/** The Core timer keys in server config. */
+export const coreTimers = [
+  "claim_lease",
+  "quiet_early",
+  "quiet",
+  "request_reminder",
+  "lapse",
+  "digest",
+  "sign_in_unused",
+  "sign_in_disconnect",
+  "sign_in_retention",
+  "oauth_client_unused",
+] as const;
+
+export type CoreTimer = (typeof coreTimers)[number];
+
 /** Timers the target set that discovery doesn't publish. */
 export interface Facts {
-  /** The configured task claim lease, in milliseconds. */
-  readonly taskClaimLeaseMs?: number;
+  /** Every configured Core timer, in milliseconds. */
+  readonly timers: Readonly<Record<CoreTimer, number>>;
   /** How long the account store waits before it sends an email again, in milliseconds. */
   readonly resendCooldownMs?: number;
-  /** How long a digest period lasts on this target, in milliseconds. */
-  readonly digestPeriodMs?: number;
 }
 
 export interface Person {

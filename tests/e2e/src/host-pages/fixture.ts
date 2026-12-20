@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { test as shared, type Target } from "../index";
+import { journeyTimers } from "../lorebayd/server";
 import { startBackend, type Variant } from "./backend";
 import { serverEntry } from "./build";
 
@@ -106,7 +107,7 @@ async function startHost(variant: Variant, output: string, webPrefix: string) {
       cli: "",
       authority: {},
       expected: ["surface.web", "surface.sign_in"],
-      facts: {},
+      facts: { timers: journeyTimers },
       makeOrg: () => Promise.resolve(org),
       renameOrg: () => Promise.reject(new Error("No rename in this fixture")),
       close,

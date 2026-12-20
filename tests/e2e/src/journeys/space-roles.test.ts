@@ -7,6 +7,7 @@ import {
   cliRefusal,
   cliSignInNeeds,
   createEntry as writeKnowledgeEntry,
+  expectInboxUnreleased,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -535,7 +536,10 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
   }
 
   await test.step("the owner approves a gated agent join in the Inbox", async () => {
-    if (!test.needs("surface.inbox")) return;
+    if (!test.needs("surface.inbox")) {
+      await expectInboxUnreleased(owners.page, web, org.slug);
+      return;
+    }
     await setRole("contributor");
     const applicant = await connect(org, member, "Applicant");
     cliRecord(

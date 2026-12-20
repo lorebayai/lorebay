@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 
 import { test } from "../fixtures";
-import { expectSignInRequired, needsAll, signUpOffered } from "../flows";
+import {
+  expectSignInRequired,
+  needsAll,
+  needsWithRefusals,
+  signUpOffered,
+} from "../flows";
 import {
   EmailLinkPage,
   ForgotPasswordPage,
@@ -13,7 +18,8 @@ test("web/account/accounts: Sign up only where this server lets people in", asyn
   discovery,
   page,
 }) => {
-  if (!needsAll("surface.sign_in")) return;
+  if (!(await needsWithRefusals({ discovery, page }, "surface.sign_in")))
+    return;
   const web = discovery.bases.web;
   const signInPage = new SignInPage(page, web);
   const signUpPage = new SignUpPage(page, web);
@@ -39,7 +45,8 @@ test("web/account/accounts: Ask for a password reset only where the account stor
   discovery,
   page,
 }) => {
-  if (!needsAll("surface.sign_in")) return;
+  if (!(await needsWithRefusals({ discovery, page }, "surface.sign_in")))
+    return;
   const web = discovery.bases.web;
   const signInPage = new SignInPage(page, web);
   const recovery = new ForgotPasswordPage(page, web);
@@ -74,6 +81,11 @@ test("web/account/accounts: Ask for a password reset only where the account stor
       await recovery.request(email);
       await recovery.expectReceipt();
     });
+  } else {
+    await test.step("without email delivery, a reset request is refused without a receipt", async () => {
+      await recovery.request(email);
+      await recovery.expectRefused();
+    });
   }
 });
 
@@ -81,7 +93,8 @@ test("web/account/accounts: Act on an emailed link only after Confirm", async ({
   discovery,
   page,
 }) => {
-  if (!needsAll("surface.sign_in")) return;
+  if (!(await needsWithRefusals({ discovery, page }, "surface.sign_in")))
+    return;
   const web = discovery.bases.web;
   const link = new EmailLinkPage(page, web);
 

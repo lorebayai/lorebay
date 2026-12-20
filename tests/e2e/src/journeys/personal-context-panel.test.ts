@@ -11,6 +11,7 @@ import {
   toolWrite,
 } from "../flows";
 import { at } from "../address";
+import { expectLinkNotice } from "../pages/notices";
 import { PersonalContextPage } from "../pages/personal-context";
 import { Shell } from "../pages/shell";
 import { SpaceMembersPage } from "../pages/space-members";
@@ -35,15 +36,20 @@ test("web/spaces/knowledge: Compare, decline and approve a private change, race 
   ) {
     return;
   }
-  if (!test.needs("surface.space_pages")) return;
-
   const person = personAt(org, 0);
   const session = await signIn(org, person);
   const space = await spaceWith(session, `Context panel ${person.username}`);
-  const tool = await connect(org, person, "Quill");
-  await joinSpace(session, tool, space, "Quill");
   const contextPage = new PersonalContextPage(session.page, web);
   const landing = contextPage.address(org.slug, space.slug);
+  if (!test.needs("surface.space_pages")) {
+    await test.step("the unreleased space page shows the link notice", async () => {
+      await session.page.goto(landing.href);
+      await expectLinkNotice(session.page);
+    });
+    return;
+  }
+  const tool = await connect(org, person, "Quill");
+  await joinSpace(session, tool, space, "Quill");
   const endpoint = at(web, "web/personal-context");
   endpoint.searchParams.set("namespace", org.slug);
   endpoint.searchParams.set("space", space.slug);
@@ -231,8 +237,6 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
   ) {
     return;
   }
-  if (!test.needs("surface.space_pages")) return;
-
   const ownerPerson = personAt(org, 0);
   const contributorPerson = personAt(org, 1);
   const viewerPerson = personAt(org, 2);
@@ -244,6 +248,14 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
     [viewerPerson, "contributor"],
     [contributorPerson, "contributor"],
   ]);
+  if (!test.needs("surface.space_pages")) {
+    await test.step("the unreleased space page shows the link notice", async () => {
+      const contextPage = new PersonalContextPage(owner.page, web);
+      await owner.page.goto(contextPage.address(org.slug, space.slug).href);
+      await expectLinkNotice(owner.page);
+    });
+    return;
+  }
 
   const viewerText = "Keep replies short and warm.";
   const viewerStart = cliRecord<{ revision: string }>(

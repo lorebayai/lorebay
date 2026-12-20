@@ -6,6 +6,7 @@ import type { Org, OrgOptions, Person, Target } from "../target";
 import {
   addresses,
   builds,
+  journeyTimers,
   requireFreePort,
   startServerUntilClose,
   type Server,
@@ -193,7 +194,7 @@ export const lorebayd: Target = {
     "sign_in_methods.device_code",
     "account.password",
   ],
-  facts: { taskClaimLeaseMs: 10_000 },
+  facts: { timers: journeyTimers },
   async makeOrg(people: number, options?: OrgOptions): Promise<Org> {
     if (options?.own) return ownOperation(() => orgOfItsOwn(people));
     return { ...org, people: await freshPeople(people) };
