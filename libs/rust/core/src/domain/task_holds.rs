@@ -74,7 +74,7 @@ pub async fn claim_task(
     if session_moved {
         write.queue_arrival_move(&task);
     }
-    save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await
+    save_hold(write, &caller.tenant_id, task, &original.state).await
 }
 
 /// Renews the task's claim lease only when the calling session holds it, leaving other tasks and `quiet` untouched.
@@ -134,7 +134,7 @@ async fn save_hold(
     write: &mut Write<'_>,
     tenant: &str,
     task: space_task::Model,
-    operation: WriteOperation,
+    before: &str,
 ) -> Result<TaskRead, TaskError> {
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
@@ -143,6 +143,11 @@ async fn save_hold(
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
+    let metadata = [
+        ("before".into(), serde_json::json!(before)),
+        ("after".into(), serde_json::json!(task.state)),
+    ]
+    .into();
     let result = full_task(
         tenant,
         write.handle(),
@@ -155,7 +160,7 @@ async fn save_hold(
         ),
     )
     .await?;
-    write.record(operation, tenant, vec![refs]);
+    write.record_metadata(WriteOperation::ClaimTask, tenant, vec![refs], metadata);
     Ok(result)
 }
 

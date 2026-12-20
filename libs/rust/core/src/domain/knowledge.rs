@@ -182,11 +182,13 @@ pub async fn change_knowledge_entry(
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
+    let version_id = version.id;
     let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(
+    write.record_metadata(
         WriteOperation::ChangeKnowledgeEntry,
         &caller.tenant_id,
         vec![refs],
+        [("version_id".into(), serde_json::json!(version_id))].into(),
     );
     Ok(KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
         entry: result,
@@ -722,11 +724,13 @@ async fn create_direct_entry(
     .await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
+    let version_id = version.id;
     let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(
+    write.record_metadata(
         WriteOperation::CreateKnowledgeEntry,
         &caller.tenant_id,
         vec![refs],
+        [("version_id".into(), serde_json::json!(version_id))].into(),
     );
     Ok(KnowledgeEntryWrite {
         entry: result,
@@ -761,11 +765,13 @@ async fn delete_direct_entry(
     .await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
+    let version_id = version.id;
     let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(
+    write.record_metadata(
         WriteOperation::DeleteKnowledgeEntry,
         &caller.tenant_id,
         vec![refs],
+        [("version_id".into(), serde_json::json!(version_id))].into(),
     );
     Ok(result)
 }
@@ -819,8 +825,14 @@ async fn apply_direct_change(
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
+    let version_id = version.id;
     let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(operation, &caller.tenant_id, vec![refs]);
+    write.record_metadata(
+        operation,
+        &caller.tenant_id,
+        vec![refs],
+        [("version_id".into(), serde_json::json!(version_id))].into(),
+    );
     Ok(result)
 }
 

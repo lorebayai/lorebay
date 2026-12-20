@@ -841,7 +841,9 @@ fn record_task_transition(
     at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let mut reference = object_refs("task", row.id, Some(row.space_id));
-    reference.version = (row.result_version > 0).then_some(row.result_version);
+    reference.version = (row.result_version > 0
+        && !(kind == TASK_FINISHED && row.state == "failed"))
+        .then_some(row.result_version);
     if let Some(record) = reference.record.as_mut() {
         record.key = Some(format!("T-{}", row.number));
     }

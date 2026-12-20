@@ -11,16 +11,20 @@ use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
     space_person_request as person_request,
 };
-use crate::events::{EventKind, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, REQUEST_RESOLVED};
+use crate::events::{
+    EventKind, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, KNOWLEDGE_REMOVED, REQUEST_RESOLVED,
+};
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, PinLockRepository,
     TaskRepository,
 };
-use crate::{CallTarget, Caller, Refs, TextSanitizer, Write, WriteOperation};
+use crate::{CallTarget, Caller, TextSanitizer, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::{append_version, apply_changes, ensure_path_available, next_version};
+use super::knowledge::{
+    append_version, apply_changes, ensure_path_available, latest, next_version,
+};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::lock_tenant_for_write;
 use super::person_request_events::request_event_metadata;
@@ -87,36 +91,66 @@ pub async fn approve_person_request(
         (WriteOperation::ApprovePersonRequest, None),
     )
     .await?;
-    let parent_space_id = parent
-        .space_id
-        .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
     let entry = match apply_bound_proposal(write, caller, (&parent, &model), entry, &hash).await? {
         BoundProposalApply::Applied(entry) => entry,
         BoundProposalApply::Waiting(wait) => {
             return Ok(ApprovePersonRequestOutcome::Waiting(wait));
         }
     };
-    let mut refs = vec![object_refs("request", parent.id, Some(parent_space_id))];
-    if model.action != "delete" || model.base_version != entry.latest_version {
-        let mut knowledge_ref = object_refs("knowledge", entry.id, Some(entry.space_id));
-        knowledge_ref.version = entry.latest_version;
-        refs.push(knowledge_ref);
-    }
+    let version = latest(write.transaction(), &entry).await?;
+    let removed = model.action == "delete" && model.base_version != entry.latest_version;
+    let action = model.action.clone();
     let decision = save_decision(write.transaction(), caller, model, "approved", None).await?;
+    record_approval(
+        write,
+        caller,
+        &parent,
+        (&entry, version.id),
+        (decision.0, action, removed),
+    );
     let request = finish_decision(
         write,
         caller,
         parent,
-        refs,
-        (
-            WriteOperation::ApprovePersonRequest,
-            KNOWLEDGE_APPROVED,
-            decision,
-            None,
-        ),
+        (WriteOperation::ApprovePersonRequest, None, decision, None),
     )
     .await?;
     Ok(ApprovePersonRequestOutcome::Done(Box::new(request)))
+}
+
+fn record_approval(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    (entry, version_id): (&entry::Model, Uuid),
+    (decision, action, removed): (Uuid, String, bool),
+) {
+    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
+    refs.version = entry.latest_version;
+    let operation = WriteOperation::ApprovePersonRequest;
+    let metadata = BTreeMap::from([
+        ("decision".into(), json!(decision)),
+        ("request".into(), json!(parent.id)),
+        ("version_id".into(), json!(version_id)),
+        ("action".into(), json!(action)),
+        ("relayed".into(), json!(false)),
+        ("edited".into(), json!(false)),
+        ("task_id".into(), json!(parent.from_task_id)),
+    ]);
+    if removed {
+        write.record_kind_metadata(
+            operation,
+            KNOWLEDGE_REMOVED,
+            &caller.tenant_id,
+            (vec![refs.clone()], metadata.clone()),
+        );
+    }
+    write.record_kind_metadata(
+        operation,
+        KNOWLEDGE_APPROVED,
+        &caller.tenant_id,
+        (vec![refs], metadata),
+    );
 }
 
 #[derive(Clone, Debug)]
@@ -150,15 +184,12 @@ pub async fn reject_person_request(
         (operation, rejection.duplicate_of.as_ref()),
     )
     .await?;
-    let parent_space_id = parent
-        .space_id
-        .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
     let number = parent
         .number
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no key number"))?;
     check_hash(write, caller, &parent, &model, &rejection.hash).await?;
     let duplicate = validate_duplicate_entry(
-        parent_space_id,
+        model.space_id,
         rejection.duplicate_of.as_ref(),
         duplicate_entry,
     )?;
@@ -180,13 +211,16 @@ pub async fn reject_person_request(
         rejection.text,
     )
     .await?;
-    let refs = vec![object_refs("request", parent.id, Some(parent_space_id))];
     let request = finish_decision(
         write,
         caller,
         parent,
-        refs,
-        (operation, KNOWLEDGE_DECLINED, decision, rejection.reason),
+        (
+            operation,
+            Some(KNOWLEDGE_DECLINED),
+            decision,
+            rejection.reason,
+        ),
     )
     .await?;
     Ok(PersonRequestWrite { request, removed })
@@ -196,10 +230,9 @@ async fn finish_decision(
     write: &mut Write<'_>,
     caller: &Caller,
     parent: person_request::Model,
-    refs: Vec<Refs>,
     (operation, non_final_kind, (decision, decision_at), reason): (
         WriteOperation,
-        EventKind,
+        Option<EventKind>,
         (Uuid, DateTimeWithTimeZone),
         Option<super::DeclineReason>,
     ),
@@ -208,14 +241,6 @@ async fn finish_decision(
         .space_id
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
     let resolved = close_if_decided(write.transaction(), caller, parent.clone()).await?;
-    let (kind, mut metadata) = if resolved {
-        (
-            REQUEST_RESOLVED,
-            request_event_metadata(&parent, REQUEST_RESOLVED, false),
-        )
-    } else {
-        (non_final_kind, BTreeMap::new())
-    };
     let result = person_request_result(
         &caller.tenant_id,
         Some(caller),
@@ -224,14 +249,26 @@ async fn finish_decision(
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    metadata.insert("decision".into(), json!(decision));
-    if operation == WriteOperation::RejectPersonRequest {
-        metadata.insert("request".into(), json!(parent.id));
-        if let Some(reason) = reason {
-            metadata.insert("reason".into(), json!(reason.as_str()));
+    if let Some(kind) = if resolved {
+        Some(REQUEST_RESOLVED)
+    } else {
+        non_final_kind
+    } {
+        let mut metadata = if resolved {
+            request_event_metadata(&parent, REQUEST_RESOLVED, false)
+        } else {
+            BTreeMap::new()
+        };
+        metadata.insert("decision".into(), json!(decision));
+        if operation == WriteOperation::RejectPersonRequest {
+            metadata.insert("request".into(), json!(parent.id));
+            if let Some(reason) = reason {
+                metadata.insert("reason".into(), json!(reason.as_str()));
+            }
         }
+        let refs = object_refs("request", parent.id, Some(parent_space_id));
+        write.record_kind_metadata(operation, kind, &caller.tenant_id, (vec![refs], metadata));
     }
-    write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     if let Some(agent_id) = parent.requester_agent_id {
         write.queue_arrival(
             parent.tenant_id,

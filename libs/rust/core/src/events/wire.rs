@@ -20,7 +20,8 @@ use crate::domain::id::encode_task_id;
 use crate::domain::role_in_space;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
-    member, space, space_agent_file, space_knowledge, space_person, space_task, space_tenant,
+    member, space, space_agent_file, space_knowledge, space_person, space_task, space_task_result,
+    space_tenant,
 };
 use crate::repository::MemberRepository;
 use crate::{
@@ -55,7 +56,7 @@ pub const MEMBER_JOINED: EventKind = EventKind {
     name: "member.joined",
     version: 1,
 };
-/// `RemoveAgent`.
+/// An agent removed from a space directly or when its sponsor departs.
 pub const AGENT_REMOVED: EventKind = EventKind {
     name: "agent.removed_from_space",
     version: 1,
@@ -121,7 +122,7 @@ pub const FILE_VERSION_DELETED: EventKind = EventKind {
     name: "file.version_deleted",
     version: 1,
 };
-/// `ApprovePersonRequest` while other proposals keep the parent open.
+/// Each applied approval of a Knowledge proposal.
 pub const KNOWLEDGE_APPROVED: EventKind = EventKind {
     name: "knowledge.approved",
     version: 1,
@@ -141,7 +142,7 @@ pub const KNOWLEDGE_PROPOSED: EventKind = EventKind {
     name: "knowledge.proposed",
     version: 1,
 };
-/// `DeleteKnowledgeEntry`.
+/// A direct or approved Knowledge deletion that writes a deletion version.
 pub const KNOWLEDGE_REMOVED: EventKind = EventKind {
     name: "knowledge.removed",
     version: 1,
@@ -840,7 +841,7 @@ async fn complete(
             Ok(())
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
-            member_moment(event);
+            member_moment(event, record.operation);
             Ok(())
         }
         MEMBER_JOINED | MEMBER_CHANGED
@@ -850,7 +851,7 @@ async fn complete(
         }
         MEMBER_CHANGED => {
             if made_owner_or_viewer(transaction, event).await? {
-                member_moment(event);
+                member_moment(event, record.operation);
             }
             Ok(())
         }
@@ -926,6 +927,15 @@ async fn complete_task_event(transaction: &DatabaseTransaction, event: &mut Even
     else {
         return Ok(());
     };
+    if event.kind == TASK_FINISHED.name
+        && event.metadata.get("after").and_then(Value::as_str) == Some("done")
+        && let Some(number) = event.refs.version
+    {
+        let version = task_result_id(transaction, record.id, number).await?;
+        event
+            .metadata
+            .insert("version_id".into(), serde_json::json!(version));
+    }
     if let Some((random_id, agent, planner, person)) = space_task::Entity::find_by_id(record.id)
         .select_only()
         .column(space_task::Column::RandomId)
@@ -954,6 +964,22 @@ async fn complete_task_event(transaction: &DatabaseTransaction, event: &mut Even
         }
     }
     Ok(())
+}
+
+async fn task_result_id(
+    transaction: &DatabaseTransaction,
+    task: Uuid,
+    version: i64,
+) -> Result<Option<Uuid>> {
+    use space_task_result::Column as ResultColumn;
+    Ok(space_task_result::Entity::find()
+        .select_only()
+        .column(ResultColumn::Id)
+        .filter(ResultColumn::TaskId.eq(task))
+        .filter(ResultColumn::Version.eq(version))
+        .into_tuple()
+        .one(transaction)
+        .await?)
 }
 
 // The audit log keeps a deleted version's entry only when Core authorized the actor as the space's Owner.
@@ -986,7 +1012,11 @@ async fn made_owner_or_viewer(transaction: &DatabaseTransaction, event: &Event) 
 }
 
 /// Makes a person member the moment's recipient; an agent member has none.
-fn member_moment(event: &mut Event) {
+fn member_moment(event: &mut Event, operation: WriteOperation) {
+    // An organization departure already has its own recipient moment.
+    if operation == WriteOperation::RemovePerson {
+        return;
+    }
     event.recipients = event
         .refs
         .record
@@ -1318,6 +1348,7 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
             | REQUEST_STALE
             | TASK_ACCEPTED
             | TASK_CANCELED
+            | TASK_CLAIMED
             | TASK_DECLINED
             | TASK_FINISHED
             | TASK_ITEM_VERIFIED

@@ -11,6 +11,7 @@ mod m20261201_09_create_events;
 mod m20261201_10_create_comments;
 mod m20261201_11_create_exports;
 mod m20261201_12_create_pins;
+mod m20261201_19_create_catch_up;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
@@ -24,6 +25,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261201_10_create_comments::Migration),
         Box::new(m20261201_11_create_exports::Migration),
         Box::new(m20261201_12_create_pins::Migration),
+        Box::new(m20261201_19_create_catch_up::Migration),
     ]
 }
 

@@ -29,10 +29,11 @@ use crate::repository::{
     SpaceRepository, TaskRepository,
 };
 use crate::{
-    AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller, CallerError,
-    EventKind, FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal, RefusalKind,
-    ServerWordPlace, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference, States,
-    TARGET_PUBLIC_ID, TenantError, WorkTransition, Write, WriteOperation, lock_tenant_for_write,
+    AGENT_REMOVED, AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller,
+    CallerError, EventKind, FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal,
+    RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference,
+    States, TARGET_PUBLIC_ID, TenantError, WorkTransition, Write, WriteOperation,
+    lock_tenant_for_write,
 };
 
 /// Complete effects within the requested membership scope.
@@ -542,7 +543,35 @@ pub async fn end_sponsored_agent_work(
         now: super::time::now_millis()?,
         membership: scope.1,
     };
-    Ok(apply_departure(write, tenant, &input, rows).await?)
+    let removed: Vec<_> = rows
+        .members
+        .iter()
+        .filter(|row| scope.1 == AgentMembershipEffect::Remove && row.state == "active")
+        .filter_map(|row| Some((row.agent_id?, row.space_id)))
+        .collect();
+    let effects = apply_departure(write, tenant, &input, rows).await?;
+    for (agent, space) in removed {
+        write.record_kind_metadata(
+            write
+                .current_operation()
+                .unwrap_or(WriteOperation::RemoveMember),
+            AGENT_REMOVED,
+            tenant,
+            (
+                vec![object_refs("agent", agent, Some(space))],
+                departure_metadata(cause, "active"),
+            ),
+        );
+    }
+    Ok(effects)
+}
+
+fn departure_metadata(cause: &str, before: &str) -> BTreeMap<String, Value> {
+    [
+        ("cause".into(), serde_json::json!(cause)),
+        ("before_state".into(), serde_json::json!(before)),
+    ]
+    .into()
 }
 
 pub(super) async fn end_sponsored_work_in_spaces(
@@ -897,6 +926,7 @@ async fn remove_agent_in(
             )],
             BTreeMap::from([
                 ("cause".into(), serde_json::json!(departure.cause)),
+                ("before_state".into(), serde_json::json!(member.state)),
                 (
                     "effects".into(),
                     serde_json::to_value(&effects).map_err(anyhow::Error::from)?,

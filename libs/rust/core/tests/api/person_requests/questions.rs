@@ -601,7 +601,12 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
     approval_decisions(fixture, &bob).await?;
     stale_requests(fixture, &bob).await?;
     let events = resolved_request_events(fixture, &id).await?;
-    assert_routing_and_decision(&events, (&id, "question", true), (&fixture.agent, &bob))?;
+    assert_routing_and_decision(
+        &events,
+        (&id, "question", true),
+        (&fixture.agent, &bob),
+        Some(task.task_id.expose()),
+    )?;
     assert!(events.iter().all(|event| event.kind != "request.picked_up"));
     viewer_pickup(fixture, &bob).await
 }
@@ -610,14 +615,19 @@ fn assert_routing_and_decision<'a>(
     events: &'a [Event],
     (id, kind, blocking): (&str, &str, bool),
     (asker, waiter): (&Caller, &Caller),
+    task: Option<&str>,
 ) -> anyhow::Result<&'a Event> {
     let id = Uuid::parse_str(id)?;
+    let task_id = task
+        .map(|task| super::recorded_task_id(events, task))
+        .transpose()?;
     let matches = |event: &&Event| {
-        event
-            .refs
-            .record
-            .as_ref()
-            .is_some_and(|record| record.id == id)
+        event.kind.starts_with("request.")
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == id)
     };
     let events = events.iter().filter(matches).collect::<Vec<_>>();
     let kinds = events
@@ -630,7 +640,7 @@ fn assert_routing_and_decision<'a>(
         assert_eq!(
             json!(event.metadata),
             json!({
-                "kind": kind, "blocking": blocking,
+                "kind": kind, "blocking": blocking, "task_id": task_id,
                 "asker": (!asker.is_agent()).then_some(&asker.person_id),
                 "asker_agent": asker.agent_id(),
                 "asker_sponsor": asker.agent_id().map(|_| &asker.person_id),
@@ -765,11 +775,11 @@ async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<(
         "approve_request"
     );
     assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
-    let events = resolved_request_events(fixture, &one.request.details.id).await?;
     assert_routing_and_decision(
-        &events,
+        &resolved_request_events(fixture, &one.request.details.id).await?,
         (&one.request.details.id, "approval", true),
         (&fixture.agent, bob),
+        Some(task.task_id.expose()),
     )?;
     for reason in [None, Some("Keep it paused".into())] {
         let asked = approval(fixture, &fixture.agent, bob, Some(&task)).await?;
@@ -1332,7 +1342,8 @@ async fn settle_expired_hold(
     let jobs = settlement_job(fixture).await?;
     let events = resolved_request_events(fixture, id).await?;
     jobs.stop().await;
-    let resolved = assert_routing_and_decision(&events, (id, "question", false), (asker, holder))?;
+    let resolved =
+        assert_routing_and_decision(&events, (id, "question", false), (asker, holder), None)?;
     assert_eq!(resolved.occurred_at, deadline);
     assert_eq!(
         resolved.actor.as_ref().unwrap().person_id.to_string(),
@@ -1676,7 +1687,7 @@ async fn set_pick_deadline(
 }
 
 async fn resolved_request_events(fixture: &Fixture, id: &str) -> anyhow::Result<Vec<Event>> {
-    Ok(wait_for_events(&fixture.database, 1, |event| {
+    wait_for_events(&fixture.database, 1, |event| {
         event.kind == "request.resolved"
             && event
                 .refs
@@ -1684,10 +1695,7 @@ async fn resolved_request_events(fixture: &Fixture, id: &str) -> anyhow::Result<
                 .as_ref()
                 .is_some_and(|record| record.id.to_string() == id)
     })
-    .await?
-    .into_iter()
-    .filter(|event| event.kind.starts_with("request."))
-    .collect())
+    .await
 }
 
 pub(super) async fn request_events(fixture: &Fixture) -> anyhow::Result<Vec<lorebay_core::Event>> {

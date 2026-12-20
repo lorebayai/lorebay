@@ -26,6 +26,10 @@ pub(crate) fn oss_consumers(
     .collect();
     [
         lorebay_core::consumers(&config.core),
+        vec![lorebay_core::change_index_consumer(
+            bus.clone(),
+            [lorebay_auth::event_kinds(), lorebay_audit::event_kinds()],
+        )],
         lorebay_live::consumers(
             bus.clone(),
             [lorebay_core::event_kinds(), lorebay_auth::event_kinds()]
