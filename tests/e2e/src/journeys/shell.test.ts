@@ -327,6 +327,30 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
           }),
         ).toBeVisible();
 
+        const auditLog = signedIn.getByRole("region", {
+          name: "Audit log",
+          exact: true,
+        });
+        const auditEvents = auditLog.getByRole("list", {
+          name: "Audit events",
+          exact: true,
+        });
+        const privateEvents = auditLog.getByText(
+          /^\d+ events? in \d+ private spaces?$/,
+        );
+        // The Settings loading view also shows the heading and Actor control.
+        await expect(
+          auditEvents
+            .or(
+              auditLog.getByRole("heading", {
+                name: "No events yet",
+                exact: true,
+              }),
+            )
+            .or(privateEvents)
+            .first(),
+        ).toBeVisible();
+
         await signedIn.getByRole("combobox", { name: /^Actor, / }).click();
         await signedIn
           .getByRole("option", { name: "People", exact: true })
@@ -351,10 +375,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         const csv = await readFile(csvPath, "utf8");
         expect(csv.startsWith("event_id,occurred_at,kind,")).toBe(true);
         await expect(
-          signedIn
-            .getByRole("list", { name: "Audit events", exact: true })
-            .getByText(/Exported the audit log/)
-            .first(),
+          auditEvents.getByText(/Exported the audit log/).first(),
         ).toBeVisible();
 
         if (canReadPermissions && nonAdminSession) {
@@ -375,9 +396,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
           expect(created.status).toBe(201);
           await expect(async () => {
             await signedIn.reload();
-            await expect(
-              signedIn.getByText(/^\d+ events? in \d+ private spaces?$/),
-            ).toBeVisible({ timeout: 1000 });
+            await expect(privateEvents).toBeVisible({ timeout: 1000 });
           }).toPass();
         }
 
