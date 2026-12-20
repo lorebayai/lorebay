@@ -6,14 +6,14 @@ import {
   FocusedPageLoading,
 } from "@lorebay/ui/focused-page";
 import { Seal } from "@lorebay/ui/seal";
-import { useId } from "react";
+import { useId, type Ref } from "react";
 
+import type { SpaceMemberRole } from "../../../../api/space-members";
 import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAlert,
   AccountFocused,
   AccountLink,
-  type AccountFormAction,
   type AccountFormControls,
   type AccountNotice,
 } from "../sign-up/account-parts";
@@ -31,7 +31,7 @@ const roleLabels = {
 export type SetupLinkSpace = {
   id: string;
   name: string;
-  role: "owner" | "contributor" | "viewer";
+  role: SpaceMemberRole;
 };
 
 export type SetupLinkOffer = {
@@ -43,10 +43,14 @@ export type SetupLinkOffer = {
   openSpaces?: readonly SetupLinkSpace[];
 };
 
-type SwitchAccount = { switchAccount: AccountFormAction };
+type SwitchAccount = {
+  switchAccount: AccountFormControls;
+  switching?: boolean;
+};
 type Submission = {
   busy?: boolean;
   notice?: AccountNotice;
+  noticeRef?: Ref<HTMLDivElement>;
   offline?: boolean;
 };
 
@@ -99,6 +103,7 @@ function JoinOffer({
   native,
   busy,
   notice,
+  noticeRef,
   offline,
   refresh,
 }: Extract<SetupLinkViewProps, { state: "offer" }>) {
@@ -131,7 +136,7 @@ function JoinOffer({
         onSubmit={controls.onSubmit}
       >
         {controls.hidden}
-        <AccountAlert notice={notice} offline={offline} />
+        <AccountAlert notice={notice} offline={offline} ref={noticeRef} />
         <FocusedPageFacts
           rows={[
             ["Role", roleLabels[offer.role]],
@@ -203,8 +208,10 @@ function AnotherAddress({
   email,
   controls,
   switchAccount,
+  switching,
   busy,
   notice,
+  noticeRef,
   offline,
 }: Extract<SetupLinkViewProps, { state: "another_address" }>) {
   const confirmForm = useId();
@@ -215,7 +222,7 @@ function AnotherAddress({
       type="submit"
       size="lg"
       variant={controls ? "secondary" : "primary"}
-      disabled={busy || offline}
+      disabled={busy || switching || offline}
     >
       Switch account
     </Button>
@@ -252,7 +259,7 @@ function AnotherAddress({
             variant="primary"
             loading={busy}
             loadingLabel="Sending the link…"
-            disabled={offline}
+            disabled={switching || offline}
           >
             Send a confirm link
           </Button>
@@ -262,16 +269,9 @@ function AnotherAddress({
       }
       secondaryAction={controls && switchButton}
     >
-      {controls && (
-        <form
-          hidden
-          id={confirmForm}
-          action={controls.action}
-          onSubmit={controls.onSubmit}
-        />
-      )}
-      <form hidden id={switchForm} action={switchAccount} />
-      <AccountAlert notice={notice} offline={offline} />
+      {controls && <ConfirmForm id={confirmForm} controls={controls} />}
+      <ConfirmForm id={switchForm} controls={switchAccount} />
+      <AccountAlert notice={notice} offline={offline} ref={noticeRef} />
     </AccountFocused>
   );
 }
@@ -282,6 +282,7 @@ function ConfirmSent({
   notice,
   offline,
   switchAccount,
+  switching,
 }: Extract<SetupLinkViewProps, { state: "confirm_sent" }>) {
   const resendForm = useId();
   const switchForm = useId();
@@ -289,18 +290,20 @@ function ConfirmSent({
     <EmailSentView
       title="Check your email"
       resend={
-        offline ? undefined : { form: resendForm, status, onResend: () => {} }
+        offline
+          ? undefined
+          : {
+              form: resendForm,
+              status,
+              disabled: switching,
+              onResend: () => {},
+            }
       }
       notice={notice}
       before={
         <>
-          <form
-            hidden
-            id={resendForm}
-            action={controls.action}
-            onSubmit={controls.onSubmit}
-          />
-          <form hidden id={switchForm} action={switchAccount} />
+          <ConfirmForm id={resendForm} controls={controls} />
+          <ConfirmForm id={switchForm} controls={switchAccount} />
           <AccountAlert offline={offline} />
         </>
       }
@@ -308,7 +311,7 @@ function ConfirmSent({
         <p>
           <AccountLink
             form={switchForm}
-            disabled={status === "sending" || offline}
+            disabled={status === "sending" || switching || offline}
           >
             Switch account
           </AccountLink>
@@ -319,6 +322,20 @@ function ConfirmSent({
         If the link is still available, a confirm link is on its way.
       </FocusedPageLead>
     </EmailSentView>
+  );
+}
+
+function ConfirmForm({
+  id,
+  controls,
+}: {
+  id: string;
+  controls: AccountFormControls;
+}) {
+  return (
+    <form hidden id={id} action={controls.action} onSubmit={controls.onSubmit}>
+      {controls.hidden}
+    </form>
   );
 }
 

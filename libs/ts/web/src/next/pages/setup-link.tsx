@@ -10,24 +10,24 @@ import {
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
-import { setupLinkOffer } from "../../server/setup-link";
 import { setupLinkRefusal } from "../../views/account/accounts/setup-link/setup-link-state";
 import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
 import {
-  acceptSetupLinkAction,
+  nativeSetupLinkOffer,
+  offerDraft,
   requestConfirmLinkAction,
+  setupLinkAccept,
   setupPasswordAction,
-  type AcceptSetupLinkResult,
   type ConfirmSetupLinkResult,
+  type SetupLinkViewer,
 } from "../actions/setup-link";
-import { signOutAction } from "../actions/shell";
 import {
   AuthLinkNotice,
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { NewPasswordClient, SetupLinkEnded } from "./new-password-client";
-import { SetupLinkClient, SetupLinkProblem } from "./setup-link-client";
+import { SetupLinkClient } from "./setup-link-client";
 import { SignUpPageContent } from "./sign-up";
 
 export { generateMetadata } from "../auth/auth-page";
@@ -38,7 +38,8 @@ export default withAuthPageRetry(async function SetupLinkPage() {
   const { path, url } = await authRequest();
   const code = readSetupCode(url.searchParams);
   if (!code) return <SetupLinkEnded />;
-  if (access.viewer) return signedInSetupLink(code, path);
+  if (access.viewer)
+    return signedInSetupLink(code, { path, viewerId: access.viewer.userId });
   const document = await readAccountDocument();
   const link =
     document?.setup ??
@@ -71,61 +72,47 @@ async function passwordPage(code: string) {
   );
 }
 
-async function signedInSetupLink(code: string, path: string) {
-  let link;
+async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
+  const postedOffer = await nativeSetupLinkOffer(code, viewer);
+  let link: SetupLink | undefined;
+  let refusal;
   try {
-    link = await call(getSetupLink, { code });
+    link = postedOffer?.link ?? (await call(getSetupLink, { code }));
   } catch (error) {
-    endSessionOnRefusal(error, path);
+    endSessionOnRefusal(error, viewer.path);
     if (!(error instanceof WebApiError)) throw error;
-    const refusal = setupLinkRefusal(error.code, error.detail);
+    refusal = setupLinkRefusal(error.code, error.detail);
     if (!refusal) throw error;
-    return <SetupLinkProblem {...refusal} />;
   }
-  if (projectSetupLink(link).kind === "account") return passwordPage(code);
-  return setupLinkOfferPage(link, code, path);
-}
+  if (link && projectSetupLink(link).kind === "account")
+    return passwordPage(code);
 
-async function setupLinkOfferPage(link: SetupLink, code: string, path: string) {
   const discovery = await readDiscovery();
-  const profile = isReleased("profile", releasedSurfaces(discovery))
-    ? await call(getProfile, {})
-    : undefined;
-  const timeZone = profile?.time_zone ?? "UTC";
-  const id = link.id;
+  const profile =
+    !postedOffer && link && isReleased("profile", releasedSurfaces(discovery))
+      ? await call(getProfile, {})
+      : undefined;
+  const timeZone = postedOffer?.timeZone ?? profile?.time_zone ?? "UTC";
+  const email = postedOffer?.email ?? profile?.email ?? undefined;
+  const id = link?.id;
 
-  async function accept(
-    previous: AcceptSetupLinkResult | null,
+  async function confirmAction(
+    previous: ConfirmSetupLinkResult | null,
     form: FormData,
   ) {
     "use server";
-    return acceptSetupLinkAction(
-      { link, code, path, timeZone },
-      previous,
-      form,
-    );
-  }
-  async function confirm(previous: ConfirmSetupLinkResult | null) {
-    "use server";
-    return requestConfirmLinkAction(id, path, previous);
-  }
-  async function switchAccount() {
-    "use server";
-    return signOutAction(path);
+    return requestConfirmLinkAction(viewer, id, previous, form);
   }
 
   return (
     <SetupLinkClient
-      initial={{
-        offer: setupLinkOffer(link, timeZone),
-        revision: link.revision,
-        acceptance: link.acceptance,
-      }}
-      email={profile?.email ?? undefined}
+      initial={link && offerDraft(link, timeZone, [], email)}
+      initialRefusal={refusal}
       canSend={discovery.capabilities.notifier_channels.includes("email")}
-      accept={accept}
-      confirm={confirm}
-      switchAccount={switchAccount}
+      acceptAction={setupLinkAccept(
+        link && { ...viewer, link, code, timeZone, email },
+      )}
+      confirmAction={confirmAction}
     />
   );
 }

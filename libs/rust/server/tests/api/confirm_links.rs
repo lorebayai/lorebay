@@ -423,6 +423,7 @@ async fn assert_sign_up_ends_confirm(
     done(server.confirm(bound.id).bearer_auth(token)).await;
     let bound_code = code(&mail_url(stub, 4, "newcomer@example.com").await?);
     let original = bound.code.as_ref().unwrap().expose();
+    let signed_out = answer(server.read(original), StatusCode::OK).await;
     let signed_up = answer(
         server
             .request(Method::POST, "/v1/me/account")
@@ -435,14 +436,32 @@ async fn assert_sign_up_ends_confirm(
         StatusCode::CREATED,
     )
     .await;
+    let signed_up_token = signed_up["access_token"].as_str().unwrap();
     let offer = answer(
-        server
-            .read(original)
-            .bearer_auth(signed_up["access_token"].as_str().unwrap()),
+        server.read(original).bearer_auth(signed_up_token),
         StatusCode::OK,
     )
     .await;
     assert_eq!(offer["acceptance"], "without_code");
+    let profile = answer(
+        server
+            .request(Method::GET, "/v1/me/profile")
+            .bearer_auth(signed_up_token),
+        StatusCode::OK,
+    )
+    .await;
+    AccountInbound::new(server.auth.clone())
+        .change_account_email(
+            Uuid::parse_str(profile["id"].as_str().context("missing account id")?)?,
+            "new-address@example.com",
+            DateTime::<Utc>::from(server.auth.clock.now()),
+        )
+        .await?;
+    missing(server.read(original).bearer_auth(signed_up_token)).await;
+    assert_eq!(
+        answer(server.read(original), StatusCode::OK).await,
+        signed_out
+    );
     missing(server.read(original).bearer_auth(token)).await;
     missing(server.read(&bound_code).bearer_auth(token)).await;
     missing(server.accept(&bound, &bound_code, token)).await;

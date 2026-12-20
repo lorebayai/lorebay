@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
+import { spaceRole } from "./space-members";
 
 const profile = z.object({
   id: z.string(),
@@ -259,7 +260,7 @@ export const getSetupLink = {
     username: z.string().optional(),
     tenant: scoped,
     role: z.enum(["admin", "member"]),
-    spaces: z.array(setupLinkSpace).optional(),
+    spaces: z.array(setupLinkSpace.extend({ role: spaceRole })).optional(),
     open_spaces: z.array(setupLinkSpace).optional(),
     acceptance: z
       .enum(["without_code", "with_code", "confirm_link_required"])

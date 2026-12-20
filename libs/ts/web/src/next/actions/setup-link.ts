@@ -1,6 +1,7 @@
 import "server-only";
 
 import { host } from "@host";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import {
@@ -13,12 +14,7 @@ import { acceptSetupLink } from "../../api/people";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { webAddress } from "../../server/address";
-import {
-  call,
-  callWithStatus,
-  newIdempotencyKey,
-  WebApiError,
-} from "../../server/caller";
+import { call, callWithStatus, WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { setupLinkOffer } from "../../server/setup-link";
@@ -35,6 +31,12 @@ import {
   type AuthFlow,
   type AuthState,
 } from "../auth/auth-action";
+import {
+  acceptAttempt,
+  submissionKey,
+  type AcceptAttempt,
+} from "../auth/setup-link-submission";
+import { signOutAction } from "./shell";
 
 export async function setupPasswordAction(
   code: string,
@@ -66,31 +68,63 @@ export async function setupPasswordAction(
   );
 }
 
-type AcceptanceContext = {
-  code: string;
+export type SetupLinkViewer = {
   path: string;
+  viewerId: string;
+};
+
+type AcceptanceContext = SetupLinkViewer & {
+  code: string;
+  email?: string;
   link: SetupLink;
   timeZone: string;
 };
 
-type OfferDraft = {
+export type OfferDraft = {
   revision: number;
   offer: SetupLinkOffer;
   acceptance: SetupLink["acceptance"];
   selected: string[];
+  submit?: AcceptSetupLink;
   reloadRequired?: boolean;
 };
 
 export type AcceptSetupLinkResult = AuthState<
-  { message: string; href: string },
+  { message: string; organization: string; href: string },
   OfferDraft
->;
-export type ConfirmSetupLinkResult = AuthState<"sent" | "resent", "sent">;
+> & { attempt?: AcceptAttempt };
+export type AcceptSetupLink = (
+  previous: AcceptSetupLinkResult | null,
+  form: FormData,
+) => Promise<AcceptSetupLinkResult>;
 
-function mayUseSetupLink(path: string) {
+export type ConfirmSetupLinkResult = AuthState<"sent" | "resent", "sent"> & {
+  key?: string;
+};
+
+// Native actions and their page render share request headers. Keep the retry offer on that request.
+const nativeOffers = new WeakMap<object, AcceptanceContext>();
+
+export async function nativeSetupLinkOffer(
+  code: string,
+  viewer: SetupLinkViewer,
+) {
+  const offer = nativeOffers.get(await headers());
+  if (offer?.code === code && offer.viewerId === viewer.viewerId) return offer;
+}
+
+async function continueOffer(context: AcceptanceContext, draft: OfferDraft) {
+  const request = await headers();
+  if (request.has("next-action"))
+    return { ...draft, submit: setupLinkAccept(context) };
+  nativeOffers.set(request, context);
+  return draft;
+}
+
+function mayUseSetupLink({ path, viewerId }: SetupLinkViewer) {
   return readAuthPreamble(async () => {
     if (!(await authAccess("setup_link"))) return false;
-    await requireViewer(path);
+    if ((await requireViewer(path)).userId !== viewerId) redirect(path);
     return true;
   });
 }
@@ -110,14 +144,15 @@ async function destination(slug: string): Promise<string> {
   return url.href;
 }
 
-function offerDraft(
+export function offerDraft(
   link: SetupLink,
   timeZone: string,
   selected: readonly unknown[],
+  email?: string,
 ): OfferDraft {
   return {
     revision: link.revision,
-    offer: setupLinkOffer(link, timeZone),
+    offer: { ...setupLinkOffer(link, timeZone), email },
     acceptance: link.acceptance,
     selected:
       link.open_spaces
@@ -128,8 +163,7 @@ function offerDraft(
 
 async function refreshOffer(
   context: AcceptanceContext,
-  shown: SetupLink,
-  selected: readonly unknown[],
+  draft: OfferDraft,
   detail: string | undefined,
 ): Promise<AcceptSetupLinkResult> {
   try {
@@ -140,103 +174,145 @@ async function refreshOffer(
       ok: false,
       code: "person.setup_link_changed",
       detail,
-      draft: offerDraft(updated, context.timeZone, selected),
+      draft: await continueOffer(
+        { ...context, link: updated },
+        offerDraft(updated, context.timeZone, draft.selected, context.email),
+      ),
     };
   } catch (error) {
     endSessionOnRefusal(error, context.path);
-    const refusal = refused(error);
-    if (
-      !refusal.ok &&
-      refusal.code !== "unavailable" &&
-      !(error instanceof WebApiError && error.status >= 500)
-    )
-      return refusal;
+    if (!(error instanceof WebApiError)) throw error;
+    if (!uncertain(error)) return refused(error);
     return {
       ok: false,
       code: "person.setup_link_changed",
       detail,
-      draft: {
-        ...offerDraft(shown, context.timeZone, selected),
-        reloadRequired: true,
-      },
+      draft: await continueOffer(context, { ...draft, reloadRequired: true }),
     };
   }
 }
 
-export async function acceptSetupLinkAction(
+// The same action identity restores native form state even after the read refuses the link.
+export function setupLinkAccept(context?: AcceptanceContext): AcceptSetupLink {
+  return async function accept(previous, form) {
+    "use server";
+    if (!context) return { ok: false, code: "not_found.generic" };
+    return acceptSetupLinkAction(context, previous, form);
+  };
+}
+
+function uncertain(error: WebApiError) {
+  return error.kind !== "problem" || error.status >= 500;
+}
+
+async function acceptSetupLinkAction(
   context: AcceptanceContext,
   previous: AcceptSetupLinkResult | null,
   form: FormData,
 ): Promise<AcceptSetupLinkResult> {
-  if (!(await mayUseSetupLink(context.path)))
-    return { ok: false, code: "unavailable" };
-  const selected = form.getAll("spaces");
-  if (formText(form, "refresh") === "yes")
+  const { code, link, path, timeZone } = context;
+  const attempt = acceptAttempt(form, previous?.attempt);
+  const draft = {
+    ...offerDraft(link, timeZone, attempt?.spaces ?? [], context.email),
+    reloadRequired: previous?.draft?.reloadRequired,
+  };
+  if (!(await mayUseSetupLink(context)))
+    return {
+      ok: false,
+      code: "unavailable",
+      draft: await continueOffer(context, draft),
+      attempt: previous?.attempt,
+    };
+  if (draft.reloadRequired || formText(form, "refresh") === "yes")
     return refreshOffer(
       context,
-      context.link,
-      selected,
+      draft,
       previous?.ok === false ? previous.detail : undefined,
     );
 
   const revision = Number(formText(form, "revision"));
-  let link = context.link;
+  if (link.acceptance === "confirm_link_required")
+    return { ok: false, code: "confirm_link_required", draft };
+  if (
+    !attempt ||
+    revision !== link.revision ||
+    draft.selected.length !== attempt.spaces.length
+  )
+    return {
+      ok: false,
+      code: "validation.failed",
+      draft: await continueOffer(context, draft),
+    };
+  const input = acceptSetupLink.input.safeParse({
+    namespace: link.tenant.slug,
+    setup_link: link.id,
+    revision,
+    code: link.acceptance === "without_code" ? undefined : code,
+    spaces: draft.selected.length ? draft.selected : undefined,
+  });
+  if (!input.success)
+    return {
+      ...validationFailure(input.error),
+      draft: await continueOffer(context, draft),
+    };
+
   let result;
   let href;
   try {
-    if (revision !== link.revision) {
-      const current = await call(getSetupLink, { code: context.code });
-      if (current.id !== link.id)
-        return { ok: false, code: "not_found.generic" };
-      link = current;
-    }
-    const draft = offerDraft(link, context.timeZone, selected);
-    if (link.acceptance === "confirm_link_required")
-      return { ok: false, code: "confirm_link_required", draft };
-    if (revision === link.revision && draft.selected.length !== selected.length)
-      return { ok: false, code: "validation.failed", draft };
-
-    const input = acceptSetupLink.input.safeParse({
-      namespace: link.tenant.slug,
-      setup_link: link.id,
-      revision,
-      code: link.acceptance === "without_code" ? undefined : context.code,
-      spaces: draft.selected.length ? draft.selected : undefined,
-    });
-    if (!input.success) return validationFailure(input.error);
     href = await destination(link.tenant.slug);
     result = await callWithStatus(acceptSetupLink, input.data, {
-      idempotencyKey: newIdempotencyKey(),
+      idempotencyKey: attempt.key,
     });
   } catch (error) {
-    endSessionOnRefusal(error, context.path);
+    endSessionOnRefusal(error, path);
+    if (!(error instanceof WebApiError)) throw error;
     const refusal = refused(error);
     if (!refusal.ok && refusal.code === "person.setup_link_changed")
-      return refreshOffer(context, link, selected, refusal.detail);
-    return { ...refusal, draft: offerDraft(link, context.timeZone, selected) };
+      return refreshOffer(context, draft, refusal.detail);
+    return {
+      ...refusal,
+      draft: await continueOffer(context, draft),
+      attempt: uncertain(error) ? attempt : undefined,
+    };
   }
   if (result.status === 201) redirect(href);
-  return { ok: true, value: { message: result.answer.message, href } };
+  return {
+    ok: true,
+    value: {
+      message: result.answer.message,
+      organization: link.tenant.name,
+      href,
+    },
+  };
 }
 
 export async function requestConfirmLinkAction(
-  link: string,
-  path: string,
+  viewer: SetupLinkViewer,
+  link: string | undefined,
   previous: ConfirmSetupLinkResult | null,
+  form: FormData,
 ): Promise<ConfirmSetupLinkResult> {
   const sent = previous?.ok === true || previous?.draft === "sent";
   const draft = sent ? "sent" : undefined;
-  if (!(await mayUseSetupLink(path)))
-    return { ok: false, code: "unavailable", draft };
+  if (!(await mayUseSetupLink(viewer)))
+    return { ok: false, code: "unavailable", draft, key: previous?.key };
+  if (formText(form, "switchAccount") === "yes")
+    return signOutAction(viewer.path);
+  if (!link)
+    return sent
+      ? { ok: true, value: "resent" }
+      : { ok: false, code: "not_found.generic" };
+  const key = submissionKey(form, previous?.key);
   try {
-    await call(
-      createConfirmLink,
-      { link },
-      { idempotencyKey: newIdempotencyKey() },
-    );
+    await call(createConfirmLink, { link }, { idempotencyKey: key });
     return { ok: true, value: sent ? "resent" : "sent" };
   } catch (error) {
-    endSessionOnRefusal(error, path);
-    return { ...refused(error), draft };
+    endSessionOnRefusal(error, viewer.path);
+    if (!(error instanceof WebApiError)) throw error;
+    return {
+      ...refused(error),
+      draft,
+      key: uncertain(error) ? key : undefined,
+    };
   }
 }

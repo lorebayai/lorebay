@@ -16,7 +16,7 @@ const controls = {
   },
 };
 const confirmControls = { action: fn() };
-const switchAccount = fn();
+const switchAccount = { action: fn() };
 
 const offer = {
   organization: demo.org,
@@ -104,7 +104,11 @@ export const OfferAdmin: Story = {
   name: "Admin offer",
   args: {
     state: "offer",
-    offer: { ...offer, role: "admin", spaces: withSpaces.spaces },
+    offer: {
+      ...offer,
+      role: "admin",
+      spaces: [{ id: crew.id, name: crew.name, role: "admin" }],
+    },
     controls,
   },
 };

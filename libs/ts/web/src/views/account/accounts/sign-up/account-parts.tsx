@@ -88,9 +88,11 @@ export function providerRefusalNotice(refusal: ProviderRefusal): AccountNotice {
 export function AccountAlert({
   notice,
   offline,
+  ref,
 }: {
   notice?: AccountNotice;
   offline?: boolean;
+  ref?: Ref<HTMLDivElement>;
 }) {
   if (!offline && !notice) return null;
 
@@ -99,6 +101,8 @@ export function AccountAlert({
       variant="tinted"
       tone={offline ? "warning" : (notice?.tone ?? "danger")}
       role="alert"
+      tabIndex={ref ? -1 : undefined}
+      ref={ref}
     >
       <span className={styles.noticeText}>
         {offline ? accountOfflineMessage : notice?.message}

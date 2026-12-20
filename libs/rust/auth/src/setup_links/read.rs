@@ -125,11 +125,13 @@ async fn original_acceptance(
     .by_id(account)
     .await?
     .ok_or(SetupLinkError::NotFound)?;
-    Ok(if matches_address(state, link, &account) {
-        SetupLinkAcceptanceMode::WithoutCode
+    if matches_address(state, link, &account) {
+        Ok(SetupLinkAcceptanceMode::WithoutCode)
+    } else if link.signed_up_account_id.is_some() {
+        Err(SetupLinkError::NotFound)
     } else {
-        SetupLinkAcceptanceMode::ConfirmLinkRequired
-    })
+        Ok(SetupLinkAcceptanceMode::ConfirmLinkRequired)
+    }
 }
 
 pub(super) async fn live_tenant(

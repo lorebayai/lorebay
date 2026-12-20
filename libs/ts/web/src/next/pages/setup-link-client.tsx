@@ -2,63 +2,115 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import type { SetupLink } from "../../api/accounts";
+import { retryMessage } from "../../views/account/accounts/sign-up/account-validation";
 import { setupLinkRefusal } from "../../views/account/accounts/setup-link/setup-link-state";
 import {
   SetupLinkView,
-  type SetupLinkOffer,
   type SetupLinkRefusal,
   type SetupLinkViewProps,
 } from "../../views/account/accounts/setup-link/setup-link-view";
-import type { AccountFormAction } from "../../views/account/accounts/sign-up/account-parts";
 import type {
+  AcceptSetupLink,
   AcceptSetupLinkResult,
   ConfirmSetupLinkResult,
+  OfferDraft,
 } from "../actions/setup-link";
 import { HiddenFields, refusalNotice, useHydrated } from "../auth/auth-forms";
-import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
+import { acceptAttempt, submissionKey } from "../auth/setup-link-submission";
+import { useAuthSubmission } from "../auth/use-auth-submission";
+import { networkResult } from "./network-result";
 
-export function SetupLinkProblem(props: SetupLinkRefusal) {
-  useStripCode();
-  return <SetupLinkView {...props} />;
+async function submitJoin(
+  action: AcceptSetupLink,
+  previous: AcceptSetupLinkResult | null,
+  form: FormData,
+): Promise<AcceptSetupLinkResult> {
+  const attempt =
+    form.get("refresh") === "yes"
+      ? undefined
+      : acceptAttempt(form, previous?.attempt);
+  if (attempt) form.set("idempotencyKey", attempt.key);
+  const response = await networkResult(
+    async () => ({ ok: true as const, value: await action(previous, form) }),
+    retryMessage,
+  );
+  return response.ok
+    ? response.value
+    : { ...response, draft: previous?.draft, attempt };
+}
+
+type ConfirmAction = (
+  previous: ConfirmSetupLinkResult | null,
+  form: FormData,
+) => Promise<ConfirmSetupLinkResult>;
+
+async function submitConfirmation(
+  action: ConfirmAction,
+  previous: ConfirmSetupLinkResult | null,
+  form: FormData,
+): Promise<ConfirmSetupLinkResult> {
+  const key = submissionKey(form, previous?.key);
+  if (form.get("switchAccount") !== "yes") form.set("idempotencyKey", key);
+  const response = await networkResult(
+    async () => ({ ok: true as const, value: await action(previous, form) }),
+    retryMessage,
+  );
+  return response.ok
+    ? response.value
+    : {
+        ...response,
+        key: form.get("switchAccount") === "yes" ? previous?.key : key,
+        draft: previous?.ok || previous?.draft === "sent" ? "sent" : undefined,
+      };
 }
 
 export function SetupLinkClient({
   initial,
-  email,
+  initialRefusal,
   canSend,
-  accept,
-  confirm,
-  switchAccount,
+  acceptAction,
+  confirmAction,
 }: {
-  initial: {
-    offer: SetupLinkOffer;
-    revision: number;
-    acceptance: SetupLink["acceptance"];
-  };
-  email?: string;
+  initial?: OfferDraft;
+  initialRefusal?: SetupLinkRefusal;
   canSend: boolean;
-  accept: (
-    previous: AcceptSetupLinkResult | null,
-    form: FormData,
-  ) => Promise<AcceptSetupLinkResult>;
-  confirm: (
-    previous: ConfirmSetupLinkResult | null,
-    form: FormData,
-  ) => Promise<ConfirmSetupLinkResult>;
-  switchAccount: AccountFormAction;
+  acceptAction: AcceptSetupLink;
+  confirmAction: ConfirmAction;
 }) {
-  const join = useAuthSubmission(accept, { stripCode: true });
-  const send = useAuthSubmission(confirm);
   const hydrated = useHydrated();
+  const join = useAuthSubmission(
+    hydrated
+      ? (previous, form) =>
+          submitJoin(previous?.draft?.submit ?? acceptAction, previous, form)
+      : acceptAction,
+    { stripCode: true },
+  );
+  const send = useAuthSubmission(
+    hydrated
+      ? (previous, form) => submitConfirmation(confirmAction, previous, form)
+      : confirmAction,
+  );
+  const [switchPressed, setSwitchPressed] = useState(false);
   const [offline, setOffline] = useState(false);
-  const { offer, revision, acceptance } = join.result?.draft ?? initial;
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const draft = join.result?.draft ?? initial;
+  const revision = draft?.revision;
   const [picked, setPicked] = useState<{ revision: number; ids: string[] }>();
   const selected =
     picked?.revision === revision
-      ? picked.ids
+      ? (picked?.ids ?? [])
       : (join.result?.draft?.selected ?? []);
-  const refresh = join.result?.draft?.reloadRequired;
+  const refreshed =
+    !offline &&
+    join.result?.ok === false &&
+    join.result.code === "person.setup_link_changed" &&
+    !join.result.draft?.reloadRequired
+      ? join.result
+      : null;
+
+  useLayoutEffect(() => {
+    if (refreshed) noticeRef.current?.focus();
+  }, [refreshed]);
 
   useEffect(() => {
     // Isolated browsers can open the page with navigator.onLine already false.
@@ -76,39 +128,40 @@ export function SetupLinkClient({
     };
   }, []);
 
-  if (picked && picked.revision !== revision)
+  if (picked && revision !== undefined && picked.revision !== revision)
     setPicked({ revision, ids: selected });
 
   if (join.result?.ok)
-    return (
-      <SetupLinkOutcome
-        state="already_in"
-        organization={offer.organization}
-        {...join.result.value}
-      />
-    );
+    return <SetupLinkOutcome state="already_in" {...join.result.value} />;
   const refusal = [join.result, send.result].flatMap((failure) => {
     if (failure?.ok !== false) return [];
     return setupLinkRefusal(failure.code, failure.detail) ?? [];
   })[0];
   if (refusal) return <SetupLinkOutcome {...refusal} />;
-  const joinNotice =
-    join.result?.ok === false &&
-    join.result.code === "person.setup_link_changed" &&
-    join.result.detail
-      ? { tone: "warning" as const, message: join.result.detail }
-      : refusalNotice(join.result);
-
-  const confirmControls = { action: send.formAction, onSubmit: send.onSubmit };
+  const confirmation = (switchAccount: boolean) => ({
+    action: send.formAction,
+    onSubmit: (event: Parameters<typeof send.onSubmit>[0]) => {
+      send.onSubmit(event);
+      if (!event.defaultPrevented) setSwitchPressed(switchAccount);
+    },
+  });
+  const confirmControls = confirmation(false);
+  const switchAccount = {
+    ...confirmation(true),
+    hidden: <HiddenFields values={{ switchAccount: "yes" }} />,
+  };
+  const switching = send.pending && switchPressed;
+  const sending = send.pending && !switchPressed;
   if (send.result?.ok || send.result?.draft === "sent")
     return (
       <SetupLinkOutcome
         state="confirm_sent"
         controls={confirmControls}
         switchAccount={switchAccount}
+        switching={switching}
         offline={offline}
         status={
-          send.pending
+          sending
             ? "sending"
             : send.result.ok && send.result.value === "resent"
               ? "sent"
@@ -118,11 +171,24 @@ export function SetupLinkClient({
       />
     );
 
+  if (!draft) return initialRefusal && <SetupLinkView {...initialRefusal} />;
+  const { offer, acceptance, reloadRequired } = draft;
+  const joinNotice =
+    join.result?.ok === false &&
+    join.result.code === "person.setup_link_changed"
+      ? {
+          tone: "warning" as const,
+          message:
+            join.result.detail ??
+            "This link changed since you opened it. Check it again.",
+        }
+      : refusalNotice(join.result);
+
   if (acceptance === "confirm_link_required")
     return (
       <SetupLinkView
         state="another_address"
-        email={email}
+        email={offer.email}
         controls={
           canSend &&
           !(
@@ -133,25 +199,28 @@ export function SetupLinkClient({
             : undefined
         }
         switchAccount={switchAccount}
+        switching={switching}
         offline={offline}
-        busy={send.pending}
+        busy={sending}
         notice={refusalNotice(send.result) ?? joinNotice}
+        noticeRef={noticeRef}
       />
     );
 
   return (
     <SetupLinkView
       state="offer"
-      offer={{ ...offer, email }}
+      offer={offer}
       busy={join.pending}
       offline={offline}
       notice={joinNotice}
-      refresh={refresh}
+      noticeRef={noticeRef}
+      refresh={reloadRequired}
       native={!hydrated}
       selected={selected}
       onSelectionChange={(id, checked) => {
         setPicked({
-          revision,
+          revision: draft.revision,
           ids: checked
             ? [...selected, id]
             : selected.filter((item) => item !== id),
@@ -160,7 +229,7 @@ export function SetupLinkClient({
       controls={{
         action: join.formAction,
         onSubmit: join.onSubmit,
-        hidden: <HiddenFields values={{ revision: String(revision) }} />,
+        hidden: <HiddenFields values={{ revision: String(draft.revision) }} />,
       }}
     />
   );
