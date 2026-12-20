@@ -344,7 +344,7 @@ struct BoundDatabase {
     dummy_hash: Secret<String>,
 }
 
-fn password_rule(password: &Secret<String>) -> Result<Secret<String>, PasswordError> {
+pub(crate) fn password_rule(password: &Secret<String>) -> Result<Secret<String>, PasswordError> {
     let normalized = Secret::from(password.expose().nfkc().collect::<String>());
     match normalized.expose().chars().count() {
         0..=11 => Err(PasswordError::TooShort),

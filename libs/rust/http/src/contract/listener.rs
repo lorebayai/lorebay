@@ -202,7 +202,7 @@ async fn prepare_request(
                 .and_then(|value| parse_address(value.as_bytes()))
                 .unwrap_or_else(|| peer.ip()),
             ListenerKind::Public => {
-                forwarded_client(request.headers(), peer.ip(), &trusted_proxies)
+                public_client_address(request.headers(), peer.ip(), &trusted_proxies)
             }
             ListenerKind::Render => peer.ip(),
         };
@@ -214,7 +214,12 @@ async fn prepare_request(
     next.run(request).await
 }
 
-fn forwarded_client(headers: &HeaderMap, peer: IpAddr, trusted_proxies: &[IpNet]) -> IpAddr {
+/// Resolves the client for a Public request by walking back through trusted proxies.
+pub fn public_client_address(
+    headers: &HeaderMap,
+    peer: IpAddr,
+    trusted_proxies: &[IpNet],
+) -> IpAddr {
     let forwarded = headers.get_all(X_FORWARDED_FOR);
     let hops = forwarded
         .iter()

@@ -43,7 +43,7 @@ pub(super) struct CodeQuery {
     ),
     request_body(
         content = AcceptRequest,
-        description = "Send the setup link ID and the revision returned by the by-code read. An addressed link requires the account's verified address to match. For an addressless link, send its code. Additional fields are rejected.",
+        description = "Send the setup link ID and the revision returned by the by-code read. An addressed link requires the account's verified address to match. For an addressless link, send its code. If sign-up used the link, only the account it created may accept. Additional fields are rejected.",
     ),
     responses(
         (status = 200, description = "The account was already an active member", body = AcceptResponse,

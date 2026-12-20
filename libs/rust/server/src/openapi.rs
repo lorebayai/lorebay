@@ -100,6 +100,11 @@ pub(crate) fn reference<S: Clone + Send + Sync + 'static>(document: OpenApi) -> 
 struct ServerDocument;
 
 fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
+    if path == "/v1/me/account" {
+        return core_surfaces(path, method)
+            .iter()
+            .any(|surface| released.contains(Surface(surface)));
+    }
     if path == "/v1/me/notification-settings" && method == "patch" {
         return released.contains(Surface("web_api"))
             && (released.contains(Surface("notifications"))
@@ -271,6 +276,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/openapi.json" => &["api_reference"],
         "/v1/me/notification-settings" => &["web_api", "notifications"],
         "/v1/me/profile" => &["web_api", "profile"],
+        "/v1/me/account" => &["sign_in", "sign_up"],
         "/v1/me/sessions" if method == "get" => &["web_api", "sign_in_security"],
         "/v1/me/sessions/{session}" => &["web_api", "sign_in", "sign_in_security"],
         "/v1/me/sessions"

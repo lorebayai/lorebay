@@ -3,7 +3,7 @@ use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
 use super::{
-    agents, authorization, cli_steps, device_sign_in, people, person_sign_in, sessions,
+    accounts, agents, authorization, cli_steps, device_sign_in, people, person_sign_in, sessions,
     setup_links, username, users,
 };
 use crate::me::{self, namespaces};
@@ -33,6 +33,7 @@ use crate::me::{self, namespaces};
         agents::approve,
         agents::decline,
         sessions::create,
+        accounts::create,
         sessions::refresh,
         setup_links::read,
         username::accept,

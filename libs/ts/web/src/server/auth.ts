@@ -2,8 +2,10 @@ import "server-only";
 
 import { z } from "zod";
 
-import { createSession } from "../api/accounts";
+import { createAccount, createSession } from "../api/accounts";
 import type { Endpoint } from "../api/endpoint";
+import { routePath } from "../routes";
+import { webAddress } from "./address";
 import { call, newIdempotencyKey, WebApiError, writeProxy } from "./caller";
 import { getConfig } from "./config";
 import { startDevice } from "./device";
@@ -13,6 +15,7 @@ import {
   deviceCookie,
   encodeSessionCookies,
   ossSession,
+  type CookieChange,
   type CookieChanges,
   type SessionCookies,
 } from "./session-cookie";
@@ -50,6 +53,7 @@ type RunSignUpForm = {
   password: string;
   username: string;
   timeZone: string;
+  next?: string;
   botCheck?: string;
   replaces?: string;
 };
@@ -199,36 +203,55 @@ export const ossAuth: WebAuth = {
     });
 
     if ("kind" in result) return result;
-    const expiresAt =
-      result.expires_at === undefined
-        ? Number.NaN
-        : Date.parse(result.expires_at);
-    if (
-      !result.access_token ||
-      !result.refresh_token ||
-      !Number.isFinite(expiresAt)
-    ) {
-      throw new WebApiError(500, "server.invalid_answer", "invalid_answer");
-    }
-    const sessionCookies = encodeSessionCookies({
-      accessToken: result.access_token,
-      refreshToken: result.refresh_token,
-      expiresAt,
-    });
-    if (!sessionCookies) {
-      throw new WebApiError(500, "server.invalid_answer", "invalid_answer");
-    }
-    return {
-      kind: "signed_in",
-      changes: {
-        cookies: change ? [...sessionCookies, change] : sessionCookies,
-        headers: {},
-      },
-      next: safeNext(form.next, getConfig().bases.web),
-    };
+    return signedIn(result, change, form.next);
   },
   exchangeOidcCode: refuseUnsupported,
-  handOffSignUp: refuseUnsupported,
+  async handOffSignUp(form, setup) {
+    if ("mode" in form) return unsupportedRefusal;
+    try {
+      const { result, change } = await startDevice(() =>
+        call(
+          createAccount,
+          {
+            name: form.name,
+            email: form.email,
+            username: form.username,
+            password: form.password,
+            time_zone: form.timeZone,
+            bot_check: form.botCheck,
+            code: setup?.code,
+            replaces: form.replaces,
+          },
+          { token: null, idempotencyKey: newIdempotencyKey() },
+        ),
+      );
+      if (result.email_confirmation === "link_sent") {
+        const address = webAddress(
+          getConfig().bases,
+          routePath(setup ? "setup_link" : "sign_up"),
+        );
+        if (setup) address.searchParams.set("code", setup.code);
+        return {
+          kind: "next_page",
+          page: "check_email",
+          address: address.href,
+          signUp: result.sign_up,
+        };
+      }
+      return signedIn(result, change, form.next);
+    } catch (error) {
+      if (!(error instanceof WebApiError) || error.kind !== "problem")
+        throw error;
+      const field = error.fieldErrors?.[0];
+      return {
+        kind: "refused",
+        code: error.code,
+        sentence: field?.detail ?? error.detail ?? "Sign-up failed.",
+        field: field?.field ?? (error.suggestion ? "username" : undefined),
+        suggestion: error.suggestion,
+      };
+    }
+  },
   recover: refuseUnsupported,
   verifySecondStep: refuseUnsupported,
   readSecondStep: rejectUnsupported,
@@ -248,3 +271,38 @@ export const ossAuth: WebAuth = {
     return { cookies: clearSessionCookies(cookies), headers: {} };
   },
 };
+
+function signedIn(
+  result: Pick<
+    z.output<typeof createSession.answer>,
+    "access_token" | "refresh_token" | "expires_at"
+  >,
+  change: CookieChange | null,
+  next: string | undefined,
+): AuthAnswer {
+  const expiresAt =
+    result.expires_at === undefined
+      ? Number.NaN
+      : Date.parse(result.expires_at);
+  if (
+    !result.access_token ||
+    !result.refresh_token ||
+    !Number.isFinite(expiresAt)
+  )
+    throw new WebApiError(500, "server.invalid_answer", "invalid_answer");
+  const sessionCookies = encodeSessionCookies({
+    accessToken: result.access_token,
+    refreshToken: result.refresh_token,
+    expiresAt,
+  });
+  if (!sessionCookies)
+    throw new WebApiError(500, "server.invalid_answer", "invalid_answer");
+  return {
+    kind: "signed_in",
+    changes: {
+      cookies: change ? [...sessionCookies, change] : sessionCookies,
+      headers: {},
+    },
+    next: safeNext(next, getConfig().bases.web),
+  };
+}

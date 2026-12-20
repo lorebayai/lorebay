@@ -19,6 +19,7 @@ import { readAccountDiscovery } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import {
   emailInput,
+  passwordRule,
   signUpInput,
 } from "../../views/account/accounts/sign-up/account-validation";
 import {
@@ -49,6 +50,16 @@ export type SignUpResult = AuthState<AuthFlow | undefined, Draft> & {
 };
 
 const identity = signUpInput.extend({
+  password: z.string().superRefine((value, context) => {
+    const length = Array.from(value.normalize("NFKC")).length;
+    if (length < 12)
+      context.addIssue({ code: "custom", message: passwordRule });
+    if (length > 128)
+      context.addIssue({
+        code: "custom",
+        message: "Use at most 128 characters.",
+      });
+  }),
   username: z.string().trim().min(1, "Enter a username."),
   timeZone: z
     .string()
@@ -279,6 +290,7 @@ export async function signUpAction(
           password: input.password,
           username: input.username,
           timeZone: input.time_zone,
+          next: nextPath,
           ...(botCheck && { botCheck }),
           ...(input.replaces && { replaces: input.replaces }),
         },

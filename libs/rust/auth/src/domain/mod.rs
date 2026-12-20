@@ -28,6 +28,7 @@ pub(crate) mod renewal_token;
 pub(crate) mod resource;
 pub(crate) mod session;
 pub(crate) mod session_end;
+pub(crate) mod sign_up;
 pub(crate) mod stored;
 pub(crate) mod tenant_deletion;
 pub(crate) mod token;

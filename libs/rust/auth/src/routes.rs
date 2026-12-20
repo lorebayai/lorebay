@@ -192,6 +192,7 @@ where
     )
 }
 
+mod accounts;
 mod agents;
 mod authorization;
 mod cli_steps;
@@ -203,6 +204,15 @@ mod sessions;
 mod setup_links;
 mod username;
 mod users;
+
+/// Internal sign-up POST, gated by sign-in for setup links and by sign-up otherwise.
+pub fn create_account_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    post(accounts::create).layer(idempotency_layer())
+}
 
 /// Internal password sign-in POST, for Hosts sharing its path with session reads.
 pub fn create_session_route<S>() -> MethodRouter<S>

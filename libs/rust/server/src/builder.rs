@@ -10,7 +10,7 @@ use anyhow::{Context, Error, Result, anyhow};
 use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
-    AccountStore, AllowlistChange, AllowlistError, AuthState, DatabaseAccounts, Identity,
+    AccountStore, AllowlistChange, AllowlistError, AuthState, BotCheck, DatabaseAccounts, Identity,
     OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod, SignUpPolicy,
     UsersFileAccountMap, UsersFileAccounts, account_purge_functions, change_allowlist_in,
     default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
@@ -308,6 +308,12 @@ impl ServerBuilder {
     /// configuration and wrap. Existing accounts sign in without asking it.
     pub fn sign_up_policy(mut self, policy: Arc<dyn SignUpPolicy>) -> Self {
         self.parts.insert(policy);
+        self
+    }
+
+    /// Supplies the bot check used for account creation and advertised in discovery.
+    pub fn bot_check(mut self, bot_check: Arc<dyn BotCheck>) -> Self {
+        self.parts.insert(bot_check);
         self
     }
 

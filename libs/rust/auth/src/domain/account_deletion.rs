@@ -76,23 +76,27 @@ pub async fn delete_account(
 pub async fn account_is_live(state: &AuthState, account_id: Uuid) -> Result<bool> {
     state
         .library
-        .run_server_read(async |handle| {
-            let exists = AccountRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .by_id(account_id)
-                .await?
-                .is_some();
-            if !exists {
-                return Ok(false);
-            }
-            match refuse_deleted_account(handle.transaction(), account_id).await {
-                Ok(()) => Ok(true),
-                Err(AccessError::AccountDeleted) => Ok(false),
-                Err(error) => Err(error.into()),
-            }
-        })
+        .run_server_read(async |handle| account_is_live_in(handle.transaction(), account_id).await)
         .await
+}
+
+pub(crate) async fn account_is_live_in(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<bool> {
+    let account = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(account_id)
+        .await?;
+    if account.is_none() {
+        return Ok(false);
+    }
+    match refuse_deleted_account(transaction, account_id).await {
+        Ok(()) => Ok(true),
+        Err(AccessError::AccountDeleted) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub(crate) async fn refuse_deleted_account<C: ConnectionTrait>(

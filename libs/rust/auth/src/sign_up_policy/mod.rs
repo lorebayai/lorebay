@@ -137,6 +137,7 @@ pub(crate) async fn check_sign_up(
             .map_err(anyhow::Error::from)?
             .filter(|link| {
                 link.used_at.is_none()
+                    && link.signed_up_account_id.is_none()
                     && link.expires_at > now
                     && link
                         .email_key

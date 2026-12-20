@@ -57,6 +57,22 @@ pub async fn accounts(
         "session probes changed Alice"
     );
     record(ledger, "POST", "/v1/me/sessions");
+    signed_out_routes(server, ledger).await?;
+    device(server, fixture, ledger).await?;
+    cli_step_boundaries(server, &fixture.alice.browser, &alice_cli, ledger).await?;
+    notification_settings(server, fixture, &alice_cli, ledger).await?;
+    cli_sessions(server, fixture, alice_cli, bob_cli, ledger).await
+}
+
+async fn signed_out_routes(server: &RunningServer, ledger: &mut Ledger) -> Result<()> {
+    let response = server
+        .request(Method::POST, "/v1/me/account", None)
+        .header("Content-Type", "application/json")
+        .body("{")
+        .send()
+        .await?;
+    problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await?;
+    record(ledger, "POST", "/v1/me/account");
     let response = server
         .request(Method::GET, "/v1/me/setup-links/by-code?code=unknown", None)
         .send()
@@ -64,10 +80,7 @@ pub async fn accounts(
     let (status, code) = server.host.setup_links().refusal();
     problem(response, status, code).await?;
     record(ledger, "GET", "/v1/me/setup-links/by-code");
-    device(server, fixture, ledger).await?;
-    cli_step_boundaries(server, &fixture.alice.browser, &alice_cli, ledger).await?;
-    notification_settings(server, fixture, &alice_cli, ledger).await?;
-    cli_sessions(server, fixture, alice_cli, bob_cli, ledger).await
+    Ok(())
 }
 
 async fn cli_step_boundaries(

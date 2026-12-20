@@ -45,6 +45,12 @@ impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
                 Expr::col((account::Entity, account::Column::EmailKey))
                     .equals((Entity, Column::EmailKey)),
             )
+            .and_where(
+                Expr::col((Entity, Column::SignedUpAccountId))
+                    .is_null()
+                    .or(Expr::col((Entity, Column::SignedUpAccountId))
+                        .equals((account::Entity, account::Column::Id))),
+            )
             .and_where(Expr::not_exists(deleting))
             .to_owned();
         let query = Entity::find_by_id(id)
@@ -70,6 +76,16 @@ impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
             .await
     }
 
+    pub async fn lock_by_code_hash(&self, code_hash: &str) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find().filter(Column::CodeHash.eq(code_hash));
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        query.one(self.connection).await
+    }
+
     pub async fn live_naming(
         &self,
         email_key: &str,
@@ -78,6 +94,7 @@ impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
         Entity::find()
             .filter(Column::EmailKey.eq(email_key))
             .filter(Column::UsedAt.is_null())
+            .filter(Column::SignedUpAccountId.is_null())
             .filter(Column::ExpiresAt.gt(now))
             .order_by_asc(Column::CreatedAt)
             .one(self.connection)

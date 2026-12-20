@@ -269,6 +269,7 @@ pub(super) enum SetupLink {
     IssuedBy,
     Revision,
     Role,
+    SignedUpAccountId,
     Table,
     TenantId,
     UpdatedAt,

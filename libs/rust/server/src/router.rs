@@ -97,6 +97,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/openapi.json",
     NAMESPACES,
     "/v1/me/profile",
+    "/v1/me/account",
     "/v1/me/notification-settings",
     "/v1/me/sessions",
     "/v1/me/cli-steps",
@@ -505,6 +506,10 @@ fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
 // Only the web calls these routes, so their problems carry no `exit_code`.
 fn internal_auth_routes(state: &AppState) -> Router<AppState> {
     Router::new()
+        .route(
+            "/v1/me/account",
+            lorebay_auth::create_account_route().layer(map_response(omit_exit_codes)),
+        )
         .route(
             "/v1/me/sessions",
             gate_method(

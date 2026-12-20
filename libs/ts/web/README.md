@@ -76,7 +76,7 @@ include private form state such as the signup receipt.
 | `WEB__BASES__MCP` | Public base address for the MCP server. |
 | `WEB__BASES__PREVIEWS` | Optional preview base address. Previews use the web base when unset. |
 | `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
-| `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `0` to skip address forwarding, or `1` for direct local development. |
+| `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
 
 ## Invariants
@@ -93,8 +93,8 @@ a provider. The page checks only that a token is there. The adapter verifies
 it before it sends a link or starts the provider's sign-in. An email link or a
 provider on the sign-in page carries no token.
 
-When `handOffSignUp` runs account creation, the adapter returns Core's opaque
-`sign_up` unchanged as `signUp` on its `check_email` next-page answer. The current
-form keeps the receipt. Change it reopens the form, and the next signup passes
-the receipt unchanged as `replaces`. The adapter passes `replaces` through to
-Core and keeps the receipt out of addresses, logs, and cookies.
+When account creation returns a session, `handOffSignUp` sets its browser cookies
+and continues to the return path. When it sends a confirmation link, the adapter
+returns Core's opaque `sign_up` unchanged as `signUp` on its `check_email` answer.
+Change it reopens the form, and the next sign-up passes the receipt as `replaces`.
+The adapter forwards it unchanged and keeps it out of addresses, logs, and cookies.

@@ -2,7 +2,7 @@
 
 `lorebay-server` builds a server from the OSS crates. A host calls
 `Server::builder(config)`, sets `users_file_accounts`, account store, sign-in methods,
-sign-up policy, caller policy, entitlements, server words, edition and key provider,
+sign-up policy, bot check, caller policy, entitlements, server words, edition and key provider,
 adds routes, MCP tools, jobs, consumers, a setup-link callback, notifications, problem
 codes, purges, migrations and surfaces, then calls `run()` to bind the role listeners
 until SIGINT or SIGTERM. It drains connections and jobs for at most ten seconds before

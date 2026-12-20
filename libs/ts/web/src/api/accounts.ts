@@ -180,7 +180,8 @@ export const deleteSession = {
 export const createAccount = {
   method: "POST",
   path: "/v1/me/account",
-  input: email.extend({
+  input: z.object({
+    email: z.string(),
     name: z.string(),
     username: z.string(),
     password: z.string(),
@@ -189,10 +190,15 @@ export const createAccount = {
     code: z.string().optional(),
     replaces: z.string().optional(),
   }),
-  answer: email.extend({
+  answer: z.object({
+    email: z.string(),
     outcome: done,
-    email_confirmation: z.literal("link_sent"),
+    email_confirmation: z.enum(["link_sent", "not_needed"]),
     sign_up: z.string(),
+    session: session.optional(),
+    access_token: z.string().optional(),
+    refresh_token: z.string().optional(),
+    expires_at: timestamp.optional(),
   }),
   surface: "sign_up",
   caller: "signed_out",

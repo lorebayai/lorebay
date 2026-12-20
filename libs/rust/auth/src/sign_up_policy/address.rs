@@ -1,10 +1,12 @@
 use lorebay_types::HashKey;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::AuthState;
 
-/// Trims and lowercases an address, returning `None` for invalid email form.
+/// Trims and lowercases an address, returns it in NFC and refuses invalid email form.
 pub fn normalized_address(address: &str) -> Option<String> {
-    let normalized = address.trim().to_lowercase();
+    let nfc: String = address.nfc().collect();
+    let normalized: String = nfc.trim().to_lowercase().nfc().collect();
     if normalized.len() > ADDRESS_MAX_BYTES
         || normalized
             .chars()
