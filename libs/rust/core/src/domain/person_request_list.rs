@@ -1653,8 +1653,7 @@ fn request_words(
         }),
         "approval" => RequestWords::Approval(ApprovalWords {
             action: row.prompt.clone().unwrap_or_default(),
-            values: serde_json::from_value(row.values.clone().unwrap_or_else(|| json!([])))
-                .map_err(anyhow::Error::from)?,
+            values: approval_values(row).map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
         }),
         "result" => RequestWords::Result(ResultWords {
@@ -1664,6 +1663,12 @@ fn request_words(
         _ => return Ok(None),
     };
     Ok(Some(words))
+}
+
+pub(super) fn approval_values(
+    row: &space_person_request::Model,
+) -> Result<Vec<ApprovalValue>, serde_json::Error> {
+    serde_json::from_value(row.values.clone().unwrap_or_else(|| json!([])))
 }
 
 fn computed_requests(

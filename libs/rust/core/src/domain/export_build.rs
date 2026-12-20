@@ -18,8 +18,8 @@ use lorebay_storage::{
     record_bytes, seal_part, sealed_len, take_bytes,
 };
 use sea_orm::{
-    ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, Select, Set,
+    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, Select, Set, sea_query::SelectStatement,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -32,15 +32,16 @@ use super::export_storage::lapse_exports;
 use super::export_tasks::{ExportTask, read_tasks};
 use super::exports::{READY_LIFETIME, READY_RETENTION, export_scopes, tenant_scope};
 use super::key::{KeyKind, format_key};
+use super::person_request_list::approval_values;
 use super::request_decide::database_now;
 use crate::entity::{
-    export, space_agent_file as file, space_knowledge as knowledge,
+    export, space, space_agent_file as file, space_knowledge as knowledge,
     space_person_request as request, space_task as task,
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentFileRepository, ExportRepository, KnowledgeVersionRepository, SpaceRepository,
-    TaskRepository, TenantRepository,
+    AgentFileRepository, ExportRepository, KnowledgeVersionRepository, TaskRepository,
+    TenantRepository, current_identity_query, grouped_space_counts,
 };
 use crate::{
     AgentFileError, Checkpoint, FileStreams, LibraryState, OperationHandle, ResultDeliverable,
@@ -236,38 +237,60 @@ async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Resu
         .by_id(&tenant_id)
         .await?
         .context("Export namespace disappeared")?;
-    let space_repo = SpaceRepository::builder().connection(tx).build();
-    let spaces = match row.space_id {
-        Some(id) => match space_repo.current_identity(&id.to_string()).await? {
-            Some(space) => vec![space],
-            None => return Ok(None),
-        },
-        None => {
-            let ids = space_repo
-                .in_tenant(&tenant_id)
-                .await?
-                .into_iter()
-                .map(|space| space.id)
-                .collect::<Vec<_>>();
-            let mut spaces = Vec::new();
-            for batch in ids.chunks(500) {
-                spaces.extend(space_repo.current_identities(batch).await?);
-            }
-            spaces
-        }
-    };
-    let mut total = 0;
-    for (space, _, _) in &spaces {
-        total += knowledge_rows(*space).count(tx).await?
-            + task_rows(*space).count(tx).await?
-            + request_rows(*space).count(tx).await?
-            + file_rows(*space).count(tx).await?;
+    let mut query = current_identity_query().filter(space::Column::TenantId.eq(row.tenant_id));
+    if let Some(id) = row.space_id {
+        query = query.filter(space::Column::Id.eq(id));
     }
+    let spaces: Vec<_> = query.clone().into_tuple().all(tx).await?;
+    if spaces.is_empty() && row.space_id.is_some() {
+        return Ok(None);
+    }
+    let ids = query.select_only().column(space::Column::Id).into_query();
+    let total = if spaces.is_empty() {
+        0
+    } else {
+        count_entries(tx, ids).await?
+    };
     Ok(Some(Source {
         namespace: tenant.slug,
         spaces,
         total: total.try_into()?,
     }))
+}
+
+async fn count_entries(tx: &DatabaseTransaction, spaces: SelectStatement) -> Result<u64> {
+    let knowledge = grouped_space_counts(
+        tx,
+        knowledge_rows().filter(knowledge::Column::SpaceId.in_subquery(spaces.clone())),
+        knowledge::Column::SpaceId,
+        knowledge::Column::Id,
+    )
+    .await?;
+    let tasks = grouped_space_counts(
+        tx,
+        task::Entity::find().filter(task::Column::SpaceId.in_subquery(spaces.clone())),
+        task::Column::SpaceId,
+        task::Column::Id,
+    )
+    .await?;
+    let requests = grouped_space_counts(
+        tx,
+        request::Entity::find().filter(request::Column::SpaceId.in_subquery(spaces.clone())),
+        request::Column::SpaceId,
+        request::Column::Id,
+    )
+    .await?;
+    let files = grouped_space_counts(
+        tx,
+        file_rows().filter(file::Column::SpaceId.in_subquery(spaces)),
+        file::Column::SpaceId,
+        file::Column::Id,
+    )
+    .await?;
+    Ok([knowledge, tasks, requests, files]
+        .into_iter()
+        .flat_map(HashMap::into_values)
+        .sum())
 }
 
 async fn remove_missing_export(state: &LibraryState, row: &export::Model) -> Result<()> {
@@ -777,9 +800,8 @@ async fn read_batch(
             Ok((entries, next))
         }
         Contents::Requests => {
-            let rows = page(request_rows(space), request::Column::Id, after)
-                .all(tx)
-                .await?;
+            let query = request::Entity::find().filter(request::Column::SpaceId.eq(space));
+            let rows = page(query, request::Column::Id, after).all(tx).await?;
             let next = rows.last().map(|row| row.id);
             let entries = rows.into_iter().map(request_entry).collect::<Result<_>>()?;
             Ok((entries, next))
@@ -793,9 +815,8 @@ async fn read_knowledge(
     space: Uuid,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
-    let rows = page(knowledge_rows(space), knowledge::Column::Id, after)
-        .all(tx)
-        .await?;
+    let query = knowledge_rows().filter(knowledge::Column::SpaceId.eq(space));
+    let rows = page(query, knowledge::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
     let versions = rows
         .iter()
@@ -838,9 +859,8 @@ async fn read_files(
     space: Uuid,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
-    let rows = page(file_rows(space), file::Column::Id, after)
-        .all(tx)
-        .await?;
+    let query = file_rows().filter(file::Column::SpaceId.eq(space));
+    let rows = page(query, file::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
     let mut ids = rows.iter().map(|row| row.task_id).collect::<Vec<_>>();
     ids.sort_unstable();
@@ -867,24 +887,14 @@ async fn read_files(
     Ok((entries, next))
 }
 
-fn knowledge_rows(space: Uuid) -> Select<knowledge::Entity> {
+fn knowledge_rows() -> Select<knowledge::Entity> {
     knowledge::Entity::find()
-        .filter(knowledge::Column::SpaceId.eq(space))
         .filter(knowledge::Column::DeletedAt.is_null())
         .filter(knowledge::Column::LatestVersion.is_not_null())
 }
 
-fn task_rows(space: Uuid) -> Select<task::Entity> {
-    task::Entity::find().filter(task::Column::SpaceId.eq(space))
-}
-
-fn request_rows(space: Uuid) -> Select<request::Entity> {
-    request::Entity::find().filter(request::Column::SpaceId.eq(space))
-}
-
-fn file_rows(space: Uuid) -> Select<file::Entity> {
+fn file_rows() -> Select<file::Entity> {
     file::Entity::find()
-        .filter(file::Column::SpaceId.eq(space))
         .filter(file::Column::CompletedAt.is_not_null())
         .filter(file::Column::StorageKey.is_not_null())
 }
@@ -977,11 +987,22 @@ fn task_markdown(
 }
 
 fn request_entry(row: request::Model) -> Result<Entry> {
+    let values = (row.kind == "approval")
+        .then(|| approval_values(&row))
+        .transpose()?;
     let title = row.prompt.unwrap_or_else(|| row.kind.clone());
     let key = row
         .number
         .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
     let mut markdown = format!("# {title}\n\nStatus: {}\n\n", row.status);
+    if let Some(values) = &values
+        && !values.is_empty()
+    {
+        for value in values {
+            writeln!(markdown, "- {}: {}", value.name, value.value)?;
+        }
+        writeln!(markdown)?;
+    }
     if let Some(text) = &row.resolution_text {
         writeln!(markdown, "{text}\n")?;
     }
@@ -991,7 +1012,7 @@ fn request_entry(row: request::Model) -> Result<Entry> {
             .map_or_else(|| "the server".to_owned(), |id| id.to_string());
         writeln!(markdown, "Decided by {by} at {at}.")?;
     }
-    let data = serde_json::to_vec_pretty(&json!({
+    let mut data = json!({
         "id": row.id,
         "key": key,
         "kind": row.kind,
@@ -1010,12 +1031,15 @@ fn request_entry(row: request::Model) -> Result<Entry> {
         "decision": row.resolution_decision,
         "resolution_option_id": row.resolution_option_id,
         "resolution_text": row.resolution_text,
-    }))?;
+    });
+    if let Some(values) = values {
+        data["values"] = json!(values);
+    }
     let parts = vec!["requests".to_owned(), row.id.to_string()];
     Ok(Entry::Text(TextEntry {
         parts,
         item: manifest_item(row.id, key, title),
-        data,
+        data: serde_json::to_vec_pretty(&data)?,
         markdown: Some(markdown),
     }))
 }

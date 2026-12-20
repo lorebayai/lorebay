@@ -46,7 +46,7 @@ pub(crate) use person_request::{
 };
 pub(crate) use personal_context::PersonalContextRepository;
 pub(crate) use short_link::ShortLinkRepository;
-pub(crate) use space::SpaceRepository;
+pub(crate) use space::{SpaceRepository, current_identity_query};
 pub(crate) use space_agent_delivery::{
     DeliveryKey, SpaceAgentDeliveryRepository, delivery_active_update, pair_columns,
 };
@@ -122,8 +122,27 @@ where
     if spaces.is_empty() {
         return Ok(HashMap::new());
     }
+    grouped_space_counts(
+        connection,
+        query.filter(space_column.is_in(spaces.iter().copied())),
+        space_column,
+        id_column,
+    )
+    .await
+}
+
+pub(crate) async fn grouped_space_counts<E, C>(
+    connection: &C,
+    query: Select<E>,
+    space_column: E::Column,
+    id_column: E::Column,
+) -> Result<HashMap<Uuid, u64>, DbErr>
+where
+    E: EntityTrait,
+    E::Column: IntoColumnRef,
+    C: ConnectionTrait,
+{
     Ok(query
-        .filter(space_column.is_in(spaces.iter().copied()))
         .select_only()
         .column(space_column)
         .column_as(id_column.count(), "total")

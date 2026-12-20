@@ -1099,10 +1099,6 @@ async fn persist_space_change(
 }
 
 /// Rechecks current caller kind and access without charging or repeating state transitions.
-#[expect(
-    clippy::too_many_lines,
-    reason = "Replays share the caller checks with the operation-specific authorization paths"
-)]
 pub async fn authorize_repeat(
     state: &LibraryState,
     caller: &Caller,

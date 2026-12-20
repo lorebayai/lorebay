@@ -138,15 +138,11 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut query = Entity::find()
-            .select_only()
-            .columns([Column::Id, Column::Name, Column::State, Column::ArchivedAt])
-            .column(space_slug::Column::Slug)
+        let mut query = current_identity_query()
+            .columns([Column::State, Column::ArchivedAt])
             .column(space_person::Column::Name)
-            .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
             .join(JoinType::LeftJoin, Relation::SpacePerson.def())
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .filter(space_slug::Column::RetainedAt.is_null());
+            .filter(Column::Id.is_in(ids.iter().copied()));
         if let Some(tenant) = tenant {
             query = query.filter(Column::TenantId.eq(tenant));
         }
@@ -155,15 +151,15 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
                 Uuid,
                 String,
                 String,
-                Option<DateTimeWithTimeZone>,
                 String,
+                Option<DateTimeWithTimeZone>,
                 Option<String>,
             )>()
             .all(self.connection)
             .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, name, state, archived_at, slug, archived_by)| {
+            .map(|(id, name, slug, state, archived_at, archived_by)| {
                 (
                     id,
                     SpaceIdentity {
@@ -241,6 +237,15 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
     }
+}
+
+pub(crate) fn current_identity_query() -> Select<Entity> {
+    Entity::find()
+        .select_only()
+        .columns([Column::Id, Column::Name])
+        .column(space_slug::Column::Slug)
+        .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
+        .filter(space_slug::Column::RetainedAt.is_null())
 }
 
 pub(super) fn space_page_query<E: EntityTrait>(

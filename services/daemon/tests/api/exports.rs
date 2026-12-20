@@ -8,8 +8,8 @@ use zip::ZipArchive;
 
 use super::agent_files::helpers::{complete, registration};
 use super::helpers::{
-    Server, TEST_TIMEOUT, assert_problem, done_result, list_page, login, namespace_path,
-    namespace_space_path, request,
+    Server, TEST_TIMEOUT, TEST_USERNAME, assert_problem, done_result, list_page, login,
+    namespace_path, namespace_space_path, request,
 };
 use super::idempotency::send as send_keyed;
 use super::tasks::helpers::{SPACE, append, create, setup, space_member};
@@ -26,6 +26,7 @@ async fn create_export_saves_space_zip_for_owner() {
         .map(|index| (index % 251) as u8)
         .collect::<Vec<_>>();
     let (knowledge, task, file) = seed_export(&server, &owner, &agent, &data).await;
+    let approval = seed_approval(&server, &owner, &agent).await;
 
     let exports = namespace_path("/exports");
     let body = json!({"space":SPACE});
@@ -64,7 +65,7 @@ async fn create_export_saves_space_zip_for_owner() {
     );
     let bytes = response.bytes().await.unwrap();
     assert_eq!(ready["size"], bytes.len());
-    assert_zip(&bytes, &data, (&knowledge, &task, &file));
+    assert_zip(&bytes, &data, (&knowledge, &task, &file), &approval);
 
     let ranged = server
         .internal(Method::GET, &content, "127.0.0.1")
@@ -137,6 +138,31 @@ async fn seed_private_text(server: &Server, owner: &Value, space: &str) {
         StatusCode::CREATED).await;
 }
 
+async fn seed_approval(server: &Server, owner: &Value, agent: &Value) -> Value {
+    let people = list_page(server, owner, &namespace_path("/people"), &[]).await;
+    let owner = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == TEST_USERNAME)
+        .unwrap();
+    let space = namespace_space_path(SPACE);
+    done_result(
+        record(
+            server,
+            agent,
+            (Method::POST, &format!("{space}/requests/ask-approval")),
+            json!({
+                "to": owner["id"],
+                "action": "Ship the release",
+                "values": [{"name": "Version", "value": "1.2.3"}],
+            }),
+            StatusCode::CREATED,
+        )
+        .await,
+    )
+}
+
 async fn upload_file(server: &Server, agent: &Value, task: &Value, bytes: &[u8]) -> Value {
     let store: Value = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(),
         json!({"name":"report.bin","size":bytes.len(),"description":"Release report","role":"requested"}))
@@ -163,7 +189,12 @@ async fn upload_file(server: &Server, agent: &Value, task: &Value, bytes: &[u8])
         .unwrap()
 }
 
-fn assert_zip(bytes: &[u8], data: &[u8], (knowledge, task, file): (&Value, &Value, &Value)) {
+fn assert_zip(
+    bytes: &[u8],
+    data: &[u8],
+    (knowledge, task, file): (&Value, &Value, &Value),
+    approval: &Value,
+) {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
     let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
     assert_eq!(manifest["format"], 1);
@@ -192,6 +223,7 @@ fn assert_zip(bytes: &[u8], data: &[u8], (knowledge, task, file): (&Value, &Valu
     ))
     .unwrap();
     assert!(markdown.contains("Release verified"));
+    assert_approval(&mut zip, space, approval);
 
     let file_item = &space["files"][0];
     assert_eq!(file_item["id"], file["id"]);
@@ -215,6 +247,24 @@ fn assert_zip(bytes: &[u8], data: &[u8], (knowledge, task, file): (&Value, &Valu
         }
         assert!(!path.contains("pending.md"));
     }
+}
+
+fn assert_approval(zip: &mut ZipArchive<Cursor<&[u8]>>, space: &Value, approval: &Value) {
+    let item = space["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|request| request["id"] == approval["id"])
+        .unwrap();
+    let data: Value = serde_json::from_slice(&entry(zip, item["path"].as_str().unwrap())).unwrap();
+    let markdown = String::from_utf8(entry(zip, item["markdown_path"].as_str().unwrap())).unwrap();
+    assert_eq!(
+        (data["values"].clone(), markdown.as_str()),
+        (
+            json!([{"name": "Version", "value": "1.2.3"}]),
+            "# Ship the release\n\nStatus: pending\n\n- Version: 1.2.3\n\n"
+        )
+    );
 }
 
 fn entry(zip: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Vec<u8> {
