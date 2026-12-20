@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use futures_util::TryStreamExt;
+use lorebay_core::AGENT_WRITE_WINDOW;
 use lorebay_core::{
     AgentFileError, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary, AgentFileText,
     AgentFileTextError, ByteRange, CallTarget, Caller, CommentError, CommentRecordRef,
@@ -20,6 +21,7 @@ use lorebay_core::{
     read_space_file, read_started_agent_file, read_task, report_agent_file, start_agent_file_store,
     tenants_by_id,
 };
+use lorebay_http::MemoryRateLimitStore;
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, Location, ObjectKind, PurgeClass, Root, Scope, ScopeKind,
@@ -34,6 +36,7 @@ use super::helpers::{
     Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, add_test_comment, assert_read_refusal,
     new_task, page, target, test_comment_count, with_blob_stores, with_postgres, with_sqlite,
 };
+use super::task_claims::StepClock;
 use support::{
     FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, data, download, erase_scope,
     listing, put, registry, report, start, start_named,
@@ -1743,6 +1746,45 @@ fn assert_scan_settlements(records: &Records, entitlements: &StoresRecorded) {
     entitlements.settled.lock().unwrap().clear();
     records.lock().unwrap().clear();
     entitlements.checked.lock().unwrap().clear();
+}
+
+#[tokio::test]
+async fn read_task_returns_all_completed_files_in_order() {
+    with_sqlite(async |fixture, _| assert_completed_file_order(fixture).await).await;
+    with_postgres(assert_completed_file_order).await;
+}
+
+async fn assert_completed_file_order(fixture: &Fixture) {
+    // One more completed file than the repository's lookup batch size.
+    const FILE_COUNT: usize = 501;
+    fixture.space().await;
+    let task = fixture.task("Task with many completed files").await;
+    let rate_clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        rate_limits: Some(Arc::new(MemoryRateLimitStore::new(rate_clock.clone()))),
+        ..Gates::default()
+    });
+    let mut expected = Vec::with_capacity(FILE_COUNT);
+    for number in 1..=FILE_COUNT {
+        let input = NewAgentFileLink::builder()
+            .address(LinkAddress::try_from(format!("https://example.com/files/{number}")).unwrap())
+            .build();
+        let linked = state
+            .run_write(async |write| {
+                link_agent_file(write, &fixture.agent, target(&task), input).await
+            })
+            .await
+            .unwrap();
+        expected.push((linked.file.id, "research".to_owned()));
+        rate_clock.advance(AGENT_WRITE_WINDOW.as_secs());
+    }
+
+    let files = fixture.read(&task).await.files;
+    let actual: Vec<_> = files
+        .into_iter()
+        .map(|file| (file.id, file.agent_name))
+        .collect();
+    assert_eq!(actual, expected);
 }
 
 #[tokio::test]
