@@ -27,7 +27,7 @@ export interface WebAuthHarness {
   wrongPassword: string;
   secondStep: boolean;
   /** A provider ID configured for this host's OIDC sign-in. */
-  oidcProvider: string;
+  oidcProvider?: string;
   /** Runs with sign-out forced to fail, verifies the server refused, and restores the fixture even if the run throws. */
   withSignOutRefused(run: () => Promise<void>): Promise<void>;
 }
@@ -175,6 +175,7 @@ function unsupportedSecondStepCases(
 
 /** Checks password and OIDC sign-in, sign-out, and unsupported second-step calls. */
 export function webAuthCases(h: WebAuthHarness): readonly ConformanceCase[] {
+  const { oidcProvider } = h;
   return [
     {
       name: "signs in with a password and keeps the web return path",
@@ -220,33 +221,37 @@ export function webAuthCases(h: WebAuthHarness): readonly ConformanceCase[] {
         );
       },
     },
-    {
-      name: "starts OIDC with a protected verifier cookie",
-      async run() {
-        const answer = await h.adapter.signIn({
-          method: "oidc",
-          provider: h.oidcProvider,
-          next: "/",
-        });
-        check(
-          answer.kind === "next_page" &&
-            answer.page === "oidc" &&
-            answer.address.trim().length > 0,
-          "The browser needs the configured provider's authorization address.",
-        );
-        check(
-          answer.changes?.cookies.some(
-            (cookie) =>
-              cookie.name.startsWith(sessionCookie) &&
-              !isSessionCookie(cookie.name) &&
-              cookie.value.length > 0 &&
-              cookie.maxAge === cookieMaxAge &&
-              hasCookieAttributes(cookie),
-          ) === true,
-          "OIDC needs a separate PKCE verifier cookie with the shared attributes and lifetime.",
-        );
-      },
-    },
+    ...(oidcProvider === undefined
+      ? []
+      : [
+          {
+            name: "starts OIDC with a protected verifier cookie",
+            async run() {
+              const answer = await h.adapter.signIn({
+                method: "oidc",
+                provider: oidcProvider,
+                next: "/",
+              });
+              check(
+                answer.kind === "next_page" &&
+                  answer.page === "oidc" &&
+                  answer.address.trim().length > 0,
+                "The browser needs the configured provider's authorization address.",
+              );
+              check(
+                answer.changes?.cookies.some(
+                  (cookie) =>
+                    cookie.name.startsWith(sessionCookie) &&
+                    !isSessionCookie(cookie.name) &&
+                    cookie.value.length > 0 &&
+                    cookie.maxAge === cookieMaxAge &&
+                    hasCookieAttributes(cookie),
+                ) === true,
+                "OIDC needs a separate PKCE verifier cookie with the shared attributes and lifetime.",
+              );
+            },
+          },
+        ]),
     {
       name: "clears the session and namespace on sign-out",
       run: () => signOut(h, false),

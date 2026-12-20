@@ -109,6 +109,8 @@ async function startHost(variant: Variant, output: string, webPrefix: string) {
       expected: ["surface.web", "surface.sign_in"],
       facts: { timers: journeyTimers },
       makeOrg: () => Promise.resolve(org),
+      webAdapters: () =>
+        Promise.reject(new Error("No web adapters in this fixture")),
       renameOrg: () => Promise.reject(new Error("No rename in this fixture")),
       close,
     };

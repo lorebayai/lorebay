@@ -9,6 +9,7 @@
     "./routes": "./src/routes/index.ts",
     "./api": "./src/api/index.ts",
     "./server": "./src/server/index.ts",
+    "./conformance": "./src/server/conformance/index.ts",
     "./next/pages/*": "./src/next/pages/*.tsx",
     "./next/layouts/*": "./src/next/layouts/*.tsx",
     "./next/handlers/*": "./src/next/handlers/*.ts",

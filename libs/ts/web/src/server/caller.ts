@@ -1,6 +1,6 @@
 import "server-only";
 
-import { headers } from "next/headers";
+import { headers } from "next/headers.js";
 import { z } from "zod";
 
 import { newIdempotencyKey } from "../shell/action-result";
@@ -9,6 +9,7 @@ import { getDiscovery } from "../api/discovery";
 import type { Endpoint } from "../api/endpoint";
 import { getConfig } from "./config";
 import { deviceId, validDeviceId } from "./device";
+import { currentRequest } from "./request-scope";
 
 export { newIdempotencyKey };
 
@@ -174,7 +175,7 @@ async function send(
   const config = getConfig();
   const { url, body } = addressAndBody(config.api.url, endpoint, parsed.data);
   const [incoming, device, token] = await Promise.all([
-    proxy?.headers ?? headers(),
+    currentRequest()?.headers ?? proxy?.headers ?? headers(),
     proxy ? validDeviceId(proxy.device) : deviceId(),
     endpoint.caller === "web_session"
       ? options.token === undefined

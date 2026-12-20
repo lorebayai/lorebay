@@ -51,6 +51,17 @@ export function addresses(block = 0) {
 
 type Addresses = ReturnType<typeof addresses>;
 
+/** The shared web configuration for this server's app and its adapter cases. */
+export function webEnvironment(at: Addresses) {
+  return {
+    WEB__BASES__WEB: at.web,
+    WEB__BASES__API: `${at.web}/api`,
+    WEB__BASES__MCP: `${at.web}/mcp`,
+    WEB__API__URL: `http://${at.internal}`,
+    WEB__PROXY__TRUSTED_HOPS: "0",
+  };
+}
+
 /** The builds `moon run root:journeys` makes first. */
 export function builds() {
   return {
@@ -301,6 +312,7 @@ export interface ServerOptions {
 /** A started `lorebayd` with its own `@lorebay/app`. */
 export interface Server {
   readonly web: string;
+  readonly at: Addresses;
   /** Restarts the daemon with its org's slug set to `slug`; the app, the database and every sign-in stay. */
   renameOrg(slug: string): Promise<void>;
   /** Stops both processes and waits until they exit. */
@@ -403,11 +415,7 @@ export async function startServerUntilClose(
         NEXT_TELEMETRY_DISABLED: "1",
         HOSTNAME: "127.0.0.1",
         PORT: String(at.ports[3]),
-        WEB__BASES__WEB: at.web,
-        WEB__BASES__API: `${at.web}/api`,
-        WEB__BASES__MCP: `${at.web}/mcp`,
-        WEB__API__URL: `http://${at.internal}`,
-        WEB__PROXY__TRUSTED_HOPS: "0",
+        ...webEnvironment(at),
         NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       },
       folder,
@@ -427,6 +435,7 @@ export async function startServerUntilClose(
   let renamed = Promise.resolve();
   return {
     web: at.web,
+    at,
     renameOrg(slug) {
       renamed = renamed.then(async () => {
         closing.throwIfAborted();

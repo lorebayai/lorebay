@@ -1,4 +1,8 @@
 import type { Bases } from "@lorebay/web";
+import type {
+  WebAuthHarness,
+  WebSessionHarness,
+} from "@lorebay/web/conformance";
 
 import type { Capability } from "./capabilities";
 
@@ -79,6 +83,10 @@ export interface Target {
   readonly facts: Facts;
   /** Gives an org with `people` people who can sign in and whom no other journey uses. */
   makeOrg(people: number, options?: OrgOptions): Promise<Org>;
+  /** Supplies the web host's adapters and the fixtures its conformance cases need. */
+  webAdapters(
+    org: Org,
+  ): Promise<{ session: WebSessionHarness; auth: WebAuthHarness }>;
   /** Renames an org `makeOrg` gave with `own` to `slug` and gives it back; sign-ins made before keep working. */
   renameOrg(org: Org, slug: string): Promise<Org>;
   /** Stops what `makeOrg` started in this worker; the suite calls it once as the worker ends. */
