@@ -33,7 +33,7 @@ use crate::retention::AUDIT_RETENTION;
 
 pub const AUDIT_CONSUMER: &str = "audit";
 /// Raised by hand whenever what the consumer writes changes.
-pub const AUDIT_HANDLER_VERSION: i32 = 6;
+pub const AUDIT_HANDLER_VERSION: i32 = 7;
 pub const AUDIT_LEASE: LeaseKey = LeaseKey::new(4);
 
 /// Answers whether the audit log records a tenant's events at a time. A Personal namespace answers false.
@@ -132,7 +132,7 @@ impl ChangeConsumer for AuditConsumer {
                 let Some(tenant_id) = event.tenant_id else {
                     continue;
                 };
-                if !is_deletion(&event.kind)
+                if !(is_deletion(&event.kind) || deleted_file_scope(event).is_some())
                     || !self.reads(event)
                     || unrecorded_version_deletion(event)
                 {
@@ -438,11 +438,27 @@ fn own_scopes(event: &Event, tenant_id: Uuid) -> Vec<ErasureScope> {
     let own = match event.kind.as_str() {
         TENANT_DELETED => vec![(ScopeKind::Tenant, tenant_id)],
         SPACE_DELETED => space_scopes(event),
+        VERSION_DELETED => deleted_file_scope(event)
+            .map(|id| (ScopeKind::File, id))
+            .into_iter()
+            .collect(),
         _ => target(event).map_or_else(Vec::new, |target| record_scopes(target.id).into()),
     };
     own.into_iter()
         .map(|(kind, id)| ErasureScope { kind, id })
         .collect()
+}
+
+fn deleted_file_scope(event: &Event) -> Option<Uuid> {
+    if event.kind != VERSION_DELETED || event.operation != "DeleteAgentFile" {
+        return None;
+    }
+    event
+        .refs
+        .record
+        .as_ref()
+        .filter(|record| record.kind == "file")
+        .map(|record| record.id)
 }
 
 fn read_failure(error: StorageError) -> DbErr {

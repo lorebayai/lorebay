@@ -11,8 +11,6 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, KeyRange, PurgeClass, PurgeRequest, Scope, ScopeKind,
     erase,
 };
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -177,27 +175,7 @@ async fn assert_version_erasure(fixture: &Fixture) {
     let second_sweep = purge_version_comments(fixture, &scope, 1).await;
     assert_eq!(second_sweep, vec![format!("comment:{}", first.id)]);
     assert_erased_thread(fixture, target, &first, &surviving_reply).await;
-    assert_purged_mentions(fixture, first.id).await;
     assert_eq!(add_test_comment(fixture, target).await.number, 4);
-}
-
-async fn assert_purged_mentions(fixture: &Fixture, id: Uuid) {
-    let row = fixture
-        .database
-        .query_one(
-            Query::select()
-                .column(Alias::new("mentions"))
-                .from(Alias::new("space_comment"))
-                .and_where(Expr::col(Alias::new("id")).eq(id)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        row.try_get::<Option<serde_json::Value>>("", "mentions")
-            .unwrap(),
-        None
-    );
 }
 
 fn comment_target(record: CommentRecordRef<'_>) -> CommentTarget<'_> {
@@ -290,6 +268,7 @@ async fn assert_erased_thread(
         (first.id, CommentState::Deleted, &None)
     );
     assert!(header.version.is_none());
+    assert!(header.mentions.is_empty());
     assert_eq!((visible.id, visible.thread), (reply.id, Some(first.number)));
     assert_eq!(visible.version.unwrap().number, 2);
 }

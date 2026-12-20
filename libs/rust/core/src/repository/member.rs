@@ -644,7 +644,8 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .columns([Person::Id, Person::Username])
             .column(Column::Role);
         let names = usernames_lower.chunks(500).map(|batch| {
-            Func::lower(Expr::col((space_person::Entity, Person::Username)))
+            let username = Expr::col((space_person::Entity, Person::Username));
+            Func::lower(collated(self.connection.get_database_backend(), username))
                 .is_in(batch.iter().cloned())
         });
         let ids = ids

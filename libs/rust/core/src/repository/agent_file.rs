@@ -415,23 +415,9 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
-    pub async fn delete_completed(
-        &self,
-        task_id: &str,
-        item: ItemRef<'_>,
-    ) -> Result<Option<Model>, DbErr> {
-        let Some(condition) = item.condition(Column::Number, Column::Id) else {
-            return Ok(None);
-        };
-        let rows = self
-            .delete_returning(
-                Column::TaskId
-                    .eq(stored_id(task_id))
-                    .and(condition)
-                    .and(Column::CompletedAt.is_not_null()),
-            )
-            .await?;
-        Ok(rows.into_iter().next())
+    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_by_id(id).exec(self.connection).await?;
+        Ok(())
     }
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {

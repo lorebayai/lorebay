@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
-use lorebay_storage::{PurgeClass, ScopeKind};
+use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, Secret, SortKey, sha256_hex};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::ser::SerializeMap;
@@ -22,6 +22,7 @@ use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
 use super::people::{people_names, person_by_username};
+use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
 };
@@ -43,8 +44,8 @@ use super::{
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
-    space, space_checkpoint as checkpoint, space_person_request, space_task as task,
-    space_task_result, space_task_verdict,
+    space, space_agent_file as agent_file, space_checkpoint as checkpoint, space_person_request,
+    space_task as task, space_task_result, space_task_verdict,
 };
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
@@ -864,25 +865,20 @@ pub async fn delete_task(
     if locked_task != Some(task.id) {
         return Err(TaskError::NotFound);
     }
-    let tenant_id = require_stored_id(&caller.tenant_id)?;
-    let transaction = write.transaction();
-    let files_repo = AgentFileRepository::builder()
-        .connection(transaction)
+    let deletion = RecordDeletion::builder()
+        .tenant_id(task.tenant_id)
+        .space_id(task.space_id)
+        .id(task.id)
+        .at_millis(write.now_millis()?)
+        .target(DeletedRecord::Task)
         .build();
-    files_repo.lock_for_task(task.id).await?;
-    delete_results_for_task(transaction, task.id, stored_time(write.now_millis()?)?).await?;
-    let files = files_repo
-        .delete_task_agent_files(&task.id.to_string())
-        .await?;
-    let result_requests = delete_task_records(write.transaction(), tenant_id, task.id).await?;
-    write.clear_pending_arrivals_for_task(tenant_id, task.id, &result_requests);
-    write
-        .record_scope_deletion(ScopeKind::Record, task.id, (tenant_id, task.space_id))
-        .await?;
+    let deleted = delete_task_source(write.transaction(), &deletion).await?;
+    write.clear_pending_arrivals_for_task(task.tenant_id, task.id, &deleted.result_requests);
+    deletion.record(write).await?;
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);
-    for file in files {
+    for file in deleted.files {
         if file.completed_at.is_none() && file.refused_at.is_none() {
             write.settle_store(file.id, None).await?;
         }
@@ -891,15 +887,67 @@ pub async fn delete_task(
             &caller.tenant_id,
             vec![agent_file_refs(&file)],
         );
-        super::agent_file_stores::schedule_deleted_file_purge(
-            write.transaction(),
-            &file,
-            PurgeClass::Hour,
-            SystemTime::now(),
-        )
-        .await
-        .map_err(anyhow::Error::from)?;
+        schedule_task_file_purge(write.transaction(), &file).await?;
     }
+    Ok(())
+}
+
+pub(super) async fn replay_task_deletion(
+    tx: &DatabaseTransaction,
+    deletion: &RecordDeletion,
+) -> Result<(), TaskError> {
+    let task = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_id(&deletion.id.to_string())
+        .await?;
+    if task.is_some_and(|task| {
+        task.tenant_id == deletion.tenant_id && task.space_id == deletion.space_id
+    }) {
+        for file in delete_task_source(tx, deletion).await?.files {
+            schedule_task_file_purge(tx, &file).await?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct DeletedTaskSource {
+    files: Vec<agent_file::Model>,
+    result_requests: Vec<Uuid>,
+}
+
+async fn delete_task_source(
+    tx: &DatabaseTransaction,
+    deletion: &RecordDeletion,
+) -> Result<DeletedTaskSource, TaskError> {
+    let task_id = deletion.id;
+    let files_repo = AgentFileRepository::builder().connection(tx).build();
+    files_repo.lock_for_task(task_id).await?;
+    delete_results_for_task(tx, task_id, stored_time(deletion.at_millis)?).await?;
+    let files = files_repo
+        .delete_task_agent_files(&task_id.to_string())
+        .await?;
+    let result_requests = delete_task_records(tx, deletion.tenant_id, task_id).await?;
+    Ok(DeletedTaskSource::builder()
+        .files(files)
+        .result_requests(result_requests)
+        .build())
+}
+
+async fn schedule_task_file_purge(
+    tx: &DatabaseTransaction,
+    file: &agent_file::Model,
+) -> Result<(), TaskError> {
+    super::agent_file_stores::schedule_deleted_file_purge(
+        tx,
+        file,
+        PurgeClass::Hour,
+        SystemTime::now(),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     Ok(())
 }
 

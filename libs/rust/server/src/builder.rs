@@ -22,7 +22,7 @@ use lorebay_core::{
     FileStreams, HostRequestKind, LibraryState, LiveBus, RequestKinds, comment_purge_functions,
     default_entitlements, export_location_owners, export_purge_functions, file_location_owners,
     file_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
-    register_positions,
+    record_deletion_purge_functions, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -575,6 +575,7 @@ impl ServerBuilder {
                 file_purge_functions(),
                 export_purge_functions(),
                 moment_fact_purge_functions(),
+                record_deletion_purge_functions(),
                 lorebay_notifications::purge_functions(bus),
                 take(&mut self.purge_functions),
             ]

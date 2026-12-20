@@ -225,15 +225,23 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
                 Expr::col(account_change::Column::Kind).eq(AccountChangeKind::Deletion.to_value()),
             )
             .to_owned();
-        Entity::find()
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::PersonId.is_in(ids.iter().copied()))
-            .filter(Expr::exists(deleting).not())
-            .select_only()
-            .columns([Column::PersonId, Column::AccountId, Column::Role])
-            .into_tuple()
-            .all(self.connection)
-            .await
+        let query = active_people_select(tenant_id)
+            .column((Entity, Column::AccountId))
+            .and_where(Expr::col((Entity, Column::PersonId)).is_in(ids.iter().copied()))
+            .and_where(Expr::exists(deleting).not())
+            .to_owned();
+        self.connection
+            .query_all(&query)
+            .await?
+            .into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("", "person_id")?,
+                    row.try_get("", "account_id")?,
+                    row.try_get("", "role")?,
+                ))
+            })
+            .collect()
     }
 
     pub async fn links_by_accounts(

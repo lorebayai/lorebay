@@ -83,11 +83,14 @@ pub(super) async fn resolve_mentions(
     let matching = members
         .active_space_people_matching(tenant, space, &handles, &[])
         .await?;
-    let eligible = active
+    let roles: HashMap<_, _> = active
         .iter()
         .chain(&matching)
-        .filter(|(_, _, role)| proposal_recipient(open, role))
-        .map(|(id, _, _)| *id)
+        .map(|(id, _, role)| (*id, role))
+        .collect();
+    let eligible = roles
+        .into_iter()
+        .filter_map(|(id, role)| proposal_recipient(open, role).then_some(id))
         .collect();
     let (body, ids) = rewrite(&body, tokens, &matching, (&names, &prior))?;
     Ok(ResolvedMentions {

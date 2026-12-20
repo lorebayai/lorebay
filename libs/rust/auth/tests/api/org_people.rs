@@ -11,17 +11,18 @@ use futures_util::TryFutureExt;
 use lorebay_auth::{
     AccountInbound, AuthState, ChangedOrgPerson, CheckedOrgPerson, CreatedOrg, NewOrg,
     OrgPersonChange, OrgPersonError, OrgPersonTarget, PersonCaller, ProfileChange, VerifiedCaller,
-    active_org_admins_in, change_org_person_checked_in, change_org_person_in, change_profile,
-    create_org, delete_account, org_members_in, org_role_in, previous_account_addresses_in,
+    WEB_API_SURFACE, active_org_admins_in, caller_resolver, change_org_person_checked_in,
+    change_org_person_in, change_profile, create_org, delete_account, org_members_in, org_role_in,
+    previous_account_addresses_in,
 };
 use lorebay_core::OrgRole::{Admin, Member};
 use lorebay_core::RoleChange::{Changed, Unchanged};
 use lorebay_core::WriteOperation::{ChangePerson, ChangePersonGrants};
 use lorebay_core::{
     ActorChannel, CallerError, Entitlements, Event, Namespace, OrgRole, Person, PersonError,
-    PersonGrantChanges, Refusal, RefusalKind, RoleChange, TenantDetails, TenantError, TenantKind,
-    Write, WriteAsk, WriteOperation, WriteSubject, change_person_grants, person_by_id,
-    read_namespace, remove_person,
+    PersonGrantChanges, PersonIdentities, Refusal, RefusalKind, RoleChange, TenantDetails,
+    TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, change_person_grants,
+    person_by_id, read_namespace, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_problem::ExitCodes;
@@ -51,6 +52,13 @@ async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
         let state = &configured;
         let (tenant, person) = (&org.tenant.id, &org.person.id);
         let tx = state.database.begin_write().await?;
+        let people = [person.as_str(), other.person.id.as_str()];
+        let identities = mention_identities(&harness, &tx, tenant, people).await?;
+        assert_eq!(identities.len(), 1);
+        assert_eq!(
+            identities[&Uuid::parse_str(person)?].1,
+            Some(OrgRole::Admin)
+        );
         let role = org_role_in(&tx, tenant, person).await?;
         assert_eq!((role.role, role.active), (Some(OrgRole::Admin), true));
         assert_eq!(active_org_admins_in(&tx, tenant).await?, from_ref(person));
@@ -67,6 +75,11 @@ async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
         let connection: DatabaseExecutor<'_> = (&tx).into();
         let role = org_role_in(&connection, tenant, person).await?;
         assert_eq!((role.role, role.active), (None, false));
+        assert!(
+            mention_identities(&harness, &tx, tenant, people)
+                .await?
+                .is_empty()
+        );
         assert!(active_org_admins_in(&connection, tenant).await?.is_empty());
         let members = org_members_in(&connection, tenant).await?;
         assert_eq!(members.len(), 1);
@@ -93,6 +106,18 @@ async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+async fn mention_identities(
+    harness: &AuthHarness,
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    people: [&str; 2],
+) -> Result<PersonIdentities> {
+    let [member, other] = people.map(Uuid::parse_str);
+    caller_resolver(&harness.parts, WEB_API_SURFACE)?
+        .person_identities_in_transaction(tx, Uuid::parse_str(tenant)?, &[member?, other?])
+        .await
 }
 
 #[tokio::test]

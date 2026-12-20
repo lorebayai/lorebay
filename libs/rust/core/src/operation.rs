@@ -17,9 +17,7 @@ use lorebay_http::{
     RateLimitStore, RouteCall, TransactionHit,
 };
 pub use lorebay_storage::ErasureRecord;
-use lorebay_storage::{
-    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
-};
+use lorebay_storage::ErasureRegistry;
 use lorebay_types::{Clock, HashKey, Released, Surface, SystemClock};
 
 use sea_orm::sea_query::SelectStatement;
@@ -2219,32 +2217,6 @@ impl Write<'_> {
         self.state
             .personal_context_erasure()
             .context("personal context erasure journal is not configured")
-    }
-
-    pub(crate) async fn record_scope_deletion(
-        &mut self,
-        kind: ScopeKind,
-        id: Uuid,
-        (tenant_id, space_id): (Uuid, Uuid),
-    ) -> InterfaceResult<()> {
-        if let Some(journal) = self.state().personal_context_erasure() {
-            let erasure = Erasure::builder()
-                .scope(Scope { kind, id })
-                .tenant_id(Some(tenant_id))
-                .space_id(Some(space_id))
-                .cause(ErasureCause::Deletion)
-                .class(PurgeClass::Hour)
-                .build();
-            let record = erase(
-                self.transaction(),
-                journal.registry(),
-                from_ref(&erasure),
-                &ErasureParts::new(),
-            )
-            .await?;
-            self.record_erasure(record);
-        }
-        Ok(())
     }
 
     pub(crate) fn record_erasure(&mut self, record: ErasureRecord) {
