@@ -91,7 +91,22 @@
 @media (pointer: coarse) {
   .home > a,
   .link {
-    min-height: var(--space-target-touch);
+    min-inline-size: var(--space-target-touch);
+    min-block-size: var(--space-target-touch);
+  }
+
+  :is(.tagline, .legal) a {
+    position: relative;
+  }
+
+  :is(.tagline, .legal) a::before {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    translate: -50% -50%;
+    content: "";
   }
 }
 

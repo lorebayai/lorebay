@@ -112,12 +112,13 @@
 }
 
 .bar .mark {
+  --meter-mark-offset: 0px;
   --meter-mark-gap: 0px;
   --meter-mark-min: var(--space-2xs);
 
   position: absolute;
   inset-block: 0;
-  inset-inline-start: var(--meter-mark-start);
+  inset-inline-start: calc(var(--meter-mark-start) + var(--meter-mark-offset));
   display: flex;
   align-items: center;
   inline-size: min(
@@ -146,22 +147,77 @@
 
 .bar .mark[data-variant="over"] {
   --meter-mark-min: var(--meter-gauge-gap);
+  --meter-mark-offset: var(--meter-over-spacing);
 
-  inset-inline-start: calc(var(--meter-mark-start) + var(--meter-over-spacing));
   inline-size: max(
     var(--meter-mark-min),
     calc(var(--meter-mark-width) - var(--meter-over-spacing))
   );
 }
 
+.markGroup {
+  display: contents;
+}
+
+.groupTrigger {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: var(--meter-touch-start);
+  inline-size: var(--meter-touch-width);
+  min-inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  translate: 0 -50%;
+}
+
+.breakdown,
+.breakdownRow > dd {
+  margin: 0;
+}
+
+.breakdownRow {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+  min-block-size: var(--space-target-touch);
+  padding-block: var(--space-2xs);
+}
+
+.breakdownRow + .breakdownRow {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.breakdownRow > dd {
+  font: var(--type-mono-sm);
+  text-align: end;
+}
+
 @media (pointer: coarse) {
-  .bar .mark::before {
+  .bar .mark {
+    pointer-events: none;
+  }
+
+  .bar button.mark::before {
     position: absolute;
     inset-block: calc(
       (var(--space-target-min) - var(--space-target-touch)) / 2
     );
-    inset-inline: 0;
+    inset-inline-start: calc(
+      var(--meter-touch-offset, var(--meter-mark-offset)) -
+        var(--meter-mark-offset)
+    );
+    inline-size: var(--meter-touch-width, 100%);
     content: "";
+    pointer-events: auto;
+  }
+
+  .tickLabels,
+  .segmentLabels {
+    pointer-events: none;
   }
 }
 
@@ -172,11 +228,13 @@
   transition: opacity var(--duration-figure-hover) var(--easing-figure-hover);
 }
 
-.bar .mark:focus-visible {
+.bar .mark:focus-visible,
+.groupTrigger:focus-visible {
   outline: none;
 }
 
-.mark:focus-visible .fill {
+.mark:focus-visible .fill,
+.markGroup:has(.groupTrigger:focus-visible) .fill {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
 }

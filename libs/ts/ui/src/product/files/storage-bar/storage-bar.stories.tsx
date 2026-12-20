@@ -39,6 +39,18 @@ export const UnderTheLimit: Story = {
   args: { parts: world.storage.parts, updated: "2 min" },
 };
 
+export const OpenBreakdownOnPhone: Story = {
+  ...UnderTheLimit,
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, userEvent }) => {
+    if (!window.matchMedia("(pointer: coarse)").matches) return;
+    const [group] = await canvas.findAllByRole("button", {
+      name: /^Show details for /,
+    });
+    if (group) await userEvent.click(group);
+  },
+};
+
 export const AtEightyPercent: Story = {
   args: { usedGb: 412, updated: "2 min" },
 };
