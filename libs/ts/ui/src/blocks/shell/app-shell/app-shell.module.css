@@ -12,8 +12,8 @@
   --app-shell-compact: 0;
   --shell-sidebar-width: 0px;
   --shell-press-duration: var(--duration-button-press);
-  --shell-inset-left: 28px;
-  --shell-inset-right: 28px;
+  --shell-inset-left: var(--space-gutter);
+  --shell-inset-right: var(--space-gutter);
   --shell-rail-inset: env(safe-area-inset-left);
   --shell-workspace-inset: env(safe-area-inset-right);
 
@@ -30,9 +30,11 @@
   color: var(--color-on-surface);
 }
 
-.frame:dir(rtl) {
-  --shell-rail-inset: env(safe-area-inset-right);
-  --shell-workspace-inset: env(safe-area-inset-left);
+@container app-shell style(--inline-direction-sign: -1) {
+  .frame {
+    --shell-rail-inset: env(safe-area-inset-right);
+    --shell-workspace-inset: env(safe-area-inset-left);
+  }
 }
 
 .frame[data-sidebar] {
@@ -317,8 +319,8 @@
   gap: 18px;
   inline-size: max-content;
   min-inline-size: 100%;
-  padding-left: max(var(--space-md), env(safe-area-inset-left));
-  padding-right: max(var(--space-md), env(safe-area-inset-right));
+  padding-left: var(--shell-inset-left);
+  padding-right: var(--shell-inset-right);
 }
 
 .section {
@@ -362,8 +364,12 @@ a:is(.area, .tab, .section) {
 @container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {
   .frame {
     --app-shell-compact: 1;
-    --shell-inset-left: max(14px, env(safe-area-inset-left));
-    --shell-inset-right: max(14px, env(safe-area-inset-right));
+    --shell-inset-left: calc(
+      var(--space-gutter-phone) + env(safe-area-inset-left)
+    );
+    --shell-inset-right: calc(
+      var(--space-gutter-phone) + env(safe-area-inset-right)
+    );
 
     grid-template-columns: minmax(0, 1fr);
     min-height: var(--app-shell-phone-height, 100dvh);
@@ -390,7 +396,11 @@ a:is(.area, .tab, .section) {
 
   .workspace {
     grid-column: 1;
-    margin: max(6px, env(safe-area-inset-top)) 6px 6px;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    padding-block-start: env(safe-area-inset-top);
+    box-shadow: none;
   }
 
   .phoneIdentity,

@@ -167,11 +167,24 @@
   padding: 0;
 }
 
-@container app-shell (width <= 640px) {
+@container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {
   .topBar[data-variant="shell"] {
     flex-shrink: 0;
     min-height: var(--app-shell-phone-header-height);
-    padding-left: max(var(--space-md), env(safe-area-inset-left));
-    padding-right: max(var(--space-sm), env(safe-area-inset-right));
+    padding-left: var(
+      --shell-inset-left,
+      calc(var(--space-gutter-phone) + env(safe-area-inset-left))
+    );
+    padding-right: calc(var(--space-sm) + env(safe-area-inset-right));
+  }
+
+  @container app-shell style(--inline-direction-sign: -1) {
+    .topBar[data-variant="shell"] {
+      padding-left: calc(var(--space-sm) + env(safe-area-inset-left));
+      padding-right: var(
+        --shell-inset-right,
+        calc(var(--space-gutter-phone) + env(safe-area-inset-right))
+      );
+    }
   }
 }
