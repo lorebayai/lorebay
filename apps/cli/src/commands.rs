@@ -19,6 +19,7 @@ mod knowledge_rules;
 mod open;
 mod pages;
 mod person_requests;
+mod pins;
 mod records;
 mod space_members;
 mod spaces;
@@ -60,6 +61,7 @@ pub(crate) async fn run(
         Command::Member { command } => space_members::run(command, &store, mode).await,
         Command::Open { link, space } => open::run(&store, &link, space.as_deref()).await,
         Command::PersonRequest { command } => person_requests::run(command, &store).await,
+        Command::Pin { command } => pins::run(command, &store, mode).await,
         Command::Space { command } => spaces::run(command, &store, mode).await,
         Command::Task { command } => tasks::run(command, &store).await,
         Command::Unsupported(arguments) => Err(unsupported(&arguments)),

@@ -10,10 +10,10 @@ use url::form_urlencoded;
 
 use crate::addressing::Space;
 use crate::args::AgentFileCommand;
-use crate::constants::{CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
+use crate::constants::{AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
-use crate::http::Http;
+use crate::http::{Http, invalid_response};
 use crate::output::{Field, Fields, Outcome};
 
 use super::records::{self, RecordKind};
@@ -65,20 +65,42 @@ pub(super) async fn read_on_task(space: &Space, task: &str, name: &str) -> Resul
 }
 
 pub(super) async fn file_id_on_task(space: &Space, task: &str, name: &str) -> Result<String> {
+    let page = files_named_on_task(space, task, name).await?;
+    task_file_groups(&page, task)
+        .find_map(|group| group["files"][0]["id"].as_str().map(str::to_owned))
+        .ok_or_else(Failure::not_found)
+}
+
+pub(super) async fn exact_file_id_on_task(space: &Space, task: &str, name: &str) -> Result<String> {
+    let page = files_named_on_task(space, task, name).await?;
+    let mut files = task_file_groups(&page, task)
+        .flat_map(|group| group["files"].as_array().into_iter().flatten());
+    let file = files.next().ok_or_else(Failure::not_found)?;
+    if files.next().is_some() {
+        return Err(Failure::local(CLI_USAGE, AMBIGUOUS_RECORD));
+    }
+    file["id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(invalid_response)
+}
+
+async fn files_named_on_task(space: &Space, task: &str, name: &str) -> Result<Value> {
     let filter = form_urlencoded::Serializer::new(String::new())
         .append_pair("name", &format!("{task}/{name}"))
         .finish();
     let path = format!("{}?{filter}", space.path(&[FILES])?);
-    let page = Http::new()?
+    Http::new()?
         .authorized(&space.session, Method::GET, &path, None)
-        .await?;
+        .await
+}
+
+fn task_file_groups<'a>(page: &'a Value, task: &'a str) -> impl Iterator<Item = &'a Value> {
     page["items"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|group| group["task"]["key"] == task)
-        .find_map(|group| group["files"][0]["id"].as_str().map(str::to_owned))
-        .ok_or_else(Failure::not_found)
+        .filter(move |group| group["task"]["key"] == task)
 }
 
 pub(super) async fn stream_download(

@@ -36,6 +36,10 @@ cargo run -p lorebay-cli -- task history T-1 --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- file download 'acme/team#F-1' --replace
+cargo run -p lorebay-cli -- pin list --space acme/team --kind file
+cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
+cargo run -p lorebay-cli -- pin move F-1 --space acme/team --to 1
+cargo run -p lorebay-cli -- pin remove F-1 --space acme/team
 cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team
 cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge history 'acme/team#K-1'
@@ -67,27 +71,22 @@ cargo run -p lorebay-cli -- logout
 
 Use device codes to sign in per server and namespace (`--namespace`).
 The `--device` flag has no effect. Commands that need a fresh sign-in open the browser for confirmation and continue under the same sign-in and request key.
-`--json` prints JSON lines, `count` (`task history`) and `next`. Multiple task continuations go to stderr.
+`--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve`/`decline` decide Approvals or single Knowledge proposals;
 `approve` also opens browser for join Approvals (`--no-wait` exits 5).
 `request answer` takes text or `--option <id>`, reads Question, binds version,
-prints receipt; revision names parent and `--proposal-id`. Task, Knowledge,
-request and file targets take `acme/team#T-1`, an address or a short link. Keys
-and IDs need `--space` unless answering, approving or withdrawing by request ID.
+prints a receipt. Revision names the parent and `--proposal-id`.
+Task, Knowledge, request, file and pin targets take text references such as `acme/team#T-1` or addresses. Short links require server support. Keys and IDs need `--space` unless answering, approving or withdrawing by request ID.
 `open` reads targets (requests first), refusing other servers; `remove` prompts.
 Agent IDs survive renames/connections; `agent show` keeps history. `agent ok`
 `[--space] [--no-wait]` opens browser for a lead OK. Removal prompts unless
 `--yes`; last usable link is protected; `disconnect`/`--sponsor` need manage.
-`space join-prompt --tool <tool>` gives connection steps; omission selects a
-live tool or prompts in a terminal (exit 2 otherwise). `--prompt-only` prints
-only the text to paste. Nothing is remembered. Agents join through HTTP/MCP,
-consent and approvals. `space rotate-join-code` leaves members connected;
-`space change --agent-ok` and `--agent-role` set future joins.
+`space join-prompt --tool <tool>` gives connection steps. Omit the tool to select a live one or prompt in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste. Nothing is remembered.
+Agents join through HTTP/MCP, consent and approvals. `space rotate-join-code` leaves members connected. `space change --agent-ok` and `--agent-role` set future joins.
 Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash.
-Knowledge targets also take paths; `--name` sets name; `move --to` sets
-path; move/restore read current; Edit/remove/Rule use `--version`; restore
-takes prior; `--rule false` unmarks. Contributors propose; leads write;
+Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.
+Move and restore read the current revision. Edit, remove and Rule use `--version`. Restore takes the prior revision. `--rule false` unmarks. Contributors propose and leads write.
 `proposals` lists open proposals; Rule approvals step up. `context` takes
 `--revision`; prefer `--body-file -`; `.lorebay` stores only IDs for retries.
 
