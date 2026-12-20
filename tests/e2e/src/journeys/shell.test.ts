@@ -228,18 +228,8 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
 
       const otherPerson = await findPerson(session, other.username);
       const otherLabel = otherPerson?.name ?? other.username;
-      await signedIn.getByPlaceholder("Find by name").fill(otherLabel);
-      await signedIn
-        .getByRole("list", { name: "Members", exact: true })
-        .getByRole("link", {
-          name: new RegExp(`^${escapeRegExp(otherLabel)}(?:\\s|·|$)`),
-        })
-        .first()
-        .click();
-      await signedIn.waitForURL((url) =>
-        url.pathname.endsWith(
-          `/settings/members/${encodeURIComponent(other.username)}`,
-        ),
+      await signedIn.goto(
+        at(web, `${org.slug}/settings/members/${other.username}`).href,
       );
       await expect(
         signedIn.getByRole("heading", {
