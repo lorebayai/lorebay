@@ -86,9 +86,10 @@ async fn prepare_end(
     transaction: &DatabaseTransaction,
     input: EndSessionInput,
 ) -> Result<(PreparedWrite<(u64, u64)>, Vec<Uuid>), SessionError> {
+    let operation = WriteOperation::DeleteSession;
     let call = AccountCall {
         account_id: input.account_id,
-        operation: WriteOperation::DeleteSession,
+        operation: operation.into(),
         channel: ActorChannel::Web,
     };
     if let Some(target) = input.target {
@@ -105,7 +106,7 @@ async fn prepare_end(
         refuse_deleted_account(transaction, input.account_id).await?;
         state
             .library
-            .allow_account_write(transaction, input.account_id, call.operation)
+            .allow_account_write(transaction, input.account_id, operation)
             .await??;
         end_single(state, transaction, input, target).await?;
         return Ok((PreparedWrite::empty((1, 0)), vec![target]));

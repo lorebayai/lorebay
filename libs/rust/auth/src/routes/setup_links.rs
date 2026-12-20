@@ -1,9 +1,7 @@
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{
-    DefaultBodyLimit, FromRequest, FromRequestParts, OriginalUri, Path, Query, Request, State,
-};
+use axum::extract::{FromRequest, FromRequestParts, OriginalUri, Path, Query, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -11,9 +9,9 @@ use lorebay_core::{Tenant, tenants_by_id};
 use lorebay_database::begin_read;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
-    ApiTime, CALLER_ACCOUNT_DELETED, DEFAULT_BODY_LIMIT, IdempotencyError, IdempotencyKey,
-    ProblemResponse, feature_unsupported, malformed, method_not_allowed as method_problem,
-    payload_too_large,
+    ApiTime, CALLER_ACCOUNT_DELETED, IdempotencyError, IdempotencyKey, ProblemResponse,
+    RouteLimits, feature_unsupported, malformed, method_not_allowed as method_problem,
+    with_request_limits,
 };
 use lorebay_problem::{Problem, ProblemDocument};
 use lorebay_types::Secret;
@@ -121,9 +119,10 @@ pub(super) async fn accept(
         ),
         (status = 401, description = "A supplied browser credential could not be verified.", body = Object, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
-        (status = 403, description = "caller.browser_only, or a refusal of the supplied browser credential", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "A Host refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only, a refusal of the supplied browser credential, or a Host refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic, including any confirm code unavailable to the signed-in account", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "setup_link.ended for a used or expired link, or setup_link.not_offered", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "setup_link.ended for a used or expired link, setup_link.not_offered, or a Host refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed on field code when the query cannot be decoded or code is missing or empty", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -198,16 +197,18 @@ pub(super) async fn method_not_allowed(
         ("link" = String, Path, description = "The setup link's ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same request"),
     ),
-    request_body(content = ConfirmLinkRequest, description = "Omit the body or send an empty JSON object."),
+    request_body(content = Option<ConfirmLinkRequest>, description = "Omit the body or send an empty JSON object."),
     responses(
         (status = 200, body = ConfirmLinkResponse,
             headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "The browser credential is missing or could not be verified.", body = Object, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A Host refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only, or a refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic for an invalid link ID", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "setup_link.not_offered", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 408, description = "request.timeout when the body stalls or takes too long to arrive", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "setup_link.not_offered or a Host refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed for malformed idempotency headers, or idempotency.key_expired or idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
@@ -241,16 +242,20 @@ pub(super) async fn create_confirm_link(
         })
         .into_response());
     }
-    read_confirm_request(request, &state)
-        .await
-        .map_err(IntoResponse::into_response)?;
-    issue_confirm(&state, caller.account_id, link, key)
-        .await
-        .map_err(|error| confirm_problem(&state, error))?;
-    let body = ConfirmLinkResponse::builder()
-        .outcome(WriteOutcome::Done)
-        .build();
-    Ok((no_store_headers(), Json(body)).into_response())
+    let response = with_request_limits(&RouteLimits::builder().build(), request, async |request| {
+        if let Err(error) = read_confirm_request(request, &state).await {
+            return error.into_response();
+        }
+        if let Err(error) = issue_confirm(&state, caller.account_id, link, key).await {
+            return confirm_problem(&state, error);
+        }
+        let body = ConfirmLinkResponse::builder()
+            .outcome(WriteOutcome::Done)
+            .build();
+        (no_store_headers(), Json(body)).into_response()
+    })
+    .await;
+    Ok(response)
 }
 
 async fn setup_link_org(state: &AuthState) -> Result<String, SetupLinkError> {
@@ -269,17 +274,9 @@ async fn setup_link_org(state: &AuthState) -> Result<String, SetupLinkError> {
 
 async fn read_confirm_request(request: Request, state: &AuthState) -> Result<(), AuthProblem> {
     let (parts, body) = request.into_parts();
-    let mut body_request = Request::new(body);
-    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut body_request);
-    let bytes = Bytes::from_request(body_request, state)
+    let bytes = Bytes::from_request(Request::new(body), state)
         .await
-        .map_err(|error| {
-            AuthProblem::from(if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                payload_too_large(DEFAULT_BODY_LIMIT)
-            } else {
-                malformed()
-            })
-        })?;
+        .map_err(|_| AuthProblem::from(malformed()))?;
     if !bytes.is_empty() {
         let body: Map<String, Value> =
             read_json(Request::from_parts(parts, Body::from(bytes)), state).await?;

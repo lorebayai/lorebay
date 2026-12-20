@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use lorebay_core::{Tenant, tenants_by_id};
+use lorebay_core::{AccountCall, ActorChannel, Tenant, tenants_by_id};
 use lorebay_database::begin_read;
 use lorebay_types::{Secret, sha256_hex};
 use sea_orm::DatabaseTransaction;
@@ -50,6 +50,17 @@ pub(crate) async fn read_by_code(
     let transaction = begin_read(state.database.connection())
         .await
         .map_err(anyhow::Error::from)?;
+    if let Some(account_id) = account {
+        let call = AccountCall::builder()
+            .account_id(account_id)
+            .operation("get_setup_link_by_code")
+            .channel(ActorChannel::Web)
+            .build();
+        state
+            .library
+            .allow_account_call(&transaction, &call)
+            .await??;
+    }
     if let Some(org) = bootstrap_org {
         let tenant = live_tenant(&transaction, org).await?;
         return Err(SetupLinkError::NotOffered { org: tenant.name });

@@ -44,12 +44,12 @@ pub trait CallerPolicy: Send + Sync {
     ) -> BoxFuture<'a, Result<Allowance>>;
 }
 
-/// A person's account write, with no org or space scope.
+/// A person's account read or write, with no org or space scope.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AccountCall {
     pub account_id: Uuid,
-    pub operation: WriteOperation,
+    pub operation: CallOperation,
     pub channel: ActorChannel,
 }
 

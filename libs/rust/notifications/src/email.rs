@@ -1,6 +1,6 @@
 use askama::{Error, Template};
 use typed_builder::TypedBuilder;
-use url::Url;
+use url::{Host, Url};
 
 use crate::{Category, EmailRule, NotificationClass, RenderedText};
 
@@ -146,7 +146,7 @@ pub(crate) fn render_email(
 }
 
 pub(crate) fn action_url(base: &Url, path: &str) -> Option<Url> {
-    if !valid_web_base(base) {
+    if !valid_email_url_base(base) {
         return None;
     }
     let mut url = base.clone();
@@ -157,10 +157,14 @@ pub(crate) fn action_url(base: &Url, path: &str) -> Option<Url> {
     Some(url)
 }
 
-pub(crate) fn valid_web_base(base: &Url) -> bool {
-    let web_scheme =
-        base.scheme() == "https" || base.scheme() == "http" && base.host_str() == Some("localhost");
-    web_scheme
+pub(crate) fn valid_email_url_base(base: &Url) -> bool {
+    let loopback = match base.host() {
+        Some(Host::Domain("localhost")) => true,
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
+    };
+    (base.scheme() == "https" || base.scheme() == "http" && loopback)
         && base.has_host()
         && base.username().is_empty()
         && base.password().is_none()

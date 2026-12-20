@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -214,11 +215,10 @@ async fn mail_url(stub: &MailStub, count: usize, email: &str) -> Result<Url> {
         "confirm links use the activity sender"
     );
     let text = mail.text.as_deref().context("missing email text")?;
-    let url = text
-        .split_whitespace()
-        .find(|word| word.starts_with(WEB))
-        .context("missing action")?;
-    Ok(Url::parse(url)?)
+    text.split_whitespace()
+        .filter_map(|word| Url::parse(word).ok())
+        .find(|url| url.query_pairs().any(|(key, _)| key == "code"))
+        .context("missing action")
 }
 
 fn code(url: &Url) -> String {
@@ -327,21 +327,22 @@ async fn assert_confirm_acceptance(
     missing(server.accept(link, confirm, second)).await;
     assert_eq!(answer(accept(), StatusCode::CREATED).await, joined);
     missing(server.read(confirm).bearer_auth(second)).await;
+}
+
+async fn inbox_ids(server: &ConfirmServer, token: &str) -> BTreeSet<String> {
     let inbox = answer(
         server
             .request(Method::GET, "/v1/namespaces/team/inbox")
-            .bearer_auth(second),
+            .bearer_auth(token),
         StatusCode::OK,
     )
     .await;
-    assert!(
-        inbox["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| { !item["text"].as_str().unwrap().contains("asked to join") }),
-        "the confirm is email only"
-    );
+    inbox["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 async fn check_other_confirm_outcomes(
@@ -359,6 +360,7 @@ async fn check_other_confirm_outcomes(
     )
     .await;
     let expired_code = code(&mail_url(stub, 2, "expires@example.com").await?);
+    let before = inbox_ids(server, token).await;
     expire(
         server,
         "setup_link_confirm",
@@ -371,6 +373,11 @@ async fn check_other_confirm_outcomes(
     let ended = server.issue("ended@example.com").await;
     done(server.confirm(ended.id).bearer_auth(token)).await;
     let ended_code = code(&mail_url(stub, 3, "ended@example.com").await?);
+    assert_eq!(
+        inbox_ids(server, token).await,
+        before,
+        "the confirm is email only"
+    );
     let original = ended.code.as_ref().unwrap();
     expire(
         server,
@@ -552,17 +559,24 @@ async fn create_confirm_link_opens_host_page_when_route_provides_one() -> Result
                     .build()
             })
             .collect();
-        let server = ConfirmServer::start(email_fixture(&stub).await?, routes).await;
+        let mut fixture = email_fixture(&stub).await?;
+        if registered.is_none() {
+            fixture.config.bases.web = None;
+        }
+        let server = ConfirmServer::start(fixture, routes).await;
         let (_, browser) = server.browser("alice", REQUESTER).await;
         let link = server.issue(INVITED).await;
         done(server.confirm(link.id).bearer_auth(&browser)).await;
         let url = mail_url(&stub, 1, INVITED).await?;
-        let path = if registered == Some(true) {
-            format!("/web/invitations/{}", link.id)
-        } else {
-            "/web/sign-in/setup".to_owned()
+        let (base, page) = match registered {
+            Some(true) => (WEB, format!("/invitations/{}", link.id)),
+            Some(false) => (WEB, "/sign-in/setup".to_owned()),
+            None => ("http://127.0.0.1:8080", "/sign-in/setup".to_owned()),
         };
-        assert_eq!(url.path(), path);
+        assert_eq!(
+            url.as_str().split_once('?').unwrap().0,
+            format!("{base}{page}")
+        );
         assert_eq!(url.query_pairs().count(), 1);
         assert_eq!(
             answer(

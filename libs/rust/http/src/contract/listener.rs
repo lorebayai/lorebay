@@ -282,13 +282,22 @@ async fn limit_request(
     request: Request,
     next: Next,
 ) -> Response {
+    with_request_limits(&limits, request, |request| next.run(request)).await
+}
+
+/// Applies the route limits after route-specific credential and argument checks.
+pub async fn with_request_limits(
+    limits: &RouteLimits,
+    request: Request,
+    handle: impl AsyncFnOnce(Request) -> Response,
+) -> Response {
     let started = Instant::now();
-    if let Err(refusal) = check_body_headers(&request, &limits) {
+    if let Err(refusal) = check_body_headers(&request, limits) {
         return refusal.into_response();
     }
     if request.body().is_end_stream() {
         let remaining = limits.timeout.saturating_sub(started.elapsed());
-        return match timeout(remaining, next.run(request)).await {
+        return match timeout(remaining, handle(request)).await {
             Ok(response) => response,
             Err(_) => refusal_response(server_timeout()),
         };
@@ -316,7 +325,7 @@ async fn limit_request(
     let response = tokio::select! {
         // A body reader gets its read failure before the whole-body deadline cancels the handler.
         biased;
-        response = next.run(Request::from_parts(parts, body)) => response,
+        response = handle(Request::from_parts(parts, body)) => response,
         problem = deadline_problem(observer.clone(), whole_by, limits.timeout) => refusal_response(problem),
     };
     let refusal = observer.borrow().and_then(|end| end.refusal);

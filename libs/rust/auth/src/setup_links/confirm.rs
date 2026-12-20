@@ -6,6 +6,7 @@ use lorebay_core::{
     AccountCall, ActorChannel, Event, OperationWriteRecord, RecordRef, Refs, TenantError,
     WriteOperation, WriteScope, lock_tenant_for_person_change,
 };
+use lorebay_database::{DatabaseTimeout, WRITE_BOUND};
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyKey, KeyedWrite, RateLimitReservation,
     RecordedOutcome, RequestDigest, RouteCall, claim_write,
@@ -14,7 +15,7 @@ use lorebay_types::{HashKey, Secret, sha256_hex};
 use sea_orm::{DatabaseTransaction, Set};
 use serde_json::{Map, json};
 use thiserror::Error;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout_at};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -33,7 +34,6 @@ use crate::repository::{
 
 const CONFIRM_CODE_LABEL: &str = "setup-link-confirm";
 const CONFIRM_LINK_LIFETIME: Duration = Duration::from_secs(24 * 3600);
-const CONFIRM_LINK_MIN_DURATION: Duration = Duration::from_millis(50);
 const CONFIRM_LINK_EVENT: &str = "setup_links.confirm_link";
 const OPERATION: WriteOperation = WriteOperation::CreateConfirmLink;
 
@@ -53,17 +53,30 @@ pub(crate) async fn create_confirm_link(
     link: Uuid,
     key: Option<IdempotencyKey>,
 ) -> Result<(), ConfirmLinkError> {
-    let deadline = Instant::now() + CONFIRM_LINK_MIN_DURATION;
     let keyed = key
         .map(|key| keyed_confirm(state, account_id, link, key))
         .transpose()?;
+    let tx = state
+        .database
+        .begin_write()
+        .await
+        .map_err(SetupLinkError::from)?;
+    let deadline = Instant::now() + WRITE_BOUND;
     let state = state.clone();
     // Let rollback and reservation release finish even if the request goes away.
-    tokio::spawn(async move { write_confirm(&state, account_id, link, keyed.as_ref()).await })
-        .await
-        .map_err(|error| SetupLinkError::Internal(error.into()))??;
+    let write = tokio::spawn(async move {
+        write_confirm(&state, tx, account_id, (link, keyed.as_ref()), deadline).await
+    });
+    let outcome = timeout_at(deadline, write).await;
+    // Both an eligible link and a no-op get the full write window.
     sleep_until(deadline).await;
-    Ok(())
+    outcome
+        .map_err(|_| confirm_timeout())?
+        .map_err(|error| SetupLinkError::Internal(error.into()))?
+}
+
+fn confirm_timeout() -> ConfirmLinkError {
+    SetupLinkError::Internal(DatabaseTimeout.into()).into()
 }
 
 fn keyed_confirm(
@@ -89,17 +102,25 @@ fn keyed_confirm(
 
 async fn write_confirm(
     state: &AuthState,
+    tx: DatabaseTransaction,
     account_id: Uuid,
-    link: Uuid,
-    keyed: Option<&KeyedWrite>,
+    target: (Uuid, Option<&KeyedWrite>),
+    deadline: Instant,
 ) -> Result<(), ConfirmLinkError> {
-    let tx = state
-        .database
-        .begin_write()
-        .await
-        .map_err(SetupLinkError::from)?;
     let mut reservations = Vec::new();
-    let result = prepare_confirm(state, &tx, account_id, (link, keyed), &mut reservations).await;
+    let result = timeout_at(
+        deadline,
+        prepare_confirm(state, &tx, account_id, target, &mut reservations),
+    )
+    .await
+    .unwrap_or_else(|_| Err(confirm_timeout()));
+    let result = result.and_then(|records| {
+        if Instant::now() >= deadline {
+            Err(confirm_timeout())
+        } else {
+            Ok(records)
+        }
+    });
     let outcome = match result {
         Ok(Some(records)) => state
             .library

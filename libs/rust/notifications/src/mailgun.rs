@@ -12,8 +12,9 @@ use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
 use thiserror::Error;
 use tracing::error;
-use url::{Host, Url};
+use url::Url;
 
+use crate::email::valid_email_url_base;
 use crate::{
     Channel, Delivery, EmailClass, Notifier, NotifierCapabilities, NotifierConfig, RenderedEmail,
 };
@@ -69,7 +70,7 @@ impl MailgunNotifier {
         })
         .collect();
         let api_url = config.mailgun_api_url.clone().filter(|url| {
-            if valid_api_url(url) {
+            if valid_email_url_base(url) {
                 return true;
             }
             error!(
@@ -308,19 +309,4 @@ fn sending_domain(address: &str) -> Option<&str> {
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     });
     (valid_local && valid_domain).then_some(domain)
-}
-
-fn valid_api_url(url: &Url) -> bool {
-    let loopback = match url.host() {
-        Some(Host::Domain("localhost")) => true,
-        Some(Host::Ipv4(address)) => address.is_loopback(),
-        Some(Host::Ipv6(address)) => address.is_loopback(),
-        _ => false,
-    };
-    (url.scheme() == "https" || (url.scheme() == "http" && loopback))
-        && url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none()
 }

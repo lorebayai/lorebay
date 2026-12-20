@@ -18,6 +18,7 @@ use axum::{Json, Router};
 use futures_util::{StreamExt, stream};
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::RouteLimits;
+use lorebay_notifications::{EmailClass, default_notifier};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{HostRoute, Listener, MethodSurface, Server, ServerConfig, SignatureCheck};
 use lorebay_types::{Released, Surface};
@@ -206,6 +207,9 @@ async fn assert_host_route_documents(config: ServerConfig, host: &'static [Surfa
         config.release.insert("host_surface".into(), whole);
         config.release.insert("another_host_surface".into(), method);
         let (routes, document) = documented_host_routes();
+        let activity_email = default_notifier(&config.notifier)
+            .capabilities()
+            .offers_email(EmailClass::Activity);
         let builder = Server::builder(config)
             .release(host)
             .openapi(document)
@@ -226,7 +230,14 @@ async fn assert_host_route_documents(config: ServerConfig, host: &'static [Surfa
             HOST_DOCUMENTED_ROUTES,
         )
         .await;
-        assert_documented_routes(public, internal, &discovery, HOST_DOCUMENTED_ROUTES).await;
+        assert_documented_routes(
+            public,
+            internal,
+            &discovery,
+            HOST_DOCUMENTED_ROUTES,
+            activity_email,
+        )
+        .await;
         let status = if surfaces_on(&discovery, "host_surface") {
             405
         } else {
@@ -1339,7 +1350,17 @@ async fn assert_release_documents() {
             200,
         );
         assert_config_documents(public.unwrap(), internal, &overrides, &discovery, "").await;
-        assert_documented_routes(public.unwrap(), internal, &discovery, DOCUMENTED_ROUTES).await;
+        let activity_email = default_notifier(&fixture.config.notifier)
+            .capabilities()
+            .offers_email(EmailClass::Activity);
+        assert_documented_routes(
+            public.unwrap(),
+            internal,
+            &discovery,
+            DOCUMENTED_ROUTES,
+            activity_email,
+        )
+        .await;
         if overrides["sign_in"] == false {
             assert_closed_setup_link_routes(internal).await;
         }
@@ -1491,9 +1512,11 @@ async fn assert_documented_routes(
     internal: SocketAddr,
     discovery: &Value,
     routes: &str,
+    activity_email: bool,
 ) {
     for row in routes.lines() {
         let columns: Vec<_> = row.split_whitespace().collect();
+        let feature = unavailable_feature(discovery, &columns, activity_email);
         let path = filled_path(&columns[1].replace("{namespace}", "team"));
         for (address, prefix) in [(internal, ""), (public, "/api")] {
             if address == public && columns[3] == "internal" {
@@ -1514,18 +1537,16 @@ async fn assert_documented_routes(
                 mounted_body(&response, 404);
                 continue;
             }
-            assert_documented_outcome(&response, discovery, row, &columns, prefix);
+            assert_documented_outcome(&response, row, &columns, prefix, feature.as_deref());
         }
     }
 }
 
-fn assert_documented_outcome(
-    response: &str,
+fn unavailable_feature(
     discovery: &Value,
-    row: &str,
     columns: &[&str],
-    prefix: &str,
-) {
+    activity_email: bool,
+) -> Option<String> {
     let surfaces = if columns[0] == "patch" && columns[1] == "/v1/me/notification-settings" {
         "web_api,unsubscribe"
     } else {
@@ -1535,11 +1556,22 @@ fn assert_documented_outcome(
         .split(',')
         .find(|surface| !surfaces_on(discovery, surface))
         .map(|group| group.split('|').next().unwrap_or(group));
-    let feature = disabled
+    disabled
         .map(|surface| surface.replace('_', "-"))
-        .or_else(|| {
-            (columns.contains(&"email") && !email_offered(discovery)).then(|| "email".into())
-        });
+        .or_else(|| match columns.get(4).copied() {
+            Some("email") if !email_offered(discovery) => Some("email".into()),
+            Some("activity-email") if !activity_email => Some("email".into()),
+            _ => None,
+        })
+}
+
+fn assert_documented_outcome(
+    response: &str,
+    row: &str,
+    columns: &[&str],
+    prefix: &str,
+    feature: Option<&str>,
+) {
     assert_eq!(
         response.starts_with("HTTP/1.1 501"),
         feature.is_some(),
@@ -1560,7 +1592,10 @@ fn assert_documented_outcome(
                 "the 501 carries private cache headers: {response}"
             );
         }
-    } else if let Some(status) = columns.get(4).filter(|&&flag| flag != "email") {
+    } else if let Some(status) = columns
+        .get(4)
+        .filter(|&&flag| !matches!(flag, "email" | "activity-email"))
+    {
         assert!(
             response.starts_with(&format!("HTTP/1.1 {status} ")),
             "enabled operations remain callable: {response}"
@@ -1653,7 +1688,7 @@ delete /v1/me/sessions/{session} web_api,sign_in,sign_in_security public
 post /v1/me/sessions sign_in internal
 post /v1/me/sessions/refresh sign_in internal
 get /v1/me/setup-links/by-code sign_in internal-only
-post /v1/me/setup-links/{link}/confirm-links sign_in internal-only email
+post /v1/me/setup-links/{link}/confirm-links sign_in internal-only activity-email
 get /v1/me/sign-in-requests/authorize oauth internal-only
 get /v1/me/sign-in-requests/{request} oauth internal-only
 post /v1/me/username/accept sign_in internal-only
