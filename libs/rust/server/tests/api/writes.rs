@@ -905,7 +905,7 @@ async fn assert_departure_preview(
     let handoff = departure_handoff(router, callers, "Handoff", (true, "alice")).await;
     let unassigned = departure_handoff(router, callers, "Unassigned", (true, "")).await;
     let hidden = departure_handoff(router, callers, "Private notes", (false, "carol")).await;
-    for body in [json!([true]), json!({})] {
+    for body in [json!([true]), json!({"confirm":"true"})] {
         let rejected = expect_problem(
             router,
             (Method::DELETE, bob_path),
@@ -919,7 +919,7 @@ async fn assert_departure_preview(
     let preview = expect_problem(
         router,
         (Method::DELETE, bob_path),
-        Some(json!({"confirm":false})),
+        Some(json!({})),
         (Some(callers.alice), Some(key)),
         (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
     )
