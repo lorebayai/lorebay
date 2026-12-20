@@ -647,8 +647,8 @@ impl lorebay_core::CallerPolicy for ManageAgents {
 
 async fn check_admission_events(db: &TestDatabase) -> Result<()> {
     let mut harness = InboxHarness::with_policy(db, Arc::new(ManageAgents)).await?;
-    let space = harness.space("alice").await?.to_string();
-    let (own, other) = admission_sources(&harness, &space).await?;
+    let space = harness.space("alice").await?;
+    let (own, other, agent_space) = admission_sources(&harness, &space.to_string()).await?;
     let terminal = disconnect_sources(&harness, &own, &other).await?;
     let events = until(async || {
         let events = read_events(db.database.connection(), Position::START, 1000)
@@ -669,18 +669,21 @@ async fn check_admission_events(db: &TestDatabase) -> Result<()> {
     .await?;
     assert_emitter_counts(&events);
     assert_admission_channels(&harness, &events, (&own, &other))?;
-    for event in events
-        .iter()
-        .filter(|event| event.kind == "agent.removed_from_space")
-    {
-        let own = event.actor.as_ref().map(|actor| actor.person_id) == Some(harness.person);
-        assert_eq!(
-            event.recipients,
-            if own { vec![] } else { vec![harness.person] }
-        );
-    }
+    let bob = lorebay_core::people_in_tenant(db.database.connection(), &harness.tenant.to_string())
+        .await?
+        .into_iter()
+        .find(|person| person.username == "bob")
+        .context("disconnecting Bob")?
+        .id
+        .parse()?;
+    assert_agent_space_exits(
+        &events,
+        [space, agent_space],
+        [own.parse()?, other.parse()?],
+        [harness.person, bob],
+    )?;
     audit_notices(db, &events).await?;
-    assert_event_names(&harness, &events).await?;
+    assert_event_names(&harness, &events, bob).await?;
     agent_inbox(db, &harness, &events).await?;
     sponsor_self_departure(db, &mut harness).await
 }
@@ -774,7 +777,10 @@ async fn join_for_events(
     clippy::too_many_lines,
     reason = "one actual join, rename, creation, approval and decline event flow"
 )]
-async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(String, String)> {
+async fn admission_sources(
+    harness: &InboxHarness,
+    space: &str,
+) -> Result<(String, String, uuid::Uuid)> {
     let state = &harness.auth.library;
     let owner = notice_owner(harness);
     let browser = request(
@@ -920,7 +926,7 @@ async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(Strin
     assert_eq!(declined["outcome"], "done");
     removal_sources(harness, &caller, space, &id).await?;
     lorebay_core::rotate_space_join_code(state, &owner, &created.space.id).await?;
-    Ok((id, pending))
+    Ok((id, pending, created.space.id.parse()?))
 }
 
 async fn removal_sources(
@@ -1115,7 +1121,6 @@ fn assert_emitter_counts(events: &[Event]) {
         ("member.changed", 1),
         ("agent.declined", 1),
         ("member.removed", 1),
-        ("agent.removed_from_space", 2),
         ("agent.disconnected", 2),
         ("agent_sign_in.created", 3),
         ("agent_sign_in.credential_reused", 1),
@@ -1169,17 +1174,11 @@ fn assert_emitter_counts(events: &[Event]) {
     clippy::too_many_lines,
     reason = "one emitter readback checks point-in-time names and actual actors"
 )]
-async fn assert_event_names(harness: &InboxHarness, events: &[Event]) -> Result<()> {
-    let bob = lorebay_core::people_in_tenant(
-        harness.auth.database.connection(),
-        &harness.tenant.to_string(),
-    )
-    .await?
-    .into_iter()
-    .find(|person| person.username == "bob")
-    .context("disconnecting Bob")?
-    .id
-    .parse()?;
+async fn assert_event_names(
+    harness: &InboxHarness,
+    events: &[Event],
+    bob: uuid::Uuid,
+) -> Result<()> {
     let controls = events
         .iter()
         .filter(|event| event.kind == "agent.disconnected")
@@ -1229,18 +1228,11 @@ async fn assert_event_names(harness: &InboxHarness, events: &[Event]) -> Result<
                 | "member.changed"
                 | "agent.declined"
                 | "member.removed"
-                | "agent.removed_from_space"
                 | "space.join_code_rotated"
         ) {
             assert_eq!(
                 event.actor.as_ref().map(|actor| actor.person_id),
-                Some(
-                    if event.kind == "agent.removed_from_space" && !event.recipients.is_empty() {
-                        bob
-                    } else {
-                        harness.person
-                    }
-                )
+                Some(harness.person)
             );
         }
         if matches!(
@@ -1258,6 +1250,39 @@ async fn assert_event_names(harness: &InboxHarness, events: &[Event]) -> Result<
         if event.kind == "agent.renamed" {
             assert!(names.values().any(|name| name == "Vega renamed"));
         }
+    }
+    Ok(())
+}
+
+fn assert_agent_space_exits(
+    events: &[Event],
+    [direct_space, disconnect_space]: [uuid::Uuid; 2],
+    [own, other]: [uuid::Uuid; 2],
+    [sponsor, bob]: [uuid::Uuid; 2],
+) -> Result<()> {
+    let exits: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "agent.removed_from_space")
+        .collect();
+    let expected = [
+        (direct_space, own, bob, "agent_removed", Some(sponsor)),
+        (direct_space, own, sponsor, "agent_removed", None),
+        (disconnect_space, own, sponsor, "agent_disconnected", None),
+        (disconnect_space, other, bob, "agent_disconnected", None),
+    ];
+    assert_eq!(exits.len(), expected.len());
+    for (event, (space, agent, actor, cause, recipient)) in exits.into_iter().zip(expected) {
+        let record = event.refs.record.as_ref().context("departing agent")?;
+        assert_eq!(record.kind, "agent");
+        assert_eq!(record.id, agent);
+        assert_eq!(event.refs.space_id, Some(space));
+        assert_eq!(
+            event.actor.as_ref().map(|actor| actor.person_id),
+            Some(actor)
+        );
+        assert_eq!(event.metadata["cause"], cause);
+        assert_eq!(event.metadata["before_state"], "active");
+        assert_eq!(event.recipients, recipient.as_slice());
     }
     Ok(())
 }
