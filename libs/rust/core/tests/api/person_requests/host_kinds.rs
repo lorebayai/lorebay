@@ -121,6 +121,14 @@ impl HostRequestKind for HostKind {
 }
 
 pub(super) fn registered(fixture: &Fixture, form: RequestForm) -> (LibraryState, Arc<Counts>) {
+    registered_with(fixture, form, Gates::default())
+}
+
+pub(super) fn registered_with(
+    fixture: &Fixture,
+    form: RequestForm,
+    gates: Gates,
+) -> (LibraryState, Arc<Counts>) {
     let counts = Arc::new(Counts::default());
     let kinds: Vec<Arc<dyn HostRequestKind>> = vec![Arc::new(HostKind {
         form,
@@ -129,7 +137,7 @@ pub(super) fn registered(fixture: &Fixture, form: RequestForm) -> (LibraryState,
     (
         fixture.state_with(Gates {
             request_kinds: RequestKinds::from(kinds),
-            ..Gates::default()
+            ..gates
         }),
         counts,
     )

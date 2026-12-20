@@ -53,7 +53,7 @@ pub async fn archive_space_in(
         .await
         .map_err(anyhow::Error::from)?;
     if !confirm {
-        return Err(SpaceError::ArchiveConfirm(plan.preview(write, at).await?));
+        return Err(SpaceError::ArchiveConfirm(plan.preview(write).await?));
     }
     plan.lock(write.transaction()).await?;
     let effects = plan.end(write, caller, at).await?;

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::serde::ts_milliseconds;
 use chrono::{DateTime, Duration, Utc};
@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::request_hold::{effective_request_status, expired_holds};
+use super::request_hold::{
+    PickDeadlines, RequestHoldRepository, effective_request_status, expired_holds,
+};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{Column, Entity, Model, Relation};
 use crate::entity::{
@@ -171,15 +173,21 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         }
     }
 
-    fn pending(
+    async fn picks(&self, scope: &Select<Entity>) -> Result<PickDeadlines, DbErr> {
+        RequestHoldRepository::builder()
+            .connection(self.connection)
+            .build()
+            .deadlines(scope.clone(), self.now)
+            .await
+    }
+
+    async fn pending(
         &self,
         selection: &WaitingSelection<'_>,
         view: WaitingRequestView,
-    ) -> Select<Entity> {
-        let query = self
-            .selected(selection)
-            .filter(Expr::expr(effective_request_status(self.now)).eq("pending"));
-        match view {
+    ) -> Result<Select<Entity>, DbErr> {
+        let query = self.selected(selection);
+        let query = match view {
             WaitingRequestView::AlsoDecide => query
                 .filter(Column::Kind.is_in(["knowledge", "result"]))
                 .filter(
@@ -190,7 +198,13 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 .filter(Column::RequestedBy.ne(stored_id(self.person)))
                 .filter(self.also_decide_eligible()),
             WaitingRequestView::Waiting => query.filter(self.waiting()),
-        }
+        };
+        self.effectively_pending(query).await
+    }
+
+    async fn effectively_pending(&self, query: Select<Entity>) -> Result<Select<Entity>, DbErr> {
+        let picks = self.picks(&query).await?;
+        Ok(query.filter(effective_request_status(self.now, &picks).eq("pending")))
     }
 
     fn also_decide_eligible(&self) -> Condition {
@@ -242,11 +256,13 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     }
 
     pub async fn counts(&self) -> Result<BTreeMap<Uuid, u64>, DbErr> {
-        Ok(self
+        let query = self
             .accessible()
             .filter(Column::SpaceId.is_not_null())
-            .filter(Expr::expr(effective_request_status(self.now)).eq("pending"))
-            .filter(self.waiting())
+            .filter(self.waiting());
+        let picks = self.picks(&query).await?;
+        Ok(query
+            .filter(effective_request_status(self.now, &picks).eq("pending"))
             .select_only()
             .column(Column::SpaceId)
             .column_as(Column::Id.count(), "total")
@@ -270,16 +286,40 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .await
     }
 
-    pub async fn agent_counts(&self) -> Result<HashMap<(Uuid, Uuid), i64>, DbErr> {
-        self.agent_counts_in(&WaitingSelection::default()).await
+    pub async fn agent_counts(
+        &self,
+        askers: BTreeSet<(Uuid, Uuid)>,
+    ) -> Result<HashMap<(Uuid, Uuid), i64>, DbErr> {
+        let pairs = askers
+            .into_iter()
+            .fold(Condition::any(), |pairs, (person, agent)| {
+                pairs.add(
+                    Column::RequestedBy
+                        .eq(person)
+                        .and(Column::RequesterAgentId.eq(agent)),
+                )
+            });
+        let query = self
+            .selected(&WaitingSelection::default())
+            .filter(self.waiting())
+            .filter(pairs);
+        self.count_agents(self.effectively_pending(query).await?)
+            .await
     }
 
     pub async fn agent_counts_in(
         &self,
         selection: &WaitingSelection<'_>,
     ) -> Result<HashMap<(Uuid, Uuid), i64>, DbErr> {
-        Ok(self
-            .pending(selection, WaitingRequestView::Waiting)
+        let query = self.pending(selection, WaitingRequestView::Waiting).await?;
+        self.count_agents(query).await
+    }
+
+    async fn count_agents(
+        &self,
+        query: Select<Entity>,
+    ) -> Result<HashMap<(Uuid, Uuid), i64>, DbErr> {
+        Ok(query
             .filter(Column::RequesterAgentId.is_not_null())
             .select_only()
             .column(Column::RequestedBy)
@@ -301,6 +341,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     ) -> Result<(u64, Option<chrono::DateTime<chrono::FixedOffset>>), DbErr> {
         let (total, oldest) = self
             .pending(selection, WaitingRequestView::Waiting)
+            .await?
             .select_only()
             .column_as(Column::Id.count(), "total")
             .column_as(Column::CreatedAt.min(), "oldest")
@@ -316,6 +357,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         selection: &WaitingSelection<'_>,
     ) -> Result<Vec<(String, bool, i64)>, DbErr> {
         self.pending(selection, WaitingRequestView::Waiting)
+            .await?
             .select_only()
             .column(Column::Kind)
             .column(Column::Blocking)
@@ -329,6 +371,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
 
     pub async fn also_count(&self, selection: &WaitingSelection<'_>) -> Result<u64, DbErr> {
         self.pending(selection, WaitingRequestView::AlsoDecide)
+            .await?
             .count(self.connection)
             .await
     }
@@ -378,7 +421,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         after: Option<&WaitingAfter>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = self.pending(selection, ordering.0);
+        let mut query = self.pending(selection, ordering.0).await?;
         if let Some(after) = after {
             query = query.filter(self.after_position(ordering.1, after)?);
         }
@@ -479,11 +522,12 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         cutoff: i64,
         limit: Option<u64>,
     ) -> Result<Vec<Model>, DbErr> {
-        let decided_at = effective_decided_at(self.now);
-        self.selected(selection)
-            .filter(Expr::expr(effective_request_status(self.now)).eq("resolved"))
+        let query = self.selected(selection).filter(self.waited_on_person());
+        let picks = self.picks(&query).await?;
+        let decided_at = effective_decided_at(self.now, &picks);
+        query
+            .filter(effective_request_status(self.now, &picks).eq("resolved"))
             .filter(Expr::expr(decided_at.clone()).gte(stored_time(cutoff)?))
-            .filter(self.waited_on_person())
             .order_by_desc(decided_at)
             .order_by_desc(Column::Id)
             .limit(limit)
@@ -504,8 +548,20 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         after: Option<&InboxAfter>,
         limit: u64,
     ) -> Result<Vec<(Model, DateTimeWithTimeZone)>, DbErr> {
-        let status = effective_request_status(self.now);
-        let decided = effective_decided_at(self.now);
+        let scope = self
+            .selected(selection)
+            .filter(Column::CreatedAt.lte(as_of));
+        let picks = self
+            .picks(
+                &scope.clone().filter(
+                    Condition::any()
+                        .add(self.waiting())
+                        .add(self.waited_on_person()),
+                ),
+            )
+            .await?;
+        let status = effective_request_status(self.now, &picks);
+        let decided = effective_decided_at(self.now, &picks);
         let shown_at: SimpleExpr = Expr::case(
             Expr::expr(status.clone())
                 .eq("resolved")
@@ -515,23 +571,20 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         .finally(Expr::col((Entity, Column::CreatedAt)))
         .into();
         let cutoff = as_of - Duration::days(90);
-        let mut query = self
-            .selected(selection)
-            .filter(Column::CreatedAt.lte(as_of))
-            .filter(
-                Condition::any()
-                    .add(
-                        Condition::all()
-                            .add(Expr::expr(status.clone()).eq("pending"))
-                            .add(self.waiting()),
-                    )
-                    .add(
-                        Condition::all()
-                            .add(Expr::expr(status).eq("resolved"))
-                            .add(Expr::expr(decided).gte(cutoff))
-                            .add(self.waited_on_person()),
-                    ),
-            );
+        let mut query = scope.filter(
+            Condition::any()
+                .add(
+                    Condition::all()
+                        .add(Expr::expr(status.clone()).eq("pending"))
+                        .add(self.waiting()),
+                )
+                .add(
+                    Condition::all()
+                        .add(Expr::expr(status).eq("resolved"))
+                        .add(Expr::expr(decided).gte(cutoff))
+                        .add(self.waited_on_person()),
+                ),
+        );
         if let Some(after) = after {
             query = query.filter(inbox_after(order, shown_at.clone(), after));
         }
@@ -571,11 +624,11 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     }
 }
 
-fn effective_decided_at(now: DateTime<Utc>) -> SimpleExpr {
-    let mut deadline = expired_holds(now);
+fn effective_decided_at(now: DateTime<Utc>, picks: &PickDeadlines) -> SimpleExpr {
+    let mut deadline = expired_holds(now, picks);
     deadline
         .clear_selects()
-        .column(hold::Column::DeadlineAt)
+        .expr(picks.deadline_sql())
         .and_where(Expr::col((hold::Entity, hold::Column::RequestId)).equals((Entity, Column::Id)));
     Expr::case(
         Column::Status.eq("pending"),

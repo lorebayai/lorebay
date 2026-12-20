@@ -1,3 +1,5 @@
+use super::space_hold::EffectivePick;
+use sea_orm::{DatabaseTransaction, DbErr};
 use std::collections::{BTreeSet, HashMap};
 use std::slice;
 
@@ -15,7 +17,7 @@ use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
-use super::request_decide::{database_now, decision_channel, decision_outcome, option_label};
+use super::request_decide::{decision_channel, decision_outcome, live_database_now, option_label};
 use super::space_access::{READ_ROLES, SpaceRole, check_space, roles_in_spaces};
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::verdict_from_row;
@@ -25,7 +27,7 @@ use super::{
     PersonRequestAction, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
     TaskKeyword,
 };
-use crate::domain::stored::{valid_wire_time, wire_time};
+use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version, space_person_request,
@@ -403,7 +405,7 @@ pub async fn list_person_requests(
             async |handle| {
                 let space =
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
-                let now = database_now(handle.transaction()).await?;
+                let now = live_database_now(handle.transaction()).await?;
                 let mut rows = PersonRequestRepository::builder()
                     .connection(handle.transaction())
                     .build()
@@ -474,7 +476,7 @@ pub(super) async fn project_requests(
         tenant,
         caller,
         rows,
-        (mode, database_now(handle.transaction()).await?),
+        (mode, live_database_now(handle.transaction()).await?),
     )
     .await
 }
@@ -490,12 +492,8 @@ pub(super) async fn project_requests_at(
         return Ok(Vec::new());
     }
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
-    let holds = RequestHoldRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .for_requests(&ids)
-        .await?;
-    let rows = computed_requests(rows, &holds, now);
+    let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
+    let rows = computed_requests(rows, &holds, &picks);
     let rows = rows.as_slice();
     let (children, assignments, approvals, versions, duplicates) =
         projection_history(handle, rows, &ids).await?;
@@ -516,6 +514,7 @@ pub(super) async fn project_requests_at(
     let projection = RequestProjection {
         kinds: &state.settings().request_kinds,
         holds: &holds,
+        picks: &picks,
         now,
         approvals: &approvals,
         agents: &agents,
@@ -535,6 +534,29 @@ pub(super) async fn project_requests_at(
         mode,
     };
     rows.iter().map(|row| projection.parent(row)).collect()
+}
+
+async fn project_picks(
+    tx: &DatabaseTransaction,
+    ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<(Vec<space_request_hold::Model>, HashMap<Uuid, EffectivePick>), DbErr> {
+    let repo = RequestHoldRepository::builder().connection(tx).build();
+    let holds = repo.for_requests(ids).await?;
+    let picks: HashMap<_, _> = repo
+        .resolve(
+            holds
+                .iter()
+                .filter(|hold| hold.state == "held")
+                .cloned()
+                .collect(),
+            now,
+        )
+        .await?
+        .into_iter()
+        .map(|pick| (pick.hold.id, pick.effective))
+        .collect();
+    Ok((holds, picks))
 }
 
 async fn join_vendor_marks(
@@ -616,6 +638,7 @@ fn projection_people(
 struct RequestProjection<'a> {
     kinds: &'a crate::RequestKinds,
     holds: &'a [space_request_hold::Model],
+    picks: &'a HashMap<Uuid, EffectivePick>,
     now: DateTime<Utc>,
     approvals: &'a [space_agent_approval::Model],
     agents: &'a HashMap<Uuid, String>,
@@ -1023,11 +1046,23 @@ impl RequestProjection<'_> {
                 id: hold.option_id.to_string(),
                 label: option_label(row, &hold.option_id.to_string()).unwrap_or_default(),
             },
-            deadline: ApiTime(hold.deadline_at.with_timezone(&Utc)),
+            deadline: ApiTime(self.picks.get(&hold.id).map_or_else(
+                || {
+                    row.decided_at
+                        .filter(|_| hold.state == "settled")
+                        .unwrap_or(hold.deadline_at)
+                        .to_utc()
+                },
+                |pick| pick.deadline(),
+            )),
             server_time: ApiTime(self.now),
             state: if row.host_kind.is_none()
                 && hold.state == "held"
-                && hold.deadline_at <= self.now
+                && self
+                    .picks
+                    .get(&hold.id)
+                    .and_then(|pick| pick.expired_at())
+                    .is_some()
             {
                 "settled".into()
             } else {
@@ -1480,14 +1515,16 @@ async fn request_agent_counts(
     let Some(caller) = caller else {
         return Ok(HashMap::new());
     };
-    let needed = mode != RequestProjectionMode::AgentSummary
-        && !caller.is_agent()
-        && rows.iter().any(|row| {
-            row.status == "pending"
-                && row.requester_agent_id.is_some()
-                && row.waits_on.map(|id| id.to_string()).as_deref() == Some(caller.person_id())
-        });
-    if !needed {
+    if mode == RequestProjectionMode::AgentSummary || caller.is_agent() {
+        return Ok(HashMap::new());
+    }
+    let person = stored_id(caller.person_id());
+    let askers: BTreeSet<_> = rows
+        .iter()
+        .filter(|row| row.status == "pending" && row.waits_on == person)
+        .filter_map(|row| Some((row.requested_by, row.requester_agent_id?)))
+        .collect();
+    if askers.is_empty() {
         return Ok(HashMap::new());
     }
     Ok(WaitingRequestRepository::builder()
@@ -1496,7 +1533,7 @@ async fn request_agent_counts(
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
         .build()
-        .agent_counts()
+        .agent_counts(askers)
         .await?)
 }
 
@@ -1674,20 +1711,21 @@ pub(super) fn approval_values(
 fn computed_requests(
     rows: &[space_person_request::Model],
     holds: &[space_request_hold::Model],
-    now: DateTime<Utc>,
+    picks: &HashMap<Uuid, EffectivePick>,
 ) -> Vec<space_person_request::Model> {
     rows.iter()
         .map(|row| {
             let mut row = row.clone();
             if row.host_kind.is_none()
                 && row.status == "pending"
-                && let Some(hold) = holds.iter().find(|hold| {
-                    hold.request_id == row.id && hold.state == "held" && hold.deadline_at <= now
-                })
+                && let Some((hold, deadline)) = holds
+                    .iter()
+                    .filter(|hold| hold.request_id == row.id)
+                    .find_map(|hold| Some((hold, picks.get(&hold.id)?.expired_at()?)))
             {
                 row.status = "resolved".into();
                 row.decided_by = Some(hold.holder_person_id);
-                row.decided_at = Some(hold.deadline_at);
+                row.decided_at = Some(deadline.fixed_offset());
                 row.decided_channel = Some("web".into());
                 row.resolution_decision = Some("answer_request".into());
                 row.resolution_option_id = Some(hold.option_id);

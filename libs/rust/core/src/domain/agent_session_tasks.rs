@@ -1,14 +1,16 @@
+use super::request_decide::live_database_now;
 use std::iter::once;
 
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use super::agent_waiting::SESSION_START_OPERATION;
 use super::space_access::check_active_person;
-use super::stored::{require_stored_id, stored_time};
+use super::stored::require_stored_id;
 use super::tasks::{namespace_task_items, namespace_task_spaces};
 use super::{NamespaceTaskSummary, TaskError, TaskState, TaskSummary};
-use crate::repository::{NamespaceTaskQuery, TaskRepository};
+use crate::repository::{NamespaceTaskQuery, TaskRepository, TaskSnapshot};
 use crate::{CallContext, CallTarget, Caller, LibraryState, OperationHandle};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -35,7 +37,10 @@ pub async fn read_agent_session_start_tasks(
             caller,
             SESSION_START_OPERATION,
             CallTarget::None,
-            async |handle| read_agent_session_start_tasks_unlocked(state, handle, caller).await,
+            async |handle| {
+                let db_now = live_database_now(handle.transaction()).await?;
+                read_agent_session_start_tasks_unlocked(state, handle, caller, db_now).await
+            },
         )
         .await
 }
@@ -44,6 +49,7 @@ pub(super) async fn read_agent_session_start_tasks_in(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
+    db_now: DateTime<Utc>,
 ) -> Result<AgentSessionTasks, TaskError> {
     let call = CallContext {
         caller,
@@ -57,13 +63,14 @@ pub(super) async fn read_agent_session_start_tasks_in(
         .allow_call(handle.transaction(), &call)
         .await?
         .map_err(TaskError::from)?;
-    read_agent_session_start_tasks_unlocked(state, handle, caller).await
+    read_agent_session_start_tasks_unlocked(state, handle, caller, db_now).await
 }
 
 async fn read_agent_session_start_tasks_unlocked(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
+    db_now: DateTime<Utc>,
 ) -> Result<AgentSessionTasks, TaskError> {
     check_active_person(handle, caller).await?;
     let agent_id = require_stored_id(caller.agent()?)?;
@@ -76,12 +83,17 @@ async fn read_agent_session_start_tasks_unlocked(
     let spaces =
         namespace_task_spaces(state, handle, caller, SESSION_START_OPERATION, &query).await?;
     let now = state.now_millis()?;
+    let snapshot = TaskSnapshot::for_namespace(
+        handle.transaction(),
+        &query,
+        &spaces,
+        db_now,
+        state.settings().task_timers.claim_lease,
+    )
+    .await?;
     let repository = TaskRepository::builder()
         .connection(handle.transaction())
-        .snapshot(Some((
-            stored_time(now)?,
-            state.settings().task_timers.claim_lease,
-        )))
+        .snapshot(Some(snapshot))
         .build();
     let total = repository.count_namespace(&query, &spaces).await?;
     if total == 0 {
@@ -94,7 +106,7 @@ async fn read_agent_session_start_tasks_unlocked(
     let records = repository
         .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
         .await?;
-    let items = namespace_task_items(handle, caller, records, now).await?;
+    let items = namespace_task_items(handle, caller, records, (now, db_now)).await?;
     Ok(pack_session_start_tasks(items, total))
 }
 

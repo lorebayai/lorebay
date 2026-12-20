@@ -1069,6 +1069,7 @@ async fn expired_hold(fixture: &Fixture, holder: &Caller) -> anyhow::Result<()> 
     let option = words["options"][0]["id"].as_str().unwrap();
     answer(fixture, holder, id, json!({"option":option,"hold":true})).await?;
     let deadline = backdate(fixture, id).await?;
+    assert_expired_notification(fixture, holder, id).await?;
     let before = wait_for_events(&fixture.database, 1, |event| {
         event.kind == "request.created"
             && event
@@ -1101,6 +1102,27 @@ async fn expired_hold(fixture: &Fixture, holder: &Caller) -> anyhow::Result<()> 
     assert_eq!(request_events(fixture).await?.len(), before.len());
     assert_expired_answers(fixture, holder, &read, deadline, before.len()).await?;
     settle_expired_hold(fixture, holder, &asker, id, deadline).await?;
+    Ok(())
+}
+
+async fn assert_expired_notification(
+    fixture: &Fixture,
+    holder: &Caller,
+    id: &str,
+) -> anyhow::Result<()> {
+    let request_id = Uuid::parse_str(id)?;
+    let notifications = lorebay_core::request_notifications_in(
+        &fixture.database,
+        "https://lorebay.example",
+        Uuid::parse_str(&holder.tenant_id)?,
+        Uuid::parse_str(holder.person_id())?,
+        &[request_id],
+    )
+    .await?;
+    assert_eq!(
+        notifications.get(&request_id),
+        Some(&lorebay_core::RequestNotificationRead::Closed)
+    );
     Ok(())
 }
 
@@ -1390,6 +1412,7 @@ async fn hold_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await?;
     let deadline = backdate(fixture, &ask.request.details.id).await?;
+    let lease_start = deadline + pick_clock_offset(fixture, &ask.request.details.id).await?;
     change_space_member_role(
         &fixture.state,
         &fixture.person,
@@ -1403,7 +1426,7 @@ async fn hold_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(task_read.state_changed_at, deadline.timestamp_millis());
     assert_eq!(
         task_read.claim.unwrap().lapses_at,
-        deadline.timestamp_millis() + 1_800_000
+        lease_start.timestamp_millis() + 1_800_000
     );
     let events = wait_for_events(&fixture.database, 1, |e| {
         e.kind == "task.changed"
@@ -1438,37 +1461,18 @@ async fn due_hold_at_org_departure(fixture: &Fixture, holder: &Caller) -> anyhow
     let id = &question.request.details.id;
     let words = serde_json::to_value(question.request.details.words)?;
     let input = serde_json::from_value(json!({"option":words["options"][0]["id"],"hold":true}))?;
-    let time = (Utc::now() + Duration::hours(1))
-        .with_nanosecond(250_000_000)
-        .unwrap();
-    let clock = Arc::new(StepClock::at(time.into()));
+    let time = Utc::now();
     let state = fixture.state_with(Gates {
-        clock: Some(clock.clone()),
+        clock: Some(Arc::new(StepClock::at((time + Duration::hours(1)).into()))),
         ..Default::default()
     });
     state
         .run_write(async |w| answer_request(w, holder, SPACE, id, input).await)
         .await?;
-    for (advance, expected) in [(0, 1), (10, 0)] {
-        clock.advance(advance);
-        let transaction = lorebay_database::begin_read(&fixture.database).await?;
-        let preview = lorebay_core::preview_person_departure(
-            &state,
-            &transaction,
-            &fixture.person,
-            &holder.person_id,
-        )
-        .await?;
-        transaction.commit().await?;
-        assert_eq!(
-            preview
-                .passing_requests
-                .iter()
-                .map(|row| row.count)
-                .sum::<u64>(),
-            expected
-        );
-    }
+    set_pick_deadline(fixture, id, time + Duration::minutes(30)).await?;
+    assert_eq!(org_departure_handoffs(fixture, &state, holder).await?, 1);
+    let deadline = backdate(fixture, id).await?;
+    assert_eq!(org_departure_handoffs(fixture, &state, holder).await?, 0);
     state
         .run_write(async |w| {
             lorebay_core::remove_person(w, &holder.tenant_id, &holder.person_id).await
@@ -1480,8 +1484,25 @@ async fn due_hold_at_org_departure(fixture: &Fixture, holder: &Caller) -> anyhow
         .details
         .resolution
         .context("resolved held answer")?;
-    assert_eq!(resolution.resolved_at.0, time + Duration::seconds(10));
+    assert_eq!(resolution.resolved_at.0, deadline);
     Ok(())
+}
+
+async fn org_departure_handoffs(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+    holder: &Caller,
+) -> anyhow::Result<u64> {
+    let transaction = lorebay_database::begin_read(&fixture.database).await?;
+    let preview = lorebay_core::preview_person_departure(
+        state,
+        &transaction,
+        &fixture.person,
+        &holder.person_id,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(preview.passing_requests.iter().map(|row| row.count).sum())
 }
 
 async fn stale_hold(fixture: &Fixture, expired: bool) -> anyhow::Result<()> {
@@ -1607,6 +1628,15 @@ pub(super) async fn backdate(fixture: &Fixture, id: &str) -> anyhow::Result<Date
     let deadline = (Utc::now() - Duration::seconds(15))
         .with_nanosecond(0)
         .unwrap();
+    set_pick_deadline(fixture, id, deadline).await?;
+    Ok(deadline)
+}
+
+async fn set_pick_deadline(
+    fixture: &Fixture,
+    id: &str,
+    deadline: DateTime<Utc>,
+) -> anyhow::Result<()> {
     fixture
         .database
         .execute(
@@ -1618,7 +1648,7 @@ pub(super) async fn backdate(fixture: &Fixture, id: &str) -> anyhow::Result<Date
                 .to_owned(),
         )
         .await?;
-    Ok(deadline)
+    Ok(())
 }
 
 async fn resolved_request_events(fixture: &Fixture, id: &str) -> anyhow::Result<Vec<Event>> {
@@ -1834,14 +1864,28 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let pick = json!({"option":words["options"][0]["id"],"hold":true});
     answer(fixture, &holder, id, pick.clone()).await?;
     answer(fixture, &holder, id, json!({"undo":true})).await?;
-    let held = answer(fixture, &holder, id, pick).await?;
-    answer(
-        fixture,
-        &holder,
-        &second.request.details.id,
-        json!({"text":"Proceed"}),
-    )
-    .await?;
+    let skewed = fixture.state_with(Gates {
+        clock: Some(Arc::new(StepClock::at(
+            (Utc::now() + Duration::minutes(1)).into(),
+        ))),
+        ..Default::default()
+    });
+    let pick_input = serde_json::from_value(pick)?;
+    let held = skewed
+        .run_write(async |w| answer_request(w, &holder, SPACE, id, pick_input).await)
+        .await?;
+    let undo_deadline = held.request.details.hold.context("held answer")?.deadline.0;
+    let second_clock = undo_deadline + Duration::seconds(10);
+    let resolve_second = fixture.state_with(Gates {
+        clock: Some(Arc::new(StepClock::at(second_clock.into()))),
+        ..Default::default()
+    });
+    let second_input = serde_json::from_value(json!({"text":"Proceed"}))?;
+    resolve_second
+        .run_write(async |w| {
+            answer_request(w, &holder, SPACE, &second.request.details.id, second_input).await
+        })
+        .await?;
     assert_eq!(
         fixture.read(&task).await.task.state,
         lorebay_core::TaskState::Waiting
@@ -1861,15 +1905,25 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
         assert_eq!(committed.len(), 1);
         assert!(committed[0].is_empty());
     }
-    let deadline = held.request.details.hold.context("held answer")?.deadline.0;
     let reads = super::super::helpers::Records::default();
+    let renew_at = undo_deadline + Duration::seconds(80);
     let delayed = fixture.state_with(Gates {
         records: Some(reads.clone()),
-        clock: Some(Arc::new(StepClock::at(
-            (deadline + Duration::seconds(20)).into(),
-        ))),
+        clock: Some(Arc::new(StepClock::at(renew_at.into()))),
         ..Default::default()
     });
+    let inside_undo =
+        lorebay_core::read_task_by_id(&delayed, &fixture.person, task.task_id.expose(), None)
+            .await?
+            .task;
+    assert_eq!(inside_undo.state, lorebay_core::TaskState::Waiting);
+    assert!(inside_undo.claim.is_none());
+    let deadline = backdate(fixture, id).await?;
+    let lease_start = deadline + pick_clock_offset(fixture, id).await?;
+    assert!(
+        deadline < second_clock && second_clock < lease_start,
+        "The last blocker must be determined on the application clock"
+    );
     let resumed =
         lorebay_core::read_task_by_id(&delayed, &fixture.person, task.task_id.expose(), None)
             .await?
@@ -1880,15 +1934,15 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(resumed.state_changed_at, deadline.timestamp_millis());
     assert_eq!(
         resumed.claim.unwrap().lapses_at,
-        deadline.timestamp_millis() + 1_800_000
+        lease_start.timestamp_millis() + 1_800_000
     );
     let renewed = delayed
         .run_write(async |w| lorebay_core::renew_task_claim(w, &fixture.agent, target(&task)).await)
         .await?;
     assert_eq!(renewed.task.state, lorebay_core::TaskState::Working);
-    assert!(
-        renewed.task.claim.context("renewed claim")?.lapses_at
-            > deadline.timestamp_millis() + 1_800_000
+    assert_eq!(
+        renewed.task.claim.context("renewed claim")?.lapses_at,
+        renew_at.timestamp_millis() + 1_800_000
     );
     assert!(
         reads
@@ -1914,4 +1968,22 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     Ok(())
+}
+
+async fn pick_clock_offset(fixture: &Fixture, id: &str) -> anyhow::Result<Duration> {
+    let pick = fixture
+        .database
+        .query_one(
+            &Query::select()
+                .columns([Alias::new("created_at"), Alias::new("app_created_at")])
+                .from(Alias::new("space_request_hold"))
+                .and_where(Expr::col(Alias::new("request_id")).eq(Uuid::parse_str(id)?))
+                .and_where(Expr::col(Alias::new("state")).eq("held"))
+                .to_owned(),
+        )
+        .await?
+        .context("active pick")?;
+    let db: DateTime<Utc> = pick.try_get("", "created_at")?;
+    let app: DateTime<Utc> = pick.try_get("", "app_created_at")?;
+    Ok(app - db)
 }

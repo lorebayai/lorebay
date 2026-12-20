@@ -1,4 +1,6 @@
-use std::time::{Duration, SystemTime};
+use super::request_decide::live_database_now;
+use super::task_leases::TaskTimers;
+use std::time::SystemTime;
 
 use std::collections::HashMap;
 use std::slice::from_ref;
@@ -52,7 +54,7 @@ use crate::repository::{
     AgentArrivalRepository, AgentFileRepository, CheckpointRepository, CommentRepository,
     CommentTargetRepository, NamespaceTaskAfter, NamespaceTaskQuery, PersonRequestRepository,
     RequestAssignmentRepository, SpaceRepository, TaskListFilter, TaskRepository,
-    TaskResultRepository, TaskVerdictRepository,
+    TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
@@ -841,7 +843,11 @@ pub(super) async fn task_write_response(
             write.handle(),
             task,
             None,
-            (write.now_millis()?, write.task_timers().claim_lease),
+            (
+                write.now_millis()?,
+                write.pick_now().await?,
+                write.task_timers(),
+            ),
         )
         .await?,
         removed,
@@ -981,12 +987,18 @@ pub async fn list_namespace_tasks(
                 .build();
             let spaces = namespace_task_spaces(state, handle, caller, LIST_TASKS, &query).await?;
             let now = state.now_millis()?;
+            let db_now = live_database_now(handle.transaction()).await?;
+            let snapshot = TaskSnapshot::for_namespace(
+                handle.transaction(),
+                &query,
+                &spaces,
+                db_now,
+                state.settings().task_timers.claim_lease,
+            )
+            .await?;
             let mut records = TaskRepository::builder()
                 .connection(handle.transaction())
-                .snapshot(Some((
-                    stored_time(now)?,
-                    state.settings().task_timers.claim_lease,
-                )))
+                .snapshot(Some(snapshot))
                 .build()
                 .list_namespace(&query, &spaces, after.as_ref(), options.page_size + 1)
                 .await?;
@@ -995,11 +1007,11 @@ pub async fn list_namespace_tasks(
             let next_cursor = records.last().filter(|_| has_more).map(|row| {
                 encode_keyset(
                     &binding,
-                    SortKey::Integer(wire_time(row.last_activity_at)),
+                    SortKey::Text(row.last_activity_at.timestamp_micros().to_string()),
                     row.id,
                 )
             });
-            let items = namespace_task_items(handle, caller, records, now).await?;
+            let items = namespace_task_items(handle, caller, records, (now, db_now)).await?;
             Ok(Page { items, next_cursor })
         })
         .await
@@ -1024,10 +1036,7 @@ pub async fn read_task(
                     caller,
                     task,
                     include,
-                    (
-                        state.now_millis()?,
-                        state.settings().task_timers.claim_lease,
-                    ),
+                    (state.now_millis()?, &state.settings().task_timers),
                 )
                 .await
             },
@@ -1054,10 +1063,7 @@ pub async fn read_task_by_id(
                     caller,
                     task,
                     include,
-                    (
-                        state.now_millis()?,
-                        state.settings().task_timers.claim_lease,
-                    ),
+                    (state.now_millis()?, &state.settings().task_timers),
                 )
                 .await
             },
@@ -1180,6 +1186,7 @@ impl<'a> TaskCreation<'a> {
             holding_session_key: Set(held.map(|(_, key)| key.to_owned())),
             claimed_at: Set((!planned).then_some(stored_time(now)?)),
             claim_lapses_at: Set(None),
+            claim_lease_started_at: Set(None),
             claim_lapsed_at: Set(None),
             lapsed_holder: Set(None),
             quiet: Set(false),
@@ -1247,12 +1254,13 @@ async fn create_new_task(
         field: "title",
         error,
     })?;
-    let mut model = creation.model(caller, space_id, (number, title), write.now_millis()?)?;
+    let now = write.now_millis()?;
+    let mut model = creation.model(caller, space_id, (number, title), now)?;
     if matches!(creation, TaskCreation::Started) {
+        model.claim_lease_started_at = Set(Some(stored_time(now)?));
         model.claim_lapses_at = Set(Some(stored_time(
-            write.now_millis()?
-                + i64::try_from(write.task_timers().claim_lease.as_millis())
-                    .map_err(anyhow::Error::from)?,
+            now + i64::try_from(write.task_timers().claim_lease.as_millis())
+                .map_err(anyhow::Error::from)?,
         )?));
     }
     let task = TaskRepository::builder()
@@ -1430,11 +1438,13 @@ pub(super) async fn full_task(
     handle: OperationHandle<'_>,
     task: task::Model,
     checkpoints: Option<Page<Checkpoint>>,
-    (now, lease): (i64, Duration),
+    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
 ) -> Result<TaskRead, TaskError> {
+    let tx = handle.transaction();
+    let snapshot = TaskSnapshot::for_tasks(tx, &[task.id], db_now, timers.claim_lease).await?;
     let task = TaskRepository::builder()
-        .connection(handle.transaction())
-        .snapshot(Some((stored_time(now)?, lease)))
+        .connection(tx)
+        .snapshot(Some(snapshot))
         .build()
         .by_id(&task.id.to_string())
         .await?
@@ -1443,7 +1453,7 @@ pub(super) async fn full_task(
     let holding = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
-        .effective_holding(&[task.id], stored_time(now)?.with_timezone(&chrono::Utc))
+        .effective_holding(&[task.id], db_now)
         .await?;
     let open_result = if task.state == "done" {
         PersonRequestRepository::builder()
@@ -1933,7 +1943,7 @@ async fn task_with(
     caller: &Caller,
     task: task::Model,
     include: Option<TaskInclude>,
-    (now, lease): (i64, Duration),
+    (now, timers): (i64, &TaskTimers),
 ) -> Result<TaskRead, TaskError> {
     let transaction = handle.transaction();
     let (mut outline, mut preview, mut results) = (None, None, None);
@@ -1949,7 +1959,15 @@ async fn task_with(
         }
         None => {}
     }
-    let mut read = full_task(&caller.tenant_id, handle, task, outline, (now, lease)).await?;
+    let db_now = live_database_now(transaction).await?;
+    let mut read = full_task(
+        &caller.tenant_id,
+        handle,
+        task,
+        outline,
+        (now, db_now, timers),
+    )
+    .await?;
     read.preview = preview;
     read.results = results;
     Ok(read)
@@ -1976,12 +1994,16 @@ fn namespace_task_position(
     binding: &CursorBinding,
 ) -> Result<Option<NamespaceTaskAfter>, TaskError> {
     decode_keyset(binding, options.cursor.as_deref(), TaskError::InvalidCursor)?
-        .map(|position| match position.sort_key {
-            SortKey::Integer(time) if valid_wire_time(time) => Ok(NamespaceTaskAfter {
-                last_activity_at: time,
+        .map(|position| {
+            let time = match position.sort_key {
+                SortKey::Integer(time) if valid_wire_time(time) => stored_time(time).ok(),
+                SortKey::Text(time) => time.parse().ok().and_then(super::stored::stored_micros),
+                _ => None,
+            };
+            Ok(NamespaceTaskAfter {
+                last_activity_at: time.ok_or(TaskError::InvalidCursor)?,
                 id: position.id,
-            }),
-            _ => Err(TaskError::InvalidCursor),
+            })
         })
         .transpose()
 }
@@ -2025,7 +2047,7 @@ pub(super) async fn namespace_task_spaces(
 pub(super) async fn waiting_holding_for(
     handle: OperationHandle<'_>,
     records: &[task::Model],
-    now: i64,
+    db_now: chrono::DateTime<chrono::Utc>,
 ) -> Result<HashMap<Uuid, space_person_request::Model>, TaskError> {
     let waiting_ids: Vec<_> = records
         .iter()
@@ -2039,7 +2061,7 @@ pub(super) async fn waiting_holding_for(
     for row in PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
-        .effective_holding(&waiting_ids, stored_time(now)?.with_timezone(&chrono::Utc))
+        .effective_holding(&waiting_ids, db_now)
         .await?
     {
         if let Some(task_id) = row.from_task_id {
@@ -2053,7 +2075,7 @@ pub(super) async fn namespace_task_items(
     handle: OperationHandle<'_>,
     caller: &Caller,
     records: Vec<task::Model>,
-    now: i64,
+    (now, db_now): (i64, chrono::DateTime<chrono::Utc>),
 ) -> Result<Vec<NamespaceTaskSummary>, TaskError> {
     if records.is_empty() {
         return Ok(Vec::new());
@@ -2067,7 +2089,7 @@ pub(super) async fn namespace_task_items(
         .identities(&caller.tenant_id, &ids)
         .await?;
     let parents = parents_for(handle, &records).await?;
-    let mut waiting_holding = waiting_holding_for(handle, &records, now).await?;
+    let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
     let names = names_for(
         &caller.tenant_id,
         handle,

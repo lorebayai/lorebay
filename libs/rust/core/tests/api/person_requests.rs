@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 use futures_util::FutureExt;
@@ -24,6 +25,8 @@ use super::helpers::{
     Fixture, Gates, Pause, Records, RefuseRead, SPACE, assert_read_refusal, assert_record_refs,
     next_pid, target as task_target, with_postgres, with_sqlite,
 };
+
+use super::task_claims::StepClock;
 
 pub(super) use writes::cross_tenant_pass;
 
@@ -978,7 +981,15 @@ pub(super) async fn archive_requests(fixture: &Fixture) -> anyhow::Result<Archiv
         channel: Some(ActorChannel::Web),
         ..fixture.person.clone()
     };
-    let (state, effects) = host_kinds::registered(fixture, RequestForm::Question);
+    let ahead = SystemTime::now() + Duration::from_secs(60);
+    let (state, effects) = host_kinds::registered_with(
+        fixture,
+        RequestForm::Question,
+        Gates {
+            clock: Some(Arc::new(StepClock::at(ahead))),
+            ..Gates::default()
+        },
+    );
     let host = host_kinds::hold(&state, fixture, &person, None).await?;
     let plain = hold_question(fixture, &person).await?;
     let live = hold_question(fixture, &person).await?;

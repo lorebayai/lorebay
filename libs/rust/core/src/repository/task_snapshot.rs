@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::request_hold::effective_request_status;
+use super::request_hold::{PickDeadlines, effective_request_status};
 use crate::entity::space_task::{Column, Entity};
 use crate::entity::{space_person_request as request, space_request_hold as hold};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -11,6 +11,7 @@ use uuid::Uuid;
 enum EndFact {
     Agent,
     At,
+    LeaseStart,
     Person,
 }
 
@@ -18,46 +19,50 @@ pub(super) fn snapshot(
     now: DateTimeWithTimeZone,
     lease: Duration,
     backend: DbBackend,
+    picks: &PickDeadlines,
 ) -> SelectStatement {
-    let active = holding(now);
-    let resumed = Column::State
-        .eq("waiting")
-        .and(Expr::exists(active.clone()).not());
+    let active = Expr::exists(holding(now, picks));
+    let resumed = Column::State.eq("waiting").and(active.clone().not());
     let end = Expr::expr(Func::coalesce([
-        Expr::from(last_end(now, EndFact::At)),
+        Expr::from(last_end(now, EndFact::At, backend, picks)),
         Expr::col(Column::StateChangedAt),
     ]));
     let state = Expr::case(
-        Column::State
-            .is_in(["working", "waiting"])
-            .and(Expr::exists(active)),
+        Column::State.is_in(["working", "waiting"]).and(active),
         "waiting",
     )
     .case(Column::State.eq("waiting"), "working")
     .finally(Expr::col(Column::State));
     let mut query = Query::select();
     query.columns(Column::iter().filter(stored_column));
+    let resumed_values: [(Column, Expr); 4] = [
+        (Column::StateReason, Expr::val(Option::<String>::None)),
+        (Column::StateChangedAt, end.clone()),
+        (
+            Column::StateChangedBy,
+            last_end(now, EndFact::Person, backend, picks).into(),
+        ),
+        (
+            Column::StateChangedAgentId,
+            last_end(now, EndFact::Agent, backend, picks).into(),
+        ),
+    ];
+    for (column, field) in resumed_values {
+        query.expr_as(
+            Expr::case(resumed.clone(), field).finally(Expr::col(column)),
+            column,
+        );
+    }
+    let waiting = Expr::expr(state.clone()).eq("waiting");
+    project_lease(
+        &mut query,
+        resumed.clone(),
+        waiting.clone(),
+        (now, lease, backend),
+        picks,
+    );
     query
         .expr_as(state.clone(), Column::State)
-        .expr_as(
-            Expr::case(resumed.clone(), Option::<String>::None)
-                .finally(Expr::col(Column::StateReason)),
-            Column::StateReason,
-        )
-        .expr_as(
-            Expr::case(resumed.clone(), end.clone()).finally(Expr::col(Column::StateChangedAt)),
-            Column::StateChangedAt,
-        )
-        .expr_as(
-            Expr::case(resumed.clone(), Expr::from(last_end(now, EndFact::Person)))
-                .finally(Expr::col(Column::StateChangedBy)),
-            Column::StateChangedBy,
-        )
-        .expr_as(
-            Expr::case(resumed.clone(), Expr::from(last_end(now, EndFact::Agent)))
-                .finally(Expr::col(Column::StateChangedAgentId)),
-            Column::StateChangedAgentId,
-        )
         .expr_as(
             Expr::case(
                 resumed
@@ -69,23 +74,42 @@ pub(super) fn snapshot(
             Column::LastActivityAt,
         )
         .expr_as(
-            Expr::case(resumed, deadline(end, lease, backend))
-                .finally(Expr::col(Column::ClaimLapsesAt)),
-            Column::ClaimLapsesAt,
-        )
-        .expr_as(
-            Expr::case(Expr::expr(state).eq("waiting"), false).finally(Expr::col(Column::Quiet)),
+            Expr::case(waiting, false).finally(Expr::col(Column::Quiet)),
             Column::Quiet,
         )
         .from(Entity)
         .to_owned()
 }
 
-fn holding(now: DateTimeWithTimeZone) -> SelectStatement {
+fn project_lease(
+    query: &mut SelectStatement,
+    resumed: Expr,
+    waiting: Expr,
+    (now, lease, backend): (DateTimeWithTimeZone, Duration, DbBackend),
+    picks: &PickDeadlines,
+) {
+    let start = Expr::expr(Func::coalesce([
+        Expr::from(last_end(now, EndFact::LeaseStart, backend, picks)),
+        Expr::col(Column::StateChangedAt),
+    ]));
+    for (column, value) in [
+        (Column::ClaimLeaseStartedAt, start.clone()),
+        (Column::ClaimLapsesAt, deadline(start, lease, backend)),
+    ] {
+        query.expr_as(
+            Expr::case(waiting.clone(), Option::<DateTimeWithTimeZone>::None)
+                .case(resumed.clone(), value)
+                .finally(Expr::col(column)),
+            column,
+        );
+    }
+}
+
+fn holding(now: DateTimeWithTimeZone, picks: &PickDeadlines) -> SelectStatement {
     let mut query = linked();
     query
         .expr(Expr::val(1))
-        .and_where(effective_request_status(now.with_timezone(&chrono::Utc)).eq("pending"))
+        .and_where(effective_request_status(now.to_utc(), picks).eq("pending"))
         .to_owned()
 }
 
@@ -104,13 +128,31 @@ fn linked() -> SelectStatement {
         .to_owned()
 }
 
-fn last_end(now: DateTimeWithTimeZone, fact: EndFact) -> SelectStatement {
+fn last_end(
+    now: DateTimeWithTimeZone,
+    fact: EndFact,
+    backend: DbBackend,
+    picks: &PickDeadlines,
+) -> SelectStatement {
+    let pick_deadline = Expr::expr(picks.deadline_sql());
     let end = Expr::expr(Func::coalesce([
         Expr::col((request::Entity, request::Column::DecidedAt)),
-        Expr::col((hold::Entity, hold::Column::DeadlineAt)),
+        pick_deadline.clone(),
     ]));
+    let lease_start: Expr = Expr::case(
+        Expr::col((hold::Entity, hold::Column::Id)).is_not_null(),
+        app_resume_time(end.clone(), backend),
+    )
+    .finally(end.clone())
+    .into();
+    let sort_time = if backend == DbBackend::Sqlite {
+        sqlite_epoch(lease_start.clone())
+    } else {
+        lease_start.clone()
+    };
     let field: Expr = match fact {
         EndFact::At => end.clone(),
+        EndFact::LeaseStart => lease_start,
         EndFact::Person => Func::coalesce([
             Expr::col((request::Entity, request::Column::DecidedBy)),
             Expr::col((hold::Entity, hold::Column::HolderPersonId)),
@@ -129,15 +171,45 @@ fn last_end(now: DateTimeWithTimeZone, fact: EndFact) -> SelectStatement {
             hold::Entity,
             Expr::col((hold::Entity, hold::Column::RequestId))
                 .equals((request::Entity, request::Column::Id))
-                .and(request::Column::HostKind.is_null())
-                .and(hold::Column::State.eq("held"))
-                .and(hold::Column::DeadlineAt.lte(now)),
+                .and(
+                    hold::Column::State
+                        .eq("held")
+                        .and(request::Column::HostKind.is_null())
+                        .and(pick_deadline.lte(now))
+                        .or(hold::Column::State.eq("settled").and(
+                            Expr::col((request::Entity, request::Column::ResolutionOptionId))
+                                .equals((hold::Entity, hold::Column::OptionId)),
+                        )),
+                ),
         )
         .and_where(end.clone().is_not_null())
-        .order_by_expr(end, Order::Desc)
+        .order_by_expr(sort_time, Order::Desc)
         .order_by((request::Entity, request::Column::Id), Order::Desc)
         .limit(1)
         .to_owned()
+}
+
+fn app_resume_time(end: Expr, backend: DbBackend) -> Expr {
+    let app = Expr::col((hold::Entity, hold::Column::AppCreatedAt));
+    let db = Expr::col((hold::Entity, hold::Column::CreatedAt));
+    if backend == DbBackend::Postgres {
+        return end.add(app.sub(db));
+    }
+    let seconds = sqlite_epoch(end).add(sqlite_epoch(app).sub(sqlite_epoch(db)));
+    Func::cust(Alias::new("strftime"))
+        .args([
+            Expr::val("%Y-%m-%dT%H:%M:%f+00:00"),
+            seconds,
+            Expr::val("unixepoch"),
+        ])
+        .into()
+}
+
+fn sqlite_epoch(time: Expr) -> Expr {
+    Func::cust(Alias::new("unixepoch"))
+        .arg(time)
+        .arg("subsec")
+        .into()
 }
 
 fn deadline(end: Expr, lease: Duration, backend: DbBackend) -> Expr {
@@ -154,7 +226,7 @@ fn deadline(end: Expr, lease: Duration, backend: DbBackend) -> Expr {
     } else {
         Func::cust(Alias::new("strftime"))
             .args([
-                Expr::val("%Y-%m-%d %H:%M:%f+00:00"),
+                Expr::val("%Y-%m-%dT%H:%M:%f+00:00"),
                 end,
                 Expr::val(format!("+{} seconds", lease.as_secs_f64())),
             ])
@@ -172,6 +244,7 @@ fn stored_column(column: &Column) -> bool {
             | Column::StateChangedAgentId
             | Column::LastActivityAt
             | Column::ClaimLapsesAt
+            | Column::ClaimLeaseStartedAt
             | Column::Quiet
     )
 }

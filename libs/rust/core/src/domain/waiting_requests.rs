@@ -115,7 +115,12 @@ pub(crate) async fn count_waiting_requests_in_spaces(
     tx: &DatabaseTransaction,
     caller: &Caller,
 ) -> Result<BTreeMap<Uuid, u64>, PersonRequestError> {
-    count_waiting_requests_at(tx, caller, super::request_decide::database_now(tx).await?).await
+    count_waiting_requests_at(
+        tx,
+        caller,
+        super::request_decide::live_database_now(tx).await?,
+    )
+    .await
 }
 
 async fn count_waiting_requests_at(
@@ -207,7 +212,7 @@ async fn waiting_page(
     caller: &Caller,
     read: WaitingRead<'_>,
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
-    let db_now = super::request_decide::database_now(handle.transaction()).await?;
+    let db_now = super::request_decide::live_database_now(handle.transaction()).await?;
     let now = db_now.timestamp_millis();
     let repository = WaitingRequestRepository::builder()
         .now(db_now)

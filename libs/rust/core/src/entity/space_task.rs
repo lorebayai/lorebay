@@ -27,6 +27,7 @@ pub struct Model {
     pub holding_session_key: Option<String>,
     pub claimed_at: Option<DateTimeWithTimeZone>,
     pub claim_lapses_at: Option<DateTimeWithTimeZone>,
+    pub claim_lease_started_at: Option<DateTimeWithTimeZone>,
     pub claim_lapsed_at: Option<DateTimeWithTimeZone>,
     pub lapsed_holder: Option<Uuid>,
     pub last_holder_write_at: DateTimeWithTimeZone,

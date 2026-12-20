@@ -21,6 +21,13 @@ pub(crate) fn stored_time(millis: i64) -> Result<DateTimeWithTimeZone, DbErr> {
         .ok_or_else(|| DbErr::Type(format!("Invalid stored Unix milliseconds: {millis}")))
 }
 
+pub(crate) fn stored_micros(micros: i64) -> Option<DateTimeWithTimeZone> {
+    valid_wire_time(micros.div_euclid(1_000))
+        .then(|| DateTime::from_timestamp_micros(micros))
+        .flatten()
+        .map(|time| time.fixed_offset())
+}
+
 pub(crate) fn valid_wire_time(millis: i64) -> bool {
     (0..=MAX_WIRE_TIME).contains(&millis) && stored_time(millis).is_ok()
 }

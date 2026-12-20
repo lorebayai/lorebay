@@ -1,14 +1,16 @@
+use super::request_decide::live_database_now;
 use std::collections::HashMap;
 
 use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::ConnectionTrait;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::spaces::{SpaceIdentity, space_identity};
-use super::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
+use super::stored::{require_stored_id, stored_micros, stored_time, valid_wire_time};
 use super::task_review::{TaskReviewContext, apply_task_review};
 use super::tasks::{
     LIST_TASKS, filter_person_id, listing_filter, listing_space, named_task, names_for,
@@ -19,7 +21,7 @@ use crate::entity::{
     space_person_request, space_task as task, space_task_result, space_task_verdict,
 };
 use crate::repository::{
-    PersonRequestRepository, TaskListFilter, TaskRepository, TaskResultRepository,
+    PersonRequestRepository, TaskListFilter, TaskRepository, TaskResultRepository, TaskSnapshot,
     TaskVerdictRepository,
 };
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
@@ -56,7 +58,7 @@ pub struct TaskGroupQuery {
 pub(crate) struct GroupPosition {
     pub group: TaskGroup,
     pub flag: i32,
-    pub time: Option<i64>,
+    pub time: Option<DateTimeWithTimeZone>,
     pub agent: Option<Uuid>,
     pub number: i64,
 }
@@ -119,13 +121,19 @@ async fn run_list_task_groups(
         });
     };
     let now = state.now_millis()?;
+    let db_now = live_database_now(handle.transaction()).await?;
+    let snapshot = TaskSnapshot::for_spaces(
+        handle.transaction(),
+        &[space_id],
+        None,
+        db_now,
+        state.settings().task_timers.claim_lease,
+    )
+    .await?;
     let read = GroupRead {
         repository: TaskRepository::builder()
             .connection(handle.transaction())
-            .snapshot(Some((
-                stored_time(now)?,
-                state.settings().task_timers.claim_lease,
-            )))
+            .snapshot(Some(snapshot))
             .build(),
         filter: listing_filter(filters, person_id.as_deref(), caller)?,
         space_id,
@@ -134,21 +142,29 @@ async fn run_list_task_groups(
         done_after: now - DONE_WINDOW_MS,
         page_size: options.page_size,
     };
-    let (records, groups, next_cursor) = match group {
+    let (records, groups, next_cursor) = group_records(&read, group, after.as_ref()).await?;
+    Ok(TaskGroups {
+        space: Some(identity),
+        items: summaries(handle, caller, records, (now, db_now)).await?,
+        groups,
+        next_cursor,
+    })
+}
+
+async fn group_records(
+    read: &GroupRead<'_, impl ConnectionTrait>,
+    group: Option<TaskGroup>,
+    after: Option<&GroupPosition>,
+) -> Result<(Vec<task::Model>, Option<Vec<TaskGroupPage>>, Option<String>), TaskError> {
+    Ok(match group {
         Some(group) => {
-            let page = read.page(group, after.as_ref()).await?;
+            let page = read.page(group, after).await?;
             (page.items, None, page.next_cursor)
         }
         None => {
             let (records, groups) = read.first_pages().await?;
             (records, Some(groups), None)
         }
-    };
-    Ok(TaskGroups {
-        space: Some(identity),
-        items: summaries(handle, caller, records, now).await?,
-        groups,
-        next_cursor,
     })
 }
 
@@ -156,12 +172,12 @@ pub(super) async fn summaries(
     handle: OperationHandle<'_>,
     caller: &Caller,
     records: Vec<task::Model>,
-    now: i64,
+    (now, db_now): (i64, chrono::DateTime<chrono::Utc>),
 ) -> Result<Vec<TaskSummary>, TaskError> {
     let parents = parents_for(handle, &records).await?;
     let (mut open_results, latest_results, last_accepted, latest_verdicts) =
         summary_review_context(handle, &records).await?;
-    let mut waiting_holding = waiting_holding_for(handle, &records, now).await?;
+    let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
     let names = names_for(
         &caller.tenant_id,
         handle,
@@ -365,18 +381,27 @@ fn group_sort_key(group: TaskGroup, task: &task::Model, flag: i32, time: Option<
             format!("{group_word}:{agent}:{number}")
         }
         TaskGroup::ToReview | TaskGroup::Returned => {
-            format!("{group_word}:{flag}:{}:{number}", time.unwrap_or_default())
+            format!(
+                "{group_word}:{flag}:us{}:{number}",
+                time.unwrap_or_default()
+            )
         }
         TaskGroup::WaitingOnPeople => {
             format!(
-                "{group_word}:{flag}:{}:{number}",
-                wire_time(task.state_changed_at)
+                "{group_word}:{flag}:us{}:{number}",
+                task.state_changed_at.timestamp_micros()
             )
         }
         TaskGroup::Working => {
-            format!("{group_word}:{}:{number}", wire_time(task.last_activity_at))
+            format!(
+                "{group_word}:us{}:{number}",
+                task.last_activity_at.timestamp_micros()
+            )
         }
-        _ => format!("{group_word}:{}:{number}", wire_time(task.state_changed_at)),
+        _ => format!(
+            "{group_word}:us{}:{number}",
+            task.state_changed_at.timestamp_micros()
+        ),
     }
 }
 
@@ -431,6 +456,10 @@ fn parse_group_position(value: &str) -> Option<GroupPosition> {
     })
 }
 
-fn parse_time(value: &str) -> Option<i64> {
-    value.parse().ok().filter(|time| valid_wire_time(*time))
+fn parse_time(value: &str) -> Option<DateTimeWithTimeZone> {
+    if let Some(micros) = value.strip_prefix("us") {
+        return stored_micros(micros.parse().ok()?);
+    }
+    let millis = value.parse().ok().filter(|time| valid_wire_time(*time))?;
+    stored_time(millis).ok()
 }

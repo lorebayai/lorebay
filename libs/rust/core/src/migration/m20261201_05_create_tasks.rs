@@ -115,6 +115,9 @@ fn task() -> TableCreateStatement {
         .col(text_null(SpaceTask::HoldingSessionKey))
         .col(timestamp_with_time_zone_null(SpaceTask::ClaimedAt))
         .col(timestamp_with_time_zone_null(SpaceTask::ClaimLapsesAt))
+        .col(timestamp_with_time_zone_null(
+            SpaceTask::ClaimLeaseStartedAt,
+        ))
         .col(timestamp_with_time_zone_null(SpaceTask::ClaimLapsedAt))
         .col(uuid_null(SpaceTask::LapsedHolder))
         .col(timestamp_with_time_zone(SpaceTask::LastHolderWriteAt))
@@ -258,6 +261,12 @@ fn task_ending_columns(table: &mut TableCreateStatement) {
 
 fn task_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_task_claim_lease_check",
+            Expr::col(SpaceTask::ClaimLapsesAt)
+                .is_null()
+                .eq(Expr::col(SpaceTask::ClaimLeaseStartedAt).is_null()),
+        ))
         .check((
             "space_task_title_check",
             length(SpaceTask::Title).between(1, 200),

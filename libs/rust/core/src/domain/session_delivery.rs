@@ -752,8 +752,9 @@ async fn assemble_session_start_in(
         .into_iter()
         .filter(|row| row.state == "pending")
         .collect();
-    let part2 = read_agent_session_start_tasks_in(state, handle, caller).await?;
-    let waiting = read_agent_waiting_in(state, handle, caller, posts).await?;
+    let db_now = super::live_database_now(handle.transaction()).await?;
+    let part2 = read_agent_session_start_tasks_in(state, handle, caller, db_now).await?;
+    let waiting = read_agent_waiting_in(state, handle, caller, posts, db_now).await?;
     let sign_in = caller
         .agent_sign_in_id
         .as_deref()

@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior,
@@ -17,9 +18,9 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
-use super::request_hold::effective_request_status;
+use super::request_hold::{PickDeadlines, RequestHoldRepository, effective_request_status};
 use crate::domain::id::decode_task_id;
-use crate::domain::stored::{stored_id, stored_time, wire_time};
+use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{GroupPosition, GroupQuery, TaskGroup};
 use crate::entity::space;
 use crate::entity::space_person_request as request;
@@ -33,7 +34,7 @@ use crate::entity::{
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct NamespaceTaskAfter {
-    pub last_activity_at: i64,
+    pub last_activity_at: DateTimeWithTimeZone,
     pub id: Uuid,
 }
 
@@ -52,7 +53,75 @@ pub(crate) struct NamespaceTaskQuery<'a> {
 pub(crate) struct TaskRepository<'a, C> {
     pub connection: &'a C,
     #[builder(default = None)]
-    pub snapshot: Option<(DateTimeWithTimeZone, Duration)>,
+    pub snapshot: Option<TaskSnapshot>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TaskSnapshot {
+    pub db_now: DateTime<Utc>,
+    pub lease: Duration,
+    picks: PickDeadlines,
+}
+
+impl TaskSnapshot {
+    pub async fn for_tasks<C: ConnectionTrait>(
+        conn: &C,
+        ids: &[Uuid],
+        db_now: DateTime<Utc>,
+        lease: Duration,
+    ) -> Result<Self, DbErr> {
+        Self::from_scope(
+            conn,
+            Entity::find().filter(Column::Id.is_in(ids.iter().copied())),
+            db_now,
+            lease,
+        )
+        .await
+    }
+
+    pub async fn for_spaces<C: ConnectionTrait>(
+        conn: &C,
+        spaces: &[Uuid],
+        agents: Option<&[Uuid]>,
+        db_now: DateTime<Utc>,
+        lease: Duration,
+    ) -> Result<Self, DbErr> {
+        let mut scope = Entity::find().filter(Column::SpaceId.is_in(spaces.iter().copied()));
+        if let Some(agents) = agents {
+            scope = scope.filter(Column::Holder.is_in(agents.iter().copied()));
+        }
+        Self::from_scope(conn, scope, db_now, lease).await
+    }
+
+    pub async fn for_namespace<C: ConnectionTrait>(
+        conn: &C,
+        query: &NamespaceTaskQuery<'_>,
+        spaces: &[Uuid],
+        db_now: DateTime<Utc>,
+        lease: Duration,
+    ) -> Result<Self, DbErr> {
+        let scope = namespace_query(Entity::find(), query)
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()));
+        Self::from_scope(conn, scope, db_now, lease).await
+    }
+
+    async fn from_scope<C: ConnectionTrait>(
+        conn: &C,
+        scope: Select<Entity>,
+        db_now: DateTime<Utc>,
+        lease: Duration,
+    ) -> Result<Self, DbErr> {
+        let picks = RequestHoldRepository::builder()
+            .connection(conn)
+            .build()
+            .task_deadlines(scope, db_now)
+            .await?;
+        Ok(Self {
+            db_now,
+            lease,
+            picks,
+        })
+    }
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -127,9 +196,14 @@ impl TaskListFilter<'_> {
 impl<C: ConnectionTrait> TaskRepository<'_, C> {
     fn query(&self) -> Select<Entity> {
         let mut query = Entity::find();
-        if let Some((now, lease)) = self.snapshot {
+        if let Some(snapshot) = &self.snapshot {
             QuerySelect::query(&mut query).from_clear().from_subquery(
-                super::task_snapshot::snapshot(now, lease, self.connection.get_database_backend()),
+                super::task_snapshot::snapshot(
+                    snapshot.db_now.fixed_offset(),
+                    snapshot.lease,
+                    self.connection.get_database_backend(),
+                    &snapshot.picks,
+                ),
                 Entity,
             );
         }
@@ -403,10 +477,10 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         if let Some(after) = after {
             query = query.filter(
                 Condition::any()
-                    .add(Column::LastActivityAt.lt(stored_time(after.last_activity_at)?))
+                    .add(Column::LastActivityAt.lt(after.last_activity_at))
                     .add(
                         Condition::all()
-                            .add(Column::LastActivityAt.eq(stored_time(after.last_activity_at)?))
+                            .add(Column::LastActivityAt.eq(after.last_activity_at))
                             .add(Column::Id.lt(after.id)),
                     ),
             );
@@ -527,7 +601,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 query,
                 group.reader,
                 group.after,
-                group.done_after.saturating_add(crate::DONE_WINDOW_MS),
+                self.snapshot
+                    .as_ref()
+                    .ok_or_else(|| DbErr::Custom("Task snapshot required".into()))?,
             )?
             .into_model::<WaitingGroupTask>()
             .all(self.connection)
@@ -549,7 +625,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 .map(|row| GroupTask {
                     task: row.task,
                     flag: row.flag,
-                    time: Some(wire_time(row.review_changed_at)),
+                    time: Some(row.review_changed_at.timestamp_micros()),
                 })
                 .collect());
         }
@@ -561,7 +637,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .map(|row| GroupTask {
                 task: row.task,
                 flag: row.flag,
-                time: Some(wire_time(row.asked_at)),
+                time: Some(row.asked_at.timestamp_micros()),
             })
             .collect())
     }
@@ -724,7 +800,7 @@ fn waiting_order(
     mut query: Select<Entity>,
     reader: Uuid,
     after: Option<&GroupPosition>,
-    now: i64,
+    snapshot: &TaskSnapshot,
 ) -> Result<Select<Entity>, DbErr> {
     let waiting = Query::select()
         .expr(Expr::val(1))
@@ -734,10 +810,7 @@ fn waiting_order(
         )
         .and_where(request::Column::Kind.is_in(["question", "approval"]))
         .and_where(
-            Expr::expr(effective_request_status(
-                stored_time(now)?.with_timezone(&chrono::Utc),
-            ))
-            .eq("pending"),
+            Expr::expr(effective_request_status(snapshot.db_now, &snapshot.picks)).eq("pending"),
         )
         .and_where(request::Column::Blocking.eq(true))
         .and_where(request::Column::WaitsOn.eq(reader))
@@ -749,7 +822,6 @@ fn waiting_order(
     if let Some(after) = after
         && let Some(time) = after.time
     {
-        let time = stored_time(time)?;
         query = query.filter(
             Condition::any().add(mine.clone().lt(after.flag)).add(
                 Condition::all().add(mine.clone().eq(after.flag)).add(
@@ -849,7 +921,6 @@ fn flagged_time_order(
     if let Some(after) = after
         && let Some(time) = after.time
     {
-        let time = stored_time(time)?;
         query = query.filter(
             Condition::any().add(mine.clone().lt(after.flag)).add(
                 Condition::all().add(mine.clone().eq(after.flag)).add(
@@ -907,7 +978,6 @@ fn newest_first(
     if let Some(after) = after
         && let Some(time) = after.time
     {
-        let time = stored_time(time)?;
         query = query.filter(
             Condition::any().add(column.lt(time)).add(
                 Condition::all()

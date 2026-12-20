@@ -5,7 +5,7 @@ use lorebay_database::cursor_timestamp;
 use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
-    SelectStatement, WindowStatement,
+    SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::DepartureSpaces;
 use super::knowledge::keyword_condition;
 use super::member::reader_active_spaces;
-use super::request_hold::effective_request_status;
+use super::request_hold::{RequestHoldRepository, effective_request_status};
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
@@ -51,9 +51,19 @@ pub(crate) struct PersonRequestAfter {
 }
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
-    pub async fn open_holding_for_tasks(&self, task_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        self.holding_query(task_ids).all(self.connection).await
+    async fn status(
+        &self,
+        scope: &sea_orm::Select<Entity>,
+        now: DateTime<Utc>,
+    ) -> Result<SimpleExpr, DbErr> {
+        let picks = RequestHoldRepository::builder()
+            .connection(self.connection)
+            .build()
+            .deadlines(scope.clone(), now)
+            .await?;
+        Ok(effective_request_status(now, &picks))
     }
+
     pub async fn effective_holding(
         &self,
         task_ids: &[Uuid],
@@ -62,8 +72,10 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if task_ids.is_empty() {
             return Ok(Vec::new());
         }
-        self.holding_query(task_ids)
-            .filter(effective_request_status(now).eq("pending"))
+        let query = self.holding_query(task_ids);
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
             .all(self.connection)
             .await
     }
@@ -243,16 +255,18 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         (agent, sponsor): (Uuid, Uuid),
         now: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
+        let query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
-            .filter(effective_request_status(now).eq("pending"))
             .filter(Column::RequesterAgentId.eq(agent))
             .filter(
                 Condition::any()
                     .add(Column::WaitsOn.eq(sponsor))
                     .add(Column::Id.in_subquery(pending_approvals(sponsor))),
-            )
+            );
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .all(self.connection)
@@ -377,11 +391,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         ids: &[Uuid],
         now: DateTime<Utc>,
     ) -> Result<Vec<Uuid>, DbErr> {
-        Entity::find()
+        let query = Entity::find().filter(Column::Id.is_in(ids.iter().copied()));
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
             .select_only()
             .column(Column::Id)
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .filter(Expr::expr(effective_request_status(now)).eq("pending"))
             .into_tuple()
             .all(self.connection)
             .await
@@ -540,8 +555,10 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if spaces.is_empty() {
             return Ok(Vec::new());
         }
-        self.waiting_on_query(spaces, person)
-            .filter(effective_request_status(now).eq("pending"))
+        let query = self.waiting_on_query(spaces, person);
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
             .all(self.connection)
             .await
     }
@@ -561,7 +578,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         spaces: &[Uuid],
         agents: &[Uuid],
-        now: DateTime<Utc>,
+        _now: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
         if spaces.is_empty() || agents.is_empty() {
             return Ok(Vec::new());
@@ -570,7 +587,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::Kind.eq("agent_join"))
             .filter(Column::RequesterAgentId.is_in(agents.iter().copied()))
-            .filter(effective_request_status(now).eq("pending"))
+            .filter(Column::Status.eq("pending"))
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
@@ -646,9 +663,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     }
     pub async fn list(&self, request: PersonRequestListRequest<'_>) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find().filter(Column::SpaceId.eq(stored_id(request.space)));
-        if let Some(status) = request.status {
-            query = query.filter(Expr::expr(effective_request_status(request.now)).eq(status));
-        }
         if let Some(after) = request.after {
             query = query.filter(
                 Condition::any()
@@ -683,6 +697,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                 ));
             query = query.filter(Column::Id.in_subquery(matching.to_owned()));
         }
+        if let Some(status) = request.status {
+            query = query
+                .clone()
+                .filter(self.status(&query, request.now).await?.eq(status));
+        }
         query
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Number)
@@ -705,12 +724,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
-    pub async fn next_reminder_candidate(
+    pub async fn reminder_candidates(
         &self,
         after: Option<Uuid>,
-        now: DateTime<Utc>,
         cutoff: DateTime<Utc>,
-    ) -> Result<Option<Model>, DbErr> {
+    ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::Status.eq("pending"))
             .filter(Column::RemindedAt.is_null())
@@ -722,12 +740,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     .is_null()
                     .or(Column::SpaceId.in_subquery(super::space::active_space_ids())),
             )
-            .filter(Expr::expr(effective_request_status(now)).eq("pending"))
             .order_by_asc(Column::Id);
         if let Some(after) = after {
             query = query.filter(Column::Id.gt(after));
         }
-        query.one(self.connection).await
+        query.limit(2).all(self.connection).await
     }
 
     pub async fn typical_wait_ms(

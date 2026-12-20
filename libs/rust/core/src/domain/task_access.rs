@@ -187,7 +187,10 @@ pub(super) async fn display_error(
         let rows = PersonRequestRepository::builder()
             .connection(connection)
             .build()
-            .open_holding_for_tasks(&[task.id])
+            .effective_holding(
+                &[task.id],
+                super::request_decide::live_database_now(connection).await?,
+            )
             .await?;
         let requests = rows
             .iter()

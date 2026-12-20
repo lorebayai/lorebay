@@ -106,7 +106,7 @@ async fn agent_page(
     caller: &Caller,
     read: AgentWaitingRead<'_>,
 ) -> Result<AgentWaitingRequestsPage, PersonRequestError> {
-    let now = super::request_decide::database_now(handle.transaction()).await?;
+    let now = super::request_decide::live_database_now(handle.transaction()).await?;
     let repository = WaitingRequestRepository::builder()
         .now(now)
         .connection(handle.transaction())

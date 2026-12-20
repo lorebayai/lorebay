@@ -23,6 +23,7 @@ use lorebay_types::{Clock, HashKey, Released, Surface, SystemClock};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
+use tokio::sync::OnceCell;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -30,6 +31,7 @@ use crate::FactName;
 use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
+use crate::domain::live_database_now;
 use crate::domain::stored::require_stored_id;
 use crate::domain::validate_agent_session_key;
 use crate::domain::{ArchiveRule, NewArrival, archive_rule, arrival_active_model};
@@ -747,6 +749,7 @@ impl LibraryState {
             current_operation: None,
             planned_space: None,
             task_time: OnceLock::new(),
+            pick_clock: OnceCell::new(),
             first_authorized_caller: None,
             records: Vec::new(),
             erasure_records: Vec::new(),
@@ -1162,6 +1165,7 @@ pub struct Write<'a> {
     current_operation: Option<WriteOperation>,
     planned_space: Option<Option<Uuid>>,
     task_time: OnceLock<i64>,
+    pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
     pub(crate) join_new_agent: bool,
@@ -1305,6 +1309,18 @@ impl Write<'_> {
     pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
         let now = self.state.now_millis()?;
         Ok(*self.task_time.get_or_init(|| now))
+    }
+    pub(crate) async fn pick_clock(&self) -> InterfaceResult<(DateTime<Utc>, i64)> {
+        self.pick_clock
+            .get_or_try_init(async || {
+                let db_now = live_database_now(self.transaction).await?;
+                Ok((db_now, self.clock_millis()?))
+            })
+            .await
+            .copied()
+    }
+    pub(crate) async fn pick_now(&self) -> InterfaceResult<DateTime<Utc>> {
+        Ok(self.pick_clock().await?.0)
     }
     pub(crate) fn task_timers(&self) -> &crate::TaskTimers {
         &self.state.settings.task_timers

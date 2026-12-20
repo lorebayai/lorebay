@@ -105,8 +105,12 @@ where
                 agent_ids: vec![agent_id],
                 ..Default::default()
             };
+            let db_now = super::live_database_now(tx)
+                .await
+                .map_err(AgentListError::from)?;
             let list_facts =
-                load_facts_in_tx((handle, state), caller, request, (now, claim_lease)).await?;
+                load_facts_in_tx((handle, state), caller, request, (now, db_now, claim_lease))
+                    .await?;
             let agent = list_facts
                 .agents
                 .get(&agent_id)
@@ -116,7 +120,7 @@ where
                 tx,
                 (&caller.tenant_id, caller.person_id()),
                 (agent_id, sponsor_id),
-                now,
+                db_now,
             )
             .await?;
             Ok((prepared, AgentDetailFacts { agent, waiting }))

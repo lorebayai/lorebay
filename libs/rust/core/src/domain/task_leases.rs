@@ -17,7 +17,9 @@ use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use super::tenants::lock_live_job_tenant;
 use crate::entity::{space, space_person_request as request, space_task as task};
 use crate::operation::object_refs;
-use crate::repository::{AgentActivityRepository, CheckpointRepository, TaskRepository};
+use crate::repository::{
+    AgentActivityRepository, CheckpointRepository, TaskRepository, TaskSnapshot,
+};
 use crate::{
     Caller, EventKind, LibraryState, TASK_CANCELED, TASK_UNCLAIMED, Write, WriteOperation,
 };
@@ -356,6 +358,7 @@ async fn renew_with(
     row.lapsed_holder = None;
     let deadline = stored_time(now + millis(write.task_timers().claim_lease)?)?;
     row.claim_lapses_at = (row.state == "working").then_some(deadline);
+    row.claim_lease_started_at = row.claim_lapses_at.map(|_| stored_time(now)).transpose()?;
     flag_event(write, &caller.tenant_id, row, &before, now)?;
     *row = row
         .clone()
@@ -377,16 +380,7 @@ pub(super) async fn reconcile_wait(
     if !matches!(row.state.as_str(), "working" | "waiting") {
         return Ok(());
     }
-    let next = TaskRepository::builder()
-        .connection(write.transaction())
-        .snapshot(Some((
-            stored_time(write.now_millis()?)?,
-            write.task_timers().claim_lease,
-        )))
-        .build()
-        .by_id(&row.id.to_string())
-        .await?
-        .context("Task missing")?;
+    let next = wait_snapshot(write, row.id).await?;
     if !matches!(next.state.as_str(), "working" | "waiting") {
         return Ok(());
     }
@@ -417,15 +411,29 @@ pub(super) async fn reconcile_wait(
                 wire_time(row.state_changed_at),
             )?;
         }
-        flag_event(
-            write,
-            &tenant,
-            row,
-            &flags(&before, write.now_millis()?),
-            at,
-        )?;
+        let before_flags = flags(&before, write.now_millis()?);
+        let flag_at = if before.state == "waiting" && row.state == "working" {
+            row.claim_lease_started_at.map_or(at, wire_time)
+        } else {
+            at
+        };
+        flag_event(write, &tenant, row, &before_flags, flag_at)?;
     }
     Ok(())
+}
+
+async fn wait_snapshot(write: &Write<'_>, id: Uuid) -> anyhow::Result<task::Model> {
+    let connection = write.transaction();
+    let db_now = write.pick_now().await?;
+    let snapshot =
+        TaskSnapshot::for_tasks(connection, &[id], db_now, write.task_timers().claim_lease).await?;
+    TaskRepository::builder()
+        .connection(connection)
+        .snapshot(Some(snapshot))
+        .build()
+        .by_id(&id.to_string())
+        .await?
+        .context("Task missing")
 }
 
 pub(super) async fn reconcile_request(
@@ -793,6 +801,7 @@ async fn lapse_outcome(write: &Write<'_>, row: &mut task::Model) -> anyhow::Resu
         row.holding_session_key = None;
         row.quiet = false;
         row.claim_lapses_at = None;
+        row.claim_lease_started_at = None;
         let ended = wire_time(row.claim_lapsed_at.context("Missing lapse instant")?)
             + millis(write.task_timers().lapse)?;
         row.state_changed_at = stored_time(ended)?;
@@ -821,6 +830,7 @@ async fn lapse_outcome(write: &Write<'_>, row: &mut task::Model) -> anyhow::Resu
 
 pub(super) fn suspend_claim(row: &mut task::Model) {
     row.claim_lapses_at = None;
+    row.claim_lease_started_at = None;
     row.claim_lapsed_at = None;
     row.quiet = false;
 }

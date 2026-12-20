@@ -24,6 +24,7 @@ pub struct Model {
     pub beaten_channel: Option<String>,
     pub beaten_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
+    pub app_created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }
 

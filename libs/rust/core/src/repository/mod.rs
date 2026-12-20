@@ -68,7 +68,9 @@ pub(crate) use space_agent_delivery::{
     DeliveryKey, SpaceAgentDeliveryRepository, delivery_active_update, pair_columns,
 };
 pub(crate) use space_slug::SpaceSlugRepository;
-pub(crate) use task::{NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository};
+pub(crate) use task::{
+    NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository, TaskSnapshot,
+};
 pub(crate) use task_result::TaskResultRepository;
 pub(crate) use task_result_decision::TaskResultDecisionRepository;
 pub(crate) use task_result_deliverable::TaskResultDeliverableRepository;
@@ -101,6 +103,8 @@ mod personal_context;
 mod short_link;
 mod space;
 mod space_agent_delivery;
+mod space_hold;
+pub(crate) use space_hold::delete_hold_history;
 mod space_slug;
 mod task;
 mod task_result;
@@ -116,7 +120,7 @@ mod tenant_slug;
 
 mod request_assignment;
 mod request_hold;
-pub(crate) use request_hold::RequestHoldRepository;
+pub(crate) use request_hold::{RequestHoldRepository, ResolvedPick};
 mod request_rotation;
 pub(crate) use request_assignment::RequestAssignmentRepository;
 pub(crate) use request_rotation::RequestRotationRepository;

@@ -439,7 +439,7 @@ pub async fn remove_space_member_in(
     if confirmation == RemovalConfirmation::Preview {
         return Err(SpaceMemberError::ConfirmPreview(
             removal_preview(
-                write.transaction(),
+                write,
                 caller,
                 &target,
                 (account.name, space_name),
@@ -967,22 +967,24 @@ async fn lock_member_person(
 }
 
 async fn removal_preview(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     caller: &Caller,
     target: &member::Model,
     names: (String, String),
     removing_lead: Option<Uuid>,
 ) -> Result<MemberRemovalPreview, SpaceMemberError> {
+    let now = write.pick_now().await?;
     let (agents, withdrawn) = crate::preview_sponsored_agent_departures(
-        transaction,
+        write,
         &caller.tenant_id,
         &target.account_id.to_string(),
         (target.space_id, crate::AgentMembershipEffect::Remove),
+        now,
     )
     .await
     .map_err(anyhow::Error::from)?;
     let requests = preview_passing_requests(
-        transaction,
+        (write, now),
         &caller.tenant_id,
         target.space_id,
         (target.account_id, removing_lead),

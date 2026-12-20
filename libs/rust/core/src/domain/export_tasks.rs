@@ -6,9 +6,9 @@ use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryO
 use uuid::Uuid;
 
 use super::agent_names::agent_names;
+use super::live_database_now;
 use super::people::people_names;
 use super::spaces::space_identity;
-use super::stored::stored_time;
 use super::task_leases::agent_silent_flag;
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
 use super::task_review::{TaskReviewContext, apply_task_review};
@@ -22,7 +22,8 @@ use crate::entity::{
     space_task_result as result, space_task_verdict as verdict,
 };
 use crate::repository::{
-    AgentActivityRepository, PersonRequestRepository, TaskRepository, TaskVerdictRepository,
+    AgentActivityRepository, PersonRequestRepository, TaskRepository, TaskSnapshot,
+    TaskVerdictRepository,
 };
 use crate::{
     Checkpoint, LibraryState, OperationHandle, ParentTask, Task, TaskResult, TaskResultVersion,
@@ -45,12 +46,18 @@ pub(super) async fn read_tasks(
 ) -> Result<(Vec<ExportTask>, Option<Uuid>)> {
     let tx = handle.transaction();
     let now = state.now_millis()?;
+    let db_now = live_database_now(tx).await?;
+    let snapshot = TaskSnapshot::for_spaces(
+        tx,
+        &[space],
+        None,
+        db_now,
+        state.settings().task_timers.claim_lease,
+    )
+    .await?;
     let rows = TaskRepository::builder()
         .connection(tx)
-        .snapshot(Some((
-            stored_time(now)?,
-            state.settings().task_timers.claim_lease,
-        )))
+        .snapshot(Some(snapshot))
         .build()
         .page_by_space_id(space, after, limit)
         .await?;

@@ -63,21 +63,25 @@ pub async fn add_request_reminders(
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let mut after = after;
-    let row = loop {
-        let Some(candidate) = repo.next_reminder_candidate(after, now, cutoff).await? else {
-            write.finish_without_record();
-            return Ok(None);
-        };
-        after = Some(candidate.id);
-        if lock_live_job_tenant(write.transaction(), candidate.tenant_id).await?
-            && let Some(row) = repo.try_lock_reminder(candidate.id).await?
-            && row.space_id == candidate.space_id
-        {
-            break row;
-        }
+    let candidates = repo.reminder_candidates(after, cutoff).await?;
+    let mut candidates = candidates.into_iter();
+    let Some(candidate) = candidates.next() else {
+        write.finish_without_record();
+        return Ok(None);
     };
-    let id = row.id;
+    let id = candidate.id;
+    let next = candidates.next().map(|_| id);
+    let row = if lock_live_job_tenant(write.transaction(), candidate.tenant_id).await? {
+        repo.try_lock_reminder(id)
+            .await?
+            .filter(|row| row.space_id == candidate.space_id)
+    } else {
+        None
+    };
+    let Some(row) = row else {
+        write.finish_without_record();
+        return Ok(next);
+    };
     if let Some(space) = row.space_id
         && !super::space_state::open_job_space(write, space).await?
     {
@@ -85,7 +89,12 @@ pub async fn add_request_reminders(
         return Ok(Some(id));
     }
     let eligible = row.status == "pending" && row.reminded_at.is_none() && row.waits_on.is_some();
-    if !eligible || !is_reminder_due(write, &repo, &row, (now_ms, now)).await? {
+    let db_now = write.pick_now().await?;
+    let pending = repo.pending_ids_at(&[id], db_now).await?;
+    if !eligible
+        || pending.is_empty()
+        || !is_reminder_due(write, &repo, &row, (now_ms, now)).await?
+    {
         write.finish_without_record();
         return Ok(Some(id));
     }
