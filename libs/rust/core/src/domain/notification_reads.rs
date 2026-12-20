@@ -579,12 +579,34 @@ async fn readable_inbox_spaces(
     Ok((spaces, retained_slugs))
 }
 
-pub(super) async fn current_inbox_spaces(
+async fn current_inbox_spaces(
     c: &impl ConnectionTrait,
     tenant_id: Uuid,
     person_id: Uuid,
 ) -> Result<HashMap<Uuid, InboxSpace>, DbErr> {
-    let rows: Vec<(Uuid, String, String)> = member::Entity::find()
+    let mut spaces = inbox_spaces(c, tenant_id, person_id, None).await?;
+    let scopes: Vec<_> = spaces
+        .keys()
+        .map(|&id| Scope::builder().kind(Space).id(id).build())
+        .collect();
+    for chunk in scopes.chunks(TOMBSTONE_BATCH) {
+        let erased = covering_tombstones(c, chunk)
+            .await
+            .map_err(|e| DbErr::Custom(e.to_string()))?;
+        for tombstone in erased {
+            spaces.remove(&tombstone.scope.id);
+        }
+    }
+    Ok(spaces)
+}
+
+pub(super) async fn inbox_spaces(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    person_id: Uuid,
+    candidates: Option<&[Uuid]>,
+) -> Result<HashMap<Uuid, InboxSpace>, DbErr> {
+    let mut query = member::Entity::find()
         .select_only()
         .columns([sp::Column::Id, sp::Column::Name])
         .column(spslug::Column::Slug)
@@ -595,24 +617,15 @@ pub(super) async fn current_inbox_spaces(
         .filter(member::Column::AgentId.is_null())
         .filter(member::Column::State.eq(MEMBER_ACTIVE_STATE))
         .filter(member::Column::RemovedAt.is_null())
-        .filter(spslug::Column::RetainedAt.is_null())
-        .into_tuple()
-        .all(c)
-        .await?;
-    let scopes: Vec<_> = rows
-        .iter()
-        .map(|(id, _, _)| Scope::builder().kind(Space).id(*id).build())
-        .collect();
-    let mut hidden = HashSet::new();
-    for chunk in scopes.chunks(TOMBSTONE_BATCH) {
-        let erased = covering_tombstones(c, chunk)
-            .await
-            .map_err(|e| DbErr::Custom(e.to_string()))?;
-        hidden.extend(erased.into_iter().map(|t| t.scope.id));
+        .filter(spslug::Column::RetainedAt.is_null());
+    if let Some(ids) = candidates {
+        query = query.filter(sp::Column::Id.is_in(ids.iter().copied()));
     }
-    Ok(rows
+    Ok(query
+        .into_tuple::<(Uuid, String, String)>()
+        .all(c)
+        .await?
         .into_iter()
-        .filter(|(id, _, _)| !hidden.contains(id))
         .map(|(id, name, slug)| (id, InboxSpace { id, name, slug }))
         .collect())
 }
@@ -727,11 +740,6 @@ async fn read_inbox_knowledge(
         let title = removed_knowledge_title(c, tenant_id, target.id, deleted_at).await?;
         return Ok(Some(removed_fact("knowledge", key, title)));
     }
-    let state = if latest.is_some() {
-        "In force"
-    } else {
-        "Proposed"
-    };
     Ok(Some(InboxRecordFact {
         id: Some(target.id.to_string()),
         kind: Some("knowledge".into()),
@@ -741,7 +749,7 @@ async fn read_inbox_knowledge(
             &scope.tenant_slug,
             &space.slug,
         )),
-        state: Some(state.into()),
+        state: Some(inbox_knowledge_state(latest)),
         title: Some(display_name_or_derived(&path, display_name.as_deref())),
         key,
     }))
@@ -835,6 +843,15 @@ pub(super) fn inbox_task_state(state: &str) -> String {
         "working" => "Working".into(),
         _ => state.to_owned(),
     }
+}
+
+pub(super) fn inbox_knowledge_state(latest: Option<i64>) -> String {
+    if latest.is_some() {
+        "In force"
+    } else {
+        "Proposed"
+    }
+    .into()
 }
 
 pub(super) fn format_month_day(at: DateTime<FixedOffset>) -> String {

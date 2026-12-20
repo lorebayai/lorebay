@@ -466,7 +466,7 @@ export function updateActivity(
     ...baseActivity,
     text: show?.text ?? baseActivity.text,
     href:
-      link(detail?.destination) ??
+      link(detail?.destination, ["task", "file", "knowledge", "request"]) ??
       link(show?.short_link, [
         "request_link",
         "goal_link",

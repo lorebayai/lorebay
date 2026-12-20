@@ -19,8 +19,8 @@ use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
 use super::knowledge_proposals::proposal_visible;
 use super::notification_reads::{
-    current_inbox_spaces, erased_fact, format_month_day, inbox_task_state, read_command,
-    removed_fact,
+    erased_fact, format_month_day, inbox_knowledge_state, inbox_spaces, inbox_task_state,
+    read_command, removed_fact,
 };
 use super::space_access::{SpaceRole, roles_in_spaces};
 use crate::entity::{
@@ -131,18 +131,28 @@ pub async fn read_comment_notifications_in(
     if sources.is_empty() || !live_reader(tx, caller, tenant_id).await? {
         return Ok(HashMap::new());
     }
-    let spaces = ids(sources.values().map(|source| source.space));
+    let tombstones = tombstones(tx, tenant_id, &sources).await?;
+    let hidden: HashSet<_> = tombstones
+        .iter()
+        .filter(|(scope, _)| scope.kind == Space)
+        .map(|(scope, _)| scope.id)
+        .collect();
+    let spaces = ids(sources
+        .values()
+        .map(|s| s.space)
+        .filter(|id| !hidden.contains(id)));
     let mut roles = HashMap::new();
+    let mut places = HashMap::new();
+    let person = caller.person_id().parse()?;
     for chunk in spaces.chunks(500) {
         roles.extend(roles_in_spaces(tx, caller, chunk).await?);
+        places.extend(inbox_spaces(tx, tenant_id, person, Some(chunk)).await?);
     }
-    let places = current_inbox_spaces(tx, tenant_id, caller.person_id().parse()?).await?;
     let namespace = namespace_slugs_in(tx, &[tenant_id]).await?;
     let Some(namespace) = namespace.get(&tenant_id) else {
         return Ok(HashMap::new());
     };
     let records = Records::load(tx, tenant_id, &sources).await?;
-    let tombstones = tombstones(tx, tenant_id, &sources).await?;
     let mut opened = sources
         .iter()
         .filter_map(|(id, source)| {
@@ -460,7 +470,7 @@ impl Records {
                     &entry.path,
                     entry.display_name.as_deref(),
                 ));
-                fact.state = Some("In force".into());
+                fact.state = Some(inbox_knowledge_state(entry.latest_version));
                 ("knowledge", entry.path.as_str())
             }
             Kind::File => {
@@ -478,7 +488,7 @@ impl Records {
                 ("files", s.key())
             }
             Kind::Proposal => {
-                let (path, request) = self.proposal_record(s, &mut fact)?;
+                let (path, request) = self.proposal_record(s, &mut fact, (namespace, space))?;
                 return Some((path, vec![fact, request]));
             }
             Kind::Result => {
@@ -501,14 +511,15 @@ impl Records {
         &'a self,
         s: &'a Source,
         fact: &mut InboxRecordFact,
+        (namespace, space): (&str, &str),
     ) -> Option<(RecordRoute<'a>, InboxRecordFact)> {
         let proposal = self.proposals.get(&s.target.record_id)?;
         let entry = self.entry(s)?;
         let key = s.target.proposal_request_key.as_deref()?;
-        let (space, number) = self.requests.get(&proposal.request)?;
+        let (request_space, number, status) = self.requests.get(&proposal.request)?;
         if proposal.space != s.space
             || proposal.entry != entry.id
-            || *space != s.space
+            || *request_space != s.space
             || format_key(KeyKind::Request, *number) != key
         {
             return None;
@@ -518,17 +529,21 @@ impl Records {
             &entry.path,
             entry.display_name.as_deref(),
         ));
+        fact.state = Some(inbox_knowledge_state(entry.latest_version));
         let request = InboxRecordFact::builder()
             .id(Some(proposal.request.to_string()))
             .kind(Some("request".into()))
             .key(key)
+            .read_command(Some(read_command("request", key, namespace, space)))
+            .title(Some(format!("Knowledge proposal for {}", s.key())))
+            .state(Some(request_state(status)))
             .build();
         Some((("requests", key), request))
     }
 }
 
 type Proposals = HashMap<Uuid, ProposalTarget>;
-type Requests = HashMap<Uuid, (Uuid, i64)>;
+type Requests = HashMap<Uuid, (Uuid, i64, String)>;
 type Versions = HashMap<Uuid, (Uuid, i64)>;
 type People = HashMap<Uuid, space_person::Model>;
 type RemovalTitles = HashMap<Uuid, String>;
@@ -572,13 +587,26 @@ async fn proposal_targets(
         request,
         tenant,
         keys,
-        [SpaceId, Number],
-        (Uuid, Option<Uuid>, Option<i64>)
+        [SpaceId, Number, Status],
+        (Uuid, Option<Uuid>, Option<i64>, String)
     )
     .into_iter()
-    .filter_map(|(id, space, number)| Some((id, (space?, number?))))
+    .filter_map(|(id, space, number, status)| Some((id, (space?, number?, status))))
     .collect();
     Ok((proposals, requests))
+}
+
+fn request_state(status: &str) -> String {
+    match status {
+        "approved" => "Approved",
+        "pending" => "Pending",
+        "rejected" => "Rejected",
+        "resolved" => "Resolved",
+        "stale" => "Stale",
+        "withdrawn" => "Withdrawn",
+        _ => status,
+    }
+    .into()
 }
 
 async fn versions(

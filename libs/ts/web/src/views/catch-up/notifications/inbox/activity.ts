@@ -141,7 +141,7 @@ const updateKinds = {
   goal: ["Goal", "Goals"],
   space: ["Space", "People and spaces"],
   org: ["Org", "People and spaces"],
-  comment: ["Reply", "People and spaces"],
+  comment: ["Comment", "People and spaces"],
   security: ["Security", "Security"],
 } as const;
 // Only Core renderers that embed the space name unconditionally omit the row's space suffix.

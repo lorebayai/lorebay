@@ -9,8 +9,8 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    Applied, ChangeConsumer, Event, HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler,
-    RESYNC_KIND, Scope, Start,
+    Applied, COMMENT_DELETED, COMMENT_EDITED, COMMENTS_SURFACE, ChangeConsumer, Event,
+    HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND, Scope, Start,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -40,7 +40,7 @@ use self::recipients::prepare;
 pub const NOTIFICATIONS_LEASE: LeaseKey = LeaseKey::new(3);
 pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 /// Raised by hand whenever what the consumer writes changes, including when a type is added.
-pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 12;
+pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 13;
 pub const INBOX_KIND: &str = "inbox";
 
 /// Turns events into Inbox updates and delivery intents for each moment's recipients.
@@ -91,7 +91,10 @@ impl NotificationConsumer {
         settings: PipelineSettings,
         instance: Instance,
     ) -> Self {
-        let versions = registry.kinds_with(&[(PROFILE_CHANGE, 1)]);
+        let versions = registry.kinds_with(&[
+            (PROFILE_CHANGE, 1),
+            (COMMENT_DELETED.name, COMMENT_DELETED.version),
+        ]);
         Self {
             registry,
             versions,
@@ -177,6 +180,9 @@ impl LogHandler for NotificationConsumer {
             if gate == Gate::Fenced {
                 return Ok(Applied::Done);
             }
+            if gate == Gate::Active && after.is_none() {
+                self.publish_comment_change(transaction, event).await?;
+            }
             let prepared = read
                 .get::<Arc<Recipients>>()
                 .context("missing prepared notifications")?;
@@ -259,9 +265,28 @@ impl LogHandler for NotificationConsumer {
                 after = Some(last_account);
                 resync_page(database, &*self.settings.bus, accounts).await?;
             }
+            for comment in events
+                .iter()
+                .filter_map(changed_comment)
+                .collect::<BTreeSet<_>>()
+            {
+                self.resync_comment(database, comment).await?;
+            }
             Ok(())
         })
     }
+}
+
+fn changed_comment(event: &Event) -> Option<(Uuid, Uuid, Uuid)> {
+    if ![COMMENT_EDITED, COMMENT_DELETED]
+        .iter()
+        .any(|kind| event.kind == kind.name && event.schema_version == kind.version)
+    {
+        return None;
+    }
+    let comment = event.refs.record.as_ref().filter(|r| r.kind == "comment")?;
+    let record = event.metadata.get("record_id")?.as_str()?.parse().ok()?;
+    Some((event.tenant_id?, record, comment.id))
 }
 
 pub(crate) async fn publish(
@@ -342,6 +367,41 @@ impl Gate {
 }
 
 impl NotificationConsumer {
+    async fn resync_comment(&self, database: &Database, comment: (Uuid, Uuid, Uuid)) -> Result<()> {
+        let rows = NotificationRows::new(database.connection());
+        let mut after = None;
+        loop {
+            let accounts = rows.mention_accounts(comment, after).await?;
+            let Some(&last_account) = accounts.last() else {
+                return Ok(());
+            };
+            after = Some(last_account);
+            resync_page(database, &*self.settings.bus, accounts).await?;
+        }
+    }
+
+    async fn publish_comment_change(
+        &self,
+        transaction: &DatabaseTransaction,
+        event: &Event,
+    ) -> Result<()> {
+        let Some(comment) =
+            changed_comment(event).filter(|_| (self.settings.released)(COMMENTS_SURFACE))
+        else {
+            return Ok(());
+        };
+        let rows = NotificationRows::new(transaction);
+        let mut after = None;
+        loop {
+            let accounts = rows.mention_accounts(comment, after).await?;
+            let Some(&last_account) = accounts.last() else {
+                return Ok(());
+            };
+            after = Some(last_account);
+            publish(&*self.settings.bus, transaction, accounts, INBOX_KIND).await?;
+        }
+    }
+
     async fn gate(&self, transaction: &DatabaseTransaction, event: &Event) -> Result<Gate, DbErr> {
         // A retired active instance needs no read: its raised epoch refuses the commit.
         if self.instance.role == InstanceRole::Active {

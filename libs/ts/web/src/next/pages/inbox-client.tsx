@@ -448,6 +448,19 @@ export function InboxClient({
     selectedRef.current = selected;
   }, [selected]);
 
+  const evictMention = useEffectEvent((id: string) => {
+    const window = latest.current;
+    publishWindow({
+      ...window,
+      data: {
+        ...window.data,
+        items: window.data.items.filter((item) => itemId(item) !== id),
+      },
+    });
+    select((before) => (before?.position.id === id ? undefined : before));
+    if (windowRead.current === "refresh") void refresh(window.filters);
+  });
+
   useEffect(() => {
     if (!currentWindow || !selected || lostSelectedSpace) return;
     let active = true;
@@ -466,12 +479,21 @@ export function InboxClient({
         });
       } else {
         setFocus(undefined);
+        const missing =
+          result.code.startsWith("not_found.") ||
+          result.code === "access.denied";
+        if (
+          missing &&
+          "update" in selected &&
+          selected.update.kind === "comment"
+        ) {
+          evictMention(selected.update.id);
+          return;
+        }
         setFocusError({
           source: selected,
           detail: result.detail ?? focusUnavailable,
-          missing:
-            result.code.startsWith("not_found.") ||
-            result.code === "access.denied",
+          missing,
         });
       }
     });
@@ -753,7 +775,8 @@ export function InboxClient({
       setOlder("error");
       return;
     }
-    publishWindow({ ...window, data: appendPage(window.data, result.value) });
+    const current = latest.current;
+    publishWindow({ ...current, data: appendPage(current.data, result.value) });
     setOlder(result.value.cursor ? "idle" : "done");
   }
 

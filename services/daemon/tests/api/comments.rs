@@ -1,17 +1,15 @@
-use std::time::Duration;
-
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem, authorize_for,
-    create_password_session_ok, create_space, list_page, login, namespace_space_path,
-    password_session, request,
+    DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, create_password_session_ok,
+    create_space, list_page, login, namespace_space_path, password_session, request,
 };
 use crate::idempotency::send;
+use crate::inbox::{get_inbox, mark_read_ok, wait_for_inbox_update};
 use crate::knowledge::helpers::{by_key, mark, seed};
+use crate::live::events;
 use crate::space_members::helpers::USERS;
 use crate::tasks::helpers::{SPACE, create, space_member};
 use crate::users::rename_person;
@@ -381,6 +379,8 @@ async fn assert_delete_and_replay(server: &Server, caller: &Value, item: &str) {
 }
 
 const INBOX: &str = "/v1/namespaces/team/inbox";
+const PEOPLE_UPDATES: &str = "/v1/namespaces/team/inbox?kind=people_and_spaces";
+const OTHER_DEVICE: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
 
 #[tokio::test]
 async fn comment_mentions_follow_current_quotes_and_record_visibility() {
@@ -396,6 +396,8 @@ async fn comment_mentions_follow_current_quotes_and_record_visibility() {
 
 async fn assert_file_mention(server: &Server, owner: &Value, bob: &Value, file: &str) {
     let key = file.split('/').nth_back(1).unwrap();
+    let first = bob_session(server, DEVICE_A).await;
+    let second = bob_session(server, OTHER_DEVICE).await;
     let comment = add(
         server,
         owner,
@@ -406,13 +408,42 @@ async fn assert_file_mention(server: &Server, owner: &Value, bob: &Value, file: 
     let update = wait_for_comment_update(server, bob, key).await;
     let update_path = format!("{INBOX}/{}", update["id"].as_str().unwrap());
     assert_eq!(update["short_link"], Value::Null);
+    assert_mention_read_state(server, &update["id"], &first, &second).await;
+    let mut hints = events(server, &first, "/v1/namespaces/team/changes")
+        .await
+        .unwrap();
+    let item = format!("{file}/{}", comment["number"]);
+    edit_file_mention(server, owner, &item).await;
+    let carol = login(server, "carol").await;
+    let carol_mention = wait_for_comment_update(server, &carol, key).await;
+    hints.hint("person", "inbox").await.unwrap();
+    assert_eq!(comment_updates(server, &carol, key).await.len(), 1);
+    let bobs = comment_updates(server, bob, key).await;
+    assert_eq!(bobs.len(), 1);
+    assert_eq!(bobs[0]["id"], update["id"]);
     assert!(
-        update["text"]
+        carol_mention["text"]
             .as_str()
             .unwrap()
-            .contains("@bob Review the first draft.")
+            .ends_with("“@bob @carol Review this revision.”")
     );
-    let item = format!("{file}/{}", comment["number"]);
+    let detail = list_page(server, bob, &update_path, &[]).await;
+    assert_eq!(detail["action"], Value::Null);
+    assert_eq!(detail["records"][0]["kind"], "file");
+    assert_eq!(detail["text"], carol_mention["text"]);
+    assert_eq!(detail["text"], bobs[0]["text"]);
+    assert_eq!(
+        request(server, owner, Method::DELETE, &item, Value::Null)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    hints.hint("person", "inbox").await.unwrap();
+    assert!(comment_updates(server, bob, key).await.is_empty());
+    assert_mention_hidden(server, bob, &update_path).await;
+}
+
+async fn edit_file_mention(server: &Server, owner: &Value, item: &str) {
     let members = format!("{}/members", namespace_space_path(SPACE));
     let added = request(
         server,
@@ -427,75 +458,56 @@ async fn assert_file_mention(server: &Server, owner: &Value, bob: &Value, file: 
         server,
         owner,
         Method::PATCH,
-        &item,
-        json!({"body":"@carol Review this revision."}),
+        item,
+        json!({"body":"@bob @carol Review this revision."}),
     )
     .await;
     assert_eq!(edit.status(), StatusCode::OK);
-    let carol = login(server, "carol").await;
-    let carol_update = wait_for_comment_update(server, &carol, key).await;
-    assert_ne!(carol_update["id"], update["id"]);
-    assert_mention_read_state(server, &update["id"]).await;
-    let detail = list_page(server, bob, &update_path, &[]).await;
-    assert_eq!(detail["action"], Value::Null);
-    assert_eq!(detail["records"][0]["kind"], "file");
-    let text = detail["text"].as_str().unwrap();
-    assert!(text.contains("@carol Review this revision."));
-    assert!(!text.contains("first draft"));
-    assert_eq!(
-        request(server, owner, Method::DELETE, &item, Value::Null)
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    assert_mention_hidden(server, bob, &update_path).await;
 }
 
-async fn assert_mention_read_state(server: &Server, update: &Value) {
-    let session = server
+async fn bob_session(server: &Server, device: &str) -> Value {
+    server
         .create_session(
             "127.0.0.1",
-            Some(DEVICE_A),
+            Some(device),
             None,
             password_session("bob", TEST_PASSWORD),
         )
-        .await;
-    assert_eq!(session.status(), StatusCode::CREATED);
-    let session: Value = session.json().await.unwrap();
-    let bearer = session["access_token"].as_str().unwrap();
-    let read = |method, path: &str| {
-        server
-            .internal(method, path, "127.0.0.1")
-            .bearer_auth(bearer)
-    };
-    let response = read(Method::GET, &format!("{INBOX}/counts"))
-        .send()
         .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let counts: Value = response.json().await.unwrap();
-    assert!(counts["unread"].as_u64().unwrap() > 0);
-    let response = read(Method::POST, &format!("{INBOX}/mark-read"))
-        .header("Idempotency-Key", Uuid::now_v7().to_string())
-        .json(&json!({"update":update,"read":true}))
-        .send()
+        .error_for_status()
+        .unwrap()
+        .json()
         .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let marked: Value = response.json().await.unwrap();
-    assert_eq!(marked["marked"], 1);
-    let response = read(Method::GET, &format!("{INBOX}?unread=true"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let page: Value = response.json().await.unwrap();
-    assert!(
+        .unwrap()
+}
+
+async fn assert_mention_read_state(server: &Server, update: &Value, first: &Value, second: &Value) {
+    let list = format!("{INBOX}?unread=true");
+    let counts = format!("{INBOX}/counts");
+    let get = |path| get_inbox(server, second["access_token"].as_str().unwrap(), path);
+    let has_update = |page: Value| {
         page["items"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|row| row["id"] != *update)
+            .any(|row| row["id"] == *update)
+    };
+    assert!(has_update(get(&list).await.unwrap()));
+    let unread = get(&counts).await.unwrap()["unread"].as_u64().unwrap();
+    let marked = mark_read_ok(
+        server,
+        first["access_token"].as_str().unwrap(),
+        "team",
+        Some(&Uuid::now_v7().to_string()),
+        &json!({"update":update,"read":true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(marked, 1);
+    assert!(!has_update(get(&list).await.unwrap()));
+    assert_eq!(
+        get(&counts).await.unwrap()["unread"].as_u64().unwrap() + 1,
+        unread
     );
 }
 
@@ -532,7 +544,19 @@ async fn assert_rule_proposal_mention(server: &Server, owner: &Value, bob: &Valu
     let detail = list_page(server, bob, &update_path, &[]).await;
     assert_eq!(detail["records"][0]["key"], key);
     assert_eq!(detail["records"][1]["key"], request_row["key"]);
-    assert_eq!(detail["short_link"], Value::Null);
+    assert_eq!(detail["records"][0]["state"], "In force");
+    assert_eq!(detail["records"][1]["state"], "Pending");
+    assert_eq!(
+        detail["records"][1]["title"],
+        format!("Knowledge proposal for {key}")
+    );
+    assert_eq!(
+        detail["records"][1]["read_command"],
+        format!(
+            "lorebay request show {} --space team/{SPACE}",
+            request_row["key"].as_str().unwrap()
+        )
+    );
     space_member(server, owner, Method::PATCH, "contributor").await;
     assert_mention_hidden(server, bob, &update_path).await;
 }
@@ -547,20 +571,40 @@ async fn assert_mention_hidden(server: &Server, person: &Value, path: &str) {
 }
 
 async fn wait_for_comment_update(server: &Server, person: &Value, key: &str) -> Value {
-    timeout(TEST_TIMEOUT, async {
-        loop {
-            let page = list_page(server, person, INBOX, &[]).await;
-            if let Some(update) = page["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["kind"] == "comment" && row["record_key"] == key)
-            {
-                break update.clone();
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-    })
+    let page = wait_for_inbox_update(
+        server,
+        person["access_token"].as_str().unwrap(),
+        PEOPLE_UPDATES,
+        |row| is_comment_update(row, key),
+    )
     .await
-    .expect("The newly mentioned member receives an update")
+    .expect("The newly mentioned member receives an update");
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| is_comment_update(row, key))
+        .unwrap()
+        .clone()
+}
+
+async fn comment_updates(server: &Server, person: &Value, key: &str) -> Vec<Value> {
+    let page = get_inbox(
+        server,
+        person["access_token"].as_str().unwrap(),
+        PEOPLE_UPDATES,
+    )
+    .await
+    .unwrap();
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| is_comment_update(row, key))
+        .cloned()
+        .collect()
+}
+
+fn is_comment_update(row: &Value, key: &str) -> bool {
+    row["kind"] == "comment" && row["record_key"] == key
 }

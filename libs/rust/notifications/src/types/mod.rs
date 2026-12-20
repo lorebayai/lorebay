@@ -446,6 +446,7 @@ pub fn with_moment_facts(
 mod account;
 mod agents;
 mod comments;
+pub(crate) use comments::COMMENT_MENTIONED;
 mod kind;
 mod knowledge;
 mod moments;

@@ -301,7 +301,12 @@ async function commentDestination(
   const scope = { namespace, space: update.space.slug };
   const record =
     update.records.find(({ kind }) => kind === "request") ?? update.records[0];
-  if (!record?.id) return;
+  if (
+    !record ||
+    record.state === "Erased" ||
+    (!record.id && !(record.kind === "knowledge" && record.state === "Removed"))
+  )
+    return;
   switch (record.kind) {
     case "request":
     case "task":
