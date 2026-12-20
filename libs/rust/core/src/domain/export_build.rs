@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{self, Write as IoWrite};
 use std::iter::once;
@@ -29,6 +29,7 @@ use zip::{CompressionMethod, ZipWriter};
 
 use super::ApprovalValue;
 use super::agent_file_stores::{content_bytes, version_location, version_scopes};
+use super::export_comments::{ExportCommentTarget, read_record_comments};
 use super::export_storage::lapse_exports;
 use super::export_tasks::{ExportTask, read_tasks};
 use super::exports::{READY_LIFETIME, READY_RETENTION, export_scopes, tenant_scope};
@@ -45,9 +46,9 @@ use crate::repository::{
     TaskRepository, TenantRepository, current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
-    AgentFileError, Checkpoint, FileStreams, LibraryState, OperationHandle, ResultDeliverable,
-    Task, TaskResultVersion, TenantError, Write, WriteOperation, display_name_or_derived,
-    lock_tenant_for_write, require_live_tenant,
+    AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind, FileStreams, LibraryState,
+    OperationHandle, ResultDeliverable, Task, TaskResultVersion, TenantError, Write,
+    WriteOperation, display_name_or_derived, lock_tenant_for_write, require_live_tenant,
 };
 
 const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
@@ -628,6 +629,17 @@ struct ManifestSpace {
     tasks: Vec<ManifestItem>,
     requests: Vec<ManifestItem>,
     files: Vec<ManifestItem>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    comments: Vec<ManifestCommentFile>,
+}
+
+#[derive(Serialize)]
+struct ManifestCommentFile {
+    id: Uuid,
+    kind: CommentRecordKind,
+    key: String,
+    path: String,
+    count: usize,
 }
 
 #[derive(Serialize)]
@@ -655,6 +667,7 @@ struct TextEntry {
     item: ManifestItem,
     data: Vec<u8>,
     markdown: Option<String>,
+    comment_target: Option<ExportCommentTarget>,
 }
 
 struct ExportFile {
@@ -667,7 +680,7 @@ enum Entry {
         file: Box<ExportFile>,
         task_key: String,
     },
-    Text(TextEntry),
+    Text(Box<TextEntry>),
 }
 
 async fn populate(
@@ -687,7 +700,12 @@ async fn populate(
     let requests = if row.space_id.is_none() {
         Some(
             writer
-                .group(archive, row.tenant_id, "", Contents::NamespaceRequests)
+                .group(
+                    archive,
+                    (row.tenant_id, ""),
+                    Contents::NamespaceRequests,
+                    &mut BTreeMap::new(),
+                )
                 .await?,
         )
     } else {
@@ -730,10 +748,25 @@ impl ExportWriter<'_> {
         } else {
             String::new()
         };
-        let entries = self.group(archive, id, &root, Contents::Knowledge).await?;
-        let tasks = self.group(archive, id, &root, Contents::Tasks).await?;
-        let requests = self.group(archive, id, &root, Contents::Requests).await?;
-        let files = self.group(archive, id, &root, Contents::Files).await?;
+        let scope = (id, root.as_str());
+        let mut targets = BTreeMap::new();
+        let entries = self
+            .group(archive, scope, Contents::Knowledge, &mut targets)
+            .await?;
+        let tasks = self
+            .group(archive, scope, Contents::Tasks, &mut targets)
+            .await?;
+        let requests = self
+            .group(archive, scope, Contents::Requests, &mut targets)
+            .await?;
+        let files = self
+            .group(archive, scope, Contents::Files, &mut targets)
+            .await?;
+        let comments = if self.state.settings().released.contains(COMMENTS_SURFACE) {
+            self.write_space_comments(archive, scope, targets).await?
+        } else {
+            Vec::new()
+        };
         Ok(ManifestSpace {
             id,
             title,
@@ -742,15 +775,53 @@ impl ExportWriter<'_> {
             tasks,
             requests,
             files,
+            comments,
         })
+    }
+
+    async fn write_space_comments(
+        &mut self,
+        archive: &mut Archive<'_>,
+        (space, root): (Uuid, &str),
+        targets: BTreeMap<Uuid, ExportCommentTarget>,
+    ) -> Result<Vec<ManifestCommentFile>> {
+        let targets: Vec<_> = targets.into_values().collect();
+        let mut files = Vec::new();
+        for batch in targets.chunks(BATCH as usize) {
+            let comments = archive
+                .context
+                .step(self.state.run_server_read(async |handle| {
+                    read_record_comments(handle.transaction(), self.row.tenant_id, space, batch)
+                        .await
+                }))
+                .await?;
+            for record in comments {
+                let folder = self.paths.folders(root, ["comments"]);
+                let path = self
+                    .paths
+                    .unique(&folder, &format!("{}.json", record.record.key));
+                // TODO(#1161): Record exported comment IDs in export_contents for revocation.
+                archive
+                    .text(&path, &serde_json::to_vec_pretty(&record)?)
+                    .await?;
+                files.push(ManifestCommentFile {
+                    id: record.id,
+                    kind: record.record.kind,
+                    key: record.record.key,
+                    path,
+                    count: record.comments.len(),
+                });
+            }
+        }
+        Ok(files)
     }
 
     async fn group(
         &mut self,
         archive: &mut Archive<'_>,
-        id: Uuid,
-        root: &str,
+        (id, root): (Uuid, &str),
         contents: Contents,
+        targets: &mut BTreeMap<Uuid, ExportCommentTarget>,
     ) -> Result<Vec<ManifestItem>> {
         let mut entries = Vec::new();
         let mut after = None;
@@ -762,7 +833,7 @@ impl ExportWriter<'_> {
                 }))
                 .await?;
             for entry in batch {
-                let item = self.write_entry(archive, root, entry).await?;
+                let item = self.write_entry(archive, root, entry, targets).await?;
                 if let Some(item) = item {
                     entries.push(item);
                     self.progress.done += 1;
@@ -781,20 +852,40 @@ impl ExportWriter<'_> {
         archive: &mut Archive<'_>,
         root: &str,
         entry: Entry,
+        targets: &mut BTreeMap<Uuid, ExportCommentTarget>,
     ) -> Result<Option<ManifestItem>> {
         match entry {
-            Entry::Text(entry) => write_text(archive, &mut self.paths, root, entry)
-                .await
-                .map(Some),
+            Entry::Text(mut entry) => {
+                let target = entry.comment_target.take();
+                let item = write_text(archive, &mut self.paths, root, *entry).await?;
+                if let Some(target) = target {
+                    targets.insert(target.db_id, target);
+                }
+                Ok(Some(item))
+            }
             Entry::File { file, task_key } => {
-                write_file(
+                let item = write_file(
                     archive,
                     self.state,
                     (&mut self.paths, root),
                     &file,
                     task_key,
                 )
-                .await
+                .await?;
+                if let Some(item) = &item {
+                    targets
+                        .entry(item.id)
+                        .or_insert_with(|| ExportCommentTarget {
+                            kind: CommentRecordKind::File,
+                            db_id: item.id,
+                            id: item.id,
+                            key: item.key.clone(),
+                            version_ids: Vec::new(),
+                        })
+                        .version_ids
+                        .push(file.version.id);
+                }
+                Ok(item)
             }
         }
     }
@@ -891,12 +982,20 @@ async fn read_knowledge(
                 .chain(row.path.split('/'))
                 .map(str::to_owned)
                 .collect();
-            Some(Entry::Text(TextEntry {
+            let comment_target = Some(ExportCommentTarget {
+                kind: CommentRecordKind::Entry,
+                db_id: item.id,
+                id: item.id,
+                key: item.key.clone(),
+                version_ids: Vec::new(),
+            });
+            Some(Entry::Text(Box::new(TextEntry {
                 parts,
                 item,
                 data: content.as_bytes().to_vec(),
                 markdown: None,
-            }))
+                comment_target,
+            })))
         })
         .collect();
     Ok((entries, next))
@@ -970,7 +1069,9 @@ fn page<E: EntityTrait>(query: Select<E>, id: E::Column, after: Option<Uuid>) ->
 
 fn task_entry(
     ExportTask {
+        db_id,
         id,
+        result_ids,
         task,
         checkpoints,
         results,
@@ -984,12 +1085,20 @@ fn task_entry(
     }))?;
     let parts = vec!["tasks".to_owned(), task.key.clone()];
     let item = manifest_item(id, task.key, task.title);
-    Ok(Entry::Text(TextEntry {
+    let comment_target = (!result_ids.is_empty()).then(|| ExportCommentTarget {
+        kind: CommentRecordKind::Result,
+        db_id,
+        id,
+        key: item.key.clone(),
+        version_ids: result_ids,
+    });
+    Ok(Entry::Text(Box::new(TextEntry {
         parts,
         item,
         data,
         markdown: Some(markdown),
-    }))
+        comment_target,
+    })))
 }
 
 fn task_markdown(
@@ -1090,12 +1199,13 @@ fn request_entry(row: request::Model, task_keys: &HashMap<Uuid, String>) -> Resu
     }
     let data = request_data(&row, (&key, &title), values.as_deref(), task_key);
     let parts = vec!["requests".to_owned(), row.id.to_string()];
-    Ok(Entry::Text(TextEntry {
+    Ok(Entry::Text(Box::new(TextEntry {
         parts,
         item: manifest_item(row.id, key, title),
         data: serde_json::to_vec_pretty(&data)?,
         markdown: Some(markdown),
-    }))
+        comment_target: None,
+    })))
 }
 
 fn request_data(
@@ -1156,6 +1266,7 @@ async fn write_text(
         mut item,
         data,
         markdown,
+        ..
     }: TextEntry,
 ) -> Result<ManifestItem> {
     let name = safe_segment(&parts.pop().context("Export entry has no path")?);

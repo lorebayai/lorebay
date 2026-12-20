@@ -21,6 +21,7 @@ mod comment_notification_reads;
 pub use comments::*;
 mod comments;
 mod export_build;
+mod export_comments;
 mod export_storage;
 mod export_tasks;
 mod exports;

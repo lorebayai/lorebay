@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
@@ -6,6 +8,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::RESULT_BATCH;
 use crate::entity::space_agent_file_version as file_version;
 use crate::entity::space_comment::{ActiveModel, Column, Entity, Model};
 
@@ -149,6 +152,62 @@ impl<C: ConnectionTrait> CommentRepository<'_, C> {
             .await?;
         Ok(())
     }
+
+    pub async fn for_export_records(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        kind: &str,
+        record_ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let query = in_space(tenant_id, space_id, kind)
+            .filter(Column::State.eq("live"))
+            .order_by_asc(Column::RecordId)
+            .order_by_asc(Column::Number);
+        let mut rows = Vec::new();
+        for chunk in record_ids.chunks(RESULT_BATCH) {
+            rows.extend(
+                query
+                    .clone()
+                    .filter(Column::RecordId.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
+    pub async fn starter_numbers(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        kind: &str,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, i64>, DbErr> {
+        let query = in_space(tenant_id, space_id, kind)
+            .filter(Column::ThreadId.is_null())
+            .select_only()
+            .columns([Column::Id, Column::Number]);
+        let mut numbers = HashMap::new();
+        for chunk in ids.chunks(RESULT_BATCH) {
+            numbers.extend(
+                query
+                    .clone()
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .into_tuple::<(Uuid, i64)>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(numbers)
+    }
+}
+
+fn in_space(tenant_id: Uuid, space_id: Uuid, kind: &str) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::SpaceId.eq(space_id))
+        .filter(Column::RecordKind.eq(kind))
 }
 
 fn scoped(key: CommentRecordKey) -> Condition {
