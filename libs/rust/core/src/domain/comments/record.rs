@@ -121,6 +121,7 @@ pub(super) async fn open_record(
                 caller,
                 operation: CallOperation::Read(operation),
                 target: CallTarget::Space(target.space),
+                space: None,
                 person_add: None,
                 new_agent: false,
             },

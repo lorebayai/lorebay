@@ -608,6 +608,7 @@ macro_rules! __archived_write_cases {
         $crate::__archived_write_cases! {
             AcceptTask => Refused(Case("archived_accept_task")),
             AddCheckpoint => Refused(Case("archived_add_checkpoint")),
+            AddComment => Refused(Library("agent_file_stores archive scenario")),
             AddMember => Refused(Case("archived_AddMember")),
             AddPerson => Unscoped("operates outside a single space"),
             AddRequestReminders => Refused(Library("tenants archive scenario")),
@@ -649,6 +650,7 @@ macro_rules! __archived_write_cases {
             DeclineTask => Refused(Case("archived_decline_task")),
             DeleteAccount => Unscoped("operates outside a single space"),
             DeleteAgentFile => Allowed(Library("agent_file_stores archive scenario")),
+            DeleteComment => Refused(Library("shared comment write gate")),
             DeleteExpiredAuthorizationCodes => Unscoped("operates outside a single space"),
             DeleteExpiredConsentHandOffs => Unscoped("operates outside a single space"),
             DeleteExpiredDeviceSignInRequests => Unscoped("operates outside a single space"),
@@ -662,6 +664,7 @@ macro_rules! __archived_write_cases {
             DeleteUnusedClients => Unscoped("operates outside a single space"),
             DisconnectAgent => Unscoped("operates outside a single space"),
             DisconnectSignIn => Unscoped("operates outside a single space"),
+            EditComment => Refused(Library("shared comment write gate")),
             EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
             FinishTask => Refused(Case("archived_finish_task")),
             JoinSpace => Refused(Library("named_agents archive scenario")),

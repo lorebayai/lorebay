@@ -2337,6 +2337,8 @@ async fn assert_archive_file_removal(
     task: &CreatedTask,
     file: &AgentFileStore,
 ) {
+    use lorebay_core::{CommentCall, NewComment, add_comment, prepare_comment_call};
+
     let fixture = &store.fixture;
     let (state, owner) = (&fixture.state, &fixture.person);
     assert_eq!(
@@ -2347,6 +2349,29 @@ async fn assert_archive_file_removal(
             .state,
         "archived"
     );
+    let thread = CommentTarget {
+        space: SPACE,
+        record: CommentRecordRef::File(&file.key),
+    };
+    let ids = prepare_comment_call(
+        state,
+        owner,
+        CommentCall {
+            target: thread,
+            operation: WriteOperation::AddComment,
+            number: None,
+        },
+    )
+    .await
+    .unwrap();
+    let input = NewComment::builder()
+        .body("Review the uploaded notes.")
+        .build();
+    let comment_error = state
+        .run_write(async |write| add_comment(write, owner, thread, input, &ids).await)
+        .await
+        .unwrap_err();
+    assert_eq!(comment_error.problem().unwrap().code.code, "space.archived");
     let denied = state
         .run_write(async |write| delete_agent_file(write, admin, target(task), &file.key).await)
         .await

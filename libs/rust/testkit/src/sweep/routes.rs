@@ -467,9 +467,14 @@ async fn seed_comments(
     agent: &TokenHandle,
     (base, task, file): (&str, &Value, &Value),
 ) -> Result<()> {
-    tool(server, namespace, agent, "finish_task",
-        json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Complete the private review"}}),
-    ).await?;
+    tool(
+        server,
+        namespace,
+        agent,
+        "change_task",
+        json!({"task_id":task["task_id"],"result":{"headline":"Draft the private review"}}),
+    )
+    .await?;
     for (records, row) in [("tasks", task), ("files", file)] {
         let path = format!("{base}/{records}/{}/comments", text(row, "key")?);
         created(
