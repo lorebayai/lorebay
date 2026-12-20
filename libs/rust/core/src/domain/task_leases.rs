@@ -1,8 +1,11 @@
+use super::request_decide::live_database_now;
 use std::collections::{BTreeMap, HashMap};
 use std::mem::replace;
+use std::slice::from_ref;
 use std::time::Duration;
 
 use anyhow::Context;
+use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, IntoActiveModel};
 use serde::Serialize;
@@ -11,6 +14,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::request_arrivals::NewArrival;
+use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
@@ -18,7 +22,7 @@ use super::tenants::lock_live_job_tenant;
 use crate::entity::{space, space_person_request as request, space_task as task};
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentActivityRepository, CheckpointRepository, TaskRepository, TaskSnapshot,
+    AgentActivityRepository, CheckpointRepository, TaskRepository, TaskSnapshot, app_hold_episodes,
 };
 use crate::{
     Caller, EventKind, LibraryState, TASK_CANCELED, TASK_UNCLAIMED, Write, WriteOperation,
@@ -33,6 +37,11 @@ pub const TASK_FINISHED: EventKind = EventKind {
     version: 1,
 };
 const DAY_MS: i64 = 86_400_000;
+
+/// Position in a sweep of tasks whose claims may have lapsed.
+pub type LapseCursor = (Option<DateTime<Utc>>, Uuid);
+
+const LAPSE_PAGE_SIZE: u64 = 32;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -144,7 +153,7 @@ pub async fn cancel_task(
     let mut row = check_task(write.access(), caller, target.check(TaskAction::Cancel)).await?;
     let now = write.now_millis()?;
     reconcile_wait(write, &mut row, now).await?;
-    require_live_claim(write, caller, &row, now)?;
+    require_live_claim(write, caller, &row, now).await?;
     let before_state = row.state.clone();
     let mut cleaner = crate::TextSanitizer::new();
     let reason = super::task_endings::apply_cancel(
@@ -161,7 +170,7 @@ pub async fn cancel_task(
         .holder
         .filter(|holder| Some(*holder) == target_agent)
         .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
-    let before = flags(&row, now);
+    let before = current_flags(write, &row, now).await?;
     super::task_state::change_state(
         &mut row,
         super::TaskState::Canceled,
@@ -169,7 +178,7 @@ pub async fn cancel_task(
         caller,
         now,
     )?;
-    flag_event(write, &caller.tenant_id, &row, &before, now)?;
+    flag_event(write, &caller.tenant_id, &row, &before, now).await?;
     let row = row
         .into_active_model()
         .reset_all()
@@ -220,29 +229,116 @@ async fn record_cancel_arrival(
     Ok(())
 }
 
-pub(super) fn flags(row: &task::Model, now: i64) -> Vec<TaskFlag> {
+pub(super) async fn task_episodes<C: ConnectionTrait>(
+    conn: &C,
+    rows: &[task::Model],
+) -> Result<HashMap<Uuid, HoldEpisodes>, sea_orm::DbErr> {
+    task_episodes_since(conn, rows, None).await
+}
+
+pub(super) async fn task_episodes_since<C: ConnectionTrait>(
+    conn: &C,
+    rows: &[task::Model],
+    earliest_activity: Option<DateTimeWithTimeZone>,
+) -> Result<HashMap<Uuid, HoldEpisodes>, sea_orm::DbErr> {
+    let Some(since) = rows
+        .iter()
+        .flat_map(|row| {
+            [
+                Some(row.state_changed_at),
+                Some(row.last_holder_write_at),
+                row.claim_lease_started_at,
+            ]
+        })
+        .flatten()
+        .chain(earliest_activity)
+        .min()
+    else {
+        return Ok(HashMap::new());
+    };
+    app_hold_episodes(
+        conn,
+        rows.iter().map(|row| (row.tenant_id, row.space_id)),
+        since.to_utc(),
+    )
+    .await
+}
+
+pub(super) fn task_claim(
+    row: &task::Model,
+    now: i64,
+    episodes: &HoldEpisodes,
+    timers: (Duration, Duration),
+) -> anyhow::Result<Option<EffectiveClaim>> {
+    task_claim_at(row, stored_time(now)?.to_utc(), episodes, timers)
+}
+
+fn task_claim_at(
+    row: &task::Model,
+    now: DateTime<Utc>,
+    episodes: &HoldEpisodes,
+    (lease, grace): (Duration, Duration),
+) -> anyhow::Result<Option<EffectiveClaim>> {
+    let Some((started, lapses)) = row.claim_lease_started_at.zip(row.claim_lapses_at) else {
+        return Ok(None);
+    };
+    Ok(Some(effective_claim(
+        episodes,
+        (started.to_utc(), lapses.to_utc()),
+        (
+            chrono::Duration::from_std(lease)?,
+            chrono::Duration::from_std(grace)?,
+        ),
+        now,
+    )))
+}
+
+pub(super) async fn current_flags(
+    write: &Write<'_>,
+    row: &task::Model,
+    now: i64,
+) -> anyhow::Result<Vec<TaskFlag>> {
+    current_flags_at(write, row, stored_time(now)?.to_utc()).await
+}
+
+async fn current_flags_at(
+    write: &Write<'_>,
+    row: &task::Model,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Vec<TaskFlag>> {
+    let episodes = task_episodes(write.transaction(), from_ref(row))
+        .await?
+        .remove(&row.space_id)
+        .unwrap_or_default();
+    let timers = write.task_timers();
+    let claim = task_claim_at(row, now, &episodes, (timers.claim_lease, timers.lapse))?;
+    Ok(flags(row, now.timestamp_millis(), &episodes, claim))
+}
+
+pub(super) fn flags(
+    row: &task::Model,
+    now: i64,
+    episodes: &HoldEpisodes,
+    claim: Option<EffectiveClaim>,
+) -> Vec<TaskFlag> {
     let working = row.state == "working";
+    let quiet_age = episodes.active_elapsed(wire_time(row.last_holder_write_at), now);
+    let planned_age = episodes.active_elapsed(wire_time(row.state_changed_at), now);
     [
         (
             working && row.quiet,
             TaskFlagKind::Quiet,
-            format!(
-                "Quiet for {}",
-                age(now - wire_time(row.last_holder_write_at))
-            ),
+            format!("Quiet for {}", age(quiet_age)),
         ),
         (
-            working && row.claim_lapses_at.is_some_and(|at| wire_time(at) <= now),
+            working && claim.is_some_and(|claim| claim.is_lapsed),
             TaskFlagKind::ClaimLapsed,
             "claim lapsed".into(),
         ),
         (
-            row.state == "planned" && now - wire_time(row.state_changed_at) >= DAY_MS,
+            row.state == "planned" && planned_age >= DAY_MS,
             TaskFlagKind::NotStarted,
-            format!(
-                "planned {} · not started",
-                age(now - wire_time(row.state_changed_at))
-            ),
+            format!("planned {} · not started", age(planned_age)),
         ),
     ]
     .into_iter()
@@ -267,32 +363,34 @@ pub(super) async fn waiting_silent_flag<C: ConnectionTrait>(
         .build()
         .last_call(require_stored_id(tenant)?, holder)
         .await?;
-    Ok(agent_silent_flag(last_call, now))
+    let episodes = silence_episodes(connection, row, last_call).await?;
+    Ok(agent_silent_flag(last_call, now, &episodes))
 }
 
 pub(super) fn agent_silent_flag(
     last_call: Option<DateTimeWithTimeZone>,
     now: i64,
+    episodes: &HoldEpisodes,
 ) -> Option<TaskFlag> {
-    last_call
-        .and_then(|at| silent_elapsed(at, now))
-        .map(|elapsed| TaskFlag {
-            kind: TaskFlagKind::AgentSilent,
-            words: format!("agent silent for {}", age(elapsed)),
-        })
+    silent_elapsed(last_call, now, episodes).map(|elapsed| TaskFlag {
+        kind: TaskFlagKind::AgentSilent,
+        words: format!("agent silent for {}", age(elapsed)),
+    })
 }
 
-fn require_live_claim(
+async fn require_live_claim(
     write: &Write<'_>,
     caller: &Caller,
     row: &task::Model,
     now: i64,
 ) -> Result<(), super::TaskAccessError> {
-    let grace = millis(write.task_timers().lapse)?;
+    let claim = current_claim(write, row, now).await?;
     if row.state == "working"
-        && row
-            .claim_lapses_at
-            .is_some_and(|at| now >= wire_time(at) + grace)
+        && claim.is_some_and(|claim| {
+            claim
+                .grace_ends_at
+                .is_some_and(|end| now >= end.timestamp_millis())
+        })
     {
         return Err(if row.planner_person_id.is_some() && caller.is_agent() {
             super::TaskAccessError::ClaimLapsed(format!(
@@ -343,8 +441,8 @@ async fn renew_with(
     if matches!(mode, LeaseRenewal::LeaseOnly) && row.state != "working" {
         return Ok(());
     }
-    require_live_claim(write, caller, row, now)?;
-    let before = flags(row, now);
+    require_live_claim(write, caller, row, now).await?;
+    let before = current_flags(write, row, now).await?;
     let session_moved = if matches!(mode, LeaseRenewal::HolderWrite) {
         let prev_session = row.holding_sign_in_id.zip(row.holding_session_key.clone());
         super::task_holds::set_holding_session(row, caller);
@@ -359,7 +457,7 @@ async fn renew_with(
     let deadline = stored_time(now + millis(write.task_timers().claim_lease)?)?;
     row.claim_lapses_at = (row.state == "working").then_some(deadline);
     row.claim_lease_started_at = row.claim_lapses_at.map(|_| stored_time(now)).transpose()?;
-    flag_event(write, &caller.tenant_id, row, &before, now)?;
+    flag_event(write, &caller.tenant_id, row, &before, now).await?;
     *row = row
         .clone()
         .into_active_model()
@@ -411,13 +509,13 @@ pub(super) async fn reconcile_wait(
                 wire_time(row.state_changed_at),
             )?;
         }
-        let before_flags = flags(&before, write.now_millis()?);
+        let before_flags = current_flags(write, &before, write.now_millis()?).await?;
         let flag_at = if before.state == "waiting" && row.state == "working" {
             row.claim_lease_started_at.map_or(at, wire_time)
         } else {
             at
         };
-        flag_event(write, &tenant, row, &before_flags, flag_at)?;
+        flag_event(write, &tenant, row, &before_flags, flag_at).await?;
     }
     Ok(())
 }
@@ -468,29 +566,131 @@ pub(super) async fn reconcile_request(
     Ok((before.state != task.state).then(|| object_refs("task", task.id, Some(task.space_id))))
 }
 
-pub async fn change_lapsed_claims(write: &mut Write<'_>) -> anyhow::Result<bool> {
+/// Advances through claim candidates, applying at most one lapse per write.
+pub async fn change_lapsed_claims(
+    write: &mut Write<'_>,
+    after: Option<LapseCursor>,
+) -> anyhow::Result<Option<LapseCursor>> {
     write.begin_task_time(WriteOperation::ChangeLapsedClaims)?;
-    let Some(mut row) = lock_next_lapsed_claim(write).await? else {
-        write.finish_without_record();
-        return Ok(false);
-    };
-    let now = write.now_millis()?;
-    reconcile_wait(write, &mut row, now).await?;
-    if row.state == "waiting" {
-        return Ok(true);
+    let (observed, cursor) = next_lapse_candidate(write, after).await?;
+    if let Some(observed) = observed
+        && let Some(mut row) = lock_worker_task(write, &observed).await?
+    {
+        let now = write.now_millis()?;
+        let episodes = task_episodes(write.transaction(), from_ref(&row))
+            .await?
+            .remove(&row.space_id)
+            .unwrap_or_default();
+        if !episodes.is_held() {
+            reconcile_wait(write, &mut row, now).await?;
+            if let Some(claim) = current_claim(write, &row, now).await?
+                && lapse_due(&row, claim, stored_time(now)?.to_utc())
+            {
+                apply_lapse(write, row, claim, now).await?;
+            }
+        }
     }
+    write.finish_without_record();
+    Ok(cursor)
+}
+
+async fn next_lapse_candidate(
+    write: &Write<'_>,
+    after: Option<LapseCursor>,
+) -> anyhow::Result<(Option<task::Model>, Option<LapseCursor>)> {
+    let tx = write.transaction();
+    let now = write.clock_millis()?;
+    let db_now = live_database_now(tx).await?;
+    let timers = write.task_timers();
+    let candidates = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .lapsed_candidates(
+            (stored_time(now)?, db_now),
+            (timers.claim_lease, timers.lapse),
+            after,
+            LAPSE_PAGE_SIZE,
+        )
+        .await?;
+    if candidates.is_empty() {
+        return Ok((None, None));
+    }
+    let ids: Vec<_> = candidates.iter().map(|row| row.id).collect();
+    let snapshot = TaskSnapshot::for_tasks(tx, &ids, db_now, timers.claim_lease).await?;
+    let snapshots: HashMap<_, _> = TaskRepository::builder()
+        .connection(tx)
+        .snapshot(Some(snapshot))
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    let projected: Vec<_> = snapshots.values().cloned().collect();
+    let episodes = task_episodes(tx, &projected).await?;
+    let empty = HoldEpisodes::default();
+    let mut cursor = None;
+    for row in candidates {
+        cursor = Some((row.claim_lapses_at.map(|at| at.to_utc()), row.id));
+        let Some(snapshot) = snapshots.get(&row.id) else {
+            continue;
+        };
+        let pause = episodes.get(&row.space_id).unwrap_or(&empty);
+        if !pause.is_held()
+            && let Some(claim) =
+                task_claim(snapshot, now, pause, (timers.claim_lease, timers.lapse))?
+            && lapse_due(snapshot, claim, stored_time(now)?.to_utc())
+        {
+            return Ok((Some(row), cursor));
+        }
+    }
+    Ok((None, cursor))
+}
+
+fn lapse_due(row: &task::Model, claim: EffectiveClaim, now: DateTime<Utc>) -> bool {
+    row.state == "working"
+        && claim.is_lapsed
+        && (row.claim_lapsed_at.is_none() || claim.grace_ends_at.is_some_and(|end| now >= end))
+}
+
+async fn current_claim(
+    write: &Write<'_>,
+    row: &task::Model,
+    now: i64,
+) -> anyhow::Result<Option<EffectiveClaim>> {
+    let episodes = task_episodes(write.transaction(), from_ref(row))
+        .await?
+        .remove(&row.space_id)
+        .unwrap_or_default();
+    let timers = write.task_timers();
+    task_claim(row, now, &episodes, (timers.claim_lease, timers.lapse))
+}
+
+async fn apply_lapse(
+    write: &mut Write<'_>,
+    mut row: task::Model,
+    claim: EffectiveClaim,
+    now: i64,
+) -> anyhow::Result<()> {
     let tenant = task_tenant(write, &row).await?;
-    let deadline = wire_time(row.claim_lapses_at.context("Missing claim deadline")?);
     if row.claim_lapsed_at.is_none() {
-        let before = flags(&row, deadline - 1);
+        let before = current_flags_at(
+            write,
+            &row,
+            claim.lapses_at - chrono::Duration::microseconds(1),
+        )
+        .await?;
+        row.claim_lapses_at = Some(claim.lapses_at.fixed_offset());
         row.claim_lapsed_at = row.claim_lapses_at;
-        flag_event(write, &tenant, &row, &before, deadline)?;
+        row.claim_lease_started_at = Some(claim.started_at.fixed_offset());
+        let after = current_flags_at(write, &row, claim.lapses_at).await?;
+        record_flag_change(write, &tenant, &row, (&before, &after), claim.lapses_at)?;
     }
-    let ended = deadline + millis(write.task_timers().lapse)?;
-    if now >= ended {
-        let before = flags(&row, now);
+    let observed = stored_time(now)?.to_utc();
+    if let Some(end) = claim.grace_ends_at.filter(|end| *end <= observed) {
+        let before = current_flags(write, &row, now).await?;
         let before_state = row.state.clone();
-        let kind = lapse_outcome(write, &mut row).await?;
+        let kind = lapse_outcome(write, &mut row, end.fixed_offset()).await?;
         row.clone()
             .into_active_model()
             .reset_all()
@@ -499,40 +699,22 @@ pub async fn change_lapsed_claims(write: &mut Write<'_>) -> anyhow::Result<bool>
         if kind == TASK_FINISHED {
             super::request_decide::withdraw_task_requests(write, (&tenant, None), &row).await?;
         }
-        flag_event(write, &tenant, &row, &before, ended)?;
-        task_event(write, &tenant, &row, (kind, &before_state), ended)?;
+        let after = current_flags_at(write, &row, end).await?;
+        record_flag_change(write, &tenant, &row, (&before, &after), end)?;
+        record_task_transition(
+            write,
+            &tenant,
+            &row,
+            (kind, &before_state, TaskFinishDelivery::WithoutReview),
+            end,
+        )?;
     } else {
         row.into_active_model()
             .reset_all()
             .update(write.transaction())
             .await?;
     }
-    Ok(true)
-}
-
-async fn lock_next_lapsed_claim(write: &Write<'_>) -> anyhow::Result<Option<task::Model>> {
-    let repository = TaskRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let cutoff = stored_time(write.clock_millis()?)?;
-    let mut after = None;
-    while let Some(observed) = repository
-        .next_lapsed(cutoff, write.task_timers().lapse, after)
-        .await?
-    {
-        if let Some(row) = lock_worker_task(write, &observed).await?
-            && row.state == "working"
-            && row.claim_lapses_at == observed.claim_lapses_at
-            && row.claim_lapsed_at == observed.claim_lapsed_at
-        {
-            return Ok(Some(row));
-        }
-        after = Some((
-            observed.claim_lapses_at.context("Missing claim deadline")?,
-            observed.id,
-        ));
-    }
-    Ok(None)
+    Ok(())
 }
 
 pub async fn change_quiet_flags(
@@ -558,7 +740,6 @@ pub async fn change_quiet_flags(
     };
     let now = write.now_millis()?;
     let tenant = task_tenant(write, &row).await?;
-    let before = flags(&row, now);
     reconcile_wait(write, &mut row, now).await?;
     let gaps = CheckpointRepository::builder()
         .connection(write.transaction())
@@ -568,15 +749,29 @@ pub async fn change_quiet_flags(
             row.holder.into_iter().collect(),
         )
         .await?;
-    let quiet = quiet(&row, now, &gaps, write.task_timers())?;
+    let episodes = task_episodes(write.transaction(), from_ref(&row))
+        .await?
+        .remove(&row.space_id)
+        .unwrap_or_default();
+    let quiet = if episodes.is_held() {
+        row.quiet
+    } else {
+        quiet(
+            &row,
+            episodes.active_elapsed(wire_time(row.last_holder_write_at), now),
+            &gaps,
+            write.task_timers(),
+        )?
+    };
     if quiet != row.quiet {
+        let before = current_flags(write, &row, now).await?;
         row.quiet = quiet;
         row.clone()
             .into_active_model()
             .reset_all()
             .update(write.transaction())
             .await?;
-        flag_event(write, &tenant, &row, &before, now)?;
+        flag_event(write, &tenant, &row, &before, now).await?;
     }
     write.finish_without_record();
     Ok(Some(row.id))
@@ -633,6 +828,22 @@ pub(super) fn task_event_with_delivery(
     (kind, before, delivery): (EventKind, &str, TaskFinishDelivery),
     at: i64,
 ) -> anyhow::Result<()> {
+    record_task_transition(
+        write,
+        tenant,
+        row,
+        (kind, before, delivery),
+        stored_time(at)?.to_utc(),
+    )
+}
+
+fn record_task_transition(
+    write: &mut Write<'_>,
+    tenant: &str,
+    row: &task::Model,
+    (kind, before, delivery): (EventKind, &str, TaskFinishDelivery),
+    at: DateTime<Utc>,
+) -> anyhow::Result<()> {
     let mut reference = object_refs("task", row.id, Some(row.space_id));
     reference.version = (row.result_version > 0).then_some(row.result_version);
     if let Some(record) = reference.record.as_mut() {
@@ -648,7 +859,7 @@ pub(super) fn task_event_with_delivery(
             }))
         || (kind == TASK_CANCELED
             && write
-                .task_fact_caller(at)
+                .task_fact_caller(at.timestamp_millis())
                 .is_some_and(|c| !c.is_agent() && c.person_id() != row.person_id.to_string()))
     {
         vec![row.person_id]
@@ -671,16 +882,32 @@ pub(super) fn task_event_with_delivery(
     )
 }
 
-pub(super) fn flag_event(
+pub(super) async fn flag_event(
     write: &mut Write<'_>,
     tenant: &str,
     row: &task::Model,
     before: &[TaskFlag],
     at: i64,
 ) -> anyhow::Result<()> {
-    let after = flags(row, at);
+    let after = current_flags(write, row, at).await?;
+    record_flag_change(
+        write,
+        tenant,
+        row,
+        (before, &after),
+        stored_time(at)?.to_utc(),
+    )
+}
+
+pub(super) fn record_flag_change(
+    write: &mut Write<'_>,
+    tenant: &str,
+    row: &task::Model,
+    (before, after): (&[TaskFlag], &[TaskFlag]),
+    at: DateTime<Utc>,
+) -> anyhow::Result<()> {
     let kinds = |flags: &[TaskFlag]| flags.iter().map(|f| f.kind).collect::<Vec<_>>();
-    if kinds(before) != kinds(&after) {
+    if kinds(before) != kinds(after) {
         write.record_task_fact(
             TASK_FLAGS_CHANGED,
             tenant,
@@ -688,7 +915,7 @@ pub(super) fn flag_event(
                 vec![object_refs("task", row.id, Some(row.space_id))],
                 BTreeMap::from([
                     ("before".into(), serde_json::json!({"flags":kinds(before)})),
-                    ("after".into(), serde_json::json!({"flags":kinds(&after),"claim_lapses_at":row.claim_lapses_at.map(wire_time),"last_holder_write_at":wire_time(row.last_holder_write_at)})),
+                    ("after".into(), serde_json::json!({"flags":kinds(after),"claim_lapses_at":row.claim_lapses_at.map(wire_time),"last_holder_write_at":wire_time(row.last_holder_write_at)})),
                 ]),
             ),
             at,
@@ -719,8 +946,28 @@ fn age(millis: i64) -> String {
     }
 }
 
-fn silent_elapsed(last_call: DateTimeWithTimeZone, now: i64) -> Option<i64> {
-    let elapsed = now - wire_time(last_call);
+async fn silence_episodes<C: ConnectionTrait>(
+    conn: &C,
+    row: &task::Model,
+    last_call: Option<DateTimeWithTimeZone>,
+) -> Result<HoldEpisodes, sea_orm::DbErr> {
+    let Some(last_call) = last_call else {
+        return Ok(HoldEpisodes::default());
+    };
+    Ok(
+        app_hold_episodes(conn, [(row.tenant_id, row.space_id)], last_call.to_utc())
+            .await?
+            .remove(&row.space_id)
+            .unwrap_or_default(),
+    )
+}
+
+fn silent_elapsed(
+    last_call: Option<DateTimeWithTimeZone>,
+    now: i64,
+    episodes: &HoldEpisodes,
+) -> Option<i64> {
+    let elapsed = episodes.active_elapsed(wire_time(last_call?), now);
     (elapsed >= DAY_MS).then_some(elapsed)
 }
 
@@ -734,12 +981,18 @@ async fn confirm_abandoned(
         return Ok(());
     }
     let now = write.now_millis()?;
+    let app = task_episodes(write.transaction(), from_ref(row))
+        .await?
+        .remove(&row.space_id)
+        .unwrap_or_default();
     let abandoned = match row.state.as_str() {
         "working" => {
-            row.claim_lapses_at.is_some_and(|at| wire_time(at) <= now)
+            current_claim(write, row, now)
+                .await?
+                .is_some_and(|claim| claim.is_lapsed)
                 || quiet(
                     row,
-                    now,
+                    app.active_elapsed(wire_time(row.last_holder_write_at), now),
                     &CheckpointRepository::builder()
                         .connection(write.transaction())
                         .build()
@@ -751,17 +1004,20 @@ async fn confirm_abandoned(
                     write.task_timers(),
                 )?
         }
-        "planned" => now - wire_time(row.state_changed_at) >= DAY_MS,
-        "waiting" => AgentActivityRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_last_call(
-                require_stored_id(&caller.tenant_id)?,
-                row.holder.context("Waiting task has no holder")?,
-            )
-            .await?
-            .and_then(|at| silent_elapsed(at, now))
-            .is_some(),
+        "planned" => app.active_elapsed(wire_time(row.state_changed_at), now) >= DAY_MS,
+        "waiting" => {
+            let tx = write.transaction();
+            let last_call = AgentActivityRepository::builder()
+                .connection(tx)
+                .build()
+                .lock_last_call(
+                    require_stored_id(&caller.tenant_id)?,
+                    row.holder.context("Waiting task has no holder")?,
+                )
+                .await?;
+            let episodes = silence_episodes(tx, row, last_call).await?;
+            silent_elapsed(last_call, now, &episodes).is_some()
+        }
         _ => false,
     };
     if !abandoned {
@@ -781,7 +1037,7 @@ async fn confirm_abandoned(
 
 fn quiet(
     row: &task::Model,
-    now: i64,
+    elapsed: i64,
     gaps: &HashMap<Uuid, f64>,
     timers: &TaskTimers,
 ) -> anyhow::Result<bool> {
@@ -789,12 +1045,14 @@ fn quiet(
         .get(&row.holder.unwrap_or_default())
         .copied()
         .unwrap_or(millis(timers.quiet_early)? as f64);
-    Ok(row.state == "working"
-        && (now - wire_time(row.last_holder_write_at)) as f64
-            > (2.0 * gap).max(millis(timers.quiet)? as f64))
+    Ok(row.state == "working" && elapsed as f64 > (2.0 * gap).max(millis(timers.quiet)? as f64))
 }
 
-async fn lapse_outcome(write: &Write<'_>, row: &mut task::Model) -> anyhow::Result<EventKind> {
+async fn lapse_outcome(
+    write: &Write<'_>,
+    row: &mut task::Model,
+    ended: DateTimeWithTimeZone,
+) -> anyhow::Result<EventKind> {
     Ok({
         row.holder = None;
         row.holding_sign_in_id = None;
@@ -802,15 +1060,14 @@ async fn lapse_outcome(write: &Write<'_>, row: &mut task::Model) -> anyhow::Resu
         row.quiet = false;
         row.claim_lapses_at = None;
         row.claim_lease_started_at = None;
-        let ended = wire_time(row.claim_lapsed_at.context("Missing lapse instant")?)
-            + millis(write.task_timers().lapse)?;
-        row.state_changed_at = stored_time(ended)?;
+        row.state_changed_at = ended;
         row.state_changed_by = None;
         row.state_changed_agent_id = None;
         if let Some(planner) = row.planner_person_id {
             row.lapsed_holder = row.agent_id;
             row.person_id = planner;
             row.state = "planned".into();
+            row.ended_at = None;
             row.state_reason = Some(format!(
                 "{} recorded nothing for 24 h",
                 super::agent_names::agent_name(

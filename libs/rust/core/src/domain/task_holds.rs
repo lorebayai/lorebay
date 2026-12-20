@@ -47,8 +47,8 @@ pub async fn claim_task(
     super::task_leases::renew(write, caller, &mut task).await?;
     if matches!(original.state.as_str(), "planned" | "done") {
         let now = write.now_millis()?;
-        let before = super::task_leases::flags(&original, now);
-        super::task_leases::flag_event(write, &caller.tenant_id, &task, &before, now)?;
+        let before = super::task_leases::current_flags(write, &original, now).await?;
+        super::task_leases::flag_event(write, &caller.tenant_id, &task, &before, now).await?;
     }
     let session_moved = original.holder != Some(agent)
         || original

@@ -526,7 +526,14 @@ async fn apply_task_facts(
                 .await?,
         ))
         .build();
-    let waiting_requests = apply_open_tasks(&open_repo, catalog, agent_ids, facts).await?;
+    let waiting_requests = apply_open_tasks(
+        &open_repo,
+        catalog,
+        agent_ids,
+        facts,
+        snapshot.0.timestamp_millis(),
+    )
+    .await?;
     let ended_repo = TaskRepository::builder().connection(tx).build();
     apply_ended_tasks(&ended_repo, catalog, agent_ids, facts).await?;
     Ok(waiting_requests)
@@ -537,8 +544,10 @@ async fn apply_open_tasks<C: sea_orm::ConnectionTrait>(
     catalog: &SpaceCatalog,
     agent_ids: &[Uuid],
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
+    now: i64,
 ) -> Result<Vec<(Uuid, Uuid)>, AgentListError> {
     let open_tasks = task_repo.open_for_agents(agent_ids, &catalog.ids).await?;
+    let episodes = super::task_leases::task_episodes(task_repo.connection, &open_tasks).await?;
     let mut best_open: HashMap<Uuid, (_, Uuid, space_task::Model)> = HashMap::new();
     let mut waiting_requests = Vec::new();
     for task in open_tasks {
@@ -551,7 +560,10 @@ async fn apply_open_tasks<C: sea_orm::ConnectionTrait>(
             let entry = facts.entry(owner).or_default();
             entry.tasks.quiet = true;
             if catalog.reader_ids.contains(&task.space_id) {
-                let write_at = wire_time(task.last_holder_write_at);
+                let recorded = wire_time(task.last_holder_write_at);
+                let write_at = episodes
+                    .get(&task.space_id)
+                    .map_or(recorded, |pause| now - pause.active_elapsed(recorded, now));
                 if entry.tasks.last_write_at.is_none_or(|prev| write_at < prev) {
                     entry.tasks.last_write_at = Some(write_at);
                 }

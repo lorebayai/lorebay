@@ -106,7 +106,13 @@ async fn read_agent_session_start_tasks_unlocked(
     let records = repository
         .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
         .await?;
-    let items = namespace_task_items(handle, caller, records, (now, db_now)).await?;
+    let items = namespace_task_items(
+        handle,
+        caller,
+        records,
+        (now, db_now, &state.settings().task_timers),
+    )
+    .await?;
     Ok(pack_session_start_tasks(items, total))
 }
 

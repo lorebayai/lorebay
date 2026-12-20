@@ -1,4 +1,6 @@
 use super::request_decide::live_database_now;
+use super::space_hold::HoldEpisodes;
+use super::task_leases::{TaskTimers, task_episodes};
 use std::collections::HashMap;
 
 use lorebay_types::{CursorBinding, SortKey};
@@ -145,7 +147,13 @@ async fn run_list_task_groups(
     let (records, groups, next_cursor) = group_records(&read, group, after.as_ref()).await?;
     Ok(TaskGroups {
         space: Some(identity),
-        items: summaries(handle, caller, records, (now, db_now)).await?,
+        items: summaries(
+            handle,
+            caller,
+            records,
+            (now, db_now, &state.settings().task_timers),
+        )
+        .await?,
         groups,
         next_cursor,
     })
@@ -172,7 +180,7 @@ pub(super) async fn summaries(
     handle: OperationHandle<'_>,
     caller: &Caller,
     records: Vec<task::Model>,
-    (now, db_now): (i64, chrono::DateTime<chrono::Utc>),
+    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
 ) -> Result<Vec<TaskSummary>, TaskError> {
     let parents = parents_for(handle, &records).await?;
     let (mut open_results, latest_results, last_accepted, latest_verdicts) =
@@ -189,11 +197,14 @@ pub(super) async fn summaries(
     )
     .await?;
     let space_name = review_space_name(handle, &records, &latest_results).await?;
+    let episodes = task_episodes(handle.transaction(), &records).await?;
+    let empty = HoldEpisodes::default();
     records
         .into_iter()
         .map(|record| {
             let id = record.id;
-            let mut task = named_task(record, &names, now, true, &parents)?;
+            let pause = episodes.get(&record.space_id).unwrap_or(&empty);
+            let mut task = named_task(record, &names, (now, pause, timers), true, &parents)?;
             if let Some(request) = waiting_holding.remove(&id) {
                 task.waiting_request = Some(waiting_request_record(request, &names)?);
             }

@@ -8,8 +8,9 @@ use uuid::Uuid;
 use super::agent_names::agent_names;
 use super::live_database_now;
 use super::people::people_names;
+use super::space_hold::HoldEpisodes;
 use super::spaces::space_identity;
-use super::task_leases::agent_silent_flag;
+use super::task_leases::{TaskTimers, agent_silent_flag, task_episodes_since};
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
 use super::task_review::{TaskReviewContext, apply_task_review};
 use super::task_verdicts::build_verdicts_by_result;
@@ -77,13 +78,19 @@ pub(super) async fn read_tasks(
     );
     let parents = parents_for(handle, &rows).await?;
     let space_name = space_identity(tx, &space.to_string()).await?.name;
+    let last_calls = load_holder_activity(tx, tenant, &rows).await?;
+    let episodes = task_episodes_since(tx, &rows, last_calls.values().copied().min())
+        .await?
+        .remove(&space)
+        .unwrap_or_default();
     let context = TaskContext {
         names,
         parents,
         space_name,
         now,
+        episodes,
+        timers: &state.settings().task_timers,
     };
-    let last_calls = load_holder_activity(tx, tenant, &rows).await?;
     let mut checkpoints = load_checkpoints(tx, &rows, &agents).await?;
     let entries = rows
         .into_iter()
@@ -156,11 +163,13 @@ async fn load_checkpoints(
     Ok(grouped)
 }
 
-struct TaskContext {
+struct TaskContext<'a> {
     names: HashMap<String, String>,
     parents: HashMap<Uuid, ParentTask>,
     space_name: String,
     now: i64,
+    episodes: HoldEpisodes,
+    timers: &'a TaskTimers,
 }
 
 struct TaskResults {
@@ -231,7 +240,7 @@ impl TaskResults {
         checkpoints: Vec<Checkpoint>,
         last_call: Option<DateTimeWithTimeZone>,
         (context, people, agents): (
-            &TaskContext,
+            &TaskContext<'_>,
             &HashMap<String, String>,
             &HashMap<Uuid, String>,
         ),
@@ -247,7 +256,7 @@ impl TaskResults {
         let mut task = named_task(
             row.clone(),
             &context.names,
-            context.now,
+            (context.now, &context.episodes, context.timers),
             true,
             &context.parents,
         )?;
@@ -255,7 +264,7 @@ impl TaskResults {
             .find_map(|version| rows.iter().find(|result| result.version == version))
             .and_then(|row| self.hydrated.get(&row.id).cloned());
         if task.state == TaskState::Waiting
-            && let Some(flag) = agent_silent_flag(last_call, context.now)
+            && let Some(flag) = agent_silent_flag(last_call, context.now, &context.episodes)
         {
             task.flags.push(flag);
         }
@@ -301,7 +310,7 @@ impl TaskResults {
         &self,
         task: &mut Task,
         rows: &[result::Model],
-        context: &TaskContext,
+        context: &TaskContext<'_>,
         (open_result, last_accepted): (Option<&request::Model>, Option<i64>),
     ) -> Result<()> {
         let Some(row) = rows

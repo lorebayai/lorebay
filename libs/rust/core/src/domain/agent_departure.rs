@@ -14,7 +14,9 @@ use super::agent_members::AgentMembershipError;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::space_access::tenant_space;
+use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
+use super::task_leases::{flags, record_flag_change, task_claim, task_episodes};
 use crate::entity::{
     member, space_agent_approval, space_person, space_person_request, space_request_hold,
     space_task,
@@ -1346,14 +1348,20 @@ async fn record_departure_flags(
         .build()
         .by_ids(&tasks.iter().map(|row| row.id).collect::<Vec<_>>())
         .await?;
+    let episodes = task_episodes(write.transaction(), tasks).await?;
+    let empty = HoldEpisodes::default();
+    let timers = (write.task_timers().claim_lease, write.task_timers().lapse);
     for row in final_rows {
         if let Some(before) = tasks.iter().find(|before| before.id == row.id) {
-            super::task_leases::flag_event(
+            let pause = episodes.get(&row.space_id).unwrap_or(&empty);
+            let before = flags(before, now, pause, task_claim(before, now, pause, timers)?);
+            let after = flags(&row, now, pause, task_claim(&row, now, pause, timers)?);
+            record_flag_change(
                 write,
                 tenant,
                 &row,
-                &super::task_leases::flags(before, now),
-                now,
+                (&before, &after),
+                stored_time(now)?.to_utc(),
             )?;
         }
     }

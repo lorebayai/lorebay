@@ -1986,7 +1986,7 @@ impl Write<'_> {
         kind: EventKind,
         tenant: &str,
         parts: (Vec<Refs>, BTreeMap<String, serde_json::Value>),
-        at: i64,
+        at: DateTime<Utc>,
     ) -> InterfaceResult<()> {
         // A finish is its own operation's fact, even when a hold settles at the same millisecond.
         let source = self
@@ -1995,7 +1995,7 @@ impl Write<'_> {
             .filter(|record| {
                 record
                     .occurred_at
-                    .is_some_and(|time| time.timestamp_millis() == at)
+                    .is_some_and(|time| time.timestamp_millis() == at.timestamp_millis())
                     && kind != crate::TASK_FINISHED
                     && (kind != crate::TASK_FLAGS_CHANGED || self.task_operation.is_none())
             })
@@ -2011,8 +2011,7 @@ impl Write<'_> {
             record.caller = source.caller;
         }
         if let Some(record) = self.records.last_mut() {
-            record.occurred_at =
-                Some(DateTime::<Utc>::from_timestamp_millis(at).context("Invalid task fact time")?);
+            record.occurred_at = Some(at);
         }
         Ok(())
     }

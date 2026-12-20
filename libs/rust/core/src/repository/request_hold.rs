@@ -7,7 +7,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::space_hold::{hold_history, space_intervals};
+use super::space_hold::{HoldClock, hold_history, space_intervals};
 use crate::domain::space_hold::{EffectivePick, Episode, HoldEpisodes, effective_pick_deadline};
 use crate::entity::space_request_hold::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
@@ -216,6 +216,7 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
                 .chain(spans.iter().map(|span| span.space_id))
                 .collect(),
             since,
+            HoldClock::Database,
         )
         .await?;
         Ok(rows
@@ -282,14 +283,16 @@ fn resolve_pick(
     now: DateTime<Utc>,
 ) -> ResolvedPick {
     let episodes = if let Some(space) = hold.space_id {
-        HoldEpisodes::new(space_intervals(history, hold.tenant_id, space).collect())
+        HoldEpisodes::new(
+            space_intervals(history, hold.tenant_id, space, HoldClock::Database).collect(),
+        )
     } else {
         HoldEpisodes::new(
             spans
                 .iter()
                 .filter(|span| span.request_id == hold.request_id)
                 .flat_map(|span| {
-                    space_intervals(history, span.tenant_id, span.space_id)
+                    space_intervals(history, span.tenant_id, span.space_id, HoldClock::Database)
                         .map(|episode| attached_interval(episode, span))
                 })
                 .collect(),

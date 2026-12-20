@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior,
-    LockType, Order, Query, SimpleExpr, WindowStatement,
+    LockType, Order, Query, SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -21,10 +21,10 @@ use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{PickDeadlines, RequestHoldRepository, effective_request_status};
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
-use crate::domain::{GroupPosition, GroupQuery, TaskGroup};
-use crate::entity::space;
+use crate::domain::{GroupPosition, GroupQuery, LapseCursor, TaskGroup};
 use crate::entity::space_person_request as request;
 use crate::entity::space_task::{ActiveModel, Column, Entity, Model, Relation};
+use crate::entity::{space, space_hold as hold};
 use crate::entity::{
     space_task_result as task_result, space_task_result_decision as task_result_decision,
     space_task_result_open_note as task_result_open_note,
@@ -210,35 +210,52 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         query
     }
 
-    pub async fn next_lapsed(
+    pub async fn lapsed_candidates(
         &self,
-        now: DateTimeWithTimeZone,
-        grace: Duration,
-        after: Option<(DateTimeWithTimeZone, Uuid)>,
-    ) -> Result<Option<Model>, DbErr> {
+        (now, db_now): (DateTimeWithTimeZone, DateTime<Utc>),
+        (lease, grace): (Duration, Duration),
+        after: Option<LapseCursor>,
+        limit: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let coverage = task_hold_coverage();
+        let held = coverage
+            .clone()
+            .and_where(hold::Column::EndedAt.is_null())
+            .to_owned();
+        let working = working_lapse_due(
+            coverage,
+            now,
+            (lease, grace),
+            self.connection.get_database_backend(),
+        )?;
         let mut query = Entity::find()
             .filter(Column::SpaceId.in_subquery(super::space::active_space_ids()))
-            .filter(Column::State.eq("working"))
-            .filter(Column::ClaimLapsesAt.lte(now))
+            .filter(Expr::exists(held).not())
             .filter(
-                Condition::any().add(Column::ClaimLapsedAt.is_null()).add(
-                    Column::ClaimLapsedAt.lte(
-                        now - chrono::Duration::from_std(grace)
-                            .map_err(|e| DbErr::Type(e.to_string()))?,
-                    ),
-                ),
-            )
-            .order_by_asc(Column::ClaimLapsesAt)
-            .order_by_asc(Column::Id);
+                working.or(Column::State
+                    .eq("waiting")
+                    .and(Expr::exists(waiting_lapse_pick(db_now)))),
+            );
         if let Some((deadline, id)) = after {
-            query = query.filter(
+            let position = if let Some(deadline) = deadline {
                 Column::ClaimLapsesAt
                     .gt(deadline)
-                    .or(Column::ClaimLapsesAt.eq(deadline).and(Column::Id.gt(id))),
-            );
+                    .or(Column::ClaimLapsesAt.eq(deadline).and(Column::Id.gt(id)))
+                    .or(Column::ClaimLapsesAt.is_null())
+            } else {
+                Column::ClaimLapsesAt.is_null().and(Column::Id.gt(id))
+            };
+            query = query.filter(position);
         }
-        query.one(self.connection).await
+        query
+            .order_by(Column::ClaimLapsesAt.is_null(), Order::Asc)
+            .order_by_asc(Column::ClaimLapsesAt)
+            .order_by_asc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await
     }
+
     pub async fn next_quiet(&self, after: Option<Uuid>) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::SpaceId.in_subquery(super::space::active_space_ids()))
@@ -794,6 +811,94 @@ fn agent_task_condition(agent: Uuid) -> Condition {
     Condition::any()
         .add(Column::Holder.eq(agent))
         .add(Column::AgentId.eq(agent))
+}
+
+fn task_hold_coverage() -> SelectStatement {
+    Query::select()
+        .expr(Expr::val(1))
+        .from(hold::Entity)
+        .and_where(
+            Expr::col((hold::Entity, hold::Column::TenantId)).equals((Entity, Column::TenantId)),
+        )
+        .and_where(
+            hold::Column::SpaceId
+                .is_null()
+                .or(Expr::col((hold::Entity, hold::Column::SpaceId))
+                    .equals((Entity, Column::SpaceId))),
+        )
+        .to_owned()
+}
+
+fn working_lapse_due(
+    coverage: SelectStatement,
+    now: DateTimeWithTimeZone,
+    (lease, grace): (Duration, Duration),
+    backend: DbBackend,
+) -> Result<Expr, DbErr> {
+    let lease = chrono::Duration::from_std(lease).map_err(|e| DbErr::Type(e.to_string()))?;
+    let grace = chrono::Duration::from_std(grace).map_err(|e| DbErr::Type(e.to_string()))?;
+    let lapse = Expr::col((Entity, Column::ClaimLapsesAt));
+    let start = Expr::col((hold::Entity, hold::Column::StartedAt));
+    let end = Expr::col((hold::Entity, hold::Column::EndedAt));
+    let restarted = coverage
+        .clone()
+        .and_where(end.clone().gt(now - lease))
+        .and_where(
+            end.clone()
+                .gt(Expr::col((Entity, Column::ClaimLeaseStartedAt))),
+        )
+        .and_where(start.clone().lt(lapse.clone()))
+        .to_owned();
+    let elapsed = elapsed_seconds(backend, start.clone(), lapse.clone()).add(elapsed_seconds(
+        backend,
+        Expr::val(now),
+        end,
+    ));
+    let paused = coverage
+        .clone()
+        .and_where(start.gte(lapse))
+        .and_where(hold::Column::EndedAt.lte(now))
+        .and_where(elapsed.lt(grace.as_seconds_f64() - 0.0005))
+        .to_owned();
+    Ok(Column::State
+        .eq("working")
+        .and(Column::ClaimLapsesAt.lte(now))
+        .and(
+            Column::ClaimLapsedAt.is_null().or(Column::ClaimLapsedAt
+                .lte(now - grace)
+                .and(Expr::exists(paused).not())),
+        )
+        .and(Expr::exists(restarted).not()))
+}
+
+fn elapsed_seconds(backend: DbBackend, to: Expr, from: Expr) -> Expr {
+    if backend == DbBackend::Postgres {
+        return Func::cust(Alias::new("date_part"))
+            .arg("epoch")
+            .arg(to.sub(from))
+            .into();
+    }
+    let epoch = |time| Expr::expr(Func::cust(Alias::new("unixepoch")).arg(time).arg("subsec"));
+    epoch(to).sub(epoch(from))
+}
+
+fn waiting_lapse_pick(db_now: DateTime<Utc>) -> SelectStatement {
+    Query::select()
+        .expr(Expr::val(1))
+        .from(request::Entity)
+        .and_where(
+            Expr::col((request::Entity, request::Column::FromTaskId)).equals((Entity, Column::Id)),
+        )
+        .and_where(request::Column::Status.eq("pending"))
+        .and_where(request::Column::Blocking.eq(true))
+        .and_where(request::Column::HostKind.is_null())
+        .and_where(
+            request::Column::Id.in_subquery(super::request_hold::expired_holds(
+                db_now,
+                &PickDeadlines::default(),
+            )),
+        )
+        .to_owned()
 }
 
 fn waiting_order(

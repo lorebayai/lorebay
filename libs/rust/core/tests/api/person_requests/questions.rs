@@ -1,6 +1,7 @@
 use crate::task_claims::StepClock;
 use anyhow::Context;
 use std::sync::Arc;
+use std::time::Duration as StdDuration;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
@@ -1936,6 +1937,41 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
         resumed.claim.unwrap().lapses_at,
         lease_start.timestamp_millis() + 1_800_000
     );
+    let lapse_at = lease_start + Duration::minutes(30);
+    let renew_at = lapse_at + Duration::seconds(1);
+    let delayed = fixture.state_with(Gates {
+        records: Some(reads.clone()),
+        clock: Some(Arc::new(StepClock::at(renew_at.into()))),
+        task_timers: Some(lorebay_core::TaskTimers {
+            quiet: StdDuration::from_secs(2),
+            quiet_early: StdDuration::from_secs(2),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let _ = delayed
+        .run_write(async |w| lorebay_core::change_quiet_flags(w, None).await)
+        .await?;
+    let _ = delayed
+        .run_write(async |w| lorebay_core::change_lapsed_claims(w, None).await)
+        .await?;
+    let lapse_added = |event: &Event| {
+        let lapsed = |value: &serde_json::Value| {
+            value["flags"]
+                .as_array()
+                .is_some_and(|flags| flags.iter().any(|flag| flag == "claim_lapsed"))
+        };
+        event.kind == "task.flags_changed"
+            && lapsed(&event.metadata["after"])
+            && !lapsed(&event.metadata["before"])
+    };
+    let events = wait_for_events(&fixture.database, 1, lapse_added).await?;
+    assert!(events.iter().any(|event| {
+        event.kind == "task.flags_changed" && event.operation == "ChangeQuietFlags"
+    }));
+    let additions: Vec<_> = events.iter().filter(|event| lapse_added(event)).collect();
+    assert_eq!(additions.len(), 1);
+    assert_eq!(additions[0].occurred_at, lapse_at);
     let renewed = delayed
         .run_write(async |w| lorebay_core::renew_task_claim(w, &fixture.agent, target(&task)).await)
         .await?;

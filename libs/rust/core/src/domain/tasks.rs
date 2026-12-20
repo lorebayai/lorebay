@@ -1,5 +1,6 @@
 use super::request_decide::live_database_now;
-use super::task_leases::TaskTimers;
+use super::space_hold::HoldEpisodes;
+use super::task_leases::{TaskTimers, task_claim, task_episodes};
 use std::time::SystemTime;
 
 use std::collections::HashMap;
@@ -1011,7 +1012,13 @@ pub async fn list_namespace_tasks(
                     row.id,
                 )
             });
-            let items = namespace_task_items(handle, caller, records, (now, db_now)).await?;
+            let items = namespace_task_items(
+                handle,
+                caller,
+                records,
+                (now, db_now, &state.settings().task_timers),
+            )
+            .await?;
             Ok(Page { items, next_cursor })
         })
         .await
@@ -1380,10 +1387,10 @@ fn related_task(
 pub(super) fn named_task(
     task: task::Model,
     names: &HashMap<String, String>,
-    now: i64,
+    (now, episodes, timers): (i64, &HoldEpisodes, &TaskTimers),
     grouped: bool,
     parents: &HashMap<Uuid, ParentTask>,
-) -> Result<Task, DbErr> {
+) -> Result<Task, TaskError> {
     let name = names
         .get(&task.person_id.to_string())
         .cloned()
@@ -1400,13 +1407,15 @@ pub(super) fn named_task(
         .transpose()?;
     let parent = related_task(task.parent_id, parents, "parent task")?;
     let cancel_of = related_task(task.cancel_of, parents, "duplicate target")?;
-    let task_flags = super::task_leases::flags(&task, now);
+    let claim = task_claim(&task, now, episodes, (timers.claim_lease, timers.lapse))?;
+    let task_flags = super::task_leases::flags(&task, now, episodes, claim);
     let quiet = task.quiet && task.state == "working";
     let mut result = Task::try_from((task, name, parent, cancel_of))?;
     result.flags = task_flags;
-    if let Some(claim) = result.claim.as_mut() {
-        claim.lapsed |= claim.lapses_at <= now;
-    }
+    result.claim = claim.map(|claim| super::TaskClaim {
+        lapses_at: claim.lapses_at.timestamp_millis(),
+        lapsed: claim.is_lapsed,
+    });
     result.group = grouped
         .then(|| TaskGroup::of(result.state, result.state_changed_at, now))
         .flatten();
@@ -1471,7 +1480,11 @@ pub(super) async fn full_task(
         super::task_leases::waiting_silent_flag(handle.transaction(), tenant, &task, now).await?;
     let result = load_single_task_result(handle.transaction(), tenant, &task).await?;
     let task_id = task.id;
-    let mut task = named_task(task, &names, now, true, &parents)?;
+    let episodes = task_episodes(tx, from_ref(&task))
+        .await?
+        .remove(&task.space_id)
+        .unwrap_or_default();
+    let mut task = named_task(task, &names, (now, &episodes, timers), true, &parents)?;
     task.result = result;
     if let Some(flag) = silent_flag {
         task.flags.push(flag);
@@ -2075,7 +2088,7 @@ pub(super) async fn namespace_task_items(
     handle: OperationHandle<'_>,
     caller: &Caller,
     records: Vec<task::Model>,
-    (now, db_now): (i64, chrono::DateTime<chrono::Utc>),
+    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
 ) -> Result<Vec<NamespaceTaskSummary>, TaskError> {
     if records.is_empty() {
         return Ok(Vec::new());
@@ -2099,6 +2112,8 @@ pub(super) async fn namespace_task_items(
             .filter_map(|row| row.waits_on.map(|id| id.to_string())),
     )
     .await?;
+    let episodes = task_episodes(handle.transaction(), &records).await?;
+    let empty = HoldEpisodes::default();
     records
         .into_iter()
         .map(|row| {
@@ -2107,7 +2122,8 @@ pub(super) async fn namespace_task_items(
                 .get(&row.space_id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
-            let mut task = named_task(row, &names, now, false, &parents)?;
+            let pause = episodes.get(&row.space_id).unwrap_or(&empty);
+            let mut task = named_task(row, &names, (now, pause, timers), false, &parents)?;
             if let Some(request) = waiting_holding.remove(&id) {
                 task.waiting_request = Some(waiting_request_record(request, &names)?);
             }
