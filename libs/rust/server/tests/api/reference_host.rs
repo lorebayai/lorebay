@@ -347,6 +347,44 @@ async fn assert_empty_removal(
     Ok(())
 }
 
+async fn check_private_removal_hold(
+    server: &RunningServer,
+    actor: &PersonHandle,
+    org: &OrgHandle,
+    (space, base, agent, sponsor): (&str, &str, &str, &str),
+) -> Result<()> {
+    let path = format!("{base}/agents/{agent}");
+    let preview = || {
+        server
+            .request(Method::DELETE, &path, Some(&actor.browser))
+            .json(&json!({"sponsor":sponsor,"confirm":false}))
+    };
+    let key = Uuid::now_v7().to_string();
+    body(
+        preview().header("Idempotency-Key", &key).send().await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let scope = Some(Uuid::parse_str(space)?);
+    server
+        .host
+        .set_space_hold(&org.id, scope, Some(("review_required", "Private review.")))
+        .await?;
+    problem(
+        preview().send().await?,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await?;
+    let replay = body(
+        preview().header("Idempotency-Key", key).send().await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(replay["space"]["hold"], Value::Null);
+    server.host.set_space_hold(&org.id, scope, None).await
+}
+
 async fn assert_sponsored_removal(
     server: &RunningServer,
     owner: &PersonHandle,
@@ -395,6 +433,13 @@ async fn assert_sponsored_removal(
         &hidden_agent,
         "start_task",
         json!({"space_id":hidden,"title":"Private draft"}),
+    )
+    .await?;
+    check_private_removal_hold(
+        server,
+        owner,
+        org,
+        (&hidden, &hidden_path, &hidden_agent_id, &sponsor.username),
     )
     .await?;
     assert_sponsored_preview(server, owner, path, (&agent_id, &idle_id, &hidden_agent_id)).await?;

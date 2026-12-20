@@ -231,7 +231,7 @@ pub fn active_task_space(space: &Value) -> Value {
         "name": space["name"],
         "state": "active",
         "archived_by": null,
-        "archived_at": null,
+        "archived_at": null, "hold": null,
     })
 }
 
@@ -288,7 +288,7 @@ fn assert_task_space_schema(document: &Value, schema: &Value) {
         .pointer(space_ref.strip_prefix('#').unwrap())
         .unwrap();
     let properties = space["properties"].as_object().unwrap();
-    assert_eq!(properties.len(), 6);
+    assert_eq!(properties.len(), 7);
     for field in ["id", "slug", "name", "state"] {
         assert!(
             space["required"]
@@ -298,7 +298,7 @@ fn assert_task_space_schema(document: &Value, schema: &Value) {
         );
         assert_eq!(space["properties"][field]["type"], "string");
     }
-    for field in ["archived_by", "archived_at"] {
+    for field in ["archived_by", "archived_at", "hold"] {
         assert!(properties.contains_key(field));
     }
 }

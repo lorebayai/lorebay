@@ -120,6 +120,8 @@ pub(crate) struct SpaceResponse {
     state: String,
     archived_by: Option<String>,
     archived_at: Option<ApiTime>,
+    #[schema(required = true)]
+    hold: Option<lorebay_core::SpaceHold>,
     /// The About line, at most 120 characters, or null.
     #[schema(required = true)]
     about: Option<String>,
@@ -216,6 +218,7 @@ impl TryFrom<Space> for SpaceResponse {
             .state(space.state)
             .archived_by(space.archived_by)
             .archived_at(space.archived_at)
+            .hold(space.hold)
             .about(space.about)
             .short_link(space.short_link)
             .role(space.role.as_str())
@@ -337,7 +340,7 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     ))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path),("space"=String,Path)),responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path),("space"=String,Path)),responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>)))]
 pub(crate) async fn rotate_join_code<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -557,7 +560,7 @@ pub(crate) struct JoinAsOwnerRequest {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed with join preview; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -629,7 +632,7 @@ pub(crate) async fn join_as_owner<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.slug_taken; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -726,7 +729,7 @@ pub(crate) async fn archive<S: WebApiState>(
     params(("namespace" = String, Path), ("space" = String, Path)),
     responses((status = 200, body = WriteResult<SpaceResponse>),
         (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
-        (status = 409, body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"), (status = 422, body = ProblemDocument),
         (status = 503, body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))))) ]
 pub(crate) async fn restore<S: WebApiState>(
     State(state): State<S>,
@@ -912,7 +915,7 @@ impl From<AgentDeparture> for AgentEffectsResponse {
     }
 }
 
-#[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse)))]
+#[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse)))]
 pub(crate) async fn remove_agent<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,

@@ -64,6 +64,10 @@ pub const SPACE_ARCHIVED: EventKind = EventKind {
     name: "space.archived",
     version: 1,
 };
+pub const SPACE_HOLD_CHANGED: EventKind = EventKind {
+    name: "space.hold_changed",
+    version: 1,
+};
 pub const SPACE_RESTORED: EventKind = EventKind {
     name: "space.restored",
     version: 1,
@@ -337,6 +341,7 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_STALE,
     REQUEST_WITHDRAWN,
     SPACE_ARCHIVED,
+    SPACE_HOLD_CHANGED,
     SPACE_CHANGED,
     SPACE_CREATED,
     SPACE_RESTORED,
@@ -459,6 +464,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RevisePersonRequest => "RevisePersonRequest",
         WriteOperation::RollBackKnowledgeEntry => "RollBackKnowledgeEntry",
         WriteOperation::ArchiveSpace => "ArchiveSpace",
+        WriteOperation::ChangeSpaceHold => "ChangeSpaceHold",
         WriteOperation::RestoreSpace => "RestoreSpace",
         WriteOperation::RotateJoinCode => "RotateJoinCode",
         WriteOperation::RuleKnowledge => "RuleKnowledge",
@@ -558,6 +564,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RevisePersonRequest => Some(REQUEST_REVISED),
         WriteOperation::RollBackKnowledgeEntry => Some(KNOWLEDGE_RESTORED),
         WriteOperation::ArchiveSpace => Some(SPACE_ARCHIVED),
+        WriteOperation::ChangeSpaceHold => Some(SPACE_HOLD_CHANGED),
         WriteOperation::RestoreSpace => Some(SPACE_RESTORED),
         WriteOperation::RotateJoinCode => Some(SPACE_JOIN_CODE_ROTATED),
         WriteOperation::RuleKnowledge => Some(KNOWLEDGE_RULE_CHANGED),
@@ -721,6 +728,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RevisePersonRequest
         | WriteOperation::RollBackKnowledgeEntry
         | WriteOperation::ArchiveSpace
+        | WriteOperation::ChangeSpaceHold
         | WriteOperation::RestoreSpace
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge

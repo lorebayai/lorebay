@@ -408,6 +408,7 @@ enum SpaceRequestHold {
     Kind,
     OptionId,
     RequestId,
+    ResumeLeaseMs,
     SpaceId,
     State,
     Table,
@@ -3213,6 +3214,7 @@ async fn insert_cross_hold(
                 SpaceRequestHold::BeatenBy,
                 SpaceRequestHold::CreatedAt,
                 SpaceRequestHold::AppCreatedAt,
+                SpaceRequestHold::ResumeLeaseMs,
                 SpaceRequestHold::UpdatedAt,
             ])
             .values_panic([
@@ -3229,6 +3231,7 @@ async fn insert_cross_hold(
                 beaten.into(),
                 refs.now.into(),
                 refs.now.into(),
+                1_800_000_i64.into(),
                 refs.now.into(),
             ]),
         label,

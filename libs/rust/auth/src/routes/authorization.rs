@@ -682,6 +682,7 @@ async fn space_link(
                 "state": space.state,
                 "archived_by": space.archived_by,
                 "archived_at": space.archived_at,
+                "hold": space.hold,
             },
             "notice": null,
         })),

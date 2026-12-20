@@ -19,6 +19,7 @@ pub struct Model {
     pub ended_at: Option<DateTimeWithTimeZone>,
     pub db_started_at: DateTimeWithTimeZone,
     pub db_ended_at: Option<DateTimeWithTimeZone>,
+    pub restart_lease_ms: Option<i64>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

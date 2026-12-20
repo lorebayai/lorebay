@@ -12,7 +12,7 @@ use super::{Ledger, WriteDriver, text};
 
 const SPACE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
 
-const PERSON_WRITES: &[(&str, &str, &str)] = &[
+pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("ChangeSpace", "PATCH", ""),
     ("AddMember", "POST", "/members"),
     ("ChangeMember", "PATCH", "/members/{member}"),
@@ -216,15 +216,27 @@ async fn start_task(server: &RunningServer, target: &Target, title: &str) -> Res
     .await
 }
 
+pub(super) async fn ask_approval(
+    server: &RunningServer,
+    target: &Target,
+    to: &str,
+) -> Result<Value> {
+    tool(
+        server,
+        &target.namespace,
+        &target.agent,
+        "ask_approval",
+        json!({"space_id":target.space["id"], "to":to, "action":"Continue this work?"}),
+    )
+    .await
+}
+
 async fn prepare_requests(
     server: &RunningServer,
     target: &Target,
     path: &str,
 ) -> Result<(Value, Value, Value)> {
-    let approval = tool(
-        server, &target.namespace, &target.agent, "ask_approval",
-        json!({"space_id":target.space["id"], "to":target.person_id, "action":"Continue this work?"}),
-    ).await?;
+    let approval = ask_approval(server, target, &target.person_id).await?;
     let waiting = start_task(server, target, "Choose an approach").await?;
     let question = tool(
         server, &target.namespace, &target.agent, "ask_question",
@@ -372,7 +384,7 @@ async fn refused_person_writes(
     Ok(())
 }
 
-fn person_body(operation: &str, fixture: &TwoTenants, target: &Target) -> Value {
+pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target) -> Value {
     match operation {
         "ChangeSpace" => json!({"name":"New name"}),
         "AddMember" => json!({"person":fixture.bob.username,"role":"viewer"}),
@@ -488,7 +500,7 @@ async fn private_writes(
     Ok(())
 }
 
-async fn state_change(
+pub(super) async fn state_change(
     server: &RunningServer,
     target: &Target,
     action: &str,
@@ -536,6 +548,7 @@ async fn assert_space_link(server: &RunningServer, target: &Target, space: &Valu
                     "state": space["state"],
                     "archived_by": space["archived_by"],
                     "archived_at": space["archived_at"],
+                    "hold": space["hold"],
                 }),
         "{} space link: {link}",
         space["state"]
@@ -643,11 +656,11 @@ macro_rules! __archived_write_cases {
             AnswerRequest => Refused(Case("archived_AnswerRequest")),
             ApprovePersonRequest => Refused(Case("archived_ApprovePersonRequest")),
             ApprovePersonalContextProposal => Refused(Case("archived_ApprovePersonalContextProposal")),
-            ApproveRequest => Refused(Case("archived_ApproveRequest")),
-            ArchiveSpace => Allowed(Case("archived_ArchiveSpace")),
+            ApproveRequest => Refused(Case("archived_ApproveRequest")); held,
+            ArchiveSpace => Allowed(Case("archived_ArchiveSpace")); held,
             AskApproval => Refused(Case("archived_ask_approval")),
             AskQuestion => Refused(Case("archived_ask_question")),
-            BindAgentSession => Refused(Case("archived_get_session_start")),
+            BindAgentSession => Refused(Case("archived_get_session_start")); held,
             CancelTask => Refused(Case("archived_CancelTask")),
             ChangeKnowledgeEntry => Refused(Case("archived_ChangeKnowledgeEntry")),
             ChangeLapsedClaims => Refused(Library("tenants archive scenario")),
@@ -657,9 +670,10 @@ macro_rules! __archived_write_cases {
             ChangePersonGrants => Unscoped("operates outside a single space"),
             ChangeProfile => Unscoped("operates outside a single space"),
             ChangeQuietFlags => Refused(Library("tenants archive scenario")),
-            ChangeSpace => Refused(Case("archived_ChangeSpace")),
+            ChangeSpace => Refused(Case("archived_ChangeSpace")); held,
+            ChangeSpaceHold => Allowed(Library("space_hold")),
             ChangeSpaceRoleCap => Allowed(Library("change_space_role_cap_updates_archived_memberships")),
-            ChangeTask => Refused(Case("archived_change_task")),
+            ChangeTask => Refused(Case("archived_change_task")); held,
             ChangeTenant => Unscoped("operates outside a single space"),
             ClaimTask => Refused(Case("archived_claim_task")),
             CompleteAgentFile => Refused(Library("agent_file_stores archive scenario")),
@@ -698,7 +712,7 @@ macro_rules! __archived_write_cases {
             EditComment => Refused(Case("archived_EditComment")),
             EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
             FinishTask => Refused(Case("archived_finish_task")),
-            JoinSpace => Refused(Library("named_agents archive scenario")),
+            JoinSpace => Refused(Library("named_agents archive scenario")); held,
             JoinSpaceAsOwner => Refused(Case("archived_JoinSpaceAsOwner")),
             LinkFile => Refused(Case("archived_link_file")),
             MarkInboxRead => Unscoped("operates outside a single space"),
@@ -707,21 +721,21 @@ macro_rules! __archived_write_cases {
             PassPersonRequest => Refused(Library("tenants archive scenario")),
             ProposePersonalContext => Refused(Case("archived_propose_personal_context")),
             RecordRequestPickup => Refused(Library("tenants archive scenario")),
-            RecordSpaceContextDelivery => Refused(Case("archived_RecordSpaceContextDelivery")),
+            RecordSpaceContextDelivery => Refused(Case("archived_RecordSpaceContextDelivery")); held,
             RefuseAgentFile => Refused(Library("agent_file_stores archive scenario")),
             RegisterAgentFile => Refused(Case("archived_upload_file")),
             RejectPersonRequest => Refused(Case("archived_RejectPersonRequest")),
             RemoveAgent => Refused(Case("archived_RemoveAgent")),
-            RemoveMember => Refused(Case("archived_RemoveMember")),
+            RemoveMember => Refused(Case("archived_RemoveMember")); held,
             RemovePerson => Unscoped("operates outside a single space"),
             RestoreSpace => Allowed(Case("archived_RestoreSpace")),
             ReturnTask => Refused(Case("archived_return_task")),
             ReviewTask => Refused(Case("archived_review_task")),
             RevisePersonRequest => Refused(Case("archived_revise_request")),
             RollBackKnowledgeEntry => Refused(Case("archived_RollBackKnowledgeEntry")),
-            RotateJoinCode => Refused(Case("archived_RotateJoinCode")),
+            RotateJoinCode => Refused(Case("archived_RotateJoinCode")); held,
             RuleKnowledge => Refused(Case("archived_RuleKnowledge")),
-            SetPersonalContext => Refused(Case("archived_set_personal_context")),
+            SetPersonalContext => Refused(Case("archived_set_personal_context")); held,
             StartTask => Refused(Case("archived_start_task")),
             SubmitPersonRequest => Refused(Case("archived_propose_knowledge")),
             VerifyTask => Refused(Case("archived_verify_task")),
@@ -729,7 +743,7 @@ macro_rules! __archived_write_cases {
             WithdrawRequest => Refused(Case("archived_withdraw_request")),
         }
     };
-    ($($operation:ident => $driver:expr),+ $(,)?) => {
+    ($($operation:ident => $driver:expr $(; $held:ident)?),+ $(,)?) => {
         fn archived_write_results(ledger: &$crate::IsolationLedger) -> ::anyhow::Result<()> {
             fn case(operation: ::lorebay_core::WriteOperation) -> $crate::ArchivedWriteCase {
                 use $crate::ArchivedWriteCase::{Allowed, Refused, Unscoped};
@@ -738,8 +752,15 @@ macro_rules! __archived_write_cases {
                     $(::lorebay_core::WriteOperation::$operation => $driver),+
                 }
             }
-            $(case(::lorebay_core::WriteOperation::$operation).check(stringify!($operation), ledger)?;)+
+            $(
+                let name = stringify!($operation);
+                case(::lorebay_core::WriteOperation::$operation).check(name, ledger)?;
+                $($crate::__archived_write_cases!($held ledger, name);)?
+            )+
             Ok(())
         }
+    };
+    (held $ledger:ident, $name:ident) => {
+        ::anyhow::ensure!($ledger.contains(&format!("case held_{}", $name)), "unexecuted hold case: {}", $name);
     };
 }

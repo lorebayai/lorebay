@@ -18,7 +18,7 @@ use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_channel, decision_outcome, live_database_now, option_label};
-use super::space_access::{READ_ROLES, SpaceRole, check_space, roles_in_spaces};
+use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::verdict_from_row;
 use super::tasks::ParentTask;
@@ -34,6 +34,7 @@ use crate::entity::{
     space_request_assignment as assignment, space_request_hold, space_task, space_task_verdict,
 };
 use crate::operation::OperationAccess;
+use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
     KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
@@ -507,7 +508,7 @@ pub(super) async fn project_requests_at(
             .map(|id| id.to_string()),
     );
     let names = people_names(handle.transaction(), tenant, &people).await?;
-    let (spaces, roles, tasks) = projection_context(handle, caller, rows).await?;
+    let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
     let agents = request_agents(handle, tenant, rows).await?;
     let vendor_marks = join_vendor_marks(handle, state, tenant, rows, now).await?;
@@ -526,6 +527,7 @@ pub(super) async fn project_requests_at(
         names: &names,
         roles: &roles,
         spaces: &spaces,
+        attached: &attached,
         tasks: &tasks,
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
@@ -650,6 +652,7 @@ struct RequestProjection<'a> {
     names: &'a HashMap<String, String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
+    attached: &'a HashMap<Uuid, Vec<Uuid>>,
     tasks: &'a HashMap<Uuid, space_task::Model>,
     verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     decline_tasks: &'a HashMap<Uuid, ParentTask>,
@@ -699,7 +702,7 @@ impl RequestProjection<'_> {
                 .map(|at| ApiTime(at.with_timezone(&Utc))),
             acknowledged: None,
             hand_offs: hand_offs(&history),
-            held_space_detail: None,
+            held_space_detail: self.held_space_detail(row),
             fold: None,
             agent_open_count: self.agent_open_count(row),
             task: self.task(row),
@@ -738,16 +741,43 @@ impl RequestProjection<'_> {
         })
     }
 
+    fn can_read_space(&self, id: Uuid) -> bool {
+        self.roles.get(&id).is_some_and(Option::is_some)
+    }
+
+    fn held_space_detail(&self, row: &space_person_request::Model) -> Option<String> {
+        if row.status != "pending" {
+            return None;
+        }
+        self.held_spaces(row)
+            .find_map(|(id, hold)| self.can_read_space(id).then(|| hold.sentence.clone()))
+    }
+
+    fn held_spaces(
+        &self,
+        row: &space_person_request::Model,
+    ) -> impl Iterator<Item = (Uuid, &crate::SpaceHold)> {
+        row.space_id
+            .into_iter()
+            .chain(self.attached.get(&row.id).into_iter().flatten().copied())
+            .filter_map(|id| Some((id, self.spaces.get(&id)?.hold.as_ref()?)))
+    }
+
     fn space_identity(
         &self,
         space_id: Option<Uuid>,
     ) -> Result<Option<SpaceIdentity>, PersonRequestError> {
         space_id
             .map(|id| {
-                self.spaces
+                let mut space = self
+                    .spaces
                     .get(&id)
                     .cloned()
-                    .ok_or(PersonRequestError::NotFound)
+                    .ok_or(PersonRequestError::NotFound)?;
+                if self.caller.is_some() && !self.can_read_space(id) {
+                    space.hold = None;
+                }
+                Ok(space)
             })
             .transpose()
     }
@@ -780,7 +810,7 @@ impl RequestProjection<'_> {
         may_decide: bool,
         proposals: &[KnowledgeProposal],
     ) -> Vec<RequestDecision> {
-        if row.status != "pending" {
+        if row.status != "pending" || self.held_spaces(row).next().is_some() {
             Vec::new()
         } else if row.kind == "result" {
             self.result_decisions(row)
@@ -1266,6 +1296,13 @@ impl RequestProjection<'_> {
         let Some(caller) = self.caller else {
             return Vec::new();
         };
+        if self
+            .spaces
+            .get(&child.space_id)
+            .is_some_and(|space| space.hold.is_some())
+        {
+            return Vec::new();
+        }
         let rule_change = super::knowledge_rules::is_rule_change(entry, child);
         let role = self.roles.get(&child.space_id).copied().flatten();
         let can_decide = !caller.is_agent()
@@ -1504,6 +1541,7 @@ type ProjectionContext = (
     HashMap<Uuid, SpaceIdentity>,
     HashMap<Uuid, Option<SpaceRole>>,
     HashMap<Uuid, space_task::Model>,
+    HashMap<Uuid, Vec<Uuid>>,
 );
 
 async fn request_agent_counts(
@@ -1542,9 +1580,19 @@ async fn projection_context(
     caller: Option<&Caller>,
     rows: &[space_person_request::Model],
 ) -> Result<ProjectionContext, PersonRequestError> {
+    let tenant_requests: Vec<_> = rows
+        .iter()
+        .filter(|row| row.space_id.is_none())
+        .map(|row| row.id)
+        .collect();
+    let mut attached = HashMap::<_, Vec<_>>::new();
+    for (_, request, space) in pending_attachments(handle.transaction(), &tenant_requests).await? {
+        attached.entry(request).or_default().push(space);
+    }
     let space_ids: Vec<Uuid> = rows
         .iter()
         .filter_map(|row| row.space_id)
+        .chain(attached.values().flatten().copied())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -1562,16 +1610,17 @@ async fn projection_context(
     }
     let roles = match caller {
         Some(caller)
-            if !rows
-                .iter()
-                .all(|row| super::person_request_withdraw::asking_join(caller, row)) =>
+            if !caller.is_agent()
+                || !rows
+                    .iter()
+                    .all(|row| super::person_request_withdraw::asking_join(caller, row)) =>
         {
             space_roles(handle, caller, &space_ids).await?
         }
         _ => space_ids.iter().map(|id| (*id, None)).collect(),
     };
     let tasks = request_tasks(handle, rows).await?;
-    Ok((spaces, roles, tasks))
+    Ok((spaces, roles, tasks, attached))
 }
 
 async fn space_roles(
@@ -1581,7 +1630,7 @@ async fn space_roles(
 ) -> Result<HashMap<Uuid, Option<SpaceRole>>, PersonRequestError> {
     let mut roles: HashMap<Uuid, Option<SpaceRole>> =
         space_ids.iter().map(|id| (*id, None)).collect();
-    for (space, role) in roles_in_spaces(handle.transaction(), caller, space_ids).await? {
+    for (space, role) in readable_space_roles(handle.transaction(), caller, space_ids).await? {
         roles.insert(space, Some(role));
     }
     Ok(roles)

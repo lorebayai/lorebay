@@ -22,7 +22,7 @@ pub async fn setup() -> (Server, Value) {
 }
 
 pub fn active_team_identity(server: &Server) -> Value {
-    json!({"id":server.space_id(), "name":"Team", "slug":"team", "state":"active", "archived_at":null, "archived_by":null})
+    json!({"id":server.space_id(), "name":"Team", "slug":"team", "state":"active", "archived_at":null, "archived_by":null, "hold":null})
 }
 
 pub async fn body(response: Response, status: StatusCode) -> Value {

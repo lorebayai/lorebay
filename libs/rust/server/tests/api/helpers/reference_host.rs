@@ -115,7 +115,20 @@ struct ReferenceHost {
     org: OnceLock<(OrgHandle, PersonHandle)>,
 }
 
+lorebay_testkit::__fixture_space_hold!();
+
 impl FixtureHost for ReferenceHost {
+    fn set_space_hold<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        space_id: Option<Uuid>,
+        hold: Option<(&'a str, &'a str)>,
+    ) -> LocalBoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            set_fixture_hold(self.process.database_url(), tenant_id, space_id, hold).await
+        })
+    }
+
     fn setup_links(&self) -> SetupLinks {
         SetupLinks::Offered
     }

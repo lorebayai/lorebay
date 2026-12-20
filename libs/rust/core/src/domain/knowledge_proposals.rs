@@ -29,6 +29,7 @@ use crate::entity::{
     space_knowledge_version as version,
 };
 use crate::operation::OperationAccess;
+use crate::repository::active_space_holds;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta,
     PublishedFolderEntryRow,
@@ -385,6 +386,7 @@ struct HydrateLookups {
     agents: HashMap<Uuid, String>,
     marks: HashMap<Uuid, AgentVendorMark>,
     current_rule_chars: u64,
+    held: bool,
 }
 
 fn validate_batch_filter(raw: String) -> Result<String, PersonRequestError> {
@@ -878,7 +880,11 @@ async fn load_lookups(
     let marks = state
         .agent_vendor_marks(transaction, require_stored_id(tenant_id)?, &ids.agents, now)
         .await?;
+    let held = !active_space_holds(transaction, [(require_stored_id(tenant_id)?, space_id)])
+        .await?
+        .is_empty();
     Ok(HydrateLookups {
+        held,
         proposals,
         entries,
         versions,
@@ -1121,7 +1127,7 @@ fn build_review(
         change,
         delivered_whole,
         proposed_by: build_proposer(child, lookups)?,
-        decisions: build_decisions(child, &hash, rights),
+        decisions: build_decisions(child, &hash, rights, lookups.held),
     };
     assemble_review(row, child, entry, parts)
 }
@@ -1405,7 +1411,11 @@ fn build_decisions(
     child: &proposal::Model,
     hash: &str,
     rights: ApprovalRights,
+    held: bool,
 ) -> Vec<RequestDecision> {
+    if held {
+        return Vec::new();
+    }
     let mut decisions = Vec::new();
     if let ApprovalRights::Approvable { rule_change } = rights {
         decisions.push(proposal_decision(

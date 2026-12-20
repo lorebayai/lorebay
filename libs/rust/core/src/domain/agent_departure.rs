@@ -22,6 +22,7 @@ use crate::entity::{
     space_task,
 };
 use crate::operation::{OperationAccess, object_refs};
+use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, DepartureSpaces, KnowledgeProposalRepository, KnowledgeRepository,
     MemberRepository, PersonRepository, PersonRequestRepository, RequestHoldRepository,
@@ -32,7 +33,6 @@ use crate::{
     EventKind, FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal, RefusalKind,
     ServerWordPlace, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference, States,
     TARGET_PUBLIC_ID, TenantError, WorkTransition, Write, WriteOperation, lock_tenant_for_write,
-    open_space,
 };
 
 /// Complete effects within the requested membership scope.
@@ -378,6 +378,7 @@ async fn withdraw_departing_host_joins(
     if check_requests.is_empty() {
         return Ok(());
     }
+    sync_request_attachments(write, &check_requests).await?;
     close_unblocked_host_requests(write, tenant, check_requests, input, actor).await?;
     Ok(())
 }
@@ -1096,10 +1097,12 @@ impl DepartureRows {
             .chain(self.tasks.iter().map(|row| row.space_id))
             .chain(self.requests.iter().filter_map(|row| row.space_id))
             .collect();
-        for space in spaces {
-            open_space(write, space, SpaceEntry::Other).await?;
-        }
-        Ok(())
+        super::space_state::open_spaces(
+            write,
+            &spaces.into_iter().collect::<Vec<_>>(),
+            SpaceEntry::Other,
+        )
+        .await
     }
 
     fn returns(&self, task: &space_task::Model) -> bool {
@@ -1354,8 +1357,13 @@ async fn record_departure_flags(
     for row in final_rows {
         if let Some(before) = tasks.iter().find(|before| before.id == row.id) {
             let pause = episodes.get(&row.space_id).unwrap_or(&empty);
-            let before = flags(before, now, pause, task_claim(before, now, pause, timers)?);
-            let after = flags(&row, now, pause, task_claim(&row, now, pause, timers)?);
+            let before = flags(
+                before,
+                now,
+                pause,
+                task_claim(before, now, pause, timers.1)?,
+            );
+            let after = flags(&row, now, pause, task_claim(&row, now, pause, timers.1)?);
             record_flag_change(
                 write,
                 tenant,
@@ -1725,7 +1733,13 @@ async fn locked_sponsored_removal(
     require_sponsored_removal_permission(write, &fresh_caller, &member, person.name, &space.name)
         .await?;
     write.check_planned_space(space.id)?;
-    crate::open_space(write, space.id, crate::SpaceEntry::Other).await?;
+    super::space_state::open_spaces_for(
+        write,
+        &[space.id],
+        crate::SpaceEntry::Other,
+        Some(&fresh_caller),
+    )
+    .await?;
     Ok((
         super::spaces::space_identity(write.transaction(), &space.id.to_string()).await?,
         member,
@@ -1883,16 +1897,28 @@ async fn replay_agent_removal(
                         id: input.agent.clone(),
                         name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
                     },
-                    space: super::spaces::space_identity(
-                        handle.transaction(),
-                        &space.id.to_string(),
-                    )
-                    .await?,
+                    space: removal_replay_space(handle.transaction(), caller, space.id).await?,
                     effects,
                 })
             },
         )
         .await
+}
+
+async fn removal_replay_space(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space: Uuid,
+) -> Result<super::SpaceIdentity, AgentMembershipError> {
+    let mut identity = super::spaces::space_identity(transaction, &space.to_string()).await?;
+    if identity.hold.is_some()
+        && super::space_access::readable_space_roles(transaction, caller, &[space])
+            .await?
+            .is_empty()
+    {
+        identity.hold = None;
+    }
+    Ok(identity)
 }
 
 async fn removal_input(

@@ -16,6 +16,7 @@ use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{member, space, space_agent_approval, space_person_request};
 use crate::operation::{OperationAccess, OperationHandle, object_refs};
+use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
     SpaceRepository,
@@ -331,6 +332,11 @@ pub async fn admit_named_agent(
         agent,
     );
     lock_join_waiters(write.transaction(), caller, &waiter_ids).await?;
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build();
+    members.lock_space(&found).await?;
+    let locked_hold = lock_held_request(write.transaction(), agent, prepared_hold).await?;
     let space = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -340,11 +346,6 @@ pub async fn admit_named_agent(
     if space.join_code != input.code {
         return Err(AgentMembershipError::InvalidCode);
     }
-    let members = MemberRepository::builder()
-        .connection(write.transaction())
-        .build();
-    members.share_space(&found).await?;
-    let locked_hold = lock_held_request(write.transaction(), agent, prepared_hold).await?;
     let existing = require_sponsor_member(
         write.transaction(),
         caller,
@@ -416,12 +417,7 @@ async fn lock_held_request(
                         && row.requester_agent_id == Some(agent)
                         && row.waits_on == observed.waits_on
                 })
-                .ok_or_else(|| {
-                    AgentMembershipError::Internal(anyhow::anyhow!(
-                        "held join request {} is no longer valid",
-                        observed.id
-                    ))
-                })?,
+                .ok_or(SpaceAccessError::StalePlan)?,
         ),
         None => None,
     };
@@ -580,9 +576,12 @@ async fn lock_rename_memberships(
     if ids != current.iter().map(|row| row.id).collect() {
         return Err(SpaceAccessError::StalePlan.into());
     }
-    for id in affected {
-        crate::open_space(write, id, crate::SpaceEntry::Other).await?;
-    }
+    super::space_state::open_spaces(
+        write,
+        &affected.into_iter().collect::<Vec<_>>(),
+        crate::SpaceEntry::Other,
+    )
+    .await?;
     Ok(member_ids)
 }
 
@@ -1651,6 +1650,7 @@ async fn attach_or_open_host_request(
         );
         repo.insert_many(vec![row]).await?;
     }
+    sync_request_attachments(write, &[request_id]).await?;
     Ok(())
 }
 

@@ -1,14 +1,27 @@
+use std::collections::{BTreeSet, HashMap};
+
 use uuid::Uuid;
 
 use crate::domain::stored::stored_id;
 use crate::entity::space;
-use crate::repository::SpaceRepository;
-use crate::{SpaceAccessError, SpaceRole, Write, WriteOperation, lock_tenant_for_write};
+use crate::repository::{SpaceRepository, active_space_holds};
+use crate::{
+    Caller, SpaceAccessError, SpaceHold, SpaceRole, Write, WriteOperation, lock_tenant_for_write,
+};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum ArchiveRule {
     Allowed,
     OwnerOnly,
+    Private,
+    Refuse,
+    Through,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum HoldRule {
+    Allowed,
+    LeadOnly,
     Private,
     Refuse,
     Through,
@@ -43,8 +56,101 @@ pub async fn open_space(
     };
     lock_tenant_for_write(write.transaction(), &tenant).await?;
     let space = spaces.by_id(&id).await?.ok_or(SpaceAccessError::NotFound)?;
-    open_locked_space(write, &tenant, &space, entry)?;
+    let hold = space_hold_at(write.transaction(), &space).await?;
+    open_locked_space(write, &tenant, &space, hold.as_ref(), entry)?;
     Ok(space)
+}
+
+pub(crate) async fn space_hold_at<C: sea_orm::ConnectionTrait>(
+    connection: &C,
+    space: &space::Model,
+) -> Result<Option<SpaceHold>, sea_orm::DbErr> {
+    Ok(
+        active_space_holds(connection, [(space.tenant_id, space.id)])
+            .await?
+            .remove(&space.id),
+    )
+}
+
+pub(crate) async fn open_spaces(
+    write: &Write<'_>,
+    ids: &[Uuid],
+    entry: SpaceEntry,
+) -> Result<(), SpaceAccessError> {
+    open_spaces_for(write, ids, entry, None).await
+}
+
+pub(super) async fn open_spaces_for(
+    write: &Write<'_>,
+    ids: &[Uuid],
+    entry: SpaceEntry,
+    caller: Option<&Caller>,
+) -> Result<(), SpaceAccessError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let repo = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let tenants = match write.caller() {
+        Some(caller) => BTreeSet::from([caller.tenant_id.clone()]),
+        None => repo
+            .by_ids(ids.iter().map(ToString::to_string).collect())
+            .await?
+            .into_iter()
+            .map(|space| space.tenant_id.to_string())
+            .collect(),
+    };
+    for tenant in &tenants {
+        lock_tenant_for_write(write.transaction(), tenant).await?;
+    }
+    let mut spaces: HashMap<_, _> = repo
+        .by_ids(ids.iter().map(ToString::to_string).collect())
+        .await?
+        .into_iter()
+        .map(|space| (space.id, space))
+        .collect();
+    let holds = active_space_holds(
+        write.transaction(),
+        spaces.values().map(|row| (row.tenant_id, row.id)),
+    )
+    .await?;
+    for id in ids.iter().copied().collect::<BTreeSet<_>>() {
+        let row = spaces.remove(&id).ok_or(SpaceAccessError::NotFound)?;
+        let tenant = row.tenant_id.to_string();
+        if !tenants.contains(&tenant) {
+            return Err(SpaceAccessError::NotFound);
+        }
+        match open_locked_space(write, &tenant, &row, holds.get(&id), entry) {
+            Err(SpaceAccessError::Held { reason, sentence }) => {
+                return match caller {
+                    Some(caller) => visible_hold_refusal(write, caller, ids, &holds).await,
+                    None => Err(SpaceAccessError::Held { reason, sentence }),
+                };
+            }
+            result => result?,
+        }
+    }
+    Ok(())
+}
+
+async fn visible_hold_refusal(
+    write: &Write<'_>,
+    caller: &Caller,
+    ids: &[Uuid],
+    holds: &HashMap<Uuid, SpaceHold>,
+) -> Result<(), SpaceAccessError> {
+    let blocked: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| holds.contains_key(id))
+        .collect();
+    let roles =
+        super::space_access::readable_space_roles(write.transaction(), caller, &blocked).await?;
+    Err(blocked
+        .iter()
+        .find(|id| roles.contains_key(id))
+        .map_or(SpaceAccessError::NotFound, |id| holds[id].refusal()))
 }
 
 /// Checks a space loaded under a tenant lock that excludes archive and restore.
@@ -52,6 +158,7 @@ pub(super) fn open_locked_space(
     write: &Write<'_>,
     tenant: &str,
     space: &space::Model,
+    active_hold: Option<&SpaceHold>,
     entry: SpaceEntry,
 ) -> Result<(), SpaceAccessError> {
     if Some(space.tenant_id) != stored_id(tenant) {
@@ -66,6 +173,11 @@ pub(super) fn open_locked_space(
             space: space.name.clone(),
         });
     }
+    if let Some(hold) = active_hold
+        && !allows_held(write.current_operation(), entry)
+    {
+        return Err(hold.refusal());
+    }
     write.mark_space_open(space.id)?;
     Ok(())
 }
@@ -76,7 +188,11 @@ pub(super) async fn open_job_space(
 ) -> Result<bool, SpaceAccessError> {
     match open_space(write, space, SpaceEntry::Job).await {
         Ok(_) => Ok(true),
-        Err(SpaceAccessError::Archived { .. } | SpaceAccessError::NotFound) => Ok(false),
+        Err(
+            SpaceAccessError::Archived { .. }
+            | SpaceAccessError::Held { .. }
+            | SpaceAccessError::NotFound,
+        ) => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -96,6 +212,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangePerson
         | ChangePersonGrants
         | ChangeProfile
+        | ChangeSpaceHold
         | ChangeTenant
         | CreateAccount
         | CreateAgentSignIn
@@ -203,5 +320,132 @@ const fn allows_archived(operation: Option<WriteOperation>, entry: SpaceEntry) -
         }
         ArchiveRule::Refuse => false,
         ArchiveRule::Allowed | ArchiveRule::Through => true,
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive write-operation registry keeps every operation explicit"
+)]
+pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
+    use WriteOperation::*;
+    match operation {
+        AddExportContents
+        | AddPerson
+        | ChangeNotificationSettings
+        | ChangePerson
+        | ChangePersonGrants
+        | ChangeProfile
+        | ChangeSpaceHold
+        | ChangeTenant
+        | CreateAccount
+        | CreateAgentSignIn
+        | CreateCliSignIn
+        | CreateConfirmLink
+        | CreateSession
+        | CreateSetupLink
+        | CreateTenant
+        | DeleteAccount
+        | DeleteExpiredAuthorizationCodes
+        | DeleteExpiredConsentHandOffs
+        | DeleteExpiredDeviceSignInRequests
+        | DeleteExpiredSignIns
+        | DeleteReadyExports
+        | DeleteReplacedRefreshTokens
+        | DeleteSession
+        | DeleteTenant
+        | DeleteUnusedClients
+        | DisconnectAgent
+        | DisconnectSignIn
+        | EndAbandonedStores
+        | MarkInboxRead
+        | MarkUnusedAgentSignIn
+        | RemovePerson => HoldRule::Through,
+        ArchiveSpace
+        | BindAgentSession
+        | ChangeSpaceRoleCap
+        | CreateExport
+        | RecordSpaceContextDelivery
+        | RemoveMember => HoldRule::Allowed,
+        DeleteAgentFile => HoldRule::LeadOnly,
+        ApprovePersonalContextProposal
+        | DeclinePersonalContextProposal
+        | DeletePersonalContext
+        | ProposePersonalContext
+        | SetPersonalContext
+        | SubmitPersonRequest => HoldRule::Private,
+        AcceptTask
+        | AddCheckpoint
+        | AddComment
+        | AddMember
+        | AddRequestReminders
+        | AnswerRequest
+        | ApprovePersonRequest
+        | ApproveRequest
+        | AskApproval
+        | AskQuestion
+        | CancelTask
+        | ChangeKnowledgeEntry
+        | ChangeLapsedClaims
+        | ChangeMember
+        | ChangeQuietFlags
+        | ChangeSpace
+        | ChangeTask
+        | ClaimTask
+        | CompleteAgentFile
+        | CreateKnowledgeEntry
+        | CreateSpace
+        | CreateTask
+        | DeclineAgent
+        | DeclineRequest
+        | DeclineTask
+        | DeleteComment
+        | DeleteKnowledgeEntry
+        | DeleteTask
+        | EditComment
+        | FinishTask
+        | JoinSpace
+        | JoinSpaceAsOwner
+        | LinkFile
+        | OkAgent
+        | PassPersonRequest
+        | RecordRequestPickup
+        | RefuseAgentFile
+        | RegisterAgentFile
+        | RejectPersonRequest
+        | RemoveAgent
+        | RestoreSpace
+        | ReturnTask
+        | ReviewTask
+        | RevisePersonRequest
+        | RollBackKnowledgeEntry
+        | RotateJoinCode
+        | RuleKnowledge
+        | StartTask
+        | VerifyTask
+        | WithdrawPersonRequest
+        | WithdrawRequest => HoldRule::Refuse,
+    }
+}
+
+const fn allows_held(operation: Option<WriteOperation>, entry: SpaceEntry) -> bool {
+    let Some(operation) = operation else {
+        return false;
+    };
+    match hold_rule(operation) {
+        HoldRule::Allowed | HoldRule::Through => true,
+        HoldRule::LeadOnly => matches!(
+            entry,
+            SpaceEntry::Target(SpaceRole::Owner | SpaceRole::Admin)
+        ),
+        HoldRule::Private => {
+            matches!(entry, SpaceEntry::Private(_))
+                && matches!(
+                    operation,
+                    WriteOperation::DeclinePersonalContextProposal
+                        | WriteOperation::DeletePersonalContext
+                )
+        }
+        HoldRule::Refuse => false,
     }
 }

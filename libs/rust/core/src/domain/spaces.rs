@@ -96,6 +96,10 @@ pub enum SpaceInputError {
     Empty(&'static str),
     #[error("An agent joins as contributor or viewer.")]
     InvalidAgentRole,
+    #[error("Use 1 to 100 ASCII letters, digits, periods, underscores or hyphens.")]
+    InvalidHoldReason,
+    #[error("Must not contain control characters.")]
+    InvalidHoldSentence,
     #[error(
         "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG}."
     )]
@@ -116,6 +120,8 @@ impl SpaceInputError {
             Self::Empty(field) | Self::NulByte(field) | Self::TooManyChars(field, _) => field,
             Self::InvalidSlug | Self::SlugRequired => "slug",
             Self::InvalidAgentRole => "agent_role",
+            Self::InvalidHoldReason => "reason",
+            Self::InvalidHoldSentence => "sentence",
             Self::NoChanges => "body",
         }
     }
@@ -123,7 +129,11 @@ impl SpaceInputError {
     pub const fn field_code(&self) -> &'static str {
         match self {
             Self::Empty(_) | Self::NoChanges | Self::SlugRequired => "required",
-            Self::InvalidAgentRole | Self::InvalidSlug | Self::NulByte(_) => "invalid",
+            Self::InvalidAgentRole
+            | Self::InvalidHoldReason
+            | Self::InvalidHoldSentence
+            | Self::InvalidSlug
+            | Self::NulByte(_) => "invalid",
             Self::TooManyChars(_, _) => "too_long",
         }
     }
@@ -213,6 +223,8 @@ pub struct Space {
     pub archived_by: Option<String>,
     #[builder(default = None)]
     pub archived_at: Option<ApiTime>,
+    #[builder(default = None)]
+    pub hold: Option<crate::SpaceHold>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -320,6 +332,7 @@ async fn build_spaces(
                 state: identity.state.clone(),
                 archived_by: identity.archived_by.clone(),
                 archived_at: identity.archived_at,
+                hold: identity.hold.clone(),
             })
         })
         .collect()
@@ -396,6 +409,8 @@ pub struct SpaceIdentity {
     pub archived_by: Option<String>,
     #[builder(default = None)]
     pub archived_at: Option<ApiTime>,
+    #[builder(default = None)]
+    pub hold: Option<crate::SpaceHold>,
 }
 
 impl AuthorizedSpace {
@@ -1492,21 +1507,22 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ApproveRequest, ArchiveSpace, AskApproval, AskQuestion, BindAgentSession, CancelTask,
         ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings,
         ChangePerson, ChangePersonGrants, ChangeProfile, ChangeQuietFlags, ChangeSpace,
-        ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount,
-        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateKnowledgeEntry,
-        CreateSession, CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
-        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteComment, DeleteExpiredAuthorizationCodes,
-        DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
-        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
-        DeleteReplacedRefreshTokens, DeleteSession, DeleteTask, DeleteTenant, DeleteUnusedClients,
-        DisconnectAgent, DisconnectSignIn, EditComment, EndAbandonedStores, FinishTask, JoinSpace,
-        JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkUnusedAgentSignIn, OkAgent,
-        PassPersonRequest, ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery,
-        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveMember,
-        RemovePerson, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetPersonalContext, StartTask,
-        SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        ChangeSpaceHold, ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask,
+        CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink,
+        CreateExport, CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace,
+        CreateTask, CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest,
+        DeclineTask, DeleteAccount, DeleteAgentFile, DeleteComment,
+        DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
+        DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
+        DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn,
+        EditComment, EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile,
+        MarkInboxRead, MarkUnusedAgentSignIn, OkAgent, PassPersonRequest, ProposePersonalContext,
+        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson, RestoreSpace, ReturnTask,
+        ReviewTask, RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        WithdrawRequest,
     };
     match operation {
         ArchiveSpace | RestoreSpace => {
@@ -1579,6 +1595,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | ChangePersonGrants
         | ChangeProfile
         | ChangeQuietFlags
+        | ChangeSpaceHold
         | ChangeSpaceRoleCap
         | ChangeTask
         | ChangeTenant

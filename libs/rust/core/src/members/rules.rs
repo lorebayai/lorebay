@@ -11,6 +11,7 @@ use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_routing::{
     PlannedRoster, pass_ineligible_requests, preview_passing_requests,
 };
+use crate::domain::space_state::space_hold_at;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::{
     PersonalContextScope, delete_revision_private_rows, erase_personal_context,
@@ -824,7 +825,13 @@ async fn mutation_target(
     if authorized.role != SpaceRole::Owner && owner_change {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    open_space(write, target.space_id, SpaceEntry::Target(authorized.role)).await?;
+    let space = open_space(write, target.space_id, SpaceEntry::Target(authorized.role)).await?;
+    if write.current_operation() == Some(WriteOperation::RemoveMember)
+        && target.account_id.to_string() == caller.person_id()
+        && let Some(hold) = space_hold_at(transaction, &space).await?
+    {
+        return Err(hold.refusal().into());
+    }
     if target.role == "owner" && role != Some(SpaceRole::Owner) {
         let owners = MemberRepository::builder()
             .connection(transaction)

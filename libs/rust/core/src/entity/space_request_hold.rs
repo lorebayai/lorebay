@@ -25,6 +25,7 @@ pub struct Model {
     pub beaten_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub app_created_at: DateTimeWithTimeZone,
+    pub resume_lease_ms: i64,
     pub updated_at: DateTimeWithTimeZone,
 }
 

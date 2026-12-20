@@ -689,7 +689,7 @@ fn assert_mcp_revision_record(
     let mut expected = with_millis(web_record.clone());
     expected["space"] = json!({
         "id": server.space_id(), "slug": "team", "name": "Team",
-        "state": "active", "archived_by": null, "archived_at": null,
+        "state": "active", "archived_by": null, "archived_at": null, "hold": null,
     });
     expected["from_task_id"] = from_task_id.clone();
     expected["was_outdated"] = json!(was_outdated);

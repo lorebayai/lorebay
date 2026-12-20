@@ -87,10 +87,8 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
 
     pub async fn lock_spaces(&self, spaces: &[Uuid]) -> Result<(), DbErr> {
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            // Space IDs then membership IDs give all departure writers the same lock order.
             Entity::find()
                 .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-                .order_by_asc(Column::SpaceId)
                 .order_by_asc(Column::Id)
                 .lock_exclusive()
                 .all(self.connection)

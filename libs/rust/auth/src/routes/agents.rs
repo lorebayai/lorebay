@@ -936,7 +936,7 @@ async fn readable_control(
     Ok(result)
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/join",operation_id="join_space",params(("namespace"=String,Path),("space"=String,Path)),request_body=JoinRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=JoinResponse),(status=202,body=JoinResponse),(status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/join",operation_id="join_space",params(("namespace"=String,Path),("space"=String,Path)),request_body=JoinRequest,responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=JoinResponse),(status=202,body=JoinResponse),(status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))))]
 pub(crate) async fn join(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -1024,7 +1024,7 @@ fn no_store_header() -> [(header::HeaderName, &'static str); 1] {
         (status = 202, body = OkAgentWaitingResponse),
         (status = 403, description = "caller.person_only or access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "agent.not_waiting; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "agent.not_waiting; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
     ),
 )]
@@ -1061,7 +1061,7 @@ pub(crate) async fn approve(
         (status = 200, body = DeclinedAgentResponse),
         (status = 403, description = "caller.person_only or access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "agent.not_waiting; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "agent.not_waiting; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
     ),
 )]

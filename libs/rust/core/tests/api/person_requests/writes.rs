@@ -1,3 +1,4 @@
+use crate::space_hold::hold_for_review;
 use futures_util::future::try_join_all;
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
@@ -950,6 +951,8 @@ async fn admins_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     grants(fixture, &fixture.person, Some("first")).await?;
     grants(fixture, &fixture.person, Some("fallback")).await?;
     grants(fixture, &fixture.person, Some("fallback")).await?;
+    let scope = lorebay_core::SpaceHoldScope::Tenant;
+    hold_for_review(&fixture.state, &fixture.person.tenant_id, scope).await?;
     let records = Records::default();
     let state = fixture.recording_state(&records);
     let depart = async || {
@@ -987,6 +990,7 @@ async fn admins_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(departed.grants.takes_ownerless.is_none());
     assert_takeover_events(fixture, &records, &[bob.clone(), carol.clone()]).await?;
     assert_returned_person_has_no_grant(fixture).await?;
+    lorebay_core::change_space_hold(&fixture.state, &fixture.person.tenant_id, scope, None).await?;
     remaining_owner_keeps_ownership(fixture, &bob, &carol).await
 }
 

@@ -70,6 +70,7 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
             settings["release"]["comments"] = json!(true);
             settings["identity"]["sign_up"] = json!("open");
             settings["identity"]["issuers"] = json!([issuer.settings()]);
+            settings["identity"]["registration_rate_limit"] = json!(100);
         },
         None,
     )
@@ -160,7 +161,35 @@ struct DaemonHost {
     issuer: TestIssuer,
 }
 
+lorebay_testkit::__fixture_space_hold!();
+
 impl FixtureHost for DaemonHost {
+    fn set_space_hold<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        space_id: Option<Uuid>,
+        hold: Option<(&'a str, &'a str)>,
+    ) -> LocalBoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            set_fixture_hold(
+                self.server.directory.database_url().unwrap_or_else(|| {
+                    format!(
+                        "sqlite:{}",
+                        self.server
+                            .directory
+                            .path()
+                            .join("data/lorebay.sqlite3")
+                            .display()
+                    )
+                }),
+                tenant_id,
+                space_id,
+                hold,
+            )
+            .await
+        })
+    }
+
     fn setup_links(&self) -> SetupLinks {
         SetupLinks::Unavailable
     }

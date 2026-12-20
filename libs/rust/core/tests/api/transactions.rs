@@ -1,3 +1,4 @@
+use crate::space_hold::review_hold;
 use anyhow::Context;
 use lorebay_core::{
     CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, TaskEnding, TaskFinishInput,
@@ -927,6 +928,7 @@ async fn check_space_state_serialization(fixture: &Fixture) -> anyhow::Result<()
     timed.rollback().await?;
     writer.commit().await?;
 
+    verify_hold_commit_gate(fixture).await?;
     let archiver = fixture.database.begin().await?;
     state
         .run_write_in_transaction(&archiver, async |write| {
@@ -964,6 +966,37 @@ async fn check_space_state_serialization(fixture: &Fixture) -> anyhow::Result<()
         result.err().context("archived write must fail")?.code(),
         "space.archived"
     );
+    Ok(())
+}
+
+async fn verify_hold_commit_gate(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{SpaceHoldScope::Tenant, change_space_hold, change_space_hold_in};
+    let (state, tenant) = (&fixture.state, &fixture.person.tenant_id);
+    let hold = fixture.database.begin().await?;
+    state
+        .run_write_in_transaction(&hold, async |write| {
+            change_space_hold_in(write, tenant, Tenant, Some(review_hold())).await
+        })
+        .await?;
+    let timed = short_lock_transaction(fixture).await?;
+    let attempt = async |write: &mut lorebay_core::Write<'_>| {
+        create_task(write, &fixture.agent, SPACE, title("Review follow-up")).await
+    };
+    let blocked = state
+        .run_write_in_transaction(&timed, attempt)
+        .await
+        .err()
+        .context("write waits for the hold")?;
+    assert!(blocked.to_string().contains("lock timeout"), "{blocked}");
+    timed.rollback().await?;
+    hold.commit().await?;
+    let error = state
+        .run_write(attempt)
+        .await
+        .err()
+        .context("held write must fail")?;
+    assert_eq!(error.code(), "space.held");
+    change_space_hold(state, tenant, Tenant, None).await?;
     Ok(())
 }
 

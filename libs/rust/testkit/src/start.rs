@@ -7,6 +7,7 @@ use anyhow::Result;
 use futures_util::future::LocalBoxFuture;
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::TwoTenants;
 
@@ -96,6 +97,13 @@ pub trait FixtureHost: Send + Sync {
         namespace: &'a OrgHandle,
         kind: AuthKind,
     ) -> LocalBoxFuture<'a, Result<TokenHandle>>;
+
+    fn set_space_hold<'a>(
+        &'a self,
+        tenant_id: &'a str,
+        space_id: Option<Uuid>,
+        hold: Option<(&'a str, &'a str)>,
+    ) -> LocalBoxFuture<'a, Result<()>>;
 
     fn finish(self: Box<Self>) -> LocalBoxFuture<'static, Result<()>>;
 }

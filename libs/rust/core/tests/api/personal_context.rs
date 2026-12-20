@@ -1,6 +1,7 @@
 mod backup_restore;
 mod propose_knowledge;
 
+use crate::space_hold::hold_for_review;
 use std::env;
 use std::error::Error;
 use std::sync::Arc;
@@ -1083,9 +1084,17 @@ async fn assert_decline_and_approve_edges(fix: &Fixture, h: &Harness) {
     assert!(Pc(&nj, SPACE).no(p, r, id2).await.is_err());
     assert!(Pc(&nj, SPACE).ok(p, r, id2).await.is_err());
 
+    use lorebay_core::{SpaceHoldScope::Tenant, change_space_hold};
+    hold_for_review(&h.state, &p.tenant_id, Tenant)
+        .await
+        .unwrap();
+    pc_err(pc.ok(p, r, id2), "space.held").await;
     let dec = pc.no(p, r, id2).await.unwrap();
     assert_eq!(&dec.revision, r);
     assert_eq!(pc.get(p).await.proposals, Some(vec![]));
+    change_space_hold(&h.state, &p.tenant_id, Tenant, None)
+        .await
+        .unwrap();
     pc_err(pc.ok(p, r, id2), "not_found.generic").await;
     pc_err(pc.no(p, r, id2), "not_found.generic").await;
 
@@ -1458,6 +1467,13 @@ async fn delete_archived_context(h: &Harness, revision: &str) {
         context.get(&h.person).await.text.as_deref(),
         Some("Keep private")
     );
+    hold_for_review(
+        &h.state,
+        &h.person.tenant_id,
+        lorebay_core::SpaceHoldScope::Tenant,
+    )
+    .await
+    .unwrap();
     context.del(&h.person, revision).await.unwrap();
     let deleted = context.get(&h.person).await;
     assert!(deleted.text.is_none() && deleted.proposals == Some(vec![]));

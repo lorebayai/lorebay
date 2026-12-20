@@ -106,7 +106,10 @@ mod short_link;
 mod space;
 mod space_agent_delivery;
 mod space_hold;
-pub(crate) use space_hold::{app_hold_episodes, delete_hold_history};
+pub(crate) use space_hold::{
+    active_holds, active_space_holds, app_hold_episodes, delete_hold_history, pending_attachments,
+    request_hold_episodes, sync_request_attachments,
+};
 mod space_slug;
 mod task;
 mod task_result;

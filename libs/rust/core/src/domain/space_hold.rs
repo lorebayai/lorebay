@@ -1,9 +1,256 @@
 use chrono::{DateTime, Duration, Utc};
+use lorebay_http::ApiTime;
+use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+use serde::Serialize;
+use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::request_decide::live_database_now;
+use super::stored::{stored_id, stored_time};
+use crate::entity::space_hold as hold;
+use crate::operation::object_refs;
+use crate::repository::{SpaceRepository, active_holds};
+use crate::{
+    LibraryState, SpaceAccessError, SpaceError, SpaceInputError, TenantError, Write,
+    WriteOperation, lock_tenant_for_space_state, require_live_tenant,
+};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder, utoipa::ToSchema)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceHold {
+    pub reason: String,
+    pub sentence: String,
+    pub set_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceHoldInput {
+    pub reason: String,
+    pub sentence: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SpaceHoldScope {
+    Space(Uuid),
+    Tenant,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceHoldResult {
+    pub hold: Option<SpaceHold>,
+    pub effective_hold: Option<SpaceHold>,
+    pub changed: bool,
+}
+
+impl From<hold::Model> for SpaceHold {
+    fn from(row: hold::Model) -> Self {
+        Self {
+            reason: row.reason,
+            sentence: row.sentence,
+            set_at: ApiTime(row.set_at.to_utc()),
+        }
+    }
+}
+
+impl SpaceHold {
+    pub(crate) fn refusal(&self) -> SpaceAccessError {
+        SpaceAccessError::Held {
+            reason: self.reason.clone(),
+            sentence: self.sentence.clone(),
+        }
+    }
+}
+
+/// Sets, changes or lifts the Host's hold in a single write.
+pub async fn change_space_hold(
+    state: &LibraryState,
+    tenant_id: &str,
+    scope: SpaceHoldScope,
+    hold: Option<SpaceHoldInput>,
+) -> Result<SpaceHoldResult, SpaceError> {
+    state
+        .run_write(async |write| change_space_hold_in(write, tenant_id, scope, hold).await)
+        .await
+}
+
+pub async fn change_space_hold_in(
+    write: &mut Write<'_>,
+    tenant_id: &str,
+    scope: SpaceHoldScope,
+    hold: Option<SpaceHoldInput>,
+) -> Result<SpaceHoldResult, SpaceError> {
+    let hold = hold.map(validate_hold).transpose()?;
+    write.begin_server_operation_as(WriteOperation::ChangeSpaceHold)?;
+    let tenant = stored_id(tenant_id).ok_or(TenantError::NotFound)?;
+    let space = match scope {
+        SpaceHoldScope::Tenant => None,
+        SpaceHoldScope::Space(id) => Some(id),
+    };
+    require_live_tenant(write.transaction(), tenant_id).await?;
+    check_hold_scope(write, tenant, space).await?;
+    write.check_tenant(tenant_id)?;
+    if let Some(id) = space {
+        write.check_space(&id.to_string())?;
+    }
+    lock_tenant_for_space_state(write.transaction(), tenant_id).await?;
+    check_hold_scope(write, tenant, space).await?;
+    let mut holds = active_holds(write.transaction(), [tenant], space).await?;
+    let before = holds.remove(&(tenant, space));
+    let tenant_hold = holds.remove(&(tenant, None)).map(SpaceHold::from);
+    let unchanged = match (&before, &hold) {
+        (None, None) => true,
+        (Some(row), Some(input)) => row.reason == input.reason && row.sentence == input.sentence,
+        _ => false,
+    };
+    let active = if unchanged {
+        write.finish_without_record();
+        before
+    } else {
+        let after = save_hold(write, (tenant, space), before.clone(), hold).await?;
+        let refs = match space {
+            Some(id) => object_refs("space", id, Some(id)),
+            None => object_refs("tenant", tenant, None),
+        };
+        write.record_metadata(
+            WriteOperation::ChangeSpaceHold,
+            tenant_id,
+            vec![refs],
+            [
+                ("before".into(), event_hold(before.as_ref())),
+                ("after".into(), event_hold(after.as_ref())),
+                (
+                    "reason".into(),
+                    json!(after.as_ref().or(before.as_ref()).map(|row| &row.reason)),
+                ),
+            ]
+            .into(),
+        );
+        after
+    };
+    let hold = active.map(SpaceHold::from);
+    Ok(SpaceHoldResult {
+        effective_hold: tenant_hold.or_else(|| hold.clone()),
+        hold,
+        changed: !unchanged,
+    })
+}
+
+fn validate_hold(mut input: SpaceHoldInput) -> Result<SpaceHoldInput, SpaceInputError> {
+    if !(1..=100).contains(&input.reason.len())
+        || !input
+            .reason
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err(SpaceInputError::InvalidHoldReason);
+    }
+    crate::TextSanitizer::new().clean(&mut input.sentence, "space hold sentence");
+    input.sentence = input.sentence.trim().to_owned();
+    if input.sentence.is_empty() {
+        return Err(SpaceInputError::Empty("sentence"));
+    }
+    if input.sentence.chars().any(char::is_control) {
+        return Err(SpaceInputError::InvalidHoldSentence);
+    }
+    if input.sentence.chars().count() > 500 {
+        return Err(SpaceInputError::TooManyChars("sentence", 500));
+    }
+    Ok(input)
+}
+
+async fn check_hold_scope(
+    write: &Write<'_>,
+    tenant: Uuid,
+    space: Option<Uuid>,
+) -> Result<(), SpaceError> {
+    if let Some(id) = space {
+        SpaceRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_id(&id.to_string())
+            .await?
+            .filter(|row| row.tenant_id == tenant)
+            .ok_or(TenantError::NotFound)?;
+    }
+    Ok(())
+}
+
+async fn save_hold(
+    write: &Write<'_>,
+    (tenant, space): (Uuid, Option<Uuid>),
+    before: Option<hold::Model>,
+    input: Option<SpaceHoldInput>,
+) -> Result<Option<hold::Model>, SpaceError> {
+    let now = stored_time(write.now_millis()?)?;
+    let tx = write.transaction();
+    let db_now = live_database_now(tx).await?.fixed_offset();
+    match (before, input) {
+        (Some(row), Some(input)) => {
+            let revision = row.revision + 1;
+            let mut active = row.into_active_model();
+            active.reason = Set(input.reason);
+            active.sentence = Set(input.sentence);
+            active.revision = Set(revision);
+            active.set_at = Set(now);
+            active.updated_at = Set(now);
+            Ok(Some(active.update(tx).await?))
+        }
+        (Some(row), None) => {
+            let mut active = row.into_active_model();
+            active.ended_at = Set(Some(now));
+            active.db_ended_at = Set(Some(db_now));
+            active.restart_lease_ms = Set(Some(
+                i64::try_from(write.task_timers().claim_lease.as_millis())
+                    .map_err(anyhow::Error::from)?,
+            ));
+            active.updated_at = Set(now);
+            active.update(tx).await?;
+            Ok(None)
+        }
+        (None, Some(input)) => Ok(Some(
+            hold::ActiveModel {
+                id: Set(Uuid::now_v7()),
+                tenant_id: Set(tenant),
+                space_id: Set(space),
+                reason: Set(input.reason),
+                sentence: Set(input.sentence),
+                revision: Set(1),
+                set_at: Set(now),
+                started_at: Set(now),
+                db_started_at: Set(db_now),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            }
+            .insert(tx)
+            .await?,
+        )),
+        (None, None) => Ok(None),
+    }
+}
+
+fn event_hold(row: Option<&hold::Model>) -> Value {
+    json!({
+        "held": row.is_some(),
+        "reason": row.map(|row| &row.reason),
+        "revision": row.map(|row| row.revision),
+        "set_at": row.map(|row| ApiTime(row.set_at.to_utc())),
+    })
+}
 
 pub(crate) type Episode = (DateTime<Utc>, Option<DateTime<Utc>>);
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct HoldEpisodes(Vec<Episode>);
+pub(crate) struct HoldEpisodes(Vec<HoldEpisode>);
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HoldEpisode {
+    pub span: Episode,
+    pub restart: Option<(DateTime<Utc>, i64)>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EffectivePick {
@@ -26,35 +273,52 @@ pub(crate) struct EffectiveClaim {
 }
 
 impl HoldEpisodes {
-    pub fn new(mut intervals: Vec<Episode>) -> Self {
-        intervals.retain(|(start, end)| end.is_none_or(|end| end >= *start));
-        intervals.sort_unstable_by_key(|(start, _)| *start);
-        let mut union: Vec<Episode> = Vec::new();
-        for (start, end) in intervals {
-            if let Some((_, previous_end)) = union.last_mut() {
-                match *previous_end {
-                    None => break,
-                    Some(previous) if previous >= start => {
-                        *previous_end = end.map(|end| end.max(previous));
-                        continue;
-                    }
-                    Some(_) => {}
-                }
+    pub fn new(intervals: Vec<Episode>) -> Self {
+        Self::with_restarts(
+            intervals
+                .into_iter()
+                .map(|span| HoldEpisode {
+                    span,
+                    restart: None,
+                })
+                .collect(),
+        )
+    }
+
+    pub fn with_restarts(mut intervals: Vec<HoldEpisode>) -> Self {
+        intervals.retain(|row| row.span.1.is_none_or(|end| end >= row.span.0));
+        intervals.sort_unstable_by_key(|row| row.span.0);
+        let mut union: Vec<HoldEpisode> = Vec::new();
+        for row in intervals {
+            let Some(previous) = union.last_mut() else {
+                union.push(row);
+                continue;
+            };
+            let Some(end) = previous.span.1 else {
+                break;
+            };
+            if row.span.0 > end {
+                union.push(row);
+            } else if row.span.1.is_none()
+                || (row.span.1, row.restart) > (previous.span.1, previous.restart)
+            {
+                previous.span.1 = row.span.1;
+                previous.restart = row.restart;
             }
-            union.push((start, end));
         }
         Self(union)
     }
 
     pub fn is_held(&self) -> bool {
-        self.0.last().is_some_and(|(_, end)| end.is_none())
+        self.0.last().is_some_and(|row| row.span.1.is_none())
     }
 
     pub fn active_elapsed(&self, since: i64, now: i64) -> i64 {
         let paused: i64 = self
             .0
             .iter()
-            .map(|(start, end)| {
+            .map(|row| {
+                let (start, end) = row.span;
                 let start = since.max(start.timestamp_millis());
                 let end = end.map_or(now, |end| now.min(end.timestamp_millis()));
                 (end - start).max(0)
@@ -65,7 +329,8 @@ impl HoldEpisodes {
 
     fn add_active(&self, since: DateTime<Utc>, duration: Duration) -> Option<DateTime<Utc>> {
         let mut finish = since + duration;
-        for &(start, end) in &self.0 {
+        for row in &self.0 {
+            let (start, end) = row.span;
             if finish <= start {
                 break;
             }
@@ -106,7 +371,8 @@ pub(crate) fn effective_pick_deadline(
     db_now: DateTime<Utc>,
 ) -> EffectivePick {
     let mut effective_deadline = deadline_at;
-    for &(start, end) in &db_episodes.0 {
+    for row in &db_episodes.0 {
+        let (start, end) = row.span;
         if end.is_some_and(|end| end <= created_at) {
             continue;
         }
@@ -132,10 +398,11 @@ pub(crate) fn effective_pick_deadline(
 pub(super) fn effective_claim(
     app_episodes: &HoldEpisodes,
     (mut started_at, mut lapses_at): (DateTime<Utc>, DateTime<Utc>),
-    (lease, grace): (Duration, Duration),
+    grace: Duration,
     now: DateTime<Utc>,
 ) -> EffectiveClaim {
-    for &(start, end) in &app_episodes.0 {
+    for row in &app_episodes.0 {
+        let (start, end) = row.span;
         if end.is_some_and(|end| end <= started_at) {
             continue;
         }
@@ -150,8 +417,10 @@ pub(super) fn effective_claim(
                 grace_ends_at: None,
             };
         };
-        lapses_at = lapses_at.max(lift + lease);
-        started_at = lift;
+        if let Some((_, millis)) = row.restart {
+            lapses_at = lift + Duration::milliseconds(millis);
+            started_at = lift;
+        }
     }
     EffectiveClaim {
         started_at,
@@ -213,9 +482,17 @@ mod tests {
         ];
         for (spans, started, lapses, now, effective, lapsed, grace) in cases {
             let claim = effective_claim(
-                &episodes(&spans),
+                &HoldEpisodes::with_restarts(
+                    spans
+                        .iter()
+                        .map(|&(start, end)| HoldEpisode {
+                            span: (at(start), end.map(at)),
+                            restart: end.map(|end| (at(end), 30_000)),
+                        })
+                        .collect(),
+                ),
                 (at(started), at(lapses)),
-                (Duration::seconds(30), Duration::seconds(24)),
+                Duration::seconds(24),
                 at(now),
             );
             assert_eq!(claim.lapses_at, at(effective));

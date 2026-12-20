@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use sea_orm::{DbErr, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::json;
 use thiserror::Error;
@@ -10,9 +10,10 @@ use super::agent_departure::end_sponsored_work_in_spaces;
 use super::request_routing::{PlannedRoster, pass_ineligible_requests, preview_passing_requests};
 use super::space_state::{SpaceEntry, open_locked_space};
 use super::stored::stored_time;
-use crate::entity::{member, space_person};
+use crate::entity::{member, space, space_person};
 use crate::members::{PersonMemberRoles, assign_owners, parse_role, successor_people};
 use crate::operation::object_refs;
+use crate::repository::active_space_holds;
 use crate::repository::{MemberRepository, PersonRepository, SpaceRepository};
 use crate::{
     AgentMembershipEffect, AgentRemovalPreview, CallerError, PassingRequestsPreview, Person,
@@ -283,14 +284,12 @@ async fn plan_cap_change(
         .build()
         .all(tenant)
         .await?;
-    let mut space_rows: BTreeMap<_, _> = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_ids(ids.iter().map(ToString::to_string).collect())
-        .await?
-        .into_iter()
-        .map(|space| (space.id, space))
-        .collect();
+    let mut space_rows = cap_space_rows(transaction, &ids).await?;
+    let holds = active_space_holds(
+        transaction,
+        space_rows.values().map(|space| (space.tenant_id, space.id)),
+    )
+    .await?;
     let mut spaces = Vec::new();
     for (id, members) in roster
         .chunk_by(|a, b| a.space_id == b.space_id)
@@ -302,7 +301,8 @@ async fn plan_cap_change(
         let space = space_rows
             .remove(&id)
             .ok_or_else(|| DbErr::Type("Missing space for membership".into()))?;
-        open_locked_space(write, tenant, &space, SpaceEntry::Other).map_err(anyhow::Error::from)?;
+        open_locked_space(write, tenant, &space, holds.get(&id), SpaceEntry::Other)
+            .map_err(anyhow::Error::from)?;
         let from = parse_role(&member.role)?;
         let roles = roles_under_cap(person, member)?;
         let successors = if from == SpaceRole::Owner && roles.authorized() != SpaceRole::Owner {
@@ -336,6 +336,20 @@ fn roles_under_cap(
     } else {
         PersonMemberRoles::of(person, parse_role(&member.own_role)?)
     }
+}
+
+async fn cap_space_rows(
+    transaction: &DatabaseTransaction,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, space::Model>, DbErr> {
+    Ok(SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(ids.iter().map(ToString::to_string).collect())
+        .await?
+        .into_iter()
+        .map(|space| (space.id, space))
+        .collect())
 }
 
 async fn preview_change(

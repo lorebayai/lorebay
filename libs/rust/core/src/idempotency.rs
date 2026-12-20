@@ -94,6 +94,20 @@ where
     }
 }
 
+/// Reruns a write from a fresh transaction after a stale request lock plan.
+pub async fn run_retrying_write<T, E, F: Future<Output = Result<T, E>>>(
+    write: impl Fn() -> F,
+    is_stale: impl Fn(&E) -> bool,
+) -> Result<T, E> {
+    for _ in 0..3 {
+        match write().await {
+            Err(error) if is_stale(&error) => (),
+            result => return result,
+        }
+    }
+    write().await
+}
+
 enum Exit<E> {
     Failed(E),
     Repeated(RecordedOutcome),
