@@ -13,18 +13,32 @@ use super::{
 
 pub(crate) const SPACES_REMOVED: &str = "spaces.removed";
 
-pub(super) fn types() -> [NotificationType; 2] {
+pub(super) fn types() -> [NotificationType; 3] {
     [
-        ("spaces.added", "member.added", SpaceNotice::Added),
-        (SPACES_REMOVED, "member.removed", SpaceNotice::Removed),
+        ("spaces.added", &["member.added"][..], SpaceNotice::Added),
+        (
+            SPACES_REMOVED,
+            &["member.removed"][..],
+            SpaceNotice::Removed,
+        ),
+        (
+            "spaces.joined_through_reach",
+            &["member.joined", "member.changed"][..],
+            SpaceNotice::JoinedThroughReach,
+        ),
     ]
-    .map(|(key, moment, notice)| {
+    .map(|(key, moments, notice)| {
         NotificationType::builder()
             .key(key)
             .class(NotificationClass::Activity { category: None })
             .update_kind(Some(UpdateKind::Space))
             .email(EmailRule::Never)
-            .moments(BTreeMap::from([(moment.into(), vec![1])]))
+            .moments(
+                moments
+                    .iter()
+                    .map(|&moment| (moment.into(), vec![1]))
+                    .collect::<BTreeMap<_, _>>(),
+            )
             .handler(Arc::new(notice))
             .build()
     })
@@ -33,11 +47,17 @@ pub(super) fn types() -> [NotificationType; 2] {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SpaceNotice {
     Added,
+    JoinedThroughReach,
     Removed,
 }
 
 impl TypeHandler for SpaceNotice {
     fn fields(&self, event: &Event) -> Option<Fields> {
+        if *self == Self::JoinedThroughReach
+            && event.metadata.get("reach") != Some(&Value::Bool(true))
+        {
+            return None;
+        }
         let mut fields = BTreeMap::from([
             (SPACE_ID.into(), json!(event.refs.space_id?)),
             (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
@@ -88,6 +108,13 @@ impl TypeHandler for SpaceNotice {
                 }
                 Some(RenderedText::sentence(words, None))
             }
+            Self::JoinedThroughReach => Some(RenderedText::sentence(
+                format!(
+                    "{} joined {space} as an Owner through reach into every space",
+                    actor.unwrap_or("Someone")
+                ),
+                None,
+            )),
         }
     }
 }

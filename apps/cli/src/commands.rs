@@ -35,21 +35,15 @@ pub(crate) async fn run(
 ) -> Result<Outcome> {
     let mut store = Store::from_environment()?;
     store.namespace = namespace;
+    let mode = if json {
+        OutputMode::Json
+    } else {
+        OutputMode::Human
+    };
     match command {
         Command::Audit { command } => audit::run(command, &store, json).await,
         Command::AgentFile { command } => agent_files::run(command, &store).await,
-        Command::Context { command } => {
-            context::run(
-                command,
-                &store,
-                if json {
-                    OutputMode::Json
-                } else {
-                    OutputMode::Human
-                },
-            )
-            .await
-        }
+        Command::Context { command } => context::run(command, &store, mode).await,
         Command::Knowledge { command } => knowledge::run(command, &store).await,
         Command::Login {
             server,
@@ -59,21 +53,10 @@ pub(crate) async fn run(
             device::login(&store, &server, no_browser).await?;
             Ok(Outcome::completion("Signed in."))
         }
-        Command::Member { command } => {
-            space_members::run(
-                command,
-                &store,
-                if json {
-                    OutputMode::Json
-                } else {
-                    OutputMode::Human
-                },
-            )
-            .await
-        }
+        Command::Member { command } => space_members::run(command, &store, mode).await,
         Command::Open { link, space } => open::run(&store, &link, space.as_deref()).await,
         Command::PersonRequest { command } => person_requests::run(command, &store).await,
-        Command::Space { command } => spaces::run(command, &store).await,
+        Command::Space { command } => spaces::run(command, &store, mode).await,
         Command::Task { command } => tasks::run(command, &store).await,
         Command::Unsupported(arguments) => Err(unsupported(&arguments)),
         Command::Person { command } => users::run(command, &store).await,

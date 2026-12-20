@@ -34,7 +34,7 @@ pub fn assert_space_member(output: &Output, mode: &str, role: &str) {
     if mode == "json" {
         assert_eq!(
             body(output),
-            json!({"outcome":"done", "type": "human", "username": SECOND_USERNAME, "name":SECOND_USERNAME, "role": role, "space_role_cap":null})
+            json!({"outcome":"done", "type": "human", "username": SECOND_USERNAME, "name":SECOND_USERNAME, "role": role, "space_role_cap":null, "through_reach":false})
         );
     } else {
         assert_eq!(

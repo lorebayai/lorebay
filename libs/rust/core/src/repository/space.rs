@@ -1,14 +1,17 @@
-use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockType, Query};
+use sea_orm::sea_query::{Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, RelationTrait,
+    QueryOrder, QuerySelect, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::knowledge::{collated, keyword_condition};
+use super::member::reader_active_spaces;
 use crate::domain::stored::stored_id;
 use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::space_slug;
+use crate::{MembershipPosition, TaskKeyword};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -30,6 +33,33 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .all(self.connection)
             .await
+    }
+
+    pub async fn outside_page(
+        &self,
+        (tenant, person): (&str, Uuid),
+        after: Option<MembershipPosition<'_>>,
+        limit: u64,
+        q: Option<&TaskKeyword>,
+    ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
+        let query = Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Name])
+            .column(space_slug::Column::Slug)
+            .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(space_slug::Column::RetainedAt.is_null())
+            .filter(Column::Id.not_in_subquery(reader_active_spaces(person)));
+        space_page_query(
+            self.connection.get_database_backend(),
+            query,
+            after,
+            limit,
+            q,
+        )?
+        .into_tuple()
+        .all(self.connection)
+        .await
     }
 
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
@@ -151,4 +181,34 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
     }
+}
+
+pub(super) fn space_page_query<E: EntityTrait>(
+    backend: DbBackend,
+    mut query: Select<E>,
+    after: Option<MembershipPosition<'_>>,
+    limit: u64,
+    q: Option<&TaskKeyword>,
+) -> Result<Select<E>, DbErr> {
+    if let Some(q) = q {
+        let name = (Entity, Column::Name).into_column_ref();
+        for word in q.as_str().split_whitespace() {
+            query = query.filter(keyword_condition(backend, word, [name.clone()]));
+        }
+    }
+    let name = collated(backend, Expr::col((Entity, Column::Name)));
+    if let Some(after) = after {
+        let id = stored_id(after.space_id).ok_or_else(|| DbErr::Type("Invalid space ID".into()))?;
+        query = query.filter(
+            Cond::any().add(name.clone().gt(after.space_name)).add(
+                Cond::all()
+                    .add(name.clone().eq(after.space_name))
+                    .add(Column::Id.gt(id)),
+            ),
+        );
+    }
+    Ok(query
+        .order_by_asc(name)
+        .order_by_asc(Column::Id)
+        .limit(limit))
 }

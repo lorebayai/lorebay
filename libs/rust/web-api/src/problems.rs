@@ -347,6 +347,19 @@ impl From<SpaceMemberError> for ApiProblem {
             }
             SpaceMemberError::InvalidCursor => invalid_cursor().into(),
             SpaceMemberError::InvalidPageSize(_) => invalid_limit().into(),
+            SpaceMemberError::JoinPreview { space_name } => {
+                let mut problem = validation_failed(vec![
+                    InvalidField::builder()
+                        .field("confirm")
+                        .code("required")
+                        .detail("Confirm joining as an Owner.")
+                        .build(),
+                ]);
+                problem.preview = Some(vec![PreviewItem::Line(format!(
+                    "{space_name}'s Owners and Admins are told you joined as an Owner."
+                ))]);
+                problem.into()
+            }
             SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, error.to_string()),
             SpaceMemberError::NotFound => Self::not_found(),
             SpaceMemberError::UserNotFound => Self::new(MEMBER_NOT_IN_TENANT, error.to_string()),

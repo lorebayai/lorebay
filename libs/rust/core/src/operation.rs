@@ -2176,6 +2176,7 @@ pub enum WriteOperation {
     EndAbandonedStores,
     FinishTask,
     JoinSpace,
+    JoinSpaceAsOwner,
     LinkFile,
     MarkInboxRead,
     MarkUnusedAgentSignIn,

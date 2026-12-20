@@ -264,6 +264,10 @@ macro_rules! isolation_sweep {
             EndAbandonedStores => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             FinishTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish"),
             JoinSpace => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            JoinSpaceAsOwner => $crate::IsolationWriteDriver::Http(
+                "POST",
+                "/v1/namespaces/{namespace}/spaces/{space}/join-as-owner",
+            ),
             LinkFile => $crate::IsolationWriteDriver::Tool("link_file"),
             MarkInboxRead => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/inbox/mark-read"),
             MarkUnusedAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),

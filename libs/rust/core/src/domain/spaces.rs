@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
-use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use lorebay_types::{CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
 use serde::Serialize;
 use thiserror::Error;
@@ -18,7 +18,7 @@ use super::pagination::{
 use super::short_links::{LinkKind, reserve_link_token, short_link_address};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
-    check_space, roles_in_spaces,
+    check_space, roles_in_spaces, tenant_space,
 };
 use super::space_slug::{
     SETTINGS_SLUG, checked_slug, claim_space_slug, rename_space_slug, slug_from_name,
@@ -204,6 +204,35 @@ pub struct Space {
     pub created_at: i64,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum ListedSpace {
+    Found(FoundSpace),
+    Member(Space),
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FoundSpace {
+    pub id: String,
+    pub slug: String,
+    pub namespace: SpaceNamespace,
+    pub name: String,
+    pub visibility: &'static str,
+}
+
+impl FoundSpace {
+    fn new((id, name, slug): (Uuid, String, String), namespace: SpaceNamespace) -> Self {
+        Self {
+            id: id.to_string(),
+            slug,
+            namespace,
+            name,
+            visibility: "private",
+        }
+    }
+}
+
 pub(crate) async fn build_space(
     transaction: &DatabaseTransaction,
     settings: &LibrarySettings,
@@ -234,14 +263,7 @@ async fn build_spaces(
     if items.is_empty() {
         return Ok(Vec::new());
     }
-    let tenant = tenants_by_id(transaction, from_ref(&tenant_id.to_owned()))
-        .await?
-        .remove(tenant_id)
-        .ok_or(TenantError::NotFound)?;
-    let namespace = SpaceNamespace {
-        id: tenant.id,
-        slug: tenant.slug,
-    };
+    let namespace = space_namespace(transaction, tenant_id).await?;
     let space_ids: Vec<Uuid> = items.iter().map(|item| item.space.id).collect();
     let counts = space_counts_by_id(transaction, tenant_id, &space_ids).await?;
     let space_role_cap = SpaceRoleCap::of(caller_person);
@@ -272,6 +294,20 @@ async fn build_spaces(
             }
         })
         .collect())
+}
+
+async fn space_namespace(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+) -> Result<SpaceNamespace, SpaceError> {
+    let tenant = tenants_by_id(transaction, from_ref(&tenant_id.to_owned()))
+        .await?
+        .remove(tenant_id)
+        .ok_or(TenantError::NotFound)?;
+    Ok(SpaceNamespace {
+        id: tenant.id,
+        slug: tenant.slug,
+    })
 }
 
 async fn space_counts_by_id(
@@ -463,6 +499,123 @@ pub async fn list_spaces(
     q: Option<&TaskKeyword>,
 ) -> Result<Page<Space>, SpaceError> {
     space_page(state, caller, options, q, "list_spaces").await
+}
+
+/// Lists memberships first, then private space identities for a person with reach.
+pub async fn list_spaces_with_reach(
+    state: &LibraryState,
+    caller: &Caller,
+    options: PageOptions,
+    q: Option<&TaskKeyword>,
+) -> Result<Page<ListedSpace>, SpaceError> {
+    options.validate()?;
+    let scope = serde_json::to_string(&(&caller.tenant_id, q.map(TaskKeyword::as_str)))
+        .map_err(anyhow::Error::from)?;
+    let hash = sha256_hex(&scope);
+    let member_binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
+    let found_binding = cursor_binding(format!("spaces-reach:{hash}"), CURSOR_VERSION, caller);
+    let found_position = options
+        .cursor
+        .as_deref()
+        .and_then(|cursor| decode_keyset_cursor(&found_binding, cursor).ok());
+    state
+        .run_read(caller, "list_spaces", CallTarget::None, async |handle| {
+            let limit = options.page_size;
+            let (mut items, next_cursor) = if found_position.is_some() {
+                handle.check_live_tenant(&caller.tenant_id).await?;
+                (Vec::new(), None)
+            } else {
+                let position = space_position(&member_binding, &options)?;
+                let page = space_page_in(
+                    state,
+                    handle,
+                    caller,
+                    (options, q, "list_spaces"),
+                    (&member_binding, position),
+                )
+                .await?;
+                (
+                    page.items.into_iter().map(ListedSpace::Member).collect(),
+                    page.next_cursor,
+                )
+            };
+            if next_cursor.is_some() {
+                return Ok(Page { items, next_cursor });
+            }
+            if !has_reach(handle.transaction(), caller).await? {
+                if found_position.is_some() {
+                    return Err(SpaceError::InvalidCursor);
+                }
+                return Ok(Page { items, next_cursor });
+            }
+            let remaining = limit - items.len() as u64;
+            let found = found_space_page(
+                handle,
+                caller,
+                remaining,
+                q,
+                (&found_binding, found_position),
+            )
+            .await?;
+            items.extend(found.items);
+            Ok(Page {
+                items,
+                next_cursor: found.next_cursor,
+            })
+        })
+        .await
+}
+
+async fn found_space_page(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    limit: u64,
+    q: Option<&TaskKeyword>,
+    (binding, position): (&CursorBinding, Option<KeysetPosition>),
+) -> Result<Page<ListedSpace>, SpaceError> {
+    let after = match position {
+        None => None,
+        Some(position) => match position.sort_key {
+            SortKey::Integer(0) if position.id.is_nil() => None,
+            SortKey::Text(name) if validate_chars("name", &name, SPACE_NAME_MAX_CHARS).is_ok() => {
+                Some((name, position.id.to_string()))
+            }
+            _ => return Err(SpaceError::InvalidCursor),
+        },
+    };
+    let person = require_stored_id(caller.person_id())?;
+    let mut found = SpaceRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .outside_page(
+            (&caller.tenant_id, person),
+            after.as_ref().map(|(name, id)| MembershipPosition {
+                space_name: name,
+                space_id: id,
+            }),
+            limit + 1,
+            q,
+        )
+        .await?;
+    let has_more = found.len() as u64 > limit;
+    found.truncate(limit as usize);
+    let next_cursor = has_more.then(|| {
+        let (key, id) = found.last().map_or_else(
+            || (SortKey::Integer(0), Uuid::nil()),
+            |(id, name, _)| (SortKey::Text(name.clone()), *id),
+        );
+        encode_keyset(binding, key, id)
+    });
+    let mut items = Vec::new();
+    if !found.is_empty() {
+        let namespace = space_namespace(handle.transaction(), &caller.tenant_id).await?;
+        items.extend(
+            found
+                .into_iter()
+                .map(|space| ListedSpace::Found(FoundSpace::new(space, namespace.clone()))),
+        );
+    }
+    Ok(Page { items, next_cursor })
 }
 
 /// Reads spaces while composing the agent's allowed session-start response.
@@ -701,6 +854,89 @@ pub async fn read_space(
         .await
 }
 
+/// Reads a membership record, or only the space's identity for a person with reach outside it.
+pub async fn get_space_with_reach(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+) -> Result<ListedSpace, SpaceError> {
+    match read_space(state, caller, slug).await {
+        Ok(space) => return Ok(ListedSpace::Member(space)),
+        Err(SpaceError::Access(SpaceAccessError::NotFound)) if !caller.is_agent() => {}
+        Err(error) => return Err(error),
+    }
+    state
+        .run_read(
+            caller,
+            "get_space",
+            CallTarget::Space(slug),
+            async |handle| {
+                handle.check_live_tenant(&caller.tenant_id).await?;
+                let transaction = handle.transaction();
+                if !has_reach(transaction, caller).await? {
+                    return Err(SpaceAccessError::NotFound.into());
+                }
+                let (space, slug) = tenant_space(transaction, caller, slug).await?;
+                let namespace = space_namespace(transaction, &caller.tenant_id).await?;
+                Ok(ListedSpace::Found(FoundSpace::new(
+                    (space.id, space.name, slug),
+                    namespace,
+                )))
+            },
+        )
+        .await
+}
+
+async fn has_reach(transaction: &DatabaseTransaction, caller: &Caller) -> Result<bool, DbErr> {
+    if caller.is_agent() {
+        return Ok(false);
+    }
+    Ok(PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .is_some_and(|person| person.removed_at.is_none() && person.reach))
+}
+
+async fn reach_space(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    slug: &str,
+) -> Result<Uuid, SpaceError> {
+    caller.person()?;
+    handle.check_live_tenant(&caller.tenant_id).await?;
+    let transaction = handle.transaction();
+    let (space, _) = tenant_space(transaction, caller, slug).await?;
+    let is_member = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_space_and_account(&space.id.to_string(), caller.person_id())
+        .await?
+        .is_some();
+    if is_member || has_reach(transaction, caller).await? {
+        Ok(space.id)
+    } else {
+        Err(SpaceAccessError::NotFound.into())
+    }
+}
+
+/// Resolves a join target for an active member or a person with reach.
+pub async fn resolve_reach_space(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+) -> Result<String, SpaceError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::JoinSpaceAsOwner,
+            CallTarget::Space(slug),
+            async |handle| Ok(reach_space(handle, caller, slug).await?.to_string()),
+        )
+        .await
+}
+
 pub async fn change_space(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -816,6 +1052,13 @@ pub async fn authorize_repeat(
         .run_read(caller, operation, target, async |handle| {
             let roles = match repeat_roles(caller, operation)? {
                 RepeatAccess::Roles(roles) => roles,
+                RepeatAccess::Reach => {
+                    let CallTarget::Space(slug) = target else {
+                        return Err(SpaceAccessError::NotFound.into());
+                    };
+                    reach_space(handle, caller, slug).await?;
+                    return Ok(());
+                }
                 RepeatAccess::PersonalContext(action) => {
                     return super::personal_context::authorize_personal_context_repeat(
                         state, handle, caller, action, target,
@@ -845,29 +1088,38 @@ pub async fn authorize_repeat(
                 .await
                 .map_err(SpaceError::from);
             }
-            let space = match target {
-                CallTarget::Space(space) => Some(space.to_owned()),
-                _ => space_of_target(handle.transaction(), caller, target)
-                    .await?
-                    .map(|space| space.id),
-            };
-            if let Some(space) = space {
-                let authorized =
-                    check_space(OperationAccess::Read(handle), caller, &space, roles).await?;
-                if operation == WriteOperation::CancelTask {
-                    authorize_cancel_repeat(handle, caller, target, authorized.role).await?;
-                }
-                if matches!(
-                    operation,
-                    WriteOperation::ChangeTask | WriteOperation::FinishTask
-                ) && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
-                {
-                    authorize_task_change_repeat(handle, caller, target).await?;
-                }
-            }
-            Ok(())
+            authorize_roles_repeat(handle, caller, operation, target, roles).await
         })
         .await
+}
+
+async fn authorize_roles_repeat(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    target: CallTarget<'_>,
+    roles: &[SpaceRole],
+) -> Result<(), SpaceError> {
+    let space = match target {
+        CallTarget::Space(space) => Some(space.to_owned()),
+        _ => space_of_target(handle.transaction(), caller, target)
+            .await?
+            .map(|space| space.id),
+    };
+    if let Some(space) = space {
+        let authorized = check_space(OperationAccess::Read(handle), caller, &space, roles).await?;
+        if operation == WriteOperation::CancelTask {
+            authorize_cancel_repeat(handle, caller, target, authorized.role).await?;
+        }
+        if matches!(
+            operation,
+            WriteOperation::ChangeTask | WriteOperation::FinishTask
+        ) && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
+        {
+            authorize_task_change_repeat(handle, caller, target).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn authorize_task_change_repeat(
@@ -1152,6 +1404,7 @@ pub async fn create_space_for_agent(
 
 enum RepeatAccess {
     PersonalContext(super::personal_context::PersonalContextAction),
+    Reach,
     Roles(&'static [SpaceRole]),
 }
 
@@ -1174,12 +1427,12 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
         DeletePersonalContext, DeleteReplacedRefreshTokens, DeleteSession, DeleteTask,
         DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, EndAbandonedStores,
-        FinishTask, JoinSpace, LinkFile, MarkInboxRead, MarkUnusedAgentSignIn, OkAgent,
-        PassPersonRequest, ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery,
-        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveMember,
-        RemovePerson, ReturnTask, ReviewTask, RevisePersonRequest, RollBackKnowledgeEntry,
-        RotateJoinCode, RuleKnowledge, SetPersonalContext, StartTask, SubmitPersonRequest,
-        VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkUnusedAgentSignIn,
+        OkAgent, PassPersonRequest, ProposePersonalContext, RecordRequestPickup,
+        RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
+        RemoveAgent, RemoveMember, RemovePerson, ReturnTask, ReviewTask, RevisePersonRequest,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetPersonalContext, StartTask,
+        SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
@@ -1213,6 +1466,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         MarkInboxRead => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
+        }
+        JoinSpaceAsOwner => {
+            caller.person()?;
+            Ok(RepeatAccess::Reach)
         }
         WithdrawRequest => Ok(RepeatAccess::Roles(READ_ROLES)),
         ApprovePersonalContextProposal => Ok(RepeatAccess::PersonalContext(

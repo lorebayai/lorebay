@@ -91,6 +91,8 @@ pub enum SpaceMemberError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    #[error("Confirm joining as an Owner.")]
+    JoinPreview { space_name: String },
     #[error("Make someone else Owner first.")]
     LastOwner,
     #[error("Space member not found")]
@@ -107,6 +109,7 @@ pub struct SpaceMember {
     pub name: String,
     pub role: SpaceRole,
     pub space_role_cap: Option<SpaceRoleCap>,
+    pub through_reach: bool,
     pub agent_name: Option<String>,
     pub agent_id: Option<String>,
 }
@@ -185,6 +188,7 @@ pub struct SpaceMemberGroup {
     pub person: SpaceMemberPerson,
     pub role: SpaceRole,
     pub space_role_cap: Option<SpaceRoleCap>,
+    pub through_reach: bool,
     pub joined_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub former: Option<SpaceMemberFormer>,
@@ -325,7 +329,10 @@ pub async fn add_space_member_in(
         &caller.tenant_id,
         vec![object_refs("person", person_id, Some(space_id))],
     );
-    Ok((member_addition(account, role, true), person_id))
+    Ok((
+        member_addition(person_member(account, role, roles.through_reach()), true),
+        person_id,
+    ))
 }
 
 pub async fn change_space_member_role(
@@ -393,7 +400,7 @@ pub async fn change_space_member_role_in(
     .await?;
     write.record(WriteOperation::ChangeMember, &caller.tenant_id, vec![refs]);
     write.record_departure(&effects)?;
-    Ok(person_member(account, role))
+    Ok(person_member(account, role, roles.through_reach()))
 }
 
 pub async fn remove_space_member(
@@ -550,7 +557,7 @@ const READ_ROLES: &[SpaceRole] = &[
 ];
 const MANAGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
-async fn save_person_member(
+pub(super) async fn save_person_member(
     transaction: &DatabaseTransaction,
     existing: Option<member::Model>,
     (tenant, space, person): (Uuid, Uuid, Uuid),
@@ -691,6 +698,7 @@ fn member_group(
             record.space_role_cap.as_deref(),
             record.space_role_cap_set_by.as_deref(),
         ),
+        through_reach: record.through_reach,
         joined_at,
         former: (record.state == "removed")
             .then(|| {
@@ -741,27 +749,33 @@ fn existing_member(
     account: space_person::Model,
     existing: &member::Model,
 ) -> Result<MemberAddition, SpaceMemberError> {
-    Ok(member_addition(
+    let member = person_member(
         account,
         parse_role(&existing.own_role)?,
-        false,
-    ))
+        existing.through_reach,
+    );
+    Ok(member_addition(member, false))
 }
 
-fn member_addition(account: space_person::Model, role: SpaceRole, added: bool) -> MemberAddition {
+fn member_addition(member: SpaceMember, added: bool) -> MemberAddition {
     MemberAddition::builder()
-        .member(person_member(account, role))
+        .member(member)
         .added(added)
         .build()
 }
 
-fn person_member(account: space_person::Model, role: SpaceRole) -> SpaceMember {
+pub(super) fn person_member(
+    account: space_person::Model,
+    role: SpaceRole,
+    through_reach: bool,
+) -> SpaceMember {
     let cap = SpaceRoleCap::of(&account);
     SpaceMember::builder()
         .username(account.username)
         .name(account.name)
         .role(role)
         .space_role_cap(cap)
+        .through_reach(through_reach)
         .agent_name(None)
         .agent_id(None)
         .build()
@@ -924,7 +938,11 @@ pub async fn read_space_member(
                     .by_space_and_account(&authorized.space.id, &person.id.to_string())
                     .await?
                     .ok_or(SpaceMemberError::NotFound)?;
-                Ok(person_member(person, parse_role(&member.own_role)?))
+                Ok(person_member(
+                    person,
+                    parse_role(&member.own_role)?,
+                    member.through_reach,
+                ))
             },
         )
         .await

@@ -414,7 +414,7 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"outcome":"done","type":"human", "username":"bob", "name":"bob", "role":"viewer", "space_role_cap":null})
+        json!({"outcome":"done","type":"human", "username":"bob", "name":"bob", "role":"viewer", "space_role_cap":null, "through_reach":false})
     );
     assert_target_role(&server, &owner, "bob", "viewer").await;
     for username in ["carol", "unknown"] {

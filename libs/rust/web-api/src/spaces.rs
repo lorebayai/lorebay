@@ -8,8 +8,9 @@ use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
-    NewSpace, Space, SpaceChanges, SpaceRole, SpaceRoleCap, TaskKeyword, change_space,
-    create_space_as_owner_in, list_spaces, read_space,
+    FoundSpace, ListedSpace, NewSpace, Space, SpaceChanges, SpaceRole, SpaceRoleCap, TaskKeyword,
+    change_space, create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in,
+    list_spaces_with_reach, read_space, resolve_reach_space,
 };
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
@@ -26,6 +27,7 @@ use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::present_nullable_string;
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, text_problem};
+use crate::space_members::{SpaceMemberResponse, member_outcome, repeat_member};
 use crate::tasks::TaskSpaceResponse;
 use crate::times::api_time;
 
@@ -126,6 +128,51 @@ pub(crate) struct SpaceResponse {
     agent_role: String,
     counts: SpaceCountsResponse,
     created_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FoundSpaceResponse {
+    id: String,
+    slug: String,
+    namespace: SpaceNamespaceResponse,
+    name: String,
+    /// The visibility of spaces found through reach.
+    #[schema(example = "private")]
+    visibility: &'static str,
+}
+
+impl From<FoundSpace> for FoundSpaceResponse {
+    fn from(space: FoundSpace) -> Self {
+        Self {
+            id: space.id,
+            slug: space.slug,
+            namespace: SpaceNamespaceResponse {
+                id: space.namespace.id,
+                slug: space.namespace.slug,
+            },
+            name: space.name,
+            visibility: space.visibility,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum ListedSpaceResponse {
+    Found(FoundSpaceResponse),
+    Member(Box<SpaceResponse>),
+}
+
+impl TryFrom<ListedSpace> for ListedSpaceResponse {
+    type Error = ApiProblem;
+
+    fn try_from(space: ListedSpace) -> Result<Self, Self::Error> {
+        Ok(match space {
+            ListedSpace::Member(space) => Self::Member(Box::new(space.try_into()?)),
+            ListedSpace::Found(space) => Self::Found(space.into()),
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -405,7 +452,7 @@ pub(crate) async fn create<S: WebApiState>(
         PageQuery,
     ),
     responses(
-        (status = 200, body = Page<SpaceResponse>),
+        (status = 200, body = Page<ListedSpaceResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -424,14 +471,15 @@ pub(crate) async fn list<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     page: PageQuery,
     ApiQuery(query): ApiQuery<ListSpacesQuery>,
-) -> Result<Json<Page<SpaceResponse>>, ApiProblem> {
+) -> Result<Json<Page<ListedSpaceResponse>>, ApiProblem> {
     let q = query
         .q
         .map(TaskKeyword::try_from)
         .transpose()
         .map_err(|error| text_problem("q", error))?;
-    let page = list_spaces(state.library(), &caller, page_options(&page), q.as_ref()).await?;
-    Ok(Json(api_page::<Space, SpaceResponse>(page)?))
+    let page =
+        list_spaces_with_reach(state.library(), &caller, page_options(&page), q.as_ref()).await?;
+    Ok(Json(api_page::<ListedSpace, ListedSpaceResponse>(page)?))
 }
 
 #[utoipa::path(
@@ -443,7 +491,7 @@ pub(crate) async fn list<S: WebApiState>(
         ("space" = String, Path, description = "The space's slug or ID"),
     ),
     responses(
-        (status = 200, body = SpaceResponse),
+        (status = 200, body = ListedSpaceResponse),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -459,9 +507,89 @@ pub(crate) async fn read<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
-) -> Result<Json<SpaceResponse>, ApiProblem> {
-    let space = read_space(state.library(), &caller, &path.space).await?;
+) -> Result<Json<ListedSpaceResponse>, ApiProblem> {
+    let space = get_space_with_reach(state.library(), &caller, &path.space).await?;
     Ok(Json(space.try_into()?))
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct JoinAsOwnerRequest {
+    #[serde(default)]
+    confirm: bool,
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/join-as-owner",
+    operation_id = "join_space_as_owner",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+    ),
+    request_body = JoinAsOwnerRequest,
+    responses(
+        (status = 200, description = "Raised to Owner or already an Owner", body = WriteResult<SpaceMemberResponse>),
+        (status = 201, description = "Joined as an Owner", body = WriteResult<SpaceMemberResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed with join preview; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn join_as_owner<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<JoinAsOwnerRequest>,
+) -> Result<(StatusCode, Json<WriteResult<SpaceMemberResponse>>), ApiProblem> {
+    let operation = WriteOperation::JoinSpaceAsOwner;
+    let (space, ids) = if key.is_some() {
+        let space = resolve_reach_space(state.library(), &caller, &path.space).await?;
+        let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
+        (space, vec![id])
+    } else {
+        (path.space, Vec::new())
+    };
+    let keyed = keyed_write(
+        &caller,
+        key,
+        ("POST", JOIN_AS_OWNER_ROUTE, ids),
+        Some(&request),
+    )?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: CallTarget::Space(&space),
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let result = join_space_as_owner_in(write, &caller, &space, request.confirm).await?;
+        let status = if result.joined {
+            StatusCode::CREATED
+        } else {
+            StatusCode::OK
+        };
+        let person_id = Uuid::parse_str(caller.person_id()).map_err(anyhow::Error::from)?;
+        let outcome = member_outcome(key, status.as_u16(), &space, person_id)?;
+        Ok::<_, ApiProblem>(((status, result.member), outcome))
+    })
+    .await?;
+    let (status, member) = match written {
+        Written::First(result) => result,
+        Written::Repeated(outcome) => repeat_member(state.library(), &caller, &outcome).await?,
+    };
+    Ok((status, Json(WriteResult::done(member.into()))))
 }
 
 #[utoipa::path(
@@ -554,6 +682,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/spaces/{space}/agents/{agent}",
             delete(remove_agent::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/join-as-owner",
+            post(join_as_owner::<S>),
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}/join-prompt",
@@ -720,5 +852,6 @@ pub(crate) async fn remove_agent<S: WebApiState>(
 
 const SPACES_ROUTE: &str = "/v1/namespaces/{namespace}/spaces";
 const SPACE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
+const JOIN_AS_OWNER_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/join-as-owner";
 const ROTATE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code";
 const REMOVE_AGENT_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}";

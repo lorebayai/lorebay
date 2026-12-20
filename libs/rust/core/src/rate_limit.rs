@@ -60,6 +60,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::CreateSession
         | WriteOperation::CreateSetupLink
         | WriteOperation::CreateTenant
+        | WriteOperation::JoinSpaceAsOwner
         | WriteOperation::AcceptTask
         | WriteOperation::DeclineAgent
         | WriteOperation::DeclinePersonalContextProposal

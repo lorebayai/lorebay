@@ -5,16 +5,17 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::addressing::{self, Space};
-use crate::args::{AddedRole, JOIN_PROMPT_TOOLS, Page, SpaceCommand};
+use crate::args::{AddedRole, JOIN_PROMPT_TOOLS, OutputMode, Page, SpaceCommand};
 use crate::constants::{NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
 use crate::credentials::{CachedSpace, Store};
 use crate::error::{Failure, Result};
 use crate::http::Http;
-use crate::output::{Field, Fields, Outcome, shell_word};
+use crate::output::{self, Field, Fields, Outcome, shell_word};
 
+use super::space_members::print_preview;
 use super::{Listing, api_path, page_outcome, read_page};
 
-pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
         SpaceCommand::Change {
             space,
@@ -35,6 +36,7 @@ pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome>
             agent_ok,
             agent_role,
         } => create(store, space_request(Some(name), None, agent_ok, agent_role)).await,
+        SpaceCommand::JoinAsOwner { space, yes } => join_as_owner(store, &space, yes, mode).await,
         SpaceCommand::JoinPrompt {
             space,
             tool,
@@ -84,6 +86,7 @@ async fn list(store: &Store, page: Page) -> Result<Outcome> {
         .command(format!("space list --namespace {}", shell_word(namespace)))
         .columns(vec!["Slug", "Name", "About", "Role"])
         .fields(vec!["slug", "name", "about", "role"])
+        .display_field(space_list_field as fn(&Value, &str) -> String)
         .build();
     let body = read_page(&session, &page, &listing).await?;
     let items: Vec<_> = body["items"]
@@ -97,6 +100,68 @@ async fn list(store: &Store, page: Page) -> Result<Outcome> {
         .cache_spaces(session.sign_in.id, &items)
         .await?;
     page_outcome(&listing, &body)
+}
+
+fn space_list_field(item: &Value, field: &str) -> String {
+    if field == "role" && item["visibility"] == "private" && item["role"].is_null() {
+        "Private".to_owned()
+    } else {
+        super::display_field(item, field)
+    }
+}
+
+async fn join_as_owner(store: &Store, space: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
+    let space = Space::resolve(store, space, SPACE_GROUP)?;
+    let http = Http::new()?;
+    let path = space.path(&["join-as-owner"])?;
+    let preview = match http
+        .authorized_without_key(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&json!({"confirm": false})),
+        )
+        .await
+    {
+        Ok(body) => {
+            let record = http
+                .authorized(&space.session, Method::GET, &space.path(&[])?, None)
+                .await?;
+            let name = record["name"].as_str().unwrap_or(&space.slug);
+            return Ok(Outcome::sentence(
+                body,
+                format!("You're already an Owner of {name}."),
+            ));
+        }
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            body["preview"].clone()
+        }
+        Err(error) => return Err(error),
+    };
+    print_preview(&preview, mode, yes)?;
+    if !yes {
+        output::confirm("Join as an Owner of", &space.slug).map_err(|error| {
+            if matches!(mode, OutputMode::Json) {
+                error.local_with_preview(preview)
+            } else {
+                error
+            }
+        })?;
+    }
+    let body = http
+        .authorized(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&json!({"confirm": true})),
+        )
+        .await?;
+    Ok(Outcome::completion_with_body(
+        body,
+        "Joined as an Owner through reach.",
+    ))
 }
 
 async fn change(store: &Store, space: &str, request: Value) -> Result<Outcome> {
@@ -175,6 +240,22 @@ async fn show(store: &Store, space: &str) -> Result<Outcome> {
 }
 
 fn space_output(body: Value) -> Outcome {
+    if body["visibility"] == "private" && body["role"].is_null() {
+        let name = super::display_field(&body, "name");
+        let slug = super::display_field(&body, "slug");
+        let namespace = super::display_field(&body["namespace"], "slug");
+        let address = shell_word(&format!("{namespace}/{slug}"));
+        return Outcome::new(
+            body,
+            Fields::builder()
+                .values(vec![
+                    Field::SingleLine("Name", name),
+                    Field::SingleLine("Visibility", "Private".to_owned()),
+                    Field::SingleLine("Join", format!("lorebay space join-as-owner {address}")),
+                ])
+                .build(),
+        );
+    }
     let fields = Fields::builder()
         .values(
             [

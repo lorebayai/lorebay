@@ -2328,6 +2328,7 @@ async fn save_agent_membership(
         context_revision: Set(None),
         role: Set(role.as_str().into()),
         own_role: Set(role.as_str().into()),
+        through_reach: Set(false),
         state: Set(state.into()),
         created_at: Set(existing.as_ref().map_or(now, |member| member.created_at)),
         updated_at: Set(now),

@@ -22,13 +22,19 @@ export const getSpace = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}",
   input: scope,
-  answer: namedSpace.extend({
-    role: spaceRole.nullish(),
-    caller_person: z.string(),
-    about: z.string().nullish(),
-    agent_ok: z.boolean().optional(),
-    agent_role: spaceRole.optional(),
-  }),
+  answer: z.union([
+    namedSpace.extend({
+      role: spaceRole.nullish(),
+      caller_person: z.string(),
+      about: z.string().nullish(),
+      agent_ok: z.boolean().optional(),
+      agent_role: spaceRole.optional(),
+    }),
+    namedSpace.extend({
+      namespace: z.object({ id: z.string(), slug: z.string() }),
+      visibility: z.literal("private"),
+    }),
+  ]),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

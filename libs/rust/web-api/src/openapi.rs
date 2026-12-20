@@ -21,6 +21,7 @@ use crate::{
     spaces::create,
     spaces::read,
     spaces::change,
+    spaces::join_as_owner,
     spaces::join_prompt,
     spaces::rotate_join_code,
     spaces::remove_agent,

@@ -118,6 +118,7 @@ fn member() -> TableCreateStatement {
         // Core authorizes with the capped role.
         .col(text(Member::Role))
         .col(text(Member::OwnRole))
+        .col(boolean(Member::ThroughReach).default(false))
         .col(timestamp_with_time_zone_null(Member::AdmittedAt))
         .col(timestamp_with_time_zone_null(Member::RemovedAt))
         .col(text_null(Member::RemovedCause))
@@ -178,6 +179,11 @@ fn member_checks_and_keys(table: &mut TableCreateStatement) {
             Expr::col(Member::AgentId)
                 .is_null()
                 .or(Expr::col(Member::OwnRole).equals(Member::Role)),
+        )
+        .check(
+            Expr::col(Member::ThroughReach)
+                .eq(false)
+                .or(Expr::col(Member::AgentId).is_null()),
         );
     member_keys(table);
 }

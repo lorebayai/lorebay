@@ -410,6 +410,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
         | WriteOperation::JoinSpace
+        | WriteOperation::JoinSpaceAsOwner
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::OkAgent
         | WriteOperation::RemoveAgent

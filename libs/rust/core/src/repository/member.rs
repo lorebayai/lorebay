@@ -14,6 +14,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::knowledge::{collated, keyword_condition};
+use super::space::space_page_query;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::space;
@@ -46,6 +47,7 @@ pub(crate) struct GroupedPersonRecord {
     pub username: String,
     pub name: String,
     pub own_role: String,
+    pub through_reach: bool,
     pub space_role_cap: Option<String>,
     pub space_role_cap_set_by: Option<String>,
     pub state: String,
@@ -499,13 +501,18 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for &(id, roles) in members {
             groups
-                .entry((roles.authorized().as_str(), roles.own().as_str()))
+                .entry((
+                    roles.authorized().as_str(),
+                    roles.own().as_str(),
+                    roles.through_reach(),
+                ))
                 .or_default()
                 .push(id);
         }
-        for ((authorized, own), ids) in groups {
+        for ((authorized, own, through_reach), ids) in groups {
             Entity::update_many()
                 .col_expr(Column::OwnRole, Expr::value(own))
+                .col_expr(Column::ThroughReach, Expr::value(through_reach))
                 .col_expr(Column::Role, Expr::value(authorized))
                 .col_expr(Column::UpdatedAt, Expr::value(now))
                 .filter(Column::Id.is_in(ids))
@@ -569,11 +576,15 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for &(id, roles) in members {
             groups
-                .entry((roles.authorized().as_str(), roles.own().as_str()))
+                .entry((
+                    roles.authorized().as_str(),
+                    roles.own().as_str(),
+                    roles.through_reach(),
+                ))
                 .or_default()
                 .push(id);
         }
-        for ((authorized, own), ids) in groups {
+        for ((authorized, own, through_reach), ids) in groups {
             // Each reactivated owner needs a fresh revision to isolate retired history.
             let mut revisions = CaseStatement::new();
             for &id in &ids {
@@ -582,6 +593,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             Entity::update_many()
                 .col_expr(Column::State, Expr::value("active"))
                 .col_expr(Column::OwnRole, Expr::value(own))
+                .col_expr(Column::ThroughReach, Expr::value(through_reach))
                 .col_expr(Column::Role, Expr::value(authorized))
                 .col_expr(Column::CreatedAt, Expr::value(time))
                 .col_expr(Column::UpdatedAt, Expr::value(time))
@@ -801,38 +813,12 @@ pub(crate) fn reader_active_spaces(person: Uuid) -> SelectStatement {
 
 async fn finish_membership_page<C: ConnectionTrait>(
     connection: &C,
-    mut query: sea_orm::Select<Entity>,
+    query: sea_orm::Select<Entity>,
     after: Option<MembershipPosition<'_>>,
     limit: u64,
     q: Option<&TaskKeyword>,
 ) -> Result<Vec<Model>, DbErr> {
-    let backend = connection.get_database_backend();
-    if let Some(q) = q {
-        let space_name = (space::Entity, space::Column::Name).into_column_ref();
-        let mut condition = Condition::all();
-        for word in q.as_str().split_whitespace() {
-            condition = condition.add(keyword_condition(backend, word, [space_name.clone()]));
-        }
-        query = query.filter(condition);
-    }
-    let space_name = collated(backend, Expr::col((space::Entity, space::Column::Name)));
-    if let Some(after) = after {
-        let after_id =
-            stored_id(after.space_id).ok_or_else(|| DbErr::Type("Invalid space ID".into()))?;
-        query = query.filter(
-            Cond::any()
-                .add(space_name.clone().gt(after.space_name))
-                .add(
-                    Cond::all()
-                        .add(space_name.clone().eq(after.space_name))
-                        .add(space::Column::Id.gt(after_id)),
-                ),
-        );
-    }
-    query
-        .order_by_asc(space_name)
-        .order_by_asc(space::Column::Id)
-        .limit(limit)
+    space_page_query(connection.get_database_backend(), query, after, limit, q)?
         .all(connection)
         .await
 }
@@ -859,6 +845,7 @@ fn grouped_people_query(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> 
         .columns(
             [
                 Column::OwnRole,
+                Column::ThroughReach,
                 Column::State,
                 Column::CreatedAt,
                 Column::RemovedAt,

@@ -182,6 +182,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/join"),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/join-as-owner",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",
     ),
     ("POST", "/v1/namespaces/{namespace}/people"),

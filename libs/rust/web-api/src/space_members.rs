@@ -73,6 +73,7 @@ pub(crate) struct SpaceMemberResponse {
     role: &'static str,
     #[schema(required = true)]
     space_role_cap: Option<SpaceRoleCapResponse>,
+    through_reach: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_name: Option<String>,
@@ -126,6 +127,7 @@ struct SpaceMemberGroupResponse {
     role: &'static str,
     #[schema(required = true)]
     space_role_cap: Option<SpaceRoleCapResponse>,
+    through_reach: bool,
     joined_at: ApiTime,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -160,6 +162,7 @@ impl From<SpaceMember> for SpaceMemberResponse {
             .name(space_member.name)
             .role(space_member.role.as_str())
             .space_role_cap(space_member.space_role_cap.map(Into::into))
+            .through_reach(space_member.through_reach)
             .agent_name(space_member.agent_name)
             .agent_id(space_member.agent_id)
             .build()
@@ -273,6 +276,7 @@ fn group_response(group: SpaceMemberGroup) -> Result<SpaceMemberGroupResponse, A
         },
         role: group.role.as_str(),
         space_role_cap: group.space_role_cap.map(Into::into),
+        through_reach: group.through_reach,
         joined_at: api_time(group.joined_at)?,
         former: group.former.map(former_response).transpose()?,
         agents: group
@@ -372,10 +376,7 @@ pub(crate) async fn add<S: WebApiState>(
         let (addition, person_id) =
             add_space_member_in(write, &caller, &space, (&request.person, None), role).await?;
         let status: u16 = if addition.added { 201 } else { 200 };
-        Ok::<_, ApiProblem>((
-            addition,
-            add_member_outcome(key, status, &space, person_id)?,
-        ))
+        Ok::<_, ApiProblem>((addition, member_outcome(key, status, &space, person_id)?))
     })
     .await?;
     let (status, member) = match written {
@@ -611,7 +612,7 @@ async fn resolve_member_write<S: WebApiState>(
     Ok((space, person.to_string(), ids))
 }
 
-async fn repeat_member(
+pub(crate) async fn repeat_member(
     state: &lorebay_core::LibraryState,
     caller: &lorebay_core::Caller,
     outcome: &RecordedOutcome,
@@ -629,7 +630,7 @@ async fn repeat_member(
     ))
 }
 
-fn add_member_outcome(
+pub(crate) fn member_outcome(
     key: Option<IdempotencyKey>,
     status: u16,
     space: &str,
