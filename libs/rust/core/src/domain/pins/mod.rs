@@ -16,7 +16,8 @@ pub(super) use purge::purge_file_version_pins;
 pub use read::list_pins;
 pub(super) use replay::authorize_pin_write;
 pub use replay::{
-    check_pin_namespace, prepare_pin_add, prepare_pin_record, replay_pin, replay_pin_remove,
+    check_pin_call, check_pin_namespace, prepare_pin_add, prepare_pin_record, replay_pin,
+    replay_pin_remove,
 };
 pub use write::{add_pin, move_pin, remove_pin};
 

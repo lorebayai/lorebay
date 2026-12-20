@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::reference_host::{
-    DEVICE, body, caller_token, foreign_person, namespace, start, start_with_fresh_sign_in,
-    start_with_provider, start_with_sign_up,
+    DEVICE, body, foreign_person, namespace, start, start_with_fresh_sign_in, start_with_provider,
+    start_with_sign_up,
 };
 
 const EXPECTED_HOST_ROUTES: &[&str] = &[
@@ -820,7 +820,7 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     .await?;
     let space_path = format!("{path}/{}", text(&space, "slug")?);
     let entry_key = knowledge_before_freezing(server, owner, &space_path).await?;
-    let task_key = result_before_freezing(server, owner, org, &space_path, &space).await?;
+    let (task_key, agent) = result_before_freezing(server, owner, org, &space_path, &space).await?;
     let before = read(server, &space_path, &owner.browser).await?;
     let prompt = read(
         server,
@@ -842,19 +842,26 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
         .await?;
     problem(response, StatusCode::FORBIDDEN, "ref.space_frozen").await?;
     assert_eq!(read(server, &space_path, &owner.browser).await?, before);
-    let agent = caller_token(server, owner, org, AuthKind::AgentSignIn).await?;
     call_isolation_tool(server, org, &agent, "list_spaces", json!({})).await?;
-    for record in [
-        format!("tasks/{task_key}"),
-        format!("knowledge/{entry_key}"),
+    let comment = json!({"body":"Review the handoff."});
+    let pin = json!({"target":entry_key});
+    for (token, suffix, input) in [
+        (
+            &owner.browser,
+            format!("tasks/{task_key}/comments"),
+            comment.clone(),
+        ),
+        (
+            &owner.browser,
+            format!("knowledge/{entry_key}/comments"),
+            comment,
+        ),
+        (&owner.browser, "pins".to_owned(), pin.clone()),
+        (&agent, "pins".to_owned(), pin),
     ] {
         let response = server
-            .request(
-                Method::POST,
-                &format!("{space_path}/{record}/comments"),
-                Some(&owner.browser),
-            )
-            .json(&json!({"body":"Review the handoff."}))
+            .request(Method::POST, &format!("{space_path}/{suffix}"), Some(token))
+            .json(&input)
             .send()
             .await?;
         problem(response, StatusCode::FORBIDDEN, "ref.space_frozen").await?;
@@ -892,7 +899,7 @@ async fn result_before_freezing(
     org: &OrgHandle,
     path: &str,
     space: &Value,
-) -> Result<String> {
+) -> Result<(String, TokenHandle)> {
     let agent = server
         .host
         .mint_token(owner, org, AuthKind::AgentSignIn)
@@ -938,5 +945,5 @@ async fn result_before_freezing(
         StatusCode::OK,
     )
     .await?;
-    Ok(key)
+    Ok((key, agent))
 }

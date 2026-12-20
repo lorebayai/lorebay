@@ -22,6 +22,16 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/viewers"),
+    ("GET", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}/move",
+    ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}",
+    ),
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
@@ -411,6 +421,7 @@ impl Target {
             .replace("{request}", text(&self.request, "key")?)
             .replace("{proposal}", text(&self.request["proposals"][0], "id")?)
             .replace("{file}", text(&self.file, "key")?)
+            .replace("{record}", text(&self.file, "id")?)
             .replace("{comment}", "1")
             .replace("{member}", &self.owner.username)
             .replace("{person}", &self.person_id)
@@ -439,6 +450,7 @@ impl Target {
             "/members",
             "/requests",
             "/files",
+            "/pins",
         ] {
             let path = self.path(&format!(
                 "/v1/namespaces/{{namespace}}/spaces/{{space}}{suffix}"
@@ -526,6 +538,14 @@ pub(super) async fn provision_named(
         .join_code(join_code)
         .build();
     seed_comments(server, &target).await?;
+    created(
+        server
+            .request(Method::POST, &format!("{base}/pins"), Some(&owner.browser))
+            .json(&json!({"target":target.file["key"]}))
+            .send()
+            .await?,
+    )
+    .await?;
     Ok(target)
 }
 
@@ -624,6 +644,10 @@ fn namespace_payload(
         request.json(&json!({"pass":true,"note":"foreign verify"}))
     } else if template.ends_with("/inbox/mark-read") {
         request.json(&json!({"update":"up_7k2m","read":true}))
+    } else if *method == Method::POST && template.ends_with("/pins") {
+        request.json(&json!({"target":target.entry["key"]}))
+    } else if *method == Method::POST && template.ends_with("/pins/{record}/move") {
+        request.json(&json!({"place":1}))
     } else if template.contains("/comments") && matches!(*method, Method::POST | Method::PATCH) {
         request.json(&json!({"body":"Review the foreign record."}))
     } else if matches!(*method, Method::POST | Method::PATCH | Method::PUT) {

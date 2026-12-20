@@ -458,8 +458,8 @@ pub async fn assert_deleted_task_and_file_names(world: &AuditedWorld, expected: 
         "id",
     );
 
-    let task_scope = delete_task_in_host(world, &expected.visible_slug, task_id).await;
     let direct_del_ev = delete_direct_file_and_check_facts(world, expected).await;
+    let task_scope = delete_task_in_host(world, &expected.visible_slug, task_id).await;
     let after = json_get(
         world.internal,
         "/v1/namespaces/team/audit-events?limit=100",
@@ -483,6 +483,17 @@ async fn delete_direct_file_and_check_facts(
     world: &AuditedWorld,
     expected: &ExpectedEvents,
 ) -> String {
+    let pins = format!("/v1/namespaces/team/spaces/{}/pins", expected.visible_slug);
+    for file in [&expected.direct_file, &expected.uploaded_file] {
+        json_call(
+            world.internal,
+            ("POST", &pins),
+            &world.alice,
+            json!({"target":file["key"]}),
+            201,
+        )
+        .await;
+    }
     delete_agent_file_in_host(
         world,
         &expected.visible_slug,
@@ -490,6 +501,13 @@ async fn delete_direct_file_and_check_facts(
         expected.direct_file["key"].as_str().unwrap(),
     )
     .await;
+    let remaining = json_get(world.internal, &pins, &world.alice).await;
+    assert_eq!(remaining["count"], 1);
+    assert_eq!(
+        remaining["items"][0]["target"]["id"],
+        expected.uploaded_file["id"]
+    );
+    assert_eq!(remaining["items"][0]["place"], 1);
     let direct_del = wait_for_items(
         world.internal,
         &world.alice,

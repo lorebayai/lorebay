@@ -5,6 +5,7 @@ pub use comments::comment_routes;
 pub use error::*;
 pub use files::{UploadSlots, routes as file_routes};
 pub use openapi::openapi;
+pub use pins::pin_routes;
 pub use routes::*;
 pub use web_api_state::*;
 
@@ -21,6 +22,7 @@ mod openapi;
 mod pagination;
 mod person_requests;
 mod personal_context;
+mod pins;
 mod problems;
 mod routes;
 mod space_members;
