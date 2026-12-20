@@ -1,23 +1,31 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use axum::extract::FromRef;
+use axum::http::HeaderMap;
+use axum::response::IntoResponse;
+use axum::{Json, Router};
 use chrono::{DateTime, Utc};
+use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountInbound, AuthState, NewAccount, NewSetupLink, OrgRole, PasswordSet, PreparedPassword,
-    SetupLinkGiven, SignUpMode, create_setup_link, default_account_store, delete_account,
-    prepare_password, set_password_in,
+    AccountInbound, AuthState, BotCheck, BotCheckCapabilities, NewAccount, NewSetupLink, OrgRole,
+    PasswordSet, PreparedPassword, SetupLinkGiven, SignUpAsk, SignUpCapabilities, SignUpMode,
+    SignUpPolicy, create_setup_link, default_account_store, delete_account, prepare_password,
+    set_password_in,
 };
 use lorebay_server::{Server, ServerBuilder, ServerConfig};
 use lorebay_types::Secret;
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::auth_boundary::SESSION_DEVICE;
-use crate::helpers::Fixture;
+use crate::helpers::{Fixture, ListenerAddresses};
 use crate::listeners::{configure, serve};
+use crate::web_proxy::serve as serve_web;
 
 const EMAIL: &str = "alice@example.com";
 const PASSWORD: &str = "café station password";
@@ -131,26 +139,23 @@ async fn setup_link_creates_a_database_account() {
     failed(sign_in(&client, internal, "réne@example.com", PASSWORD, 1).await).await;
 
     check_addressed_sign_up(&auth, &client, internal).await;
+    check_ended_links(&auth, &client, internal, &other).await;
+    check_deleted_account_link(&auth, &client, internal).await;
+    check_sign_up_rollback(&auth, &client, internal).await;
     stop(fixture, serving).await;
+    check_host_sign_up(&client).await;
 }
 
 async fn check_addressed_sign_up(auth: &AuthState, client: &Client, internal: SocketAddr) {
-    let named = give_link(auth, Some("Réne@example.com".into())).await;
+    let address = "J\u{30c}@example.com";
+    let named = give_link(auth, Some(address.into())).await;
     let wrong = sign_up(client, internal, &named, "rene", "other@example.com").await;
     assert_problem(wrong, StatusCode::FORBIDDEN, "sign_up.not_allowed").await;
-    let invited = signed_up(
-        sign_up(
-            client,
-            internal,
-            &named,
-            "rene",
-            " Re\u{301}NE@EXAMPLE.COM ",
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(invited["email"], "réne@example.com");
-    assert_signed_in(sign_in(client, internal, "RE\u{301}NE@example.com", PASSWORD, 1).await);
+    let invited = signed_up(sign_up(client, internal, &named, "rene", address).await).await;
+    assert_eq!(invited["email"], "ǰ@example.com");
+    for login in [address, " ǰ@EXAMPLE.COM "] {
+        assert_signed_in(sign_in(client, internal, login, PASSWORD, 1).await);
+    }
     assert_joined(
         accept_link(client, internal, &invited, &named).await,
         "rene",
@@ -158,7 +163,7 @@ async fn check_addressed_sign_up(auth: &AuthState, client: &Client, internal: So
     .await;
 
     let duplicate = give_link(auth, None).await;
-    let response = sign_up(client, internal, &duplicate, "ren-next", "réne@example.com").await;
+    let response = sign_up(client, internal, &duplicate, "ren-next", "ǰ@example.com").await;
     let body = assert_problem(
         response,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -172,12 +177,100 @@ async fn check_addressed_sign_up(auth: &AuthState, client: &Client, internal: So
     );
 }
 
+async fn check_ended_links(auth: &AuthState, client: &Client, internal: SocketAddr, other: &Value) {
+    let used = give_link(auth, None).await;
+    assert_joined(accept_link(client, internal, other, &used).await, "alice").await;
+    let expired = issue_link(auth, None, Duration::from_nanos(1)).await;
+    assert!(expired.expires_at <= DateTime::<Utc>::from(auth.clock.now()));
+    for link in [&used, &expired] {
+        let response = sign_up(client, internal, link, "late", "late@example.com").await;
+        assert_problem(response, StatusCode::CONFLICT, "setup_link.ended").await;
+    }
+}
+
+async fn check_deleted_account_link(auth: &AuthState, client: &Client, internal: SocketAddr) {
+    let address = "leaving@example.com";
+    let link = give_link(auth, Some(address.into())).await;
+    signed_up(sign_up(client, internal, &link, "leaving", address).await).await;
+    let renewed = give_link(auth, Some(address.into())).await;
+    assert_eq!(renewed.id, link.id);
+    assert!(renewed.code.is_none());
+    let account = auth
+        .account_store()
+        .check_password(None, "leaving", &Secret::from(PASSWORD.to_owned()))
+        .await
+        .unwrap()
+        .unwrap();
+    delete_account(auth, account.parse().unwrap())
+        .await
+        .unwrap();
+    let replacement = give_link(auth, Some(address.into())).await;
+    assert_ne!(replacement.id, link.id);
+    assert!(replacement.code.is_some());
+    let refused = sign_up(client, internal, &link, "newcomer", address).await;
+    assert_problem(refused, StatusCode::CONFLICT, "setup_link.ended").await;
+}
+
+async fn check_sign_up_rollback(auth: &AuthState, client: &Client, internal: SocketAddr) {
+    let address = "retry@example.com";
+    let link = give_link(auth, Some(address.into())).await;
+    let attempt = || {
+        sign_up_request(client, format!("http://{internal}/v1/me/account"))
+            .header("Lorebay-Client-Address", "192.0.2.2")
+            .json(&sign_up_body(&link, "retry", address))
+            .send()
+    };
+    fail_session_insert(auth, true).await;
+    assert_problem(
+        attempt().await.unwrap(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "server.internal",
+    )
+    .await;
+    fail_session_insert(auth, false).await;
+    failed(sign_in(client, internal, "retry", PASSWORD, 2).await).await;
+    let signed = signed_up(attempt().await.unwrap()).await;
+    assert_joined(accept_link(client, internal, &signed, &link).await, "retry").await;
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Sea Query cannot install or remove triggers"
+)]
+async fn fail_session_insert(auth: &AuthState, enable: bool) {
+    let write = auth.database.begin_write().await.unwrap();
+    let statements: &[&str] = match (write.get_database_backend(), enable) {
+        (DbBackend::Sqlite, true) => &[
+            "CREATE TRIGGER test_fail_session BEFORE INSERT ON session BEGIN SELECT RAISE(ABORT, 'test session insert failure'); END",
+        ],
+        (DbBackend::Sqlite, false) => &["DROP TRIGGER test_fail_session"],
+        (DbBackend::Postgres, true) => &[
+            "CREATE FUNCTION test_fail_session() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'test session insert failure'; END; $$ LANGUAGE plpgsql",
+            "CREATE TRIGGER test_fail_session BEFORE INSERT ON session FOR EACH ROW EXECUTE FUNCTION test_fail_session()",
+        ],
+        (DbBackend::Postgres, false) => &[
+            "DROP TRIGGER test_fail_session ON session",
+            "DROP FUNCTION test_fail_session()",
+        ],
+        (backend, _) => panic!("unsupported test database: {backend:?}"),
+    };
+    for statement in statements {
+        write.execute_unprepared(statement).await.unwrap();
+    }
+    auth.database.commit_write(write).await.unwrap();
+}
+
 async fn give_link(auth: &AuthState, email: Option<String>) -> SetupLinkGiven {
+    issue_link(auth, email, lorebay_auth::SETUP_LINK_LIFETIME).await
+}
+
+async fn issue_link(auth: &AuthState, email: Option<String>, lifetime: Duration) -> SetupLinkGiven {
     create_setup_link(
         auth,
         NewSetupLink::builder()
             .tenant_id(Uuid::parse_str(auth.org_tenant.get().unwrap()).unwrap())
             .role(OrgRole::Member)
+            .lifetime(lifetime)
             .email(email)
             .build(),
     )
@@ -192,21 +285,184 @@ async fn sign_up(
     username: &str,
     email: &str,
 ) -> Response {
-    client
-        .post(format!("http://{internal}/v1/me/account"))
+    sign_up_request(client, format!("http://{internal}/v1/me/account"))
         .header("Lorebay-Client-Address", "192.0.2.1")
-        .header("Lorebay-Device", SESSION_DEVICE)
-        .json(&json!({
-            "code": link.code,
-            "email": email,
-            "name": "Ren Park",
-            "password": Secret::from(PASSWORD),
-            "time_zone": "Asia/Seoul",
-            "username": username
-        }))
+        .json(&sign_up_body(link, username, email))
         .send()
         .await
         .unwrap()
+}
+
+fn sign_up_request(client: &Client, url: String) -> RequestBuilder {
+    client.post(url).header("Lorebay-Device", SESSION_DEVICE)
+}
+
+fn sign_up_body(link: &SetupLinkGiven, username: &str, email: &str) -> Value {
+    json!({
+        "code": link.code,
+        "email": email,
+        "name": "Ren Park",
+        "password": Secret::from(PASSWORD),
+        "time_zone": "Asia/Seoul",
+        "username": username
+    })
+}
+
+struct HostPolicy;
+
+impl SignUpPolicy for HostPolicy {
+    fn capabilities(&self) -> SignUpCapabilities {
+        SignUpCapabilities::builder().mode(SignUpMode::Open).build()
+    }
+
+    fn may_sign_up<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        ask: &'a SignUpAsk,
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move { Ok(ask.address == "invited@example.com") })
+    }
+}
+
+struct TestBotCheck;
+
+impl BotCheck for TestBotCheck {
+    fn capabilities(&self) -> BotCheckCapabilities {
+        BotCheckCapabilities {
+            provider: Some("test".into()),
+            site_key: self.site_key().map(str::to_owned),
+        }
+    }
+
+    fn site_key(&self) -> Option<&str> {
+        Some("test-site-key")
+    }
+
+    fn verify<'a>(
+        &'a self,
+        token: &'a str,
+        _remote: Option<IpAddr>,
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            match token {
+                "accepted" => Ok(true),
+                "refused" => Ok(false),
+                _ => Err(anyhow::anyhow!("test verifier unavailable")),
+            }
+        })
+    }
+}
+
+async fn check_host_sign_up(client: &Client) {
+    let internal = Arc::new(OnceLock::new());
+    let upstream = Router::new().fallback({
+        let client = client.clone();
+        let internal = internal.clone();
+        move |headers: HeaderMap, Json(body): Json<Value>| async move {
+            let internal = internal.get().unwrap();
+            let address = headers["x-forwarded-for"].to_str().unwrap();
+            let answer = sign_up_request(&client, format!("http://{internal}/v1/me/account"))
+                .header("Lorebay-Client-Address", address)
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            (answer.status(), Json(answer.json::<Value>().await.unwrap())).into_response()
+        }
+    });
+    let (origin, upstream) = serve_web(upstream).await;
+    let mut fixture = Fixture::new().await;
+    fixture.config.web_process_url = Some(origin);
+    fixture.config.http.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
+    fixture.config.identity.registration_rate_limit = 3;
+    let (fixture, serving, (public, api, _), auth) = start_fixture(fixture, |builder, _| {
+        builder
+            .sign_up_policy(Arc::new(HostPolicy))
+            .bot_check(Arc::new(TestBotCheck))
+    })
+    .await;
+    internal.set(api).unwrap();
+    let public = public.unwrap();
+    let discovery = client
+        .get(format!("http://{public}/api/v1/discovery"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        discovery["capabilities"]["bot_check"],
+        json!({"provider":"test", "site_key":"test-site-key"})
+    );
+    let link = give_link(&auth, None).await;
+    check_host_refusals(client, api, &auth, &link).await;
+    check_proxy_limit(client, public, &link).await;
+    upstream.abort();
+    stop(fixture, serving).await;
+}
+
+async fn check_host_refusals(
+    client: &Client,
+    api: SocketAddr,
+    auth: &AuthState,
+    link: &SetupLinkGiven,
+) {
+    let account = create_account(auth).await;
+    AccountInbound::new(auth.clone())
+        .change_account_email(account, EMAIL, DateTime::<Utc>::from(auth.clock.now()))
+        .await
+        .unwrap();
+    let request = || sign_up_request(client, format!("http://{api}/v1/me/account"));
+    for token in [None, Some("refused"), Some("unavailable")] {
+        let mut body = sign_up_body(link, "invited", "invited@example.com");
+        if let Some(token) = token {
+            body["bot_check"] = json!(token);
+        }
+        let response = request().json(&body).send().await.unwrap();
+        assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "bot_check.failed",
+        )
+        .await;
+    }
+    for (username, email) in [
+        ("someone", EMAIL),
+        ("alice", "refused@example.com"),
+        ("someone", "refused@example.com"),
+    ] {
+        let mut body = sign_up_body(link, username, email);
+        body["bot_check"] = json!("accepted");
+        let response = request().json(&body).send().await.unwrap();
+        assert_problem(response, StatusCode::FORBIDDEN, "sign_up.not_allowed").await;
+    }
+}
+
+async fn check_proxy_limit(client: &Client, public: SocketAddr, link: &SetupLinkGiven) {
+    let mut body = sign_up_body(link, "invited", "invited@example.com");
+    body["bot_check"] = json!("accepted");
+    let attempt = |body: Value, address: &str| {
+        client
+            .post(format!("http://{public}/sign-up"))
+            .header("X-Forwarded-For", address)
+            .json(&body)
+            .send()
+    };
+    let mut refused = body.clone();
+    refused["email"] = json!("refused@example.com");
+    for _ in 0..3 {
+        let response = attempt(refused.clone(), "192.0.2.1").await.unwrap();
+        assert_problem(response, StatusCode::FORBIDDEN, "sign_up.not_allowed").await;
+    }
+    let locked = attempt(body.clone(), "192.0.2.1").await.unwrap();
+    assert_problem(locked, StatusCode::TOO_MANY_REQUESTS, "sign_in.locked").await;
+    let response = attempt(body, "192.0.2.2").await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let answer = response.json::<Value>().await.unwrap();
+    assert_eq!(answer["session"]["method"], "password");
 }
 
 async fn signed_up(response: Response) -> Value {
@@ -264,17 +520,30 @@ async fn start(
     SocketAddr,
     AuthState,
 ) {
-    let mut fixture = Fixture::new().await;
+    let (fixture, serving, (_, internal, _), auth) =
+        start_fixture(Fixture::new().await, build_host).await;
+    (fixture, serving, internal, auth)
+}
+
+async fn start_fixture(
+    mut fixture: Fixture,
+    build_host: impl FnOnce(ServerBuilder, &ServerConfig) -> ServerBuilder,
+) -> (
+    Fixture,
+    JoinHandle<anyhow::Result<()>>,
+    ListenerAddresses,
+    AuthState,
+) {
     configure(&mut fixture.config);
     let auth = Arc::new(OnceLock::new());
     let captured = Arc::clone(&auth);
     let builder = build_host(Server::builder(fixture.config.clone()), &fixture.config);
-    let (serving, (_, internal, _)) = serve(builder.initialize(move |state| {
+    let (serving, addresses) = serve(builder.initialize(move |state| {
         captured.set(AuthState::from_ref(state)).unwrap();
         Ok(())
     }))
     .await;
-    (fixture, serving, internal, auth.get().unwrap().clone())
+    (fixture, serving, addresses, auth.get().unwrap().clone())
 }
 
 async fn stop(fixture: Fixture, serving: JoinHandle<anyhow::Result<()>>) {

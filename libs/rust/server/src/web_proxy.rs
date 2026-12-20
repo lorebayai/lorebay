@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -16,7 +17,9 @@ use http_body::{Body as HttpBody, Frame, SizeHint};
 use hyper_rustls::{HttpsConnectorBuilder, MaybeHttpsStream};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use lorebay_http::{BODY_IDLE_LIMIT, ProblemResponse, ROUTE_TIMEOUT, server_internal};
+use lorebay_http::{
+    BODY_IDLE_LIMIT, Config, ProblemResponse, ROUTE_TIMEOUT, public_client_address, server_internal,
+};
 use lorebay_types::Bases;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
@@ -36,6 +39,7 @@ pub(crate) struct WebProxy {
     authority: HeaderValue,
     web_path: String,
     native_paths: Vec<String>,
+    http: Config,
 }
 
 type WebConnector = BoxCloneSyncService<Uri, MaybeHttpsStream<TokioIo<TcpStream>>, BoxError>;
@@ -75,6 +79,7 @@ impl WebProxy {
                         .then(|| format!("{}/previews", bases.web.path().trim_end_matches('/'))),
                 )
                 .collect(),
+            http: config.http.clone(),
         }))
     }
 
@@ -82,7 +87,15 @@ impl WebProxy {
         let (mut parts, body) = request.into_parts();
         let mut endpoint = self.upstream.clone().into_parts();
         endpoint.path_and_query = parts.uri.path_and_query().cloned();
+        let client = parts.extensions.get::<SocketAddr>().map(|peer| {
+            public_client_address(&parts.headers, peer.ip(), &self.http.trusted_proxies)
+        });
         strip_headers(&mut parts.headers);
+        if let Some(client) = client {
+            parts
+                .headers
+                .insert("x-forwarded-for", client.to_string().parse()?);
+        }
         parts.headers.insert(HOST, self.authority.clone());
         let (progress, deadline) = watch::channel(Instant::now() + BODY_IDLE_LIMIT);
         let body = Body::new(Upload {

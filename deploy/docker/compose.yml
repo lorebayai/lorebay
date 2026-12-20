@@ -44,7 +44,7 @@ services:
       WEB__BASES__API: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}/api
       WEB__BASES__MCP: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}/mcp
       WEB__API__URL: http://lorebayd:8081
-      WEB__PROXY__TRUSTED_HOPS: "0"
+      WEB__PROXY__TRUSTED_HOPS: "1"
       NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${ACTIONS_KEY:?Set ACTIONS_KEY}
     healthcheck:
       test:

@@ -3,10 +3,10 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::AuthState;
 
-/// Normalizes an address to NFC, trims and lowercases it, and refuses invalid email form.
+/// Trims and lowercases an address, returns it in NFC and refuses invalid email form.
 pub fn normalized_address(address: &str) -> Option<String> {
     let nfc: String = address.nfc().collect();
-    let normalized = nfc.trim().to_lowercase();
+    let normalized: String = nfc.trim().to_lowercase().nfc().collect();
     if normalized.len() > ADDRESS_MAX_BYTES
         || normalized
             .chars()

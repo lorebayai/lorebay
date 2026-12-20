@@ -6,33 +6,30 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
-use lorebay_core::{TenantError, TenantSlug, WriteOperation, tenant_slug_availability};
+use lorebay_core::{TenantError, TenantSlug, tenant_slug_availability};
 use lorebay_database::begin_read;
 use lorebay_http::{ClientIp, feature_unsupported, validation_failed};
 use lorebay_problem::{ErrorCode, InvalidField, Problem, ProblemDocument};
 use lorebay_types::{Secret, Surface};
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr};
+use sea_orm::{DbErr, SqlErr};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::sessions::{CreateSessionResponse, device_headers};
-use crate::database_accounts::{PreparedPassword, password_rule, prepare_password};
-use crate::domain::account::{NewAccountRow, account_scoped_record, create_database_account};
+use crate::database_accounts::{password_rule, prepare_password};
 use crate::domain::profile::{validate_name, validate_time_zone};
-use crate::domain::session::{SessionCreated, retry_at, write_session_and_device};
-use crate::domain::write::{PreparedWrite, finish_write};
-use crate::entity::setup_link;
-use crate::hosted::DeviceHeaders;
+use crate::domain::session::retry_at;
+use crate::domain::sign_up::{
+    SignUp, SignUpDetails, SignUpError, check_link, check_policy, confirmed_address_in_use, sign_up,
+};
 use crate::me::profile::{profile_problem, username_input_problem};
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, SETUP_LINK_ENDED, read_json, sign_up_not_allowed};
 use crate::rate_limit::{RateLimitError, SIGN_UP_PREFIX, check_rate_limit};
-use crate::repository::account::AccountRepository;
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::sign_up_policy::address::address_key;
-use crate::sign_up_policy::{SignUpError, check_sign_up, normalized_address};
-use crate::{AccountFeature, AccountFlow, AuthState, FlowMode, InboundError};
+use crate::sign_up_policy::normalized_address;
+use crate::{AccountFeature, AccountFlow, AuthState, FlowMode};
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -125,32 +122,28 @@ pub(crate) async fn create(
         let key = address_key(&state.identity.hash_key, &email);
         (email, key)
     });
-    let details = read_sign_up(&state, &request, &code_hash, email).await?;
+    let details = read_sign_up(&state, &request, code, &code_hash, email).await?;
     let device = device_headers(&headers)?;
     let password = prepare_password(&state, None, request.password)
         .await
         .map_err(anyhow::Error::from)?;
     let mut receipt = [0; 32];
     getrandom::fill(&mut receipt).map_err(anyhow::Error::from)?;
-    let transaction = state
-        .database
-        .begin_write()
-        .await
-        .map_err(anyhow::Error::from)?;
-    let sign_up = SignUp {
+    let signup = SignUp {
         details,
         code,
         code_hash,
         password,
         device,
     };
-    let result = write_sign_up(&state, &transaction, &sign_up).await;
-    let session = finish_write(&state.library, transaction, result, "sign-up").await?;
+    let session = sign_up(&state, &signup)
+        .await
+        .map_err(|error| sign_up_problem(error, &state, signup.details.username.as_str()))?;
     Ok((
         StatusCode::CREATED,
         no_store_headers(),
         Json(CreateAccountResponse {
-            email: sign_up.details.email,
+            email: signup.details.email,
             email_confirmation: EmailConfirmation::NotNeeded,
             sign_up: Secret::from(URL_SAFE_NO_PAD.encode(receipt)),
             session: session.into(),
@@ -172,25 +165,10 @@ fn require_database_sign_up(state: &AuthState) -> Result<(), AuthProblem> {
     Ok(())
 }
 
-struct SignUp<'a> {
-    details: SignUpDetails,
-    code: &'a Secret<String>,
-    code_hash: String,
-    password: PreparedPassword,
-    device: DeviceHeaders<'a>,
-}
-
-struct SignUpDetails {
-    name: String,
-    email: String,
-    email_key: String,
-    username: TenantSlug,
-    time_zone: String,
-}
-
 async fn read_sign_up(
     state: &AuthState,
     request: &CreateAccountRequest,
+    code: &Secret<String>,
     code_hash: &str,
     address: Option<(String, String)>,
 ) -> Result<SignUpDetails, AuthProblem> {
@@ -204,7 +182,13 @@ async fn read_sign_up(
         .await
         .map_err(anyhow::Error::from)?;
     let key = address.as_ref().map(|(_, key)| key.as_str());
-    check_link(state, link, key)?;
+    let problem = |error| sign_up_problem(error, state, &request.username);
+    check_link(state, link, key).map_err(problem)?;
+    if let Some((email, _)) = &address {
+        check_policy(state, &read, email, code)
+            .await
+            .map_err(problem)?;
+    }
     let email_taken = match key {
         Some(key) => confirmed_address_in_use(&read, key).await?,
         None => false,
@@ -271,102 +255,19 @@ fn invalid(field: &str, detail: impl Into<String>) -> InvalidField {
         .build()
 }
 
-fn check_link(
-    state: &AuthState,
-    link: Option<setup_link::Model>,
-    email_key: Option<&str>,
-) -> Result<setup_link::Model, AuthProblem> {
-    let link = link.ok_or_else(sign_up_not_allowed)?;
-    if link.used_at.is_some()
-        || link.expires_at <= DateTime::<Utc>::from(state.clock.now())
-        || link.signed_up_account_id.is_some()
-    {
-        return Err(Problem::builder()
+fn sign_up_problem(error: SignUpError, state: &AuthState, username: &str) -> AuthProblem {
+    match error {
+        SignUpError::Account(error) => account_problem(error, state, username),
+        SignUpError::NotAllowed => sign_up_not_allowed().into(),
+        SignUpError::LinkEnded => Problem::builder()
             .code(SETUP_LINK_ENDED)
             .detail("This setup link has ended.")
             .build()
-            .into());
+            .into(),
+        SignUpError::EmailInUse => validation_failed(vec![email_in_use()]).into(),
+        SignUpError::Session(error) => error.into(),
+        SignUpError::Internal(error) => error.into(),
     }
-    if link
-        .email_key
-        .as_deref()
-        .is_some_and(|key| Some(key) != email_key)
-    {
-        return Err(sign_up_not_allowed().into());
-    }
-    Ok(link)
-}
-
-async fn confirmed_address_in_use(
-    transaction: &DatabaseTransaction,
-    email_key: &str,
-) -> Result<bool, AuthProblem> {
-    Ok(AccountRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_verified_email_key(email_key)
-        .await
-        .map_err(anyhow::Error::from)?
-        .is_some())
-}
-
-async fn write_sign_up(
-    state: &AuthState,
-    transaction: &DatabaseTransaction,
-    sign_up: &SignUp<'_>,
-) -> Result<PreparedWrite<SessionCreated>, AuthProblem> {
-    let details = &sign_up.details;
-    let links = SetupLinkRepository::builder()
-        .connection(transaction)
-        .build();
-    let link = links
-        .lock_by_code_hash(&sign_up.code_hash)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let link = check_link(state, link, Some(&details.email_key))?;
-    check_sign_up(state, transaction, &details.email, Some(sign_up.code))
-        .await
-        .map_err(|error| match error {
-            SignUpError::NotAllowed => AuthProblem::from(InboundError::SignUpNotAllowed),
-            SignUpError::Internal(error) => error.into(),
-        })?;
-    if confirmed_address_in_use(transaction, &details.email_key).await? {
-        return Err(validation_failed(vec![email_in_use()]).into());
-    }
-
-    let now = DateTime::<Utc>::from(state.clock.now()).fixed_offset();
-    let verified = link.email_key.is_some();
-    let row = NewAccountRow::builder()
-        .name(details.name.clone())
-        .email(Some(details.email.clone()))
-        .email_key(verified.then(|| details.email_key.clone()))
-        .email_verified_at(verified.then_some(now))
-        .username_confirmed(true)
-        .time_zone(details.time_zone.clone())
-        .created_at(now)
-        .build();
-    let mut account = create_database_account(
-        &state.library,
-        transaction,
-        &details.username,
-        row,
-        Some(&sign_up.password),
-    )
-    .await
-    .map_err(|error| account_problem(error, state, details.username.as_str()))?;
-    let mut update = link.into_active_model();
-    update.signed_up_account_id = Set(Some(account.value));
-    update.updated_at = Set(now);
-    links.update(update).await.map_err(anyhow::Error::from)?;
-    let session =
-        write_session_and_device(state, transaction, account.value, &sign_up.device, None).await?;
-    account.records.push(account_scoped_record(
-        WriteOperation::CreateSession,
-        account.value,
-        "session",
-        session.session_id,
-    ));
-    Ok(account.with_value(session))
 }
 
 fn account_problem(error: anyhow::Error, state: &AuthState, username: &str) -> AuthProblem {

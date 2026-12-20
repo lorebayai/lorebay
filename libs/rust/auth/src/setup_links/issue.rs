@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::{NewSetupLink, SetupLinkError, SetupLinkGiven};
 use crate::domain::access::tenant_kind;
+use crate::domain::account_deletion::account_is_live_in;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::setup_link::{ActiveModel, Model};
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
@@ -98,7 +99,11 @@ async fn give_link_in(
     let now = DateTime::<Utc>::from(state.clock.now());
     let expires_at = now + link.lifetime;
     let (row, code, offer_changed) = match existing {
-        Some(row) if row.used_at.is_none() && row.expires_at > now => {
+        Some(row)
+            if row.used_at.is_none()
+                && row.expires_at > now
+                && bound_account_is_live(transaction, &row).await? =>
+        {
             link.offer_changed |= row.role != link.role.as_str();
             let changed = link.offer_changed;
             let renewed = renew_link(row, &link, now, expires_at)?;
@@ -140,6 +145,16 @@ async fn give_link_in(
         .revision(row.revision)
         .expires_at(row.expires_at.to_utc())
         .build())
+}
+
+async fn bound_account_is_live(
+    transaction: &DatabaseTransaction,
+    row: &Model,
+) -> anyhow::Result<bool> {
+    match row.signed_up_account_id {
+        Some(account_id) => account_is_live_in(transaction, account_id).await,
+        None => Ok(true),
+    }
 }
 
 async fn lock_offering_org(

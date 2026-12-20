@@ -320,6 +320,8 @@ fn assert_browser_request((method, uri, headers): (Method, Uri, HeaderMap)) {
     assert_eq!(headers["host"], "lorebay.example.com:8443");
     assert_eq!(headers["cookie"], "session=browser");
     assert_eq!(headers["authorization"], "Bearer browser");
+    assert_eq!(headers.get_all("x-forwarded-for").iter().count(), 1);
+    assert_eq!(headers["x-forwarded-for"], "127.0.0.1");
     assert_absent(
         &headers,
         "connection x-client-hop x-other-hop forwarded x-forwarded-host x-real-ip lorebay-client-address",
@@ -376,6 +378,7 @@ fn stream_request(public: &str, body: Body) -> Request {
         .header("x-other-hop", "hidden")
         .header("forwarded", "host=attacker.invalid")
         .header("x-forwarded-host", "attacker.invalid")
+        .header("x-forwarded-for", "192.0.2.1")
         .header("x-real-ip", "192.0.2.1")
         .header("lorebay-client-address", "192.0.2.2")
         .body(body)

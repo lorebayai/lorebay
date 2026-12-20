@@ -161,6 +161,7 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "agent_file",
     "agent_sign_in",
     "auth",
+    "bot_check",
     "caller",
     "checkpoint",
     "cli_sign_in",

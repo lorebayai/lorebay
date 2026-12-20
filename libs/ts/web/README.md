@@ -76,7 +76,7 @@ include private form state such as the signup receipt.
 | `WEB__BASES__MCP` | Public base address for the MCP server. |
 | `WEB__BASES__PREVIEWS` | Optional preview base address. Previews use the web base when unset. |
 | `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
-| `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `0` to skip address forwarding, or `1` for direct local development. |
+| `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
 
 ## Invariants

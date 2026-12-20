@@ -441,7 +441,11 @@ async fn duplicate_notification_type_or_problem_code_fails_startup_with_its_key(
     };
     let mut config = fixture.config.clone();
     config.data_directory = fixture.directory.path().join("refused");
-    for code in ["not_found.generic", "notifications.taken"] {
+    for code in [
+        "not_found.generic",
+        "notifications.taken",
+        "bot_check.failed",
+    ] {
         let core = Server::builder(config.clone())
             .problem_codes(vec![declared(code)])
             .build()
