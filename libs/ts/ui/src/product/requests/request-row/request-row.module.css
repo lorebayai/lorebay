@@ -439,7 +439,7 @@
   .question .more::before {
     position: absolute;
     inset-block-start: 50%;
-    inset-inline-start: 50%;
+    left: 50%;
     inline-size: var(--space-target-touch);
     block-size: var(--space-target-touch);
     transform: translate(-50%, -50%);
