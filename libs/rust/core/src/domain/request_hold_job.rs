@@ -47,7 +47,7 @@ impl Job for SettleHeldDecisionsJob {
 }
 
 async fn settle_next(write: &mut Write<'_>) -> anyhow::Result<bool> {
-    write.begin_server_operation()?;
+    write.begin_server_operation_as(crate::WriteOperation::AnswerRequest)?;
     let due_at = stored_time(write.clock_millis()?)?.with_timezone(&chrono::Utc);
     let Some(hold) = RequestHoldRepository::builder()
         .connection(write.transaction())
@@ -91,6 +91,12 @@ async fn settle_next(write: &mut Write<'_>) -> anyhow::Result<bool> {
         return Ok(false);
     }
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
+    if let Some(space) = hold.space_id
+        && !super::space_state::open_job_space(write, space).await?
+    {
+        write.finish_without_record();
+        return Ok(false);
+    }
     let settled = settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
     super::task_leases::reconcile_request(write, &row).await?;
     if settled.is_none_or(|hold| hold.state != "settled") {

@@ -49,6 +49,7 @@ pub(super) async fn read_agent_session_start_tasks_in(
         caller,
         operation: SESSION_START_OPERATION.into(),
         target: CallTarget::None,
+        space: None,
         person_add: None,
         new_agent: false,
     };

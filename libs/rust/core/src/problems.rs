@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-use lorebay_http::SESSION_FRESH_SIGN_IN_REQUIRED;
+use lorebay_http::{SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::json;
 
@@ -117,11 +118,17 @@ impl SpaceAccessError {
             Self::AgentDeclined { .. } => (self.code(), 403, "Agent membership refused", 1),
             Self::AgentDisconnected { .. } => (self.code(), 403, "Agent membership refused", 3),
             Self::AgentJoinWaiting { .. } => (self.code(), 403, "Agent membership refused", 5),
+            Self::Archived { .. } => (self.code(), 409, "Space archived", 1),
             Self::NotFound | Self::Tenant(crate::TenantError::NotFound) => {
                 ("not_found.generic", 404, "Not found", 4)
             }
             Self::PermissionRequired => (self.code(), 403, "Role not allowed", 1),
             Self::SponsorRemoved(_) => (self.code(), 403, "Agent membership refused", 1),
+            Self::StalePlan => {
+                let mut problem = server_timeout();
+                problem.retry_after = Some(Duration::from_secs(1));
+                return Some(problem);
+            }
             _ => return None,
         };
         Some(refusal(code, status, title, exit_code, self.to_string()))

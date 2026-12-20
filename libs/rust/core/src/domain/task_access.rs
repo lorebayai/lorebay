@@ -10,7 +10,7 @@ use crate::entity::space;
 use crate::entity::space_task::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{PersonRequestRepository, SpaceRepository, TaskRepository};
-use crate::{Caller, OperationHandle};
+use crate::{Caller, OperationHandle, SpaceEntry, open_space};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -118,7 +118,6 @@ pub(super) async fn check_task(
         return Err(TaskAccessError::NotFound);
     }
     if let Some(task) = task.as_ref() {
-        access.check_space(&task.space_id.to_string())?;
         share_agent_membership(handle, caller, task.space_id).await?;
     }
     let path_role = match path.as_ref() {
@@ -144,6 +143,9 @@ pub(super) async fn check_task(
     check_named_party(connection, &task, caller, role, check.action).await?;
     if check.action == TaskAction::Change && !caller.is_agent() {
         return Err(TaskAccessError::PermissionRequired);
+    }
+    if let OperationAccess::Write(write) = access {
+        open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
     }
     if let Err(error) = check_task_state(&task, caller, check.action) {
         return Err(display_error(connection, &task, error).await?);

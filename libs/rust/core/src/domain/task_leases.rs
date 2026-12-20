@@ -457,7 +457,7 @@ pub async fn change_lapsed_claims(write: &mut Write<'_>) -> anyhow::Result<bool>
     let repository = TaskRepository::builder()
         .connection(write.transaction())
         .build();
-    let Some(mut row) = repository
+    let Some(observed) = repository
         .next_lapsed(
             stored_time(write.clock_millis()?)?,
             write.task_timers().lapse,
@@ -466,6 +466,14 @@ pub async fn change_lapsed_claims(write: &mut Write<'_>) -> anyhow::Result<bool>
     else {
         write.finish_without_record();
         return Ok(false);
+    };
+    let Some(mut row) = lock_worker_task(write, &observed).await?.filter(|row| {
+        row.state == "working"
+            && row.claim_lapses_at == observed.claim_lapses_at
+            && row.claim_lapsed_at == observed.claim_lapsed_at
+    }) else {
+        write.finish_without_record();
+        return Ok(true);
     };
     let now = write.now_millis()?;
     reconcile_wait(write, &mut row, now).await?;
@@ -508,7 +516,7 @@ pub async fn change_quiet_flags(
     after: Option<Uuid>,
 ) -> anyhow::Result<Option<Uuid>> {
     write.begin_task_time(WriteOperation::ChangeQuietFlags)?;
-    let Some(mut row) = TaskRepository::builder()
+    let Some(observed) = TaskRepository::builder()
         .connection(write.transaction())
         .build()
         .next_quiet(after)
@@ -516,6 +524,13 @@ pub async fn change_quiet_flags(
     else {
         write.finish_without_record();
         return Ok(None);
+    };
+    let Some(mut row) = lock_worker_task(write, &observed)
+        .await?
+        .filter(|row| matches!(row.state.as_str(), "working" | "waiting"))
+    else {
+        write.finish_without_record();
+        return Ok(Some(observed.id));
     };
     let now = write.now_millis()?;
     let tenant = task_tenant(write, &row).await?;
@@ -541,6 +556,26 @@ pub async fn change_quiet_flags(
     }
     write.finish_without_record();
     Ok(Some(row.id))
+}
+
+async fn lock_worker_task(
+    write: &Write<'_>,
+    observed: &task::Model,
+) -> anyhow::Result<Option<task::Model>> {
+    let tenant = task_tenant(write, observed).await?;
+    crate::lock_tenant_for_write(write.transaction(), &tenant).await?;
+    let row = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_by_id(&observed.id.to_string())
+        .await?;
+    let Some(row) = row.filter(|row| row.space_id == observed.space_id) else {
+        return Ok(None);
+    };
+    if !super::space_state::open_job_space(write, row.space_id).await? {
+        return Ok(None);
+    }
+    Ok(Some(row))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

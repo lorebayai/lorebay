@@ -477,6 +477,12 @@ async fn opening(
     } else {
         None
     };
+    crate::open_space(
+        write,
+        authorized.space.id,
+        crate::SpaceEntry::Target(authorized.role),
+    )
+    .await?;
     let mut task = task;
     if let Some(task) = task.as_mut() {
         super::task_leases::renew(write, caller, task).await?;

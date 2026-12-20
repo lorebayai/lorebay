@@ -103,7 +103,14 @@ pub async fn create_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let (space_id, role) = knowledge_write_space(write, caller, space).await?;
+    let (space_id, role, ()) = knowledge_write_space_with_lock(
+        write,
+        caller,
+        space,
+        SpaceWriteLock::Share,
+        async |_, _| Ok(()),
+    )
+    .await?;
     if role == SpaceRole::Contributor {
         return submit_in_space(
             write,
@@ -137,8 +144,8 @@ pub async fn change_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let (space_id, role) = knowledge_write_space(write, caller, space).await?;
-    let entry = locked_entry(write.transaction(), &space_id, &target.target).await?;
+    let (space_id, role, entry) =
+        knowledge_write_entry(write, caller, space, &target.target, SpaceWriteLock::Share).await?;
     if changes.path.is_some() {
         return Err(KnowledgeInputError::PathChange.into());
     }
@@ -195,8 +202,8 @@ pub async fn delete_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let (space_id, role) = knowledge_write_space(write, caller, space).await?;
-    let entry = locked_entry(write.transaction(), &space_id, &target.target).await?;
+    let (space_id, role, entry) =
+        knowledge_write_entry(write, caller, space, &target.target, SpaceWriteLock::Share).await?;
     if role == SpaceRole::Contributor {
         return submit_in_space(
             write,
@@ -252,7 +259,7 @@ pub async fn read_knowledge_entry_by_id(
                 let space = KnowledgeRepository::builder()
                     .connection(handle.transaction())
                     .build()
-                    .space_of(&caller.tenant_id, entry_id)
+                    .space_of(&caller.tenant_id, entry_id, caller.is_agent())
                     .await?
                     .ok_or(KnowledgeError::NotFound)?;
                 let target = KnowledgeTarget {
@@ -282,14 +289,22 @@ pub async fn roll_back_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let (space_id, role) = knowledge_write_space(write, caller, space).await?;
-    let entry = KnowledgeRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .target(&space_id, &target.target, true)
-        .await?
-        .filter(|entry| entry.latest_version.is_some())
-        .ok_or(KnowledgeError::NotFound)?;
+    let (space_id, role, entry) = knowledge_write_space_with_lock(
+        write,
+        caller,
+        space,
+        SpaceWriteLock::Share,
+        async |transaction, space_id| {
+            KnowledgeRepository::builder()
+                .connection(transaction)
+                .build()
+                .target(space_id, &target.target, true)
+                .await?
+                .filter(|entry| entry.latest_version.is_some())
+                .ok_or(KnowledgeError::NotFound)
+        },
+    )
+    .await?;
     if role != SpaceRole::Contributor {
         check_version(&entry, target.version)?;
     }
@@ -348,8 +363,8 @@ pub async fn move_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let (space, role) = knowledge_write_space(write, caller, space).await?;
-    let entry = locked_entry(write.transaction(), &space, &target.target).await?;
+    let (space, role, entry) =
+        knowledge_write_entry(write, caller, space, &target.target, SpaceWriteLock::Share).await?;
     if role == SpaceRole::Contributor {
         return propose_move(
             write,
@@ -800,20 +815,26 @@ pub(super) enum SpaceWriteLock {
     Share,
 }
 
-pub(super) async fn knowledge_write_space(
+pub(super) async fn knowledge_write_entry(
     write: &Write<'_>,
     caller: &Caller,
     space: &str,
-) -> Result<(String, SpaceRole), KnowledgeError> {
-    knowledge_write_space_with_lock(write, caller, space, SpaceWriteLock::Share).await
+    target: &KnowledgeTarget,
+    lock: SpaceWriteLock,
+) -> Result<(String, SpaceRole, entry::Model), KnowledgeError> {
+    knowledge_write_space_with_lock(write, caller, space, lock, async |transaction, id| {
+        locked_entry(transaction, id, target).await
+    })
+    .await
 }
 
-pub(super) async fn knowledge_write_space_with_lock(
+async fn knowledge_write_space_with_lock<T>(
     write: &Write<'_>,
     caller: &Caller,
     space: &str,
     lock: SpaceWriteLock,
-) -> Result<(String, SpaceRole), KnowledgeError> {
+    read: impl AsyncFnOnce(&DatabaseTransaction, &str) -> Result<T, KnowledgeError>,
+) -> Result<(String, SpaceRole, T), KnowledgeError> {
     write.check_tenant(&caller.tenant_id)?;
     let transaction = write.transaction();
     TenantRepository::builder()
@@ -828,7 +849,6 @@ pub(super) async fn knowledge_write_space_with_lock(
         .map_err(SpaceAccessError::from)?;
     let (space, _) = super::space_access::tenant_space(transaction, caller, space).await?;
     let id = space.id.to_string();
-    write.access().check_space(&id)?;
     let members = MemberRepository::builder().connection(transaction).build();
     match lock {
         SpaceWriteLock::Exclusive => members.lock_space(&id).await?,
@@ -841,7 +861,9 @@ pub(super) async fn knowledge_write_space_with_lock(
     if role == SpaceRole::Viewer {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    Ok((id, role))
+    let target = read(transaction, &id).await?;
+    crate::open_space(write, space.id, crate::SpaceEntry::Target(role)).await?;
+    Ok((id, role, target))
 }
 
 pub(super) async fn locked_entry(

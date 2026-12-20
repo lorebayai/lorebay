@@ -1997,6 +1997,7 @@ pub(super) async fn namespace_task_spaces(
                     caller,
                     operation: operation.into(),
                     target: CallTarget::Space(&id.to_string()),
+                    space: None,
                     person_add: None,
                     new_agent: false,
                 },

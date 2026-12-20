@@ -25,8 +25,8 @@ use crate::repository::{
 use crate::{
     AgentIdentity, CallContext, CallOperation, CallTarget, Caller, CallerError, EventKind,
     FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal, RefusalKind, ServerWordPlace,
-    ServerWordsInput, SpaceAccessError, SpaceReference, States, TARGET_PUBLIC_ID, TenantError,
-    WorkTransition, Write, WriteOperation,
+    ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference, States, TARGET_PUBLIC_ID,
+    TenantError, WorkTransition, Write, WriteOperation, lock_tenant_for_write, open_space,
 };
 
 /// Complete effects within the requested membership scope.
@@ -291,7 +291,11 @@ pub async fn end_agent_work(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
+    lock_tenant_for_write(write.transaction(), tenant)
+        .await
+        .map_err(SpaceAccessError::from)?;
     let rows = locked_departure_rows(write.transaction(), tenant, input).await?;
+    rows.open_work_spaces(write).await?;
     apply_departure(write, tenant, input, rows).await
 }
 
@@ -529,7 +533,9 @@ pub async fn end_sponsored_agent_work(
     scope: (Option<Uuid>, AgentMembershipEffect),
     cause: &str,
 ) -> anyhow::Result<AgentDeparture> {
+    lock_tenant_for_write(write.transaction(), tenant).await?;
     let rows = locked_sponsored_rows(write, tenant, person, scope).await?;
+    rows.open_work_spaces(write).await?;
     let Some(agent) = rows.members.iter().find_map(|row| row.agent_id) else {
         return Ok(rows.counts());
     };
@@ -940,6 +946,20 @@ struct DepartureRows {
 }
 
 impl DepartureRows {
+    async fn open_work_spaces(&self, write: &Write<'_>) -> Result<(), SpaceAccessError> {
+        let spaces: BTreeSet<_> = self
+            .members
+            .iter()
+            .map(|row| row.space_id)
+            .chain(self.tasks.iter().map(|row| row.space_id))
+            .chain(self.requests.iter().filter_map(|row| row.space_id))
+            .collect();
+        for space in spaces {
+            open_space(write, space, SpaceEntry::Other).await?;
+        }
+        Ok(())
+    }
+
     fn returns(&self, task: &space_task::Model) -> bool {
         task.planner_person_id.is_some() && !self.cascaded.contains_key(&task.id)
     }
@@ -1535,7 +1555,6 @@ async fn locked_sponsored_removal(
         .map_err(SpaceAccessError::from)?;
     let (space, _) =
         super::space_access::tenant_space(write.transaction(), &fresh_caller, space).await?;
-    write.access().check_space(&space.id.to_string())?;
     let member = lock_agent_space_member(
         write.transaction(),
         &fresh_caller.tenant_id,
@@ -1557,6 +1576,8 @@ async fn locked_sponsored_removal(
     }
     require_sponsored_removal_permission(write, &fresh_caller, &member, person.name, &space.name)
         .await?;
+    write.check_planned_space(space.id)?;
+    crate::open_space(write, space.id, crate::SpaceEntry::Other).await?;
     Ok((
         super::spaces::space_identity(write.transaction(), &space.id.to_string()).await?,
         member,
@@ -1886,6 +1907,7 @@ async fn readable_work_spaces(
                 caller,
                 operation: CallOperation::Read(operation),
                 target: CallTarget::Space(&id),
+                space: None,
                 person_add: None,
                 new_agent: false,
             };

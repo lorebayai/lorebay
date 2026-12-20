@@ -17,7 +17,9 @@ use super::person_request_withdraw::PersonRequestTarget;
 use super::person_requests::{person_request_result, unknown_request};
 use super::request_ask::{clean_optional, invalid};
 use super::request_routing::lock_request_space;
-use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person};
+use super::space_access::{
+    READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person,
+};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
@@ -35,8 +37,8 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, CallTarget, Caller, CallerError, HostRequestKind, HostTarget, KindDecider,
-    KindDecisionAsk, KindOperation, LibraryState, Refs, Refusal, TargetKind, TextSanitizer, Write,
-    WriteOperation,
+    KindDecisionAsk, KindOperation, LibraryState, Refs, Refusal, SpaceEntry, TargetKind,
+    TextSanitizer, Write, WriteOperation, open_space,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -495,31 +497,43 @@ pub async fn record_request_pickup(
     caller: &Caller,
     request: &str,
 ) -> Result<Option<ApiTime>, PersonRequestError> {
-    write.begin_server_operation()?;
+    write.begin_server_operation_as(WriteOperation::RecordRequestPickup)?;
     let discovered = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .read_in_tenant(&caller.tenant_id, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let mut row = match discovered.space_id {
+    let (mut row, role) = match discovered.space_id {
         Some(space_id) => {
             let authorized =
                 lock_request_space(write, caller, &space_id.to_string(), READ_ROLES).await?;
-            lock_request(write, &authorized.space.id.to_string(), request).await?
+            (
+                lock_request(write, &authorized.space.id.to_string(), request).await?,
+                Some(authorized.role),
+            )
         }
         None => {
             lock_tenant_for_write(write.transaction(), &caller.tenant_id)
                 .await
                 .map_err(SpaceAccessError::from)?;
             check_active_person(write.handle(), caller).await?;
-            lock_request_in_tenant(write, &caller.tenant_id, request).await?
+            (
+                lock_request_in_tenant(write, &caller.tenant_id, request).await?,
+                None,
+            )
         }
     };
     if row.requester_agent_id != caller.agent_id() || caller.agent_id().is_none() {
         write.finish_without_record();
         return Ok(row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))));
     }
+    open_request_spaces(
+        write,
+        &row,
+        role.map_or(SpaceEntry::Other, SpaceEntry::Target),
+    )
+    .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
     super::task_leases::reconcile_request(write, &row).await?;
@@ -779,27 +793,11 @@ pub(super) async fn lock_attached_join_spaces(
     observed: &space_person_request::Model,
     already_locked: &BTreeSet<Uuid>,
 ) -> Result<BTreeSet<Uuid>, PersonRequestError> {
-    let approvals = AgentApprovalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .in_request(observed.id)
-        .await?;
-    if approvals.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-    let member_ids: Vec<Uuid> = approvals.iter().map(|row| row.member_id).collect();
-    let members = MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_ids(&member_ids)
-        .await?;
-    let mut space_ids: BTreeSet<Uuid> = members.iter().map(|member| member.space_id).collect();
-    if let Some(space_id) = observed.space_id {
-        space_ids.remove(&space_id);
-    }
-    for locked in already_locked {
-        space_ids.remove(locked);
-    }
+    let spaces = attached_join_spaces(write, observed).await?;
+    let space_ids = spaces
+        .difference(already_locked)
+        .copied()
+        .collect::<BTreeSet<_>>();
     if space_ids.is_empty() {
         return Ok(space_ids);
     }
@@ -812,17 +810,68 @@ pub(super) async fn lock_attached_join_spaces(
     Ok(space_ids)
 }
 
+pub(super) async fn open_request_spaces(
+    write: &Write<'_>,
+    row: &space_person_request::Model,
+    entry: SpaceEntry,
+) -> Result<(), PersonRequestError> {
+    if let Some(space) = row.space_id {
+        open_space(write, space, entry).await?;
+    } else {
+        for space in attached_join_spaces(write, row).await? {
+            open_space(write, space, SpaceEntry::Other).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn attached_join_spaces(
+    write: &Write<'_>,
+    observed: &space_person_request::Model,
+) -> Result<BTreeSet<Uuid>, PersonRequestError> {
+    let approvals = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .in_request(observed.id)
+        .await?;
+    if approvals.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let member_ids: Vec<Uuid> = approvals
+        .iter()
+        .filter(|row| row.state == "pending")
+        .map(|row| row.member_id)
+        .collect();
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&member_ids)
+        .await?;
+    let mut space_ids: BTreeSet<Uuid> = members
+        .iter()
+        .filter(|member| member.state == "pending")
+        .map(|member| member.space_id)
+        .collect();
+    if let Some(space_id) = observed.space_id {
+        space_ids.remove(&space_id);
+    }
+    Ok(space_ids)
+}
+
 async fn lock_decision_target(
     write: &Write<'_>,
     caller: &Caller,
     target: PersonRequestTarget<'_>,
-) -> Result<space_person_request::Model, PersonRequestError> {
+) -> Result<(space_person_request::Model, Option<SpaceRole>), PersonRequestError> {
     match target {
         PersonRequestTarget::Space { space, request } => {
             let authorized = lock_request_space(write, caller, space, WRITE_ROLES)
                 .await
                 .map_err(unknown_request)?;
-            lock_request(write, &authorized.space.id.to_string(), request).await
+            Ok((
+                lock_request(write, &authorized.space.id.to_string(), request).await?,
+                Some(authorized.role),
+            ))
         }
         PersonRequestTarget::Id(request) => {
             let discovered = PersonRequestRepository::builder()
@@ -837,7 +886,10 @@ async fn lock_decision_target(
                         lock_request_space(write, caller, &space_id.to_string(), WRITE_ROLES)
                             .await
                             .map_err(unknown_request)?;
-                    lock_request(write, &authorized.space.id.to_string(), request).await
+                    Ok((
+                        lock_request(write, &authorized.space.id.to_string(), request).await?,
+                        Some(authorized.role),
+                    ))
                 }
                 None => {
                     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
@@ -846,7 +898,10 @@ async fn lock_decision_target(
                     check_active_person(write.handle(), caller)
                         .await
                         .map_err(|err| unknown_request(err.into()))?;
-                    lock_request_in_tenant(write, &caller.tenant_id, request).await
+                    Ok((
+                        lock_request_in_tenant(write, &caller.tenant_id, request).await?,
+                        None,
+                    ))
                 }
             }
         }
@@ -869,10 +924,16 @@ async fn decide(
         .begin_operation(caller, operation, call_target)
         .await??;
     validate_answer_shape(caller, operation, &input)?;
-    let mut row = lock_decision_target(write, caller, target).await?;
+    let (mut row, role) = lock_decision_target(write, caller, target).await?;
     if row.status == "pending" {
         validate_decider(write, caller, &row).await?;
     }
+    open_request_spaces(
+        write,
+        &row,
+        role.map_or(SpaceEntry::Other, SpaceEntry::Target),
+    )
+    .await?;
     let mut cleaner = TextSanitizer::new();
     clean_decision(&row, operation, &mut input, &mut cleaner)?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
@@ -1430,6 +1491,14 @@ pub(super) async fn close_sibling_join_requests(
         .build()
         .locked_ids(&sibling_ids)
         .await?;
+    let spaces: BTreeSet<_> = siblings
+        .iter()
+        .filter(|sibling| sibling.status == "pending" && sibling.kind == "agent_join")
+        .filter_map(|sibling| sibling.space_id)
+        .collect();
+    for space in spaces {
+        open_space(write, space, SpaceEntry::Other).await?;
+    }
     for sibling in siblings {
         close_single_sibling_join(write, sibling, (tenant, actor, cause), now).await?;
     }

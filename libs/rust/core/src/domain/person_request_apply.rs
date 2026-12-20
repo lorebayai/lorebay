@@ -25,7 +25,7 @@ use super::person_request_events::request_event_metadata;
 use super::person_request_input::validate_proposal_hash;
 use super::person_requests::person_request_result;
 use super::request_routing::lock_request_space;
-use super::space_access::{READ_ROLES, SpaceRole};
+use super::space_access::{READ_ROLES, SpaceRole, check_space_membership};
 use super::spaces::SpaceIdentity;
 use super::time::now_millis;
 use super::{
@@ -251,7 +251,7 @@ async fn decision_person_request(
     proposal_id: &str,
     (operation, duplicate_of): (WriteOperation, Option<&super::KnowledgeTarget>),
 ) -> Result<LockedProposalChild, PersonRequestError> {
-    let space = super::space_access::check_space(write.access(), caller, space, READ_ROLES).await?;
+    let space = check_space_membership(write.access(), caller, space, READ_ROLES, true).await?;
     caller.person()?;
     let observed = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
@@ -353,6 +353,7 @@ async fn check_parent_child_state(
             agent_proposed: child.requester_agent_id.is_some(),
         });
     }
+    crate::open_space(write, space.space.id, crate::SpaceEntry::Target(space.role)).await?;
     if child.status == "stale" {
         return Err(PersonRequestError::ProposalStale);
     }

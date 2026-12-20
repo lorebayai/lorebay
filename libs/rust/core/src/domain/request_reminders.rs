@@ -55,18 +55,35 @@ pub async fn add_request_reminders(
     write: &mut Write<'_>,
     after: Option<Uuid>,
 ) -> anyhow::Result<Option<Uuid>> {
-    write.begin_server_operation()?;
+    write.begin_server_operation_as(crate::WriteOperation::AddRequestReminders)?;
     let now_ms = write.now_millis()?;
     let now = stored_time(now_ms)?.with_timezone(&Utc);
     let cutoff = now - chrono::Duration::from_std(write.request_reminder_floor())?;
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let Some(row) = repo.next_reminder_candidate(after, now, cutoff).await? else {
+    let Some(candidate) = repo.next_reminder_candidate(after, now, cutoff).await? else {
         write.finish_without_record();
         return Ok(None);
     };
-    let id = row.id;
+    let id = candidate.id;
+    crate::lock_tenant_for_write(write.transaction(), &candidate.tenant_id.to_string()).await?;
+    let Some(row) = repo
+        .locked_ids(&[id])
+        .await?
+        .into_iter()
+        .next()
+        .filter(|row| row.space_id == candidate.space_id)
+    else {
+        write.finish_without_record();
+        return Ok(Some(id));
+    };
+    if let Some(space) = row.space_id
+        && !super::space_state::open_job_space(write, space).await?
+    {
+        write.finish_without_record();
+        return Ok(Some(id));
+    }
     let eligible = row.status == "pending" && row.reminded_at.is_none() && row.waits_on.is_some();
     if !eligible || !is_reminder_due(write, &repo, &row, (now_ms, now)).await? {
         write.finish_without_record();

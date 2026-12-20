@@ -1,3 +1,4 @@
+use std::env;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,11 +15,11 @@ use crate::container::Lease;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// A fresh database that keeps the test Postgres container running while held.
+/// A fresh database on the configured test server or the shared test container.
 pub struct PostgresDatabase {
     name: String,
     server_url: String,
-    lease: Lease,
+    lease: Option<Lease>,
 }
 
 /// A path for a new SQLite file in a scratch folder, which drop removes.
@@ -41,7 +42,7 @@ impl PostgresDatabase {
         let closed = admin.close().await;
         dropped.with_context(|| format!("could not drop test database {}", self.name))?;
         closed?;
-        self.lease.release()
+        self.lease.map_or(Ok(()), Lease::release)
     }
 
     pub fn url(&self) -> String {
@@ -64,9 +65,17 @@ impl SqliteFile {
     }
 }
 
-/// Creates a fresh database in the test process's Postgres container, starting it on demand.
+/// Creates a fresh database on `LOREBAY_TEST_POSTGRES_SERVER` or starts the test container on demand.
+/// The server URL ends after the authority and its role can create and drop test databases.
 pub async fn postgres() -> Result<PostgresDatabase> {
-    let (lease, server_url) = Lease::acquire().await?;
+    let (lease, server_url) = match env::var("LOREBAY_TEST_POSTGRES_SERVER") {
+        Ok(url) => (None, url),
+        Err(env::VarError::NotPresent) => {
+            let (lease, url) = Lease::acquire().await?;
+            (Some(lease), url)
+        }
+        Err(error) => return Err(error.into()),
+    };
     let admin = connect_admin(&server_url).await?;
     // Scenarios check that errors naming the database never show the password, `lorebay_test`.
     let name = format!("scenario_{}", Uuid::now_v7().simple());
@@ -99,7 +108,7 @@ async fn connect_admin(server_url: &str) -> Result<DatabaseConnection> {
         .sqlx_logging(false);
     Database::connect(options)
         .await
-        .context("could not reach the test Postgres container")
+        .context("could not reach the test Postgres server")
 }
 
 #[expect(

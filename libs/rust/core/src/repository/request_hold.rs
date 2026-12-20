@@ -49,6 +49,11 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         Entity::find()
             .filter(Column::State.eq("held"))
             .filter(Column::DeadlineAt.lte(now))
+            .filter(
+                Column::SpaceId
+                    .is_null()
+                    .or(Column::SpaceId.in_subquery(super::space::active_space_ids())),
+            )
             .order_by_asc(Column::DeadlineAt)
             .order_by_asc(Column::Id)
             .one(self.connection)

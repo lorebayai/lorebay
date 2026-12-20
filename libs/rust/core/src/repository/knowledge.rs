@@ -398,18 +398,26 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
     }
 
     /// The space of an entry in the given tenant; `None` for a malformed ID or an entry in another tenant.
-    pub async fn space_of(&self, tenant: &str, id: &str) -> Result<Option<Uuid>, DbErr> {
+    pub async fn space_of(
+        &self,
+        tenant: &str,
+        id: &str,
+        published: bool,
+    ) -> Result<Option<Uuid>, DbErr> {
         let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
             return Ok(None);
         };
-        Entity::find_by_id(id)
+        let mut query = Entity::find_by_id(id)
             .select_only()
             .column(Column::SpaceId)
             .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(tenant))
-            .into_tuple::<Uuid>()
-            .one(self.connection)
-            .await
+            .filter(space::Column::TenantId.eq(tenant));
+        if published {
+            query = query
+                .filter(Column::DeletedAt.is_null())
+                .filter(Column::LatestVersion.is_not_null());
+        }
+        query.into_tuple::<Uuid>().one(self.connection).await
     }
 
     pub async fn published_in_folders(

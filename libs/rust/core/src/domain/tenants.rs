@@ -606,6 +606,22 @@ pub async fn lock_tenant_for_deletion(
         .into())
 }
 
+/// Takes the tenant lock for an archive or restore before any child lock.
+pub async fn lock_tenant_for_space_state(
+    transaction: &DatabaseTransaction,
+    id: &str,
+) -> Result<(), TenantError> {
+    TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        // The state change must wait for tenant inserts, which can hold only KEY SHARE.
+        .lock_by_id(id)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    refuse_erased_tenant(transaction, id).await?;
+    Ok(())
+}
+
 /// Refuses a missing or deleted tenant on the supplied read connection.
 pub async fn require_live_tenant<C: ConnectionTrait>(
     connection: &C,

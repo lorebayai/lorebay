@@ -4295,19 +4295,28 @@ async fn removed_membership_refuses_rename(
         session: None,
     };
     let result = if let Some(observer) = &db.observer {
-        let held = super::helpers::hold_row(
-            observer,
-            "space",
-            ("id", uuid::Uuid::parse_str(&prompt.space.id)?),
-            LockType::NoKeyUpdate,
-        )
-        .await?;
+        let member = observer
+            .query_one(
+                Query::select()
+                    .column(Alias::new("id"))
+                    .from(Alias::new("member"))
+                    .and_where(
+                        Expr::col(Alias::new("space_id")).eq(Uuid::parse_str(&prompt.space.id)?),
+                    )
+                    .and_where(Expr::col(Alias::new("agent_id")).eq(Uuid::parse_str(agent)?)),
+            )
+            .await?
+            .context("missing agent membership")?
+            .try_get("", "id")?;
+        let held =
+            super::helpers::hold_row(observer, "member", ("id", member), LockType::NoKeyUpdate)
+                .await?;
         let worker_auth = auth.clone();
         let worker = tokio::spawn(async move {
             lorebay_auth::join_space(&worker_auth, &caller, input, None).await
         });
         super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
-            q[0].contains("space") && q[0].contains("FOR NO KEY UPDATE")
+            q[0].contains("member") && q[0].contains("FOR NO KEY UPDATE")
         })
         .await?;
         let outcome = auth

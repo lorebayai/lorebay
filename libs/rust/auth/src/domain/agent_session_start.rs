@@ -552,6 +552,12 @@ async fn resolve_check_space(
 ) -> Result<CheckedSpace, NamedAgentError> {
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
     let target = resolve_space(&transaction, caller, raw_space).await?;
+    if let Some(refusal) =
+        lorebay_core::archived_agent_refusal(&transaction, caller, CallTarget::Space(&target.id))
+            .await?
+    {
+        return Err(refusal.into());
+    }
     transaction.commit().await?;
     if let Some(admission) = admissions
         .iter()

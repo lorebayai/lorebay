@@ -1421,6 +1421,16 @@ async fn execute_hand_off(
     )
     .await?;
     let locked = lock_pending_hand_off(write.transaction(), &discovered).await?;
+    if input.decision == AuthorizationDecision::Approve {
+        lorebay_core::check_join_target(
+            write,
+            &VerifiedCaller::Agent(agent_caller.clone()).library_caller(),
+            &join_input.join_code,
+            join_input.target_space.as_deref(),
+        )
+        .await
+        .map_err(NamedAgentError::from)?;
+    }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let attempt = complete_hand_off(
         write,
@@ -1831,6 +1841,7 @@ async fn run_join(
         write.finish_without_record();
         return Ok(JoinExecution::RefreshName(NamedJoinInput { name, ..input }));
     }
+    lorebay_core::check_join_target(write, &library_caller, &input.join_code, Some(space)).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     if let Some(recorded) = repeated {
         write.finish_without_record();

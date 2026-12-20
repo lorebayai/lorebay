@@ -12,9 +12,9 @@ use super::person_requests::{person_request_result, unknown_request};
 use super::request_ask::{clean_text, invalid};
 use super::request_decide::{
     HoldAction, admit_unblocked_members, close_sibling_join_requests, event_parts,
-    lock_attached_join_spaces, lock_request_in_tenant, settle_or_take_back,
+    lock_attached_join_spaces, lock_request_in_tenant, open_request_spaces, settle_or_take_back,
 };
-use super::space_access::{READ_ROLES, check_active_person, check_space, tenant_space};
+use super::space_access::{READ_ROLES, check_active_person, check_space_membership, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::time::now_millis;
 use super::{
@@ -29,8 +29,8 @@ use crate::repository::{
     PersonRequestRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, EventKind, LibraryState, OperationHandle, TargetKind, TextSanitizer, Write,
-    WriteOperation,
+    CallTarget, Caller, EventKind, LibraryState, OperationHandle, SpaceEntry, TargetKind,
+    TextSanitizer, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -98,7 +98,7 @@ async fn prepare_host_withdrawal(
     request: Uuid,
     reason: &HostReason,
 ) -> Result<(String, request::Model), PersonRequestError> {
-    write.begin_server_operation()?;
+    write.begin_server_operation_as(WriteOperation::WithdrawRequest)?;
     if !valid_host_reason_code(reason.code) {
         return Err(invalid(
             "code",
@@ -137,6 +137,7 @@ async fn prepare_host_withdrawal(
             .await?;
     }
     let row = lock_request_in_tenant(write, tenant, &observed.id.to_string()).await?;
+    open_request_spaces(write, &row, SpaceEntry::Other).await?;
     Ok((words, row))
 }
 
@@ -398,7 +399,7 @@ pub(super) async fn check_join_withdrawal_access(
         agent_sign_in_id: None,
         ..caller.clone()
     };
-    check_space(access, &sponsor, &space_id.to_string(), READ_ROLES).await?;
+    check_space_membership(access, &sponsor, &space_id.to_string(), READ_ROLES, true).await?;
     Ok(())
 }
 
@@ -497,13 +498,13 @@ async fn withdrawal_parent(
     caller: &Caller,
     target: PersonRequestTarget<'_>,
 ) -> Result<request::Model, PersonRequestError> {
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
     let (space, item) = withdrawal_target(write.transaction(), caller, target).await?;
     let requests = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
     if let Some(space) = space.as_deref() {
         MemberRepository::builder()
             .connection(write.transaction())
@@ -540,6 +541,10 @@ async fn withdrawal_parent(
     if space.is_none() {
         lock_attached_join_spaces(write, &parent, &locked_spaces).await?;
     }
+    if let Some(space) = parent.space_id {
+        write.check_planned_space(space)?;
+    }
+    open_request_spaces(write, &parent, SpaceEntry::Other).await?;
     Ok(parent)
 }
 
@@ -551,7 +556,7 @@ async fn check_withdrawal_access(
     if asking_join(caller, parent) {
         check_join_withdrawal_access(access, caller, parent).await?;
     } else if let Some(space) = parent.space_id {
-        check_space(access, caller, &space.to_string(), READ_ROLES)
+        check_space_membership(access, caller, &space.to_string(), READ_ROLES, true)
             .await
             .map_err(|error| {
                 if error.code().starts_with("agent.") {

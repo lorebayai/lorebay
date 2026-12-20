@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use lorebay_database::cursor_timestamp;
 use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
-    SelectStatement, WindowStatement,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockType, Order, Query, SelectStatement,
+    WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -671,13 +671,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::WaitsOn.is_not_null())
             .filter(Column::CreatedAt.lte(cutoff))
             .filter(Column::TenantId.in_subquery(live_tenants()))
+            .filter(
+                Column::SpaceId
+                    .is_null()
+                    .or(Column::SpaceId.in_subquery(super::space::active_space_ids())),
+            )
             .filter(Expr::expr(effective_request_status(now)).eq("pending"))
             .order_by_asc(Column::Id);
         if let Some(after) = after {
             query = query.filter(Column::Id.gt(after));
-        }
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked);
         }
         query.one(self.connection).await
     }

@@ -1,4 +1,6 @@
-use sea_orm::sea_query::{Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Query};
+use sea_orm::sea_query::{
+    Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Query, SelectStatement,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, RelationTrait, Select,
@@ -10,8 +12,22 @@ use super::knowledge::{collated, keyword_condition};
 use super::member::reader_active_spaces;
 use crate::domain::stored::stored_id;
 use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::space_slug;
+use crate::entity::{space_slug, space_tenant};
 use crate::{MembershipPosition, TaskKeyword};
+
+pub(super) fn active_space_ids() -> SelectStatement {
+    Query::select()
+        .column((Entity, Column::Id))
+        .from(Entity)
+        .inner_join(
+            space_tenant::Entity,
+            Expr::col((Entity, Column::TenantId))
+                .equals((space_tenant::Entity, space_tenant::Column::Id)),
+        )
+        .and_where(Column::State.eq("active"))
+        .and_where(space_tenant::Column::DeletedAt.is_null())
+        .to_owned()
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

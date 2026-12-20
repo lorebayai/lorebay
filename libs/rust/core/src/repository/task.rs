@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior,
-    LockType, Order, Query, SimpleExpr, WindowStatement,
+    Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, LockType,
+    Order, Query, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -141,6 +141,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         grace: Duration,
     ) -> Result<Option<Model>, DbErr> {
         let query = Entity::find()
+            .filter(Column::SpaceId.in_subquery(super::space::active_space_ids()))
             .filter(Column::State.eq("working"))
             .filter(Column::ClaimLapsesAt.lte(now))
             .filter(
@@ -153,23 +154,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             )
             .order_by_asc(Column::ClaimLapsesAt)
             .order_by_asc(Column::Id);
-        self.worker(query).one(self.connection).await
+        query.one(self.connection).await
     }
     pub async fn next_quiet(&self, after: Option<Uuid>) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find().filter(Column::State.is_in(["working", "waiting"]));
+        let mut query = Entity::find()
+            .filter(Column::SpaceId.in_subquery(super::space::active_space_ids()))
+            .filter(Column::State.is_in(["working", "waiting"]));
         if let Some(after) = after {
             query = query.filter(Column::Id.gt(after));
         }
-        self.worker(query.order_by_asc(Column::Id))
-            .one(self.connection)
-            .await
-    }
-    fn worker(&self, query: Select<Entity>) -> Select<Entity> {
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked)
-        } else {
-            query
-        }
+        query.order_by_asc(Column::Id).one(self.connection).await
     }
     pub async fn count_by_spaces(&self, spaces: &[Uuid]) -> Result<HashMap<Uuid, u64>, DbErr> {
         super::count_by_space(

@@ -74,6 +74,7 @@ pub(super) async fn read_agent_waiting_in(
         caller,
         operation: SESSION_START_OPERATION.into(),
         target: CallTarget::None,
+        space: None,
         person_add: None,
         new_agent: false,
     };
@@ -196,6 +197,7 @@ pub(super) async fn allow_waiting_space_policy(
                 caller,
                 operation: operation.into(),
                 target: CallTarget::Space(&space_id.to_string()),
+                space: None,
                 person_add: None,
                 new_agent: false,
             },
@@ -217,6 +219,7 @@ pub(super) async fn session_start_space_allowed(
                 caller,
                 operation: SESSION_START_OPERATION.into(),
                 target: CallTarget::Space(space_id),
+                space: None,
                 person_add: None,
                 new_agent: false,
             },

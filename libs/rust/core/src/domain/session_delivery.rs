@@ -292,6 +292,7 @@ async fn allow_session_start_space(
                 caller,
                 operation: SESSION_START_OPERATION.into(),
                 target: CallTarget::Space(space_id),
+                space: None,
                 person_add: None,
                 new_agent: false,
             },
@@ -313,6 +314,9 @@ async fn read_delivery_snapshot(
                 Ok(()) => {}
                 Err(TenantError::NotFound) => return Err(DeliveryError::NotFound),
                 Err(error) => return Err(error.into()),
+            }
+            if let Some(error) = crate::archived_agent_refusal(tx, caller, target).await? {
+                return Err(DeliveryError::Caller(error));
             }
             let Some((space_uuid, inferred)) =
                 resolve_snapshot_space(state, handle, caller, target).await?

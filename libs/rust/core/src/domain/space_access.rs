@@ -6,6 +6,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::space_state::{SpaceEntry, open_space};
 use super::stored::{require_stored_id, stored_id};
 use crate::entity::member;
 use crate::entity::space::Model;
@@ -26,6 +27,8 @@ pub enum SpaceAccessError {
     AgentDisconnected { agent: String, space: String },
     #[error("{detail}")]
     AgentJoinWaiting { detail: String },
+    #[error("{space} is archived. You can't do that here.")]
+    Archived { space: String },
     #[error(transparent)]
     Caller(#[from] crate::CallerError),
     #[error(transparent)]
@@ -38,6 +41,8 @@ pub enum SpaceAccessError {
     PermissionRequired,
     #[error("{0}")]
     SponsorRemoved(String),
+    #[error("The target changed while the operation was being planned")]
+    StalePlan,
     #[error(transparent)]
     Tenant(#[from] TenantError),
 }
@@ -48,11 +53,13 @@ impl SpaceAccessError {
             Self::AgentDeclined { .. } => "agent.declined",
             Self::AgentDisconnected { .. } => "agent.disconnected",
             Self::AgentJoinWaiting { .. } => "agent.join_waiting",
+            Self::Archived { .. } => "space.archived",
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::NotFound => "space.not_found",
             Self::PermissionRequired => "access.role_not_allowed",
             Self::SponsorRemoved(_) => "space.sponsor_removed",
+            Self::StalePlan => "server.timeout",
             Self::Tenant(error) => error.code(),
         }
     }
@@ -318,10 +325,29 @@ async fn check_space_in(
     allowed_roles: &[SpaceRole],
     lock_agent: bool,
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
+    let mut authorized =
+        check_space_membership(access, caller, slug, allowed_roles, lock_agent).await?;
+    if let OperationAccess::Write(write) = access {
+        authorized.space = open_space(
+            write,
+            authorized.space.id,
+            SpaceEntry::Target(authorized.role),
+        )
+        .await?;
+    }
+    Ok(authorized)
+}
+
+pub(super) async fn check_space_membership(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    slug: &str,
+    allowed_roles: &[SpaceRole],
+    lock_agent: bool,
+) -> Result<AuthorizedSpace, SpaceAccessError> {
     let handle = access.handle();
     handle.check_live_tenant(&caller.tenant_id).await?;
     let (space, slug) = tenant_space(handle.transaction(), caller, slug).await?;
-    access.check_space(&space.id.to_string())?;
     if lock_agent {
         share_agent_membership(handle, caller, space.id).await?;
     }
@@ -452,6 +478,19 @@ pub(super) async fn refuse_membership(
         .ok_or_else(|| DbErr::Type("Missing agent member name".into()))?;
     Err(match member.state.as_str() {
         "removed" => {
+            if member.removed_cause.as_deref() == Some("space_archived") {
+                if read_role(
+                    transaction,
+                    caller.person_id(),
+                    &member.space_id.to_string(),
+                )
+                .await?
+                .is_some()
+                {
+                    return Err(SpaceAccessError::Archived { space });
+                }
+                return Err(SpaceAccessError::NotFound);
+            }
             let sponsor = person_by_id(
                 transaction,
                 &caller.tenant_id,
