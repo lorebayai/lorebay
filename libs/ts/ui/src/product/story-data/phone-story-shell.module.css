@@ -5,11 +5,6 @@
   margin-inline: auto;
 }
 
-/* The demo phone insets content 16px; a 1px workspace margin plus AppShell's border and 14px padding match it. */
-.shell :has(> main) {
-  margin-inline: 1px;
-}
-
 .covered {
   /* SidePanel restores focus without scrolling, so the list keeps its layout. */
   visibility: hidden;

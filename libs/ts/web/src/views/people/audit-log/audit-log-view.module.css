@@ -5,11 +5,14 @@
 }
 
 .workspaceDock {
-  padding-inline: max(
-      calc(var(--space-sm) + var(--space-3xs)),
-      env(safe-area-inset-left)
-    )
-    max(calc(var(--space-sm) + var(--space-3xs)), env(safe-area-inset-right));
+  padding-left: var(
+    --shell-inset-left,
+    calc(var(--space-gutter-phone) + env(safe-area-inset-left))
+  );
+  padding-right: var(
+    --shell-inset-right,
+    calc(var(--space-gutter-phone) + env(safe-area-inset-right))
+  );
 }
 
 .export {

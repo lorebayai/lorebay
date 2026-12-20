@@ -28,6 +28,7 @@
       var(--app-shell-story-phone-height)
     );
     border-radius: var(--app-shell-phone-rounded);
+    overflow: clip;
   }
 
   .stage.stage > * > :last-child {

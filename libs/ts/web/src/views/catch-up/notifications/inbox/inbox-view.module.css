@@ -9,10 +9,10 @@
   padding-inline: 0;
 }
 
-/* The top bar and the content panel differ by 8px and 4px of inline padding. */
+/* Match the centered Inbox column across the top bar's 4px and 8px inset differences. */
 .titleWrap {
   min-width: 0;
-  margin-inline: 8px -4px;
+  margin-inline: 4px -8px;
 }
 
 .page[data-phone] .titleWrap,
