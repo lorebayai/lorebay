@@ -1764,20 +1764,14 @@ pub(crate) async fn preview_sponsored_agent_departures(
     transaction: &DatabaseTransaction,
     tenant: &str,
     person: &str,
-    space: Uuid,
+    (space, membership): (Uuid, AgentMembershipEffect),
 ) -> Result<(Vec<crate::AgentRemovalPreview>, BTreeSet<Uuid>), AgentMembershipError> {
     let members = sponsored_members(transaction, tenant, person, Some(space)).await?;
     let agents = members
         .iter()
         .filter_map(|row| row.agent_id)
         .collect::<Vec<_>>();
-    let rows = departure_rows_for(
-        transaction,
-        tenant,
-        &agents,
-        (Some(space), AgentMembershipEffect::Remove),
-    )
-    .await?;
+    let rows = departure_rows_for(transaction, tenant, &agents, (Some(space), membership)).await?;
     let now = super::request_decide::database_now(transaction).await?;
     let withdrawn = PersonRequestRepository::builder()
         .connection(transaction)

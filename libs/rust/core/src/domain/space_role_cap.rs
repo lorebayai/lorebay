@@ -1,0 +1,458 @@
+use std::collections::BTreeMap;
+
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use serde::Serialize;
+use serde_json::json;
+use thiserror::Error;
+use uuid::Uuid;
+
+use super::request_routing::{PlannedRoster, pass_ineligible_requests, preview_passing_requests};
+use super::stored::stored_time;
+use crate::entity::{member, space_person};
+use crate::members::{PersonMemberRoles, assign_owners, parse_role, successor_people};
+use crate::operation::object_refs;
+use crate::repository::{MemberRepository, PersonRepository, SpaceRepository};
+use crate::{
+    AgentMembershipEffect, AgentRemovalPreview, CallerError, PassingRequestsPreview, Person,
+    Preview, PreviewPerson, Refusal, SpaceRole, TenantError, TenantKind, Write, WriteAsk,
+    WriteOperation, WriteSubject, end_sponsored_agent_work, lock_tenant_for_person_change,
+    preview_sponsored_agent_departures,
+};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SpaceRoleCap {
+    pub role: SpaceRole,
+    pub set_by: String,
+}
+
+impl SpaceRoleCap {
+    pub(crate) fn from_stored(role: Option<&str>, set_by: Option<&str>) -> Option<Self> {
+        Some(Self {
+            role: SpaceRole::try_from(role?).ok()?,
+            set_by: set_by?.to_owned(),
+        })
+    }
+
+    pub(crate) fn of(person: &space_person::Model) -> Option<Self> {
+        Self::from_stored(
+            person.space_role_cap.as_deref(),
+            person.space_role_cap_set_by.as_deref(),
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SpaceRoleCapInput {
+    pub cap: Option<SpaceRole>,
+    pub set_by: String,
+}
+
+impl SpaceRoleCapInput {
+    pub fn new(cap: Option<SpaceRole>, set_by: impl AsRef<str>) -> Result<Self, SpaceRoleCapError> {
+        let set_by = set_by.as_ref().trim();
+        if !(1..=100).contains(&set_by.chars().count()) || set_by.chars().any(char::is_control) {
+            return Err(SpaceRoleCapError::Invalid {
+                field: "set_by",
+                detail: "Use 1 to 100 characters without control characters for the setter.",
+            });
+        }
+        Ok(Self {
+            cap,
+            set_by: set_by.to_owned(),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CappedSpaceRole {
+    pub space_id: String,
+    pub space_name: String,
+    pub role: SpaceRole,
+    pub capped: SpaceRole,
+}
+
+#[derive(Clone, Debug)]
+pub struct SpaceRoleCapResult {
+    pub person: Person,
+    pub spaces: Vec<CappedSpaceRole>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CappedSpacePreview {
+    pub space_id: String,
+    pub space_name: String,
+    pub from: SpaceRole,
+    pub to: SpaceRole,
+    pub new_owners: Vec<PreviewPerson>,
+    pub agents: Vec<AgentRemovalPreview>,
+    pub requests: Vec<PassingRequestsPreview>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SpaceRoleCapPreview {
+    pub person_name: String,
+    pub spaces: Vec<CappedSpacePreview>,
+    pub lines: Vec<String>,
+    pub refusal: Option<Refusal>,
+}
+
+#[derive(Debug, Error)]
+pub enum SpaceRoleCapError {
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("{detail}")]
+    Invalid {
+        field: &'static str,
+        detail: &'static str,
+    },
+    #[error("Person not found")]
+    NotFound,
+    #[error("Confirm this Space-role cap change.")]
+    Preview(SpaceRoleCapPreview),
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
+}
+
+/// Sets or lifts an org person's cap, with confirmation before any membership changes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a host supplies the namespace kind, person and confirmation"
+)]
+pub async fn change_space_role_cap(
+    write: &mut Write<'_>,
+    tenant: &str,
+    kind: TenantKind,
+    person: &str,
+    input: SpaceRoleCapInput,
+    confirm: bool,
+) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
+    write.begin_person_host_change(tenant, person)?;
+    if kind == TenantKind::Personal {
+        return Err(SpaceRoleCapError::Invalid {
+            field: "person",
+            detail: "A Space-role cap requires an org person.",
+        });
+    }
+    let input = SpaceRoleCapInput::new(input.cap, input.set_by)?;
+    let host_preview = ask_entitlements(write, tenant, person, input.cap, confirm).await?;
+
+    let transaction = write.transaction();
+    lock_tenant_for_person_change(transaction, tenant).await?;
+    let people_repository = PersonRepository::builder().connection(transaction).build();
+    let mut person = people_repository
+        .lock_by_id(tenant, person)
+        .await?
+        .filter(|person| person.removed_at.is_none())
+        .ok_or(SpaceRoleCapError::NotFound)?;
+    let before = SpaceRoleCap::of(&person);
+    let after = input.cap.map(|role| SpaceRoleCap {
+        role,
+        set_by: input.set_by,
+    });
+    person.space_role_cap = after.as_ref().map(|cap| cap.role.as_str().to_owned());
+    person.space_role_cap_set_by = after.as_ref().map(|cap| cap.set_by.clone());
+
+    let change = plan_cap_change(transaction, tenant, &person).await?;
+    if let Some(host_preview) = host_preview {
+        return Err(SpaceRoleCapError::Preview(
+            preview_change(transaction, tenant, &person, &change, host_preview).await?,
+        ));
+    }
+    if before == after {
+        write.finish_person_unchanged(tenant, &person.id.to_string());
+    } else {
+        apply_change(write, tenant, &person, &change).await?;
+        let mut model = person.into_active_model();
+        model.space_role_cap = Set(after.as_ref().map(|cap| cap.role.as_str().to_owned()));
+        model.space_role_cap_set_by = Set(after.as_ref().map(|cap| cap.set_by.clone()));
+        person = PersonRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(model)
+            .await?;
+        record_space_role_cap(write, &person, before.as_ref(), after.as_ref());
+    }
+    Ok(SpaceRoleCapResult {
+        person: person.into(),
+        spaces: change
+            .spaces
+            .into_iter()
+            .filter_map(ChangedSpace::capped_role)
+            .collect(),
+    })
+}
+
+pub(super) fn record_space_role_cap(
+    write: &mut Write<'_>,
+    person: &space_person::Model,
+    before: Option<&SpaceRoleCap>,
+    after: Option<&SpaceRoleCap>,
+) {
+    write.record_metadata(
+        WriteOperation::ChangeSpaceRoleCap,
+        &person.tenant_id.to_string(),
+        vec![object_refs("person", person.id, None)],
+        BTreeMap::from([
+            ("before".to_owned(), json!({"space_role_cap": before})),
+            ("after".to_owned(), json!({"space_role_cap": after})),
+        ]),
+    );
+}
+
+struct CapChange {
+    spaces: Vec<ChangedSpace>,
+    roster: Vec<member::Model>,
+    people: Vec<space_person::Model>,
+}
+
+struct ChangedSpace {
+    member: member::Model,
+    name: String,
+    from: SpaceRole,
+    roles: PersonMemberRoles,
+    successors: Vec<Uuid>,
+}
+
+impl ChangedSpace {
+    fn lowered(&self) -> bool {
+        self.roles.authorized().rank() < self.from.rank()
+    }
+
+    fn capped_role(self) -> Option<CappedSpaceRole> {
+        let role = self.roles.own();
+        let capped = self.roles.authorized();
+        (role != capped).then(|| CappedSpaceRole {
+            space_id: self.member.space_id.to_string(),
+            space_name: self.name,
+            role,
+            capped,
+        })
+    }
+}
+
+async fn ask_entitlements(
+    write: &Write<'_>,
+    tenant: &str,
+    person: &str,
+    cap: Option<SpaceRole>,
+    confirm: bool,
+) -> Result<Option<Preview>, SpaceRoleCapError> {
+    let ask = WriteAsk {
+        operation: WriteOperation::ChangeSpaceRoleCap,
+        caller: None,
+        space_id: None,
+        subject: Some(WriteSubject::SpaceRoleCap {
+            tenant_id: tenant,
+            person_id: person,
+            cap,
+        }),
+    };
+    if confirm {
+        write.allow_server_write(&ask).await??;
+        Ok(None)
+    } else {
+        Ok(Some(write.preview_server_write(&ask).await?))
+    }
+}
+
+async fn plan_cap_change(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person: &space_person::Model,
+) -> Result<CapChange, SpaceRoleCapError> {
+    let repository = MemberRepository::builder().connection(transaction).build();
+    let mut ids: Vec<_> = repository
+        .memberships(&person.id.to_string())
+        .await?
+        .into_iter()
+        .map(|member| member.space_id)
+        .collect();
+    ids.sort_unstable();
+    repository.lock_spaces(&ids).await?;
+    let roster = repository.active_in_spaces(tenant, &ids).await?;
+    let people = PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .all(tenant)
+        .await?;
+    let mut names: BTreeMap<_, _> = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(ids.iter().map(ToString::to_string).collect())
+        .await?
+        .into_iter()
+        .map(|space| (space.id, space.name))
+        .collect();
+    let mut spaces = Vec::new();
+    for (id, members) in roster
+        .chunk_by(|a, b| a.space_id == b.space_id)
+        .filter_map(|members| members.first().map(|member| (member.space_id, members)))
+    {
+        let Some(member) = members.iter().find(|member| member.account_id == person.id) else {
+            continue;
+        };
+        let from = parse_role(&member.role)?;
+        let roles = PersonMemberRoles::of(person, parse_role(&member.own_role)?)?;
+        let successors = if from == SpaceRole::Owner && roles.authorized() != SpaceRole::Owner {
+            successor_people(&members.iter().collect::<Vec<_>>(), &people, person.id)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let name = names
+            .remove(&id)
+            .ok_or_else(|| DbErr::Type("Missing space name".into()))?;
+        spaces.push(ChangedSpace {
+            member: member.clone(),
+            name,
+            from,
+            roles,
+            successors,
+        });
+    }
+    Ok(CapChange {
+        spaces,
+        roster,
+        people,
+    })
+}
+
+async fn preview_change(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person: &space_person::Model,
+    change: &CapChange,
+    host: Preview,
+) -> Result<SpaceRoleCapPreview, SpaceRoleCapError> {
+    let mut spaces = Vec::new();
+    let person_id = person.id.to_string();
+    for space in change.spaces.iter().filter(|space| space.lowered()) {
+        let space_id = space.member.space_id;
+        let to = space.roles.authorized();
+        let (agents, withdrawn) = if to == SpaceRole::Viewer {
+            preview_sponsored_agent_departures(
+                transaction,
+                tenant,
+                &person_id,
+                (space_id, AgentMembershipEffect::Keep),
+            )
+            .await
+            .map_err(anyhow::Error::from)?
+        } else {
+            Default::default()
+        };
+        let (promotions, new_owners) = preview_owners(&space.successors, &change.people)?;
+        let requests = preview_passing_requests(
+            transaction,
+            tenant,
+            space_id,
+            (person.id, None),
+            (
+                &withdrawn,
+                PlannedRoster::Lowered {
+                    to,
+                    new_owners: &promotions,
+                },
+            ),
+        )
+        .await?;
+        spaces.push(CappedSpacePreview {
+            space_id: space_id.to_string(),
+            space_name: space.name.clone(),
+            from: space.from,
+            to,
+            new_owners,
+            agents,
+            requests,
+        });
+    }
+    Ok(SpaceRoleCapPreview {
+        person_name: person.name.clone(),
+        spaces,
+        lines: host.lines,
+        refusal: host.refusal,
+    })
+}
+
+type PreviewOwners = (Vec<(Uuid, SpaceRole)>, Vec<PreviewPerson>);
+
+fn preview_owners(ids: &[Uuid], people: &[space_person::Model]) -> Result<PreviewOwners, DbErr> {
+    let mut promotions = Vec::new();
+    let mut owners = Vec::new();
+    for id in ids {
+        let person = people
+            .iter()
+            .find(|person| person.id == *id)
+            .ok_or_else(|| DbErr::Type("Missing successor person".into()))?;
+        let role = PersonMemberRoles::of(person, SpaceRole::Owner)?.authorized();
+        promotions.push((*id, role));
+        if role == SpaceRole::Owner {
+            owners.push(PreviewPerson {
+                id: id.to_string(),
+                username: person.username.clone(),
+                name: person.name.clone(),
+            });
+        }
+    }
+    Ok((promotions, owners))
+}
+
+async fn apply_change(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person: &space_person::Model,
+    change: &CapChange,
+) -> Result<(), SpaceRoleCapError> {
+    let now = stored_time(write.now_millis()?)?;
+    let mut promotions = Vec::new();
+    let mut lowered = Vec::new();
+    for space in &change.spaces {
+        let space_id = space.member.space_id;
+        if space.roles.authorized() != space.from {
+            let mut model = space.member.clone().into_active_model();
+            space.roles.set_on(&mut model);
+            model.updated_at = Set(now);
+            MemberRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .update(model)
+                .await?;
+            write.record(
+                WriteOperation::ChangeMember,
+                tenant,
+                vec![object_refs("person", person.id, Some(space_id))],
+            );
+        }
+        promotions.extend(space.successors.iter().map(|&id| (space_id, id)));
+        if space.lowered() {
+            lowered.push(space_id);
+        }
+    }
+    assign_owners(write, tenant, &promotions, &change.roster, &change.people).await?;
+    let person_id = person.id.to_string();
+    for space in change
+        .spaces
+        .iter()
+        .filter(|space| space.lowered() && space.roles.authorized() == SpaceRole::Viewer)
+    {
+        let space_id = space.member.space_id;
+        let effects = end_sponsored_agent_work(
+            write,
+            tenant,
+            &person_id,
+            (Some(space_id), AgentMembershipEffect::Keep),
+            "sponsor_role_changed",
+        )
+        .await?;
+        write.record_member_departure(space_id, person.id, &effects)?;
+    }
+    if !lowered.is_empty() {
+        pass_ineligible_requests(write, tenant, &lowered, person.id, ("role_changed", None))
+            .await?;
+    }
+    Ok(())
+}

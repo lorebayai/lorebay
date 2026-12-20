@@ -186,11 +186,30 @@ fn space_output(body: Value) -> Outcome {
                 ("Agent role", "agent_role"),
             ]
             .into_iter()
-            .map(|(label, field)| Field::SingleLine(label, super::display_field(&body, field)))
+            .map(|(label, field)| {
+                let cap = &body["space_role_cap"];
+                let value = if field == "role" && body["role"] == cap["role"] {
+                    cap_label(cap).unwrap_or_else(|| super::display_field(&body, field))
+                } else {
+                    super::display_field(&body, field)
+                };
+                Field::SingleLine(label, value)
+            })
             .collect::<Vec<_>>(),
         )
         .build();
     Outcome::new(body, fields)
+}
+
+pub(super) fn cap_label(cap: &Value) -> Option<String> {
+    let role = match cap["role"].as_str()? {
+        "owner" => "Owner",
+        "admin" => "Admin",
+        "contributor" => "Contributor",
+        "viewer" => "Viewer",
+        _ => return None,
+    };
+    Some(format!("{role} · set by {}", cap["set_by"].as_str()?))
 }
 
 async fn join_prompt(

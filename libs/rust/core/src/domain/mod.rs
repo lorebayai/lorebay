@@ -63,6 +63,7 @@ pub use space_access::{
 };
 pub(crate) use space_access::{role_in_space, tenant_space};
 pub use space_files::*;
+pub use space_role_cap::*;
 pub(crate) use spaces::build_space;
 pub use spaces::*;
 pub use task_access::TaskAccessError;
@@ -238,6 +239,7 @@ mod request_arrivals_format;
 pub(crate) mod request_routing;
 mod space_access;
 mod space_files;
+mod space_role_cap;
 mod space_slug;
 mod spaces;
 pub(crate) mod stored;

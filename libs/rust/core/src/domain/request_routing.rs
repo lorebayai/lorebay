@@ -349,17 +349,26 @@ fn planned_pass(
     }))
 }
 
+pub(crate) enum PlannedRoster<'a> {
+    Departs,
+    Lowered {
+        to: SpaceRole,
+        new_owners: &'a [(Uuid, SpaceRole)],
+    },
+}
+
 pub(crate) async fn preview_passing_requests(
     transaction: &DatabaseTransaction,
     tenant: &str,
     space: Uuid,
     departing: (Uuid, Option<Uuid>),
-    withdrawn: &BTreeSet<Uuid>,
+    (withdrawn, change): (&BTreeSet<Uuid>, PlannedRoster<'_>),
 ) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
     let pending = requests.pending_waiting_on(&[space], departing.0).await?;
+    let rule_requests = pending_rule_requests(transaction, &pending).await?;
     let now = super::request_decide::database_now(transaction).await?;
     let effective = requests
         .pending_ids_at(&pending.iter().map(|row| row.id).collect::<Vec<_>>(), now)
@@ -371,7 +380,7 @@ pub(crate) async fn preview_passing_requests(
         .build()
         .active_in_space(tenant, &space.to_string())
         .await?;
-    roster.retain(|row| row.account_id != departing.0);
+    apply_planned_roster(&mut roster, departing.0, change);
     let approvals = AgentApprovalRepository::builder()
         .connection(transaction)
         .build()
@@ -388,11 +397,46 @@ pub(crate) async fn preview_passing_requests(
         .iter()
         .filter(|row| !withdrawn.contains(&row.id) && effective.contains(&row.id))
     {
-        if let Some(Some(recipient)) = planned_pass(row, &roster, departing, &approvals, false) {
+        if let Some(Some(recipient)) = planned_pass(
+            row,
+            &roster,
+            departing,
+            &approvals,
+            rule_requests.contains(&row.id),
+        ) {
             *counts.entry(recipient).or_default() += 1;
         }
     }
     passing_request_groups(transaction, tenant, counts).await
+}
+
+fn apply_planned_roster(
+    roster: &mut Vec<member::Model>,
+    departing: Uuid,
+    change: PlannedRoster<'_>,
+) {
+    match change {
+        PlannedRoster::Departs => roster.retain(|row| row.account_id != departing),
+        PlannedRoster::Lowered { to, new_owners } => {
+            if let Some(person) = roster.iter_mut().find(|row| row.account_id == departing) {
+                person.role = to.as_str().to_owned();
+                let template = person.clone();
+                let mut new_owners = new_owners.to_vec();
+                new_owners.sort_unstable_by_key(|(id, _)| *id);
+                for (id, role) in new_owners {
+                    if let Some(owner) = roster.iter_mut().find(|row| row.account_id == id) {
+                        owner.role = role.as_str().to_owned();
+                    } else {
+                        roster.push(member::Model {
+                            account_id: id,
+                            role: role.as_str().to_owned(),
+                            ..template.clone()
+                        });
+                    }
+                }
+            }
+        }
+    }
 }
 
 async fn passing_request_groups(
@@ -461,12 +505,20 @@ async fn pending_rosters(
     let pending = requests
         .locked_ids(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
         .await?;
+    let rule_requests = pending_rule_requests(transaction, &pending).await?;
+    Ok((pending, rosters, rule_requests))
+}
+
+async fn pending_rule_requests(
+    transaction: &DatabaseTransaction,
+    pending: &[space_person_request::Model],
+) -> anyhow::Result<HashSet<Uuid>> {
     let knowledge_ids: Vec<_> = pending
         .iter()
         .filter(|row| row.kind == "knowledge")
         .map(|row| row.id)
         .collect();
-    let rule_requests = if knowledge_ids.is_empty() {
+    Ok(if knowledge_ids.is_empty() {
         HashSet::new()
     } else {
         KnowledgeProposalRepository::builder()
@@ -483,8 +535,7 @@ async fn pending_rosters(
                 .then_some(child.request_id)
             })
             .collect()
-    };
-    Ok((pending, rosters, rule_requests))
+    })
 }
 
 fn eligible(

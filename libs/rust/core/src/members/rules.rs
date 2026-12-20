@@ -6,8 +6,11 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::{PersonMemberRoles, parse_role};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use crate::domain::request_routing::{pass_ineligible_requests, preview_passing_requests};
+use crate::domain::request_routing::{
+    PlannedRoster, pass_ineligible_requests, preview_passing_requests,
+};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::{
     PersonalContextScope, delete_revision_private_rows, erase_personal_context,
@@ -21,8 +24,9 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, PageOptions, PageSizeError, SpaceAccessError,
-    SpaceReference, SpaceRole, TaskKeyword, Write, WriteOperation, end_sponsored_agent_work,
-    lock_tenant_for_write, person_name_search_key, require_live_tenant, resolve_space,
+    SpaceReference, SpaceRole, SpaceRoleCap, TaskKeyword, Write, WriteOperation,
+    end_sponsored_agent_work, lock_tenant_for_write, person_name_search_key, require_live_tenant,
+    resolve_space,
 };
 
 /// Whether a member removal has been confirmed after its preview.
@@ -102,6 +106,7 @@ pub struct SpaceMember {
     /// The person's display name, or the sponsor's for an agent.
     pub name: String,
     pub role: SpaceRole,
+    pub space_role_cap: Option<SpaceRoleCap>,
     pub agent_name: Option<String>,
     pub agent_id: Option<String>,
 }
@@ -179,6 +184,7 @@ pub struct SpaceMemberGroup {
     pub kind: &'static str,
     pub person: SpaceMemberPerson,
     pub role: SpaceRole,
+    pub space_role_cap: Option<SpaceRoleCap>,
     pub joined_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub former: Option<SpaceMemberFormer>,
@@ -294,7 +300,6 @@ pub async fn add_space_member_in(
     let (authorized, _) = check_locked_space(write.transaction(), caller, slug).await?;
     check_space_member_add_role(authorized.role, role)?;
     let account = target.ok_or(SpaceMemberError::UserNotFound)?;
-    let username = account.username.as_str();
     let person_id = account.id;
     let existing = MemberRepository::builder()
         .connection(write.transaction())
@@ -303,16 +308,16 @@ pub async fn add_space_member_in(
         .await?;
     if let Some(existing) = existing.as_ref().filter(|row| row.state == "active") {
         write.finish_without_record();
-        return existing_member(username, account.name, existing)
-            .map(|addition| (addition, person_id));
+        return existing_member(account, existing).map(|addition| (addition, person_id));
     }
     let space_id = require_stored_id(&authorized.space.id)?;
     let tenant_id = require_stored_id(&caller.tenant_id)?;
+    let roles = PersonMemberRoles::of(&account, role)?;
     save_person_member(
         write.transaction(),
         existing,
         (tenant_id, space_id, person_id),
-        role,
+        roles,
     )
     .await?;
     write.record(
@@ -320,10 +325,7 @@ pub async fn add_space_member_in(
         &caller.tenant_id,
         vec![object_refs("person", person_id, Some(space_id))],
     );
-    Ok((
-        member_addition(username, account.name, role, true),
-        person_id,
-    ))
+    Ok((member_addition(account, role, true), person_id))
 }
 
 pub async fn change_space_member_role(
@@ -355,20 +357,21 @@ pub async fn change_space_member_role_in(
         )
         .await??;
     caller.person()?;
-    let (target, _, _) =
+    let (target, account, _) =
         mutation_target(write.transaction(), caller, slug, person, Some(role)).await?;
     let affected_space = target.space_id;
     let changed_person = target.account_id;
     let refs = object_refs("person", target.account_id, Some(target.space_id));
+    let roles = PersonMemberRoles::of(&account, role)?;
     let mut model = target.into_active_model();
-    model.role = Set(role.as_str().to_owned());
+    roles.set_on(&mut model);
     model.updated_at = Set(stored_time(now_millis().map_err(anyhow::Error::from)?)?);
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
         .update(model)
         .await?;
-    let effects = if role == SpaceRole::Viewer {
+    let effects = if roles.authorized() == SpaceRole::Viewer {
         end_sponsored_agent_work(
             write,
             &caller.tenant_id,
@@ -390,13 +393,7 @@ pub async fn change_space_member_role_in(
     .await?;
     write.record(WriteOperation::ChangeMember, &caller.tenant_id, vec![refs]);
     write.record_departure(&effects)?;
-    let account = PersonRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_id(&caller.tenant_id, &changed_person.to_string())
-        .await?
-        .ok_or(SpaceMemberError::NotFound)?;
-    Ok(person_member(&account.username, account.name, role))
+    Ok(person_member(account, role))
 }
 
 pub async fn remove_space_member(
@@ -557,36 +554,35 @@ async fn save_person_member(
     transaction: &DatabaseTransaction,
     existing: Option<member::Model>,
     (tenant, space, person): (Uuid, Uuid, Uuid),
-    role: SpaceRole,
+    roles: PersonMemberRoles,
 ) -> Result<(), SpaceMemberError> {
     let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
     let repository = MemberRepository::builder().connection(transaction).build();
     if let Some(existing) = existing {
         let mut model = existing.into_active_model();
         model.state = Set("active".to_owned());
-        model.role = Set(role.as_str().to_owned());
+        roles.set_on(&mut model);
         model.created_at = Set(now);
         model.updated_at = Set(now);
         model.removed_at = Set(None);
         model.context_revision = Set(Some(Uuid::now_v7()));
         repository.update(model).await?;
     } else {
-        repository
-            .insert(member::ActiveModel {
-                agent_id: Set(None),
-                agent_name: Set(None),
-                state: Set("active".to_owned()),
-                id: Set(Uuid::now_v7()),
-                tenant_id: Set(tenant),
-                space_id: Set(space),
-                account_id: Set(person),
-                role: Set(role.as_str().to_owned()),
-                context_revision: Set(Some(Uuid::now_v7())),
-                created_at: Set(now),
-                updated_at: Set(now),
-                ..Default::default()
-            })
-            .await?;
+        let mut model = member::ActiveModel {
+            agent_id: Set(None),
+            agent_name: Set(None),
+            state: Set("active".to_owned()),
+            id: Set(Uuid::now_v7()),
+            tenant_id: Set(tenant),
+            space_id: Set(space),
+            account_id: Set(person),
+            context_revision: Set(Some(Uuid::now_v7())),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        };
+        roles.set_on(&mut model);
+        repository.insert(model).await?;
     }
     Ok(())
 }
@@ -690,8 +686,11 @@ fn member_group(
             username: record.username,
             name: record.name,
         },
-        role: SpaceRole::try_from(record.role.as_str())
-            .map_err(|error| DbErr::Type(error.to_string()))?,
+        role: parse_role(&record.own_role)?,
+        space_role_cap: SpaceRoleCap::from_stored(
+            record.space_role_cap.as_deref(),
+            record.space_role_cap_set_by.as_deref(),
+        ),
         joined_at,
         former: (record.state == "removed")
             .then(|| {
@@ -739,27 +738,30 @@ fn member_agent(record: &member::Model) -> Result<SpaceMemberAgent, DbErr> {
 }
 
 fn existing_member(
-    username: &str,
-    name: String,
+    account: space_person::Model,
     existing: &member::Model,
 ) -> Result<MemberAddition, SpaceMemberError> {
-    let role = SpaceRole::try_from(existing.role.as_str())
-        .map_err(|error| DbErr::Type(error.to_string()))?;
-    Ok(member_addition(username, name, role, false))
+    Ok(member_addition(
+        account,
+        parse_role(&existing.own_role)?,
+        false,
+    ))
 }
 
-fn member_addition(username: &str, name: String, role: SpaceRole, added: bool) -> MemberAddition {
+fn member_addition(account: space_person::Model, role: SpaceRole, added: bool) -> MemberAddition {
     MemberAddition::builder()
-        .member(person_member(username, name, role))
+        .member(person_member(account, role))
         .added(added)
         .build()
 }
 
-fn person_member(username: &str, name: String, role: SpaceRole) -> SpaceMember {
+fn person_member(account: space_person::Model, role: SpaceRole) -> SpaceMember {
+    let cap = SpaceRoleCap::of(&account);
     SpaceMember::builder()
-        .username(username)
-        .name(name)
+        .username(account.username)
+        .name(account.name)
         .role(role)
+        .space_role_cap(cap)
         .agent_name(None)
         .agent_id(None)
         .build()
@@ -803,13 +805,12 @@ async fn mutation_target(
         .by_space_and_account(&authorized.space.id, &account.id.to_string())
         .await?
         .ok_or(SpaceMemberError::NotFound)?;
-    let target_role = SpaceRole::try_from(target.role.as_str())
-        .map_err(|error| DbErr::Type(error.to_string()))?;
-    let owner_change = target_role == SpaceRole::Owner || role == Some(SpaceRole::Owner);
+    let owner_change =
+        parse_role(&target.own_role)? == SpaceRole::Owner || role == Some(SpaceRole::Owner);
     if authorized.role != SpaceRole::Owner && owner_change {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    if target_role == SpaceRole::Owner && role != Some(SpaceRole::Owner) {
+    if target.role == "owner" && role != Some(SpaceRole::Owner) {
         let owners = MemberRepository::builder()
             .connection(transaction)
             .build()
@@ -923,12 +924,7 @@ pub async fn read_space_member(
                     .by_space_and_account(&authorized.space.id, &person.id.to_string())
                     .await?
                     .ok_or(SpaceMemberError::NotFound)?;
-                Ok(person_member(
-                    &person.username,
-                    person.name,
-                    SpaceRole::try_from(member.role.as_str())
-                        .map_err(|error| DbErr::Type(error.to_string()))?,
-                ))
+                Ok(person_member(person, parse_role(&member.own_role)?))
             },
         )
         .await
@@ -962,7 +958,7 @@ async fn removal_preview(
         transaction,
         &caller.tenant_id,
         &target.account_id.to_string(),
-        target.space_id,
+        (target.space_id, crate::AgentMembershipEffect::Remove),
     )
     .await
     .map_err(anyhow::Error::from)?;
@@ -971,7 +967,7 @@ async fn removal_preview(
         &caller.tenant_id,
         target.space_id,
         (target.account_id, removing_lead),
-        &withdrawn,
+        (&withdrawn, PlannedRoster::Departs),
     )
     .await?;
     Ok(MemberRemovalPreview {

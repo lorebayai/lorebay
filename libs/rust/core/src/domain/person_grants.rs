@@ -13,11 +13,22 @@ use crate::{
 #[builder(field_defaults(setter(into)))]
 pub struct PersonGrants {
     pub takes_ownerless: Option<String>,
+    pub reach: bool,
+}
+
+impl From<&space_person::Model> for PersonGrants {
+    fn from(person: &space_person::Model) -> Self {
+        Self {
+            takes_ownerless: person.takes_ownerless.clone(),
+            reach: person.reach,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct PersonGrantChanges {
     takes_ownerless: Option<Option<String>>,
+    reach: Option<bool>,
 }
 
 impl PersonGrantChanges {
@@ -29,7 +40,15 @@ impl PersonGrantChanges {
         {
             return Err(PersonError::InvalidGrants);
         }
-        Ok(Self { takes_ownerless })
+        Ok(Self {
+            takes_ownerless,
+            reach: None,
+        })
+    }
+
+    pub fn reach(mut self, reach: Option<bool>) -> Self {
+        self.reach = reach;
+        self
     }
 }
 
@@ -41,7 +60,7 @@ pub async fn change_person_grants(
     id: &str,
     changes: PersonGrantChanges,
 ) -> Result<Person, PersonError> {
-    write.begin_person_grants(tenant, id)?;
+    write.begin_person_host_change(tenant, id)?;
     if kind == TenantKind::Personal {
         return Err(PersonError::InvalidGrants);
     }
@@ -54,16 +73,20 @@ pub async fn change_person_grants(
         .await?
         .filter(|person| person.removed_at.is_none())
         .ok_or(PersonError::NotFound)?;
-    let after = changes
-        .takes_ownerless
-        .unwrap_or_else(|| person.takes_ownerless.clone());
-    if after == person.takes_ownerless {
-        write.finish_without_record();
+    let before = PersonGrants::from(&person);
+    let after = PersonGrants {
+        takes_ownerless: changes
+            .takes_ownerless
+            .unwrap_or_else(|| before.takes_ownerless.clone()),
+        reach: changes.reach.unwrap_or(before.reach),
+    };
+    if after == before {
+        write.finish_person_unchanged(tenant, id);
         return Ok(person.into());
     }
-    let before = person.takes_ownerless.clone();
     let mut model = person.into_active_model();
-    model.takes_ownerless = Set(after.clone());
+    model.takes_ownerless = Set(after.takes_ownerless.clone());
+    model.reach = Set(after.reach);
     let model = repository.update(model).await?;
     record_grants(write, &model, before, after);
     Ok(model.into())
@@ -72,18 +95,12 @@ pub async fn change_person_grants(
 pub(super) fn record_grants(
     write: &mut Write<'_>,
     person: &space_person::Model,
-    before: Option<String>,
-    after: Option<String>,
+    before: PersonGrants,
+    after: PersonGrants,
 ) {
     let metadata = [
-        (
-            "before".to_owned(),
-            serde_json::json!({"takes_ownerless": before}),
-        ),
-        (
-            "after".to_owned(),
-            serde_json::json!({"takes_ownerless": after}),
-        ),
+        ("before".to_owned(), serde_json::json!(before)),
+        ("after".to_owned(), serde_json::json!(after)),
     ]
     .into();
     write.record_metadata(

@@ -9,7 +9,9 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{member, space_person};
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
-use crate::{Write, WriteOperation, end_sponsored_agent_work};
+use crate::{SpaceRole, Write, WriteOperation, end_sponsored_agent_work};
+
+use super::PersonMemberRoles;
 
 pub(crate) async fn depart_memberships(
     write: &mut Write<'_>,
@@ -50,7 +52,7 @@ pub(crate) async fn depart_memberships(
                 .map(|successor| (departing.space_id, successor)),
         );
     }
-    assign_owners(write, tenant, &promotions, &roster).await?;
+    assign_owners(write, tenant, &promotions, &roster, &people).await?;
     let effects = end_sponsored_agent_work(
         write,
         tenant,
@@ -131,12 +133,16 @@ async fn departure_spaces(
     Ok(spaces)
 }
 
-async fn assign_owners(
+pub(crate) async fn assign_owners(
     write: &mut Write<'_>,
     tenant: &str,
     promotions: &[(Uuid, Uuid)],
     roster: &[member::Model],
+    people: &[space_person::Model],
 ) -> anyhow::Result<()> {
+    if promotions.is_empty() {
+        return Ok(());
+    }
     let roster: BTreeMap<_, _> = roster
         .iter()
         .map(|member| ((member.space_id, member.account_id), member))
@@ -147,14 +153,24 @@ async fn assign_owners(
     let mut additions = Vec::new();
     let mut records = Vec::new();
     for &(space, person) in promotions {
+        let candidate = people
+            .iter()
+            .find(|candidate| candidate.id == person)
+            .ok_or_else(|| anyhow::anyhow!("Missing successor person"))?;
+        let roles = PersonMemberRoles::of(candidate, SpaceRole::Owner)?;
         let operation = if let Some(member) = roster.get(&(space, person)) {
-            existing.push(member.id);
+            existing.push((member.id, roles));
             WriteOperation::ChangeMember
         } else {
             if let Some(id) = removed.get(&(space, person)) {
-                reactivated.push(*id);
+                reactivated.push((*id, roles));
             } else {
-                additions.push(owner_membership(require_stored_id(tenant)?, space, person)?);
+                additions.push(owner_membership(
+                    require_stored_id(tenant)?,
+                    space,
+                    person,
+                    roles,
+                )?);
             }
             WriteOperation::AddMember
         };
@@ -170,7 +186,7 @@ async fn assign_owners(
         .reactivate_owners(&reactivated, lorebay_types::now_millis()?)
         .await?;
     repository.insert_many(additions).await?;
-    // SQL is batched, while each new Owner keeps their own record in promotion order.
+    // Each promotion keeps its own record in promotion order.
     for (operation, space, person) in records {
         write.record(
             operation,
@@ -211,9 +227,10 @@ fn owner_membership(
     tenant: Uuid,
     space: Uuid,
     person: Uuid,
+    roles: PersonMemberRoles,
 ) -> anyhow::Result<member::ActiveModel> {
     let now = stored_time(lorebay_types::now_millis()?)?;
-    Ok(member::ActiveModel {
+    let mut model = member::ActiveModel {
         agent_id: Set(None),
         agent_name: Set(None),
         state: Set("active".to_owned()),
@@ -221,15 +238,16 @@ fn owner_membership(
         tenant_id: Set(tenant),
         space_id: Set(space),
         account_id: Set(person),
-        role: Set("owner".to_owned()),
         context_revision: Set(Some(Uuid::now_v7())),
         created_at: Set(now),
         updated_at: Set(now),
         ..Default::default()
-    })
+    };
+    roles.set_on(&mut model);
+    Ok(model)
 }
 
-fn successor_people(
+pub(crate) fn successor_people(
     roster: &[&member::Model],
     people: &[space_person::Model],
     departing: Uuid,
@@ -243,7 +261,7 @@ fn successor_people(
     }
     let admins: Vec<_> = remaining
         .iter()
-        .filter(|member| member.role == "admin")
+        .filter(|member| member.role == "admin" && member.own_role != "owner")
         .map(|member| member.account_id)
         .collect();
     let successors = if admins.is_empty() {

@@ -1,4 +1,5 @@
 mod agent_controls;
+mod space_role_caps;
 
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

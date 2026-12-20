@@ -2,7 +2,7 @@
 
 Core manages tenant people, spaces, tasks, checkpoints, files, Knowledge,
 requests, versioned Rule marks, shares and Rules lists. It rotates waiters and
-handles departures. Hosts supply `takes_ownerless`; `lorebayd` is the first Host.
+handles departures. Hosts supply `reach`, `takes_ownerless` and Space-role caps.
 
 ## Usage
 

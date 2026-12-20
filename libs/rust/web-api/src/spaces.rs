@@ -8,8 +8,8 @@ use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
-    NewSpace, Space, SpaceChanges, SpaceRole, TaskKeyword, change_space, create_space_as_owner_in,
-    list_spaces, read_space,
+    NewSpace, Space, SpaceChanges, SpaceRole, SpaceRoleCap, TaskKeyword, change_space,
+    create_space_as_owner_in, list_spaces, read_space,
 };
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
@@ -117,13 +117,32 @@ pub(crate) struct SpaceResponse {
     /// The space's short link, `/s/<token>` under the web base, or null where short links aren't released.
     #[schema(required = true)]
     short_link: Option<String>,
-    /// `owner`, `admin`, `contributor` or `viewer`.
+    /// The caller's authorized role.
     role: &'static str,
+    #[schema(required = true)]
+    space_role_cap: Option<SpaceRoleCapResponse>,
     caller_person: String,
     agent_ok: bool,
     agent_role: String,
     counts: SpaceCountsResponse,
     created_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceRoleCapResponse {
+    /// `owner`, `admin`, `contributor` or `viewer`.
+    role: &'static str,
+    set_by: String,
+}
+
+impl From<SpaceRoleCap> for SpaceRoleCapResponse {
+    fn from(cap: SpaceRoleCap) -> Self {
+        Self::builder()
+            .role(cap.role.as_str())
+            .set_by(cap.set_by)
+            .build()
+    }
 }
 
 impl TryFrom<Space> for SpaceResponse {
@@ -143,6 +162,7 @@ impl TryFrom<Space> for SpaceResponse {
             .about(space.about)
             .short_link(space.short_link)
             .role(space.role.as_str())
+            .space_role_cap(space.space_role_cap.map(Into::into))
             .caller_person(space.caller_person)
             .agent_ok(space.agent_ok)
             .agent_role(space.agent_role)

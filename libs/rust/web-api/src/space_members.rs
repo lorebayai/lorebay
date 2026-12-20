@@ -25,7 +25,7 @@ use crate::idempotency::{keyed_write, resolve_write_space, resolve_write_space_w
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
-use crate::spaces::{SpacePath, SpaceRoleCountsResponse};
+use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse};
 use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -71,6 +71,8 @@ pub(crate) struct SpaceMemberResponse {
     /// The person's display name, or the sponsor's for an agent.
     name: String,
     role: &'static str,
+    #[schema(required = true)]
+    space_role_cap: Option<SpaceRoleCapResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_name: Option<String>,
@@ -122,6 +124,8 @@ struct SpaceMemberGroupResponse {
     kind: &'static str,
     person: SpaceMemberPersonResponse,
     role: &'static str,
+    #[schema(required = true)]
+    space_role_cap: Option<SpaceRoleCapResponse>,
     joined_at: ApiTime,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -155,6 +159,7 @@ impl From<SpaceMember> for SpaceMemberResponse {
             .username(space_member.username)
             .name(space_member.name)
             .role(space_member.role.as_str())
+            .space_role_cap(space_member.space_role_cap.map(Into::into))
             .agent_name(space_member.agent_name)
             .agent_id(space_member.agent_id)
             .build()
@@ -267,6 +272,7 @@ fn group_response(group: SpaceMemberGroup) -> Result<SpaceMemberGroupResponse, A
             name: group.person.name,
         },
         role: group.role.as_str(),
+        space_role_cap: group.space_role_cap.map(Into::into),
         joined_at: api_time(group.joined_at)?,
         former: group.former.map(former_response).transpose()?,
         agents: group

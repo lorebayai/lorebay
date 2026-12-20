@@ -380,7 +380,7 @@ async fn seed_core_read_fixture(
             }
             db_insert! { tx, "member";
                 "id" => Uuid::now_v7(), "tenant_id" => org, "space_id" => s1, "account_id" => person, "state" => "active",
-                "role" => "contributor", "admitted_at" => Some(now), "created_at" => now, "updated_at" => now,
+                "role" => "contributor", "own_role" => "contributor", "admitted_at" => Some(now), "created_at" => now, "updated_at" => now,
                 "context_revision" => Uuid::now_v7()
             };
             db_insert! { tx, "space_knowledge";

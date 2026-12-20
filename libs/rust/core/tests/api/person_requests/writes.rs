@@ -8,16 +8,16 @@ use lorebay_core::{
     PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
     PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, ReviewTaskInput,
     ReviewerRef, RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole,
-    SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTimers, TenantKind,
+    SpaceRoleCapInput, SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTimers, TenantKind,
     VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
     add_space_member_in, approve_person_request, ask_question, cancel_task, change_knowledge_entry,
     change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
-    change_space_member_role_in, change_task, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_space_as_owner_in, create_task, decode_task_id,
-    delete_knowledge_entry, delete_task, deliver_ordinary_arrivals, finish_task, list_arrivals,
-    list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task, read_events,
-    read_knowledge_entry, read_person_request, read_role, read_space, read_task,
+    change_space_member_role_in, change_space_role_cap, change_task, claim_task,
+    create_knowledge_entry, create_space_as_owner, create_space_as_owner_in, create_task,
+    decode_task_id, delete_knowledge_entry, delete_task, deliver_ordinary_arrivals, finish_task,
+    list_arrivals, list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task,
+    read_events, read_knowledge_entry, read_person_request, read_role, read_space, read_task,
     record_session_start_floor, reject_person_request, remove_person, remove_person_as,
     remove_space_member, review_task, revise_person_request, roll_back_knowledge_entry,
     rule_knowledge, submit_person_request, submit_person_requests, withdraw_person_request,
@@ -875,6 +875,71 @@ async fn last_owner_leaving_makes_the_admins_owners() {
     with_sqlite(async |fixture, _| admins_take_over(fixture).await.unwrap()).await;
 }
 
+#[tokio::test]
+async fn remove_person_lifts_grants_and_cap() {
+    with_postgres(async |fixture| clears_person_access(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| clears_person_access(fixture).await.unwrap()).await;
+}
+
+async fn clears_person_access(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let person = &fixture.person;
+    let state = &fixture.state;
+    let capped = state
+        .run_write(async |write| {
+            change_person_grants(
+                write,
+                &person.tenant_id,
+                TenantKind::Org,
+                &person.person_id,
+                PersonGrantChanges::new(Some(Some("first".into())))?.reach(Some(true)),
+            )
+            .await?;
+            Ok::<_, anyhow::Error>(
+                change_space_role_cap(
+                    write,
+                    &person.tenant_id,
+                    TenantKind::Org,
+                    &person.person_id,
+                    SpaceRoleCapInput::new(Some(SpaceRole::Owner), "Team policies")?,
+                    true,
+                )
+                .await?,
+            )
+        })
+        .await?;
+    assert!(capped.person.grants.reach);
+    assert_eq!(
+        capped.person.grants.takes_ownerless.as_deref(),
+        Some("first")
+    );
+    assert!(capped.person.space_role_cap.is_some());
+    let removed = state
+        .run_write(async |write| remove_person(write, &person.tenant_id, &person.person_id).await)
+        .await?;
+    assert!(removed.removed_at.is_some());
+    assert!(!removed.grants.reach);
+    assert!(removed.grants.takes_ownerless.is_none());
+    assert!(removed.space_role_cap.is_none());
+    let events = committed_request_events(fixture, "person.removed", 1).await?;
+    let cleared_grants = events
+        .iter()
+        .rfind(|event| event.kind == "person.grants_changed")
+        .unwrap();
+    assert_eq!(cleared_grants.metadata["before"]["reach"], true);
+    assert_eq!(cleared_grants.metadata["after"]["reach"], false);
+    let cleared_cap = events
+        .iter()
+        .rfind(|event| event.kind == "person.space_role_cap_changed")
+        .unwrap();
+    assert_eq!(
+        cleared_cap.metadata["before"]["space_role_cap"]["role"],
+        "owner"
+    );
+    assert_eq!(cleared_cap.metadata["after"]["space_role_cap"], Value::Null);
+    assert_returned_person_has_no_grant(fixture).await
+}
+
 async fn admins_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let bob = person(fixture, "bob").await?;
@@ -940,6 +1005,8 @@ async fn assert_returned_person_has_no_grant(fixture: &Fixture) -> anyhow::Resul
         })
         .await?;
     assert!(returned.grants.takes_ownerless.is_none());
+    assert!(!returned.grants.reach);
+    assert!(returned.space_role_cap.is_none());
     Ok(())
 }
 

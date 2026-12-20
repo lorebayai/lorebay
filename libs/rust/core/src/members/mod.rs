@@ -50,7 +50,9 @@ pub async fn read_memberships(
 }
 
 mod create_space;
+mod person_roles;
 mod rules;
 
 mod departure;
-pub(crate) use departure::depart_memberships;
+pub(crate) use departure::{assign_owners, depart_memberships, successor_people};
+pub(crate) use person_roles::{PersonMemberRoles, parse_role};

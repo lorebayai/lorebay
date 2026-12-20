@@ -25,6 +25,11 @@ pub struct Model {
     pub context_owner: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     pub takes_ownerless: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub space_role_cap: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub space_role_cap_set_by: Option<String>,
+    pub reach: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
