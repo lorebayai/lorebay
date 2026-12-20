@@ -21,8 +21,8 @@ use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
 };
 use crate::{
-    AgentRemovalPreview, Caller, LibraryState, PreviewPerson, SpaceEntry, SpaceRole, Write,
-    WriteOperation, end_sponsored_agent_work,
+    AgentRemovalPreview, Caller, LibraryState, MEMBER_LEFT, MEMBER_REMOVED, PreviewPerson,
+    SpaceEntry, SpaceRole, Write, WriteOperation, end_sponsored_agent_work,
 };
 
 use super::PersonMemberRoles;
@@ -57,6 +57,26 @@ pub(crate) async fn depart_memberships(
     .await?;
     withdraw_host_joins(write, tenant, person, cause).await?;
     remove_departed_memberships(write.transaction(), person, &memberships).await?;
+    let kind = if cause == "person_left" {
+        MEMBER_LEFT
+    } else {
+        MEMBER_REMOVED
+    };
+    for member in memberships.iter().filter(|row| row.state == "active") {
+        write.record_kind_metadata(
+            WriteOperation::RemovePerson,
+            kind,
+            tenant,
+            (
+                vec![object_refs(
+                    "person",
+                    member.account_id,
+                    Some(member.space_id),
+                )],
+                [("before_state".into(), serde_json::json!("active"))].into(),
+            ),
+        );
+    }
     pass_ineligible_requests(
         write,
         tenant,

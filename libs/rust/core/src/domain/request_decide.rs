@@ -1845,7 +1845,7 @@ pub(super) fn event_parts(
             .number
             .map(|number| format_key(KeyKind::Request, number));
     }
-    let metadata = serde_json::json!({"kind": super::person_request_list::request_wire_kind(row), "blocking": row.blocking, "decision": row.decision_id, "waits_on_before": if before.is_empty() { None } else { row.waits_on }, REQUEST_WAITS_ON_AFTER: if row.status == "pending" { row.waits_on } else { None }, REQUEST_ASKER: if row.requester_agent_id.is_none() { Some(row.requested_by) } else { None }, REQUEST_ASKER_AGENT: row.requester_agent_id, "asker_sponsor": row.requester_agent_id.map(|_| row.requested_by), "before": before, "after": row.status});
+    let metadata = serde_json::json!({"kind": super::person_request_list::request_wire_kind(row), "blocking": row.blocking, "task_id": row.from_task_id, "decision": row.decision_id, "waits_on_before": if before.is_empty() { None } else { row.waits_on }, REQUEST_WAITS_ON_AFTER: if row.status == "pending" { row.waits_on } else { None }, REQUEST_ASKER: if row.requester_agent_id.is_none() { Some(row.requested_by) } else { None }, REQUEST_ASKER_AGENT: row.requester_agent_id, "asker_sponsor": row.requester_agent_id.map(|_| row.requested_by), "before": before, "after": row.status});
     (
         vec![refs],
         metadata

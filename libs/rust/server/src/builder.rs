@@ -640,6 +640,7 @@ impl ServerBuilder {
                 record_deletion_purge_functions(entitlements),
                 export_purge_functions(),
                 moment_fact_purge_functions(),
+                lorebay_core::catch_up_purge_functions(),
                 lorebay_notifications::purge_functions(bus),
                 take(&mut self.purge_functions),
             ]

@@ -31,6 +31,7 @@ pub(super) fn request_event_metadata(
             json!(super::person_request_list::request_wire_kind(parent)),
         ),
         ("blocking".into(), json!(blocking)),
+        ("task_id".into(), json!(parent.from_task_id)),
         (
             REQUEST_ASKER.into(),
             json!(

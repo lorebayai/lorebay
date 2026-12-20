@@ -331,7 +331,7 @@ async fn save_mark(
         .build()
         .update(model)
         .await?;
-    append_version(
+    let version = append_version(
         write.transaction(),
         caller,
         &entry,
@@ -358,6 +358,7 @@ async fn save_mark(
         [
             ("before".to_owned(), serde_json::json!({"rule":previous})),
             ("after".to_owned(), serde_json::json!({"rule":rule})),
+            ("version_id".into(), serde_json::json!(version.id)),
         ]
         .into(),
     );

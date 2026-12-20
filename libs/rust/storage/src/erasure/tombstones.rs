@@ -136,22 +136,24 @@ pub async fn covering_tombstones<C: ConnectionTrait>(
     for (kind, mut ids) in kinds {
         ids.sort_unstable();
         ids.dedup();
-        let rows = tombstones::Entity::find()
-            .filter(tombstones::Column::ScopeKind.eq(kind))
-            .filter(tombstones::Column::ScopeId.is_in(ids))
-            .all(db)
-            .await
-            .map_err(database_error)?;
-        for row in rows {
-            result.push(Tombstone {
-                id: row.id,
-                scope: Scope {
-                    kind: scope_kind(&row.scope_kind)?,
-                    id: row.scope_id,
-                },
-                cause: ErasureCause::parse(&row.cause)?,
-                class: PurgeClass::parse(&row.class)?,
-            });
+        for ids in ids.chunks(250) {
+            let rows = tombstones::Entity::find()
+                .filter(tombstones::Column::ScopeKind.eq(kind))
+                .filter(tombstones::Column::ScopeId.is_in(ids.iter().copied()))
+                .all(db)
+                .await
+                .map_err(database_error)?;
+            for row in rows {
+                result.push(Tombstone {
+                    id: row.id,
+                    scope: Scope {
+                        kind: scope_kind(&row.scope_kind)?,
+                        id: row.scope_id,
+                    },
+                    cause: ErasureCause::parse(&row.cause)?,
+                    class: PurgeClass::parse(&row.class)?,
+                });
+            }
         }
     }
     Ok(result)

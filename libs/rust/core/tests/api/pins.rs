@@ -7,13 +7,13 @@ use lorebay_core::{
     AgentFileStore, AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller,
     CallerPolicy, CreatedTask, KnowledgeEntry, KnowledgeTarget, KnowledgeWriteOutcome,
     LibraryState, LinkAddress, NewAgentFileLink, NewKnowledgeEntry, PageOptions, Pin, PinCallIds,
-    PinError, PinPage, PinTargetKind, Position, Refusal, RefusalKind, RemovalConfirmation,
-    SpaceHoldScope, SpaceRole, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written,
-    add_pin, add_space_member, archive_space, change_space_hold, change_space_member_role,
+    PinError, PinPage, PinTargetKind, Refusal, RefusalKind, RemovalConfirmation, SpaceHoldScope,
+    SpaceRole, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written, add_pin,
+    add_space_member, archive_space, change_space_hold, change_space_member_role,
     create_knowledge_entry, delete_agent_file, delete_knowledge_entry, delete_task,
     file_purge_functions, link_agent_file, list_pins, move_pin, pin_purge_functions,
-    prepare_pin_add, prepare_pin_record, read_events, read_space, remove_pin, remove_space_member,
-    replay_pin, replay_pin_remove, resolve_space, write_once,
+    prepare_pin_add, prepare_pin_record, read_space, remove_pin, remove_space_member, replay_pin,
+    replay_pin_remove, resolve_space, write_once,
 };
 use lorebay_http::{
     IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
@@ -30,7 +30,7 @@ use uuid::Uuid;
 
 use super::helpers::{
     Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, finish_registration, new_space,
-    next_pid, org_member, page, register, target, uid, with_postgres, with_sqlite,
+    next_pid, org_member, page, register, target, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::space_hold::{hold_for_review, review_hold};
 
@@ -917,9 +917,13 @@ async fn assert_filtered_move(
 }
 
 async fn assert_pin_events(fixture: &Fixture, expected: &[(&str, &String, &str)]) {
-    let events = read_events(&fixture.database, Position::START, 1_000)
-        .await
-        .unwrap();
+    // A later event in the committed prefix guarantees the pin writes are visible.
+    let marker = json!(fixture.task("After pin changes").await.task_id.expose());
+    let events = wait_for_events(&fixture.database, 1, |event| {
+        event.metadata.get("target_public_id") == Some(&marker)
+    })
+    .await
+    .unwrap();
     let task = events
         .iter()
         .find(|event| event.kind == "task.started")

@@ -1,4 +1,4 @@
-use crate::space_hold::hold_for_review;
+use anyhow::Context;
 use futures_util::future::try_join_all;
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
@@ -35,9 +35,10 @@ use uuid::Uuid;
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
     Fixture, Gates, Pause, Records, SPACE, admit_agent, complete, page, put, register, target,
-    wait_for_database_lock_waiters, with_postgres, with_sqlite,
+    wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
+use crate::space_hold::hold_for_review;
 
 pub(crate) async fn cross_tenant_pass(fixture: &Fixture, other: &Caller) -> anyhow::Result<()> {
     let protected = proposal(fixture, other, "Protected request").await?;
@@ -88,7 +89,12 @@ async fn route_and_batch(fixture: &Fixture) -> anyhow::Result<()> {
     assert_request_event_kinds(
         fixture,
         &first.person_request.details.id,
-        &["knowledge.proposed", "request.created", "request.resolved"],
+        &[
+            "knowledge.proposed",
+            "request.created",
+            "knowledge.approved",
+            "request.resolved",
+        ],
         (&fixture.person, &fixture.person.person_id, false),
     )
     .await?;
@@ -461,6 +467,7 @@ async fn resolve_batch_and_check_isolation(
             "knowledge.proposed",
             "request.created",
             "knowledge.declined",
+            "knowledge.approved",
             "request.resolved",
         ],
         (
@@ -1763,7 +1770,7 @@ async fn assert_request_event_kinds(
         |event: &Event| {
             event.refs.record.as_ref().is_some_and(|record| {
                 record.kind == "request" && record.id.to_string() == request_id
-            })
+            }) || event.metadata.get("request").and_then(Value::as_str) == Some(request_id)
         };
     assert!(
         eventually(WAIT, async || {
@@ -1776,14 +1783,17 @@ async fn assert_request_event_kinds(
         .await,
         "the committed event prefix includes the request's complete history"
     );
-    let events: Vec<_> = read_events(&fixture.database, Position::START, 1_000)
-        .await?
-        .into_iter()
-        .filter(matches_request)
-        .collect();
+    let log = read_events(&fixture.database, Position::START, 1_000).await?;
+    let request = read_person_request(&fixture.state, &fixture.person, SPACE, request_id).await?;
+    let task_id = request
+        .from_task_id
+        .as_ref()
+        .map(|task| super::recorded_task_id(&log, task.expose()))
+        .transpose()?;
+    let events: Vec<_> = log.into_iter().filter(matches_request).collect();
     let kinds: Vec<_> = events.iter().map(|event| event.kind.as_str()).collect();
     assert_eq!(kinds, expected);
-    assert_request_event_facts(&events, asker, waiter, blocking)?;
+    assert_request_event_facts(&events, asker, waiter, blocking, (task_id, &request))?;
     Ok(())
 }
 
@@ -1792,51 +1802,39 @@ fn assert_request_event_facts(
     asker: &Caller,
     waiter: &str,
     blocking: bool,
+    (task_id, request): (Option<Uuid>, &PersonRequest),
 ) -> anyhow::Result<()> {
     let mut decisions = BTreeSet::new();
-    let mut previous = Value::Null;
+    let mut event_ids = BTreeSet::new();
+    let mut previous = (Value::Null, "");
     for event in events {
-        let mut expected = json!({});
-        let mut recipients = Vec::new();
-        if matches!(event.kind.as_str(), "request.created" | "request.resolved") {
-            let created = event.kind == "request.created";
-            expected = json!({
-                "kind": "proposal", "blocking": blocking,
-                "asker": (!asker.is_agent()).then_some(&asker.person_id),
-                "asker_agent": asker.agent_id(),
-                "asker_sponsor": asker.agent_id().map(|_| &asker.person_id),
-                "waits_on_before": if created {None} else {Some(waiter)},
-                "waits_on_after": if created {Some(waiter)} else {None}
-            });
-            let states = event.states.as_ref().unwrap();
-            assert_eq!(states.before.as_deref(), (!created).then_some("pending"));
-            assert_eq!(
-                states.after.as_deref(),
-                Some(if created { "pending" } else { "resolved" })
-            );
-            if created || !asker.is_agent() {
-                recipients.push(Uuid::parse_str(if created {
-                    waiter
-                } else {
-                    &asker.person_id
-                })?);
-            }
-        }
+        assert!(event_ids.insert(event.id));
+        let (mut expected, recipients) =
+            request_moment_facts(event, asker, waiter, blocking, task_id)?;
         if matches!(
             event.kind.as_str(),
-            "knowledge.approved" | "knowledge.declined" | "request.resolved"
+            "knowledge.approved" | "knowledge.declined" | "knowledge.removed" | "request.resolved"
         ) {
             let decision = event.metadata.get("decision").unwrap();
             let id = Uuid::parse_str(decision.as_str().unwrap())?;
             assert_eq!(id.get_version_num(), 7);
             assert_ne!(id, event.id);
-            if event.operation == "WithdrawRequest" {
-                assert_eq!(*decision, previous);
+            let shares_decision = event.operation == "WithdrawRequest"
+                || (event.operation == "ApprovePersonRequest" && event.kind == "request.resolved")
+                || (event.kind == "knowledge.approved" && previous.1 == "knowledge.removed");
+            if shares_decision {
+                assert_eq!(*decision, previous.0);
             } else {
                 assert!(decisions.insert(id));
             }
             expected["decision"] = decision.clone();
-            previous = decision.clone();
+            previous = (decision.clone(), &event.kind);
+        }
+        if matches!(
+            event.kind.as_str(),
+            "knowledge.approved" | "knowledge.removed"
+        ) {
+            approval_event_facts(event, task_id, request, &mut expected)?;
         }
         if event.operation == "RejectPersonRequest" {
             expected["request"] = json!(event.refs.record.as_ref().unwrap().id);
@@ -1849,6 +1847,69 @@ fn assert_request_event_facts(
         );
         assert_eq!(event.recipients, recipients, "{}", event.kind);
     }
+    Ok(())
+}
+
+fn request_moment_facts(
+    event: &Event,
+    asker: &Caller,
+    waiter: &str,
+    blocking: bool,
+    task_id: Option<Uuid>,
+) -> anyhow::Result<(Value, Vec<Uuid>)> {
+    let mut expected = json!({});
+    let mut recipients = Vec::new();
+    if matches!(event.kind.as_str(), "request.created" | "request.resolved") {
+        let created = event.kind == "request.created";
+        expected = json!({
+            "kind": "proposal", "blocking": blocking, "task_id": task_id,
+            "asker": (!asker.is_agent()).then_some(&asker.person_id),
+            "asker_agent": asker.agent_id(),
+            "asker_sponsor": asker.agent_id().map(|_| &asker.person_id),
+            "waits_on_before": if created {None} else {Some(waiter)},
+            "waits_on_after": if created {Some(waiter)} else {None}
+        });
+        let states = event.states.as_ref().unwrap();
+        assert_eq!(states.before.as_deref(), (!created).then_some("pending"));
+        assert_eq!(
+            states.after.as_deref(),
+            Some(if created { "pending" } else { "resolved" })
+        );
+        if created || !asker.is_agent() {
+            recipients.push(Uuid::parse_str(if created {
+                waiter
+            } else {
+                &asker.person_id
+            })?);
+        }
+    }
+    Ok((expected, recipients))
+}
+
+fn approval_event_facts(
+    event: &Event,
+    task_id: Option<Uuid>,
+    request: &PersonRequest,
+    expected: &mut Value,
+) -> anyhow::Result<()> {
+    let record = event.refs.record.as_ref().unwrap();
+    assert_eq!(record.kind, "knowledge");
+    let proposal = request
+        .details
+        .proposals
+        .iter()
+        .find(|proposal| proposal.target.id == record.id.to_string())
+        .ok_or_else(|| anyhow::anyhow!("The approval names no affected entry"))?;
+    assert_eq!(
+        event.refs.version,
+        Some(proposal.base_version.unwrap_or(0) + 1)
+    );
+    let version = Uuid::parse_str(event.metadata["version_id"].as_str().unwrap())?;
+    assert_eq!(version.get_version_num(), 7);
+    *expected = json!({
+        "action": proposal.action, "decision": expected["decision"], "edited": false,
+        "relayed": false, "request": request.details.id, "task_id": task_id, "version_id": version,
+    });
     Ok(())
 }
 
@@ -2042,6 +2103,7 @@ async fn remaining_owner_keeps_ownership(
         .run_write(async |write| remove_person_as(write, carol, &carol.person_id).await)
         .await?;
     assert!(left.left);
+    assert_voluntary_departure(fixture, &left.id).await?;
     assert_eq!(role(fixture, bob).await?, Some(SpaceRole::Owner));
     assert_eq!(role(fixture, &dave).await?, Some(SpaceRole::Admin));
     assert_eq!(role(fixture, &taker).await?, None);
@@ -2057,6 +2119,31 @@ async fn remaining_owner_keeps_ownership(
         passed.details.assignments.last().unwrap().cause,
         "person_left"
     );
+    Ok(())
+}
+
+async fn assert_voluntary_departure(fixture: &Fixture, person: &str) -> anyhow::Result<()> {
+    let person = Uuid::parse_str(person)?;
+    let departure = |event: &Event| {
+        event
+            .refs
+            .record
+            .as_ref()
+            .is_some_and(|record| record.id == person)
+            && matches!(
+                event.kind.as_str(),
+                "member.left" | "member.removed" | "person.removed"
+            )
+    };
+    let events = wait_for_events(&fixture.database, 2, departure).await?;
+    let moments: Vec<_> = events.iter().filter(|event| departure(event)).collect();
+    let [space, tenant] = moments.as_slice() else {
+        anyhow::bail!("one space departure and one tenant departure");
+    };
+    assert_eq!(space.kind, "member.left");
+    assert!(space.refs.space_id.is_some() && space.recipients.is_empty());
+    assert_eq!(tenant.kind, "person.removed");
+    assert_eq!(tenant.recipients, [person]);
     Ok(())
 }
 
@@ -2764,6 +2851,11 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
     )?;
     let mut submitted = submit_contributor_knowledge(fixture, &bob, &restored, &deleted).await?;
     submitted.extend(submit_contributor_uuid_path_actions(&fixture.state, &bob, uuid_path).await?);
+    let removal = submitted
+        .iter()
+        .find(|(_, action)| *action == PersonRequestAction::Delete)
+        .map(|(request, _)| request.proposal_ids[0].clone())
+        .unwrap();
     for (request, expected_action) in submitted {
         assert_eq!(
             request.person_request.details.waits_on.as_ref().unwrap().id,
@@ -2799,6 +2891,28 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
     )
     .await?;
     assert_eq!(current_deleted.version, Some(2));
+    assert_approved_removal(fixture, &bob, &removal).await
+}
+
+async fn assert_approved_removal(
+    fixture: &Fixture,
+    bob: &Caller,
+    removal: &str,
+) -> anyhow::Result<()> {
+    let approved = decide(fixture, &fixture.person, removal).await?;
+    assert_request_event_kinds(
+        fixture,
+        &approved.details.id,
+        &[
+            "knowledge.proposed",
+            "request.created",
+            "knowledge.removed",
+            "knowledge.approved",
+            "request.resolved",
+        ],
+        (bob, &fixture.person.person_id, false),
+    )
+    .await?;
     Ok(())
 }
 
@@ -4234,14 +4348,37 @@ async fn assert_pending_result_arrival_delete_task(
     bob: &Caller,
     carol: &Caller,
 ) -> anyhow::Result<()> {
-    let tx = fixture.database.begin().await?;
-    fixture
+    let tx = fixture.runtime.begin_write().await?;
+    let outcome = fixture
         .state
         .run_write_in_transaction(&tx, async |write| {
             pending_result_arrival_delete_in_tx(write, &fixture.person, bob, carol).await
         })
         .await?;
-    tx.commit().await?;
+    fixture
+        .state
+        .finish_write_with_erasures(
+            tx,
+            &outcome.records,
+            &outcome.erasure_records,
+            outcome.rate_limit_reservation,
+        )
+        .await?;
+    let space = outcome.value;
+    let matches = |event: &lorebay_core::Event| {
+        event.kind == "task.finished" && event.refs.space_id == Some(space)
+    };
+    let events = wait_for_events(&fixture.database, 1, matches).await?;
+    let finished = events
+        .iter()
+        .find(|event| matches(event))
+        .context("result delivery")?;
+    assert_eq!(finished.refs.version, Some(1));
+    Uuid::parse_str(
+        finished.metadata["version_id"]
+            .as_str()
+            .context("delivered result ID")?,
+    )?;
     assert!(
         list_arrivals(&fixture.state, &fixture.agent, None)
             .await?
@@ -4256,7 +4393,7 @@ async fn pending_result_arrival_delete_in_tx(
     owner: &Caller,
     bob: &Caller,
     carol: &Caller,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Uuid> {
     let space = create_space_as_owner_in(
         write,
         owner,
@@ -4292,7 +4429,7 @@ async fn pending_result_arrival_delete_in_tx(
     change_space_member_role_in(write, owner, &space.slug, ("bob", None), SpaceRole::Viewer)
         .await?;
     delete_task(write, owner, target(&delivered)).await?;
-    Ok(())
+    Ok(Uuid::parse_str(&space.id)?)
 }
 
 async fn finish_task_and_ask_review(

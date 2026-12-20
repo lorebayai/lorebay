@@ -701,7 +701,7 @@ async fn apply_lapse(
             write,
             &tenant,
             &row,
-            (kind, &before_state, TaskFinishDelivery::WithoutReview),
+            (kind, &before_state, TaskFinishDelivery::WithoutReview, None),
             end,
         )?;
     } else {
@@ -812,7 +812,7 @@ pub(super) fn task_event(
         write,
         tenant,
         row,
-        (kind, before, TaskFinishDelivery::WithoutReview),
+        (kind, before, TaskFinishDelivery::WithoutReview, None),
         at,
     )
 }
@@ -821,27 +821,23 @@ pub(super) fn task_event_with_delivery(
     write: &mut Write<'_>,
     tenant: &str,
     row: &task::Model,
-    (kind, before, delivery): (EventKind, &str, TaskFinishDelivery),
+    transition: (EventKind, &str, TaskFinishDelivery, Option<Uuid>),
     at: i64,
 ) -> anyhow::Result<()> {
-    record_task_transition(
-        write,
-        tenant,
-        row,
-        (kind, before, delivery),
-        stored_time(at)?.to_utc(),
-    )
+    record_task_transition(write, tenant, row, transition, stored_time(at)?.to_utc())
 }
 
 fn record_task_transition(
     write: &mut Write<'_>,
     tenant: &str,
     row: &task::Model,
-    (kind, before, delivery): (EventKind, &str, TaskFinishDelivery),
+    (kind, before, delivery, version): (EventKind, &str, TaskFinishDelivery, Option<Uuid>),
     at: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let mut reference = object_refs("task", row.id, Some(row.space_id));
-    reference.version = (row.result_version > 0).then_some(row.result_version);
+    reference.version = (row.result_version > 0
+        && !(kind == TASK_FINISHED && row.state == "failed"))
+        .then_some(row.result_version);
     if let Some(record) = reference.record.as_mut() {
         record.key = Some(format!("T-{}", row.number));
     }
@@ -862,20 +858,16 @@ fn record_task_transition(
     } else {
         Vec::new()
     };
-    write.record_task_fact(
-        kind,
-        tenant,
-        (
-            vec![reference],
-            BTreeMap::from([
-                ("before".into(), serde_json::json!(before)),
-                ("after".into(), serde_json::json!(row.state)),
-                ("agent".into(), serde_json::json!(row.agent_id)),
-                ("recipients".into(), serde_json::json!(recipients)),
-            ]),
-        ),
-        at,
-    )
+    let mut metadata = BTreeMap::from([
+        ("before".into(), serde_json::json!(before)),
+        ("after".into(), serde_json::json!(row.state)),
+        ("agent".into(), serde_json::json!(row.agent_id)),
+        ("recipients".into(), serde_json::json!(recipients)),
+    ]);
+    if let Some(version) = version {
+        metadata.insert("version_id".into(), serde_json::json!(version));
+    }
+    write.record_task_fact(kind, tenant, (vec![reference], metadata), at)
 }
 
 pub(super) async fn flag_event(

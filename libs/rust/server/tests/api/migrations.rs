@@ -28,7 +28,7 @@ use crate::helpers::{
     Fixture as ServerFixture, TEST_HASH_KEY, users_file_builder, write_users_file,
 };
 
-const OSS_MIGRATION_COUNT: usize = 20;
+const OSS_MIGRATION_COUNT: usize = 21;
 
 #[tokio::test]
 async fn postgres_schema_uses_uuid_and_timestamptz() {

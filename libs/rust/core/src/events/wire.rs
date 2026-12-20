@@ -55,7 +55,7 @@ pub const MEMBER_JOINED: EventKind = EventKind {
     name: "member.joined",
     version: 1,
 };
-/// `RemoveAgent`.
+/// A space membership ended directly, at disconnect or archive, or when its sponsor departs.
 pub const AGENT_REMOVED: EventKind = EventKind {
     name: "agent.removed_from_space",
     version: 1,
@@ -121,7 +121,7 @@ pub const FILE_VERSION_DELETED: EventKind = EventKind {
     name: "file.version_deleted",
     version: 1,
 };
-/// `ApprovePersonRequest` while other proposals keep the parent open.
+/// Each applied approval of a Knowledge proposal.
 pub const KNOWLEDGE_APPROVED: EventKind = EventKind {
     name: "knowledge.approved",
     version: 1,
@@ -141,7 +141,7 @@ pub const KNOWLEDGE_PROPOSED: EventKind = EventKind {
     name: "knowledge.proposed",
     version: 1,
 };
-/// `DeleteKnowledgeEntry`.
+/// A direct or approved Knowledge deletion that writes a deletion version.
 pub const KNOWLEDGE_REMOVED: EventKind = EventKind {
     name: "knowledge.removed",
     version: 1,
@@ -174,6 +174,11 @@ pub const MEMBER_CHANGED: EventKind = EventKind {
 /// `RemoveMember`: a moment for the person removed.
 pub const MEMBER_REMOVED: EventKind = EventKind {
     name: "member.removed",
+    version: 1,
+};
+/// A voluntary tenant departure ends this person's membership in the named space.
+pub const MEMBER_LEFT: EventKind = EventKind {
+    name: "member.left",
     version: 1,
 };
 /// `AddPerson`: a moment for the person.
@@ -342,6 +347,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_WRITTEN,
     MEMBER_ADDED,
     MEMBER_CHANGED,
+    MEMBER_LEFT,
     MEMBER_REMOVED,
     PERSON_ADDED,
     PERSON_CHANGED,
@@ -826,21 +832,10 @@ async fn complete(
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_REMOVED => {
-            if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
-                && let Some(member) = MemberRepository::builder()
-                    .connection(transaction)
-                    .build()
-                    .by_agent(space, agent)
-                    .await?
-                && (kind == AGENT_DECLINED
-                    || event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id))
-            {
-                event.recipients = vec![member.account_id];
-            }
-            Ok(())
+            agent_removal_moment(transaction, record.operation, kind, event).await
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
-            member_moment(event);
+            member_moment(event, record.operation);
             Ok(())
         }
         MEMBER_JOINED | MEMBER_CHANGED
@@ -850,7 +845,7 @@ async fn complete(
         }
         MEMBER_CHANGED => {
             if made_owner_or_viewer(transaction, event).await? {
-                member_moment(event);
+                member_moment(event, record.operation);
             }
             Ok(())
         }
@@ -877,6 +872,30 @@ async fn complete(
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
+}
+
+async fn agent_removal_moment(
+    transaction: &DatabaseTransaction,
+    operation: WriteOperation,
+    kind: EventKind,
+    event: &mut Event,
+) -> Result<()> {
+    let declined = kind == AGENT_DECLINED;
+    let direct = operation == WriteOperation::RemoveAgent
+        && event.metadata.get("cause").and_then(Value::as_str) == Some("agent_removed");
+    if (declined || direct)
+        && let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
+        && let Some(member) = MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_agent(space, agent)
+            .await?
+        && (declined
+            || event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id))
+    {
+        event.recipients = vec![member.account_id];
+    }
+    Ok(())
 }
 
 async fn reach_join_moment(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
@@ -986,7 +1005,11 @@ async fn made_owner_or_viewer(transaction: &DatabaseTransaction, event: &Event) 
 }
 
 /// Makes a person member the moment's recipient; an agent member has none.
-fn member_moment(event: &mut Event) {
+fn member_moment(event: &mut Event, operation: WriteOperation) {
+    // An organization departure already has its own recipient moment.
+    if operation == WriteOperation::RemovePerson {
+        return;
+    }
     event.recipients = event
         .refs
         .record
@@ -1318,6 +1341,7 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
             | REQUEST_STALE
             | TASK_ACCEPTED
             | TASK_CANCELED
+            | TASK_CLAIMED
             | TASK_DECLINED
             | TASK_FINISHED
             | TASK_ITEM_VERIFIED

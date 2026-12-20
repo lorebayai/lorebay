@@ -201,8 +201,14 @@ async fn departure_rollback(fixture: &Fixture) {
         serde_json::to_value(&outcome.value).unwrap(),
         serde_json::to_value(preview).unwrap()
     );
-    assert_eq!(outcome.records.len(), 1);
-    assert_eq!(outcome.records[0].work_transitions.len(), 3);
+    assert_eq!(outcome.records.len(), 2);
+    let exit = &outcome.records[0];
+    assert_eq!(exit.event_kind, Some(lorebay_core::AGENT_REMOVED));
+    assert_eq!(
+        exit.refs[0].record.as_ref().unwrap().id.to_string(),
+        fixture.agent.agent().unwrap()
+    );
+    assert_eq!(outcome.records[1].work_transitions.len(), 3);
     assert_eq!(
         (outcome.value.working_tasks, outcome.value.requests),
         (1, 2)

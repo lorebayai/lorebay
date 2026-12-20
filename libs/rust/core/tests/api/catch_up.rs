@@ -1,0 +1,599 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::iter::once;
+use std::mem::take;
+use std::slice::from_ref;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Result, anyhow};
+use chrono::{TimeDelta, Utc};
+use futures_util::future::{BoxFuture, ready};
+use futures_util::stream::BoxStream;
+use lorebay_core::{
+    Event, EventLog, EventWake, Hint, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob,
+    LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef, Refs, Scope, States,
+    applied_position, catch_up_purge_functions, change_index_consumer, create_knowledge_entry,
+    delete_task, event_kinds, finish_task, parked_events, read_events, register_positions,
+};
+use lorebay_database::Database;
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureParts, PurgeClass, PurgeFunction, PurgeRequest,
+    Scope as ErasureScope, ScopeKind, erase, purge_functions,
+};
+use lorebay_types::SystemClock;
+use sea_orm::DatabaseTransaction;
+use serde_json::json;
+use uuid::Uuid;
+
+use super::events::harness::{
+    EventsDatabase, WAIT, append, event, eventually, on_both_backends, run_job, start_retention_at,
+};
+use super::helpers::{Fixture, SPACE, target, wait_for_events, with_postgres, with_sqlite};
+
+#[tokio::test]
+async fn registered_change_index_advances_past_foreign_history_and_parks_core_versions() {
+    on_both_backends(async |db| {
+        let bus = Arc::new(Hints::default());
+        let consumer = change_index_consumer(
+            bus.clone(),
+            [BTreeMap::from([("agent.disconnected".into(), vec![1])])],
+        );
+        let handler = consumer.after_commit().unwrap();
+        for (kind, registered) in event_kinds() {
+            let versions = handler.versions(&kind);
+            if matches!(
+                kind.as_str(),
+                "pin.added" | "pin.moved" | "pin.removed" | "space.hold_changed"
+            ) {
+                assert_eq!(versions, None, "{kind}");
+            }
+            if let Some(versions) = versions {
+                assert_eq!(versions, registered, "{kind}");
+            }
+        }
+        let now = Utc::now();
+        let events = mixed_history(now - TimeDelta::days(100));
+        let [.., started, unsupported, unknown, checkpoint] = &events;
+        let wake = EventWake::default();
+        append(
+            &db.database,
+            &EventLog::new(Vec::new(), wake.clone()),
+            &events,
+        )
+        .await
+        .unwrap();
+        register_positions(&db.database, from_ref(&consumer))
+            .await
+            .unwrap();
+        let job = LogConsumerJob::new(consumer.clone(), wake, Arc::new(SystemClock)).unwrap();
+        let runner = run_job(db, Arc::new(job)).await;
+        await_consumer(&db.database, consumer.name(), checkpoint.id).await;
+        runner.stop().await;
+        let parked = parked_events(db.database.connection(), consumer.name())
+            .await
+            .unwrap();
+        assert_eq!(
+            parked.iter().map(|row| row.event_id).collect::<Vec<_>>(),
+            [unsupported.id, unknown.id]
+        );
+        assert_eq!(
+            bus.take(),
+            expected_scopes(started).collect::<BTreeSet<_>>()
+        );
+        verify_retention(
+            db,
+            now,
+            [started.id, unsupported.id, unknown.id, checkpoint.id],
+        )
+        .await;
+    })
+    .await;
+}
+
+fn mixed_history(past: chrono::DateTime<Utc>) -> [Event; 8] {
+    let mut sign_in = event("account.signed_in", past);
+    sign_in.account_id = sign_in.tenant_id.take();
+    let mut unsupported = space_event("task.started");
+    unsupported.schema_version = 2;
+    [
+        sign_in,
+        event("request.created", past),
+        event("knowledge.host.updated", past),
+        event("agent.disconnected", past),
+        space_event("task.started"),
+        unsupported,
+        space_event("knowledge.moved"),
+        space_event("task.checkpoint_added"),
+    ]
+}
+
+async fn await_consumer(database: &Database, consumer: &str, last_event: Uuid) {
+    assert!(
+        eventually(WAIT, async || {
+            let at = applied_position(database.connection(), consumer)
+                .await
+                .unwrap();
+            let log = read_events(database.connection(), Position::START, 10)
+                .await
+                .unwrap();
+            log.last()
+                .is_some_and(|last| last.id == last_event && Some(last.position) == at)
+        })
+        .await
+    );
+}
+
+async fn verify_retention(db: &EventsDatabase, now: chrono::DateTime<Utc>, survivors: [Uuid; 4]) {
+    let retention = start_retention_at(db, now).await;
+    assert!(
+        eventually(WAIT, async || {
+            let log = read_events(db.database.connection(), Position::START, 10)
+                .await
+                .unwrap();
+            log.iter().map(|event| event.id).eq(survivors)
+        })
+        .await
+    );
+    retention.stop().await;
+}
+
+#[tokio::test]
+async fn claim_and_membership_transitions_publish_only_counted_changes() {
+    on_both_backends(async |db| {
+        let bus = Arc::new(Hints::default());
+        let consumer = change_index_consumer(bus.clone(), []);
+        let handler = consumer.after_commit().unwrap();
+        let mut batch = Vec::new();
+        let mut expected = BTreeSet::new();
+        for (kind, before, after, indexed) in [
+            ("task.claimed", "planned", "working", true),
+            ("task.claimed", "done", "working", true),
+            ("task.claimed", "working", "working", false),
+            ("task.unclaimed", "waiting", "planned", true),
+            ("task.finished", "working", "failed", true),
+            ("task.finished", "working", "done", false),
+            ("member.changed", "pending", "active", true),
+            ("member.changed", "active", "active", false),
+            ("member.removed", "pending", "declined", false),
+            ("member.left", "active", "removed", true),
+            ("agent.removed_from_space", "pending", "removed", false),
+            ("agent.removed_from_space", "active", "removed", true),
+            ("agent.removed_from_space", "", "", false),
+            ("member.removed", "", "", true),
+        ] {
+            let event = transition(kind, before, after);
+            if indexed {
+                expected.extend(expected_scopes(&event));
+            }
+            batch.push(event);
+        }
+        for (request_kind, indexed) in [("result", false), ("question", true)] {
+            let mut event = space_event("request.created");
+            event.refs.record.as_mut().unwrap().kind = "request".into();
+            event.metadata.insert("kind".into(), json!(request_kind));
+            if indexed {
+                expected.extend(expected_scopes(&event));
+            }
+            batch.push(event);
+        }
+        apply_batch(&db.database, handler, &batch).await.unwrap();
+        assert_eq!(bus.take(), expected);
+        apply_batch(&db.database, handler, &batch).await.unwrap();
+        assert!(
+            bus.take().is_empty(),
+            "replaying committed events emits no fresh hints"
+        );
+    })
+    .await;
+}
+
+fn transition(kind: &str, before: &str, after: &str) -> Event {
+    let mut event = space_event(kind);
+    if kind.starts_with("task.") {
+        event.states = Some(States {
+            before: Some(before.into()),
+            after: Some(after.into()),
+        });
+        event.refs.version = Some(41);
+    } else if kind == "agent.removed_from_space" && !before.is_empty() {
+        event.metadata.insert("before_state".into(), json!(before));
+    } else if !before.is_empty() {
+        event.metadata.extend([
+            ("before".into(), json!({"state": before})),
+            ("after".into(), json!({"state": after})),
+        ]);
+    } else if kind == "member.removed" {
+        event.operation = "RemoveMember".into();
+    }
+    if kind == "member.left" || event.operation == "RemoveMember" {
+        event.refs.record.as_mut().unwrap().kind = "person".into();
+    }
+    event
+}
+
+#[tokio::test]
+async fn overlapping_postgres_batches_consume_anchors_that_share_a_lock() {
+    on_both_backends(async |db| {
+        if db.database.backend() != lorebay_database::Backend::Postgres {
+            return;
+        }
+        let bus = Arc::new(Hints::default());
+        let consumer = change_index_consumer(bus.clone(), []);
+        let handler = consumer.after_commit().unwrap();
+        // These distinct task UUIDs share the same 32-bit advisory key.
+        let first = anchored_task(76_505);
+        let middle = anchored_task(77_000);
+        let last = anchored_task(77_253);
+        let mut overlap = middle.clone();
+        overlap.id = Uuid::now_v7();
+        let left = [first, middle];
+        let right = [overlap, last];
+        let expected = left
+            .iter()
+            .chain(&right)
+            .flat_map(expected_scopes)
+            .collect();
+        tokio::try_join!(
+            apply_batch(&db.database, handler, &left),
+            apply_batch(&db.database, handler, &right),
+        )
+        .unwrap();
+        assert_eq!(bus.take(), expected);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delivered_result_and_knowledge_versions_respect_deletion_and_removal() {
+    with_postgres(check_purge).await;
+    with_sqlite(async |fixture, _| check_purge(fixture).await).await;
+}
+
+async fn check_purge(fixture: &Fixture) {
+    let (task, events) = seed_purge_events(fixture).await;
+    let result = events
+        .iter()
+        .find(|event| event.kind == "task.finished")
+        .unwrap();
+    let knowledge = events
+        .iter()
+        .find(|event| event.kind == "knowledge.written")
+        .unwrap();
+    let knowledge_version = version(knowledge);
+    assert_eq!(version(result).get_version_num(), 7);
+    let version = ErasureScope {
+        kind: ScopeKind::Version,
+        id: knowledge_version,
+    };
+    let record = ErasureScope {
+        kind: ScopeKind::Record,
+        id: result.refs.record.as_ref().unwrap().id,
+    };
+    mark(fixture, knowledge, version, ErasureCause::Removal).await;
+    let bus = Arc::new(Hints::default());
+    let consumer = change_index_consumer(bus.clone(), []);
+    let handler = consumer.after_commit().unwrap();
+    let mut approval = knowledge.clone();
+    approval.kind = "knowledge.approved".into();
+    approval.metadata.extend([
+        ("action".into(), json!("change")),
+        ("request".into(), json!(Uuid::now_v7())),
+    ]);
+    let batch = [result.clone(), approval];
+    apply_batch(&fixture.runtime, handler, &batch)
+        .await
+        .unwrap();
+    assert_eq!(bus.take(), batch.iter().flat_map(expected_scopes).collect());
+    for event in &batch {
+        let events = from_ref(event);
+        handler.resync(&fixture.runtime, events).await.unwrap();
+        assert_eq!(bus.take_kind(RESYNC_KIND), expected_scopes(event).collect());
+    }
+    delete_and_purge(fixture, &task, knowledge, record, version).await;
+    handler.resync(&fixture.runtime, &batch).await.unwrap();
+    assert!(bus.take_kind(RESYNC_KIND).is_empty());
+    apply_batch(&fixture.runtime, handler, &batch)
+        .await
+        .unwrap();
+    assert!(
+        bus.take().is_empty(),
+        "deletion and version erasure block re-indexing"
+    );
+}
+
+async fn seed_purge_events(fixture: &Fixture) -> (lorebay_core::CreatedTask, Vec<Event>) {
+    fixture.space().await;
+    let task = fixture.task("Delivered").await;
+    fixture
+        .state
+        .run_write(async |write| {
+            finish_task(write, &fixture.agent, target(&task), super::ended()).await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                NewKnowledgeEntry::new(
+                    "Delivery notes".into(),
+                    None,
+                    "Summary".into(),
+                    "Body".into(),
+                )?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let events = wait_for_events(&fixture.database, 2, |event| {
+        matches!(event.kind.as_str(), "task.finished" | "knowledge.written")
+    })
+    .await
+    .unwrap();
+    (task, events)
+}
+
+async fn delete_and_purge(
+    fixture: &Fixture,
+    task: &lorebay_core::CreatedTask,
+    knowledge: &Event,
+    record: ErasureScope,
+    version: ErasureScope,
+) {
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
+        .await
+        .unwrap();
+    mark(fixture, knowledge, version, ErasureCause::Erasure).await;
+    assert_eq!(
+        purge_parts(&fixture.runtime, record, ErasureCause::Deletion).await,
+        1
+    );
+    assert_eq!(
+        purge_parts(&fixture.runtime, version, ErasureCause::Erasure).await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn record_purge_resumes_past_a_full_part() {
+    on_both_backends(async |db| {
+        let bus = Arc::new(Hints::default());
+        let consumer = change_index_consumer(bus, []);
+        let handler = consumer.after_commit().unwrap();
+        let event = anchored_task(19);
+        let batch: Vec<_> = (0..251)
+            .map(|_| Event {
+                id: Uuid::now_v7(),
+                ..event.clone()
+            })
+            .collect();
+        for part in batch.chunks(64) {
+            apply_batch(&db.database, handler, part).await.unwrap();
+        }
+        let scope = ErasureScope {
+            kind: ScopeKind::Record,
+            id: event.refs.record.unwrap().id,
+        };
+        let functions = matching_purges(scope, ErasureCause::Deletion);
+        let changes = functions.last().unwrap();
+        let [first] = split_changes(&db.database, changes.as_ref(), &scope, None).await;
+        assert!(first.from.is_none() && first.to.is_some());
+        let [last] =
+            split_changes(&db.database, changes.as_ref(), &scope, first.to.as_deref()).await;
+        assert_eq!(last.from, first.to);
+        assert!(last.to.is_none());
+        for range in [last, first] {
+            let request = PurgeRequest::builder()
+                .scope(&scope)
+                .from(range.from.as_deref())
+                .to(range.to.as_deref())
+                .class(PurgeClass::Hour)
+                .build();
+            assert_eq!(
+                purge_range(&db.database, changes.as_ref(), request).await,
+                1
+            );
+        }
+        assert_eq!(
+            purge_parts(&db.database, scope, ErasureCause::Deletion).await,
+            0
+        );
+    })
+    .await;
+}
+
+async fn split_changes(
+    db: &Database,
+    function: &dyn PurgeFunction,
+    scope: &ErasureScope,
+    after: Option<&str>,
+) -> [lorebay_storage::KeyRange; 1] {
+    db.write(async |tx| function.split(tx, scope, after, 250).await)
+        .await
+        .unwrap()
+        .try_into()
+        .unwrap()
+}
+
+fn version(event: &Event) -> Uuid {
+    event.metadata["version_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+async fn mark(fixture: &Fixture, event: &Event, scope: ErasureScope, cause: ErasureCause) {
+    let registry = lorebay_storage::ErasureRegistry::new(
+        [purge_functions(), catch_up_purge_functions()].concat(),
+        Vec::new(),
+    )
+    .unwrap();
+    let erasure = Erasure {
+        scope,
+        tenant_id: event.tenant_id,
+        space_id: event.refs.space_id,
+        cause,
+        class: PurgeClass::Hour,
+    };
+    fixture
+        .runtime
+        .write(async |tx| erase(tx, &registry, &[erasure], &ErasureParts::new()).await)
+        .await
+        .unwrap();
+}
+
+async fn purge_parts(db: &Database, scope: ErasureScope, cause: ErasureCause) -> usize {
+    let mut parts = 0;
+    for function in matching_purges(scope, cause) {
+        let request = PurgeRequest::builder()
+            .scope(&scope)
+            .from(None)
+            .to(None)
+            .class(PurgeClass::Hour)
+            .build();
+        parts += purge_range(db, function.as_ref(), request).await;
+    }
+    parts
+}
+
+fn matching_purges(scope: ErasureScope, cause: ErasureCause) -> Vec<Arc<dyn PurgeFunction>> {
+    catch_up_purge_functions()
+        .into_iter()
+        .filter(|f| f.scope_kind() == scope.kind && f.cause() == cause)
+        .collect()
+}
+
+async fn purge_range(
+    db: &Database,
+    function: &dyn PurgeFunction,
+    request: PurgeRequest<'_>,
+) -> usize {
+    let mut key = request.from.map(str::to_owned);
+    for parts in 0..3 {
+        let request = PurgeRequest::builder()
+            .scope(request.scope)
+            .from(key.as_deref())
+            .to(request.to)
+            .class(request.class)
+            .build();
+        let step = db
+            .write(async |tx| function.purge(tx, &request).await)
+            .await
+            .unwrap();
+        if step.done {
+            return parts;
+        }
+        assert!(step.last_key.is_some() && step.last_key > key);
+        key = step.last_key;
+    }
+    3
+}
+
+async fn apply_batch(db: &Database, handler: &dyn LogHandler, events: &[Event]) -> Result<()> {
+    let data = handler.read(db, events).await?;
+    db.write(async |tx| {
+        for event in events {
+            handler
+                .apply(tx, event, &data, None)
+                .await
+                .map_err(io::Error::other)?;
+        }
+        Ok::<_, io::Error>(())
+    })
+    .await?;
+    handler.committed(db, events).await
+}
+
+fn space_event(kind: &str) -> Event {
+    let mut event = event(kind, Utc::now());
+    let object = if kind.starts_with("task.") {
+        "task"
+    } else {
+        "agent"
+    };
+    event.refs = Refs::builder()
+        .space_id(Some(Uuid::now_v7()))
+        .record(Some(
+            RecordRef::builder().kind(object).id(Uuid::now_v7()).build(),
+        ))
+        .build();
+    event
+}
+
+fn anchored_task(anchor: u128) -> Event {
+    let mut event = space_event("task.started");
+    event.refs.record.as_mut().unwrap().id = Uuid::from_u128(anchor);
+    event
+}
+
+fn expected_scopes(event: &Event) -> impl Iterator<Item = Scope> {
+    let tenant_id = event.tenant_id.unwrap();
+    let space_id = event.refs.space_id.unwrap();
+    let record = event.refs.record.as_ref().unwrap();
+    once(Scope::Space {
+        tenant_id,
+        space_id,
+    })
+    .chain((record.kind == "task").then_some(Scope::LiveView {
+        tenant_id,
+        object_id: record.id,
+    }))
+}
+
+#[derive(Default)]
+struct Hints(Mutex<Vec<Hint>>);
+
+impl Hints {
+    fn take(&self) -> BTreeSet<Scope> {
+        self.take_kind("feed")
+    }
+
+    fn take_kind(&self, kind: &str) -> BTreeSet<Scope> {
+        take(&mut *self.0.lock().unwrap())
+            .into_iter()
+            .map(|hint| {
+                assert_eq!(hint.kinds, BTreeSet::from([kind.into()]));
+                hint.scope
+            })
+            .collect()
+    }
+}
+
+impl LiveBus for Hints {
+    fn capabilities(&self) -> LiveBusCapabilities {
+        LiveBusCapabilities::builder().multi_replica(false).build()
+    }
+
+    fn publish<'a>(
+        &'a self,
+        _: &'a DatabaseTransaction,
+        hints: &'a [Hint],
+    ) -> BoxFuture<'a, Result<()>> {
+        self.0.lock().unwrap().extend_from_slice(hints);
+        Box::pin(ready(Ok(())))
+    }
+
+    fn drain<'a>(&'a self, _: &'a Database, _: Duration) -> BoxFuture<'a, Result<()>> {
+        Box::pin(ready(Ok(())))
+    }
+
+    fn announce(&self, _: Presence) -> BoxFuture<'_, Result<()>> {
+        Box::pin(ready(Err(anyhow!("the change index publishes hints"))))
+    }
+
+    fn wake(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(ready(Ok(())))
+    }
+
+    fn subscribe(&self) -> BoxFuture<'_, Result<BoxStream<'static, LiveMessage>>> {
+        Box::pin(ready(Err(anyhow!("the change index publishes hints"))))
+    }
+}

@@ -1,4 +1,6 @@
+pub use catch_up::{catch_up_purge_functions, change_index_consumer};
 pub(crate) mod agent_approval_departure;
+mod catch_up;
 pub use agent_departure::*;
 pub use agent_departure_notice::*;
 pub use agent_file_input::*;

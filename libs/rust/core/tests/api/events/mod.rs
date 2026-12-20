@@ -53,7 +53,7 @@ pub(crate) use self::harness::{WAIT, eventually};
 
 mod committed_prefix;
 mod handler_database;
-mod harness;
+pub(super) mod harness;
 mod moment_facts;
 mod recipients;
 mod registration;

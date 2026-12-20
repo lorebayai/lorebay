@@ -848,6 +848,7 @@ fn record_verdict_event(
         ("recipients".into(), json!([result_row.person_id])),
         ("agent".into(), json!(result_row.agent_id)),
         ("verdict_id".into(), json!(verdict.id)),
+        ("version_id".into(), json!(result_row.id)),
         ("verdict".into(), json!(verdict.verdict)),
         ("own_party".into(), json!(verdict.own_party)),
     ]);

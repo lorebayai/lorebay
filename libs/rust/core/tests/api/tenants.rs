@@ -2586,21 +2586,23 @@ async fn postgres_add_removal_race(
 fn assert_membership_race_records(records: &Records, bob: &str) -> anyhow::Result<()> {
     let bob = Uuid::parse_str(bob)?;
     let committed = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
-    assert_eq!(committed.len(), 2);
-    assert!(committed.iter().all(|batch| batch.len() == 1));
-    let entries: Vec<_> = committed.iter().flatten().collect();
-    let add = entries
-        .iter()
-        .find(|record| record.operation == WriteOperation::AddMember)
-        .context("expected AddMember record")?;
+    let [addition, removal] = committed.as_slice() else {
+        anyhow::bail!("membership addition and removal must commit separately");
+    };
+    let [add] = addition.as_slice() else {
+        anyhow::bail!("one membership addition");
+    };
+    assert_eq!(add.operation, WriteOperation::AddMember);
     assert_eq!(add.refs[0].record.as_ref().map(|r| r.id), Some(bob));
-    assert!(add.refs[0].space_id.is_some());
-    let remove = entries
-        .iter()
-        .find(|record| record.operation == WriteOperation::RemovePerson)
-        .context("expected RemovePerson record")?;
-    assert_eq!(remove.refs[0].record.as_ref().map(|r| r.id), Some(bob));
-    assert!(remove.refs[0].space_id.is_none());
+    let space = add.refs[0].space_id.context("membership names its space")?;
+    let [membership, person] = removal.as_slice() else {
+        anyhow::bail!("space and tenant removals must commit together");
+    };
+    for (record, scope) in [(membership, Some(space)), (person, None)] {
+        assert_eq!(record.operation, WriteOperation::RemovePerson);
+        assert_eq!(record.refs[0].record.as_ref().map(|r| r.id), Some(bob));
+        assert_eq!(record.refs[0].space_id, scope);
+    }
     Ok(())
 }
 
@@ -2938,6 +2940,20 @@ fn assert_archive_moments(
         .find(|event| event.kind == "space.archived")
         .context("archive moment")?;
     assert!(moment.recipients.contains(&owner));
+    let exits: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "agent.removed_from_space")
+        .collect();
+    let [exit] = exits.as_slice() else {
+        anyhow::bail!("one active agent left the archived space");
+    };
+    assert_eq!(exit.refs.space_id, moment.refs.space_id);
+    assert_eq!(
+        exit.refs.record.as_ref().context("agent exit subject")?.id,
+        Uuid::parse_str(fixture.agent.agent()?)?
+    );
+    assert_eq!(exit.metadata["before_state"], "active");
+    assert!(exit.recipients.is_empty());
     for id in withdrawn {
         let id = Uuid::parse_str(id)?;
         let moment = events

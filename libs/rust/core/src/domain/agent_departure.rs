@@ -29,10 +29,11 @@ use crate::repository::{
     SpaceRepository, TaskRepository,
 };
 use crate::{
-    AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller, CallerError,
-    EventKind, FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal, RefusalKind,
-    ServerWordPlace, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference, States,
-    TARGET_PUBLIC_ID, TenantError, WorkTransition, Write, WriteOperation, lock_tenant_for_write,
+    AGENT_REMOVED, AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller,
+    CallerError, EventKind, FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal,
+    RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference,
+    States, TARGET_PUBLIC_ID, TenantError, WorkTransition, Write, WriteOperation,
+    lock_tenant_for_write,
 };
 
 /// Complete effects within the requested membership scope.
@@ -356,6 +357,9 @@ async fn apply_departure_with_reasons(
     withdraw_departure_requests(write.transaction(), &rows, input, actor, space_reasons).await?;
     end_memberships(write, tenant, input, &rows.members).await?;
     if input.membership == AgentMembershipEffect::Remove && !rows.members.is_empty() {
+        if input.cause != "agent_removed" {
+            record_agent_exits(write, tenant, &input.cause, &rows.members);
+        }
         withdraw_departing_host_joins(write, tenant, &rows, input, actor).await?;
     }
     Ok(counts)
@@ -543,6 +547,35 @@ pub async fn end_sponsored_agent_work(
         membership: scope.1,
     };
     Ok(apply_departure(write, tenant, &input, rows).await?)
+}
+
+fn record_agent_exits(write: &mut Write<'_>, tenant: &str, cause: &str, members: &[member::Model]) {
+    let operation = write
+        .current_operation()
+        .unwrap_or(WriteOperation::RemoveMember);
+    for (agent, space) in members
+        .iter()
+        .filter(|row| row.state == "active")
+        .filter_map(|row| Some((row.agent_id?, row.space_id)))
+    {
+        write.record_kind_metadata(
+            operation,
+            AGENT_REMOVED,
+            tenant,
+            (
+                vec![object_refs("agent", agent, Some(space))],
+                departure_metadata(cause, "active"),
+            ),
+        );
+    }
+}
+
+fn departure_metadata(cause: &str, before: &str) -> BTreeMap<String, Value> {
+    [
+        ("cause".into(), serde_json::json!(cause)),
+        ("before_state".into(), serde_json::json!(before)),
+    ]
+    .into()
 }
 
 pub(super) async fn end_sponsored_work_in_spaces(
@@ -897,6 +930,7 @@ async fn remove_agent_in(
             )],
             BTreeMap::from([
                 ("cause".into(), serde_json::json!(departure.cause)),
+                ("before_state".into(), serde_json::json!(member.state)),
                 (
                     "effects".into(),
                     serde_json::to_value(&effects).map_err(anyhow::Error::from)?,

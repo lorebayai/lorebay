@@ -93,7 +93,25 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
             records.lock().unwrap()[0][0].operation,
             WriteOperation::ApprovePersonRequest
         );
-        assert_record_refs(&records, &fixture.person.tenant_id, "request");
+        assert_record_refs(&records, &fixture.person.tenant_id, "knowledge");
+        {
+            let committed = records.lock().unwrap();
+            assert_eq!(committed.len(), 1);
+            let operations = &committed[0];
+            assert_eq!(operations.len(), 2);
+            assert_eq!(
+                operations[0].event_kind,
+                Some(lorebay_core::KNOWLEDGE_APPROVED)
+            );
+            assert_eq!(
+                operations[1].event_kind,
+                Some(lorebay_core::REQUEST_RESOLVED)
+            );
+            assert_eq!(
+                operations[1].refs[0].record.as_ref().unwrap().kind,
+                "request"
+            );
+        }
         repeated_deletion(fixture).await;
     })
     .await;
@@ -578,23 +596,51 @@ fn assert_repeated_deletion_refs(records: &Records, reported: &Records, submitte
     let submitted = submitted.lock().unwrap();
     assert_eq!(reported[0][0].refs.len(), 1);
     assert_eq!(submitted[0][0].refs.len(), 1);
-    let kinds = |index: usize| {
-        committed[index][0]
-            .refs
-            .iter()
-            .map(|refs| refs.record.as_ref().unwrap().kind.as_str())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(kinds(0), ["request"]);
+    let stale = &committed[0][0];
+    assert_eq!(stale.event_kind, Some(lorebay_core::REQUEST_STALE));
+    assert_eq!(stale.refs.len(), 1);
+    assert_eq!(stale.refs[0].record.as_ref().unwrap().kind, "request");
+
+    let committed = committed[0][1..]
+        .iter()
+        .filter(|record| record.operation == WriteOperation::ApprovePersonRequest)
+        .collect::<Vec<_>>();
+    let shapes: Vec<_> = committed
+        .iter()
+        .map(|record| {
+            assert_eq!(record.refs.len(), 1);
+            let refs = &record.refs[0];
+            (
+                record.event_kind,
+                refs.record.as_ref().unwrap().kind.as_str(),
+                refs.version,
+            )
+        })
+        .collect();
     assert_eq!(
-        committed[0][0].event_kind,
-        Some(lorebay_core::REQUEST_STALE)
+        shapes,
+        [
+            (Some(lorebay_core::KNOWLEDGE_REMOVED), "knowledge", Some(2)),
+            (Some(lorebay_core::KNOWLEDGE_APPROVED), "knowledge", Some(2)),
+            (Some(lorebay_core::REQUEST_RESOLVED), "request", None),
+        ]
     );
-    assert_eq!(committed[0][1].refs.len(), 2);
-    assert_eq!(
-        committed[0][1].operation,
-        WriteOperation::ApprovePersonRequest
-    );
+    assert_eq!(committed[0].refs, committed[1].refs);
+}
+
+fn recorded_task_id(events: &[lorebay_core::Event], task_id: &str) -> anyhow::Result<uuid::Uuid> {
+    events
+        .iter()
+        .find(|event| {
+            event
+                .metadata
+                .get("target_public_id")
+                .and_then(|value| value.as_str())
+                == Some(task_id)
+        })
+        .and_then(|event| event.refs.record.as_ref())
+        .map(|record| record.id)
+        .context("The originating task has no published event")
 }
 
 #[expect(

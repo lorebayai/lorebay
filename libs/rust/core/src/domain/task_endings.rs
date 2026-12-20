@@ -3,6 +3,7 @@ use std::slice::from_ref;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::agent_departure::bounded_reason_name;
 use super::agent_names::{agent_name, agent_names};
@@ -218,8 +219,7 @@ async fn finish_active_task(
         .await?;
     }
     let review_asked = input.review == Some(true) || input.reviewer.is_some();
-    let is_done = matches!(input.ending, TaskEnding::Done);
-    apply_ending(
+    let version = apply_ending(
         write,
         caller,
         &mut task,
@@ -238,7 +238,7 @@ async fn finish_active_task(
         caller,
         task,
         (before_state, now, sanitizer),
-        (is_done, review_asked, input.reviewer),
+        (version, review_asked, input.reviewer),
     )
     .await
 }
@@ -248,9 +248,9 @@ async fn finish_review_and_events(
     caller: &Caller,
     task: task::Model,
     (before_state, now, sanitizer): (String, i64, TextSanitizer),
-    (is_done, review_asked, reviewer): (bool, bool, Option<ReviewerRef>),
+    (version, review_asked, reviewer): (Option<Uuid>, bool, Option<ReviewerRef>),
 ) -> Result<TaskWrite, TaskError> {
-    let (delivery, mut say) = if is_done && review_asked {
+    let (delivery, mut say) = if version.is_some() && review_asked {
         let outcome = ask_task_review(
             write,
             caller,
@@ -271,12 +271,12 @@ async fn finish_review_and_events(
         write,
         &caller.tenant_id,
         &task,
-        (TASK_FINISHED, &before_state, delivery),
+        (TASK_FINISHED, &before_state, delivery, version),
         now,
     )?;
     let mut written = task_write_response(write, caller, task, sanitizer.into_removals()).await?;
     if say.is_none()
-        && is_done
+        && version.is_some()
         && !review_asked
         && written.read.task.planner.is_none()
         && written.read.task.planner_agent_id.is_none()
@@ -296,7 +296,7 @@ async fn apply_ending(
     task: &mut task::Model,
     ending: TaskEnding,
     (key, now, sanitizer): (&str, i64, &mut TextSanitizer),
-) -> Result<(), TaskError> {
+) -> Result<Option<Uuid>, TaskError> {
     match ending {
         TaskEnding::Done => {
             if task.result_headline.is_none() {
@@ -311,14 +311,16 @@ async fn apply_ending(
                 .result_version
                 .checked_add(1)
                 .ok_or_else(|| anyhow::anyhow!("Result version overflow"))?;
-            promote_draft_to_done(write.transaction(), caller, task).await?;
+            Ok(Some(
+                promote_draft_to_done(write.transaction(), caller, task).await?,
+            ))
         }
         TaskEnding::Failed(failure) => {
             let reason = apply_failure(task, failure, key, sanitizer)?;
             change_state(task, TaskState::Failed, Some(reason), caller, now)?;
+            Ok(None)
         }
     }
-    Ok(())
 }
 
 pub(super) fn apply_title(

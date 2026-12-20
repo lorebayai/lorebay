@@ -633,7 +633,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
         .await?;
         let bob = assert_account_rows(&auth, "bob").await?;
         let carol = assert_account_rows(&auth, "carol").await?;
-        assert_sync_records(&records, &tenant, &alice.id, [bob, carol]);
+        assert_sync_records(&records, &tenant, (&alice.id, &space.id), [bob, carol]);
         assert_personal_alias_refused(&auth, &fixture, bob[1]).await?;
         Ok(())
     })
@@ -669,7 +669,12 @@ async fn assert_resolved_people(
     Ok(())
 }
 
-fn assert_sync_records(records: &Records, tenant: &str, alice: &str, people: [[Uuid; 4]; 2]) {
+fn assert_sync_records(
+    records: &Records,
+    tenant: &str,
+    (alice, space): (&str, &str),
+    people: [[Uuid; 4]; 2],
+) {
     let committed = records.lock().unwrap().clone();
     assert_eq!(committed.len(), 9);
     assert_provisions(&committed[..4], tenant, people);
@@ -680,15 +685,21 @@ fn assert_sync_records(records: &Records, tenant: &str, alice: &str, people: [[U
         WriteOperation::RemovePerson,
         WriteOperation::AddPerson,
     ]) {
-        assert_batch(
-            batch,
-            &[person_record(
-                operation,
-                tenant,
-                Uuid::parse_str(alice).unwrap(),
-            )],
-        );
+        let alice = Uuid::parse_str(alice).unwrap();
+        if operation == WriteOperation::RemovePerson {
+            assert_person_removal(batch, tenant, alice, space);
+        } else {
+            assert_batch(batch, &[person_record(operation, tenant, alice)]);
+        }
     }
+}
+
+fn assert_person_removal(batch: &[OperationWriteRecord], tenant: &str, person: Uuid, space: &str) {
+    let removal = person_record(WriteOperation::RemovePerson, tenant, person);
+    let mut membership = removal.clone();
+    membership.space_id = Some(space.to_owned());
+    membership.refs[0].space_id = Some(Uuid::parse_str(space).unwrap());
+    assert_batch(batch, &[membership, removal]);
 }
 
 fn assert_provisions(
@@ -1326,8 +1337,14 @@ async fn sync_people_removes_by_link_and_restores_the_linked_person_among_userna
                 .await?;
         apply_users(&auth, &fixture, SNAPSHOT, &tenant).await?;
         assert_sync_retains_survivor(&auth, &fixture).await?;
-        let removed =
-            assert_alice_removed(&mut auth, &fixture, &caller, &space.slug, &token).await?;
+        let removed = assert_alice_removed(
+            &mut auth,
+            &fixture,
+            &caller,
+            (&space.slug, &space.id),
+            &token,
+        )
+        .await?;
         let unlinked =
             assert_unlinked_alice_survives_sync(&auth, &fixture, &original, &removed).await?;
         let mut config = fixture.config.clone();
@@ -1351,7 +1368,7 @@ async fn assert_alice_removed(
     auth: &mut AuthState,
     fixture: &Fixture,
     caller: &Caller,
-    space: &str,
+    (space, space_id): (&str, &str),
     token: &str,
 ) -> Result<lorebay_core::Person> {
     let tenant = &caller.tenant_id;
@@ -1368,8 +1385,7 @@ async fn assert_alice_removed(
     let committed = records.lock().unwrap().clone();
     assert_eq!(committed.len(), 1);
     let person = Uuid::parse_str(&caller.person_id)?;
-    let removal = person_record(WriteOperation::RemovePerson, tenant, person);
-    assert_batch(&committed[0], &[removal]);
+    assert_person_removal(&committed[0], tenant, person, space_id);
     auth.library = library;
     Ok(removed)
 }
