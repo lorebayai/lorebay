@@ -271,6 +271,19 @@ impl Http {
     }
 
     pub async fn content(&self, session: &Session, path: &str) -> Result<Response> {
+        self.stream(session, path, None).await
+    }
+
+    pub async fn csv(&self, session: &Session, path: &str) -> Result<Response> {
+        self.stream(session, path, Some("text/csv")).await
+    }
+
+    async fn stream(
+        &self,
+        session: &Session,
+        path: &str,
+        accept: Option<&str>,
+    ) -> Result<Response> {
         // Large downloads can outlast the request deadline while still making progress.
         let client = Self::build_client(Client::builder().read_timeout(DOWNLOAD_IDLE_TIMEOUT))?;
         let request = ApiRequest::builder()
@@ -279,18 +292,7 @@ impl Http {
             .client(Some(&client))
             .body(None)
             .write(None)
-            .build();
-        self.request(&session.store, session.sign_in.clone(), &request, &mut None)
-            .await
-    }
-
-    pub async fn csv(&self, session: &Session, path: &str) -> Result<Response> {
-        let request = ApiRequest::builder()
-            .method(Method::GET)
-            .path(path)
-            .body(None)
-            .write(None)
-            .accept(Some("text/csv"))
+            .accept(accept)
             .build();
         self.request(&session.store, session.sign_in.clone(), &request, &mut None)
             .await
