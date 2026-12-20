@@ -32,9 +32,10 @@ Storage, Jobs, and Audit migrations before registering the consumer.
 map. `consumers(entitlements, bus, kinds)` records the Host-supplied complete
 event-kind map, gated by `Entitlements::audit_enabled`; `lorebay-server`
 registers it and mounts `routes()` under `audit_log`. CSV export writes
-`audit_log.exported` with its actor and tenant moment facts before starting the
-download, committing through the Host transaction adapter. Each CSV batch
-rechecks access and membership in its own short read transaction, at
+`audit_log.exported` with its actor and tenant moment facts, and the audit
+consumer records the entry in the same transaction when audit is on. The
+transaction commits through the Host adapter before the download starts. Each
+CSV batch rechecks access and membership in its own short read transaction, at
 `REPEATABLE READ` on Postgres. Batches resume by keyset and include only events
 through the export event's time; client waits hold no database connection.
 Exported text cells starting with `=`, `+`, `-`, `@`, tab, or carriage return
@@ -50,12 +51,12 @@ calling `lorebay_jobs::jobs`.
 Use `AuditConsumer::with_bus` to publish a tenant hint for each new audit
 entry in the same transaction. The consumer drains after commit and republishes
 hints from existing entries during recovery. Each entry holds its moment's facts
-until the entry expires. The audit handler uses library version 6; drain or stop
-older audit holders, run version-6 workers with the complete event-kind map,
-and verify the durable audit position has `handler_version >= 6` before routing
-export traffic to either listener. All holders sharing a consumer position must
-use the same bus configuration. For built-in adapters, migration, and job
-setup, see [Live usage](../live/README.md#usage).
+until the entry expires. Recording export events requires library version 6
+or later. Drain or stop older audit holders, run workers with the complete
+event-kind map, and verify the durable audit position has `handler_version >= 6`
+before routing export traffic to either listener. All holders sharing a
+consumer position must use the same bus configuration. For built-in adapters,
+migration, and job setup, see [Live usage](../live/README.md#usage).
 
 CSV export counts hidden entries in its pre-stream read transaction
 (`REPEATABLE READ` on Postgres), capped at the export event's time, and always
@@ -66,7 +67,7 @@ including `0`.
 
 - An `AuditGate` answers for the supplied event time and returns false for a
   Personal namespace. It reads rows only through the connection it is given
-  and makes no outside call; a deletion's write passes its own transaction.
+  and makes no outside call. Deletions and CSV exports pass their write transaction.
 - Host event producers never put text or secrets in any event field,
   including `metadata`. String metadata values must be codes defined
   by the event kind. The consumer copies each string-valued metadata entry

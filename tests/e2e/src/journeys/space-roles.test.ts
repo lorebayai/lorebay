@@ -312,18 +312,16 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       ).toBeVisible();
 
       await ownerKnowledge.openEntry("Onboarding", "guides/onboarding");
-      await expect(
-        owners.page.getByText("Complete workspace setup first."),
-      ).toBeVisible();
+      await ownerKnowledge.expectEntryText("Complete workspace setup first.");
 
       await ownerKnowledge.editBody(
         "Onboarding",
         "# Onboarding\n\nComplete workspace setup and tour the library.",
         "Publish",
       );
-      await expect(
-        owners.page.getByText("Complete workspace setup and tour the library."),
-      ).toBeVisible();
+      await ownerKnowledge.expectEntryText(
+        "Complete workspace setup and tour the library.",
+      );
 
       await ownerKnowledge.openEntryVersion(
         org.slug,
@@ -334,18 +332,16 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       await expect(
         owners.page.getByText("Version 1. Version 2 is in force."),
       ).toBeVisible();
-      await expect(
-        owners.page.getByText("Complete workspace setup first."),
-      ).toBeVisible();
+      await ownerKnowledge.expectEntryText("Complete workspace setup first.");
       await ownerKnowledge.expectNoEdit("Onboarding");
 
       await owners.page
         .getByRole("link", { name: "View current version", exact: true })
         .click();
       await expect(owners.page).toHaveURL(/\/guides\/onboarding$/);
-      await expect(
-        owners.page.getByText("Complete workspace setup and tour the library."),
-      ).toBeVisible();
+      await ownerKnowledge.expectEntryText(
+        "Complete workspace setup and tour the library.",
+      );
       await ownerKnowledge.openHistory("Onboarding");
       await expect(
         owners.page.getByRole("button", { name: /^v2\b/ }),
@@ -363,9 +359,9 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       await owners.page.goto(
         ownerKnowledge.address(org.slug, space.slug, "guides", "history").href,
       );
-      await expect(
-        owners.page.getByText("Earlier workspace changes live here."),
-      ).toBeVisible();
+      await ownerKnowledge.expectEntryText(
+        "Earlier workspace changes live here.",
+      );
 
       const ruleEntry = await writeKnowledgeEntry(
         owners,
@@ -401,11 +397,9 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         "# Session rule\n\nCheck space guidelines and confirm formatting before writing.",
         "Publish",
       );
-      await expect(
-        owners.page.getByText(
-          "Check space guidelines and confirm formatting before writing.",
-        ),
-      ).toBeVisible();
+      await ownerKnowledge.expectEntryText(
+        "Check space guidelines and confirm formatting before writing.",
+      );
 
       const movable = await writeKnowledgeEntry(
         owners,
@@ -458,9 +452,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       await owners.page.goto(
         ownerKnowledge.address(org.slug, space.slug, "guides", "movable").href,
       );
-      await expect(
-        owners.page.getByText("Fresh entry at old path."),
-      ).toBeVisible();
+      await ownerKnowledge.expectEntryText("Fresh entry at old path.");
     });
 
     await test.step("a contributor proposes an edit on Knowledge and a viewer sees no edit", async () => {
@@ -469,11 +461,9 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         memberKnowledge.address(org.slug, space.slug, "guides", "onboarding")
           .href,
       );
-      await expect(
-        members.page.getByText(
-          "Complete workspace setup and tour the library.",
-        ),
-      ).toBeVisible();
+      await memberKnowledge.expectEntryText(
+        "Complete workspace setup and tour the library.",
+      );
       await memberKnowledge.editBody(
         "Onboarding",
         "# Onboarding\n\nComplete workspace setup and check space policies.",
@@ -490,11 +480,9 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         memberKnowledge.address(org.slug, space.slug, "guides", "onboarding")
           .href,
       );
-      await expect(
-        members.page.getByText(
-          "Complete workspace setup and tour the library.",
-        ),
-      ).toBeVisible();
+      await memberKnowledge.expectEntryText(
+        "Complete workspace setup and tour the library.",
+      );
       await memberKnowledge.expectNoEdit("Onboarding");
 
       await setRole("admin");
@@ -509,17 +497,15 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       await expect(owners.page).toHaveURL(
         /\/knowledge\/playbooks\/onboarding$/,
       );
-      await expect(
-        owners.page.getByText("Complete workspace setup and tour the library."),
-      ).toBeVisible();
+      await ownerKnowledge.expectEntryText(
+        "Complete workspace setup and tour the library.",
+      );
 
       await ownerKnowledge.restoreFromHistory("Onboarding", 1);
       await expect(owners.page).toHaveURL(
         /\/knowledge\/playbooks\/onboarding$/,
       );
-      await expect(
-        owners.page.getByText("Complete workspace setup first."),
-      ).toBeVisible();
+      await ownerKnowledge.expectEntryText("Complete workspace setup first.");
 
       await ownerKnowledge.removeEntry("Onboarding");
       await expect(owners.page.getByText(/Removed by /i)).toBeVisible();

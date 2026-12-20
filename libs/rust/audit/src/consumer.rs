@@ -29,6 +29,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::entity::audit_event::{ActiveModel, Column, Entity};
+use crate::export::AUDIT_LOG_EXPORTED_KIND;
 use crate::retention::AUDIT_RETENTION;
 
 pub const AUDIT_CONSUMER: &str = "audit";
@@ -37,7 +38,7 @@ pub const AUDIT_HANDLER_VERSION: i32 = 7;
 pub const AUDIT_LEASE: LeaseKey = LeaseKey::new(4);
 
 /// Answers whether the audit log records a tenant's events at a time. A Personal namespace answers false.
-/// It reads rows only through `connection`, a deleting write's transaction or the read pool, and makes no outside call.
+/// It reads rows only through `connection`, the write transaction or the read pool, and makes no outside call.
 pub trait AuditGate: Send + Sync {
     fn records<'a>(
         &'a self,
@@ -132,10 +133,11 @@ impl ChangeConsumer for AuditConsumer {
                 let Some(tenant_id) = event.tenant_id else {
                     continue;
                 };
-                if !(is_deletion(&event.kind) || deleted_file_scope(event).is_some())
-                    || !self.reads(event)
-                    || unrecorded_version_deletion(event)
-                {
+                // The audit page refreshes immediately after the CSV download.
+                let record_in_write = event.kind == AUDIT_LOG_EXPORTED_KIND
+                    || is_deletion(&event.kind)
+                    || deleted_file_scope(event).is_some();
+                if !record_in_write || !self.reads(event) || unrecorded_version_deletion(event) {
                     continue;
                 }
                 // Each deletion excepts its own scope, so its coverage is read on its own.
