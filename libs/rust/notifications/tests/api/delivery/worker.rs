@@ -33,6 +33,7 @@ use crate::unsubscribe::keys;
 
 const RECOVERING_READER: u128 = 5;
 const KEPT_UNREADABLE_READER: u128 = 6;
+const CONFIRM_REASON: &str = "You received this email to confirm access.";
 
 #[tokio::test]
 async fn retry_expires_at_deadline_with_unbounded_provider_wait() -> Result<()> {
@@ -383,6 +384,7 @@ async fn worker_fails_without_sending_when_captured_address_is_invalid() -> Resu
             attempt: AtomicUsize::new(0),
             owed: record,
             address: "bad\raddress@example.test",
+            sender: Uuid::nil(),
         });
         let mut notice = declaration(
             CONFIRM,
@@ -434,6 +436,7 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
             attempt: AtomicUsize::new(0),
             owed: record_id,
             address: CONFIRM_ADDRESS,
+            sender: event.actor.as_ref().context("missing sender")?.person_id,
         });
         let notice = confirm_record_notice(authority.clone());
         let (mut ended, ended_id) = addressed_event()?;
@@ -489,6 +492,7 @@ fn confirm_record_notice(authority: Arc<RecordAuthority>) -> NotificationType {
             pace: EmailPace::AtOnce,
         },
     );
+    notice.handler = authority.clone();
     notice.address = Some(authority);
     notice
 }
@@ -499,6 +503,9 @@ fn assert_record_mail(emails: &[RenderedEmail]) {
         let token = format!("authority-{}", index + 1);
         assert_eq!(mail.to, CONFIRM_ADDRESS);
         assert!(mail.text.contains(&token) && mail.html.contains(&token));
+        assert!(mail.text.contains("Sam Ortiz requested access for you."));
+        let (_, footer) = mail.text.split_once(&token).unwrap_or_default();
+        assert_eq!(footer.trim(), CONFIRM_REASON);
         assert!(!mail.text.contains("UTC") && !mail.text.contains("Berlin time"));
         assert!(!format!("{mail:?}").contains(&token));
         assert!(mail.unsubscribe.is_none());
@@ -509,11 +516,34 @@ struct RecordAuthority {
     attempt: AtomicUsize,
     owed: Uuid,
     address: &'static str,
+    sender: Uuid,
+}
+
+impl TypeHandler for RecordAuthority {
+    fn fields(&self, event: &Event) -> Option<Fields> {
+        let sender = event.actor.as_ref()?.person_id;
+        Some(Fields(BTreeMap::from([("sender".into(), json!(sender))])))
+    }
+
+    fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        let sender = fields.0.get("sender")?.as_str()?.parse().ok()?;
+        let name = context.names.get(&sender)?;
+        Some(
+            RenderedText::builder()
+                .subject("Your update")
+                .lines(vec![format!("{name} requested access for you.")])
+                .build(),
+        )
+    }
 }
 
 impl AddressRead for RecordAuthority {
     fn address<'a>(&'a self, _event: &'a Event) -> BoxFuture<'a, Result<Option<String>>> {
         Box::pin(async { Ok(Some(self.address.into())) })
+    }
+
+    fn reason(&self) -> Option<&str> {
+        Some(CONFIRM_REASON)
     }
 
     fn send<'a>(
@@ -537,6 +567,7 @@ impl AddressRead for RecordAuthority {
                 .join("confirm")?;
             url.set_query(Some(&format!("authority-{attempt}")));
             Ok(AddressedSend::Owed {
+                names: BTreeMap::from([(self.sender, "Sam Ortiz".into())]),
                 action: Some(
                     Action::builder()
                         .sentence("Confirm access.")

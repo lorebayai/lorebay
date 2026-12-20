@@ -80,13 +80,22 @@ pub trait AddressRead: Send + Sync {
         record_id: Uuid,
         context: &'a RenderContext,
     ) -> BoxFuture<'a, Result<AddressedSend>>;
+
+    /// The one-line reason to use in place of the usual addressed email footer.
+    fn reason(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// The current state of a record's email, including any action read only at send.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AddressedSend {
     Ended,
-    Owed { action: Option<Action> },
+    Owed {
+        action: Option<Action>,
+        /// Display names the record read found for the IDs in its fields.
+        names: BTreeMap<Uuid, String>,
+    },
 }
 
 /// A kind of notification, declared in one place with its email policy, moments and words.
