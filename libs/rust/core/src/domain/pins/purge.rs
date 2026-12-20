@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use futures_util::{FutureExt, future::BoxFuture};
@@ -103,18 +102,22 @@ impl PurgeFunction for PinPurge {
                     STEP_ROWS as u64 + 1,
                 )
                 .await?;
-            let done = rows.len() <= STEP_ROWS;
+            let count = rows.len();
             rows.truncate(STEP_ROWS);
-            if matches!(self.table, Table::Pins)
+            let processed = if matches!(self.table, Table::Pins)
                 && !matches!(self.kind, ScopeKind::Tenant | ScopeKind::Space)
             {
-                purge_record_pins(tx, &rows).await?;
+                purge_record_pins(tx, &rows).await?
             } else {
                 self.table.delete(tx, rows.iter().map(|row| row.0)).await?;
-            }
+                rows.len()
+            };
             Ok(PurgeStep {
-                done,
-                last_key: rows.last().map(|row| row.0.to_string()),
+                done: processed == count,
+                last_key: rows
+                    .get(..processed)
+                    .and_then(|rows| rows.last())
+                    .map(|row| row.0.to_string()),
             })
         }
         .boxed()
@@ -233,27 +236,29 @@ async fn wait_for_pin_lock_inserts(
 async fn purge_record_pins(
     tx: &DatabaseTransaction,
     rows: &[(Uuid, Uuid, Uuid)],
-) -> Result<(), StorageError> {
-    let mut spaces = BTreeMap::<_, Vec<_>>::new();
-    for &(id, tenant, space) in rows {
-        spaces.entry((tenant, space)).or_default().push(id);
-    }
+) -> Result<usize, StorageError> {
+    let Some(&(_, tenant, space)) = rows.first() else {
+        return Ok(0);
+    };
+    let ids: Vec<_> = rows
+        .iter()
+        .take_while(|&&(_, row_tenant, row_space)| (row_tenant, row_space) == (tenant, space))
+        .map(|row| row.0)
+        .collect();
     let locks = PinLockRepository(tx);
-    for ((tenant, space), ids) in spaces {
-        let locked = locks
-            .lock_existing(tenant, space)
-            .await
-            .map_err(anyhow::Error::from)?;
-        if locks.scope_gone(tenant, space).await? {
-            Table::Pins.delete(tx, ids).await?;
-        } else if locked {
-            PinRepository(tx)
-                .delete_matching(space, Expr::col(pin::Column::Id).is_in(ids))
-                .await
-                .map_err(anyhow::Error::from)?;
-        } else {
-            return Err(anyhow::anyhow!("Missing pin lock").into());
-        }
+    let locked = locks
+        .lock_existing(tenant, space)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if locks.scope_gone(tenant, space).await? {
+        Table::Pins.delete(tx, ids.iter().copied()).await?;
+        return Ok(ids.len());
     }
-    Ok(())
+    if !locked {
+        return Err(anyhow::anyhow!("Missing pin lock").into());
+    }
+    Ok(PinRepository(tx)
+        .purge_matching(space, &ids)
+        .await
+        .map_err(anyhow::Error::from)?)
 }

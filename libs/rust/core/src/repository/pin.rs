@@ -1,6 +1,6 @@
 use chrono::Utc;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, StorageError, covering_tombstones};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, OnConflict, Query};
+use sea_orm::sea_query::{Alias, CaseStatement, Expr, ExprTrait, OnConflict, Query};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
@@ -73,14 +73,6 @@ impl PinLockRepository<'_> {
 pub(crate) struct PinRepository<'a>(pub &'a DatabaseTransaction);
 
 impl PinRepository<'_> {
-    pub async fn list_for_space(&self, space: Uuid) -> Result<Vec<pin::Model>, DbErr> {
-        pin::Entity::find()
-            .filter(pin::Column::SpaceId.eq(space))
-            .order_by_asc(pin::Column::Place)
-            .all(self.0)
-            .await
-    }
-
     pub async fn delete_for_file(&self, space: Uuid, id: Uuid) -> Result<(), DbErr> {
         use pin::Column::{TargetId, TargetKind};
         self.delete_matching(
@@ -138,6 +130,79 @@ impl PinRepository<'_> {
         Ok(())
     }
 
+    pub async fn purge_matching(&self, space: Uuid, ids: &[Uuid]) -> Result<usize, DbErr> {
+        use pin::Column::{Id, Place, SpaceId};
+
+        const SHIFT_ROWS: i64 = 500;
+        let Some(&first_id) = ids.first() else {
+            return Ok(0);
+        };
+        let removing = Expr::col(Id).is_in(ids.iter().copied());
+        let Some(first) = pin::Entity::find()
+            .filter(SpaceId.eq(space))
+            .filter(removing.clone())
+            .order_by_asc(Place)
+            .one(self.0)
+            .await?
+        else {
+            return Ok(ids.len());
+        };
+        let high = self.max_place(space).await?.unwrap_or(first.place);
+        if high - first.place < SHIFT_ROWS {
+            self.delete_matching(space, removing).await?;
+            return Ok(ids.len());
+        }
+
+        let Some(pin) = pin::Entity::find_by_id(first_id).one(self.0).await? else {
+            return Ok(1);
+        };
+        if high - pin.place < SHIFT_ROWS {
+            self.delete_matching(space, Expr::col(Id).eq(pin.id))
+                .await?;
+            return Ok(1);
+        }
+        // The tombstone hides this pin while it advances toward the tail across steps.
+        self.move_hidden_pin(&pin, pin.place + SHIFT_ROWS - 1, high)
+            .await?;
+        Ok(0)
+    }
+
+    async fn max_place(&self, space: Uuid) -> Result<Option<i64>, DbErr> {
+        use pin::Column::{Place, SpaceId};
+        pin::Entity::find()
+            .filter(SpaceId.eq(space))
+            .select_only()
+            .column(Place)
+            .order_by_desc(Place)
+            .into_tuple()
+            .one(self.0)
+            .await
+    }
+
+    async fn move_hidden_pin(&self, pin: &pin::Model, end: i64, high: i64) -> Result<(), DbErr> {
+        use pin::Column::{Id, Place, SpaceId, UpdatedAt};
+        pin::Entity::update_many()
+            .filter(SpaceId.eq(pin.space_id))
+            .filter(Place.between(pin.place, end))
+            .col_expr(Place, Expr::col(Place).add(high))
+            .exec(self.0)
+            .await?;
+        pin::Entity::update_many()
+            .filter(SpaceId.eq(pin.space_id))
+            .filter(Place.gt(high))
+            .col_expr(
+                Place,
+                CaseStatement::new()
+                    .case(Id.eq(pin.id), end)
+                    .finally(Expr::col(Place).sub(high + 1))
+                    .into(),
+            )
+            .col_expr(UpdatedAt, Expr::val(Utc::now()))
+            .exec(self.0)
+            .await?;
+        Ok(())
+    }
+
     async fn stage_compaction(
         &self,
         space: Uuid,
@@ -149,12 +214,7 @@ impl PinRepository<'_> {
             Entity,
         };
 
-        let high = Entity::find()
-            .filter(SpaceId.eq(space))
-            .order_by_desc(Place)
-            .one(self.0)
-            .await?
-            .map_or(first, |pin| pin.place);
+        let high = self.max_place(space).await?.unwrap_or(first);
         if high == first {
             return Ok(None);
         }
@@ -163,6 +223,7 @@ impl PinRepository<'_> {
             .expr(Expr::col((removed.clone(), Id)).count())
             .from_as(Entity, removed.clone())
             .and_where(Expr::col((removed.clone(), SpaceId)).eq(space))
+            .and_where(Expr::col((removed.clone(), Place)).gte(first))
             .and_where(Expr::col((removed, Place)).lt(Expr::col((Entity, Place))))
             .and_where(removing.clone())
             .to_owned();
