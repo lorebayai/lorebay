@@ -11,6 +11,7 @@ import {
   startServerUntilClose,
   type Server,
 } from "./server";
+import { webAdapters } from "./web-adapters";
 
 /** The bootstrap org every journey on this target works in. */
 export const org = { slug: "journeys", name: "Journeys" } as const;
@@ -198,6 +199,12 @@ export const lorebayd: Target = {
   async makeOrg(people: number, options?: OrgOptions): Promise<Org> {
     if (options?.own) return ownOperation(() => orgOfItsOwn(people));
     return { ...org, people: await freshPeople(people) };
+  },
+  webAdapters(given: Org) {
+    if (given.web === undefined) return webAdapters(given, addresses());
+    const server = ownServers.get(given.web);
+    if (!server) throw new Error("The target did not start this org's server");
+    return webAdapters(given, server.at);
   },
   async renameOrg(given: Org, slug: string): Promise<Org> {
     return ownOperation(async () => {

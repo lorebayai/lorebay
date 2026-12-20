@@ -39,6 +39,14 @@ function checkTimers(target: { readonly facts?: Partial<Facts> }): void {
 export function coreConfig({ core, host, specs }: CoreConfigOptions) {
   checkTimers(core);
   if (host) checkTimers(host);
+  // Playwright's workers load the server-only adapter entry point.
+  const condition = "--conditions=react-server";
+  const nodeOptions = process.env.NODE_OPTIONS;
+  if (!nodeOptions?.split(/\s+/).includes(condition)) {
+    process.env.NODE_OPTIONS = nodeOptions
+      ? `${nodeOptions} ${condition}`
+      : condition;
+  }
   return defineConfig<object, TargetOptions>({
     fullyParallel: true,
     // A journey signs people in through the pages, the CLI and the consent page, which outlasts the 30-second default.

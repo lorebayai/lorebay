@@ -2,8 +2,9 @@ import "server-only";
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies } from "next/headers.js";
 
+import { currentRequest } from "./request-scope";
 import {
   cookieMaxAge,
   deviceCookie,
@@ -21,6 +22,8 @@ export async function deviceId(): Promise<string | null> {
   const started = startedDevice.getStore();
   if (started) return started;
 
+  const request = currentRequest();
+  if (request) return validDeviceId(request.cookies[deviceCookie]);
   return validDeviceId((await cookies()).get(deviceCookie)?.value);
 }
 

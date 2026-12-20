@@ -3,8 +3,8 @@
 The end-to-end suite, on Playwright Test. Journeys reach a Lorebay server
 only through a `Target`, which holds what discovery can't say: the surface
 bases, the CLI under test, the trusted authority, the mailbox, the
-capabilities the server must publish, its timers, and ways to make an org
-and to rename one.
+capabilities the server must publish, its timers, ways to make and rename an
+org, and the web adapters and fixtures for the conformance cases.
 A host's own suite builds its config with `coreConfig` and writes its
 journeys with this package's `test`. The `lorebayd` target starts this
 checkout's `lorebayd` and `@lorebay/app` for a run, with people from a
