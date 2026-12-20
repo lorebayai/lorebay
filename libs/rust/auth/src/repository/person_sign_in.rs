@@ -183,6 +183,19 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn count_unended_in_tenant(
+        &self,
+        tenant_id: Uuid,
+        account_id: Uuid,
+    ) -> Result<u64, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::EndedAt.is_null())
+            .count(self.connection)
+            .await
+    }
+
     pub async fn end_by_ids(
         &self,
         ids: &[Uuid],

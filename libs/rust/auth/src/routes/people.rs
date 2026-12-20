@@ -1,22 +1,25 @@
 use axum::Json;
+use axum::body::{Body, Bytes};
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, Request, State};
-use axum::http::StatusCode;
+use axum::extract::{DefaultBodyLimit, FromRequest, Path, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use lorebay_core::{CallerError, Person, TenantKind, read_namespace};
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
-    ApiTime, IdempotencyError, IdempotencyKey, ProblemResponse, server_internal, validation_failed,
+    ApiTime, DEFAULT_BODY_LIMIT, IdempotencyError, IdempotencyKey, ProblemResponse, malformed,
+    payload_too_large, server_internal, validation_failed,
 };
-use lorebay_problem::{ErrorCode, InvalidField, Problem, ProblemDocument};
+use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, ProblemDocument};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::people_admin::{
-    self, OrgPersonChange as ChangePersonBody, PeopleError, PeopleTarget,
+    self, OrgPersonChange as ChangePersonBody, PeopleError, PeopleTarget, PersonRemovalPreview,
 };
 use crate::domain::stored::stored_id;
 use crate::problem::{
@@ -126,6 +129,13 @@ pub(crate) async fn change(
     ))
 }
 
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RemovePersonRequest {
+    #[serde(default)]
+    confirm: bool,
+}
+
 #[utoipa::path(
     delete,
     path = "/v1/namespaces/{namespace}/people/{person}",
@@ -135,14 +145,18 @@ pub(crate) async fn change(
         ("person" = String, Path, description = "The person's ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same removal"),
     ),
+    request_body = Option<RemovePersonRequest>,
     responses(
         (status = 200, body = OutcomeResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "person.users_file; tenant.personal_namespace; a refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed includes a preview when confirmation is missing; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
@@ -153,22 +167,183 @@ pub(crate) async fn remove(
     caller: VerifiedCaller,
     key: Option<IdempotencyKey>,
     path: Result<Path<PersonPath>, PathRejection>,
-) -> Result<(StatusCode, Json<OutcomeResponse>), ProblemResponse> {
+    request: Request,
+) -> Result<Response, ProblemResponse> {
     let Path(path) = path.map_err(|_| not_found())?;
     let namespace = read_namespace(&state.library, &caller.library_caller(), &path.namespace)
         .await
         .map_err(tenant_problem)?;
     let caller = caller.person().map_err(|_| person_only())?;
     let person_id = stored_id(&path.person).ok_or_else(not_found)?;
+    let body = read_remove_person_request(request, &state).await?;
     let target = PeopleTarget::builder()
         .namespace(namespace)
         .person_id(person_id)
         .key(key)
         .build();
-    let status = people_admin::remove_person(&state, caller, target)
+    match people_admin::remove_person(&state, caller, target, body.confirm).await {
+        Ok(status) => Ok((status, Json(OutcomeResponse::done())).into_response()),
+        Err(PeopleError::ConfirmPreview(preview)) => Ok(confirmation_response(*preview)),
+        Err(error) => Err(people_problem(error)),
+    }
+}
+
+async fn read_remove_person_request(
+    mut request: Request,
+    state: &AuthState,
+) -> Result<RemovePersonRequest, ProblemResponse> {
+    let headers = request.headers().clone();
+    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
+    let bytes = Bytes::from_request(request, state).await.map_err(|error| {
+        if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            payload_too_large(DEFAULT_BODY_LIMIT)
+        } else {
+            malformed()
+        }
+    })?;
+    if bytes.is_empty() {
+        return Ok(RemovePersonRequest::default());
+    }
+    let mut request = Request::new(Body::from(bytes));
+    *request.headers_mut() = headers;
+    let body: Value = read_json(request, state)
         .await
-        .map_err(people_problem)?;
-    Ok((status, Json(OutcomeResponse::done())))
+        .map_err(AuthProblem::into_problem)?;
+    serde_json::from_value(body).map_err(|error| {
+        validation_failed(vec![invalid_field("confirm", "invalid", error.to_string())]).into()
+    })
+}
+
+fn confirmation_response(preview: PersonRemovalPreview) -> Response {
+    let mut problem = validation_failed(vec![invalid_field(
+        "confirm",
+        "required",
+        "Confirm the removal.",
+    )]);
+    problem.preview = Some(render_removal_preview(preview));
+    (
+        [(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        )],
+        ProblemResponse::from(problem),
+    )
+        .into_response()
+}
+
+fn access_preview(preview: &PersonRemovalPreview) -> PreviewItem {
+    let PersonRemovalPreview {
+        person,
+        org,
+        leaving,
+        ..
+    } = preview;
+    let name = &person.name;
+    let line = if person.removed_at.is_some() && person.left {
+        format!("{name} already left {org}; confirming changes nothing.")
+    } else if person.removed_at.is_some() {
+        format!("{name} was already removed from {org}; confirming changes nothing.")
+    } else if *leaving {
+        format!("You lose access to {org} now; your work stays as a former member's.")
+    } else {
+        format!("{name} loses access to {org} now; their work stays as a former member's.")
+    };
+    PreviewItem::Line(line)
+}
+
+fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
+    let mut items = vec![access_preview(&preview)];
+    let PersonRemovalPreview {
+        departure,
+        cli_sign_ins,
+        server,
+        ..
+    } = preview;
+    items.extend(departure.agents.into_iter().map(agent_preview));
+    if let Some(work) = departure.private_work {
+        items.push(private_work_preview(work));
+    }
+    items.extend(departure.withdrawn_requests.into_iter().map(|group| {
+        record(
+            "withdrawn_requests",
+            [
+                ("space_id", json!(group.space_id)),
+                ("space_name", json!(group.space_name)),
+                ("count", json!(group.count)),
+            ],
+        )
+    }));
+    items.extend(departure.passing_requests.into_iter().map(|group| record("requests", [
+        ("space_id", json!(group.space_id)), ("space_name", json!(group.space_name)), ("count", json!(group.count)),
+        ("recipient", json!(group.recipient.map(|person| json!({"id": person.id, "username": person.username, "name": person.name})))),
+    ])));
+    if let Some(requests) = departure.private_requests {
+        items.push(record(
+            "private_requests",
+            [
+                ("count", json!(requests.count)),
+                ("unassigned", json!(requests.unassigned)),
+                ("spaces", json!(requests.spaces)),
+            ],
+        ));
+    }
+    if cli_sign_ins > 0 {
+        items.push(record(
+            "credentials",
+            [("cli_sign_ins", json!(cli_sign_ins))],
+        ));
+    }
+    items.extend(server.lines.into_iter().map(PreviewItem::Line));
+    if let Some(refusal) = server.refusal {
+        let problem = CallerError::Refused(refusal).problem();
+        items.push(record(
+            "refusal",
+            [
+                ("code", json!(problem.code.code)),
+                ("status", json!(problem.code.status)),
+                ("sentence", json!(problem.detail)),
+            ],
+        ));
+    }
+    items
+}
+
+fn agent_preview(agent: lorebay_core::AgentRemovalPreview) -> PreviewItem {
+    record(
+        "agent",
+        [
+            ("agent_id", json!(agent.agent_id)),
+            ("agent_name", json!(agent.agent_name)),
+            ("tasks_canceled", json!(agent.tasks_canceled)),
+            (
+                "planned_tasks_returned",
+                json!(agent.planned_tasks_returned),
+            ),
+            ("requests_withdrawn", json!(agent.requests_withdrawn)),
+        ],
+    )
+}
+
+fn private_work_preview(work: lorebay_core::PrivateAgentWorkPreview) -> PreviewItem {
+    record(
+        "private_tasks",
+        [
+            ("tasks_canceled", json!(work.tasks_canceled)),
+            ("planned_tasks_returned", json!(work.planned_tasks_returned)),
+            ("requests_withdrawn", json!(work.requests_withdrawn)),
+            ("spaces", json!(work.spaces)),
+        ],
+    )
+}
+
+fn record<const N: usize>(kind: &str, fields: [(&str, Value); N]) -> PreviewItem {
+    PreviewItem::Record(
+        fields
+            .into_iter()
+            .chain([("kind", json!(kind))])
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+    )
 }
 
 const PERSON_USERS_FILE: ErrorCode = ErrorCode {
@@ -282,6 +457,7 @@ pub(super) fn optional_time(millis: Option<i64>) -> Result<Option<ApiTime>, Prob
 fn people_problem(error: PeopleError) -> ProblemResponse {
     match error {
         PeopleError::Change(error) => org_person_problem(error),
+        PeopleError::ConfirmPreview(_) => server_internal().into(),
         PeopleError::Caller(CallerError::PersonRequired) => person_only(),
         PeopleError::Caller(CallerError::Refused(refusal)) => refused(refusal),
         PeopleError::Caller(other) => internal(&other, "people write"),

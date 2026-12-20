@@ -283,14 +283,7 @@ async fn assert_closed_existing_membership(
         org.slug,
         text(&added["person"], "id")?
     );
-    body(
-        server
-            .request(Method::DELETE, &path, Some(&owner.browser))
-            .send()
-            .await?,
-        StatusCode::OK,
-    )
-    .await?;
+    assert_empty_removal(server, owner, existing, org, &path).await?;
     let restored = body(
         server
             .client
@@ -310,7 +303,288 @@ async fn assert_closed_existing_membership(
     )
     .await?;
     assert_eq!(joined["id"], org.id);
+    assert_sponsored_removal(server, owner, existing, org, &path).await?;
     Ok(())
+}
+
+async fn assert_empty_removal(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    existing: &PersonHandle,
+    org: &OrgHandle,
+    path: &str,
+) -> Result<()> {
+    let bearer = Some(&owner.browser);
+    let response = server.request(Method::DELETE, path, bearer).send().await?;
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let preview = body(response, StatusCode::UNPROCESSABLE_ENTITY).await?;
+    assert_eq!(preview["code"], "validation.failed");
+    assert_eq!(preview["exit_code"], 2);
+    assert_eq!(preview["errors"][0]["field"], "confirm");
+    assert_eq!(preview["errors"][0]["code"], "required");
+    let org_path = format!("/v1/namespaces/{}", org.slug);
+    let joined = read(server, &org_path, &existing.browser).await?;
+    assert_eq!(joined["id"], org.id);
+    let name = text(&joined, "name")?;
+    assert_eq!(
+        preview["preview"],
+        json!([format!(
+            "Bob loses access to {name} now; their work stays as a former member's."
+        )])
+    );
+    assert_confirmed_removal(server, owner, path).await?;
+    let preview = body(
+        server.request(Method::DELETE, path, bearer).send().await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(
+        preview["preview"],
+        json!([format!(
+            "Bob was already removed from {name}; confirming changes nothing."
+        )])
+    );
+    Ok(())
+}
+
+async fn assert_sponsored_removal(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    sponsor: &PersonHandle,
+    org: &OrgHandle,
+    path: &str,
+) -> Result<()> {
+    let (space, base) = removal_space(server, owner, org, "Shared work").await?;
+    body(
+        server
+            .request(
+                Method::POST,
+                &format!("{base}/members"),
+                Some(&owner.browser),
+            )
+            .json(&json!({"person":sponsor.username,"role":"contributor"}))
+            .send()
+            .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    let (agent, agent_id) = removal_agent(server, sponsor, org, &base, "Field agent").await?;
+    let (planner, _) = removal_agent(server, owner, org, &base, "Planner").await?;
+    let (_, idle_id) = removal_agent(server, sponsor, org, &base, "Idle agent").await?;
+    body(
+        server
+            .request(
+                Method::DELETE,
+                &format!("{base}/agents/{idle_id}"),
+                Some(&sponsor.browser),
+            )
+            .json(&json!({"confirm":true}))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let (working, returned, request) =
+        removal_work(server, org, &space, (&agent, &planner), owner).await?;
+    let (hidden, hidden_path) = removal_space(server, sponsor, org, "Private notebook").await?;
+    let (hidden_agent, hidden_agent_id) =
+        removal_agent(server, sponsor, org, &hidden_path, "Private agent").await?;
+    call_isolation_tool(
+        server,
+        org,
+        &hidden_agent,
+        "start_task",
+        json!({"space_id":hidden,"title":"Private draft"}),
+    )
+    .await?;
+    assert_sponsored_preview(server, owner, path, (&agent_id, &idle_id, &hidden_agent_id)).await?;
+    let working_path = format!("{base}/tasks/{working}");
+    assert_eq!(
+        read(server, &working_path, &owner.browser).await?["state"],
+        "waiting"
+    );
+    assert_confirmed_removal(server, owner, path).await?;
+    assert_sponsored_work_ended(server, owner, &base, (&working_path, &returned, &request)).await
+}
+
+async fn assert_confirmed_removal(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    path: &str,
+) -> Result<()> {
+    let removed = body(
+        server
+            .request(Method::DELETE, path, Some(&owner.browser))
+            .json(&json!({"confirm":true}))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(removed, json!({"outcome":"done"}));
+    Ok(())
+}
+
+async fn assert_sponsored_work_ended(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    base: &str,
+    (working_path, returned, request): (&str, &str, &str),
+) -> Result<()> {
+    assert_eq!(
+        read(server, working_path, &owner.browser).await?["state"],
+        "canceled"
+    );
+    assert_eq!(
+        read(server, &format!("{base}/tasks/{returned}"), &owner.browser).await?["state"],
+        "planned"
+    );
+    assert_eq!(
+        read(
+            server,
+            &format!("{base}/requests/{request}"),
+            &owner.browser
+        )
+        .await?["status"],
+        "withdrawn"
+    );
+    Ok(())
+}
+
+async fn assert_sponsored_preview(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    path: &str,
+    (agent_id, idle_id, hidden_agent_id): (&str, &str, &str),
+) -> Result<()> {
+    let bearer = Some(&owner.browser);
+    let preview = body(
+        server.request(Method::DELETE, path, bearer).send().await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(
+        preview["preview"].as_array().context("removal preview")?[1..],
+        [
+            json!({"kind":"agent","agent_id":agent_id,"agent_name":"Field agent","tasks_canceled":1,"planned_tasks_returned":1,"requests_withdrawn":1}),
+            json!({"kind":"agent","agent_id":idle_id,"agent_name":"Idle agent","tasks_canceled":0,"planned_tasks_returned":0,"requests_withdrawn":0}),
+            json!({"kind":"agent","agent_id":hidden_agent_id,"agent_name":"Private agent","tasks_canceled":0,"planned_tasks_returned":0,"requests_withdrawn":0}),
+            json!({"kind":"private_tasks","tasks_canceled":1,"planned_tasks_returned":0,"requests_withdrawn":0,"spaces":1}),
+        ]
+    );
+    Ok(())
+}
+
+async fn removal_space(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    org: &OrgHandle,
+    name: &str,
+) -> Result<(String, String)> {
+    let spaces = format!("/v1/namespaces/{}/spaces", org.slug);
+    let result = body(
+        server
+            .request(Method::POST, &spaces, Some(&owner.browser))
+            .json(&json!({"name":name}))
+            .send()
+            .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    Ok((
+        text(&result, "id")?.to_owned(),
+        format!("{spaces}/{}", text(&result, "slug")?),
+    ))
+}
+
+async fn removal_agent(
+    server: &RunningServer,
+    person: &PersonHandle,
+    org: &OrgHandle,
+    space: &str,
+    name: &str,
+) -> Result<(TokenHandle, String)> {
+    let prompt = read(
+        server,
+        &format!("{space}/join-prompt?tool=other"),
+        &person.browser,
+    )
+    .await?;
+    let agent = server
+        .host
+        .mint_token(person, org, AuthKind::AgentSignIn)
+        .await?;
+    let joined = call_isolation_tool(
+        server,
+        org,
+        &agent,
+        "join_space",
+        json!({"name":name,"code":prompt["join_code"]}),
+    )
+    .await?;
+    ensure!(joined["join"] == "joined", "{joined}");
+    let id = text(&joined["agent"], "id")?.to_owned();
+    Ok((agent, id))
+}
+
+async fn removal_work(
+    server: &RunningServer,
+    org: &OrgHandle,
+    space: &str,
+    (agent, planner): (&TokenHandle, &TokenHandle),
+    owner: &PersonHandle,
+) -> Result<(String, String, String)> {
+    let working = call_isolation_tool(
+        server,
+        org,
+        agent,
+        "start_task",
+        json!({"space_id":space,"title":"Draft summary"}),
+    )
+    .await?;
+    let parent = call_isolation_tool(
+        server,
+        org,
+        planner,
+        "start_task",
+        json!({"space_id":space,"title":"Review draft"}),
+    )
+    .await?;
+    let planned = call_isolation_tool(
+        server,
+        org,
+        planner,
+        "create_task",
+        json!({"space_id":space,"title":"Check references","parent":parent["task_id"]}),
+    )
+    .await?;
+    call_isolation_tool(
+        server,
+        org,
+        agent,
+        "claim_task",
+        json!({"task_id":planned["task_id"]}),
+    )
+    .await?;
+    let people = read(
+        server,
+        &format!("/v1/namespaces/{}/people", org.slug),
+        &owner.browser,
+    )
+    .await?;
+    let person = people["items"]
+        .as_array()
+        .context("org people")?
+        .iter()
+        .find(|person| person["username"] == owner.username)
+        .context("owner's org person")?;
+    let owner_id = text(person, "id")?;
+    let request = call_isolation_tool(server, org, agent, "ask_question", json!({"space_id":space,"to":owner_id,"question":"Is this ready?","task_id":working["task_id"],"wait":true})).await?;
+    Ok((
+        text(&working, "task_id")?.to_owned(),
+        text(&planned, "task_id")?.to_owned(),
+        text(&request, "id")?.to_owned(),
+    ))
 }
 
 async fn assert_fresh_password_sign_in(

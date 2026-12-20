@@ -4,6 +4,10 @@ use crate::{Membership, MembershipPage, OperationHandle, SpaceRole, TenantError}
 
 pub use crate::repository::SpaceMemberCounts;
 pub use create_space::{create_space_as_owner, create_space_as_owner_in};
+pub use departure::{
+    PersonDeparturePreview, PrivateAgentWorkPreview, PrivateRequestsPreview,
+    SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, preview_person_departure,
+};
 pub use reach::{ReachJoin, join_space_as_owner_in};
 pub use rules::{
     AgentRemovalPreview, MemberAddition, MemberRemovalPreview, PassingRequestsPreview,

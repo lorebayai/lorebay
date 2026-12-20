@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -14,7 +15,7 @@ use crate::repository::{
     PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
     RequestRotationRepository, TaskRepository,
 };
-use crate::{Caller, Refs, SpaceEntry, Write, WriteOperation, open_space};
+use crate::{Caller, LibraryState, Refs, SpaceEntry, Write, WriteOperation, open_space};
 
 use super::id::primary_key;
 use super::request_arrivals::NewArrival;
@@ -407,6 +408,9 @@ fn planned_pass(
 
 pub(crate) enum PlannedRoster<'a> {
     Departs,
+    DepartsWithOwners {
+        new_owners: &'a [(Uuid, SpaceRole)],
+    },
     Lowered {
         to: SpaceRole,
         new_owners: &'a [(Uuid, SpaceRole)],
@@ -420,17 +424,45 @@ pub(crate) async fn preview_passing_requests(
     departing: (Uuid, Option<Uuid>),
     (withdrawn, change): (&BTreeSet<Uuid>, PlannedRoster<'_>),
 ) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
+    Ok(preview_passing_requests_with_state(
+        transaction,
+        (tenant, space),
+        departing,
+        (withdrawn, change),
+        None,
+    )
+    .await?
+    .passed)
+}
+
+pub(crate) struct SpacePassingPreview {
+    pub(crate) passed: Vec<crate::PassingRequestsPreview>,
+    pub(crate) unassigned: u64,
+}
+
+pub(crate) async fn preview_passing_requests_with_state(
+    transaction: &DatabaseTransaction,
+    (tenant, space): (&str, Uuid),
+    departing: (Uuid, Option<Uuid>),
+    (withdrawn, change): (&BTreeSet<Uuid>, PlannedRoster<'_>),
+    snapshot: Option<(&LibraryState, DateTime<Utc>)>,
+) -> anyhow::Result<SpacePassingPreview> {
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
-    let pending = requests.pending_waiting_on(&[space], departing.0).await?;
+    let mut pending = requests.pending_waiting_on(&[space], departing.0).await?;
+    pending.retain(|row| !withdrawn.contains(&row.id));
+    let effective = if let Some((state, now)) = snapshot {
+        super::request_decide::effectively_pending_ids(state, transaction, &pending, now).await?
+    } else {
+        let now = super::request_decide::database_now(transaction).await?;
+        requests
+            .pending_ids_at(&pending.iter().map(|row| row.id).collect::<Vec<_>>(), now)
+            .await?
+            .into_iter()
+            .collect()
+    };
     let rule_requests = pending_rule_requests(transaction, &pending).await?;
-    let now = super::request_decide::database_now(transaction).await?;
-    let effective = requests
-        .pending_ids_at(&pending.iter().map(|row| row.id).collect::<Vec<_>>(), now)
-        .await?
-        .into_iter()
-        .collect::<BTreeSet<_>>();
     let mut roster = MemberRepository::builder()
         .connection(transaction)
         .build()
@@ -448,22 +480,25 @@ pub(crate) async fn preview_passing_requests(
                 .collect::<Vec<_>>(),
         )
         .await?;
-    let mut counts = BTreeMap::<Uuid, u64>::new();
-    for row in pending
-        .iter()
-        .filter(|row| !withdrawn.contains(&row.id) && effective.contains(&row.id))
-    {
-        if let Some(Some(recipient)) = planned_pass(
+    let mut counts = BTreeMap::new();
+    let mut unassigned = 0;
+    for row in pending.iter().filter(|row| effective.contains(&row.id)) {
+        match planned_pass(
             row,
             &roster,
             departing,
             &approvals,
             rule_requests.contains(&row.id),
         ) {
-            *counts.entry(recipient).or_default() += 1;
+            Some(Some(recipient)) => *counts.entry(recipient).or_default() += 1,
+            Some(None) => unassigned += 1,
+            None => {}
         }
     }
-    passing_request_groups(transaction, tenant, counts).await
+    Ok(SpacePassingPreview {
+        passed: passing_request_groups(transaction, tenant, counts).await?,
+        unassigned,
+    })
 }
 
 fn apply_planned_roster(
@@ -471,26 +506,38 @@ fn apply_planned_roster(
     departing: Uuid,
     change: PlannedRoster<'_>,
 ) {
-    match change {
-        PlannedRoster::Departs => roster.retain(|row| row.account_id != departing),
+    let template = roster
+        .iter()
+        .find(|row| row.account_id == departing)
+        .cloned();
+    let new_owners = match change {
+        PlannedRoster::Departs => {
+            roster.retain(|row| row.account_id != departing);
+            return;
+        }
+        PlannedRoster::DepartsWithOwners { new_owners } => {
+            roster.retain(|row| row.account_id != departing);
+            new_owners
+        }
         PlannedRoster::Lowered { to, new_owners } => {
             if let Some(person) = roster.iter_mut().find(|row| row.account_id == departing) {
                 person.role = to.as_str().to_owned();
-                let template = person.clone();
-                let mut new_owners = new_owners.to_vec();
-                new_owners.sort_unstable_by_key(|(id, _)| *id);
-                for (id, role) in new_owners {
-                    if let Some(owner) = roster.iter_mut().find(|row| row.account_id == id) {
-                        owner.role = role.as_str().to_owned();
-                    } else {
-                        roster.push(member::Model {
-                            account_id: id,
-                            role: role.as_str().to_owned(),
-                            ..template.clone()
-                        });
-                    }
-                }
             }
+            new_owners
+        }
+    };
+    let Some(template) = template else { return };
+    let mut new_owners = new_owners.to_vec();
+    new_owners.sort_unstable_by_key(|(id, _)| *id);
+    for (id, role) in new_owners {
+        if let Some(owner) = roster.iter_mut().find(|row| row.account_id == id) {
+            owner.role = role.as_str().to_owned();
+        } else {
+            roster.push(member::Model {
+                account_id: id,
+                role: role.as_str().to_owned(),
+                ..template.clone()
+            });
         }
     }
 }

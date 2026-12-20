@@ -2478,7 +2478,7 @@ async fn assert_create_and_bind_connection_classification(
             accounts,
             Method::DELETE,
             &format!("/namespaces/org-a/people/{}", carol_person.person_id),
-            json!({}),
+            json!({"confirm":true}),
             Some(token(alice)?),
         )
         .await?,
@@ -5513,7 +5513,7 @@ async fn approval_departures(
             &accounts,
             Method::DELETE,
             &format!("/namespaces/org-a/people/{}", carol_caller.person_id),
-            json!({}),
+            json!({"confirm":true}),
             Some(token(&carol)?),
         )
         .await?,
@@ -5565,12 +5565,14 @@ async fn pending_host_self_departure(
     .await?;
     let mut accounts = auth.clone();
     accounts.people_source = lorebay_auth::PeopleSource::Accounts;
+    let path = format!("/namespaces/org-a/people/{}", caller.person_id);
+    assert_host_withdrawal_preview(&accounts, &path, token(&dana)?).await?;
     response_json(
         auth_request(
             &accounts,
             Method::DELETE,
-            &format!("/namespaces/org-a/people/{}", caller.person_id),
-            json!({}),
+            &path,
+            json!({"confirm":true}),
             Some(token(&dana)?),
         )
         .await?,
@@ -5593,6 +5595,32 @@ async fn pending_host_self_departure(
     assert_eq!(request.details.cause.as_deref(), Some("person_left"));
     assert_eq!(request.decided_by.as_deref(), Some("dana"));
     assert!(request.details.waits_on.is_none());
+    Ok(())
+}
+
+async fn assert_host_withdrawal_preview(
+    auth: &lorebay_auth::AuthState,
+    path: &str,
+    bearer: &str,
+) -> Result<()> {
+    let preview = response_json(
+        auth_request(
+            auth,
+            Method::DELETE,
+            path,
+            json!({"confirm":false}),
+            Some(bearer),
+        )
+        .await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    let items = preview["preview"].as_array().context("removal preview")?;
+    assert!(items.contains(
+        &json!({"kind":"withdrawn_requests","space_id":null,"space_name":null,"count":1})
+    ));
+    assert!(items.contains(&json!({"kind":"private_tasks","tasks_canceled":0,"planned_tasks_returned":0,"requests_withdrawn":1,"spaces":1})));
+    assert!(items.iter().all(|item| item["kind"] != "requests"));
     Ok(())
 }
 

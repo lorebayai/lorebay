@@ -845,12 +845,14 @@ async fn assert_removals(
     )
     .await;
 
+    let handoffs = assert_departure_preview(router, callers, ids, &bob_path, key_k5).await;
+
     let key_k6 = Uuid::now_v7().to_string();
     for key in [key_k5, key_k5, key_k6.as_str()] {
         let body = expect_json(
             router,
             (Method::DELETE, &bob_path),
-            None,
+            Some(json!({"confirm":true})),
             (Some(callers.alice), Some(key)),
             StatusCode::OK,
         )
@@ -862,6 +864,24 @@ async fn assert_removals(
             .await
             .contains_key("bob")
     );
+    expect_problem(
+        router,
+        (Method::DELETE, &bob_path),
+        None,
+        (Some(callers.alice), Some(key_k5)),
+        (StatusCode::UNPROCESSABLE_ENTITY, "idempotency.key_reused"),
+    )
+    .await;
+    for ((_, path), (bearer, person)) in handoffs.into_iter().zip([
+        (callers.alice, Some(ids["alice"].as_str())),
+        (callers.alice, None),
+        (callers.carol, Some(ids["carol"].as_str())),
+    ]) {
+        assert_eq!(
+            request_waiter(router, &path, bearer).await["id"].as_str(),
+            person
+        );
+    }
     assert_bob_cleaned_up(router, callers.alice, callers.bob, &members_path).await;
     expect_problem(
         router,
@@ -871,6 +891,113 @@ async fn assert_removals(
         (StatusCode::NOT_FOUND, "not_found.generic"),
     )
     .await;
+}
+
+async fn assert_departure_preview(
+    router: &Router,
+    callers: &PeopleCallers<'_>,
+    ids: &BTreeMap<String, String>,
+    bob_path: &str,
+    key: &str,
+) -> [(String, String); 3] {
+    let handoff = departure_handoff(router, callers, "Handoff", (true, "alice")).await;
+    let unassigned = departure_handoff(router, callers, "Unassigned", (true, "")).await;
+    let hidden = departure_handoff(router, callers, "Private notes", (false, "carol")).await;
+    let preview = expect_problem(
+        router,
+        (Method::DELETE, bob_path),
+        Some(json!({"confirm":false})),
+        (Some(callers.alice), Some(key)),
+        (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
+    )
+    .await;
+    assert_eq!(
+        preview["preview"],
+        json!([
+            "Bob Park loses access to Team now; their work stays as a former member's.",
+            {"kind":"requests","space_id":handoff.0,"space_name":"Handoff","count":1,
+                "recipient":{"id":ids["alice"],"username":"alice","name":"alice"}},
+            {"kind":"requests","space_id":unassigned.0,"space_name":"Unassigned","count":1,"recipient":null},
+            {"kind":"private_requests","count":1,"unassigned":0,"spaces":1},
+            {"kind":"credentials","cli_sign_ins":1},
+        ])
+    );
+    assert_eq!(
+        request_waiter(router, &handoff.1, callers.alice).await["id"],
+        ids["bob"]
+    );
+    assert!(
+        list_people_ids(router, callers.bob)
+            .await
+            .contains_key("bob")
+    );
+
+    [handoff, unassigned, hidden]
+}
+
+async fn departure_handoff(
+    router: &Router,
+    callers: &PeopleCallers<'_>,
+    name: &str,
+    (visible, successor): (bool, &str),
+) -> (String, String) {
+    let space = expect_json(
+        router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":name})),
+        (Some(callers.bob), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let base = format!(
+        "/api/v1/namespaces/team/spaces/{}",
+        space["slug"].as_str().unwrap()
+    );
+    for person in if visible {
+        &["alice", "carol"][..]
+    } else {
+        &["carol"][..]
+    } {
+        expect_json(
+            router,
+            (Method::POST, &format!("{base}/members")),
+            Some(json!({"person":person,"role":"contributor"})),
+            (Some(callers.bob), None),
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    let proposal = expect_json(router, (Method::POST, &format!("{base}/knowledge/propose")),
+        Some(json!({"proposals":[{"action":"create","path":"Guide","summary":"Review","content":"Body"}]})),
+        (Some(callers.carol), None), StatusCode::CREATED).await;
+    let request = &proposal["requests"][0];
+    assert_eq!(request["waits_on"]["name"], "Bob Park");
+    if !successor.is_empty() {
+        expect_json(
+            router,
+            (Method::PATCH, &format!("{base}/members/{successor}")),
+            Some(json!({"role":"admin"})),
+            (Some(callers.bob), None),
+            StatusCode::OK,
+        )
+        .await;
+    }
+    (
+        space["id"].as_str().unwrap().to_owned(),
+        format!("{base}/requests/{}", request["id"].as_str().unwrap()),
+    )
+}
+
+async fn request_waiter(router: &Router, path: &str, bearer: &str) -> Value {
+    expect_json(
+        router,
+        (Method::GET, path),
+        None,
+        (Some(bearer), None),
+        StatusCode::OK,
+    )
+    .await["waits_on"]
+        .clone()
 }
 
 async fn assert_bob_cleaned_up(router: &Router, alice: &str, prior_bob: &str, members_path: &str) {
@@ -926,7 +1053,7 @@ async fn assert_restored_cleanup_replay_and_stale_actor(
     let replay = expect_json(
         &router,
         (Method::DELETE, &bob_path),
-        None,
+        Some(json!({"confirm":true})),
         (Some(callers.alice), Some(key_k5)),
         StatusCode::OK,
     )
@@ -1016,7 +1143,7 @@ async fn assert_paused_patches_refused_after_removal(
     let removed = expect_json(
         router,
         (Method::DELETE, bob_path),
-        None,
+        Some(json!({"confirm":true})),
         (Some(alice), Some(&key_k7)),
         StatusCode::OK,
     )
@@ -1044,10 +1171,22 @@ async fn assert_paused_patches_refused_after_removal(
 
 async fn assert_self_leave(router: &Router, alice: &str, carol: &str, carol_id: &str) {
     let carol_path = format!("/api/v1/namespaces/team/people/{carol_id}");
-    let left = expect_json(
+    let preview = expect_problem(
         router,
         (Method::DELETE, &carol_path),
         None,
+        (Some(carol), None),
+        (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
+    )
+    .await;
+    assert_eq!(
+        preview["preview"][0],
+        "You lose access to Team now; your work stays as a former member's."
+    );
+    let left = expect_json(
+        router,
+        (Method::DELETE, &carol_path),
+        Some(json!({"confirm":true})),
         (Some(carol), None),
         StatusCode::OK,
     )
@@ -1078,6 +1217,10 @@ async fn assert_self_leave(router: &Router, alice: &str, carol: &str, carol_id: 
     .await;
     assert_eq!(omitted["total"], 0);
     assert_eq!(omitted["items"], json!([]));
+    assert_former_person_left(router, alice, carol_id).await;
+}
+
+async fn assert_former_person_left(router: &Router, alice: &str, carol_id: &str) {
     let former = expect_json(
         router,
         (

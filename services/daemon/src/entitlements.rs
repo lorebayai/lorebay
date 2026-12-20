@@ -61,7 +61,9 @@ impl Entitlements for DaemonEntitlements {
                         DatabaseExecutor::Transaction(transaction)
                     }
                 };
-                if let Some(person) = person_by_id(connection, &caller.tenant_id, id).await? {
+                if let Some(person) = person_by_id(connection, &caller.tenant_id, id).await?
+                    && person.removed_at.is_none()
+                {
                     preview.lines.push(format!(
                         "{}'s account {} stops: its password and any setup link stop working.",
                         person.name, person.username

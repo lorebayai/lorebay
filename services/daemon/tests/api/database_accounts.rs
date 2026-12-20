@@ -41,6 +41,48 @@ async fn database_accounts_are_the_store_without_a_users_file() {
         );
         server.stop().await;
     }
+    assert_database_account_removal_preview().await;
+}
+
+async fn assert_database_account_removal_preview() {
+    use crate::helpers::namespace_path;
+
+    let server = Server::start().await;
+    let tokens = server.tokens().await;
+    let bearer = tokens["access_token"].as_str();
+    let people = namespace_path("/people");
+    let members = server.json(Method::GET, &people, Value::Null, bearer).await;
+    assert_eq!(members.status(), StatusCode::OK);
+    let members: Value = members.json().await.unwrap();
+    let person = members["items"][0]["id"].as_str().unwrap();
+    let path = format!("{people}/{person}");
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config.as_object_mut().unwrap().remove("users_file");
+        config["server_admins"] = json!([]);
+    })
+    .await;
+    let response = server.json(Method::DELETE, &path, json!({}), bearer).await;
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let preview = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(
+        preview["preview"].as_array().unwrap().last().unwrap(),
+        "alice's account alice stops: its password and any setup link stop working."
+    );
+    let removed = server
+        .json(Method::DELETE, &path, json!({"confirm":true}), bearer)
+        .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    assert_eq!(
+        removed.json::<Value>().await.unwrap(),
+        json!({"outcome":"done"})
+    );
+    server.stop().await;
 }
 
 #[tokio::test]

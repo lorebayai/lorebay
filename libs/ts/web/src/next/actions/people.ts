@@ -123,7 +123,7 @@ export async function removePersonAction(
         "This page is unavailable.",
       );
     }
-    await call(removePerson, body, { idempotencyKey });
+    await call(removePerson, { ...body, confirm: true }, { idempotencyKey });
     return null;
   }, unavailableMessage);
 

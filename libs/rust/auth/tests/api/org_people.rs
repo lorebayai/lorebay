@@ -331,7 +331,7 @@ async fn org_role_change_check_holds_locks_until_commit_when_changes_race() -> R
             let back = f.check(patch(None, Some(held)), async |_| Ok(()));
             f.race(db, role, back.err_into()).await?;
             assert_eq!(f.checks.take(), [(held, role), (role, held)]);
-            let removal = f.request(Method::DELETE, json!({}), StatusCode::OK);
+            let removal = f.request(Method::DELETE, json!({"confirm":true}), StatusCode::OK);
             f.race(db, role, removal).await?;
             assert_eq!(f.checks.take(), [(held, role)]);
             let events = f.assert_state(None, name, changes).await?;
@@ -530,7 +530,7 @@ impl RoleFixture {
             (f.caller, f.target) = (caller.clone(), target);
             assert_eq!(f.refuse(promote()).await?.code(), code);
         }
-        self.request(Method::DELETE, json!({}), StatusCode::OK)
+        self.request(Method::DELETE, json!({"confirm":true}), StatusCode::OK)
             .await?;
         for (caller, target) in [
             (&self.caller, self.target),
@@ -571,7 +571,7 @@ impl RoleFixture {
         f.caller = bob.clone();
         let error = f.refuse(patch(None, Some(Admin))).await?;
         assert!(matches!(error, OrgPersonError::AccountDeleted));
-        self.request(Method::DELETE, json!({}), StatusCode::OK)
+        self.request(Method::DELETE, json!({"confirm":true}), StatusCode::OK)
             .await?;
         self.assert_state(None, "Deleting", 1).await?;
         Ok(())
