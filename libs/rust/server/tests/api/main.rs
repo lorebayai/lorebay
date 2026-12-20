@@ -73,3 +73,5 @@ async fn bare_builder_serves_a_working_server() {
         })
     );
 }
+
+mod database_accounts;

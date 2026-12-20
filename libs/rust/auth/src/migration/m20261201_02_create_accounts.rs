@@ -14,6 +14,7 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(account()).await?;
+        manager.create_table(account_password()).await?;
         create_previous_email_table(manager).await?;
         manager.create_table(account_change()).await?;
         manager.create_table(account_deletion()).await?;
@@ -86,6 +87,26 @@ async fn create_session_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr
             .to_owned(),
         )
         .await
+}
+
+fn account_password() -> TableCreateStatement {
+    Table::create()
+        .table(AccountPassword::Table)
+        .col(uuid(AccountPassword::AccountId))
+        .primary_key(
+            Index::create()
+                .name("account_password_pkey")
+                .col(AccountPassword::AccountId),
+        )
+        .col(text(AccountPassword::PasswordHash))
+        .col(timestamp_with_time_zone(AccountPassword::SetAt))
+        .foreign_key(
+            ForeignKey::create()
+                .name("account_password_account_id_fkey")
+                .from(AccountPassword::Table, AccountPassword::AccountId)
+                .to(Account::Table, Account::Id),
+        )
+        .to_owned()
 }
 
 async fn create_previous_email_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

@@ -60,15 +60,16 @@ impl Readers<'_> {
             .parts
             .get::<Arc<dyn SignUpPolicy>>()
             .context("missing SignUpPolicy")?;
+        let capabilities = accounts.capabilities();
         let mode = match policy.capabilities().mode {
-            SignUpMode::Allowlist => "allowlist",
             SignUpMode::Closed => "closed",
+            _ if !capabilities.confirmation_link => "invite_only",
+            SignUpMode::Allowlist => "allowlist",
             SignUpMode::InviteOnly => "invite_only",
             SignUpMode::Open => "open",
         };
         Ok(json!(
-            accounts
-                .capabilities()
+            capabilities
                 .features
                 .contains(&AccountFeature::SignUp)
                 .then_some(mode)

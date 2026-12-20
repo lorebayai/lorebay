@@ -57,7 +57,7 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `render_listen_address` | None | Required when roles include `work`; 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
-| `users_file`, `server_admins` | Unset, `[]` | Optional nonempty YAML or JSON users file; with one, `server_admins` must list at least one Server admin as `{"name", "username"}` with each username in the file, or start refuses. Each start joins or promotes them as org admins; no start demotes anyone; JSON config only |
+| `users_file`, `server_admins` | Unset, `[]` | When `users_file` is unset, the database keeps the accounts. With a nonempty YAML or JSON users file, `server_admins` must list at least one Server admin as `{"name", "username"}` with each username in the file, or start refuses. Each start joins or promotes them as org admins; no start demotes anyone; JSON config only |
 | `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset serves no page; native health and API/MCP win; Internal/Render never forward |
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base; stock Docker/native nginx covers default bases only: custom API prefixes require updating the content upload location and the login, registration, device and verification per-caller maps in [nginx.conf.in](../../deploy/common/nginx.conf.in), then validating with `nginx -t` and reloading nginx |

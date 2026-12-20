@@ -1,15 +1,19 @@
+use lorebay_types::{HashKey, Secret};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, JoinType, LockType, Query};
 use sea_orm::{
-    ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set, Unchanged,
+    ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveIden,
+    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
+    Unchanged,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::database_accounts::Login;
 use crate::entity::account::{ActiveModel, Column, Entity, Model};
-use crate::entity::{account_change, account_person};
+use crate::entity::{account_change, account_password, account_person};
 use crate::repository::account_change::AccountChangeKind;
+use crate::sign_up_policy::address::address_key;
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -27,6 +31,55 @@ pub(crate) struct AccountRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AccountRepository<'_, C> {
+    pub async fn login_row(
+        &self,
+        login: &Login,
+        hash_key: &HashKey,
+    ) -> Result<Option<(Uuid, Option<Secret<String>>)>, DbErr> {
+        let filter = match login {
+            Login::Address(address) => Expr::col((Entity, Column::EmailKey))
+                .eq(address_key(hash_key, address))
+                .and(Expr::col((Entity, Column::EmailVerifiedAt)).is_not_null()),
+            Login::Username(username) => {
+                Expr::col((SpaceTenant::Table, SpaceTenant::Slug)).eq(username.as_str())
+            }
+        };
+        let query = Query::select()
+            .column((Entity, Column::Id))
+            .column((
+                account_password::Entity,
+                account_password::Column::PasswordHash,
+            ))
+            .from(Entity)
+            .join(
+                JoinType::InnerJoin,
+                SpaceTenant::Table,
+                Expr::col((Entity, Column::NamespaceTenantId))
+                    .equals((SpaceTenant::Table, SpaceTenant::Id)),
+            )
+            .join(
+                JoinType::LeftJoin,
+                account_password::Entity,
+                Expr::col((Entity, Column::Id)).equals((
+                    account_password::Entity,
+                    account_password::Column::AccountId,
+                )),
+            )
+            .and_where(Expr::col((SpaceTenant::Table, SpaceTenant::DeletedAt)).is_null())
+            .and_where(filter)
+            .to_owned();
+        self.connection
+            .query_one(&query)
+            .await?
+            .map(|row| {
+                Ok((
+                    row.try_get_by_index(0)?,
+                    row.try_get_by_index::<Option<String>>(1)?.map(Secret::from),
+                ))
+            })
+            .transpose()
+    }
+
     pub async fn person_time_zone(&self, person: &str) -> Result<Option<String>, DbErr> {
         let Some(person) = super::super::domain::stored::stored_id(person) else {
             return Ok(None);
@@ -214,4 +267,12 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .all(self.connection)
             .await
     }
+}
+
+#[derive(DeriveIden)]
+enum SpaceTenant {
+    DeletedAt,
+    Id,
+    Slug,
+    Table,
 }

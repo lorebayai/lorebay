@@ -4,18 +4,17 @@ use anyhow::Result;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, ready};
 use lorebay_auth::{
     AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities, ConfiguredSignUp,
-    FlowMode, NewAccount, NoAccounts, OutsideIdentity, SecondStep, SignUpMode,
-    default_sign_in_methods,
+    FlowMode, NewAccount, OutsideIdentity, SecondStep, SignUpMode, default_sign_in_methods,
 };
 use lorebay_core::{
     AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
     Preview, StoreAsk, WriteAsk,
 };
 use lorebay_server::{Capability, HostRoute, Listener, Server};
-use lorebay_types::{Secret, Surface};
+use lorebay_types::{Secret, Surface, Unsupported};
 use sea_orm::prelude::DateTimeUtc;
 use sea_orm::{DatabaseExecutor, DatabaseTransaction};
 use serde_json::{Value, json};
@@ -91,8 +90,8 @@ pub(super) struct Accounts(pub Option<FlowMode>);
 
 impl AccountStore for Accounts {
     fn capabilities(&self) -> AccountStoreCapabilities {
-        AccountStoreCapabilities {
-            features: vec![
+        AccountStoreCapabilities::builder()
+            .features(vec![
                 AccountFeature::SetupLinks,
                 AccountFeature::UsernameChange,
                 AccountFeature::Recovery,
@@ -102,8 +101,8 @@ impl AccountStore for Accounts {
                 AccountFeature::EmailChange,
                 self.0
                     .map_or(AccountFeature::Recovery, |_| AccountFeature::SignUp),
-            ],
-        }
+            ])
+            .build()
     }
 
     fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {
@@ -117,63 +116,67 @@ impl AccountStore for Accounts {
 
     fn change_email<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        account: &'a str,
-        email: &'a str,
+        _credential: Option<&'a Secret<String>>,
+        _account: &'a str,
+        _email: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
-        NoAccounts.change_email(credential, account, email)
+        refuse()
     }
 
     fn check_password<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        username: &'a str,
-        password: &'a Secret<String>,
+        _credential: Option<&'a Secret<String>>,
+        _username: &'a str,
+        _password: &'a Secret<String>,
     ) -> BoxFuture<'a, Result<Option<String>>> {
-        NoAccounts.check_password(credential, username, password)
+        Box::pin(ready(Ok(None)))
     }
 
     fn create<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        account: NewAccount,
+        _credential: Option<&'a Secret<String>>,
+        _account: NewAccount,
     ) -> BoxFuture<'a, Result<String>> {
-        NoAccounts.create(credential, account)
+        refuse()
     }
 
     fn delete<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        identity: &'a OutsideIdentity,
+        _credential: Option<&'a Secret<String>>,
+        _identity: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>> {
-        NoAccounts.delete(credential, identity)
+        refuse()
     }
 
     fn second_step<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        account: &'a str,
-        session: &'a str,
+        _credential: Option<&'a Secret<String>>,
+        _account: &'a str,
+        _session: &'a str,
     ) -> BoxFuture<'a, Result<SecondStep>> {
-        NoAccounts.second_step(credential, account, session)
+        Box::pin(ready(Ok(SecondStep::Off)))
     }
 
     fn set_password<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        account: &'a str,
-        password: Secret<String>,
+        _credential: Option<&'a Secret<String>>,
+        _account: &'a str,
+        _password: Secret<String>,
     ) -> BoxFuture<'a, Result<()>> {
-        NoAccounts.set_password(credential, account, password)
+        refuse()
     }
 
     fn start_recovery<'a>(
         &'a self,
-        credential: Option<&'a Secret<String>>,
-        email: &'a str,
+        _credential: Option<&'a Secret<String>>,
+        _email: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
-        NoAccounts.start_recovery(credential, email)
+        refuse()
     }
+}
+
+fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T>> {
+    Box::pin(ready(Err(Unsupported("account store").into())))
 }
 
 struct ShownLimits;

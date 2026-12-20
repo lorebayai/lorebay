@@ -1259,11 +1259,11 @@ async fn change_profile_refuses_username_change_when_store_has_no_feature() -> R
         let harness = AuthHarness::new(db).await?;
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
-        harness.apply_users(org, "org-a", &["alice"]).await?;
+        let (state, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
         let alice = subject(&harness, "alice", &[org]).await?;
         harness.take_records();
         let result = change_profile(
-            &harness.state,
+            &state,
             alice.account,
             ProfileChange::builder()
                 .name("Unchanged".to_owned())

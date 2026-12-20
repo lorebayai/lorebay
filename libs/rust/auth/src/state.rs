@@ -12,7 +12,7 @@ use lorebay_types::{Bases, Clock, Parts, retention_cutoff_millis};
 use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
-use crate::{Config, Identity, SignUpPolicy, TokenVerifier};
+use crate::{AccountStore, Config, Identity, SignUpPolicy, TokenVerifier};
 
 /// Holds the bootstrap org's ID once startup has made or found it.
 #[derive(Clone, Debug, Default)]
@@ -69,6 +69,8 @@ pub struct AuthState {
     pub org_tenant: OrgTenant,
     pub database: Database,
     pub library: LibraryState,
+    #[builder(default = None)]
+    _database_account_library: Option<Arc<LibraryState>>,
     pub erasure: ErasureRegistry,
     pub blobs: Arc<dyn BlobStore>,
     pub identity: Arc<Identity>,
@@ -83,6 +85,12 @@ pub struct AuthState {
     pub people_source: PeopleSource,
 }
 
+impl AuthState {
+    pub fn account_store(&self) -> &dyn AccountStore {
+        self.identity.account_store.as_ref()
+    }
+}
+
 impl Debug for AuthState {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter.write_str("AuthState")
@@ -92,6 +100,11 @@ impl Debug for AuthState {
 /// Fails with the missing part's name when the host has not finished assembling state.
 pub fn state(parts: &Parts) -> Result<AuthState> {
     let config = parts.get::<Config>().context("missing auth Config")?;
+    let identity = parts.get::<Arc<Identity>>().context("missing Identity")?;
+    let database_account_library = identity
+        .database_accounts
+        .as_ref()
+        .and_then(|_| parts.get::<Arc<LibraryState>>());
     Ok(AuthState::builder()
         .org_tenant(parts.get::<OrgTenant>().context("missing OrgTenant")?)
         .database(parts.get::<Database>().context("missing Database")?)
@@ -110,7 +123,8 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
                 .get::<Arc<dyn BlobStore>>()
                 .context("missing BlobStore")?,
         )
-        .identity(parts.get::<Arc<Identity>>().context("missing Identity")?)
+        .identity(identity)
+        ._database_account_library(database_account_library)
         .token_verifier(
             parts
                 .get::<Arc<dyn TokenVerifier>>()

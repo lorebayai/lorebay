@@ -4,7 +4,7 @@
 jobs and migrations. `AccountStore` implements the Host's sign-in methods;
 `UsersFileAccounts` supplies the OSS password adapter. `AccountInbound` handles
 account creation, email, deletion and events in-process. `default_account_store`
-offers no sign-in; `default_sign_in_methods` exports password and device grants.
+provides database accounts; `default_sign_in_methods` exports password and device grants.
 `default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
 stores keyed address hashes. `state(&Parts)` needs `TokenVerifier` and
 `SignUpPolicy`. `profile_routes()` serves profile GET/PATCH under `profile`.

@@ -9,7 +9,7 @@ use axum::extract::FromRef;
 use axum::http::{Request, StatusCode};
 use axum::routing::get;
 use futures_util::future::BoxFuture;
-use lorebay_auth::{AuthState, NoAccounts};
+use lorebay_auth::{AuthState, default_account_store};
 use lorebay_config::SectionsError;
 use lorebay_core::{
     HostRequestKind, KindDecision, KindDecisionAsk, Refusal, RequestForm, RouteAsk, Write,
@@ -708,8 +708,9 @@ async fn start_refuses_users_file_without_its_account_map() {
     );
     assert!(!fixture.directory.path().join("refused").exists());
 
+    let account_store = default_account_store(&config.identity);
     let custom_store = Server::builder(config)
-        .account_store(Arc::new(NoAccounts))
+        .account_store(account_store)
         .build()
         .await
         .unwrap_err();

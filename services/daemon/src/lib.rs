@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::{Error, Result};
+use lorebay_core::{AuditLog, Unlimited};
 use lorebay_database::HostMigrations;
 use lorebay_server::{MigrationRefusal, Server, ServerCommand, ServerConfig};
 use url::Url;
@@ -15,11 +16,17 @@ pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
         config.users_file.is_none() || !config.server_admins.is_empty(),
         "This Lorebay server needs at least one Server admin in its configuration."
     );
-    Server::builder(config.clone())
+    let mut builder = Server::builder(config.clone())
         .command(command)
         .mcp_server_name("lorebayd")
         .migrations(HostMigrations::of::<migration::Migrator>())
-        .users_file_accounts(Arc::new(accounts::DaemonUsersFileAccounts))
+        .users_file_accounts(Arc::new(accounts::DaemonUsersFileAccounts));
+    if config.users_file.is_none() {
+        builder = builder.entitlements(Arc::new(entitlements::DaemonEntitlements(Unlimited::new(
+            AuditLog::from(config.audit),
+        ))));
+    }
+    builder
         .run()
         .await
         .map_err(|error| migration_failure(&config, error))
@@ -33,6 +40,11 @@ fn migration_failure(config: &ServerConfig, error: Error) -> Error {
 }
 
 fn earlier_schema_message(config: &ServerConfig) -> String {
+    let guidance = if config.users_file.is_some() {
+        "; the users file recreates the accounts."
+    } else {
+        "."
+    };
     if let Some(raw) = &config.database_url
         && !raw.expose().starts_with("sqlite:")
     {
@@ -41,14 +53,17 @@ fn earlier_schema_message(config: &ServerConfig) -> String {
             .map(|url| url.path().trim_start_matches('/').to_owned())
             .filter(|name| !name.is_empty());
         return database.map_or_else(
-            || "The Postgres database selected by database_url was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts.".to_owned(),
-            |name| format!("Postgres database {name} was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts."),
+            || format!("The Postgres database selected by database_url was written by an earlier release. Start with an empty Postgres database{guidance}"),
+            |name| format!("Postgres database {name} was written by an earlier release. Start with an empty Postgres database{guidance}"),
         );
     }
-    "The SQLite database selected by database_url was written by an earlier release. Start with an empty SQLite database; the users file recreates the accounts.".to_owned()
+    format!(
+        "The SQLite database selected by database_url was written by an earlier release. Start with an empty SQLite database{guidance}"
+    )
 }
 
 mod accounts;
+mod entitlements;
 #[expect(
     clippy::arbitrary_source_item_ordering,
     reason = "sea-orm-cli emits column enums in database column order"

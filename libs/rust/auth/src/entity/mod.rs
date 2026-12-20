@@ -4,6 +4,7 @@ pub mod account;
 pub mod account_change;
 pub mod account_deletion;
 pub mod account_identity;
+pub mod account_password;
 pub mod account_person;
 pub mod account_previous_email;
 pub mod agent;
