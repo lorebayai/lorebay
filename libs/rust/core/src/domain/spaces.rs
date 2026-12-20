@@ -277,13 +277,16 @@ async fn build_spaces(
                 namespace: namespace.clone(),
                 name: authorized.space.name,
                 about: authorized.space.about,
-                short_link: settings.short_links_released.then(|| {
-                    short_link_address(
-                        &settings.web_base,
-                        LinkKind::Space,
-                        &authorized.space.link_token,
-                    )
-                }),
+                short_link: settings
+                    .released
+                    .contains(crate::SHORT_LINKS_SURFACE)
+                    .then(|| {
+                        short_link_address(
+                            &settings.web_base,
+                            LinkKind::Space,
+                            &authorized.space.link_token,
+                        )
+                    }),
                 role: authorized.role,
                 space_role_cap: space_role_cap.clone(),
                 caller_person: caller_person.name.clone(),
@@ -1390,7 +1393,10 @@ pub async fn create_space_for_agent(
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
     if caller.tenant_kind == crate::TenantKind::Personal
-        && !state.settings().personal_spaces_released
+        && !state
+            .settings()
+            .released
+            .contains(crate::PERSONAL_SPACES_SURFACE)
     {
         return Err(SpaceError::FeatureUnsupported);
     }

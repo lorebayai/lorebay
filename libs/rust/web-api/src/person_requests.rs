@@ -1601,7 +1601,12 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     ApiQuery(query): ApiQuery<WaitingQuery>,
 ) -> Result<Json<NamespaceWaitingResponse>, ApiProblem> {
     if query.view.as_deref() == Some("inbox") {
-        if !state.library().settings().inbox_released {
+        if !state
+            .library()
+            .settings()
+            .released
+            .contains(lorebay_core::INBOX_SURFACE)
+        {
             return Err(lorebay_http::feature_unsupported("inbox").into());
         }
         if caller.is_agent() {

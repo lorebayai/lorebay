@@ -18,7 +18,7 @@ use lorebay_http::{
 };
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
-use lorebay_types::{Clock, HashKey, SystemClock};
+use lorebay_types::{Clock, HashKey, Released, Surface, SystemClock};
 
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
@@ -336,6 +336,11 @@ pub trait DatabaseTransactions: Send + Sync {
     -> BoxFuture<'_, InterfaceResult<()>>;
 }
 
+pub const PERSONAL_SPACES_SURFACE: Surface = Surface("personal_spaces");
+pub const INBOX_SURFACE: Surface = Surface("inbox");
+pub const SHORT_LINKS_SURFACE: Surface = Surface("short_links");
+pub const COMMENTS_SURFACE: Surface = Surface("comments");
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[non_exhaustive]
@@ -348,14 +353,8 @@ pub struct LibrarySettings {
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
     pub request_kinds: RequestKinds,
-    #[builder(default = false)]
-    pub personal_spaces_released: bool,
-    #[builder(default = false)]
-    pub inbox_released: bool,
-    #[builder(default = true)]
-    pub short_links_released: bool,
-    #[builder(default = false)]
-    pub comments_released: bool,
+    #[builder(default = Released::builder().surfaces(HashSet::from([SHORT_LINKS_SURFACE])).build())]
+    pub released: Released,
     pub public_url: String,
     pub web_base: String,
     pub mcp_path: String,
@@ -889,7 +888,9 @@ impl LibraryState {
         transaction: &DatabaseTransaction,
         caller: &Caller,
     ) -> InterfaceResult<bool> {
-        if caller.tenant_kind == TenantKind::Personal && !self.settings.personal_spaces_released {
+        if caller.tenant_kind == TenantKind::Personal
+            && !self.settings.released.contains(PERSONAL_SPACES_SURFACE)
+        {
             return Ok(false);
         }
         let sponsor = Caller {

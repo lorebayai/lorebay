@@ -293,7 +293,7 @@ pub(super) async fn waiting_words_input(
         .agent(agent)
         .host(settings.web_base.trim_end_matches('/'))
         .namespace(tenant.slug)
-        .inbox_released(settings.inbox_released)
+        .inbox_released(settings.released.contains(crate::INBOX_SURFACE))
         .build())
 }
 

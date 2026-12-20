@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::future::Future;
 use std::mem::take;
@@ -1349,7 +1349,14 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         .take()
         .unwrap_or_else(|| Duration::from_secs(14_400));
     LibrarySettings::builder()
-        .comments_released(true)
+        .released(
+            lorebay_types::Released::builder()
+                .surfaces(HashSet::from([
+                    lorebay_core::SHORT_LINKS_SURFACE,
+                    lorebay_core::COMMENTS_SURFACE,
+                ]))
+                .build(),
+        )
         .request_kinds(request_kinds)
         .task_timers(task_timers)
         .request_reminder(request_reminder)

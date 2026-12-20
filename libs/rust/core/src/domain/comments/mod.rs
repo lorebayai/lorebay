@@ -203,7 +203,7 @@ impl CommentRecordKind {
 }
 
 fn check_comment_caller(state: &LibraryState, caller: &Caller) -> Result<(), CommentError> {
-    if !state.settings().comments_released {
+    if !state.settings().released.contains(crate::COMMENTS_SURFACE) {
         return Err(CommentError::Unsupported);
     }
     caller.person()?;
