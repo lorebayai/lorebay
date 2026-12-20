@@ -293,6 +293,42 @@ async function targetNavigation(
   };
 }
 
+async function commentDestination(
+  namespace: string,
+  update: z.output<typeof getInboxUpdate.answer>,
+) {
+  if (update.kind !== "comment" || !update.space) return;
+  const scope = { namespace, space: update.space.slug };
+  const record =
+    update.records.find(({ kind }) => kind === "request") ?? update.records[0];
+  if (
+    !record ||
+    record.state === "Erased" ||
+    (!record.id && !(record.kind === "knowledge" && record.state === "Removed"))
+  )
+    return;
+  switch (record.kind) {
+    case "request":
+    case "task":
+      return routePath(record.kind, { ...scope, key: record.key });
+    case "file":
+      return routePath("file", { ...scope, path: record.key });
+    case "knowledge": {
+      try {
+        const entry = await call(getKnowledge, { ...scope, entry: record.key });
+        return routePath("knowledge", { ...scope, path: entry.path });
+      } catch (error) {
+        if (
+          error instanceof WebApiError &&
+          [402, 403, 404].includes(error.status)
+        )
+          return;
+        throw error;
+      }
+    }
+  }
+}
+
 export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
   "use server";
 
@@ -318,7 +354,10 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
                 throw error;
               },
             );
-      return { kind: "update" as const, update, navigation };
+      const destination = navigation
+        ? await commentDestination(scope.namespace, update)
+        : undefined;
+      return { kind: "update" as const, update, navigation, destination };
     }
     const row = await readFocusedRequest(scope.namespace, input.request);
     const canRead =

@@ -28,7 +28,7 @@ struct Mention<'a> {
     person: Option<Uuid>,
 }
 
-pub(super) fn decode_mentions(value: Option<&Value>) -> Result<Vec<Uuid>, CommentError> {
+pub(in crate::domain) fn decode_mentions(value: Option<&Value>) -> Result<Vec<Uuid>, CommentError> {
     Ok(value
         .map(|value| serde_json::from_value(value.clone()))
         .transpose()
@@ -272,6 +272,22 @@ fn scan(body: &str) -> Vec<Mention<'_>> {
             })
         })
         .collect()
+}
+
+pub(in crate::domain) fn expand_quote(body: &str, mentions: &HashMap<Uuid, String>) -> String {
+    let mut rendered = String::new();
+    let mut end = 0;
+    for token in scan(body) {
+        let Some(name) = token.person.and_then(|id| mentions.get(&id)) else {
+            continue;
+        };
+        rendered.push_str(&body[end..token.start]);
+        rendered.push('@');
+        rendered.push_str(name);
+        end = token.start + token.text.len();
+    }
+    rendered.push_str(&body[end..]);
+    rendered
 }
 
 fn rewrite(

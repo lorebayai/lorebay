@@ -192,7 +192,7 @@ async fn browser_get(server: &Server, tokens: &Value, path: &str) -> Result<Resp
         .await?)
 }
 
-struct Events {
+pub(super) struct Events {
     response: Response,
     buffer: String,
 }
@@ -217,7 +217,7 @@ impl Events {
         .await?
     }
 
-    async fn hint(&mut self, scope: &str, kind: &str) -> Result<Value> {
+    pub(super) async fn hint(&mut self, scope: &str, kind: &str) -> Result<Value> {
         timeout(Duration::from_secs(10), async {
             loop {
                 let frame = self.frame().await?;
@@ -243,7 +243,7 @@ impl Events {
     }
 }
 
-async fn events(server: &Server, tokens: &Value, path: &str) -> Result<Events> {
+pub(super) async fn events(server: &Server, tokens: &Value, path: &str) -> Result<Events> {
     let response = reqwest::Client::new()
         .get(format!("http://{}{path}", server.internal_listen_address))
         .header("Lorebay-Client-Address", "127.0.0.1")

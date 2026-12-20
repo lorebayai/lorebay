@@ -300,7 +300,7 @@ pub(crate) async fn list(
         space,
         unread: parsed.unread,
     };
-    let page = list_inbox_page(&state, &scope, &options)
+    let page = list_inbox_page(&state, &scope, &options, &library_caller)
         .await
         .map_err(|error| inbox_problem(error, "list Inbox updates"))?;
     Ok((no_store_headers(), Json(page)).into_response())
@@ -339,7 +339,7 @@ pub(crate) async fn show(
     .map_err(scope_problem)?;
     let account_id = Uuid::parse_str(caller.account_id())
         .map_err(|error| internal(&error, "read account ID"))?;
-    let detail = show_inbox_update(&state, &scope, account_id, &update)
+    let detail = show_inbox_update(&state, &scope, account_id, &update, &library_caller)
         .await
         .map_err(|error| inbox_problem(error, "read Inbox update"))?;
     Ok((no_store_headers(), Json(detail)).into_response())
@@ -379,7 +379,7 @@ pub(crate) async fn counts(
     .map_err(scope_problem)?;
     let account = Uuid::parse_str(caller.account_id())
         .map_err(|error| internal(&error, "read account ID"))?;
-    let unread = inbox_unread_for_scope(&state, &scope, account)
+    let unread = inbox_unread_for_scope(&state, &scope, account, &library_caller)
         .await
         .map_err(|error| inbox_problem(error, "count unread updates"))?;
     Ok(Json(CountsResponse { unread }))

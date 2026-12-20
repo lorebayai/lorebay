@@ -574,7 +574,39 @@ async fn readable_inbox_spaces(
     tenant_id: Uuid,
     person_id: Uuid,
 ) -> Result<(HashMap<Uuid, InboxSpace>, HashMap<String, Uuid>), DbErr> {
-    let rows: Vec<(Uuid, String, String)> = member::Entity::find()
+    let spaces = current_inbox_spaces(c, tenant_id, person_id).await?;
+    let retained_slugs = retained_space_slugs(c, tenant_id, &spaces).await?;
+    Ok((spaces, retained_slugs))
+}
+
+async fn current_inbox_spaces(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    person_id: Uuid,
+) -> Result<HashMap<Uuid, InboxSpace>, DbErr> {
+    let mut spaces = inbox_spaces(c, tenant_id, person_id, None).await?;
+    let scopes: Vec<_> = spaces
+        .keys()
+        .map(|&id| Scope::builder().kind(Space).id(id).build())
+        .collect();
+    for chunk in scopes.chunks(TOMBSTONE_BATCH) {
+        let erased = covering_tombstones(c, chunk)
+            .await
+            .map_err(|e| DbErr::Custom(e.to_string()))?;
+        for tombstone in erased {
+            spaces.remove(&tombstone.scope.id);
+        }
+    }
+    Ok(spaces)
+}
+
+pub(super) async fn inbox_spaces(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    person_id: Uuid,
+    candidates: Option<&[Uuid]>,
+) -> Result<HashMap<Uuid, InboxSpace>, DbErr> {
+    let mut query = member::Entity::find()
         .select_only()
         .columns([sp::Column::Id, sp::Column::Name])
         .column(spslug::Column::Slug)
@@ -585,28 +617,17 @@ async fn readable_inbox_spaces(
         .filter(member::Column::AgentId.is_null())
         .filter(member::Column::State.eq(MEMBER_ACTIVE_STATE))
         .filter(member::Column::RemovedAt.is_null())
-        .filter(spslug::Column::RetainedAt.is_null())
-        .into_tuple()
-        .all(c)
-        .await?;
-    let scopes: Vec<_> = rows
-        .iter()
-        .map(|(id, _, _)| Scope::builder().kind(Space).id(*id).build())
-        .collect();
-    let mut hidden = HashSet::new();
-    for chunk in scopes.chunks(TOMBSTONE_BATCH) {
-        let erased = covering_tombstones(c, chunk)
-            .await
-            .map_err(|e| DbErr::Custom(e.to_string()))?;
-        hidden.extend(erased.into_iter().map(|t| t.scope.id));
+        .filter(spslug::Column::RetainedAt.is_null());
+    if let Some(ids) = candidates {
+        query = query.filter(sp::Column::Id.is_in(ids.iter().copied()));
     }
-    let spaces: HashMap<Uuid, InboxSpace> = rows
+    Ok(query
+        .into_tuple::<(Uuid, String, String)>()
+        .all(c)
+        .await?
         .into_iter()
-        .filter(|(id, _, _)| !hidden.contains(id))
         .map(|(id, name, slug)| (id, InboxSpace { id, name, slug }))
-        .collect();
-    let retained_slugs = retained_space_slugs(c, tenant_id, &spaces).await?;
-    Ok((spaces, retained_slugs))
+        .collect())
 }
 
 async fn retained_space_slugs(
@@ -719,11 +740,6 @@ async fn read_inbox_knowledge(
         let title = removed_knowledge_title(c, tenant_id, target.id, deleted_at).await?;
         return Ok(Some(removed_fact("knowledge", key, title)));
     }
-    let state = if latest.is_some() {
-        "In force"
-    } else {
-        "Proposed"
-    };
     Ok(Some(InboxRecordFact {
         id: Some(target.id.to_string()),
         kind: Some("knowledge".into()),
@@ -733,7 +749,7 @@ async fn read_inbox_knowledge(
             &scope.tenant_slug,
             &space.slug,
         )),
-        state: Some(state.into()),
+        state: Some(inbox_knowledge_state(latest)),
         title: Some(display_name_or_derived(&path, display_name.as_deref())),
         key,
     }))
@@ -817,7 +833,7 @@ fn visible_space(scope: &InboxScope, tenant_id: Uuid, space_id: Uuid) -> Option<
         .flatten()
 }
 
-fn inbox_task_state(state: &str) -> String {
+pub(super) fn inbox_task_state(state: &str) -> String {
     match state {
         "canceled" => "Canceled".into(),
         "done" => "Done".into(),
@@ -829,11 +845,25 @@ fn inbox_task_state(state: &str) -> String {
     }
 }
 
-fn format_month_day(at: DateTime<FixedOffset>) -> String {
+pub(super) fn inbox_knowledge_state(latest: Option<i64>) -> String {
+    if latest.is_some() {
+        "In force"
+    } else {
+        "Proposed"
+    }
+    .into()
+}
+
+pub(super) fn format_month_day(at: DateTime<FixedOffset>) -> String {
     at.with_timezone(&Utc).format("%b %-d").to_string()
 }
 
-fn read_command(noun: &str, key: &str, namespace_slug: &str, space_slug: &str) -> String {
+pub(super) fn read_command(
+    noun: &str,
+    key: &str,
+    namespace_slug: &str,
+    space_slug: &str,
+) -> String {
     format!("lorebay {noun} show {key} --space {namespace_slug}/{space_slug}")
 }
 
@@ -844,7 +874,7 @@ fn key_only_fact(key: String) -> InboxRecordFact {
     }
 }
 
-fn erased_fact(kind: &str, key: String) -> InboxRecordFact {
+pub(super) fn erased_fact(kind: &str, key: String) -> InboxRecordFact {
     InboxRecordFact {
         key,
         kind: Some(kind.into()),
@@ -854,7 +884,7 @@ fn erased_fact(kind: &str, key: String) -> InboxRecordFact {
     }
 }
 
-fn removed_fact(kind: &str, key: String, title: String) -> InboxRecordFact {
+pub(super) fn removed_fact(kind: &str, key: String, title: String) -> InboxRecordFact {
     InboxRecordFact {
         key,
         kind: Some(kind.into()),

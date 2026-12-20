@@ -1,12 +1,17 @@
+use std::collections::HashMap;
+use std::slice::from_ref;
+
 use lorebay_core::{
-    Caller, Comment, CommentCall, CommentCallIds, CommentError, CommentRecordRef, CommentReplay,
-    CommentState, CommentTarget, KnowledgeChanges, KnowledgeEntry, KnowledgeError,
-    KnowledgeFilters, KnowledgeInputError, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
-    NewComment, NewKnowledgeEntry, PersonRequestContent, PersonRequestSource,
-    VersionedKnowledgeTarget, WriteOperation, add_comment, change_knowledge_entry,
-    comment_purge_functions, create_knowledge_entry, list_comments, list_knowledge,
-    prepare_comment_call, read_knowledge_entry, replay_comment, submit_person_requests,
+    AllowAll, Caller, Comment, CommentCall, CommentCallIds, CommentError, CommentNotificationRead,
+    CommentRecordRef, CommentReplay, CommentState, CommentTarget, KnowledgeChanges, KnowledgeEntry,
+    KnowledgeError, KnowledgeFilters, KnowledgeInputError, KnowledgeTarget, KnowledgeWriteOutcome,
+    LibraryState, NewComment, NewKnowledgeEntry, NotificationObjectKind, NotificationReadCandidate,
+    PersonRequestContent, PersonRequestSource, VersionedKnowledgeTarget, WriteOperation,
+    add_comment, change_knowledge_entry, comment_purge_functions, create_knowledge_entry,
+    delete_knowledge_entry, list_comments, list_knowledge, prepare_comment_call,
+    read_comment_notifications_in, read_knowledge_entry, replay_comment, submit_person_requests,
 };
+use lorebay_database::begin_read;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, KeyRange, PurgeClass, PurgeRequest, Scope, ScopeKind,
     erase,
@@ -16,7 +21,7 @@ use uuid::Uuid;
 
 use super::helpers::{
     Fixture, Gates, Pause, Records, SPACE, add_test_comment, assert_record_refs, next_pid, page,
-    test_comment_count, with_postgres, with_sqlite,
+    test_comment_count, wait_for_events, with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -153,6 +158,8 @@ async fn assert_version_erasure(fixture: &Fixture) {
     let old_reply = add_entry_comment(fixture, target, Some(first.number), 1).await;
     let surviving_reply = add_entry_comment(fixture, target, Some(first.number), 2).await;
     assert_eq!(test_comment_count(fixture, target).await, 3);
+    let candidates = mention_candidates(fixture).await;
+    assert_eq!(candidates.len(), 3);
     let scope = Scope {
         kind: ScopeKind::Version,
         id: first.version.unwrap().id.unwrap(),
@@ -165,17 +172,20 @@ async fn assert_version_erasure(fixture: &Fixture) {
     )
     .await;
     assert_erased_thread(fixture, target, &first, &surviving_reply).await;
-    let first_sweep = purge_version_comments(fixture, &scope, 1).await;
+    assert_reply_quote(fixture, &candidates, surviving_reply.id).await;
+    let first_sweep = purge_comments(fixture, &scope, ErasureCause::Deletion, 1).await;
     assert!(
         first_sweep
             .iter()
             .any(|key| key.ends_with(&old_reply.id.to_string()))
     );
     assert_erased_thread(fixture, target, &first, &surviving_reply).await;
-    let second_sweep = purge_version_comments(fixture, &scope, 1).await;
+    let second_sweep = purge_comments(fixture, &scope, ErasureCause::Deletion, 1).await;
     assert_eq!(second_sweep, vec![format!("comment:{}", first.id)]);
     assert_erased_thread(fixture, target, &first, &surviving_reply).await;
+    assert_reply_quote(fixture, &candidates, surviving_reply.id).await;
     assert_eq!(add_test_comment(fixture, target).await.number, 4);
+    assert_removed_and_erased_entry(fixture, &entry, &candidates, surviving_reply.id).await;
 }
 
 fn comment_target(record: CommentRecordRef<'_>) -> CommentTarget<'_> {
@@ -183,6 +193,125 @@ fn comment_target(record: CommentRecordRef<'_>) -> CommentTarget<'_> {
         space: SPACE,
         record,
     }
+}
+
+async fn assert_removed_and_erased_entry(
+    fixture: &Fixture,
+    entry: &KnowledgeEntry,
+    candidates: &[NotificationReadCandidate],
+    reply: Uuid,
+) {
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(
+                    KnowledgeTarget::from_reference(entry.key.clone()).unwrap(),
+                    2,
+                )
+                .unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let candidate = candidates
+        .iter()
+        .find(|candidate| candidate.id == reply)
+        .unwrap();
+    let read = read_mentions(fixture, from_ref(candidate))
+        .await
+        .remove(&reply)
+        .unwrap();
+    let removed = read.removal_tombstone.unwrap();
+    assert!(removed.starts_with("Removed by "));
+    assert_eq!(read.records[0].title.as_deref(), Some(removed.as_str()));
+    assert!(read.quote.is_some(), "Removal keeps the live comment");
+    let scope = Scope {
+        kind: ScopeKind::Record,
+        id: candidate.refs[1].1,
+    };
+    erase_comment_scope(
+        fixture,
+        &scope,
+        candidate.space_id.unwrap(),
+        ErasureCause::Erasure,
+    )
+    .await;
+    assert_erased_mention(fixture, candidate).await;
+    purge_comments(fixture, &scope, ErasureCause::Erasure, 99).await;
+    assert_erased_mention(fixture, candidate).await;
+}
+
+async fn assert_erased_mention(fixture: &Fixture, candidate: &NotificationReadCandidate) {
+    let read = &read_mentions(fixture, from_ref(candidate)).await[&candidate.id];
+    assert!(read.erased && read.quote.is_none() && read.link.is_none());
+    assert_eq!(read.records[0].state.as_deref(), Some("Erased"));
+    assert!(
+        read.records[0].id.is_none(),
+        "An erased record leaves only its key and tombstone"
+    );
+}
+
+async fn mention_candidates(fixture: &Fixture) -> Vec<NotificationReadCandidate> {
+    let events = wait_for_events(&fixture.database, 3, |event| event.kind == "comment.added")
+        .await
+        .unwrap();
+    events
+        .into_iter()
+        .filter(|event| event.kind == "comment.added")
+        .map(|event| {
+            let record = event.refs.record.unwrap();
+            let outer = event.refs.outermost.unwrap();
+            NotificationReadCandidate::builder()
+                .id(record.id)
+                .agent_id(None)
+                .event_id(Some(event.id))
+                .kind(NotificationObjectKind::Notice)
+                .refs(vec![(record.kind, record.id), (outer.kind, outer.id)])
+                .space_id(event.refs.space_id)
+                .type_key("comments.mentioned")
+                .build()
+        })
+        .collect()
+}
+
+async fn assert_reply_quote(
+    fixture: &Fixture,
+    candidates: &[NotificationReadCandidate],
+    reply: Uuid,
+) {
+    let result = read_mentions(fixture, candidates).await;
+    assert_eq!(
+        result.len(),
+        1,
+        "Tombstones hide a deleted version before and after purge"
+    );
+    assert!(
+        result[&reply]
+            .quote
+            .as_ref()
+            .is_some_and(|quote| quote == "Follow up on version 2, @alice.")
+    );
+}
+
+async fn read_mentions(
+    fixture: &Fixture,
+    candidates: &[NotificationReadCandidate],
+) -> HashMap<Uuid, CommentNotificationRead> {
+    let tx = begin_read(&fixture.database).await.unwrap();
+    read_comment_notifications_in(
+        &tx,
+        &fixture.person,
+        &AllowAll,
+        &"https://lorebay.example.com/".parse().unwrap(),
+        candidates,
+    )
+    .await
+    .unwrap()
 }
 
 async fn prepare_add(fixture: &Fixture, target: CommentTarget<'_>) -> CommentCallIds {
@@ -273,10 +402,15 @@ async fn assert_erased_thread(
     assert_eq!(visible.version.unwrap().number, 2);
 }
 
-async fn purge_version_comments(fixture: &Fixture, scope: &Scope, limit: u64) -> Vec<String> {
+async fn purge_comments(
+    fixture: &Fixture,
+    scope: &Scope,
+    cause: ErasureCause,
+    limit: u64,
+) -> Vec<String> {
     let function = comment_purge_functions()
         .into_iter()
-        .find(|f| f.scope_kind() == scope.kind && f.cause() == ErasureCause::Deletion)
+        .find(|f| f.scope_kind() == scope.kind && f.cause() == cause)
         .unwrap();
     let mut keys = Vec::new();
     let mut after = None;

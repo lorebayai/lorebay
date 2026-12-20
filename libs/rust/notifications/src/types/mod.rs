@@ -15,13 +15,14 @@ use url::Url;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::RequestFacts;
 use crate::email::action_url;
+use crate::{CommentNoticeFacts, RequestFacts};
 
 pub use kind::*;
 pub use registry::*;
 pub(crate) use requests::{
-    WAITING_KEY, is_question, is_request_type, is_waiting_question, stored_kind_word,
+    WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question,
+    stored_kind_word,
 };
 pub use setup_links::*;
 pub(crate) use spaces::SPACES_REMOVED;
@@ -43,6 +44,11 @@ pub trait TypeHandler: Send + Sync {
     /// The event's recipients this type writes for, when it takes only some of them.
     fn recipients(&self, _event: &Event) -> Option<BTreeSet<Uuid>> {
         None
+    }
+
+    /// The record indexed for deletion and purge.
+    fn record_id(&self, event: &Event) -> Option<Uuid> {
+        event.refs.record.as_ref().map(|record| record.id)
     }
 
     /// The agent the update is about, for the Inbox's agent filter and the agent's email hour.
@@ -219,6 +225,9 @@ pub struct RenderContext {
     /// What a request or reminder email states, read at send.
     #[builder(default = None)]
     pub request: Option<Box<RequestFacts>>,
+    /// The current authorized facts for a comment mention.
+    #[builder(default = None)]
+    pub comment: Option<Box<CommentNoticeFacts>>,
 }
 
 /// The text and optional action of an update or email.
@@ -410,6 +419,7 @@ pub fn core_types() -> Vec<NotificationType> {
     types.extend(spaces::types());
     types.extend(tasks::types());
     types.extend(knowledge::types());
+    types.extend(comments::types());
     types.extend(agents::types());
     types.extend(tokens::types());
     types.extend(requests::types());
@@ -435,6 +445,8 @@ pub fn with_moment_facts(
 
 mod account;
 mod agents;
+mod comments;
+pub(crate) use comments::COMMENT_MENTIONED;
 mod kind;
 mod knowledge;
 mod moments;

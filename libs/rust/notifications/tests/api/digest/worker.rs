@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::mem::take;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -17,11 +18,12 @@ use uuid::Uuid;
 use super::{add_member, run_digest, seed_schedule, update_zone};
 use crate::delivery::{TEST_ADDRESS, delivery_when, queue_mail};
 use crate::helpers::{
-    CapturingNotifier, TestClock, TestDatabase, run_worker, seed_directory, with_database,
-    worker_settings,
+    CapturingNotifier, TestClock, TestDatabase, released, run_worker, seed_directory,
+    with_database, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, account_event, fan_out, set_unavailable_kept_reader};
+use crate::types::comment_moment;
 use crate::unsubscribe::keys;
 
 const ACCOUNT: Uuid = Uuid::from_u128(1);
@@ -522,4 +524,113 @@ impl DigestSections for Sections {
             })
         })
     }
+}
+
+#[tokio::test]
+async fn digest_quotes_current_comment_words_up_to_three_hundred_characters() -> Result<()> {
+    with_database(async |db| {
+        let at = FLOOR.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(at));
+        let (directory, tenant, types) = mention_digest_input(db, &clock, at).await?;
+        seed_schedule(
+            db,
+            &clock,
+            ACCOUNT,
+            (8, "Europe/Berlin"),
+            DEFAULT_DIGEST_TIMER,
+        )
+        .await?;
+        clock.set(FIRST.parse()?);
+        run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let mut settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+        settings.released = released(&["comments"]);
+        let jobs = run_worker(db, TypeRegistry::new(types)?, settings).await?;
+        let result = namespace_digest(db, tenant).await;
+        jobs.stop().await;
+        assert_eq!(result?.state, DeliveryState::Sent);
+        let emails = notifier.emails();
+        let [email] = emails.as_slice() else {
+            anyhow::bail!("Expected one digest")
+        };
+        assert!(email.text.contains(&"é".repeat(300)));
+        assert!(!email.text.contains(&"é".repeat(301)));
+        assert!(email.text.contains("K-2") && email.text.contains("Erased"));
+        assert!(
+            !email.text.contains("K-4"),
+            "A deleted comment has no digest item"
+        );
+        assert!(
+            email
+                .html
+                .contains("href=\"https://lorebay.example.com/team/annual/knowledge/notes\"")
+        );
+        assert!(!email.html.contains(&format!(">{}</a>", "é".repeat(300))));
+        Ok(())
+    })
+    .await
+}
+
+async fn mention_digest_input(
+    db: &TestDatabase,
+    clock: &Arc<TestClock>,
+    at: DateTime<Utc>,
+) -> Result<(Directory, Uuid, Vec<NotificationType>)> {
+    let (template, mut directory) = fan_out(1)?;
+    let person = template.recipients[0];
+    let mut events = Vec::new();
+    for (key, erased, denied) in [
+        ("K-2", false, false),
+        ("K-3", true, false),
+        ("K-4", false, true),
+    ] {
+        let mut event = comment_moment("entry", key, person)?;
+        event.occurred_at = at;
+        let space = event.refs.space_id.context("missing comment space")?;
+        let actor = event
+            .actor
+            .as_ref()
+            .context("missing comment author")?
+            .person_id;
+        let result = if denied {
+            CurrentNotification::Denied
+        } else {
+            let comment = lorebay_notifications::CommentNoticeFacts {
+                quote: (!erased).then(|| "é".repeat(301)),
+                erased,
+                removal_tombstone: None,
+                records: vec![],
+                link: (!erased)
+                    .then(|| "https://lorebay.example.com/team/annual/knowledge/notes".parse())
+                    .transpose()?,
+            };
+            CurrentNotification::Ready(
+                NotificationFacts::builder()
+                    .names(BTreeMap::from([
+                        (space, "Annual plans".into()),
+                        (actor, "Sam".into()),
+                    ]))
+                    .comment(Some(Box::new(comment)))
+                    .build(),
+            )
+        };
+        directory.current_digest.insert((ACCOUNT, event.id), result);
+        events.push(event);
+    }
+    let tenant = events[0].tenant_id.context("missing comment tenant")?;
+    add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    directory
+        .digest_scopes
+        .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+    seed_directory(db, Some(tenant), &directory).await?;
+    let mut types = core_types();
+    let mention = types
+        .iter_mut()
+        .find(|notice| notice.key == "comments.mentioned")
+        .context("missing comment mention type")?;
+    // The usual fixture projects types with no gated surfaces. The worker uses the unchanged catalog.
+    mention.surface = None;
+    queue_mail(db, types, &directory, clock, &events).await?;
+    Ok((directory, tenant, core_types()))
 }

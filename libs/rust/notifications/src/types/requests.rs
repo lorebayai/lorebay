@@ -339,7 +339,10 @@ impl<'a> View<'a> {
         };
         let mut lines = vec![
             header,
-            format!("\"{}\"", truncate(&request.words, BODY_WORDS_LIMIT)),
+            format!(
+                "\"{}\"",
+                format_email_quote(&request.words, BODY_WORDS_LIMIT)
+            ),
         ];
         if self.kind == QUESTION && !request.options.is_empty() {
             lines.push(format!(
@@ -380,10 +383,10 @@ fn one_line(text: &str) -> String {
 
 /// The words on one line, cut after 80 characters.
 fn cut(words: &str) -> String {
-    truncate(&one_line(words), WORDS_LIMIT)
+    format_email_quote(&one_line(words), WORDS_LIMIT)
 }
 
-fn truncate(text: &str, limit: usize) -> String {
+pub(crate) fn format_email_quote(text: &str, limit: usize) -> String {
     if text.chars().count() > limit {
         let kept = text.chars().take(limit).collect::<String>();
         format!("{}…", kept.trim_end())

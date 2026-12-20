@@ -34,6 +34,7 @@ export const kindIcons = {
   Space: Layers,
   Org: Building2,
   Knowledge: BookOpen,
+  Comment: MessageSquare,
   Reply: MessageSquare,
   Security: Shield,
 };

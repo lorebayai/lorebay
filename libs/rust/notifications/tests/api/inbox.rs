@@ -235,6 +235,7 @@ async fn render_removal(
     (tenant, actor): (Uuid, Uuid),
 ) -> Result<Vec<String>> {
     let reader = NotificationReader {
+        caller: None,
         account_id: account,
         tenant_id: row.tenant_id,
         person_id: row.person_id,

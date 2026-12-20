@@ -13,8 +13,9 @@ use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     Category, Choice, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState,
     EmailClass, EmailPace, EmailRule, InboxQuery, InboxUpdate, NotificationClass,
-    NotificationFacts, NotificationType, RelayCopy, RowPlace, TypeRegistry, UpdateKind, core_types,
-    list_deliveries, list_inbox, mark_read, set_notification_preference, update_id,
+    NotificationConsumer, NotificationFacts, NotificationType, PipelineSettings,
+    RecipientDirectory, RelayCopy, RowPlace, TypeRegistry, UpdateKind, core_types, list_deliveries,
+    list_inbox, mark_read, set_notification_preference, update_id,
 };
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeFunction, PurgeRequest,
@@ -30,13 +31,14 @@ use super::delivery::{
 };
 use super::digest::{add_member, run_digest, seed_schedule};
 use super::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, append_positioned, run_worker, seed_directory,
-    seed_tenant_people, with_database, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, append_positioned, released, run_worker,
+    seed_directory, seed_tenant_people, with_database, worker_settings,
 };
 use super::inbox::inbox_query;
 use super::pipeline::{Directory, commit_part, fan_out, hints_for};
 use super::relay::{ACCOUNT, MARKER, PROMPT, RelayScenario, copies};
 use super::retention::sweep;
+use super::types::comment_moment;
 
 const ASKED: &str = "test.waiting_question";
 const NOTICE: &str = "test.space_notice";
@@ -211,6 +213,70 @@ async fn file_purge_removes_updates_naming_file() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn comment_mentions_hold_codes_across_file_and_proposal_purge_and_replay() -> Result<()> {
+    with_database(async |db| {
+        let (template, directory) = fan_out(1)?;
+        let tenant = template.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
+        let bus = Arc::new(InProcessLiveBus::default());
+        let registry = Arc::new(TypeRegistry::new(core_types())?);
+        let consumer = |surfaces| {
+            NotificationConsumer::new(
+                registry.clone(),
+                PipelineSettings::builder()
+                    .directory(Arc::new(directory.clone()) as Arc<dyn RecipientDirectory>)
+                    .bus(bus.clone() as Arc<dyn LiveBus>)
+                    .released(released(surfaces))
+                    .build(),
+            )
+        };
+        let account = Uuid::from_u128(1);
+        let mut held = Vec::new();
+        for (kind, key, scope_kind) in [
+            ("file", "F-2", ScopeKind::File),
+            ("proposal", "K-2", ScopeKind::Record),
+        ] {
+            let mut event = comment_moment(kind, key, template.recipients[0])?;
+            event.tenant_id = Some(tenant);
+            let record = Uuid::now_v7();
+            event.metadata.insert("record_id".into(), json!(record));
+            event.refs.outermost.as_mut().unwrap().id = Uuid::now_v7();
+            let [event]: [Event; 1] = append_positioned(&db.database, &[event])
+                .await?
+                .try_into()
+                .unwrap();
+            let scope = Scope {
+                kind: scope_kind,
+                id: record,
+            };
+            project_mention(db, &consumer(&[]), &event).await?;
+            assert!(inbox_events(db, account, tenant).await?.is_empty());
+            let enabled = consumer(&["comments"]);
+            project_mention(db, &enabled, &event).await?;
+            assert_eq!(inbox_events(db, account, tenant).await?, vec![event.id]);
+            held.extend(update_ids(db, &[account], tenant, &[event.id]).await?);
+            assert!(intent_sources(db, account).await?.is_empty());
+            delete_and_purge(db, &purges(bus.clone()), scope, Some(tenant)).await?;
+            project_mention(db, &enabled, &event).await?;
+            assert!(inbox_events(db, account, tenant).await?.is_empty());
+        }
+        assert_held_from_sweep(db, bus, &held).await?;
+        Ok(())
+    })
+    .await
+}
+
+async fn project_mention(
+    db: &TestDatabase,
+    consumer: &NotificationConsumer,
+    event: &Event,
+) -> Result<()> {
+    let read = consumer.read(&db.database, from_ref(event)).await?;
+    commit_part(&db.database, consumer, event, &read, None).await?;
+    Ok(())
 }
 
 #[tokio::test]

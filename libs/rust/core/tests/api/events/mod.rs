@@ -1,4 +1,6 @@
 use std::slice::from_ref;
+
+use anyhow::Result;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -8,18 +10,20 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, AgentFile, AgentFileError, COMMENT_ADDED, COMMENT_DELETED,
-    COMMENT_EDITED, Caller, CallerResolver, Comment, CommentCall, CommentEdit, CommentError,
-    CommentRecordRef, CommentReplay, CommentTarget, CreatedTask, Event, EventError, EventLog,
-    EventRetentionJob, EventScopes, EventWake, HandlerVersion, LibraryState, LinkAddress,
-    NewAgentFileLink, NewComment, OrgRole, PersonIdentities, Position, RecordRef, Refs, States,
-    TaskError, WriteOperation, add_comment, applied_position, delete_agent_file, delete_comment,
-    delete_task, edit_comment, event_scopes, finish_task, head_position, link_agent_file,
-    list_comments, parked_events, prepare_comment_call, read_events, read_space_file, read_task,
+    Actor, ActorChannel, ActorKind, AgentFile, AgentFileError, AllowAll, Allowance, COMMENT_ADDED,
+    COMMENT_DELETED, COMMENT_EDITED, CallContext, Caller, CallerPolicy, CallerResolver, Comment,
+    CommentCall, CommentEdit, CommentError, CommentRecordRef, CommentReplay, CommentTarget,
+    CreatedTask, Event, EventError, EventLog, EventRetentionJob, EventScopes, EventWake,
+    HandlerVersion, LibraryState, LinkAddress, NewAgentFileLink, NewComment,
+    NotificationObjectKind, NotificationReadCandidate, OrgRole, PersonIdentities, Position,
+    RecordRef, Refs, States, TaskError, WriteOperation, add_comment, applied_position,
+    delete_agent_file, delete_comment, delete_task, edit_comment, event_scopes, finish_task,
+    head_position, link_agent_file, list_comments, parked_events, prepare_comment_call,
+    read_comment_notifications_in, read_events, read_space_file, read_task,
     record_deletion_purge_functions, remove_position, replay_comment, retire_position,
     unapplied_parks,
 };
-use lorebay_database::{Backend, WriteError};
+use lorebay_database::{Backend, WriteError, begin_read};
 use lorebay_jobs::{InProcessLeases, LeaseKey, ProcessRole, RunMode};
 use lorebay_storage::{
     ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, covering_tombstones,
@@ -39,8 +43,8 @@ use self::harness::{
 };
 
 use super::helpers::{
-    Fixture, Gates, RefuseRead, RefuseReadForPerson, SPACE, TestCallerResolver, org_member, page,
-    state, target, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, RefuseReadForPerson, SPACE, TestCallerResolver, add_test_comment,
+    org_member, page, state, target, wait_for_events, with_postgres, with_sqlite,
 };
 
 pub(crate) use self::harness::{WAIT, eventually};
@@ -98,8 +102,104 @@ async fn assert_comment_policy_and_events(fixture: &Fixture) {
         .await
         .unwrap();
     assert_comment_events(fixture, &row, recipients).await;
+    let file_read = comment_candidate(fixture, CommentRecordRef::File(&file.key)).await;
+    assert_file_mention_sign_ins(fixture, &file_read).await;
+    let task_read = comment_candidate(fixture, CommentRecordRef::Result(&task.key)).await;
     assert_deletion_replay(fixture).await;
-    assert_deletion_tombstones(fixture, &task, &file, ids.record_id).await;
+    assert_deletion_tombstones(fixture, &task, &file, ids.record_id, [file_read, task_read]).await;
+}
+
+async fn comment_candidate(
+    fixture: &Fixture,
+    record: CommentRecordRef<'_>,
+) -> NotificationReadCandidate {
+    let comment = add_test_comment(
+        fixture,
+        CommentTarget {
+            space: SPACE,
+            record,
+        },
+    )
+    .await;
+    let matches = |event: &Event| {
+        event.kind == "comment.added"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == comment.id)
+    };
+    let event = wait_for_events(&fixture.database, 1, matches)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(matches)
+        .unwrap();
+    let outer = event.refs.outermost.unwrap();
+    NotificationReadCandidate::builder()
+        .id(comment.id)
+        .agent_id(None)
+        .event_id(Some(event.id))
+        .kind(NotificationObjectKind::Notice)
+        .refs(vec![("comment".into(), comment.id), (outer.kind, outer.id)])
+        .space_id(event.refs.space_id)
+        .type_key("comments.mentioned")
+        .build()
+}
+
+async fn assert_file_mention_sign_ins(fixture: &Fixture, candidate: &NotificationReadCandidate) {
+    let tx = begin_read(&fixture.database).await.unwrap();
+    let cli = Uuid::now_v7().to_string();
+    for (sign_in, visible) in [(Uuid::now_v7().to_string(), true), (cli.clone(), false)] {
+        let caller = Caller {
+            person_sign_in_id: Some(sign_in),
+            ..fixture.person.clone()
+        };
+        let got = read_comment_notifications_in(
+            &tx,
+            &caller,
+            &RefuseSignIn(&cli),
+            &"https://lorebay.example.com/".parse().unwrap(),
+            from_ref(candidate),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            got.contains_key(&candidate.id),
+            visible,
+            "The file policy applies to this sign-in"
+        );
+    }
+}
+
+struct RefuseSignIn<'a>(&'a str);
+
+impl CallerPolicy for RefuseSignIn<'_> {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        if call.caller.person_sign_in_id.as_deref() == Some(self.0) {
+            return Box::pin(async move {
+                RefuseRead {
+                    operation: "get_file",
+                    space_id: None,
+                }
+                .allow(tx, call)
+                .await
+            });
+        }
+        AllowAll.allow(tx, call)
+    }
 }
 
 async fn link_test_file(fixture: &Fixture, task: &CreatedTask) -> AgentFile {
@@ -234,7 +334,9 @@ async fn assert_deletion_tombstones(
     task: &CreatedTask,
     file: &AgentFile,
     task_id: Uuid,
+    candidates: [NotificationReadCandidate; 2],
 ) {
+    assert_mention_count(fixture, &candidates, 2).await;
     fixture
         .state
         .run_write(async |write| {
@@ -242,11 +344,13 @@ async fn assert_deletion_tombstones(
         })
         .await
         .unwrap();
+    assert_mention_count(fixture, &candidates, 1).await;
     fixture
         .state
         .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
         .await
         .unwrap();
+    assert_mention_count(fixture, &candidates, 0).await;
     let scopes = [
         Scope {
             kind: ScopeKind::File,
@@ -271,6 +375,28 @@ async fn assert_deletion_tombstones(
                 .any(|entry| entry.tombstone_ids.contains(&tombstone.id))
         );
     }
+}
+
+async fn assert_mention_count(
+    fixture: &Fixture,
+    candidates: &[NotificationReadCandidate],
+    expected: usize,
+) {
+    let tx = begin_read(&fixture.database).await.unwrap();
+    let reads = read_comment_notifications_in(
+        &tx,
+        &fixture.person,
+        &AllowAll,
+        &"https://lorebay.example.com/".parse().unwrap(),
+        candidates,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        reads.len(),
+        expected,
+        "A delete immediately hides the record's mentions"
+    );
 }
 
 struct MentionIdentities {

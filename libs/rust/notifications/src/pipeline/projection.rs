@@ -50,7 +50,7 @@ impl Projection {
                 outermost: event.refs.outermost.as_ref().map(compact_ref),
                 version: event.refs.version,
             }),
-            record_id: event.refs.record.as_ref().map(|record| record.id),
+            record_id: notice.handler.record_id(event),
             outermost_id: event.refs.outermost.as_ref().map(|record| record.id),
             space_id: event.refs.space_id,
         };

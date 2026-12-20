@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use lorebay_core::{BATCH_SIZE, FAN_OUT_PART};
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::extension::{postgres::PgExpr, sqlite::SqliteExpr};
 use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, JoinType, OnConflict, Query};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult, QueryFilter,
@@ -14,6 +15,7 @@ use crate::entity::notification::{ActiveModel, Column, Entity, Model};
 use crate::entity::notification_code::{Column as CodeColumn, Entity as CodeEntity};
 use crate::entity::notification_read::{Column as ReadColumn, Entity as ReadEntity};
 use crate::repository::notification_generation::active_generation;
+use crate::types::COMMENT_MENTIONED;
 use crate::{InboxQuery, SPACES_REMOVED};
 
 pub(crate) type UpdateCandidate = (Uuid, i32, Uuid);
@@ -288,6 +290,35 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         }
         Ok(accounts.into_iter().collect())
     }
+
+    pub(crate) async fn mention_accounts(
+        &self,
+        (tenant, record, comment): (Uuid, Uuid, Uuid),
+        after: Option<Uuid>,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let fields = Expr::col(Column::Fields);
+        let comment_id = if self.connection.get_database_backend() == DbBackend::Postgres {
+            PgExpr::cast_json_field(fields, "comment_id")
+        } else {
+            SqliteExpr::cast_json_field(fields, "comment_id")
+        };
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::AccountId)
+            .distinct()
+            .filter(Column::Generation.in_subquery(active_generation()))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::RecordId.eq(record))
+            .filter(Column::TypeKey.eq(COMMENT_MENTIONED))
+            .filter(comment_id.eq(comment.to_string()))
+            .order_by_asc(Column::AccountId)
+            .limit(FAN_OUT_PART as u64);
+        if let Some(after) = after {
+            query = query.filter(Column::AccountId.gt(after));
+        }
+        query.into_tuple().all(self.connection).await
+    }
+
     pub(crate) async fn inbox_batch(
         &self,
         q: &InboxBatchQuery<'_>,

@@ -541,6 +541,7 @@ fn relay_facts(agent: &str, decision: &str) -> Result<CurrentNotification> {
         text,
     };
     Ok(CurrentNotification::Ready(NotificationFacts {
+        comment: None,
         names: [(agent_id, agent.into()), (space_id, "Annual plans".into())]
             .into_iter()
             .collect(),

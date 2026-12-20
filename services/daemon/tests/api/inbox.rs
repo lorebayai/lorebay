@@ -445,7 +445,7 @@ async fn assert_inbox_tenant_isolation(server: &Server, bob: &str, task_code: &s
     Ok(())
 }
 
-async fn get_inbox(server: &Server, bearer: &str, path: &str) -> Result<Value> {
+pub(super) async fn get_inbox(server: &Server, bearer: &str, path: &str) -> Result<Value> {
     let res = server
         .internal(Method::GET, path, "127.0.0.1")
         .bearer_auth(bearer)
@@ -1071,7 +1071,7 @@ async fn post_mark_read(
     req.json(body).send().await.unwrap()
 }
 
-async fn mark_read_ok(
+pub(super) async fn mark_read_ok(
     server: &Server,
     bearer: &str,
     ns: &str,

@@ -199,6 +199,7 @@ impl BatchReads {
 
 pub(super) fn reader(row: &Model) -> NotificationReader {
     NotificationReader {
+        caller: None,
         account_id: row.recipient_id,
         tenant_id: row.tenant_id,
         person_id: row.person_id,
@@ -255,10 +256,15 @@ fn scoped_reads(settings: &DeliverySettings, rows: &[&Model]) -> Vec<ScopedRead>
     groups
         .into_iter()
         .map(|(scope, candidates)| {
-            let kept = kept_read(settings, scope, &candidates);
+            let kept = kept_read(settings, scope.clone(), &candidates);
             let directory = settings.directory.clone();
-            let current =
-                cached(async move { directory.read_notifications(&scope, &candidates).await.ok() });
+            let read_scope = scope.clone();
+            let current = cached(async move {
+                directory
+                    .read_notifications(&read_scope, &candidates)
+                    .await
+                    .ok()
+            });
             ScopedRead {
                 reader: scope,
                 current,

@@ -347,6 +347,7 @@ async fn prepare_digest(db: &TestDatabase) -> Result<(Arc<TestClock>, Uuid, Dire
     directory.digest_scopes.insert(
         (account, tenant),
         CurrentNotification::Ready(NotificationFacts {
+            comment: None,
             names: [(tenant, "Acme".into())].into_iter().collect(),
             ..NotificationFacts::default()
         }),

@@ -15,7 +15,7 @@ pub use record::refuse_request_comments;
 pub use replay::{check_comment_namespace, prepare_comment_call, replay_comment};
 pub use write::{add_comment, delete_comment, edit_comment};
 
-mod mentions;
+pub(super) mod mentions;
 mod purge;
 mod read;
 mod record;

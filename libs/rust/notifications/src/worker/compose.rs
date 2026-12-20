@@ -172,6 +172,7 @@ impl DeliveryWorker {
             names: facts.names,
             slugs,
             request: facts.request,
+            comment: facts.comment,
         }
     }
 
