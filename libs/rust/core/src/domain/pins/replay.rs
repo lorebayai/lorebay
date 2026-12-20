@@ -1,13 +1,14 @@
 use super::super::space_access::{
     AuthorizedSpace, READ_ROLES, check_caller_namespace, check_space,
 };
+use super::super::space_state::space_hold_at;
 use super::read::{kind_key, pin_places, render_pin, visible_pins};
 use super::target::Resolver;
 use super::{Pin, PinCallIds, PinError};
 use crate::repository::{PinLockRepository, PinRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, PINS_SURFACE,
-    SpaceAccessError, SpaceRole, WriteOperation,
+    CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationAccess, OperationHandle,
+    PINS_SURFACE, SpaceAccessError, SpaceRole, WriteOperation, space_of_target,
 };
 
 /// Checks the namespace before applying the person-only restriction.
@@ -16,12 +17,56 @@ pub async fn check_pin_namespace(
     caller: &Caller,
     namespace: &str,
 ) -> Result<(), PinError> {
+    check_pin_request(state, caller, namespace, None).await
+}
+
+/// Checks the namespace and lets Host policy rule on an agent's call before refusing it.
+pub async fn check_pin_call(
+    state: &LibraryState,
+    caller: &Caller,
+    namespace: &str,
+    operation: CallOperation,
+    space: &str,
+) -> Result<(), PinError> {
+    check_pin_request(
+        state,
+        caller,
+        namespace,
+        Some((operation, CallTarget::Space(space))),
+    )
+    .await
+}
+
+async fn check_pin_request(
+    state: &LibraryState,
+    caller: &Caller,
+    namespace: &str,
+    call: Option<(CallOperation, CallTarget<'_>)>,
+) -> Result<(), PinError> {
     state
         .run_server_read(async |handle| {
-            check_caller_namespace(handle.transaction(), caller, namespace)
+            let tx = handle.transaction();
+            check_caller_namespace(tx, caller, namespace)
                 .await
                 .map_err(SpaceAccessError::from)?;
-            check_pin_caller(state, caller)
+            if !state.settings().released.contains(PINS_SURFACE) {
+                return Err(PinError::Unsupported);
+            }
+            if let Some((operation, target)) = call.filter(|_| caller.is_agent()) {
+                let space = match operation {
+                    CallOperation::Write(_) => space_of_target(tx, caller, target).await?,
+                    CallOperation::Read(_) => None,
+                };
+                let context = CallContext::builder()
+                    .caller(caller)
+                    .operation(operation)
+                    .target(target)
+                    .space(space.as_ref())
+                    .build();
+                state.allow_caller_policy(tx, &context).await??;
+            }
+            caller.person()?;
+            Ok(())
         })
         .await
 }
@@ -168,12 +213,21 @@ async fn prepare(
                     space_ref: reference,
                 })
                 .await;
+                // A resolved identity can still replay a commit made before the archive or hold.
                 let target_id = match result {
-                    Err(error) if space.space.state == "archived" && error.problem().is_some() => {
-                        return Err(SpaceAccessError::Archived {
-                            space: space.space.name,
+                    Err(error) if error.problem().is_some() => {
+                        if space.space.state == "archived" {
+                            return Err(SpaceAccessError::Archived {
+                                space: space.space.name,
+                            }
+                            .into());
                         }
-                        .into());
+                        if let Some(hold) =
+                            space_hold_at(handle.transaction(), &space.space).await?
+                        {
+                            return Err(hold.refusal().into());
+                        }
+                        return Err(error);
                     }
                     other => other?,
                 };

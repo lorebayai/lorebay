@@ -186,7 +186,8 @@ fn attach_delivery_schemas(document: &mut OpenApi, routes: &[HostRoute]) {
             let Some(operation) = operation else {
                 continue;
             };
-            if !core_surfaces(path, method).contains(&"web_api") {
+            let surfaces = core_surfaces(path, method);
+            if !surfaces.contains(&"web_api") || surfaces.contains(&"pins") {
                 continue;
             }
             attach_operation_delivery(operation, &object_schemas);

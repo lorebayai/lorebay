@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -7,7 +7,7 @@ use crate::{AuthKind, RunningServer, TwoTenants};
 
 use super::archived::{PERSON_WRITES, ask_approval, person_body, state_change};
 use super::mcp::{arguments, rpc, tool};
-use super::routes::{Target, problem, read};
+use super::routes::{Target, created, problem, read};
 use super::{Ledger, text};
 
 const SPACE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
@@ -31,6 +31,16 @@ pub(super) async fn run(
         .host
         .mint_token(&target.owner, &target.namespace, AuthKind::AgentSignIn)
         .await?;
+    let pins = format!("{path}/pins");
+    let key = Uuid::now_v7().to_string();
+    let add_pin = || {
+        server
+            .request(Method::POST, &pins, Some(&target.owner.browser))
+            .header("Idempotency-Key", &key)
+            .json(&person_body("AddPin", fixture, target))
+            .send()
+    };
+    let pinned = created(add_pin().await?).await?;
     server
         .host
         .set_space_hold(&target.namespace.id, scope, Some((REASON, SENTENCE)))
@@ -44,6 +54,20 @@ pub(super) async fn run(
         ledger.insert(format!("case held_{operation}"));
     }
     let before = target.space_snapshot(server).await?;
+    ensure!(created(add_pin().await?).await? == pinned);
+    let missing_pin = || {
+        server
+            .request(Method::POST, &pins, Some(&target.owner.browser))
+            .json(&json!({"target":"K-999"}))
+    };
+    assert_hold_refusal(missing_pin().send().await?).await?;
+    assert_hold_refusal(
+        missing_pin()
+            .header("Idempotency-Key", Uuid::now_v7().to_string())
+            .send()
+            .await?,
+    )
+    .await?;
     refused_person_writes(server, fixture, target, &request, ledger).await?;
     refused_mcp(server, target, &joiner, ledger).await?;
     ensure!(
@@ -121,7 +145,10 @@ async fn refused_person_writes(
     ledger: &mut Ledger,
 ) -> Result<()> {
     for &(operation, method, suffix) in PERSON_WRITES {
-        if !matches!(operation, "ChangeSpace" | "RotateJoinCode") {
+        if !matches!(
+            operation,
+            "ChangeSpace" | "RotateJoinCode" | "AddPin" | "MovePin" | "RemovePin"
+        ) {
             continue;
         }
         let path = target.path(&format!("{SPACE}{suffix}"))?;
@@ -166,9 +193,13 @@ async fn refused_http(
         .json(&body)
         .send()
         .await?;
-    let refusal = problem(response, StatusCode::CONFLICT, "space.held")
+    assert_hold_refusal(response)
         .await
-        .with_context(|| format!("{method} {path}"))?;
+        .with_context(|| format!("{method} {path}"))
+}
+
+async fn assert_hold_refusal(response: Response) -> Result<()> {
+    let refusal = problem(response, StatusCode::CONFLICT, "space.held").await?;
     ensure!(
         refusal["detail"] == SENTENCE && refusal["reason"] == REASON && refusal["exit_code"] == 1,
         "{refusal}"

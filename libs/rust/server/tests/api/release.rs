@@ -1457,6 +1457,9 @@ async fn assert_config_documents(
             "{overrides} {url}"
         );
         assert_document_schemas(&document);
+        if surfaces_on(discovery, "web_api,pins") {
+            assert_pin_documents(&document);
+        }
         if surfaces_on(discovery, "web_api") {
             let start_properties =
                 document["components"]["schemas"]["NamedStartResponse"]["properties"]
@@ -1478,6 +1481,36 @@ async fn assert_config_documents(
                 assert_eq!(previous, &document);
             }
             previous = Some(document);
+        }
+    }
+}
+
+fn assert_pin_documents(document: &Value) {
+    let pins = "/v1/namespaces/{namespace}/spaces/{space}/pins";
+    for (suffix, method, status) in [
+        ("", "get", "200"),
+        ("", "post", "201"),
+        ("/{record}/move", "post", "200"),
+        ("/{record}", "delete", "200"),
+    ] {
+        let responses = &document["paths"][format!("{pins}{suffix}")][method]["responses"];
+        assert!(responses[status]["content"]["application/json"]["schema"]["$ref"].is_string());
+        for (status, code, applies) in [
+            ("400", "validation.malformed", method != "delete"),
+            ("413", "validation.payload_too_large", method == "post"),
+            ("415", "validation.unsupported_media_type", method == "post"),
+            ("500", "server.internal", true),
+            ("503", "server.timeout", true),
+            ("503", "idempotency.in_progress", method != "get"),
+        ] {
+            let description = responses[status]["description"]
+                .as_str()
+                .unwrap_or_default();
+            assert_eq!(
+                description.contains(code),
+                applies,
+                "{method} {suffix} {status} {code}"
+            );
         }
     }
 }

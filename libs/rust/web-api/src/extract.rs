@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request};
-use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
+use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    Caller, check_comment_namespace, check_pin_namespace,
+    Caller, WriteOperation, check_comment_namespace, check_pin_call,
     resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::{DEFAULT_BODY_LIMIT, malformed, payload_too_large, unsupported_media_type};
@@ -102,7 +102,16 @@ impl<S: WebApiState> FromRequestParts<S> for PinCaller {
         let namespace = params
             .get("namespace")
             .ok_or_else(|| ApiProblem::not_found().into_response())?;
-        check_pin_namespace(state.library(), &caller, namespace)
+        let space = params
+            .get("space")
+            .ok_or_else(|| ApiProblem::not_found().into_response())?;
+        let operation = match parts.method {
+            Method::POST if params.contains_key("record") => WriteOperation::MovePin.into(),
+            Method::POST => WriteOperation::AddPin.into(),
+            Method::DELETE => WriteOperation::RemovePin.into(),
+            _ => "list_pins".into(),
+        };
+        check_pin_call(state.library(), &caller, namespace, operation, space)
             .await
             .map_err(|error| ApiProblem::from(error).into_response())?;
         Ok(Self(caller))
