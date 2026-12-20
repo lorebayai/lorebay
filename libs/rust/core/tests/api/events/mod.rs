@@ -5,9 +5,13 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, EventError, EventLog, EventRetentionJob, EventScopes,
-    EventWake, HandlerVersion, Position, RecordRef, Refs, States, applied_position, event_scopes,
-    head_position, parked_events, read_events, remove_position, retire_position, unapplied_parks,
+    Actor, ActorChannel, ActorKind, COMMENT_ADDED, COMMENT_DELETED, COMMENT_EDITED, Comment,
+    CommentCall, CommentEdit, CommentError, CommentRecordRef, CommentReplay, CommentTarget, Event,
+    EventError, EventLog, EventRetentionJob, EventScopes, EventWake, HandlerVersion, NewComment,
+    Position, RecordRef, Refs, States, WriteOperation, add_comment, applied_position,
+    delete_comment, edit_comment, event_scopes, finish_task, head_position, list_comments,
+    parked_events, prepare_comment_call, read_events, remove_position, replay_comment,
+    retire_position, unapplied_parks,
 };
 use lorebay_database::{Backend, WriteError};
 use lorebay_jobs::{InProcessLeases, LeaseKey, ProcessRole, RunMode};
@@ -23,6 +27,11 @@ use self::harness::{
     start_observed, start_observed_with, wait_effects,
 };
 
+use super::helpers::{
+    Fixture, Gates, RefuseRead, SPACE, add_test_comment, page, target, wait_for_events,
+    with_postgres, with_sqlite,
+};
+
 pub(crate) use self::harness::{WAIT, eventually};
 
 mod committed_prefix;
@@ -33,6 +42,154 @@ mod recipients;
 mod registration;
 mod retention_publication;
 mod wake;
+
+#[tokio::test]
+async fn comment_record_read_policy_and_events_sqlite() {
+    with_sqlite(async |fixture, _| assert_comment_policy_and_events(fixture).await).await;
+}
+
+#[tokio::test]
+async fn comment_record_read_policy_and_events_postgres() {
+    with_postgres(assert_comment_policy_and_events).await;
+}
+
+async fn assert_comment_policy_and_events(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Review reconciliation").await;
+    fixture
+        .state
+        .run_write(async |write| {
+            finish_task(write, &fixture.agent, target(&task), super::ended()).await
+        })
+        .await
+        .unwrap();
+    let thread = CommentTarget {
+        space: SPACE,
+        record: CommentRecordRef::Result(&task.key),
+    };
+    assert_refused_read(fixture, thread).await;
+    let row = add_test_comment(fixture, thread).await;
+    edit_and_replay(fixture, thread, &row).await;
+    let ids = prepare_comment_call(
+        &fixture.state,
+        &fixture.person,
+        CommentCall {
+            target: thread,
+            operation: WriteOperation::DeleteComment,
+            number: Some(row.number),
+        },
+    )
+    .await
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| delete_comment(write, &fixture.person, thread, &ids).await)
+        .await
+        .unwrap();
+    let kinds = [
+        COMMENT_ADDED.name,
+        COMMENT_EDITED.name,
+        COMMENT_DELETED.name,
+    ];
+    let is_comment = |event: &lorebay_core::Event| kinds.contains(&event.kind.as_str());
+    let events = wait_for_events(&fixture.database, 3, is_comment)
+        .await
+        .unwrap();
+    let mut names = Vec::new();
+    for event in events.iter().filter(|event| is_comment(event)) {
+        names.push(event.kind.as_str());
+        assert_eq!(event.refs.record.as_ref().unwrap().id, row.id);
+        assert!(event.metadata.get("body").is_none());
+    }
+    assert_eq!(names, kinds);
+}
+
+async fn assert_refused_read(fixture: &Fixture, thread: CommentTarget<'_>) {
+    let ids = prepare_comment_call(
+        &fixture.state,
+        &fixture.person,
+        CommentCall {
+            target: thread,
+            operation: WriteOperation::AddComment,
+            number: None,
+        },
+    )
+    .await
+    .unwrap();
+    let refused = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_task",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let person = &fixture.person;
+    assert!(matches!(
+        list_comments(&refused, person, thread, page()).await,
+        Err(CommentError::NotFound)
+    ));
+    assert!(matches!(
+        refused
+            .run_write(async |write| {
+                add_comment(
+                    write,
+                    person,
+                    thread,
+                    NewComment::builder()
+                        .body("Keep the reconciliation.")
+                        .build(),
+                    &ids,
+                )
+                .await
+            })
+            .await,
+        Err(CommentError::NotFound)
+    ));
+}
+
+async fn edit_and_replay(fixture: &Fixture, thread: CommentTarget<'_>, row: &Comment) {
+    let person = &fixture.person;
+    let ids = prepare_comment_call(
+        &fixture.state,
+        person,
+        CommentCall {
+            target: thread,
+            operation: WriteOperation::EditComment,
+            number: Some(row.number),
+        },
+    )
+    .await
+    .unwrap();
+    let edit = CommentEdit {
+        number: row.number,
+        body: "Review the revised reconciliation.".to_owned(),
+    };
+    let changed = fixture
+        .state
+        .run_write(async |write| edit_comment(write, person, thread, edit.clone(), &ids).await)
+        .await
+        .unwrap()
+        .comment;
+    let identical = fixture
+        .state
+        .run_write(async |write| edit_comment(write, person, thread, edit.clone(), &ids).await)
+        .await
+        .unwrap()
+        .comment;
+    assert_eq!(identical.edited_at, changed.edited_at);
+    let replayed = replay_comment(
+        &fixture.state,
+        person,
+        CommentReplay {
+            target: thread,
+            operation: WriteOperation::AddComment,
+            comment_id: row.id,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(replayed.body, Some(edit.body));
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn append_rejects_ambiguous_scopes_and_rolls_back_the_write() {

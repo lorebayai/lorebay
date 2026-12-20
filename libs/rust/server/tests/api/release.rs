@@ -329,8 +329,8 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     sign_in sign_up recovery social_sign_in second_step sign_in_security
     profile notifications unsubscribe inbox me_tab
     live presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
-    agent_view agent_registry connector space_pages files_page space_settings personal_spaces";
-pub(super) const DEFAULT_OFF_SURFACES: &str = "personal_spaces";
+    agent_view agent_registry connector space_pages files_page space_settings comments personal_spaces";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
@@ -339,7 +339,7 @@ const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     home feed activity overview live_view goal_page goals_timeline goal_check_forms
     copy_done_condition achievement_requests template_suggestions step_up
     mutes space_order admin_links search_by_key search_by_name tokens server_settings
-    suggestions comments pins board goal_map returned_failed target_readings opened_signal";
+    suggestions pins board goal_map returned_failed target_readings opened_signal";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
     configuration_values(fixture, json!({"release": release}))
@@ -450,6 +450,7 @@ async fn unreleased_surface_answers_not_released() {
         )
         .await;
     }
+    assert_closed_comment_routes(&router).await;
     let denied = call(&router, "POST", "/api/v1/ref/closed", Some("bad")).await;
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(denied.headers()["www-authenticate"], "Bearer");
@@ -463,6 +464,21 @@ async fn unreleased_surface_answers_not_released() {
         .unwrap();
     assert_unsupported(router.oneshot(oversized).await.unwrap(), "personal_spaces").await;
     fixture.close().await;
+}
+
+async fn assert_closed_comment_routes(router: &Router) {
+    for record in ["files/F-1", "tasks/T-1"] {
+        let path = format!("/api/v1/namespaces/team/spaces/team/{record}/comments");
+        for (method, suffix) in [("GET", ""), ("POST", ""), ("PATCH", "/1"), ("DELETE", "/1")] {
+            assert_unsupported(
+                call(router, method, &format!("{path}{suffix}"), None).await,
+                "comments",
+            )
+            .await;
+        }
+        let head = call(router, "HEAD", &path, None).await;
+        assert_eq!(head.status(), StatusCode::NOT_IMPLEMENTED);
+    }
 }
 
 #[tokio::test]
@@ -1302,6 +1318,7 @@ async fn assert_release_documents() {
         json!({"cli_sign_in":false}),
         json!({"oauth":false}),
         json!({"inbox":false}),
+        json!({"comments":true}),
         json!({"audit_log":false}),
         json!({"live":false}),
         json!({"presence":false}),
@@ -1526,7 +1543,7 @@ fn assert_documented_outcome(
 }
 
 fn filled_path(path: &str) -> String {
-    let mut path = path.to_owned();
+    let mut path = path.replace("{comment}", "1");
     while let Some(start) = path.find('{') {
         let end = path[start..].find('}').unwrap() + start;
         path.replace_range(start..=end, "00000000-0000-7000-8000-000000000001");
@@ -1708,6 +1725,14 @@ post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review web_api publi
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify web_api public
 get /v1/namespaces/{namespace}/tasks web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments web_api,comments public 401
+post /v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments web_api,comments public 401
+patch /v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment} web_api,comments public 401
+delete /v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment} web_api,comments public 401
+get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments web_api,comments public 401
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments web_api,comments public 401
+patch /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment} web_api,comments public 401
+delete /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment} web_api,comments public 401
 get /v1/openapi.json api_reference public
 delete /v1/sign-in web_api public";
 

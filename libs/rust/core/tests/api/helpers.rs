@@ -16,20 +16,21 @@ use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AgentFileCompleted, AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AllowAll,
     Allowance, ApprovePersonalContextProposalResult, CallContext, CallOperation, Caller,
-    CallerError, CallerPolicy, CallerResolver, CheckpointAdded, CreatedTask, DatabaseTransactions,
-    DecidePersonalContextProposalInput, DeclinePersonalContextProposalResult,
-    DeletePersonalContextInput, DeletePersonalContextResult, Entitlements, FileAt, FileStreams,
-    GetPersonalContextResult, LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile,
-    NewAgentFileStore, NewCheckpoint, NewSpace, NewTenant, OperationWriteRecord, PageOptions,
-    PersonDetails, PersonError, PersonalContextAccess, PersonalContextAgentWriter,
-    PersonalContextError, PersonalContextJournal, ProposePersonalContextInput,
-    ProposePersonalContextResult, Refusal, RefusalKind, RemovalConfirmation,
-    SetPersonalContextInput, SetPersonalContextResult, Space, SpaceError, SpaceMemberError,
-    SpaceReference, SpaceRole, StorePart, StoreReport, TaskFilters, TaskInclude, TaskRead,
-    TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteRecord,
-    WriteScope, add_checkpoint, add_person, add_space_member, approve_personal_context_proposal,
-    create_space, create_task, create_tenant, decline_personal_context_proposal, delete_agent_file,
-    delete_personal_context, get_personal_context, personal_context_purge_function,
+    CallerError, CallerPolicy, CallerResolver, CheckpointAdded, Comment, CommentCall,
+    CommentTarget, CreatedTask, DatabaseTransactions, DecidePersonalContextProposalInput,
+    DeclinePersonalContextProposalResult, DeletePersonalContextInput, DeletePersonalContextResult,
+    Entitlements, FileAt, FileStreams, GetPersonalContextResult, LibraryInterfaces,
+    LibrarySettings, LibraryState, NewAgentFile, NewAgentFileStore, NewCheckpoint, NewComment,
+    NewSpace, NewTenant, OperationWriteRecord, PageOptions, PersonDetails, PersonError,
+    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextError,
+    PersonalContextJournal, ProposePersonalContextInput, ProposePersonalContextResult, Refusal,
+    RefusalKind, RemovalConfirmation, SetPersonalContextInput, SetPersonalContextResult, Space,
+    SpaceError, SpaceMemberError, SpaceReference, SpaceRole, StorePart, StoreReport, TaskFilters,
+    TaskInclude, TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind,
+    Write, WriteOperation, WriteRecord, WriteScope, add_checkpoint, add_comment, add_person,
+    add_space_member, approve_personal_context_proposal, create_space, create_task, create_tenant,
+    decline_personal_context_proposal, delete_agent_file, delete_personal_context,
+    get_personal_context, list_comments, personal_context_purge_function, prepare_comment_call,
     propose_personal_context, put_agent_file_part, read_task, remove_person,
     remove_space_member_in, report_agent_file, set_personal_context, space_of_target,
     start_agent_file_store,
@@ -1348,6 +1349,7 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         .take()
         .unwrap_or_else(|| Duration::from_secs(14_400));
     LibrarySettings::builder()
+        .comments_released(true)
         .request_kinds(request_kinds)
         .task_timers(task_timers)
         .request_reminder(request_reminder)
@@ -1509,4 +1511,42 @@ async fn with_blob_store(backend: &str, kind: &str, run: &impl AsyncFn(&StoreFix
     if let Err(cause) = result {
         resume_unwind(cause);
     }
+}
+
+pub(super) async fn add_test_comment(fixture: &Fixture, to: CommentTarget<'_>) -> Comment {
+    let ids = prepare_comment_call(
+        &fixture.state,
+        &fixture.person,
+        CommentCall {
+            target: to,
+            operation: WriteOperation::AddComment,
+            number: None,
+        },
+    )
+    .await
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_comment(
+                write,
+                &fixture.person,
+                to,
+                NewComment::builder()
+                    .body("Review the final reconciliation.")
+                    .build(),
+                &ids,
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .comment
+}
+
+pub(super) async fn test_comment_count(fixture: &Fixture, to: CommentTarget<'_>) -> u64 {
+    list_comments(&fixture.state, &fixture.person, to, page())
+        .await
+        .unwrap()
+        .count
 }

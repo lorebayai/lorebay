@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use super::agent_files::{agent_file_refs, link_person_names};
 use super::agent_names::{agent_name, agent_names};
+use super::comments::lock_task_comment_threads;
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
 use super::pagination::{
@@ -48,9 +49,10 @@ use crate::entity::{
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{
-    AgentArrivalRepository, AgentFileRepository, CheckpointRepository, NamespaceTaskAfter,
-    NamespaceTaskQuery, PersonRequestRepository, RequestAssignmentRepository, SpaceRepository,
-    TaskListFilter, TaskRepository, TaskResultRepository, TaskVerdictRepository,
+    AgentArrivalRepository, AgentFileRepository, CheckpointRepository, CommentRepository,
+    CommentTargetRepository, NamespaceTaskAfter, NamespaceTaskQuery, PersonRequestRepository,
+    RequestAssignmentRepository, SpaceRepository, TaskListFilter, TaskRepository,
+    TaskResultRepository, TaskVerdictRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
@@ -856,7 +858,12 @@ pub async fn delete_task(
         .begin_operation(caller, WriteOperation::DeleteTask, target.into())
         .await??;
     caller.person()?;
-    let task = check_task(write.access(), caller, target.check(TaskAction::Delete)).await?;
+    let check = target.check(TaskAction::Delete);
+    let locked_task = lock_task_comment_threads(write, caller, check).await?;
+    let task = check_task(write.access(), caller, check).await?;
+    if locked_task != Some(task.id) {
+        return Err(TaskError::NotFound);
+    }
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let transaction = write.transaction();
     let files_repo = AgentFileRepository::builder()
@@ -898,6 +905,16 @@ async fn delete_task_records(
     tenant_id: Uuid,
     task_id: Uuid,
 ) -> Result<Vec<Uuid>, TaskError> {
+    CommentRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_outer(tenant_id, task_id)
+        .await?;
+    CommentTargetRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_outer(tenant_id, task_id)
+        .await?;
     CheckpointRepository::builder()
         .connection(transaction)
         .build()
@@ -1624,6 +1641,19 @@ async fn load_single_task_result(
     tenant_id: &str,
     task: &task::Model,
 ) -> Result<Option<TaskResult>, TaskError> {
+    let row = current_result_row(transaction, task).await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let mut hydrated =
+        hydrate_task_results(transaction, tenant_id, task, from_ref(&row), None).await?;
+    Ok(hydrated.remove(&row.id))
+}
+
+pub(super) async fn current_result_row(
+    transaction: &DatabaseTransaction,
+    task: &task::Model,
+) -> Result<Option<space_task_result::Model>, DbErr> {
     let result_repo = TaskResultRepository::builder()
         .connection(transaction)
         .build();
@@ -1648,12 +1678,7 @@ async fn load_single_task_result(
     } else {
         result_repo.by_task_version(task.id, 0).await?
     };
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let mut hydrated =
-        hydrate_task_results(transaction, tenant_id, task, from_ref(&row), None).await?;
-    Ok(hydrated.remove(&row.id))
+    Ok(row)
 }
 
 fn waiting_request_records(
@@ -1721,9 +1746,18 @@ pub(super) async fn task_in_space(
 ) -> Result<task::Model, TaskError> {
     let access = OperationAccess::Read(handle);
     let authorized = check_space(access, caller, space, READ_ROLES).await?;
-    resolve_task(handle.transaction(), caller, Some(&authorized.space), task)
+    task_in_resolved_space(handle.transaction(), caller, &authorized.space, task).await
+}
+
+pub(super) async fn task_in_resolved_space(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space: &space::Model,
+    task: &str,
+) -> Result<task::Model, TaskError> {
+    resolve_task(transaction, caller, Some(space), task)
         .await?
-        .filter(|found| found.space_id == authorized.space.id)
+        .filter(|found| found.space_id == space.id)
         .ok_or(TaskError::NotFound)
 }
 

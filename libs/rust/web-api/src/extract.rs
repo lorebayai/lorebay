@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use lorebay_core::{Caller, resolve_caller_namespace as read_namespace};
+use lorebay_core::{Caller, check_comment_namespace, resolve_caller_namespace as read_namespace};
 use lorebay_http::{DEFAULT_BODY_LIMIT, malformed, payload_too_large, unsupported_media_type};
 use serde::de::DeserializeOwned;
 
@@ -17,6 +17,10 @@ use crate::{ApiCaller, WebApiState};
 /// The caller, once `{namespace}` resolves to its own tenant; anything else is 404 `not_found.generic`.
 #[derive(Clone, Debug)]
 pub(crate) struct NamespaceCaller(pub Caller);
+
+/// A verified person in the named namespace.
+#[derive(Clone, Debug)]
+pub(crate) struct CommentCaller(pub Caller);
 
 /// A path whose segments don't parse is 404 `not_found.generic`.
 #[derive(Clone, Debug)]
@@ -54,6 +58,26 @@ impl<S: WebApiState> FromRequestParts<S> for NamespaceCaller {
         {
             return Err(ApiProblem::from(notice.into_refusal()).into_response());
         }
+        Ok(Self(caller))
+    }
+}
+
+impl<S: WebApiState> FromRequestParts<S> for CommentCaller {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        let ApiCaller(caller) = ApiCaller::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let ApiPath(params) = ApiPath::<HashMap<String, String>>::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let namespace = params
+            .get("namespace")
+            .ok_or_else(|| ApiProblem::not_found().into_response())?;
+        check_comment_namespace(state.library(), &caller, namespace)
+            .await
+            .map_err(|error| ApiProblem::from(error).into_response())?;
         Ok(Self(caller))
     }
 }

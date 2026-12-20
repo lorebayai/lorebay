@@ -59,6 +59,18 @@ pub const SPACE_JOIN_CODE_ROTATED: EventKind = EventKind {
     name: "space.join_code_rotated",
     version: 1,
 };
+pub const COMMENT_ADDED: EventKind = EventKind {
+    name: "comment.added",
+    version: 1,
+};
+pub const COMMENT_DELETED: EventKind = EventKind {
+    name: "comment.deleted",
+    version: 1,
+};
+pub const COMMENT_EDITED: EventKind = EventKind {
+    name: "comment.edited",
+    version: 1,
+};
 /// `LinkFile`: an external link recorded on a task.
 pub const FILE_LINKED: EventKind = EventKind {
     name: "file.linked",
@@ -280,6 +292,9 @@ const CORE_KINDS: &[EventKind] = &[
     MEMBER_JOINED,
     AGENT_REMOVED,
     SPACE_JOIN_CODE_ROTATED,
+    COMMENT_ADDED,
+    COMMENT_DELETED,
+    COMMENT_EDITED,
     FILE_LINKED,
     FILE_STORE_ENDED,
     FILE_UPLOADED,
@@ -350,6 +365,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
+        WriteOperation::AddComment => "AddComment",
         WriteOperation::AddMember => "AddMember",
         WriteOperation::AddPerson => "AddPerson",
         WriteOperation::AddRequestReminders => "AddRequestReminders",
@@ -385,6 +401,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeclineTask => "DeclineTask",
         WriteOperation::DeleteAccount => "DeleteAccount",
         WriteOperation::DeleteAgentFile => "DeleteAgentFile",
+        WriteOperation::DeleteComment => "DeleteComment",
         WriteOperation::DeleteExpiredAuthorizationCodes => "DeleteExpiredAuthorizationCodes",
         WriteOperation::DeleteExpiredConsentHandOffs => "DeleteExpiredConsentHandOffs",
         WriteOperation::DeleteExpiredDeviceSignInRequests => "DeleteExpiredDeviceSignInRequests",
@@ -398,6 +415,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeleteUnusedClients => "DeleteUnusedClients",
         WriteOperation::DisconnectAgent => "DisconnectAgent",
         WriteOperation::DisconnectSignIn => "DisconnectSignIn",
+        WriteOperation::EditComment => "EditComment",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
         WriteOperation::JoinSpace => "JoinSpace",
@@ -443,6 +461,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::RecordSpaceContextDelivery => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
+        WriteOperation::AddComment => Some(COMMENT_ADDED),
         WriteOperation::AddMember => Some(MEMBER_ADDED),
         WriteOperation::AddPerson => Some(PERSON_ADDED),
         WriteOperation::AddRequestReminders => Some(REQUEST_REMINDER_DUE),
@@ -476,6 +495,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DeclineTask => Some(TASK_DECLINED),
         WriteOperation::DeleteAccount => None,
         WriteOperation::DeleteAgentFile => Some(FILE_VERSION_DELETED),
+        WriteOperation::DeleteComment => Some(COMMENT_DELETED),
         WriteOperation::DeleteExpiredAuthorizationCodes => None,
         WriteOperation::DeleteExpiredConsentHandOffs => None,
         WriteOperation::DeleteExpiredDeviceSignInRequests => None,
@@ -489,6 +509,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DeleteUnusedClients => None,
         WriteOperation::DisconnectAgent => None,
         WriteOperation::DisconnectSignIn => None,
+        WriteOperation::EditComment => Some(COMMENT_EDITED),
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
         WriteOperation::FinishTask => Some(TASK_FINISHED),
         WriteOperation::JoinSpace => None,
@@ -590,6 +611,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         WriteOperation::DeclineAgent => Some(MEMBER_REMOVED),
         WriteOperation::AcceptTask
         | WriteOperation::AddCheckpoint
+        | WriteOperation::AddComment
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
         | WriteOperation::AddRequestReminders
@@ -629,6 +651,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeclineTask
         | WriteOperation::DeleteAccount
         | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteComment
         | WriteOperation::DeleteExpiredAuthorizationCodes
         | WriteOperation::DeleteExpiredConsentHandOffs
         | WriteOperation::DeleteExpiredDeviceSignInRequests
@@ -642,6 +665,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeleteUnusedClients
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
+        | WriteOperation::EditComment
         | WriteOperation::EndAbandonedStores
         | WriteOperation::FinishTask
         | WriteOperation::JoinSpace

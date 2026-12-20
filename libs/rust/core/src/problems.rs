@@ -4,7 +4,7 @@ use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
 use serde_json::json;
 
 use crate::{
-    AgentMembershipError, CallerError, KnowledgeError, PersonalContextError,
+    AgentMembershipError, CallerError, CommentError, KnowledgeError, PersonalContextError,
     PersonalContextSharePreview, RefusalKind, SpaceAccessError, SpaceRoleCapError,
     SpaceRoleCapPreview, TenantError,
 };
@@ -53,6 +53,46 @@ impl CallerError {
             );
         }
         problem
+    }
+}
+
+impl CommentError {
+    /// The common comment refusal document. Database failures use the host's error mapper.
+    pub fn problem(&self) -> Option<Problem> {
+        let detail = self.to_string();
+        let problem = match self {
+            Self::Access(error) => return error.problem(),
+            Self::Blank => join_validation("body", "required", detail),
+            Self::Caller(error) => error.problem(),
+            Self::Database(_) | Self::Internal(_) => return None,
+            Self::InvalidCursor => join_validation(
+                "cursor",
+                "invalid",
+                "Send a cursor this list returned.".to_owned(),
+            ),
+            Self::NotAuthor { .. } => {
+                refusal("comment.not_author", 403, "Comment author only", 1, detail)
+            }
+            Self::NotFound => refusal("not_found.generic", 404, "Not found", 4, detail),
+            Self::NotOffered => refusal(
+                "comment.not_offered",
+                422,
+                "Comments unavailable",
+                2,
+                detail,
+            ),
+            Self::Nul => join_validation("body", "invalid", detail),
+            Self::TooLong { .. } => refusal("comment.too_long", 403, "Comment too long", 1, detail),
+            Self::Unsupported => lorebay_http::feature_unsupported("comments"),
+            Self::ViewerWrite { .. } => refusal(
+                "access.role_not_allowed",
+                403,
+                "Role not allowed",
+                1,
+                detail,
+            ),
+        };
+        Some(problem)
     }
 }
 

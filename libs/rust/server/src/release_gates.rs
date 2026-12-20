@@ -68,5 +68,6 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("space_pages"), true),
     (Surface("files_page"), true),
     (Surface("space_settings"), true),
+    (Surface("comments"), false),
     (Surface("personal_spaces"), false),
 ];

@@ -242,6 +242,9 @@ impl Entitlements for AllowAll {
             | WriteOperation::CompleteAgentFile
             | WriteOperation::CreateAccount
             | WriteOperation::CreateCliSignIn
+            | WriteOperation::AddComment
+            | WriteOperation::DeleteComment
+            | WriteOperation::EditComment
             | WriteOperation::CreateKnowledgeEntry
             | WriteOperation::CreateSession
             | WriteOperation::CreateSetupLink

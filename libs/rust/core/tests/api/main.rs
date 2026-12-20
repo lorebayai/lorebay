@@ -469,64 +469,94 @@ async fn assert_keyword_search_matches(fixture: &helpers::Fixture) {
 
 #[tokio::test]
 async fn delete_task_keeps_rows_and_files_when_product_rolls_back() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Rolled back task deletion").await;
-        let id = task.task_id.expose();
-        let title = helpers::title("Queued child");
-        let child = fixture
-            .state
-            .run_write(async |write| plan_task(write, &fixture.agent, SPACE, id, title).await)
-            .await
-            .unwrap();
-        let checkpoint = append(&fixture.state, &fixture.agent, &task, "Kept").await;
-        let registration = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
-        let agent_file = helpers::finish_registration(fixture, &task, registration).await;
+    with_postgres(assert_comment_delete_rollback).await;
+}
 
-        let outcome: anyhow::Result<()> = fixture
-            .state
-            .run_write(async |write| {
-                delete_task(write, &fixture.person, target(&task)).await?;
-                anyhow::bail!("product deliberately abandoned the write");
-            })
-            .await;
-        assert_eq!(
-            outcome.unwrap_err().to_string(),
-            "product deliberately abandoned the write"
-        );
+#[tokio::test]
+async fn delete_task_keeps_rows_and_files_when_product_rolls_back_sqlite() {
+    helpers::with_sqlite(async |fixture, _| assert_comment_delete_rollback(fixture).await).await;
+}
 
-        let read = read_task(
-            &fixture.state,
-            &fixture.person,
-            SPACE,
-            &task.key,
-            Some(TaskInclude::Outline(page())),
-        )
+#[expect(
+    clippy::too_many_lines,
+    reason = "the same rollback protects the task, files, and comments"
+)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "fixture assertions must fail the rollback scenario"
+)]
+async fn assert_comment_delete_rollback(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Rolled back task deletion").await;
+    let id = task.task_id.expose();
+    let title = helpers::title("Queued child");
+    let child = fixture
+        .state
+        .run_write(async |write| plan_task(write, &fixture.agent, SPACE, id, title).await)
         .await
         .unwrap();
-        let parent = fixture.read(&child).await.task.parent.unwrap();
-        assert_eq!(parent.task_id.expose(), task.task_id.expose());
-        assert_eq!(read.task.key, task.key);
-        let outline = read.outline.unwrap();
-        assert_eq!(outline.items[0].at, checkpoint.checkpoint.at);
-        assert_eq!(outline.items[0].headline, "Kept");
-        assert_eq!(read.files[0].key, agent_file.key);
-        let content = read_agent_file_content(
-            &fixture.state,
-            &fixture.streams,
-            &fixture.person,
-            FileContentRead {
-                space: SPACE,
-                key: &agent_file.key,
-                range: None,
-                version: None,
-            },
-        )
+    let checkpoint = append(&fixture.state, &fixture.agent, &task, "Kept").await;
+    let registration = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
+    let agent_file = helpers::finish_registration(fixture, &task, registration).await;
+    let thread = lorebay_core::CommentTarget {
+        space: SPACE,
+        record: lorebay_core::CommentRecordRef::File(&agent_file.key),
+    };
+    helpers::add_test_comment(fixture, thread).await;
+
+    let outcome: anyhow::Result<()> = fixture
+        .state
+        .run_write(async |write| {
+            delete_task(write, &fixture.person, target(&task)).await?;
+            anyhow::bail!("product deliberately abandoned the write");
+        })
+        .await;
+    assert_eq!(
+        outcome.unwrap_err().to_string(),
+        "product deliberately abandoned the write"
+    );
+
+    let read = read_task(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &task.key,
+        Some(TaskInclude::Outline(page())),
+    )
+    .await
+    .unwrap();
+    let parent = fixture.read(&child).await.task.parent.unwrap();
+    assert_eq!(parent.task_id.expose(), task.task_id.expose());
+    assert_eq!(read.task.key, task.key);
+    let outline = read.outline.unwrap();
+    assert_eq!(outline.items[0].at, checkpoint.checkpoint.at);
+    assert_eq!(outline.items[0].headline, "Kept");
+    assert_eq!(read.files[0].key, agent_file.key);
+    let content = read_agent_file_content(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.person,
+        FileContentRead {
+            space: SPACE,
+            key: &agent_file.key,
+            range: None,
+            version: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(agent_file_stores::support::bytes(content).await, b"result");
+
+    assert_eq!(helpers::test_comment_count(fixture, thread).await, 1);
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
         .await
         .unwrap();
-        assert_eq!(agent_file_stores::support::bytes(content).await, b"result");
-    })
-    .await;
+    let error = lorebay_core::list_comments(&fixture.state, &fixture.person, thread, page())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, lorebay_core::CommentError::NotFound));
 }
 
 #[tokio::test]

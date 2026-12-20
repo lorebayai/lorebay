@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::agent_file_links::parse_link_audience;
 use super::agent_file_stores::schedule_deleted_file_purge;
 use super::agent_names::{agent_name, agent_names};
+use super::comments::lock_task_comment_threads;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
@@ -27,7 +28,10 @@ use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::{space, space_agent_file as agent_file, space_task as task};
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
-use crate::repository::{AgentFileRepository, MemberRepository, SpaceRepository, TaskRepository};
+use crate::repository::{
+    AgentFileRepository, CommentRecordKey, CommentRepository, CommentTargetRepository,
+    MemberRepository, SpaceRepository, TaskRepository,
+};
 use crate::{
     AgentFileRole, Caller, FreedBytes, OperationHandle, TenantError, TextSanitizer, Write,
     WriteOperation,
@@ -293,12 +297,12 @@ pub async fn delete_agent_file(
         .begin_operation(caller, WriteOperation::DeleteAgentFile, target.into())
         .await??;
     caller.person()?;
-    let task = check_task(
-        write.access(),
-        caller,
-        target.check(TaskAction::DeleteAgentFile),
-    )
-    .await?;
+    let check = target.check(TaskAction::DeleteAgentFile);
+    let locked_task = lock_task_comment_threads(write, caller, check).await?;
+    let task = check_task(write.access(), caller, check).await?;
+    if locked_task != Some(task.id) {
+        return Err(AgentFileError::NotFound);
+    }
     let item = ItemRef::parse(KeyKind::File, key);
     let file_repo = AgentFileRepository::builder()
         .connection(write.transaction())
@@ -324,6 +328,7 @@ pub async fn delete_agent_file(
         .delete_completed(&task.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)?;
+    delete_file_comments(write.transaction(), &file).await?;
     let refs = agent_file_refs(&file);
     schedule_deleted_file_purge(
         write.transaction(),
@@ -366,6 +371,27 @@ async fn free_stored_bytes(
             .build()])
         .await?;
     Ok(())
+}
+
+async fn delete_file_comments(
+    transaction: &sea_orm::DatabaseTransaction,
+    file: &agent_file::Model,
+) -> Result<(), DbErr> {
+    let key = CommentRecordKey {
+        tenant_id: file.tenant_id,
+        kind: "file",
+        record_id: file.id,
+    };
+    CommentRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_record(key)
+        .await?;
+    CommentTargetRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_record(key)
+        .await
 }
 
 async fn deleted_deliverable_tombstone(
@@ -530,12 +556,21 @@ pub(super) async fn completed_file(
 ) -> Result<agent_file::Model, AgentFileError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    AgentFileRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .completed_in_space(&space.space.id.to_string(), item)
+    completed_file_in_space(handle.transaction(), space.space.id, item)
         .await?
         .ok_or(AgentFileError::NotFound)
+}
+
+pub(super) async fn completed_file_in_space(
+    transaction: &sea_orm::DatabaseTransaction,
+    space_id: Uuid,
+    item: ItemRef<'_>,
+) -> Result<Option<agent_file::Model>, DbErr> {
+    AgentFileRepository::builder()
+        .connection(transaction)
+        .build()
+        .completed_in_space(&space_id.to_string(), item)
+        .await
 }
 
 fn clean_file_summary(

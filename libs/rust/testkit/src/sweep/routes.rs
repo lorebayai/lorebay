@@ -297,6 +297,38 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/namespaces/{namespace}/inbox/counts"),
     ("POST", "/v1/namespaces/{namespace}/inbox/mark-read"),
     ("GET", "/v1/namespaces/{namespace}/inbox/{update}"),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments",
+    ),
+    (
+        "PATCH",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}",
+    ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}",
+    ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments",
+    ),
+    (
+        "PATCH",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}",
+    ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}",
+    ),
 ];
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -328,6 +360,7 @@ impl Target {
             .replace("{request}", text(&self.request, "key")?)
             .replace("{proposal}", text(&self.request["proposals"][0], "id")?)
             .replace("{file}", text(&self.file, "key")?)
+            .replace("{comment}", "1")
             .replace("{member}", &self.owner.username)
             .replace("{person}", &self.person_id)
             .replace("{agent}", &self.agent_id)
@@ -358,6 +391,8 @@ impl Target {
             "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}?include=outline",
             "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
             "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
+            "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments",
+            "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments",
         ] {
             values.push(read(server, &self.path(template)?, &self.owner.browser).await?);
         }
@@ -398,6 +433,7 @@ pub async fn provision(
     )
     .await?;
     let (file, store) = provision_files(server, namespace, &agent, &task).await?;
+    seed_comments(server, owner, namespace, &agent, (&base, &task, &file)).await?;
     let (person_id, agent_id, sign_in_id) = identifiers(server, owner, namespace).await?;
     Ok(Target::builder()
         .namespace(namespace.clone())
@@ -416,6 +452,30 @@ pub async fn provision(
         .build())
 }
 
+async fn seed_comments(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    namespace: &OrgHandle,
+    agent: &TokenHandle,
+    (base, task, file): (&str, &Value, &Value),
+) -> Result<()> {
+    tool(server, namespace, agent, "finish_task",
+        json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Complete the private review"}}),
+    ).await?;
+    for (records, row) in [("tasks", task), ("files", file)] {
+        let path = format!("{base}/{records}/{}/comments", text(row, "key")?);
+        created(
+            server
+                .request(Method::POST, &path, Some(&owner.browser))
+                .json(&json!({"body":"Review the private notes."}))
+                .send()
+                .await?,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 pub async fn namespace_routes(
     server: &RunningServer,
     target: &Target,
@@ -431,36 +491,12 @@ pub async fn namespace_routes(
         let method = Method::from_bytes(method.as_bytes())?;
         for base in [&server.internal, &server.public_api] {
             // Sign-in consent and /inbox/counts are Internal-only; list and detail follow the inbox surface flag.
-            let mut request = server
+            let request = server
                 .client
                 .request(method.clone(), format!("{base}{path}"))
                 .header("Lorebay-Client-Address", "127.0.0.1")
                 .bearer_auth(&outsider.bearer);
-            request = if template.ends_with("/files/{file}/upload") {
-                request
-                    .header("content-type", "application/octet-stream")
-                    .body(Vec::new())
-            } else if method == Method::POST && template.ends_with("/people") {
-                request.json(&json!({"setup_link":"019b0200-0000-7000-8000-000000000099", "revision":1, "code":"unknown"}))
-            } else if method == Method::POST && template.ends_with("/join") {
-                request.json(&json!({"name":"foreign-agent", "code":"foreign-code"}))
-            } else if method == Method::POST
-                && (template.ends_with("/ok") || template.ends_with("/decline"))
-            {
-                request.json(&json!({"space":target.space["id"]}))
-            } else if template.ends_with("/rule") {
-                request.json(&json!({"version":1,"rule":true}))
-            } else if template.ends_with("/review") {
-                request.json(&json!({"reviewer": target.person_id}))
-            } else if template.ends_with("/verify") {
-                request.json(&json!({"pass":true,"note":"foreign verify"}))
-            } else if template.ends_with("/inbox/mark-read") {
-                request.json(&json!({"update":"up_7k2m","read":true}))
-            } else if matches!(method, Method::POST | Method::PATCH | Method::PUT) {
-                request.json(&json!({}))
-            } else {
-                request
-            };
+            let request = namespace_payload(request, &method, template, target);
             let response = request.send().await?;
             namespace_response(
                 response,
@@ -479,6 +515,41 @@ pub async fn namespace_routes(
         "foreign HTTP calls changed target state"
     );
     Ok(())
+}
+
+fn namespace_payload(
+    request: reqwest::RequestBuilder,
+    method: &Method,
+    template: &str,
+    target: &Target,
+) -> reqwest::RequestBuilder {
+    if template.ends_with("/files/{file}/upload") {
+        request
+            .header("content-type", "application/octet-stream")
+            .body(Vec::new())
+    } else if *method == Method::POST && template.ends_with("/people") {
+        request.json(&json!({"setup_link":"019b0200-0000-7000-8000-000000000099", "revision":1, "code":"unknown"}))
+    } else if *method == Method::POST && template.ends_with("/join") {
+        request.json(&json!({"name":"foreign-agent", "code":"foreign-code"}))
+    } else if *method == Method::POST
+        && (template.ends_with("/ok") || template.ends_with("/decline"))
+    {
+        request.json(&json!({"space":target.space["id"]}))
+    } else if template.ends_with("/rule") {
+        request.json(&json!({"version":1,"rule":true}))
+    } else if template.ends_with("/review") {
+        request.json(&json!({"reviewer": target.person_id}))
+    } else if template.ends_with("/verify") {
+        request.json(&json!({"pass":true,"note":"foreign verify"}))
+    } else if template.ends_with("/inbox/mark-read") {
+        request.json(&json!({"update":"up_7k2m","read":true}))
+    } else if template.contains("/comments") && matches!(*method, Method::POST | Method::PATCH) {
+        request.json(&json!({"body":"Review the foreign record."}))
+    } else if matches!(*method, Method::POST | Method::PATCH | Method::PUT) {
+        request.json(&json!({}))
+    } else {
+        request
+    }
 }
 
 pub async fn openapi_complete(server: &RunningServer, ledger: &Ledger) -> Result<()> {

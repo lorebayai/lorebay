@@ -1,6 +1,7 @@
 //! The core Web API's handlers.
 
 pub use caller::*;
+pub use comments::comment_routes;
 pub use error::*;
 pub use files::{UploadSlots, routes as file_routes};
 pub use openapi::openapi;
@@ -8,6 +9,7 @@ pub use routes::*;
 pub use web_api_state::*;
 
 mod caller;
+mod comments;
 mod error;
 mod extract;
 mod files;

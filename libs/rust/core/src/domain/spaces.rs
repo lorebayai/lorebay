@@ -1415,24 +1415,26 @@ enum RepeatAccess {
 fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAccess, CallerError> {
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
-        AcceptTask, AddCheckpoint, AddMember, AddPerson, AddRequestReminders, AnswerRequest,
-        ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, AskApproval,
-        AskQuestion, BindAgentSession, CancelTask, ChangeKnowledgeEntry, ChangeLapsedClaims,
-        ChangeMember, ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
-        ChangeQuietFlags, ChangeSpace, ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask,
-        CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn, CreateKnowledgeEntry,
-        CreateSession, CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
-        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
+        AcceptTask, AddCheckpoint, AddComment, AddMember, AddPerson, AddRequestReminders,
+        AnswerRequest, ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest,
+        AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeKnowledgeEntry,
+        ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings, ChangePerson,
+        ChangePersonGrants, ChangeProfile, ChangeQuietFlags, ChangeSpace, ChangeSpaceRoleCap,
+        ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
+        CreateCliSignIn, CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace,
+        CreateTask, CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest,
+        DeclineTask, DeleteAccount, DeleteAgentFile, DeleteComment,
+        DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
         DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
         DeletePersonalContext, DeleteReplacedRefreshTokens, DeleteSession, DeleteTask,
-        DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, EndAbandonedStores,
-        FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkUnusedAgentSignIn,
-        OkAgent, PassPersonRequest, ProposePersonalContext, RecordRequestPickup,
-        RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
-        RemoveAgent, RemoveMember, RemovePerson, ReturnTask, ReviewTask, RevisePersonRequest,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetPersonalContext, StartTask,
-        SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, EditComment,
+        EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile, MarkInboxRead,
+        MarkUnusedAgentSignIn, OkAgent, PassPersonRequest, ProposePersonalContext,
+        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson, ReturnTask, ReviewTask,
+        RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        WithdrawRequest,
     };
     match operation {
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
@@ -1440,6 +1442,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
         AcceptTask
+        | AddComment
         | AnswerRequest
         | ApprovePersonRequest
         | ApproveRequest
@@ -1449,7 +1452,9 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | DeclineAgent
         | DeclineRequest
         | DeclineTask
+        | DeleteComment
         | DeleteKnowledgeEntry
+        | EditComment
         | OkAgent
         | RejectPersonRequest
         | ReturnTask

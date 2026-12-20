@@ -882,6 +882,7 @@ impl ServerBuilder {
             settings.personal_spaces_released = released.contains(Surface("personal_spaces"));
             settings.inbox_released = released.contains(Surface("inbox"));
             settings.short_links_released = released.contains(Surface("short_links"));
+            settings.comments_released = released.contains(Surface("comments"));
         }
         let library = library_state(settings, database, &self.parts)?;
         self.parts.insert(library);

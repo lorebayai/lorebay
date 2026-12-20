@@ -354,6 +354,8 @@ pub struct LibrarySettings {
     pub inbox_released: bool,
     #[builder(default = true)]
     pub short_links_released: bool,
+    #[builder(default = false)]
+    pub comments_released: bool,
     pub public_url: String,
     pub web_base: String,
     pub mcp_path: String,
@@ -2127,6 +2129,7 @@ impl Write<'_> {
 pub enum WriteOperation {
     AcceptTask,
     AddCheckpoint,
+    AddComment,
     AddMember,
     AddPerson,
     AddRequestReminders,
@@ -2167,6 +2170,7 @@ pub enum WriteOperation {
     DeclineTask,
     DeleteAccount,
     DeleteAgentFile,
+    DeleteComment,
     DeleteExpiredAuthorizationCodes,
     DeleteExpiredConsentHandOffs,
     DeleteExpiredDeviceSignInRequests,
@@ -2180,6 +2184,7 @@ pub enum WriteOperation {
     DeleteUnusedClients,
     DisconnectAgent,
     DisconnectSignIn,
+    EditComment,
     EndAbandonedStores,
     FinishTask,
     JoinSpace,

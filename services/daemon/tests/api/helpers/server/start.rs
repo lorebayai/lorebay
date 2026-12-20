@@ -67,6 +67,7 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |settings| {
             settings["audit"] = json!(true);
+            settings["release"]["comments"] = json!(true);
             settings["identity"]["sign_up"] = json!("open");
             settings["identity"]["issuers"] = json!([issuer.settings()]);
         },

@@ -4,6 +4,7 @@ mod agent_files;
 mod agents;
 mod authorization;
 mod claim_renewals;
+mod comments;
 mod device_sign_in;
 mod health;
 mod helpers;
