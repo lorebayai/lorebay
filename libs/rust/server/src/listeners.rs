@@ -6,18 +6,27 @@ use lorebay_http::serve;
 use lorebay_jobs::ProcessRole;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
+use typed_builder::TypedBuilder;
 
-use crate::ServerConfig;
 use crate::router::Routers;
+use crate::{ServerConfig, ServerError};
 
-pub(crate) struct Listeners {
-    public: Option<TcpListener>,
-    internal: TcpListener,
-    render: Option<TcpListener>,
+/// Pre-bound TCP listeners for the configured process roles.
+#[derive(Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ServerListeners {
+    /// Required for `Serve` and absent otherwise.
+    #[builder(default = None)]
+    pub public: Option<TcpListener>,
+    /// Required for every role. A `Work`-only process serves only health routes here.
+    pub internal: TcpListener,
+    /// Required for `Work` and absent otherwise.
+    #[builder(default = None)]
+    pub render: Option<TcpListener>,
 }
 
-impl Listeners {
-    pub async fn bind(config: &ServerConfig) -> Result<Self> {
+impl ServerListeners {
+    pub(crate) async fn bind(config: &ServerConfig) -> Result<Self> {
         let internal = config
             .internal_listen_address
             .context("missing internal_listen_address")?;
@@ -45,33 +54,79 @@ impl Listeners {
         })
     }
 
-    pub fn log_addresses(&self) -> Result<()> {
-        let public = self
-            .public
-            .as_ref()
-            .map(TcpListener::local_addr)
-            .transpose()?;
-        let render = self
-            .render
-            .as_ref()
-            .map(TcpListener::local_addr)
-            .transpose()?;
-        tracing::info!(
-            listen_address = public.map(|address| address.to_string()),
-            internal_listen_address = %self.internal.local_addr()?,
-            render_listen_address = render.map(|address| address.to_string()),
-            "listening"
-        );
-        Ok(())
+    pub(crate) fn validate(&self, roles: &[ProcessRole]) -> Result<(), ServerError> {
+        match (roles.contains(&ProcessRole::Serve), self.public.is_some()) {
+            (true, false) => {
+                return Err(ServerError::MissingListener {
+                    listener: "public",
+                    role: ProcessRole::Serve,
+                });
+            }
+            (false, true) => {
+                return Err(ServerError::UnexpectedListener {
+                    listener: "public",
+                    role: ProcessRole::Serve,
+                });
+            }
+            _ => {}
+        }
+        match (roles.contains(&ProcessRole::Work), self.render.is_some()) {
+            (true, false) => Err(ServerError::MissingListener {
+                listener: "render",
+                role: ProcessRole::Work,
+            }),
+            (false, true) => Err(ServerError::UnexpectedListener {
+                listener: "render",
+                role: ProcessRole::Work,
+            }),
+            _ => Ok(()),
+        }
     }
 
-    pub async fn serve(self, routers: Routers, stopped: watch::Receiver<bool>) -> Result<()> {
+    pub(crate) fn addresses(&self) -> Result<BoundAddresses> {
+        Ok(BoundAddresses {
+            public: self
+                .public
+                .as_ref()
+                .map(TcpListener::local_addr)
+                .transpose()?,
+            internal: self.internal.local_addr()?,
+            render: self
+                .render
+                .as_ref()
+                .map(TcpListener::local_addr)
+                .transpose()?,
+        })
+    }
+
+    pub(crate) async fn serve(
+        self,
+        routers: Routers,
+        stopped: watch::Receiver<bool>,
+    ) -> Result<()> {
         tokio::try_join!(
             serve_optional(self.public, routers.public, stopped.clone()),
             serve(self.internal, routers.internal, stopped.clone()),
             serve_optional(self.render, routers.render, stopped),
         )?;
         Ok(())
+    }
+}
+
+pub(crate) struct BoundAddresses {
+    public: Option<SocketAddr>,
+    internal: SocketAddr,
+    render: Option<SocketAddr>,
+}
+
+impl BoundAddresses {
+    pub(crate) fn log(&self) {
+        tracing::info!(
+            listen_address = self.public.map(|address| address.to_string()),
+            internal_listen_address = %self.internal,
+            render_listen_address = self.render.map(|address| address.to_string()),
+            "listening"
+        );
     }
 }
 

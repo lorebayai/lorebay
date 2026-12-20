@@ -2,7 +2,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use lorebay_core::{CORE_REQUEST_KINDS, HostRequestKind};
-use lorebay_jobs::{Job, RunnerError, check_jobs};
+use lorebay_jobs::{Job, ProcessRole, RunnerError, check_jobs};
 use lorebay_notifications::TypeRegistryError;
 use lorebay_problem::ErrorCode;
 use lorebay_storage::{ErasureCause, ScopeKind};
@@ -46,10 +46,20 @@ pub enum ServerError {
     HostRouteOutsideReservedRoots { path: String },
     #[error("invalid host route path {path:?}")]
     InvalidRoutePath { path: String },
+    #[error("missing {listener} listener for role {role:?}")]
+    MissingListener {
+        listener: &'static str,
+        role: ProcessRole,
+    },
     #[error(transparent)]
     NotificationType(#[from] TypeRegistryError),
     #[error("overlapping host routes {first} and {second}")]
     OverlappingRoutes { first: String, second: String },
+    #[error("unexpected {listener} listener when role {role:?} is not configured")]
+    UnexpectedListener {
+        listener: &'static str,
+        role: ProcessRole,
+    },
     #[error("OpenAPI path {path} has no registered host route")]
     UnregisteredOpenApiPath { path: String },
 }

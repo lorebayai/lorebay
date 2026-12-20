@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::future::{pending, ready};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,17 +10,21 @@ use axum::Router;
 use axum::extract::Extension;
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
+use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::{ClientIp, ListenerKind, ProblemResponse, VALIDATION_FAILED, internal_only};
-use lorebay_jobs::{Job, LeaseBackend, ProcessRole};
+use lorebay_jobs::{Job, JobContext, LeaseBackend, ProcessRole, RunMode};
+use lorebay_live::LiveBusBackend;
 use lorebay_problem::{PreviewItem, Problem};
 use lorebay_server::{
-    AppState, HostRoute, Listener, Server, ServerBuilder, ServerCommand, ServerConfig,
+    AllowlistAction, AppState, HostRoute, Listener, Server, ServerBuilder, ServerCommand,
+    ServerConfig, ServerError, ServerListeners,
 };
-use lorebay_types::Surface;
+use lorebay_types::{Secret, Surface};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
@@ -27,6 +32,126 @@ use tracing::instrument::WithSubscriber;
 
 use crate::helpers::{Fixture, ListenerAddresses, TEST_HASH_KEY, host_job, public_listener};
 use crate::{CONNECT_RETRY_DELAY, REQUEST_TIMEOUT, STARTUP_TIMEOUT};
+
+#[tokio::test]
+async fn serve_uses_bound_listeners_and_stops_on_shutdown() {
+    let fixture = Fixture::new().await;
+    let mut config = fixture.config.clone();
+    config.data_directory = fixture.directory.path().join("not-created");
+    assert_listener_refusals(&config).await;
+    let early = Server::builder(config.clone()).serve(bound_listeners().await, ready(()));
+    timeout(STARTUP_TIMEOUT, early).await.unwrap().unwrap();
+    assert!(!config.data_directory.exists());
+
+    let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    config.listen_address = occupied.local_addr().unwrap();
+    let listeners = bound_listeners().await;
+    let addresses = [
+        listeners.public.as_ref().unwrap(),
+        &listeners.internal,
+        listeners.render.as_ref().unwrap(),
+    ]
+    .map(|listener| listener.local_addr().unwrap());
+    let job = Arc::new(ShutdownJob::default());
+    let (shutdown, stopping) = oneshot::channel();
+    let serving = tokio::spawn(
+        Server::builder(config)
+            .command(ServerCommand::Allowlist {
+                action: AllowlistAction::Add {
+                    address: "ignored@example.com".into(),
+                },
+            })
+            .jobs(vec![job.clone()])
+            .serve(listeners, async { stopping.await.unwrap() }),
+    );
+    timeout(STARTUP_TIMEOUT, job.started.notified())
+        .await
+        .unwrap();
+    let statuses = [
+        "HTTP/1.1 200 OK",
+        "HTTP/1.1 200 OK",
+        "HTTP/1.1 404 Not Found",
+    ];
+    for (address, status) in addresses.into_iter().zip(statuses) {
+        let response = request(address, "GET", "/readyz", "").await;
+        assert!(response.starts_with(status));
+    }
+    shutdown.send(()).unwrap();
+    let served = timeout(STARTUP_TIMEOUT, serving).await.unwrap().unwrap();
+    served.unwrap();
+    assert!(job.stopped.notified().now_or_never().is_some());
+    for address in addresses {
+        assert!(TcpStream::connect(address).await.is_err());
+    }
+    fixture.close().await;
+}
+
+async fn assert_listener_refusals(config: &ServerConfig) {
+    for (role, missing, listener) in [
+        (ProcessRole::Serve, true, "public"),
+        (ProcessRole::Work, true, "render"),
+        (ProcessRole::Serve, false, "render"),
+        (ProcessRole::Work, false, "public"),
+    ] {
+        let mut config = config.clone();
+        config.roles = vec![role];
+        config.database_url = Some(Secret::from("postgres://127.0.0.1:1/lorebay".to_owned()));
+        config.jobs.leases = LeaseBackend::Postgres;
+        config.live.bus = LiveBusBackend::Postgres;
+        let mut listeners = bound_listeners().await;
+        if missing {
+            listeners.public = None;
+            listeners.render = None;
+        }
+        let data = config.data_directory.clone();
+        let refused = Server::builder(config).serve(listeners, pending());
+        let error = timeout(STARTUP_TIMEOUT, refused)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(
+            (error.downcast_ref::<ServerError>(), missing),
+            (Some(ServerError::MissingListener { .. }), true)
+                | (Some(ServerError::UnexpectedListener { .. }), false)
+        ));
+        assert!(error.to_string().contains(listener));
+        assert!(!data.exists());
+    }
+}
+
+async fn bound_listeners() -> ServerListeners {
+    ServerListeners::builder()
+        .public(TcpListener::bind("127.0.0.1:0").await.unwrap())
+        .internal(TcpListener::bind("127.0.0.1:0").await.unwrap())
+        .render(TcpListener::bind("127.0.0.1:0").await.unwrap())
+        .build()
+}
+
+#[derive(Default)]
+struct ShutdownJob {
+    started: Notify,
+    stopped: Notify,
+}
+
+impl Job for ShutdownJob {
+    fn key(&self) -> &str {
+        "host.shutdown"
+    }
+    fn role(&self) -> ProcessRole {
+        ProcessRole::Work
+    }
+    fn mode(&self) -> RunMode {
+        RunMode::ClaimsRows
+    }
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.started.notify_one();
+            context.stopped().await;
+            self.stopped.notify_one();
+            Ok(())
+        })
+    }
+}
 
 #[tokio::test]
 async fn health_answers_on_both_listeners() {
