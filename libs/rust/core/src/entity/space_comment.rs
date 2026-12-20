@@ -33,6 +33,8 @@ pub struct Model {
     pub updated_at: DateTimeWithTimeZone,
     pub edited_at: Option<DateTimeWithTimeZone>,
     pub deleted_at: Option<DateTimeWithTimeZone>,
+    pub removed_by: Option<Uuid>,
+    pub removed_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

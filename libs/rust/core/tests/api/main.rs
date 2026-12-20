@@ -39,6 +39,12 @@ use helpers::{
 )]
 mod agent_file_stores;
 #[expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "assertion failures fail the comment scenario"
+)]
+mod comments;
+#[expect(
     clippy::unwrap_used,
     reason = "change-index scenario setup and outcome assertions"
 )]

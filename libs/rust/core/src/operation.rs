@@ -2486,6 +2486,7 @@ pub enum WriteOperation {
     RegisterAgentFile,
     RejectPersonRequest,
     RemoveAgent,
+    RemoveComment,
     RemoveMember,
     RemovePerson,
     RemovePin,

@@ -64,8 +64,8 @@ pub(super) async fn render_one(
     render(open, row, thread, &people)
 }
 
-pub(super) fn live_visible(open: &OpenRecord, row: &Model) -> bool {
-    row.state == "live" && open.version_visible(row)
+pub(super) fn present_visible(open: &OpenRecord, row: &Model) -> bool {
+    row.state != "deleted" && open.version_visible(row)
 }
 
 fn render(
@@ -74,7 +74,12 @@ fn render(
     thread: Option<i64>,
     people: &HashMap<Uuid, CommentMention>,
 ) -> Result<Comment, CommentError> {
-    let live = live_visible(open, &row);
+    let state = match (present_visible(open, &row), row.state.as_str()) {
+        (true, "live") => CommentState::Live,
+        (true, "text_removed") => CommentState::TextRemoved,
+        _ => CommentState::Deleted,
+    };
+    let live = state == CommentState::Live;
     let name = people
         .get(&row.author_id)
         .map(|person| person.name.clone())
@@ -84,16 +89,16 @@ fn render(
         number: row.number,
         thread,
         record: open.record.clone(),
-        version: if live { open.version(&row) } else { None },
+        version: if state == CommentState::Deleted {
+            None
+        } else {
+            open.version(&row)
+        },
         author: PersonRef {
             id: row.author_id,
             name,
         },
-        state: if live {
-            CommentState::Live
-        } else {
-            CommentState::Deleted
-        },
+        state,
         body: if live { row.body } else { None },
         mentions: if live {
             decode_mentions(row.mentions.as_ref())?
@@ -106,6 +111,23 @@ fn render(
         },
         created_at: ApiTime(row.created_at.with_timezone(&Utc)),
         edited_at: row.edited_at.map(|time| ApiTime(time.with_timezone(&Utc))),
+        removed_by: row
+            .removed_by
+            .filter(|_| state == CommentState::TextRemoved)
+            .map(|id| {
+                let person = people
+                    .get(&id)
+                    .ok_or_else(|| anyhow::anyhow!("Missing comment remover"))?;
+                Ok::<_, anyhow::Error>(PersonRef {
+                    id,
+                    name: person.name.clone(),
+                })
+            })
+            .transpose()?,
+        removed_at: row
+            .removed_at
+            .filter(|_| state == CommentState::TextRemoved)
+            .map(|time| ApiTime(time.with_timezone(&Utc))),
     })
 }
 
@@ -197,7 +219,11 @@ async fn comment_people(
     let mut ids = Vec::new();
     for row in rows {
         ids.push(row.author_id.to_string());
-        if live_visible(open, row) {
+        if !present_visible(open, row) {
+            continue;
+        }
+        ids.extend(row.removed_by.map(|id| id.to_string()));
+        if row.state == "live" {
             ids.extend(
                 decode_mentions(row.mentions.as_ref())?
                     .iter()

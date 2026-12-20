@@ -136,6 +136,8 @@ pub(super) enum SpaceComment {
     OuterId,
     RecordId,
     RecordKind,
+    RemovedAt,
+    RemovedBy,
     SpaceId,
     State,
     Table,

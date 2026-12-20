@@ -31,6 +31,8 @@ pub enum SpaceAccessError {
     Archived { space: String },
     #[error(transparent)]
     Caller(#[from] crate::CallerError),
+    #[error("Only an Owner of {space} can remove a comment's text.")]
+    CommentRemovalRoleRequired { space: String },
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("{sentence}")]
@@ -62,7 +64,9 @@ impl SpaceAccessError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Held { .. } => "space.held",
             Self::NotFound => "space.not_found",
-            Self::PermissionRequired | Self::PinRoleRequired { .. } => "access.role_not_allowed",
+            Self::PermissionRequired
+            | Self::PinRoleRequired { .. }
+            | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",
             Self::SponsorRemoved(_) => "space.sponsor_removed",
             Self::StalePlan => "server.timeout",
             Self::Tenant(error) => error.code(),

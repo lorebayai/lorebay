@@ -80,6 +80,14 @@ pub struct InvalidField {
     pub detail: String,
 }
 
+/// An Owner removed the text of the comment.
+pub const COMMENT_TEXT_REMOVED: ErrorCode = ErrorCode {
+    code: "comment.text_removed",
+    status: 409,
+    title: "Comment text removed",
+    exit_code: 1,
+};
+
 /// The details of one failed request, including any retry delay for the response header.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

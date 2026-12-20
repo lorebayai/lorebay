@@ -5,7 +5,9 @@ use uuid::Uuid;
 
 use crate::{AuthKind, RunningServer, TwoTenants};
 
-use super::archived::{PERSON_WRITES, ask_approval, person_body, state_change};
+use super::archived::{
+    PERSON_WRITES, ask_approval, person_body, remove_seed_comment, state_change,
+};
 use super::mcp::{arguments, rpc, tool};
 use super::routes::{Target, created, problem, read};
 use super::{Ledger, text};
@@ -85,6 +87,8 @@ async fn finish_held_space(
     ledger: &mut Ledger,
 ) -> Result<()> {
     let path = target.path(SPACE)?;
+    remove_seed_comment(server, target).await?;
+    ledger.insert("case held_RemoveComment".into());
     let remove = format!("{path}/members/{}", fixture.bob.username);
     server
         .request(Method::DELETE, &remove, Some(&target.owner.browser))

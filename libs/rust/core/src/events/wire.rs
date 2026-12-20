@@ -101,6 +101,10 @@ pub const COMMENT_EDITED: EventKind = EventKind {
     name: "comment.edited",
     version: 1,
 };
+pub const COMMENT_REMOVED: EventKind = EventKind {
+    name: "comment.removed",
+    version: 1,
+};
 /// `LinkFile`: an external link recorded on a task.
 pub const FILE_LINKED: EventKind = EventKind {
     name: "file.linked",
@@ -333,6 +337,7 @@ const CORE_KINDS: &[EventKind] = &[
     COMMENT_ADDED,
     COMMENT_DELETED,
     COMMENT_EDITED,
+    COMMENT_REMOVED,
     FILE_LINKED,
     FILE_STORE_ENDED,
     FILE_UPLOADED,
@@ -465,6 +470,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DisconnectAgent => "DisconnectAgent",
         WriteOperation::DisconnectSignIn => "DisconnectSignIn",
         WriteOperation::EditComment => "EditComment",
+        WriteOperation::RemoveComment => "RemoveComment",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
         WriteOperation::JoinSpace => "JoinSpace",
@@ -567,6 +573,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DisconnectAgent => None,
         WriteOperation::DisconnectSignIn => None,
         WriteOperation::EditComment => Some(COMMENT_EDITED),
+        WriteOperation::RemoveComment => Some(COMMENT_REMOVED),
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
         WriteOperation::FinishTask => Some(TASK_FINISHED),
         WriteOperation::JoinSpace => None,
@@ -733,6 +740,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
         | WriteOperation::EditComment
+        | WriteOperation::RemoveComment
         | WriteOperation::EndAbandonedStores
         | WriteOperation::AddExportContents
         | WriteOperation::CreateExport

@@ -78,6 +78,8 @@ fn comment() -> TableCreateStatement {
         .col(timestamp_with_time_zone(Comment::UpdatedAt))
         .col(timestamp_with_time_zone_null(Comment::EditedAt))
         .col(timestamp_with_time_zone_null(Comment::DeletedAt))
+        .col(uuid_null(Comment::RemovedBy))
+        .col(timestamp_with_time_zone_null(Comment::RemovedAt))
         .index(
             Index::create()
                 .name("space_comment_record_kind_record_id_number_key")
@@ -104,7 +106,7 @@ fn comment_checks(table: &mut TableCreateStatement) {
     table
         .check((
             "space_comment_state_check",
-            Expr::col(Comment::State).is_in(["live", "deleted"]),
+            Expr::col(Comment::State).is_in(["live", "deleted", "text_removed"]),
         ))
         .check((
             "space_comment_record_kind_check",
@@ -119,12 +121,23 @@ fn comment_checks(table: &mut TableCreateStatement) {
             length(Comment::Body).lte(120_000),
         ))
         .check((
-            "space_comment_deleted_body_check",
+            "space_comment_non_live_body_check",
             Expr::col(Comment::State)
-                .ne("deleted")
+                .eq("live")
                 .or(Expr::col(Comment::Body)
                     .is_null()
                     .and(Expr::col(Comment::Mentions).is_null())),
+        ))
+        .check((
+            "space_comment_removal_check",
+            Expr::col(Comment::State)
+                .eq("text_removed")
+                .and(Expr::col(Comment::RemovedBy).is_not_null())
+                .and(Expr::col(Comment::RemovedAt).is_not_null())
+                .or(Expr::col(Comment::State)
+                    .ne("text_removed")
+                    .and(Expr::col(Comment::RemovedBy).is_null())
+                    .and(Expr::col(Comment::RemovedAt).is_null())),
         ));
 }
 
