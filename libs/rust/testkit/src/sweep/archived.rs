@@ -6,7 +6,7 @@ use crate::{RunningServer, TwoTenants};
 
 use super::mcp::{arguments, rpc, tool};
 use super::routes::{Target, problem, read};
-use super::{Ledger, WriteDriver};
+use super::{Ledger, WriteDriver, text};
 
 const SPACE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
 
@@ -452,6 +452,40 @@ async fn state_change(
     ensure!(
         status == StatusCode::OK && body["state"] == state,
         "{action}: {status} {body}"
+    );
+    let expected_archiver = if state == "archived" {
+        &target.space["caller_person"]
+    } else {
+        &Value::Null
+    };
+    ensure!(
+        body["archived_by"] == *expected_archiver
+            && body["archived_at"].is_string() == (state == "archived"),
+        "{action} archive mark: {body}"
+    );
+    assert_space_link(server, target, &body).await
+}
+
+async fn assert_space_link(server: &RunningServer, target: &Target, space: &Value) -> Result<()> {
+    let short_link = text(&target.space, "short_link")?;
+    let (_, token) = short_link.rsplit_once("/s/").context("space link token")?;
+    let path = format!("/v1/namespaces/{}/links/{token}", target.namespace.slug);
+    let link = read(server, &path, &target.owner.browser).await?;
+    ensure!(
+        space["short_link"] == short_link
+            && link["kind"] == "space"
+            && link["short_link"] == short_link
+            && link["space"]
+                == json!({
+                    "id": space["id"],
+                    "slug": space["slug"],
+                    "name": space["name"],
+                    "state": space["state"],
+                    "archived_by": space["archived_by"],
+                    "archived_at": space["archived_at"],
+                }),
+        "{} space link: {link}",
+        space["state"]
     );
     Ok(())
 }

@@ -145,5 +145,12 @@ async fn read_result(
     space: AuthorizedSpace,
 ) -> Result<Space, SpaceError> {
     let person = name_for(write.handle(), caller).await?;
-    build_space(write.transaction(), &caller.tenant_id, space, person).await
+    build_space(
+        write.transaction(),
+        write.state().settings(),
+        &caller.tenant_id,
+        space,
+        person,
+    )
+    .await
 }

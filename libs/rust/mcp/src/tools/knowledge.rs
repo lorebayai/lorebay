@@ -270,9 +270,9 @@ fn request_result(
     request: impl Serialize,
     space: Option<SpaceIdentity>,
 ) -> Result<CallToolResult, ToolError> {
-    let mut result = CallToolResult::structured(value(request)?);
-    if let (Some(content), Some(space)) = (&mut result.structured_content, space) {
-        content["space"] = json!({"id": space.id, "slug": space.slug, "name": space.name});
+    let mut content = value(request)?;
+    if let Some(space) = space {
+        content["space"] = value(space)?;
     }
-    Ok(result)
+    Ok(CallToolResult::structured(content))
 }
