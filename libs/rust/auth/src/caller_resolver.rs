@@ -9,12 +9,12 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerResolver,
-    DeliveryAgentCheck, PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor,
-    RequestAudience, ServerWords, VendorStrength, VerifiedDeliveryCaller,
+    DeliveryAgentCheck, FreshAsk, FreshNeed, PersonalContextAccess, PersonalContextAgentWriter,
+    PersonalContextVendor, RequestAudience, ServerWords, VendorStrength, VerifiedDeliveryCaller,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
-use lorebay_types::{Bases, Clock, Parts, Surface};
+use lorebay_types::{Bases, Clock, HashKey, Parts, Surface};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use typed_builder::TypedBuilder;
@@ -30,10 +30,12 @@ use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::personal_context::personal_context_access_in_transaction;
+use crate::domain::stored::stored_id;
 use crate::domain::{authorization_server_metadata, mcp_resource};
+use crate::fresh_sign_in::{FreshCaller, FreshParts, FreshSignIn, Freshness, freshness};
 use crate::repository::account_person::tenant_roles_select;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
-use crate::{AgentSignInTimers, Identity, OrgTenant, VerifiedCaller};
+use crate::{AgentSignInTimers, Config, Identity, OrgTenant, VerifiedCaller};
 
 /// Agents' tokens whose audiences include the MCP base may call this surface.
 pub const MCP_SURFACE: Surface = Surface("mcp");
@@ -110,17 +112,19 @@ impl Debug for CallerAccess<'_> {
 
 /// Accepts tokens whose audiences include the Web API or MCP base, with browser sessions on Internal and only agent sign-ins on MCP.
 /// Requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, `Arc<dyn Clock>`, `AgentSignInTimers` and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
+/// Fresh sign-in checks also use `Config` and the hash key from `Arc<Identity>`.
 pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn CallerResolver>> {
     ensure!(
         matches!(surface, MCP_SURFACE | WEB_API_SURFACE),
         "unsupported caller surface: {}",
         surface.0
     );
+    let identity = parts.get::<Arc<Identity>>();
     let org_tenant = parts
         .get::<OrgTenant>()
         .or_else(|| {
-            parts
-                .get::<Arc<Identity>>()
+            identity
+                .as_ref()
                 .map(|identity| identity.org_tenant.clone())
         })
         .context("missing OrgTenant")?;
@@ -145,6 +149,11 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
                     .context("missing AgentSignInTimers")?,
             )
             .server_words(parts.get::<ServerWords>().unwrap_or_default())
+            .fresh_config(
+                parts
+                    .get::<Config>()
+                    .zip(identity.map(|identity| identity.hash_key())),
+            )
             .surface(surface)
             .build(),
     ))
@@ -294,6 +303,7 @@ struct SignInResolver {
     clock: Arc<dyn Clock>,
     agent_timers: AgentSignInTimers,
     server_words: ServerWords,
+    fresh_config: Option<(Config, HashKey)>,
     surface: Surface,
 }
 
@@ -311,6 +321,57 @@ impl Debug for SignInResolver {
 }
 
 impl CallerResolver for SignInResolver {
+    fn require_fresh_sign_in_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+        ask: FreshAsk<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let refused = || CallerError::FreshSignInRequired { challenge: None };
+            let (config, hash_key) = self.fresh_config.as_ref().ok_or_else(refused)?;
+            let account_id = caller
+                .account_id
+                .as_deref()
+                .and_then(stored_id)
+                .ok_or_else(refused)?;
+            let sign_in = match (
+                caller.is_agent(),
+                caller.person_sign_in_id.as_deref().and_then(stored_id),
+            ) {
+                (true, _) | (_, None) => FreshSignIn::None,
+                (false, Some(id)) if caller.channel == Some(ActorChannel::Cli) => {
+                    FreshSignIn::Cli(id)
+                }
+                (false, Some(id)) => FreshSignIn::Browser(id),
+            };
+            let parts = FreshParts {
+                hash_key,
+                window: config.fresh_sign_in_for,
+                cli_code_window: config.cli_code_sign_in_within,
+                clock: self.clock.as_ref(),
+            };
+            let caller = FreshCaller {
+                account_id,
+                sign_in,
+            };
+            match freshness(
+                parts,
+                transaction,
+                &caller,
+                ask,
+                matches!(ask.need, FreshNeed::Write(_)),
+            )
+            .await?
+            {
+                Freshness::Fresh => Ok(()),
+                Freshness::Stale(challenge) => {
+                    Err(CallerError::FreshSignInRequired { challenge }.into())
+                }
+            }
+        })
+    }
+
     fn tenant_roles_select(&self, tenant_id: Uuid) -> Option<SelectStatement> {
         Some(tenant_roles_select(tenant_id))
     }

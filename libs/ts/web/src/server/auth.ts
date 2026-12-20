@@ -18,7 +18,7 @@ import {
 } from "./session-cookie";
 
 /** Starts password, email link, or OIDC sign-in with a return path. Verify `botCheck`, where present, before anything else. */
-export type SignInForm =
+export type SignInForm = (
   | {
       method: "password";
       login: string;
@@ -27,13 +27,20 @@ export type SignInForm =
       botCheck?: string;
     }
   | { method: "email_link"; email: string; next: string; botCheck?: string }
-  | { method: "oidc"; provider: string; next: string; botCheck?: string };
+  | { method: "oidc"; provider: string; next: string; botCheck?: string }
+) & {
+  /** Forward unchanged to session creation. */
+  freshChallenge?: string;
+  /** Ask the issuer for interactive reauthentication, using prompt=login and max_age=0 for OIDC. */
+  reauthenticate?: boolean;
+};
 
 /** Carries the provider's callback and the cookies from the browser that started sign-in. */
 export interface OidcCallback {
   code: string;
   state: string;
   cookies: SessionCookies;
+  freshChallenge?: string;
 }
 
 /** Account details and the optional receipt of the pending signup being replaced. */
@@ -173,6 +180,7 @@ export const ossAuth: WebAuth = {
             method: "password",
             login: form.login,
             password: form.password,
+            fresh_challenge: form.freshChallenge,
             ...(form.botCheck ? { bot_check: form.botCheck } : {}),
           },
           { token: null, idempotencyKey: newIdempotencyKey() },

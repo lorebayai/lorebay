@@ -1,0 +1,136 @@
+use std::fmt;
+
+use aws_lc_rs::constant_time::verify_slices_are_equal;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use lorebay_core::{FreshAsk, FreshNeed};
+use lorebay_http::RequestDigest;
+use lorebay_types::{HashKey, Secret};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub(crate) const MAX_CHALLENGE_BYTES: usize = 2_048;
+const LIFETIME_SECONDS: i64 = 600;
+const MAX_TARGET_CHARS: usize = 60;
+const HASH_LABEL: &str = "fresh_challenge";
+const VERSION: &str = "v1.";
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ChallengeVia {
+    Browser,
+    Cli,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct FreshChallenge {
+    account: Uuid,
+    sign_in: Uuid,
+    via: ChallengeVia,
+    operation: String,
+    label: String,
+    key: Option<Uuid>,
+    digest: String,
+    nonce: Uuid,
+    refused_at: i64,
+    until: i64,
+}
+
+impl fmt::Debug for FreshChallenge {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("FreshChallenge([redacted])")
+    }
+}
+
+impl FreshChallenge {
+    pub(super) fn issue(
+        account: Uuid,
+        sign_in: Uuid,
+        ask: &FreshAsk<'_>,
+        refused_at: i64,
+    ) -> Result<Self, serde_json::Error> {
+        let (key, digest) = request_binding(ask.need)?;
+        Ok(Self {
+            account,
+            sign_in,
+            via: ChallengeVia::Browser,
+            operation: ask.action.operation.to_owned(),
+            label: ask
+                .action
+                .label
+                .replace("{target}", &short_target(ask.action.target)),
+            key,
+            digest,
+            // Refusals in the same second must still bind independently.
+            nonce: Uuid::now_v7(),
+            refused_at,
+            until: refused_at + LIFETIME_SECONDS,
+        })
+    }
+
+    pub(super) fn seal(&self, hash_key: &HashKey) -> anyhow::Result<Secret<String>> {
+        let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(self)?);
+        let signed = format!("{VERSION}{payload}");
+        let mac = hash_key.keyed_hash(HASH_LABEL, &signed);
+        let text = format!("{signed}.{mac}");
+        anyhow::ensure!(
+            text.len() <= MAX_CHALLENGE_BYTES,
+            "fresh sign-in challenge is too long"
+        );
+        Ok(Secret::from(text))
+    }
+
+    pub(super) fn open(text: &str, hash_key: &HashKey) -> Option<Self> {
+        if text.len() > MAX_CHALLENGE_BYTES {
+            return None;
+        }
+        let (signed, mac) = text.rsplit_once('.')?;
+        let payload = signed.strip_prefix(VERSION)?;
+        let expected = hash_key.keyed_hash(HASH_LABEL, signed);
+        verify_slices_are_equal(mac.as_bytes(), expected.as_bytes()).ok()?;
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
+    }
+
+    pub(super) fn names_account(&self, account: Uuid, now: i64) -> bool {
+        self.account == account && now <= self.until
+    }
+
+    pub(super) fn refused_at(&self) -> i64 {
+        self.refused_at
+    }
+
+    pub(super) fn admits(
+        &self,
+        account: Uuid,
+        ask: &FreshAsk<'_>,
+        now: i64,
+    ) -> Result<bool, serde_json::Error> {
+        if !self.names_account(account, now) || self.operation != ask.action.operation {
+            return Ok(false);
+        }
+        let (key, digest) = request_binding(ask.need)?;
+        Ok(self.key == key && self.digest == digest)
+    }
+}
+
+fn request_binding(need: FreshNeed<'_>) -> Result<(Option<Uuid>, String), serde_json::Error> {
+    let (key, digest) = match need {
+        FreshNeed::Read(call, query) => (None, RequestDigest::of(call, &query)?),
+        FreshNeed::Write(write) => (Some(write.key.get()), write.digest),
+    };
+    let hex = digest
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok((key, hex))
+}
+
+fn short_target(target: &str) -> String {
+    let mut chars = target.chars();
+    let mut label: String = chars.by_ref().take(MAX_TARGET_CHARS - 1).collect();
+    if let Some(last) = chars.next() {
+        label.push(if chars.next().is_some() { '…' } else { last });
+    }
+    label
+}

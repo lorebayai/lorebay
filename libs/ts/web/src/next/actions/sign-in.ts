@@ -1,12 +1,14 @@
 "use server";
 
 import { host } from "@host";
+import { cookies } from "next/headers";
 import { z } from "zod";
 
 import { resendConfirmation, startOidc } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { call, newIdempotencyKey } from "../../server/caller";
 import { readAccountDiscovery } from "../../server/discovery";
+import { takeFreshChallenge } from "../../server/fresh-challenge";
 import {
   emailInput,
   signInInput,
@@ -34,6 +36,7 @@ export type SignInResult = AuthState<AuthFlow, Draft>;
 
 export async function signInAction(
   next: string | undefined,
+  fresh: boolean,
   previous: SignInResult | null,
   form: FormData,
 ): Promise<SignInResult> {
@@ -59,6 +62,11 @@ export async function signInAction(
   const methods = discovery.capabilities.sign_in_methods;
   const nextPath = returnPath(next);
   const intent = requested ?? (methods.password ? "password" : "email_link");
+  const snapshot = Object.fromEntries(
+    (await cookies()).getAll().map(({ name, value }) => [name, value]),
+  );
+  const freshChallenge = takeFreshChallenge(snapshot);
+  const reauthenticate = fresh || freshChallenge !== undefined;
 
   if (intent === "oidc") {
     const input = startOidc.input.safeParse({
@@ -72,7 +80,13 @@ export async function signInAction(
     )
       return { ok: false, code: "unavailable", draft };
     return localAuthAction(
-      () => host.auth.signIn({ method: "oidc", ...input.data }),
+      () =>
+        host.auth.signIn({
+          method: "oidc",
+          ...input.data,
+          freshChallenge,
+          reauthenticate,
+        }),
       { device: true },
     );
   }
@@ -107,6 +121,7 @@ export async function signInAction(
           method: "email_link",
           email: input.data.login,
           next: nextPath,
+          reauthenticate,
         }),
       { device: true, receipt: { route: "sign_in", next } },
     );
@@ -141,6 +156,8 @@ export async function signInAction(
         method: "password",
         ...input.data,
         next: nextPath,
+        freshChallenge,
+        reauthenticate,
         ...(discovery.capabilities.bot_check &&
           check.data.botCheck && { botCheck: check.data.botCheck }),
       }),

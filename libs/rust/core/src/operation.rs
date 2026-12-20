@@ -13,8 +13,8 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_http::{
-    ApiTime, AttemptLimit, Decision, MemoryRateLimitStore, RateLimitReservation, RateLimitStore,
-    TransactionHit,
+    ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
+    RateLimitStore, RouteCall, TransactionHit,
 };
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
@@ -316,6 +316,16 @@ pub trait CallerResolver: Send + Sync {
         _selection: DeliveryAgentCheck<'a>,
     ) -> BoxFuture<'a, InterfaceResult<AgentIdentity>> {
         Box::pin(async { Err(CallerError::AgentNotFound.into()) })
+    }
+
+    /// Checks a fresh-only action after authorization, before the effect or content read.
+    fn require_fresh_sign_in_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+        _ask: FreshAsk<'a>,
+    ) -> BoxFuture<'a, InterfaceResult<()>> {
+        Box::pin(async { Err(CallerError::FreshSignInRequired { challenge: None }.into()) })
     }
 }
 
@@ -2247,6 +2257,47 @@ pub struct WriteRecord<'a> {
     pub refs: &'a [Refs],
     #[builder(default = BTreeMap::new())]
     pub metadata: BTreeMap<String, serde_json::Value>,
+}
+
+/// An authorized operation that requires a fresh sign-in.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FreshAsk<'a> {
+    pub need: FreshNeed<'a>,
+    pub action: FreshAction<'a>,
+}
+
+/// Request inputs the sign-in must cover.
+#[derive(Clone, Copy, Debug)]
+pub enum FreshNeed<'a> {
+    /// The resolved content call and its query.
+    Read(&'a RouteCall, &'a str),
+    /// The write whose idempotency key has been claimed.
+    Write(&'a KeyedWrite),
+}
+
+/// The operation's catalog name and the label shown during reauthentication.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FreshAction<'a> {
+    pub operation: &'a str,
+    /// A short gerund phrase. Use `{target}` where the target's name belongs.
+    pub label: &'a str,
+    pub target: &'a str,
+}
+
+impl LibraryState {
+    /// Checks freshness on the operation's transaction after access and permission checks.
+    pub async fn require_fresh_sign_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+        ask: FreshAsk<'_>,
+    ) -> InterfaceResult<()> {
+        self.caller
+            .require_fresh_sign_in_in_transaction(transaction, caller, ask)
+            .await
+    }
 }
 
 #[derive(Eq, PartialEq)]

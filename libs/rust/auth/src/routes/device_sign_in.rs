@@ -65,7 +65,7 @@ pub(crate) async fn read(
         .is_fresh_for_cli_code(&state, None)
         .await?
     {
-        return Err(AuthProblem::fresh_sign_in_required());
+        return Err(AuthProblem::fresh_sign_in_required(None));
     }
     let Path(user_code) = path.map_err(|_| not_found_problem())?;
     let details = device_sign_in::read_device_request(

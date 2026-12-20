@@ -7,6 +7,7 @@ import { redirect, RedirectType } from "next/navigation";
 
 import { changeAppearance } from "../../api/accounts";
 import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
+import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { tenantCookie } from "../../server/session-cookie";
 import type { ActionResult } from "../../shell/action-result";
 import { returnPath, signInAddress } from "../auth/auth-action";
@@ -16,11 +17,15 @@ export async function signOutAction(next?: unknown): Promise<never> {
   const session = Object.fromEntries(
     store.getAll().map(({ name, value }) => [name, value]),
   );
-  const changes = await host.auth
-    .signOut(session)
-    .catch(() => host.session.clear());
+  let changes;
+  try {
+    changes = await host.auth.signOut(session);
+  } catch {
+    changes = host.session.clear();
+  }
   // Next.js controls uncached POST action responses. Apply only cookies here, with cache headers for route handlers and the refresh proxy.
   for (const change of changes.cookies) store.set(change);
+  store.set(clearFreshChallenge());
   store.set(tenantCookie, "", {
     maxAge: 0,
     httpOnly: true,

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,23 @@ pub const ABOUT_BLANK: &str = "about:blank";
 pub enum ExitCodes {
     Include,
     Omit,
+}
+
+/// A wire value whose contents are omitted from debug output.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct Redacted(Box<str>);
+
+impl From<String> for Redacted {
+    fn from(value: String) -> Self {
+        Self(value.into_boxed_str())
+    }
+}
+
+impl fmt::Debug for Redacted {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("[redacted]")
+    }
 }
 
 /// One confirmation preview item, with record fields defined by the operation.
@@ -67,6 +85,8 @@ pub struct Problem {
     pub proposal: Option<Value>,
     #[builder(default = None)]
     pub removed: Option<Vec<Value>>,
+    #[builder(default = None)]
+    pub challenge: Option<Redacted>,
 }
 
 /// The JSON body of a problem response.
@@ -107,6 +127,11 @@ pub struct ProblemDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub removed: Option<Vec<Value>>,
+    /// A signed fresh sign-in challenge, when the action needs one.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    pub challenge: Option<Redacted>,
 }
 
 /// The JSON members for one invalid input field.
@@ -132,6 +157,7 @@ impl Problem {
             preview: self.preview.clone(),
             proposal: self.proposal.clone(),
             removed: self.removed.clone(),
+            challenge: self.challenge.clone(),
             errors: self
                 .errors
                 .iter()

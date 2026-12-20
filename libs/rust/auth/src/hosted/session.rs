@@ -17,6 +17,7 @@ use crate::domain::session::{DeviceSignIn, parse_client_agent, record_device, se
 use crate::domain::stored::{stored_time, truncate_hour};
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, session};
+use crate::fresh_sign_in::{FreshProof, bind_challenge};
 use crate::inbound::{
     AccountEvent, AccountEventKind, AccountInbound, InboundError, OutsideAccount,
     append_account_event,
@@ -64,6 +65,7 @@ pub(crate) async fn start_hosted_session(
     state: &AuthState,
     bearer: &Secret<String>,
     device: &DeviceHeaders<'_>,
+    fresh_challenge: Option<Secret<&str>>,
 ) -> Result<HostedSession, HostedSessionError> {
     let token = state
         .identity
@@ -109,6 +111,8 @@ pub(crate) async fn start_hosted_session(
         .method(method)
         .signed_in_at(signed_in_at.fixed_offset())
         .qualifying(token.qualifying)
+        .auth_time(token.auth_time)
+        .fresh_challenge(fresh_challenge)
         .now(now)
         .build();
     let transaction = state.database.begin_write().await?;
@@ -127,11 +131,13 @@ const FIRST_USE_CLOCK_SKEW: TimeDelta = TimeDelta::seconds(60);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct HostedSignIn {
+struct HostedSignIn<'a> {
     session_key: String,
     method: String,
     signed_in_at: DateTimeWithTimeZone,
     qualifying: Option<(String, DateTime<Utc>)>,
+    auth_time: Option<i64>,
+    fresh_challenge: Option<Secret<&'a str>>,
     now: DateTime<Utc>,
 }
 
@@ -195,7 +201,7 @@ async fn prepare_hosted_session(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,
-    sign_in: &HostedSignIn,
+    sign_in: &HostedSignIn<'_>,
     device: &DeviceHeaders<'_>,
 ) -> Result<PreparedWrite<HostedSession>, HostedSessionError> {
     let accounts = AccountRepository::builder().connection(transaction).build();
@@ -230,7 +236,7 @@ async fn record_first_use(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account: &account::Model,
-    sign_in: &HostedSignIn,
+    sign_in: &HostedSignIn<'_>,
     headers: &DeviceHeaders<'_>,
 ) -> Result<PreparedWrite<HostedSession>, HostedSessionError> {
     let account_id = account.id;
@@ -241,8 +247,9 @@ async fn record_first_use(
         .client_agent(headers.client_agent)
         .signed_in_at(sign_in.signed_in_at)
         .build();
-    let (device_hash, new_device) = record_device(transaction, &device).await?;
-    let id = insert_session(transaction, account_id, sign_in, device_hash, new_device).await?;
+    let device = record_device(transaction, &device).await?;
+    let id = insert_session(state, transaction, account_id, sign_in, &device).await?;
+    let (_, new_device) = device;
     let (browser, system) = parse_client_agent(headers.client_agent);
     let metadata = Map::from_iter([
         (
@@ -274,13 +281,33 @@ async fn record_first_use(
 }
 
 async fn insert_session(
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,
-    sign_in: &HostedSignIn,
-    device_hash: String,
-    new_device: bool,
+    sign_in: &HostedSignIn<'_>,
+    device: &(String, bool),
 ) -> Result<Uuid, DbErr> {
     let id = primary_key();
+    let now = DateTime::<Utc>::from(state.clock.now());
+    let fresh_challenge = bind_challenge(
+        transaction,
+        &state.identity.hash_key,
+        account_id,
+        sign_in.fresh_challenge.as_ref(),
+        FreshProof::Hosted {
+            now: now.timestamp(),
+            qualifying_at: sign_in.qualifying.as_ref().map(|(_, at)| at.timestamp()),
+            auth_time: sign_in.auth_time,
+        },
+    )
+    .await?;
+    let qualifying = sign_in.qualifying.as_ref().and_then(|(method, at)| {
+        if fresh_challenge.is_some() {
+            Some((method, (*at).min(now)))
+        } else {
+            (*at <= sign_in.now).then_some((method, *at))
+        }
+    });
     SessionRepository::builder()
         .connection(transaction)
         .build()
@@ -288,22 +315,17 @@ async fn insert_session(
             id: Set(id),
             account_id: Set(account_id),
             method: Set(sign_in.method.clone()),
-            device_hash: Set(device_hash),
-            new_device: Set(new_device),
+            device_hash: Set(device.0.clone()),
+            new_device: Set(device.1),
             signed_in_at: Set(sign_in.signed_in_at),
             last_used_at: Set(stored_time(truncate_hour(sign_in.now.timestamp_millis()))?),
             ended_at: Set(None),
             end_reason: Set(None),
             second_step_passed_at: Set(None),
             outside_session: Set(Some(sign_in.session_key.clone())),
-            qualifying_signed_in_at: Set(sign_in
-                .qualifying
-                .as_ref()
-                .map(|(_, at)| at.fixed_offset())),
-            qualifying_method: Set(sign_in
-                .qualifying
-                .as_ref()
-                .map(|(method, _)| method.clone())),
+            qualifying_signed_in_at: Set(qualifying.map(|(_, at)| at.fixed_offset())),
+            qualifying_method: Set(qualifying.map(|(method, _)| method.clone())),
+            fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(None),
         })
         .await?;

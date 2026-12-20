@@ -72,8 +72,8 @@ them); device decisions write via `CreateCliSignIn`.
 OAuth exchange creates an unnamed connection with live per-account/tenant and hourly cross-tenant caps (`agent_sign_in_limit`: 25, `agent_sign_in_rate_limit`: 20).
 Verified-caller writes claim and replay `Idempotency-Key`. Sign-in and refresh check only its format.
 `claim_fresh_write` takes IDs from the authenticated caller and claims the account's key first. Return a committed receipt after route authorization, without one-time secrets.
-A first execution holds the matching live browser session's row lock through the write. A stale refusal rolls back. Joins name agents per tenant/sponsor; more agents
-or connections need sponsor consent. Link and session bindings are independent
+A first execution locks the live browser session through the write. A stale refusal rolls back. At zero, sign in with its challenge to take that action under the same key within 10 minutes. A `FreshClaim::Run` that calls a provider records a pending operation in its transaction and settles it once on retry.
+Joins name agents per tenant/sponsor; more agents or connections need sponsor consent. Link and session bindings are independent
 of Core membership. Connections keep first/last use; `AgentSignInTimers`
 defaults unused, disconnect and retention to 45/90/30 days. Activity resets
 inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'

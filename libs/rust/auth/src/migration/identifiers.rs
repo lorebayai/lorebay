@@ -211,6 +211,7 @@ pub(super) enum Session {
     DeviceHash,
     EndReason,
     EndedAt,
+    FreshChallenge,
     Id,
     LastUsedAt,
     Method,

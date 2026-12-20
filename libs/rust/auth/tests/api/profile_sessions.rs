@@ -230,15 +230,15 @@ async fn assert_profile_change(auth: &AuthState, bearer: &str) -> Result<()> {
     Ok(())
 }
 
-struct HostedAccount {
-    harness: AuthHarness,
+pub(super) struct HostedAccount {
+    pub(super) harness: AuthHarness,
     issuer: identity_fixture::FakeIssuer,
-    guard: identity_fixture::IssuerGuard,
+    pub(super) guard: identity_fixture::IssuerGuard,
     key: identity_fixture::TestSigningKey,
     subject: Value,
 }
 
-async fn org_free_account(db: &TestDatabase) -> Result<HostedAccount> {
+pub(super) async fn org_free_account(db: &TestDatabase) -> Result<HostedAccount> {
     let mut harness = AuthHarness::new(db).await?;
     let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
     let key = identity_fixture::TestSigningKey::new("profile")?;
@@ -286,9 +286,20 @@ async fn hosted_token(account: &HostedAccount, age: u64) -> Result<Secret<String
         .now()
         .duration_since(UNIX_EPOCH)?
         .as_secs();
-    account.issuer.issue(&account.key, &json!({"iss":account.issuer.url,"aud":"identity-conformance","sub":account.subject,
-        "sid":Uuid::now_v7().to_string(),"iat":now,"exp":now+3600,"amr":["password"],"auth_time":now-age,
-        "email":"carol@example.com","email_verified":true,"preferred_username":"carol","name":"Carol"})).await
+    account.issue(now, json!(["password"]), now - age).await
+}
+
+impl HostedAccount {
+    pub(super) async fn issue(
+        &self,
+        now: u64,
+        amr: Value,
+        auth_time: u64,
+    ) -> Result<Secret<String>> {
+        self.issuer.issue(&self.key, &json!({"iss":self.issuer.url,"aud":"identity-conformance","sub":self.subject,
+            "sid":Uuid::now_v7().to_string(),"iat":now,"exp":now+3600,"amr":amr,"auth_time":auth_time,
+            "email":"carol@example.com","email_verified":true,"preferred_username":"carol","name":"Carol"})).await
+    }
 }
 
 async fn register_browser(auth: &AuthState, bearer: &str) -> Result<()> {

@@ -95,7 +95,7 @@ const refreshSession = {
   caller: "signed_out",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-function cookieChange(
+export function cookieChange(
   name: string,
   value: string,
   maxAge: number,

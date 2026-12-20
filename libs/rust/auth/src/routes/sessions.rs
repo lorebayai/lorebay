@@ -1,6 +1,5 @@
 use lorebay_http::WriteOutcome;
 use std::collections::BTreeMap;
-use std::net::IpAddr;
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -21,6 +20,7 @@ use crate::domain::person_sign_in::{self, Tokens};
 use crate::domain::session::{
     PasswordSessionInput, SessionCreated, create_password_session, valid_device_id,
 };
+use crate::fresh_sign_in::MAX_CHALLENGE_BYTES;
 use crate::hosted::{DeviceHeaders, HostedSessionError, start_hosted_session};
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, internal_problem, read_json, require_non_empty};
@@ -34,6 +34,10 @@ const PASSWORD_METHOD: &str = "password";
 pub(crate) struct CreateSessionRequest {
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
+    /// Challenge from the Web API's fresh sign-in refusal.
+    #[serde(default, deserialize_with = "present_field")]
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1, max_length = 2048)]
+    fresh_challenge: Option<Secret<Value>>,
     /// Nonempty username required for password sign-in.
     #[serde(default, deserialize_with = "present_field")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
@@ -159,7 +163,7 @@ impl From<HostedSessionError> for AuthProblem {
         (status = 403, description = "sign_up.not_allowed; sign_up.provider_email_unverified", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed, including a fresh_challenge that is not a string of 1 to 2048 bytes", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.locked. retry_at gives the time password sign-in can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
         ),
@@ -184,8 +188,13 @@ pub(crate) async fn create(
         )
         .build();
     let request: CreateSessionRequest = read_json(request, &state).await?;
+    let fresh_challenge = request
+        .fresh_challenge
+        .as_ref()
+        .map(parse_fresh_challenge)
+        .transpose()?;
     match request.method.as_str() {
-        HOSTED_METHOD => create_hosted(&state, &headers, &device, &request).await,
+        HOSTED_METHOD => create_hosted(&state, &headers, &device, &request, fresh_challenge).await,
         method => {
             let login = password_field(request.login.as_ref())?;
             let password = password_field(request.password.as_ref().map(Secret::expose))?;
@@ -197,7 +206,18 @@ pub(crate) async fn create(
             if let Some(field) = request.extra.keys().next() {
                 return Err(unaccepted_field(field));
             }
-            create_password(&state, address, &device, login, password).await
+            create_password(
+                &state,
+                PasswordSessionInput::builder()
+                    .address(address)
+                    .client_agent(device.client_agent)
+                    .device_id(device.device_id)
+                    .login(login)
+                    .password(Secret::from(password.to_owned()))
+                    .fresh_challenge(fresh_challenge)
+                    .build(),
+            )
+            .await
         }
     }
 }
@@ -241,24 +261,11 @@ pub(crate) async fn refresh(
 
 async fn create_password(
     state: &AuthState,
-    address: IpAddr,
-    device: &DeviceHeaders<'_>,
-    login: &str,
-    password: &str,
+    input: PasswordSessionInput<'_>,
 ) -> Result<Response, AuthProblem> {
-    require_non_empty("login", login)?;
-    require_non_empty("password", password)?;
-    let created = create_password_session(
-        state,
-        PasswordSessionInput::builder()
-            .address(address)
-            .client_agent(device.client_agent)
-            .device_id(device.device_id)
-            .login(login)
-            .password(Secret::from(password.to_owned()))
-            .build(),
-    )
-    .await?;
+    require_non_empty("login", &input.login)?;
+    require_non_empty("password", input.password.expose())?;
+    let created = create_password_session(state, input).await?;
     Ok((
         StatusCode::CREATED,
         no_store_headers(),
@@ -272,6 +279,7 @@ async fn create_hosted(
     headers: &HeaderMap,
     device: &DeviceHeaders<'_>,
     request: &CreateSessionRequest,
+    fresh_challenge: Option<Secret<&str>>,
 ) -> Result<Response, AuthProblem> {
     let forbidden = request
         .extra
@@ -284,7 +292,7 @@ async fn create_hosted(
         return Err(unaccepted_field(field));
     }
     let bearer = bearer(headers).ok_or_else(AuthProblem::unauthorized)?;
-    let hosted = start_hosted_session(state, &bearer, device).await?;
+    let hosted = start_hosted_session(state, &bearer, device, fresh_challenge).await?;
     let status = if hosted.created {
         StatusCode::CREATED
     } else {
@@ -318,6 +326,22 @@ fn password_field(value: Option<&Value>) -> Result<&str, AuthProblem> {
         Some(Value::String(value)) => Ok(value),
         Some(_) => Err(malformed().into()),
     }
+}
+
+fn parse_fresh_challenge(value: &Secret<Value>) -> Result<Secret<&str>, AuthProblem> {
+    value
+        .expose()
+        .as_str()
+        .filter(|value| (1..=MAX_CHALLENGE_BYTES).contains(&value.len()))
+        .map(Secret::from)
+        .ok_or_else(|| {
+            field_problem(
+                "fresh_challenge",
+                "invalid",
+                "Send a fresh sign-in challenge of 1 to 2048 bytes.",
+            )
+            .into()
+        })
 }
 
 fn unaccepted_field(field: &str) -> AuthProblem {

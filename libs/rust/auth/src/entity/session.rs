@@ -30,6 +30,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub qualifying_method: Option<String>,
     #[sea_orm(column_type = "Text", nullable, unique)]
+    pub fresh_challenge: Option<String>,
+    #[sea_orm(column_type = "Text", nullable, unique)]
     pub refresh_token_hash: Option<String>,
 }
 

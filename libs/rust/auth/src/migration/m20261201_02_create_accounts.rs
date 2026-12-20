@@ -36,31 +36,7 @@ impl MigrationTrait for Migration {
             .await?;
         manager.create_table(device_sign_in_request()).await?;
         manager.create_table(session()).await?;
-        manager
-            .create_index(
-                index(
-                    "session_account_id_outside_session_key",
-                    Session::Table,
-                    [Session::AccountId, Session::OutsideSession],
-                )
-                .unique()
-                .to_owned(),
-            )
-            .await?;
-        manager
-            .create_index(index(
-                "session_last_used_at_idx",
-                Session::Table,
-                [Session::LastUsedAt],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "session_ended_at_idx",
-                Session::Table,
-                [Session::EndedAt],
-            ))
-            .await?;
+        create_session_indexes(manager).await?;
         manager.create_table(device()).await?;
         manager
             .create_index(index(
@@ -71,6 +47,45 @@ impl MigrationTrait for Migration {
             .await?;
         Ok(())
     }
+}
+
+async fn create_session_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .create_index(
+            index(
+                "session_account_id_outside_session_key",
+                Session::Table,
+                [Session::AccountId, Session::OutsideSession],
+            )
+            .unique()
+            .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(index(
+            "session_last_used_at_idx",
+            Session::Table,
+            [Session::LastUsedAt],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "session_ended_at_idx",
+            Session::Table,
+            [Session::EndedAt],
+        ))
+        .await?;
+    manager
+        .create_index(
+            index(
+                "session_fresh_challenge_key",
+                Session::Table,
+                [Session::FreshChallenge],
+            )
+            .unique()
+            .to_owned(),
+        )
+        .await
 }
 
 async fn create_previous_email_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
@@ -391,6 +406,7 @@ fn session() -> TableCreateStatement {
         .col(text_null(Session::OutsideSession))
         .col(timestamp_with_time_zone_null(Session::QualifyingSignedInAt))
         .col(text_null(Session::QualifyingMethod))
+        .col(text_null(Session::FreshChallenge))
         .col(text_null(Session::RefreshTokenHash))
         .index(
             Index::create()
@@ -417,6 +433,10 @@ fn add_session_checks(table: &mut TableCreateStatement) {
         .check((
             "session_qualifying_method_check",
             length(Session::QualifyingMethod).between(1, 64),
+        ))
+        .check((
+            "session_fresh_challenge_check",
+            length(Session::FreshChallenge).between(1, 2048),
         ))
         .check((
             "session_qualifying_pair_check",

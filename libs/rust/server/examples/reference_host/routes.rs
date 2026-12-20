@@ -9,7 +9,9 @@ use lorebay_auth::{
     FreshWrite, InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation, OrgRole,
     VerifiedCaller, create_org_in_write, invite_org_person,
 };
-use lorebay_core::{PersonDetails, PersonError, TenantDetails, TenantError, TenantSlug};
+use lorebay_core::{
+    FreshAction, PersonDetails, PersonError, TenantDetails, TenantError, TenantSlug,
+};
 use lorebay_http::{
     IdempotencyKey, NOT_FOUND_GENERIC, RecordedOutcome, RouteCall, VALIDATION_FAILED, WriteOutcome,
     idempotency_layer, server_internal, validation_failed,
@@ -264,6 +266,12 @@ struct VendorKeyResponse {
     id: String,
 }
 
+const VENDOR_KEY_ACTION: FreshAction<'static> = FreshAction {
+    operation: "create_vendor_key",
+    label: "adding a vendor key",
+    target: "",
+};
+
 #[utoipa::path(post, path = "/v1/ref/vendor-keys", operation_id = "create_vendor_key",
     request_body = VendorKeyBody,
     params(("Idempotency-Key" = String, Header, description = "Required UUIDv7")),
@@ -313,6 +321,7 @@ async fn vendor_key(
         .request(Some(
             serde_json::to_value(body).map_err(anyhow::Error::from)?,
         ))
+        .action(VENDOR_KEY_ACTION)
         .build();
     let recorded = match auth.claim_fresh_write(&caller, &write).await? {
         FreshClaim::Recorded(outcome) => outcome,

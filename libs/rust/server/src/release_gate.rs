@@ -162,6 +162,7 @@ fn verification_refusal(error: anyhow::Error) -> Response {
         Ok(
             caller_error @ (CallerError::AccountDeleted
             | CallerError::CliSignInEnded { .. }
+            | CallerError::FreshSignInRequired { .. }
             | CallerError::SessionEnded
             | CallerError::AgentSignInEnded { .. }
             | CallerError::AgentSponsorDeparted(_)),

@@ -13,12 +13,12 @@ use lorebay_database::is_database_timeout;
 use lorebay_http::{
     AUTH_UNAUTHORIZED, ApiTime, CALLER_BROWSER_ONLY, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT,
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_ENDED,
-    SESSION_FRESH_SIGN_IN_REQUIRED, invalid_cursor, invalid_limit, malformed, payload_too_large,
-    prepend_problem_notice, server_internal, server_timeout, unsupported_media_type,
-    validation_failed,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_ENDED, invalid_cursor,
+    invalid_limit, malformed, payload_too_large, prepend_problem_notice, server_internal,
+    server_timeout, unsupported_media_type, validation_failed,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
+use lorebay_types::Secret;
 use serde::de::DeserializeOwned;
 use typed_builder::TypedBuilder;
 use url::Position;
@@ -69,12 +69,8 @@ impl AuthProblem {
             .into()
     }
 
-    pub(crate) fn fresh_sign_in_required() -> Self {
-        Problem::builder()
-            .code(SESSION_FRESH_SIGN_IN_REQUIRED)
-            .detail("Sign in again to do this.")
-            .build()
-            .into()
+    pub(crate) fn fresh_sign_in_required(challenge: Option<Secret<String>>) -> Self {
+        CallerError::FreshSignInRequired { challenge }.into()
     }
 
     pub(crate) fn too_many_sign_ins(limit: u32, namespace: &str) -> Self {
@@ -245,7 +241,7 @@ impl From<DeviceError> for AuthProblem {
         match error {
             DeviceError::Idempotency(error) => idempotency_problem(error),
             DeviceError::AccountDeleted => account_deleted().into(),
-            DeviceError::FreshSignInRequired => Self::fresh_sign_in_required(),
+            DeviceError::FreshSignInRequired => Self::fresh_sign_in_required(None),
             DeviceError::Tenant(error) => error.into(),
             DeviceError::Login(error) => error.into(),
             DeviceError::InvalidTarget => field_problem(
