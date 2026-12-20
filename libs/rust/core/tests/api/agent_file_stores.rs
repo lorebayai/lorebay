@@ -1222,6 +1222,59 @@ async fn purge_prefix_and_wait(store: &StoreFixture, prefix: &str) {
 }
 
 #[tokio::test]
+async fn delete_agent_file_calls_free_bytes_with_who_stored_it() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Free bytes").await;
+        let file = uploaded(store, &task, b"stored bytes").await;
+        let entitlements = Arc::new(StoresRecorded::default());
+        let state = fixture.state_on(
+            &fixture.database,
+            Gates {
+                entitlements: Some(entitlements.clone()),
+                ..Default::default()
+            },
+        );
+        let delete = async |caller: &Caller, key: &str| {
+            state
+                .run_write(async |write| delete_agent_file(write, caller, target(&task), key).await)
+                .await
+        };
+        assert_eq!(
+            delete(&fixture.agent, &file.key).await.unwrap_err().code(),
+            "caller.person_only"
+        );
+        assert_eq!(
+            delete(&fixture.person, "F-999").await.unwrap_err().code(),
+            "agent_file.not_found"
+        );
+        assert!(entitlements.freed.lock().unwrap().is_empty());
+        let transaction = fixture.database.begin().await.unwrap();
+        state
+            .run_write_in_transaction(&transaction, async |write| {
+                delete_agent_file(write, &fixture.person, target(&task), &file.key).await
+            })
+            .await
+            .unwrap();
+        transaction.rollback().await.unwrap();
+        assert_eq!(fixture.read(&task).await.files.len(), 1);
+        entitlements.freed.lock().unwrap().clear();
+        delete(&fixture.person, &file.key).await.unwrap();
+        let freed = entitlements.freed.lock().unwrap();
+        assert_eq!(freed.len(), 1);
+        assert_eq!(freed[0].id.to_string(), file.id);
+        assert_eq!(freed[0].bytes, 12);
+        assert_eq!(freed[0].person_id, fixture.person.person_id);
+        assert_eq!(
+            freed[0].agent_id,
+            Some(fixture.agent.agent().unwrap().parse().unwrap())
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn put_agent_file_part_refuses_other_store() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;

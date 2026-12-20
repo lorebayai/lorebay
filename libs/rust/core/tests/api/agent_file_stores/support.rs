@@ -49,6 +49,7 @@ pub struct StoresRecorded {
     pub refuse_stores: bool,
     pub checked: Mutex<Vec<(Uuid, u64, Caller)>>,
     pub settled: Mutex<Vec<(Uuid, Option<u64>)>>,
+    pub freed: Mutex<Vec<FreedBytes>>,
 }
 pub struct FixedClock(pub SystemTime);
 pub struct LostPart {
@@ -158,6 +159,7 @@ impl Entitlements for StoresRecorded {
         tx: &'a DatabaseTransaction,
         bytes: &'a [FreedBytes],
     ) -> BoxFuture<'a, anyhow::Result<()>> {
+        self.freed.lock().unwrap().extend_from_slice(bytes);
         AllowAll.free_bytes(tx, bytes)
     }
 }
