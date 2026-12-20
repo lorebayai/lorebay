@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 
 import type { TargetOptions } from "./fixtures";
-import type { Target } from "./target";
+import { coreTimers, type Facts, type Target } from "./target";
 
 /** The Core journeys' target, and optionally a host's own target with the folder of its journeys. */
 export type CoreConfigOptions =
@@ -14,8 +14,31 @@ export type CoreConfigOptions =
     }
   | { readonly core: Target; readonly host: Target; readonly specs: string };
 
+function checkTimers(target: { readonly facts?: Partial<Facts> }): void {
+  const timers = target.facts?.timers;
+  if (!timers) {
+    throw new Error(`The journey target sets no timers.${coreTimers[0]}`);
+  }
+  for (const key of coreTimers) {
+    const value = timers[key];
+    if (!Number.isInteger(value) || value < 1_000) {
+      throw new Error(`The journey target sets no timers.${key}`);
+    }
+  }
+  if (timers.quiet_early > timers.quiet) {
+    throw new Error("timers.quiet_early must not exceed timers.quiet");
+  }
+  if (timers.sign_in_unused >= timers.sign_in_disconnect) {
+    throw new Error(
+      "timers.sign_in_unused must be shorter than timers.sign_in_disconnect",
+    );
+  }
+}
+
 /** Builds a config with project `core`, this package's journeys, and project `host`, a host's journeys in `specs`. */
 export function coreConfig({ core, host, specs }: CoreConfigOptions) {
+  checkTimers(core);
+  if (host) checkTimers(host);
   return defineConfig<object, TargetOptions>({
     fullyParallel: true,
     // A journey signs people in through the pages, the CLI and the consent page, which outlasts the 30-second default.

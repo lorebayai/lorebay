@@ -4,6 +4,7 @@ import { expect, test } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  expectInboxUnreleased,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -553,7 +554,10 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
   });
 
   await test.step("the owner accepts a Result from the Inbox", async () => {
-    if (!test.needs("surface.inbox")) return;
+    if (!test.needs("surface.inbox")) {
+      await expectInboxUnreleased(owners.page, web, org.slug);
+      return;
+    }
     const task = toolRecord<{ task_id: string; key: string }>(
       await toolWrite(builder, "start_task", {
         space_id: space.id,

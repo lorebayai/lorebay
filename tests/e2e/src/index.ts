@@ -65,12 +65,14 @@ export { ProfileSettingsPage } from "./pages/profile-settings";
 export { Shell } from "./pages/shell";
 export { SignInPage } from "./pages/sign-in";
 export { UnsubscribePage } from "./pages/unsubscribe";
-export type {
-  Authority,
-  Facts,
-  Mailbox,
-  Org,
-  OrgOptions,
-  Person,
-  Target,
+export {
+  coreTimers,
+  type Authority,
+  type CoreTimer,
+  type Facts,
+  type Mailbox,
+  type Org,
+  type OrgOptions,
+  type Person,
+  type Target,
 } from "./target";

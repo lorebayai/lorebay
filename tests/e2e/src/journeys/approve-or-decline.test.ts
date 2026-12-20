@@ -4,6 +4,7 @@ import {
   cliRecord,
   cliRefusal,
   createEntry,
+  expectInboxUnreleased,
   joinSpace,
   needsWithRefusals,
   onlyProposal,
@@ -346,7 +347,11 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
   });
 
   await test.step("a reviewer approves one proposal and declines another in the Inbox pane, and All shows both resolved", async () => {
-    if (!test.needs("surface.inbox")) return;
+    const web = org.web ?? discovery.bases.web;
+    if (!test.needs("surface.inbox")) {
+      await expectInboxUnreleased(session.page, web, org.slug);
+      return;
+    }
     const notes = await createEntry(
       session,
       space,
@@ -376,7 +381,6 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       notesCurrent.version,
       "# Notes\n\nPublish the customer summary.",
     );
-    const web = org.web ?? discovery.bases.web;
     const inbox = new InboxPage(session.page, web);
     await inbox.open(org.slug);
     await inbox.select("Checklist.md");

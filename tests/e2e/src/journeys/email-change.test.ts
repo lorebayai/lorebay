@@ -11,6 +11,7 @@ import {
   readProfile,
   signInNeeds,
 } from "../flows";
+import { ProfileSettingsPage } from "../pages/profile-settings";
 
 test("core/account/accounts: Change my email only where the account store offers it", async ({
   target,
@@ -47,6 +48,15 @@ test("core/account/accounts: Change my email only where the account store offers
   }
   // A hosted email change runs on the platform, which only a host's own journeys reach.
   if (!needsAll("flow_modes.email_change.run", "notifier_channels.email")) {
+    if (discovery.capabilities.flow_modes.email_change === "run") {
+      await test.step("without email delivery, Profile offers no email change", async () => {
+        const web = org.web ?? discovery.bases.web;
+        await new ProfileSettingsPage(session.page, web).open();
+        await expect(
+          session.page.getByRole("button", { name: "Edit email", exact: true }),
+        ).toHaveCount(0);
+      });
+    }
     return;
   }
   await test.step("the change waits for its link, and my email stays until then", async () => {

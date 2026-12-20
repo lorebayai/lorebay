@@ -8,9 +8,25 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import type { CoreTimer } from "../target";
+
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 
 export const serverAdmin = "server-admin";
+
+/** Core timers in milliseconds for every server the journey target starts. */
+export const journeyTimers = {
+  claim_lease: 10_000,
+  quiet_early: 120_000,
+  quiet: 180_000,
+  request_reminder: 180_000,
+  lapse: 180_000,
+  digest: 60_000,
+  sign_in_unused: 300_000,
+  sign_in_disconnect: 600_000,
+  sign_in_retention: 600_000,
+  oauth_client_unused: 300_000,
+} as const satisfies Record<CoreTimer, number>;
 
 /** Four loopback ports for server `block`, counted from `LOREBAY_E2E_PORT`: public, internal, render and the web process. */
 export function addresses(block = 0) {
@@ -308,7 +324,12 @@ function serverConfig(
     bases: { web: options.at.web },
     org,
     telemetry: { log_format: "json" },
-    timers: { claim_lease: "10s" },
+    timers: Object.fromEntries(
+      Object.entries(journeyTimers).map(([key, ms]) => [
+        key,
+        `${String(ms / 1_000)}s`,
+      ]),
+    ),
     identity: {
       hash_key: hashKey,
       // Every journey signs its people in from one address.
