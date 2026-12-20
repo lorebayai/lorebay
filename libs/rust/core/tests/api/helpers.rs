@@ -28,10 +28,10 @@ use lorebay_core::{
     SpaceError, SpaceMemberError, SpaceReference, SpaceRole, StorePart, StoreReport, TaskFilters,
     TaskInclude, TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind,
     Write, WriteOperation, WriteRecord, WriteScope, add_checkpoint, add_comment, add_person,
-    add_space_member, approve_personal_context_proposal, create_space, create_task, create_tenant,
-    decline_personal_context_proposal, delete_agent_file, delete_personal_context,
-    get_personal_context, list_comments, personal_context_purge_function, prepare_comment_call,
-    propose_personal_context, put_agent_file_part, read_task, remove_person,
+    add_space_member, approve_personal_context_proposal, comment_purge_functions, create_space,
+    create_task, create_tenant, decline_personal_context_proposal, delete_agent_file,
+    delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
+    prepare_comment_call, propose_personal_context, put_agent_file_part, read_task, remove_person,
     remove_space_member_in, report_agent_file, set_personal_context, space_of_target,
     start_agent_file_store,
 };
@@ -1312,9 +1312,12 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         }),
         ..person.clone()
     };
-    let registry = ErasureRegistry::new(purge_functions(), Vec::new())
-        .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
-        .unwrap();
+    let registry = ErasureRegistry::new(
+        [purge_functions(), comment_purge_functions()].concat(),
+        Vec::new(),
+    )
+    .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
+    .unwrap();
     let personal_context_erasure = Arc::new(PersonalContextErasure::new(registry.clone()));
     let state = state(
         database.clone(),

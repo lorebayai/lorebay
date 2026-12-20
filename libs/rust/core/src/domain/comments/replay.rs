@@ -46,7 +46,7 @@ pub async fn prepare_comment_call(
                         .build()
                         .by_number(open.key, number)
                         .await?
-                        .filter(|row| open.version_visible(row.version_id))
+                        .filter(|row| open.version_visible(row))
                         .filter(|row| {
                             row.state == "live" || call.operation == WriteOperation::DeleteComment
                         })
@@ -82,7 +82,7 @@ pub async fn replay_comment(
                 .build()
                 .by_id(open.key, replay.comment_id)
                 .await?
-                .filter(|row| open.version_visible(row.version_id))
+                .filter(|row| open.version_visible(row))
                 .filter(|row| match replay.operation {
                     WriteOperation::AddComment | WriteOperation::EditComment => row.state == "live",
                     WriteOperation::DeleteComment => row.state == "deleted",

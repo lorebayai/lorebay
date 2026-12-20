@@ -268,6 +268,11 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/namespaces/{namespace}/spaces/{space}/viewers" => &["web_api", "presence"],
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments"
         | "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}"
+        | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments"
+        | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}"
+        | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments"
+        | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}"
+        | "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/comments"
         | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments"
         | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}" => {
             &["web_api", "comments"]

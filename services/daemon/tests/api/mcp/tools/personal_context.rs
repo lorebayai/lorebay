@@ -1,11 +1,14 @@
 use lorebay_core::PERSONAL_CONTEXT_DISCLOSURE;
 use reqwest::header::{CACHE_CONTROL, HeaderMap};
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::comments::server_with_comments;
 use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, REDIRECT_URI, Server, VERSION_HEADER, authorize_for,
-    authorize_for_client_with, create_space, login, mcp_path, request_body,
+    ACCEPT_TYPES, NEWEST_VERSION, REDIRECT_URI, Server, VERSION_HEADER, assert_problem,
+    authorize_for, authorize_for_client_with, create_space, login, mcp_path, namespace_space_path,
+    request, request_body,
 };
 use crate::space_members::helpers::add as add_member;
 use crate::tasks::helpers as tasks;
@@ -182,7 +185,8 @@ async fn set_personal_context_chat_agreement_requires_exact_proposal_text() {
 
 #[tokio::test]
 async fn propose_personal_context_renders_both_texts_and_refuses_second_pending() {
-    let (server, _person, agent) = tasks::setup().await;
+    let (server, person) = server_with_comments().await;
+    let agent = authorize_for(&server, &person, "Research agent").await;
     let sid = server.space_id();
     let (_, empty) = pc_ok(
         &server,
@@ -197,6 +201,17 @@ async fn propose_personal_context_renders_both_texts_and_refuses_second_pending(
     })).await;
     assert!(prop["outcome"] == "done" && prop["current_text"].is_null());
     assert_eq!(prop["proposal"]["text"], "Use <metric> `units`.");
+    let id = prop["proposal"]["id"].as_str().unwrap();
+    let path = format!(
+        "{}/knowledge/proposals/{id}/comments",
+        namespace_space_path("team")
+    );
+    assert_problem(
+        request(&server, &person, Method::GET, &path, Value::Null).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     let expected = format!(
         "Saved\nTeam · revision {rev0}\n\nSay\nResearch agent suggests this Personal context in Team. Nothing has been saved.\n\nCurrent: \"\"\nProposed: \"Use \\u003cmetric\\u003e \\u0060units\\u0060.\"\n\n{PERSONAL_CONTEXT_DISCLOSURE}"
     );

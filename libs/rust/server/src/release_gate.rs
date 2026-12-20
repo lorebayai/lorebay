@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{FromRef, MatchedPath, Request, State};
+use axum::extract::{FromRef, FromRequestParts, MatchedPath, RawPathParams, Request, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{Extensions, HeaderMap, Method};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::MethodRouter;
 use lorebay_auth::{AuthState, MCP_SURFACE, WEB_API_SURFACE, verify_web_api_bearer};
-use lorebay_core::CallerError;
+use lorebay_core::{COMMENTS_SURFACE, CallerError, entry_comment_address};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, feature_unsupported};
 use lorebay_mcp::McpState;
@@ -46,6 +46,38 @@ pub(crate) fn gate_method(
         (state.clone(), surface, verifier),
         check,
     ))
+}
+
+pub(crate) fn gate_entry_comments(router: Router<AppState>, state: &AppState) -> Router<AppState> {
+    if Released::from_ref(state).contains(COMMENTS_SURFACE) {
+        return router;
+    }
+    router.layer(from_fn_with_state(state.clone(), check_entry_comments))
+}
+
+async fn check_entry_comments(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let (mut parts, body) = request.into_parts();
+    let matched = RawPathParams::from_request_parts(&mut parts, &())
+        .await
+        .is_ok_and(|params| {
+            params
+                .iter()
+                .any(|(name, value)| name == "rest" && entry_comment_address(value).is_some())
+        });
+    let request = Request::from_parts(parts, body);
+    if matched {
+        return check(
+            State((state, COMMENTS_SURFACE, Some(WEB_API_SURFACE))),
+            request,
+            next,
+        )
+        .await;
+    }
+    next.run(request).await
 }
 
 pub(crate) fn gate_methods(

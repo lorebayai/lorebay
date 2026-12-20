@@ -83,6 +83,17 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
         model.insert(self.connection).await
     }
 
+    pub async fn identities(&self, entry: Uuid) -> Result<Vec<(Uuid, i64)>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Version])
+            .filter(Column::KnowledgeId.eq(entry))
+            .order_by_desc(Column::Version)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn list(
         &self,
         entry: &str,

@@ -329,8 +329,8 @@ fn record_event(
     operation: WriteOperation,
 ) {
     let mut refs = object_refs("comment", row.id, Some(row.space_id));
-    refs.outermost = Some(object_ref("task", open.outer_id));
-    refs.version = open.version(row.version_id).map(|version| version.number);
+    refs.outermost = Some(object_ref(open.record.kind.outer_kind(), open.outer_id));
+    refs.version = open.version(row).map(|version| version.number);
     let mut metadata = BTreeMap::from([
         ("record_kind".into(), json!(open.key.kind)),
         ("record_id".into(), json!(open.key.record_id)),

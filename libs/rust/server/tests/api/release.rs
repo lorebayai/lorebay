@@ -467,7 +467,12 @@ async fn unreleased_surface_answers_not_released() {
 }
 
 async fn assert_closed_comment_routes(router: &Router) {
-    for record in ["files/F-1", "tasks/T-1"] {
+    for record in [
+        "files/F-1",
+        "knowledge/%6B-999",
+        "knowledge/proposals/00000000-0000-7000-8000-000000000001",
+        "tasks/T-1",
+    ] {
         let path = format!("/api/v1/namespaces/team/spaces/team/{record}/comments");
         for (method, suffix) in [("GET", ""), ("POST", ""), ("PATCH", "/1"), ("DELETE", "/1")] {
             assert_unsupported(
@@ -479,6 +484,21 @@ async fn assert_closed_comment_routes(router: &Router) {
         let head = call(router, "HEAD", &path, None).await;
         assert_eq!(head.status(), StatusCode::NOT_IMPLEMENTED);
     }
+    let entry = "/api/v1/namespaces/team/spaces/team/knowledge/K-999/comments/bad";
+    assert_unsupported(call(router, "PUT", entry, None).await, "comments").await;
+    let invalid_bearer = call(router, "PATCH", entry, Some("bad")).await;
+    assert_eq!(invalid_bearer.status(), StatusCode::UNAUTHORIZED);
+    assert_unsupported(
+        call(
+            router,
+            "POST",
+            "/api/v1/namespaces/team/spaces/team/requests/R-1/comments",
+            None,
+        )
+        .await,
+        "comments",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -1544,7 +1564,7 @@ fn assert_documented_outcome(
 }
 
 fn filled_path(path: &str) -> String {
-    let mut path = path.replace("{comment}", "1");
+    let mut path = path.replace("{comment}", "1").replace("{key}", "K-1");
     while let Some(start) = path.find('{') {
         let end = path[start..].find('}').unwrap() + start;
         path.replace_range(start..=end, "00000000-0000-7000-8000-000000000001");
@@ -1744,6 +1764,15 @@ get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments web_api,comm
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments web_api,comments public 401
 patch /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment} web_api,comments public 401
 delete /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment} web_api,comments public 401
+get /v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments web_api,comments public 401
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments web_api,comments public 401
+patch /v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment} web_api,comments public 401
+delete /v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment} web_api,comments public 401
+get /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments web_api,comments public 401
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments web_api,comments public 401
+patch /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment} web_api,comments public 401
+delete /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment} web_api,comments public 401
+post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/comments web_api,comments public 401
 get /v1/openapi.json api_reference public
 delete /v1/sign-in web_api public";
 
