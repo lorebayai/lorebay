@@ -14,8 +14,10 @@ use super::super::stored::stored_id;
 use super::super::tasks::task_in_resolved_space;
 use super::{PinError, PinTargetKind};
 use crate::caller_policy::target_space_row;
-use crate::entity::{space_agent_file, space_task};
-use crate::repository::{AgentFileRepository, KnowledgeProposalRepository};
+use crate::entity::{space_agent_file, space_agent_file_version, space_task};
+use crate::repository::{
+    AgentFileRepository, AgentFileVersionRepository, KnowledgeProposalRepository,
+};
 use crate::{
     CallTarget, Caller, KnowledgeTarget, LibraryState, OperationHandle, PersonRequest,
     PersonRequestError, PersonRequestStatus, SpaceAccessError, TaskError, decode_task_id,
@@ -205,15 +207,8 @@ impl Resolver<'_> {
                 .await?;
             let Some(last) = rows.last() else { break };
             after = last.number;
-            let scopes: Vec<_> = rows.iter().flat_map(|file| file_scopes(file.id)).collect();
-            let hidden = self.hidden(&scopes).await?;
             let remaining = 2 - found.len();
-            found.extend(
-                rows.into_iter()
-                    .filter(|row| hidden.iter().all(|scope| scope.id != row.id))
-                    .take(remaining)
-                    .map(file_target),
-            );
+            found.extend(self.file_targets(rows).await?.into_iter().take(remaining));
         }
         Ok(found)
     }
@@ -229,11 +224,35 @@ impl Resolver<'_> {
         )
         .await?
         .ok_or(PinError::NotFound)?;
-        let [file_scope, version_scope] = file_scopes(file.id);
-        let mut scopes = vec![scope(ScopeKind::Record, file.task_id), file_scope];
-        scopes.extend(file.link_address.is_none().then_some(version_scope));
-        self.require_live(&scopes).await?;
-        Ok(file_target(file))
+        self.file_targets(vec![file])
+            .await?
+            .pop()
+            .ok_or(PinError::NotFound)
+    }
+
+    async fn file_targets(
+        &self,
+        files: Vec<space_agent_file::Model>,
+    ) -> Result<Vec<Target>, PinError> {
+        let versions = AgentFileVersionRepository::builder()
+            .connection(self.handle.transaction())
+            .build()
+            .latest_for_files(&files)
+            .await?;
+        let mut targets: Vec<_> = files
+            .into_iter()
+            .filter_map(|file| {
+                let version = versions.get(&file.id);
+                file_target(file, version)
+            })
+            .collect();
+        let scopes = targets
+            .iter()
+            .flat_map(file_target_scopes)
+            .collect::<Vec<_>>();
+        let hidden = self.hidden(&scopes).await?;
+        targets.retain(|target| file_target_scopes(target).all(|scope| !hidden.contains(&scope)));
+        Ok(targets)
     }
 
     async fn entry(
@@ -396,27 +415,39 @@ impl Resolver<'_> {
     }
 }
 
-fn file_target(file: space_agent_file::Model) -> Target {
-    let is_file = file.link_address.is_none();
-    Target {
-        kind: if is_file {
-            PinTargetKind::File
-        } else {
-            PinTargetKind::Link
-        },
+fn file_target(
+    file: space_agent_file::Model,
+    version: Option<&space_agent_file_version::Model>,
+) -> Option<Target> {
+    let (kind, version) = if file.link_address.is_some() {
+        (PinTargetKind::Link, None)
+    } else {
+        let row = version.filter(|row| {
+            row.completed_at.is_some() && row.refused_at.is_none() && row.erased_at.is_none()
+        })?;
+        (PinTargetKind::File, Some(row.id))
+    };
+    Some(Target {
+        kind,
         id: file.id,
         outer: file.task_id,
-        version: is_file.then_some(file.id),
+        version,
         name: file_display_name(&file),
-    }
+    })
 }
 
 fn scope(kind: ScopeKind, id: Uuid) -> Scope {
     Scope { kind, id }
 }
 
-fn file_scopes(id: Uuid) -> [Scope; 2] {
-    [scope(ScopeKind::File, id), scope(ScopeKind::Version, id)]
+fn file_target_scopes(target: &Target) -> impl Iterator<Item = Scope> {
+    [
+        Some(scope(ScopeKind::Record, target.outer)),
+        Some(scope(ScopeKind::File, target.id)),
+        target.version.map(|id| scope(ScopeKind::Version, id)),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 fn record_identifier(input: &str) -> String {

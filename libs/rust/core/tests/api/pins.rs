@@ -10,10 +10,10 @@ use lorebay_core::{
     PinError, PinPage, PinTargetKind, Position, Refusal, RefusalKind, RemovalConfirmation,
     SpaceHoldScope, SpaceRole, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written,
     add_pin, add_space_member, archive_space, change_space_hold, change_space_member_role,
-    create_knowledge_entry, delete_agent_file, delete_knowledge_entry, delete_task, file_purge_functions,
-    link_agent_file, list_pins, move_pin, pin_purge_functions, prepare_pin_add, prepare_pin_record,
-    read_events, read_space, remove_pin, remove_space_member, replay_pin, replay_pin_remove,
-    resolve_space, write_once,
+    create_knowledge_entry, delete_agent_file, delete_knowledge_entry, delete_task,
+    file_purge_functions, link_agent_file, list_pins, move_pin, pin_purge_functions,
+    prepare_pin_add, prepare_pin_record, read_events, read_space, remove_pin, remove_space_member,
+    replay_pin, replay_pin_remove, resolve_space, write_once,
 };
 use lorebay_http::{
     IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
@@ -656,9 +656,10 @@ async fn assert_address_grammar(fixture: &Fixture) {
     let pinned = pins.add(&format!("{address}?v=1"), None).await.unwrap();
     assert_eq!(
         (pinned.target.kind, pinned.target.id),
-        (PinTargetKind::File, file.id.clone())
+        (PinTargetKind::File, file.file_id.clone())
     );
-    assert_eq!(pinned.version.unwrap().number, 1);
+    let version = pinned.version.unwrap();
+    assert_eq!((version.id, version.number), (uid(&file.id), 1));
     assert_version_errors(&pins, &address).await;
     let knowledge = pins
         .add(&format!("/team/team/knowledge/{path}"), None)
@@ -771,7 +772,7 @@ async fn assert_namesake_visibility(fixture: &Fixture) {
         space,
         Scope {
             kind: ScopeKind::File,
-            id: uid(&erased.id),
+            id: uid(&erased.file_id),
         },
     )
     .await;
@@ -780,7 +781,7 @@ async fn assert_namesake_visibility(fixture: &Fixture) {
         .add(&format!("{}/report.bin", task.key), None)
         .await
         .unwrap();
-    assert_eq!(pinned.target.id, live.id);
+    assert_eq!(pinned.target.id, live.file_id);
     let scope = Scope {
         kind: ScopeKind::Version,
         id: uid(&live.id),
@@ -788,7 +789,7 @@ async fn assert_namesake_visibility(fixture: &Fixture) {
     mark_content(fixture, space, scope, ErasureCause::Removal).await;
     let again = pins.add(&live.key, None).await.unwrap();
     assert_eq!(again.pinned_at, pinned.pinned_at);
-    assert_eq!(page_targets(&pins.list().await), [(1, uid(&live.id))]);
+    assert_eq!(page_targets(&pins.list().await), [(1, uid(&live.file_id))]);
 
     tombstone(fixture, space, scope).await;
     assert!(pins.list().await.is_empty());
@@ -834,14 +835,19 @@ async fn assert_visible_moves(fixture: &Fixture) {
     );
 
     assert_invalid_selectors(&pins, &file).await;
-    assert_filtered_move(fixture, &pins, [&entry.id, &file.id, &link.id]).await;
+    assert_filtered_move(fixture, &pins, [&entry.id, &file.file_id, &link.id]).await;
     pins.remove(&link.key).await.unwrap();
     assert_eq!(
         page_targets(&pins.list().await),
-        [(1, uid(&entry.id)), (2, uid(&file.id))]
+        [(1, uid(&entry.id)), (2, uid(&file.file_id))]
     );
-    pins.remove(&file.id).await.unwrap();
-    let refusal = pins.remove(&file.id).await.unwrap_err().problem().unwrap();
+    pins.remove(&file.file_id).await.unwrap();
+    let refusal = pins
+        .remove(&file.file_id)
+        .await
+        .unwrap_err()
+        .problem()
+        .unwrap();
     assert_eq!(refusal.code.code, "pin.not_pinned");
     assert_eq!(
         refusal.detail,
@@ -851,11 +857,11 @@ async fn assert_visible_moves(fixture: &Fixture) {
         fixture,
         &[
             ("pin.added", &entry.id, "knowledge"),
-            ("pin.added", &file.id, "file"),
+            ("pin.added", &file.file_id, "file"),
             ("pin.added", &link.id, "file"),
             ("pin.moved", &link.id, "file"),
             ("pin.removed", &link.id, "file"),
-            ("pin.removed", &file.id, "file"),
+            ("pin.removed", &file.file_id, "file"),
         ],
     )
     .await;
@@ -864,7 +870,7 @@ async fn assert_visible_moves(fixture: &Fixture) {
 async fn assert_invalid_selectors(pins: &PinOps<'_>, file: &AgentFileStore) {
     for record in [
         file.key.to_ascii_lowercase(),
-        uid(&file.id).simple().to_string(),
+        uid(&file.file_id).simple().to_string(),
     ] {
         assert_eq!(
             code(pins.move_to(&record, 1).await.unwrap_err()),
@@ -1031,7 +1037,7 @@ async fn assert_record_deletions(
         .unwrap();
     assert_eq!(
         page_targets(&pins.list().await),
-        [(1, uid(&entry.id)), (2, uid(&other_file.id))]
+        [(1, uid(&entry.id)), (2, uid(&other_file.file_id))]
     );
     state
         .run_write(async |w| delete_task(w, owner, target(other)).await)

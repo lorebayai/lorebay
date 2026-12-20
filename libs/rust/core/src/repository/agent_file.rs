@@ -321,7 +321,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .filter(Column::TaskId.eq(task))
             .filter(Column::FileName.eq(name))
             .filter(Column::LinkAddress.is_null())
-            .filter(Column::CompletedAt.is_not_null())
+            .filter(Column::LatestVersion.is_not_null())
             .filter(Column::Number.gt(after))
             .order_by_asc(Column::Number)
             .limit(50)
