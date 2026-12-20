@@ -1,26 +1,25 @@
 # lorebay-server
 
-`lorebay-server` builds a server from the OSS crates. A host calls
-`Server::builder(config)`, sets `users_file_accounts`, account store, sign-in methods,
-sign-up policy, bot check, caller policy, entitlements, server words, edition and key provider,
-adds routes, MCP tools, jobs, consumers, a setup-link callback, notifications, problem
-codes, purges, migrations and surfaces, then calls `run()` to bind the role listeners
-until SIGINT or SIGTERM. It drains connections and jobs for at most ten seconds before
-closing the database. It also holds `OrgDirectory`, its default, Core's release table
-and create migration. `build().await?` registers notification `purge_functions`
-and Core's personal-context purge before journal replay, opens stores, migrates,
-loads identity and builds library, auth and Web API states, returning the
-Public router without binding listeners. Both insert absent `server_setting`
-defaults (unlimited quotas, everyone as creators and admins as ownerless takers,
-keeping existing values and timestamps), include `digest_defaults_consumer` and
-notification consumers and delivery, relay, digest and retention jobs backed by `default_notifier` and `ServerNotificationDirectory`, and backfill missing account digest defaults before directory bootstrap. It adds
-health, readiness, discovery, OpenAPI and problem fallback routes. With
-`org.bootstrap` on, `finish_write` creates or renames the org (empty batch when
-unchanged; `users_file` needs `users_file_accounts` without custom `account_store`).
+`lorebay-server` builds the server from the OSS crates. Hosts call `Server::builder(config)`
+to supply adapters and register routes, MCP tools, jobs, consumers, notifications, problem
+codes, purges, migrations and surfaces. `run()` binds the configured listeners and handles
+SIGINT and SIGTERM. `ServerBuilder::serve(listeners, shutdown)` takes a caller's shutdown
+future and pre-bound `ServerListeners`: Public for `Serve`, Internal for either role, and
+Render for `Work`. Omit Public and Render when their role is absent. Both entry points
+drain connections and jobs for at most ten seconds before closing the database.
+`build().await?` opens stores, migrates, loads identity and returns the Public router without
+binding listeners. Server assembly registers notification and personal-context purges before
+journal replay, inserts absent `server_setting` defaults while keeping existing values and
+timestamps, and backfills missing account digest defaults before directory bootstrap.
+It registers health, readiness, discovery, OpenAPI and problem fallback routes, plus
+notification consumers and jobs backed by `default_notifier` and `ServerNotificationDirectory`.
+The defaults give unlimited quotas, allow everyone to create, and allow admins to take ownerless records.
+With `org.bootstrap` on, `finish_write` creates or renames the org and writes an empty batch
+when unchanged. A `users_file` needs `users_file_accounts` without a custom `account_store`.
 `FileStreams` seal content; `jobs` uses opened parts, `initialize` binds host adapters and `mcp_server_name` defaults to `Lorebay`.
 
-`run()` parses `serve` or `allowlist add|remove <address>`; `build()` does not.
-Hosts pass `.command(ServerCommand)`; `try_parse_from` returns clap errors.
+`run()` parses `serve` or `allowlist add|remove <address>` unless the Host sets
+`.command(ServerCommand)`. `try_parse_from` returns clap errors.
 `.openapi(document)` registers full logical Host paths under its route prefixes;
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
@@ -51,7 +50,7 @@ moon run root:entities-check-server
 | `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs. A server on SQLite runs one process with both roles; one role alone refuses the start, naming `roles`: add the other role, or use Postgres with `jobs.leases` and `live.bus` at `postgres` |
 | `internal_listen_address` | None | Required by `run` for Internal; port 0 selects a free port |
 | `render_listen_address` | None | Required by `run` when roles include `work`; port 0 selects a free port |
-| `listen_address` | `127.0.0.1:8080` | The address the public listener binds |
+| `listen_address` | `127.0.0.1:8080` | Public listener address used by `run` |
 | `database_url` | Required | Secret file-backed SQLite or Postgres URL (TCP host or Unix socket) |
 | `data_directory` | `data` | Signing keys and local file storage |
 | `web_process_url` | None | HTTP(S) upstream origin (default ports normalize) for streamed Public web fallback; unset serves no page; native health and API/MCP win; Internal/Render never forward |

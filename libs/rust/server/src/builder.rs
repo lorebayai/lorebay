@@ -1,7 +1,8 @@
 use std::env;
-use std::future::Future;
+use std::future::{Future, ready};
 use std::io::{self, Write};
 use std::mem::take;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -49,7 +50,7 @@ use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Surface, SystemClock
 use sea_orm::{DatabaseConnection, DbBackend};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
 use tracing::instrument::WithSubscriber;
 use tracing_subscriber::layer::{Layer, SubscriberExt};
@@ -63,7 +64,7 @@ use crate::consumers::{notification_consumers, oss_consumers};
 use crate::data_directory::create_data_directory;
 use crate::jobs::{notification_jobs, oss_jobs};
 use crate::library::{library_settings, library_state};
-use crate::listeners::Listeners;
+use crate::listeners::BoundAddresses;
 use crate::notification_directory::ServerNotificationDirectory;
 use crate::openapi;
 use crate::refusals::{
@@ -73,7 +74,7 @@ use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
     AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator,
-    ServerCommand, ServerConfig, ServerError, default_org_directory,
+    ServerCommand, ServerConfig, ServerError, ServerListeners, default_org_directory,
 };
 use crate::{discovery, server_setting};
 
@@ -181,7 +182,9 @@ impl ServerBuilder {
     /// Bootstraps or renames the org and synchronizes users-file people,
     /// removing absent people's credentials and memberships.
     pub async fn build(mut self) -> Result<Router> {
-        let (routers, ready, _, _) = self.assemble().await?;
+        self.config.validate()?;
+        let bases = self.validate_static()?;
+        let (routers, ready, _, _) = self.assemble(bases).await?;
         ready.store(true, Ordering::Release);
         Ok(routers.public)
     }
@@ -385,12 +388,8 @@ impl ServerBuilder {
 
     async fn run_server(self) -> Result<()> {
         self.config.validate()?;
-        check_routes(&self.routes)?;
-        openapi::check_openapi(&self.routes, self.openapi.as_ref())?;
-        check_public_routes(&self.routes, &resolve_bases(&self.config.bases)?)?;
-        check_problem_codes(&self.problem_codes)?;
-        check_request_kinds(&self.request_kinds)?;
-        let listeners = Listeners::bind(&self.config).await?;
+        self.validate_static()?;
+        let listeners = ServerListeners::bind(&self.config).await?;
         let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
         let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
         self.serve(listeners, async move {
@@ -402,15 +401,30 @@ impl ServerBuilder {
         .await
     }
 
-    /// Builds, starts jobs and serves until shutdown, then drains for at most
-    /// ten seconds before closing the database.
-    async fn serve(
+    /// Serves on pre-bound listeners until shutdown, then drains for at most ten seconds and closes stores.
+    ///
+    /// Requires Public for `Serve`, Internal for either role, and Render for `Work`.
+    /// Refuses missing or extra listeners before creating the data directory or opening stores.
+    /// Binds no ports, ignores `command`, loads no config from process arguments or environment variables,
+    /// and registers no signal handler.
+    pub async fn serve(
         mut self,
-        listeners: Listeners,
+        listeners: ServerListeners,
         shutdown: impl Future<Output = ()> + Send,
     ) -> Result<()> {
-        let (routers, ready, database, hub_stop) = self.assemble().await?;
+        self.config.validate()?;
+        listeners.validate(&self.config.roles)?;
+        let addresses = listeners.addresses()?;
+        let bases = self.validate_static()?;
+        tokio::pin!(shutdown);
+        if shutdown_ready(shutdown.as_mut()).await {
+            return Ok(());
+        }
+        let (routers, ready, database, hub_stop) = self.assemble(bases).await?;
         let result = async {
+            if shutdown_ready(shutdown.as_mut()).await {
+                return Ok(());
+            }
             let settings = RunnerSettings::builder()
                 .database(self.parts.get::<Database>().context("missing Database")?)
                 .leases(job_leases(&self.config)?)
@@ -418,8 +432,12 @@ impl ServerBuilder {
                 .parts(Arc::new(self.parts))
                 .build();
             let jobs = JobRunner::start(settings, self.jobs).await?;
+            if shutdown_ready(shutdown.as_mut()).await {
+                stop_jobs(jobs).await;
+                return Ok(());
+            }
             serve_until_shutdown(
-                listeners,
+                (listeners, addresses),
                 routers,
                 ready,
                 jobs,
@@ -437,21 +455,25 @@ impl ServerBuilder {
         }
     }
 
-    async fn assemble(
-        &mut self,
-    ) -> Result<(
-        Routers,
-        Arc<AtomicBool>,
-        DatabaseConnection,
-        CancellationToken,
-    )> {
-        self.config.validate()?;
+    fn validate_static(&self) -> Result<Bases> {
         check_routes(&self.routes)?;
         openapi::check_openapi(&self.routes, self.openapi.as_ref())?;
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
         check_problem_codes(&self.problem_codes)?;
         check_request_kinds(&self.request_kinds)?;
+        Ok(bases)
+    }
+
+    async fn assemble(
+        &mut self,
+        bases: Bases,
+    ) -> Result<(
+        Routers,
+        Arc<AtomicBool>,
+        DatabaseConnection,
+        CancellationToken,
+    )> {
         self.build_initial_jobs()?;
         let (released, surfaces) = released(&self.config, self.surfaces);
         self.register_notification_types(&released)?;
@@ -1006,7 +1028,7 @@ const DEFAULT_EDITION: &str = "self-hosted";
 const DEFAULT_MCP_SERVER_NAME: &str = "Lorebay";
 
 async fn serve_until_shutdown(
-    listeners: Listeners,
+    (listeners, addresses): (ServerListeners, BoundAddresses),
     routers: Routers,
     ready: Arc<AtomicBool>,
     jobs: RunningJobs,
@@ -1014,7 +1036,7 @@ async fn serve_until_shutdown(
 ) -> Result<()> {
     let (shutdown, hub_stop) = shutdown;
     let (stop, stopped) = watch::channel(false);
-    listeners.log_addresses()?;
+    addresses.log();
     let server = listeners.serve(routers, stopped);
     tokio::pin!(server);
     ready.store(true, Ordering::Release);
@@ -1025,36 +1047,50 @@ async fn serve_until_shutdown(
         result = &mut server => {
             ready.store(false, Ordering::Release);
             hub_stop.cancel();
-            let _ = timeout(SHUTDOWN_TIMEOUT, jobs.stop()).await;
+            stop_jobs(jobs).await;
             return result;
         },
     }
     ready.store(false, Ordering::Release);
     tracing::info!("shutdown begun; readiness disabled");
-    let drain = async {
-        let drain_server = async {
-            tokio::select! {
-                result = &mut server => {
-                    hub_stop.cancel();
-                    return result;
-                }
-                () = sleep(READINESS_PROPAGATION) => {},
+    let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+    let drain_server = async {
+        tokio::select! {
+            result = &mut server => {
+                hub_stop.cancel();
+                return result;
             }
-            let _ = stop.send(true);
-            hub_stop.cancel();
-            server.await
-        };
-        let (result, ()) = tokio::join!(drain_server, jobs.stop());
-        result
-    };
-    match timeout(SHUTDOWN_TIMEOUT, drain).await {
-        Ok(result) => result?,
-        Err(_) => {
-            tracing::warn!("shutdown deadline reached; closing remaining connections and jobs");
+            () = sleep(READINESS_PROPAGATION) => {},
         }
+        let _ = stop.send(true);
+        hub_stop.cancel();
+        server.await
+    };
+    // Keep a listener failure even if jobs run past the shared deadline.
+    let (drained, stopped) = tokio::join!(
+        timeout_at(deadline, drain_server),
+        timeout_at(deadline, jobs.stop()),
+    );
+    if drained.is_err() || stopped.is_err() {
+        tracing::warn!("shutdown deadline reached; closing remaining connections and jobs");
     }
+    drained.unwrap_or(Ok(()))?;
     tracing::info!("stopped");
     Ok(())
+}
+
+async fn shutdown_ready(shutdown: Pin<&mut (impl Future<Output = ()> + Send)>) -> bool {
+    tokio::select! {
+        biased;
+        () = shutdown => true,
+        () = ready(()) => false,
+    }
+}
+
+async fn stop_jobs(jobs: RunningJobs) {
+    if timeout(SHUTDOWN_TIMEOUT, jobs.stop()).await.is_err() {
+        tracing::warn!("shutdown deadline reached; stopping remaining jobs");
+    }
 }
 
 fn job_leases(config: &ServerConfig) -> Result<Arc<dyn JobLeases>> {
@@ -1102,7 +1138,7 @@ fn purge_failure(error: StorageError) -> Error {
 
 /// Readiness remains observable for one second before connections stop being accepted.
 const READINESS_PROPAGATION: Duration = Duration::from_secs(1);
-/// Total shutdown budget, including readiness propagation, measured from the signal.
+/// Total shutdown budget, including readiness propagation, measured from the shutdown request.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn insert_rate_limit_store(parts: &mut Parts, database: &Database) -> Result<()> {
