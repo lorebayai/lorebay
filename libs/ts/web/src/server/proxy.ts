@@ -160,7 +160,7 @@ async function refreshChanges(
     return {
       session: "signed_out",
       verified: null,
-      changes: host.session.clear(),
+      changes: host.session.clear(cookies),
     };
   return {
     session: "unreachable",

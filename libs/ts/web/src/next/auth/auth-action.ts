@@ -13,7 +13,11 @@ import { startDevice } from "../../server/device";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { gate } from "../../server/gate";
 import { safeNext } from "../../server/safe-next";
-import type { SessionCookies } from "../../server/session-cookie";
+import type {
+  CookieChange,
+  CookieChanges,
+  SessionCookies,
+} from "../../server/session-cookie";
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
@@ -212,12 +216,27 @@ function matchesEmailReceipt(
   return true;
 }
 
-export async function endReplacedSession(snapshot: SessionCookies) {
+export async function endReplacedSession(
+  snapshot: SessionCookies,
+): Promise<CookieChanges> {
   try {
-    await host.auth.signOut(snapshot);
+    return await host.auth.signOut(snapshot);
   } catch {
     // The new session already exists even if the old one could not be ended.
+    return host.session.clear(snapshot);
   }
+}
+
+export function mergeCookieChanges(
+  replaced: CookieChanges | undefined,
+  next: CookieChanges | undefined,
+  device: CookieChange | null,
+): CookieChange[] {
+  const merged = new Map<string, CookieChange>();
+  for (const cookie of replaced?.cookies ?? []) merged.set(cookie.name, cookie);
+  for (const cookie of next?.cookies ?? []) merged.set(cookie.name, cookie);
+  if (device) merged.set(device.name, device);
+  return Array.from(merged.values());
 }
 
 export async function localAuthAction(
@@ -261,14 +280,13 @@ export async function localAuthAction(
     )
       return { ok: false, code: "unavailable" };
 
-    if (result.kind === "signed_in" && !options.keepSession)
-      await endReplacedSession(snapshot);
-
-    if (result.changes || change) {
-      // Next.js controls uncached POST action responses. Apply only cookies here, with cache headers for route handlers and the refresh proxy.
-      for (const cookie of result.changes?.cookies ?? []) store.set(cookie);
-      if (change) store.set(change);
-    }
+    const replaced =
+      result.kind === "signed_in" && !options.keepSession
+        ? await endReplacedSession(snapshot)
+        : undefined;
+    // Next.js controls cache headers on POST action responses.
+    for (const cookie of mergeCookieChanges(replaced, result.changes, change))
+      store.set(cookie);
     if (result.kind === "signed_in" && !options.keepSession)
       store.set(clearFreshChallenge());
     answer = result;

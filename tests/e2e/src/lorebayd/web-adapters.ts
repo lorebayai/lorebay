@@ -79,7 +79,7 @@ export async function webAdapters(
       read: (cookies) => inRequest(() => ossSession.read(cookies), cookies),
       refresh: (cookies) =>
         inRequest(() => ossSession.refresh(cookies), cookies),
-      clear: () => inRequest(() => ossSession.clear()),
+      clear: (cookies) => inRequest(() => ossSession.clear(cookies), cookies),
     },
     signedIn,
     async expiring() {

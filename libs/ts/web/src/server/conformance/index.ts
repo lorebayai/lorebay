@@ -11,6 +11,6 @@ export {
   type CookieChange,
   type SessionCookies,
 } from "../session-cookie";
-export type { ConformanceCase } from "./cases";
+export { isSessionCookie, type ConformanceCase } from "./cases";
 export { webAuthCases, type WebAuthHarness } from "./web-auth";
 export { webSessionCases, type WebSessionHarness } from "./web-session";

@@ -54,8 +54,8 @@ export interface WebSession {
   read(cookies: SessionCookies): Promise<SessionState>;
   /** Renews the session and leaves cookies intact if the store is unreachable. */
   refresh(cookies: SessionCookies): Promise<SessionRefresh>;
-  /** Supplies the response changes that expire the session cookies. */
-  clear(): CookieChanges;
+  /** Expires the session cookies observed on the request. */
+  clear(cookies: SessionCookies): CookieChanges;
 }
 
 /** The cookie name and common prefix for session chunks and the OIDC verifier. */
@@ -185,7 +185,11 @@ export function encodeSessionCookies(
   if (existingCookies) {
     for (const name of Object.keys(existingCookies)) {
       const index = numberedChunkIndex(name);
-      if (index !== null && index >= chunks.length) expired.add(name);
+      if (
+        index !== null &&
+        (index >= chunks.length || name !== `${sessionPrefix}${String(index)}`)
+      )
+        expired.add(name);
     }
   }
   for (const name of expired) changes.push(cookieChange(name, "", 0));
@@ -273,7 +277,7 @@ export const ossSession: WebSession = {
       },
     };
   },
-  clear() {
-    return { cookies: clearSessionCookies(), headers: {} };
+  clear(cookies) {
+    return { cookies: clearSessionCookies(cookies), headers: {} };
   },
 };
