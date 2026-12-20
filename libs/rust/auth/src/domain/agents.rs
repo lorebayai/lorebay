@@ -1232,46 +1232,129 @@ pub(crate) async fn read_agent_detail(
     (can_manage, tenant_name): (bool, &str),
 ) -> Result<AgentDetail, AgentError> {
     let time = projection_time(state)?;
-    let sign_in_cutoff = retention_cutoff(state)?;
-    let library_caller = caller.library_caller();
-    let ((row, auth_facts), detail_facts) =
-        read_agent_transaction(&state.library, &library_caller, async |tx| {
-            let person = caller.person()?;
-            reject_nul_input(
-                "agent",
-                agent_ref,
-                "Agent reference must not contain NUL bytes.",
-            )?;
-            let sponsor_param = parse_sponsor_query(sponsor_query)?;
-            if sponsor_param.is_some() && !can_manage {
-                return Err(role_not_allowed(tenant_name));
-            }
-            let tenant = require_stored_id(&person.tenant_id)?;
-            let caller_person_id = require_stored_id(&person.person_id)?;
-            let resolved_sponsor = match sponsor_param.as_deref() {
-                Some(raw) => Some(resolve_sponsor_target(tx, &person.tenant_id, raw).await?),
-                None => None,
-            };
-            let row = resolve_agent_target(
-                tx,
-                (tenant, caller_person_id),
-                (agent_ref, resolved_sponsor),
-                can_manage,
-            )
-            .await?;
-            let auth_facts = facts_for_agents(
-                tx,
-                (tenant, caller_person_id),
-                from_ref(&row),
-                sign_in_cutoff,
-            )
-            .await?;
-            let agent_id = row.id;
-            let sponsor_id = row.sponsor_person_id;
-            Ok(((row, auth_facts), agent_id, sponsor_id))
-        })
-        .await?;
+    let ((row, auth_facts), detail_facts) = read_agent_target(
+        state,
+        caller,
+        (agent_ref, sponsor_query),
+        (can_manage, tenant_name),
+    )
+    .await?;
     materialize_agent_detail(row, &auth_facts, &detail_facts, time).map_err(Into::into)
+}
+
+async fn read_agent_target(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    target: (&str, Result<Option<String>, ()>),
+    access: (bool, &str),
+) -> Result<((agent::Model, AgentFacts), AgentDetailFacts), AgentError> {
+    let sign_in_cutoff = retention_cutoff(state)?;
+    read_agent_transaction(
+        &state.library,
+        &caller.library_caller(),
+        async |tx| -> Result<_, AgentError> {
+            let (row, auth_facts) =
+                load_agent_target(tx, caller, target, access, sign_in_cutoff).await?;
+            let (agent_id, sponsor_id) = (row.id, row.sponsor_person_id);
+            Ok(((row, auth_facts), agent_id, sponsor_id))
+        },
+    )
+    .await
+}
+
+async fn load_agent_target(
+    tx: &DatabaseTransaction,
+    caller: &VerifiedCaller,
+    (agent_ref, sponsor_query): (&str, Result<Option<String>, ()>),
+    (can_manage, tenant_name): (bool, &str),
+    sign_in_cutoff: i64,
+) -> Result<(agent::Model, AgentFacts), AgentError> {
+    let person = caller.person()?;
+    reject_nul_input(
+        "agent",
+        agent_ref,
+        "Agent reference must not contain NUL bytes.",
+    )?;
+    let sponsor_param = parse_sponsor_query(sponsor_query)?;
+    if sponsor_param.is_some() && !can_manage {
+        return Err(role_not_allowed(tenant_name));
+    }
+    let tenant = require_stored_id(&person.tenant_id)?;
+    let caller_person_id = require_stored_id(&person.person_id)?;
+    let resolved_sponsor = match sponsor_param.as_deref() {
+        Some(raw) => Some(resolve_sponsor_target(tx, &person.tenant_id, raw).await?),
+        None => None,
+    };
+    let row = resolve_agent_target(
+        tx,
+        (tenant, caller_person_id),
+        (agent_ref, resolved_sponsor),
+        can_manage,
+    )
+    .await?;
+    let auth_facts = facts_for_agents(
+        tx,
+        (tenant, caller_person_id),
+        from_ref(&row),
+        sign_in_cutoff,
+    )
+    .await?;
+    Ok((row, auth_facts))
+}
+
+pub(crate) async fn list_agent_sign_ins(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    target: (&str, Result<Option<String>, ()>),
+    (can_manage, tenant_name): (bool, &str),
+    options: PageOptions,
+) -> Result<Page<AgentSignIn>, AgentError> {
+    let person = caller.person()?;
+    let time = projection_time(state)?;
+    let ((row, auth_facts), _) =
+        read_agent_target(state, caller, target, (can_manage, tenant_name)).await?;
+    let binding = CursorBinding::builder()
+        .list(format!("agent-sign-ins:{}:{}", person.tenant_id, row.id))
+        .caller(person.account_id.clone())
+        .version(1_u16)
+        .build();
+    let offset = options
+        .cursor
+        .as_deref()
+        .map(|cursor| {
+            let position =
+                decode_keyset_cursor(&binding, cursor).map_err(|_| AgentError::InvalidCursor)?;
+            match position.sort_key {
+                SortKey::Integer(offset) if position.id == row.id => {
+                    usize::try_from(offset).map_err(|_| AgentError::InvalidCursor)
+                }
+                _ => Err(AgentError::InvalidCursor),
+            }
+        })
+        .transpose()?
+        .unwrap_or(0);
+    let mut sign_ins = AgentFactsIndex::new(&auth_facts).sign_ins(row.id, time)?;
+    sign_ins.sort_by_key(|sign_in| {
+        (
+            sign_in.state == "disconnected",
+            Reverse(sign_in.last_used_at.unwrap_or(sign_in.created_at)),
+            Reverse(sign_in.id.clone()),
+        )
+    });
+    let limit = usize::try_from(options.page_size.min(MAX_AGENT_PAGE_LIMIT))
+        .map_err(|_| AgentError::InvalidCursor)?;
+    let end = offset.saturating_add(limit).min(sign_ins.len());
+    let next_cursor = (end < sign_ins.len()).then(|| {
+        encode_keyset_cursor(
+            &binding,
+            &KeysetPosition::builder()
+                .sort_key(SortKey::Integer(i64::try_from(end).unwrap_or(i64::MAX)))
+                .id(row.id)
+                .build(),
+        )
+    });
+    let items = sign_ins.into_iter().skip(offset).take(limit).collect();
+    Ok(Page { items, next_cursor })
 }
 
 pub(crate) async fn read_agent_prompt(

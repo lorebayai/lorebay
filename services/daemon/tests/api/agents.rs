@@ -333,6 +333,7 @@ async fn list_agents_returns_next_page_when_cursor_is_given() {
     assert_invalid_page(&server, &bob, &[("cursor", cursor)], "cursor").await;
     assert_invalid_agent_cursors(&server, &person).await;
     assert_sign_in_cursors(&server, &person, &bob).await;
+    assert_agent_sign_in_list(&server, &person, &bob).await;
     server.stop().await;
 }
 
@@ -412,6 +413,77 @@ async fn assert_sign_in_cursors(server: &Server, person: &Value, bob: &Value) {
         .await;
         assert_eq!(error["errors"][0]["field"], "cursor");
     }
+}
+
+async fn assert_agent_sign_in_list(server: &Server, person: &Value, bob: &Value) {
+    let client = server.register_client("Multi").await;
+    let mut sign_ins = Vec::new();
+    for _ in 0..3 {
+        let tokens = authorize_for_client(server, &client, person).await.tokens;
+        let sid = decode_claims(tokens["access_token"].as_str().unwrap())["sid"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        sign_ins.push((sid, tokens));
+    }
+    let agent = named_agent_id(server, &sign_ins[2].1).await;
+    named_agent_id(server, &sign_ins[0].1).await;
+    let disconnected =
+        disconnect_with_key(server, person, &sign_ins[2].0, &Uuid::now_v7().to_string()).await;
+    assert_eq!(disconnected.status(), StatusCode::OK);
+    let path = namespace_path(&format!("/agents/{agent}/sign-ins"));
+    let ids = |rows: &[Value]| -> Vec<String> {
+        rows.iter()
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let expected = vec![
+        sign_ins[0].0.clone(),
+        sign_ins[1].0.clone(),
+        sign_ins[2].0.clone(),
+    ];
+    let all = walk(server, person, &path, "1", 3).await;
+    assert_eq!(ids(&all), expected);
+    assert_eq!(all[2]["state"], "disconnected");
+    let whole = list_page(server, person, &path, &[]).await;
+    assert_eq!(ids(whole["items"].as_array().unwrap()), expected);
+    assert_eq!(whole.get("next_cursor"), Some(&Value::Null));
+    let first = list_page(server, person, &path, &[("limit", "2")]).await;
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let rest = list_page(server, person, &path, &[("cursor", cursor)]).await;
+    assert_eq!(ids(rest["items"].as_array().unwrap()), &expected[2..]);
+    let name_path = namespace_path("/agents/Multi/sign-ins");
+    assert_eq!(
+        ids(list_page(server, person, &name_path, &[]).await["items"]
+            .as_array()
+            .unwrap()),
+        expected
+    );
+    for bad in ["", "not-a-cursor", cursor.trim_end_matches('=')] {
+        let error = assert_problem(
+            list_response(&path, server, person, &[("cursor", &format!("{bad}x"))]).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(error["errors"][0]["field"], "cursor");
+    }
+    assert_agent_sign_in_refusals(server, person, bob, &path).await;
+}
+
+async fn assert_agent_sign_in_refusals(server: &Server, person: &Value, bob: &Value, path: &str) {
+    for (caller, target) in [
+        (bob, path),
+        (person, &namespace_path("/agents/Unknown/sign-ins")),
+    ] {
+        assert_agent_not_found(list_response(target, server, caller, &[]).await).await;
+    }
+    assert_problem(
+        list_response(path, server, bob, &[("sponsor", TEST_USERNAME)]).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
 }
 
 #[tokio::test]

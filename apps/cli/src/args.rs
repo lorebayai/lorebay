@@ -67,6 +67,19 @@ pub(crate) enum AgentCommand {
         #[arg(help = "Stable named agent ID")]
         agent: String,
     },
+    /// List one page of an agent's tool connections, or of all your own.
+    SignIns {
+        #[arg(help = "Stable named agent ID; omit to list your own connections")]
+        agent: Option<String>,
+        #[arg(
+            long,
+            requires = "agent",
+            help = "Sponsor username or person ID; requires manage_agents"
+        )]
+        sponsor: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
 }
 
 #[derive(Clone, Debug, Subcommand)]

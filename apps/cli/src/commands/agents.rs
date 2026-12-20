@@ -2,14 +2,14 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::addressing::{self, Space};
-use crate::args::AgentCommand;
+use crate::args::{AgentCommand, Page};
 use crate::constants::{AGENT_GROUP, NAMESPACES, OUTCOME_WAITING};
 use crate::credentials::{Session, Store};
 use crate::error::Result;
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome};
 
-use super::{Listing, api_path, list_page};
+use super::{Listing, api_path, display_field, display_value, list_page};
 
 pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome> {
     match command {
@@ -54,18 +54,74 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
             space,
             yes,
         } => remove(store, &agent, &space, sponsor, yes).await,
-        AgentCommand::Show { agent } => {
-            let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
-            let body = Http::new()?
-                .authorized(
-                    &session,
-                    Method::GET,
-                    &api_path(&[NAMESPACES, &session.sign_in.namespace, "agents", &agent])?,
-                    None,
-                )
-                .await?;
-            Ok(agent_output(body))
-        }
+        AgentCommand::SignIns {
+            agent,
+            sponsor,
+            page,
+        } => sign_ins(store, agent, sponsor, page).await,
+        AgentCommand::Show { agent } => show(store, &agent).await,
+    }
+}
+
+async fn show(store: &Store, agent: &str) -> Result<Outcome> {
+    let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
+    let body = Http::new()?
+        .authorized(
+            &session,
+            Method::GET,
+            &api_path(&[NAMESPACES, &session.sign_in.namespace, "agents", agent])?,
+            None,
+        )
+        .await?;
+    Ok(agent_output(body))
+}
+
+async fn sign_ins(
+    store: &Store,
+    agent: Option<String>,
+    sponsor: Option<String>,
+    page: Page,
+) -> Result<Outcome> {
+    let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
+    let namespace = session.sign_in.namespace.as_str();
+    let mut command = format!(
+        "agent sign-ins --namespace {}",
+        output::shell_word(namespace)
+    );
+    let mut segments = vec![NAMESPACES, namespace];
+    let mut query = Vec::new();
+    if let Some(agent) = &agent {
+        segments.extend(["agents", agent]);
+        command = format!(
+            "agent sign-ins {} --namespace {}",
+            output::shell_word(agent),
+            output::shell_word(namespace)
+        );
+    }
+    segments.push("sign-ins");
+    if let Some(sponsor) = sponsor {
+        command.push_str(&format!(" --sponsor {}", output::shell_word(&sponsor)));
+        query.push(("sponsor", sponsor));
+    }
+    list_page(
+        &session,
+        page,
+        Listing::builder()
+            .path(api_path(&segments)?)
+            .command(command)
+            .query(query)
+            .columns(vec!["ID", "Tool", "State", "Last use"])
+            .fields(vec!["id", "tool", "state", "last_used_at"])
+            .display_field(sign_in_field as fn(&Value, &str) -> String)
+            .build(),
+    )
+    .await
+}
+
+fn sign_in_field(item: &Value, field: &str) -> String {
+    match field {
+        "tool" => display_value(&item["tool"]["name"]),
+        _ => display_field(item, field),
     }
 }
 
