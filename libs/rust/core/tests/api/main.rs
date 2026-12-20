@@ -68,6 +68,8 @@ mod person_requests;
     reason = "personal context assertions fail the scenario"
 )]
 mod personal_context;
+#[expect(clippy::unwrap_used, reason = "pin assertions fail the API scenario")]
+mod pins;
 mod task_claims;
 mod task_passages;
 #[expect(

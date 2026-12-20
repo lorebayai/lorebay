@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::agent_file_links::parse_link_audience;
 use super::agent_file_stores::schedule_deleted_file_purge;
 use super::agent_names::{agent_name, agent_names};
-use super::comments::lock_task_comment_threads;
+use super::comments::lock_task_pins_and_comments;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
@@ -30,6 +30,7 @@ use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::{space, space_agent_file as agent_file, space_task as task};
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
+use crate::repository::PinRepository;
 use crate::repository::{
     AgentFileRepository, CommentRecordKey, CommentRepository, CommentTargetRepository,
     MemberRepository, SpaceRepository, TaskRepository,
@@ -300,7 +301,7 @@ pub async fn delete_agent_file(
         .await??;
     caller.person()?;
     let check = target.check(TaskAction::DeleteAgentFile);
-    let locked_task = lock_task_comment_threads(write, caller, check).await?;
+    let locked_task = lock_task_pins_and_comments(write, caller, check).await?;
     let (task, role) = check_task_party(write.access(), caller, check).await?;
     if locked_task != Some(task.id) {
         return Err(AgentFileError::NotFound);
@@ -374,6 +375,9 @@ async fn delete_file_source(
         .connection(tx)
         .build()
         .delete(file.id)
+        .await?;
+    PinRepository(tx)
+        .delete_for_file(file.space_id, file.id)
         .await?;
     delete_file_comments(tx, file).await?;
     schedule_deleted_file_purge(tx, file, PurgeClass::Hour, SystemTime::now()).await

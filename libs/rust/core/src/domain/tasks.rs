@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::agent_files::{agent_file_refs, link_person_names};
 use super::agent_names::{agent_name, agent_names};
-use super::comments::lock_task_comment_threads;
+use super::comments::lock_task_pins_and_comments;
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
 use super::pagination::{
@@ -52,6 +52,7 @@ use crate::entity::{
 };
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
+use crate::repository::PinRepository;
 use crate::repository::{
     AgentArrivalRepository, AgentFileRepository, CheckpointRepository, CommentRepository,
     CommentTargetRepository, NamespaceTaskAfter, NamespaceTaskQuery, PersonRequestRepository,
@@ -867,7 +868,7 @@ pub async fn delete_task(
         .await??;
     caller.person()?;
     let check = target.check(TaskAction::Delete);
-    let locked_task = lock_task_comment_threads(write, caller, check).await?;
+    let locked_task = lock_task_pins_and_comments(write, caller, check).await?;
     let task = check_task(write.access(), caller, check).await?;
     if locked_task != Some(task.id) {
         return Err(TaskError::NotFound);
@@ -930,6 +931,9 @@ async fn delete_task_source(
     deletion: &RecordDeletion,
 ) -> Result<DeletedTaskSource, TaskError> {
     let task_id = deletion.id;
+    PinRepository(tx)
+        .delete_for_outer(deletion.space_id, task_id)
+        .await?;
     let files_repo = AgentFileRepository::builder().connection(tx).build();
     files_repo.lock_for_task(task_id).await?;
     delete_results_for_task(tx, task_id, stored_time(deletion.at_millis)?).await?;

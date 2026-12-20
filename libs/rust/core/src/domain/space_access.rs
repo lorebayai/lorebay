@@ -14,8 +14,8 @@ use crate::operation::{OperationAccess, OperationHandle};
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, OrgRole, Tenant, TenantError, TenantKind, person_by_id,
-    read_role, require_live_tenant, resolve_tenant_slug,
+    CallContext, CallOperation, CallTarget, Caller, LibraryState, OrgRole, Tenant, TenantError,
+    TenantKind, person_by_id, read_role, require_live_tenant, resolve_tenant_slug,
 };
 
 #[derive(Debug, Error)]
@@ -298,6 +298,29 @@ pub(crate) async fn tenant_space(
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     Ok((found, current.slug))
+}
+
+pub(super) async fn read_operation_allowed(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    caller: &Caller,
+    target: CallTarget<'_>,
+    operation: &'static str,
+) -> anyhow::Result<bool> {
+    Ok(state
+        .allow_caller_policy(
+            tx,
+            &CallContext {
+                caller,
+                operation: CallOperation::Read(operation),
+                target,
+                space: None,
+                person_add: None,
+                new_agent: false,
+            },
+        )
+        .await?
+        .is_ok())
 }
 
 pub(super) async fn check_space(

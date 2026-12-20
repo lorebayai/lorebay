@@ -26,8 +26,10 @@ space_person
 space_personal_context
 space_personal_context_proposal
 space_person_request
-space_request_attachment_span
+space_pin
+space_pin_lock
 space_request_assignment
+space_request_attachment_span
 space_request_rotation
 space_slug
 space_task

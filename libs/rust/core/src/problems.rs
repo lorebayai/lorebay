@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::{
     AgentMembershipError, CallerError, CommentError, KnowledgeError, PersonalContextError,
-    PersonalContextSharePreview, RefusalKind, SpaceAccessError, SpaceRoleCapError,
+    PersonalContextSharePreview, PinError, RefusalKind, SpaceAccessError, SpaceRoleCapError,
     SpaceRoleCapPreview, TenantError,
 };
 
@@ -154,6 +154,22 @@ impl CommentError {
             ),
         };
         Some(problem)
+    }
+}
+
+impl PinError {
+    /// Maps public pin refusals. Internal failures use the Host's error mapper.
+    pub fn problem(&self) -> Option<Problem> {
+        let detail = self.to_string();
+        Some(match self {
+            Self::Access(error) => return error.problem(),
+            Self::Caller(error) => error.problem(),
+            Self::Database(_) | Self::Internal(_) => return None,
+            Self::InvalidCursor => join_validation("cursor", "invalid", detail),
+            Self::InvalidLimit => join_validation("limit", "invalid", detail),
+            Self::NotFound => refusal("not_found.generic", 404, "Not found", 4, detail),
+            Self::Unsupported => lorebay_http::feature_unsupported("pins"),
+        })
     }
 }
 

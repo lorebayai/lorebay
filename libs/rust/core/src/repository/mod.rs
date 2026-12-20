@@ -100,6 +100,8 @@ mod member;
 mod person;
 mod person_request;
 mod personal_context;
+mod pin;
+pub(crate) use pin::{PinLockRepository, PinRepository};
 mod short_link;
 mod space;
 mod space_agent_delivery;
