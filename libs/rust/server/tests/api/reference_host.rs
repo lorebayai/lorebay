@@ -844,17 +844,19 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     assert_eq!(read(server, &space_path, &owner.browser).await?, before);
     let agent = caller_token(server, owner, org, AuthKind::AgentSignIn).await?;
     call_isolation_tool(server, org, &agent, "list_spaces", json!({})).await?;
-    for record in [
-        format!("tasks/{task_key}"),
-        format!("knowledge/{entry_key}"),
+    let comment = json!({"body":"Review the handoff."});
+    for (suffix, input) in [
+        (format!("tasks/{task_key}/comments"), comment.clone()),
+        (format!("knowledge/{entry_key}/comments"), comment),
+        ("pins".to_owned(), json!({"target":entry_key})),
     ] {
         let response = server
             .request(
                 Method::POST,
-                &format!("{space_path}/{record}/comments"),
+                &format!("{space_path}/{suffix}"),
                 Some(&owner.browser),
             )
-            .json(&json!({"body":"Review the handoff."}))
+            .json(&input)
             .send()
             .await?;
         problem(response, StatusCode::FORBIDDEN, "ref.space_frozen").await?;

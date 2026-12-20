@@ -21,6 +21,7 @@ mod person_requests;
 mod person_sign_in;
 mod personal_context;
 mod personal_context_propose;
+mod pins;
 mod pool_timeout;
 mod postgres_writes;
 mod reach;

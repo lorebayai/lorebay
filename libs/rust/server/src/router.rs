@@ -10,6 +10,7 @@ use axum::middleware::{Next, from_fn, from_fn_with_state, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
+use lorebay_core::PINS_SURFACE;
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
     apply_listener, apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
@@ -358,12 +359,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ))
         .merge(file_routes())
-        .merge(gate(
-            lorebay_web_api::comment_routes(),
-            state,
-            Surface("comments"),
-            Some(WEB_API_SURFACE),
-        ))
+        .merge(space_page_api_routes(state))
         .merge(previews::operation_routes(state))
         .merge(gate(
             lorebay_auth::profile_routes(),
@@ -416,6 +412,21 @@ fn cli_step_routes(state: &AppState) -> Router<AppState> {
         Surface("cli_sign_in"),
         Some(WEB_API_SURFACE),
     )
+}
+
+fn space_page_api_routes(state: &AppState) -> Router<AppState> {
+    gate(
+        lorebay_web_api::comment_routes(),
+        state,
+        Surface("comments"),
+        Some(WEB_API_SURFACE),
+    )
+    .merge(gate(
+        lorebay_web_api::pin_routes(),
+        state,
+        PINS_SURFACE,
+        Some(WEB_API_SURFACE),
+    ))
 }
 
 fn endpoint(

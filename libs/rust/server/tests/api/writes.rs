@@ -40,9 +40,11 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::helpers::{
-    Commit, Fixture, Records, observed_library, rollback_library, sign_in_config,
-    sign_in_config_for_namespace, users_file_builder, write_users_file,
+    Commit, Fixture, Records, browser_session, join_space_agent, json_call, oauth_agent_connection,
+    observed_library, rollback_library, sign_in_config, sign_in_config_for_namespace,
+    users_file_builder, write_users_file,
 };
+use crate::listeners::{configure, serve};
 
 mod person_requests;
 mod request_departure;
@@ -214,7 +216,8 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     let key_k = assert_patch_and_idempotency(&router, &callers, &ids, &policy).await;
     assert_validation_and_not_found(&router, &fixture, &callers, &ids).await;
     let key_k5 = assert_policy_armed(&router, &callers, &ids, &policy, &key_k).await;
-    assert_knowledge_policy_isolation(&router, callers.alice, &space_slug, &policy).await;
+    let entry =
+        assert_knowledge_policy_isolation(&router, callers.alice, &space_slug, &policy).await;
     assert_removals(&router, &callers, &ids, &space_slug, &key_k5).await;
 
     drop(router);
@@ -225,6 +228,7 @@ async fn writes_succeed_through_the_server_on_both_backends() {
         (&callers, &ids, &space_slug, &key_k5),
     )
     .await;
+    assert_pin_visibility(&fixture, &users_file, (&space_slug, &entry), &policy).await;
     fixture.close().await;
 }
 
@@ -679,7 +683,7 @@ async fn assert_knowledge_policy_isolation(
     alice: &str,
     space_slug: &str,
     policy: &TestCallerPolicy,
-) {
+) -> String {
     let base = format!("/api/v1/namespaces/team/spaces/{space_slug}/knowledge");
     let created = expect_json(
         router,
@@ -721,6 +725,136 @@ async fn assert_knowledge_policy_isolation(
         StatusCode::OK,
     )
     .await;
+    policy.deny_get_knowledge.store(false, Ordering::SeqCst);
+    created["id"].as_str().unwrap().to_owned()
+}
+
+async fn assert_pin_visibility(
+    fixture: &Fixture,
+    users_file: &Path,
+    (space, entry): (&str, &str),
+    policy: &Arc<TestCallerPolicy>,
+) {
+    let mut config = fixture.config.clone();
+    config.users_file = Some(users_file.to_path_buf());
+    configure(&mut config);
+    let (serving, (public, internal, _)) =
+        serve(users_file_builder(config).caller_policy(policy.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let base = format!("/v1/namespaces/team/spaces/{space}");
+    let agent = pin_file_agent((public, internal), &alice, &base).await;
+    let tasks = format!("/api{base}/tasks");
+    let task = json_call(
+        public,
+        ("POST", &tasks),
+        &agent,
+        json!({"title":"Pin source files"}),
+        201,
+    )
+    .await;
+    let upload = format!("{tasks}/{}/upload", task["task_id"].as_str().unwrap());
+    let pins = format!("{base}/pins");
+    json_call(
+        internal,
+        ("POST", &pins),
+        &alice,
+        json!({"target":entry}),
+        201,
+    )
+    .await;
+    for (name, key) in [("first.txt", "F-1"), ("second.txt", "F-2")] {
+        let file = json_call(
+            public,
+            ("POST", &upload),
+            &agent,
+            json!({"name":name,"size":1,"description":"Source","content":"x","encoding":"utf-8"}),
+            201,
+        )
+        .await;
+        assert_eq!(file["key"], key);
+        json_call(
+            internal,
+            ("POST", &pins),
+            &alice,
+            json!({"target":key}),
+            201,
+        )
+        .await;
+    }
+    assert_visible_pin_order(internal, &alice, &pins, entry, policy).await;
+    serving.abort();
+    let _ = serving.await;
+}
+
+async fn pin_file_agent(
+    (public, internal): (SocketAddr, SocketAddr),
+    alice: &str,
+    base: &str,
+) -> String {
+    let prompt = json_call(
+        internal,
+        ("GET", &format!("{base}/join-prompt?tool=other")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let agent = oauth_agent_connection((public, internal), alice, &prompt, "File source").await;
+    join_space_agent(
+        public,
+        &agent,
+        prompt["space"]["id"].as_str().unwrap(),
+        ("File source", prompt["join_code"].as_str().unwrap(), 200),
+    )
+    .await;
+    agent
+}
+
+async fn assert_visible_pin_order(
+    internal: SocketAddr,
+    alice: &str,
+    pins: &str,
+    entry: &str,
+    policy: &TestCallerPolicy,
+) {
+    let first_page = format!("{pins}?limit=1");
+    policy.deny_get_knowledge.store(true, Ordering::SeqCst);
+    let first = json_call(internal, ("GET", &first_page), alice, Value::Null, 200).await;
+    assert_eq!(first["count"], 2);
+    assert_eq!(first["items"][0]["target"]["key"], "F-1");
+    assert_eq!(first["items"][0]["place"], 1);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let next = format!("{first_page}&cursor={cursor}");
+    let second = json_call(internal, ("GET", &next), alice, Value::Null, 200).await;
+    assert_eq!(second["count"], 2);
+    assert_eq!(second["items"][0]["target"]["key"], "F-2");
+    assert_eq!(second["items"][0]["place"], 2);
+    assert_eq!(second["next_cursor"], Value::Null);
+    let file = first["items"][0]["target"]["id"].as_str().unwrap();
+    let refused = json_call(
+        internal,
+        ("POST", &format!("{pins}/{file}/move")),
+        alice,
+        json!({"place":3}),
+        422,
+    )
+    .await;
+    assert_eq!(refused["code"], "pin.place_out_of_range");
+    assert!(refused["detail"].as_str().unwrap().contains("has 2 pins"));
+
+    policy.deny_get_knowledge.store(false, Ordering::SeqCst);
+    json_call(
+        internal,
+        ("POST", &format!("{pins}/{entry}/move")),
+        alice,
+        json!({"place":3}),
+        200,
+    )
+    .await;
+    policy.deny_get_knowledge.store(true, Ordering::SeqCst);
+    let after = json_call(internal, ("GET", &first_page), alice, Value::Null, 200).await;
+    assert_eq!(after["next_cursor"], cursor);
     policy.deny_get_knowledge.store(false, Ordering::SeqCst);
 }
 

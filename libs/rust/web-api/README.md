@@ -10,6 +10,10 @@ security headers.
 and task results. `routes()` also serves Knowledge entry threads by `K-n` key.
 People can read comment threads in archived spaces. Adding, editing, or
 deleting a comment there returns `409 space.archived`.
+`pin_routes()` serves `GET` and `POST .../spaces/{space}/pins`,
+`POST .../pins/{record}/move` and `DELETE .../pins/{record}`. Space members
+see only pins whose targets they can read, in visible order. Owners and
+Admins can add, move and remove pins. The writes accept `Idempotency-Key`.
 `openapi()` documents every route served by these routers. Namespace reads
 include the canonical web address, org role (null for Personal), the
 caller's person ID in that namespace, and the caller's policy permissions,

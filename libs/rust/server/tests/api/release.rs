@@ -340,7 +340,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     sign_in sign_up recovery social_sign_in second_step sign_in_security
     profile notifications unsubscribe inbox me_tab
     live presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
-    agent_view agent_registry connector space_pages files_page space_settings comments personal_spaces";
+    agent_view agent_registry connector space_pages files_page space_settings comments pins personal_spaces";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards
@@ -350,7 +350,7 @@ const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     home feed activity overview live_view goal_page goals_timeline goal_check_forms
     copy_done_condition achievement_requests template_suggestions step_up
     mutes space_order admin_links search_by_key search_by_name tokens server_settings
-    suggestions pins board goal_map returned_failed target_readings opened_signal";
+    suggestions board goal_map returned_failed target_readings opened_signal";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
     configuration_values(fixture, json!({"release": release}))
@@ -1352,6 +1352,7 @@ async fn assert_release_documents() {
         json!({"oauth":false}),
         json!({"inbox":false}),
         json!({"comments":true}),
+        json!({"pins":false}),
         json!({"audit_log":false}),
         json!({"live":false}),
         json!({"presence":false}),
@@ -1370,6 +1371,7 @@ async fn assert_release_documents() {
             &mounted_request(internal, ("GET", "/v1/discovery", None, "", "")).await,
             200,
         );
+        assert_eq!(surfaces_on(&discovery, "pins"), overrides["pins"] != false);
         assert_config_documents(public.unwrap(), internal, &overrides, &discovery, "").await;
         let activity_email = default_notifier(&fixture.config.notifier)
             .capabilities()
@@ -1836,6 +1838,10 @@ post /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/co
 patch /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment} web_api,comments public 401
 delete /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment} web_api,comments public 401
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/comments web_api,comments public 401
+get /v1/namespaces/{namespace}/spaces/{space}/pins web_api,pins public 401
+post /v1/namespaces/{namespace}/spaces/{space}/pins web_api,pins public 401
+post /v1/namespaces/{namespace}/spaces/{space}/pins/{record}/move web_api,pins public 401
+delete /v1/namespaces/{namespace}/spaces/{space}/pins/{record} web_api,pins public 401
 get /v1/openapi.json api_reference public
 delete /v1/sign-in web_api public";
 

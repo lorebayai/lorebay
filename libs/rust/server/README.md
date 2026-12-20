@@ -64,7 +64,7 @@ moon run root:entities-check-server
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
 | `identity` | 900s access tokens, 2592000s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits |
 | `bot_check.provider`, `bot_check.site_key`, `bot_check.secret_key`, `bot_check.verify_url` | `none`, unset keys and URL | `turnstile` and `hcaptcha` both require a site key and secret key. A custom verification URL uses HTTPS or loopback HTTP. The server logs invalid settings and disables bot checks. |
-| `release.<surface>` | On, except the surfaces listed below | Overrides for Core and host surfaces; unknown names are ignored and logged |
+| `release.<surface>` | On, except the surfaces listed below | Overrides for Core and host surfaces. With `release.pins = false` pin routes answer `501 server.feature_unsupported` and discovery and OpenAPI omit them. Unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
 | `live.bus` | `in_process` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database; single-role Postgres with `in_process` refuses start, naming `live.bus` ([live](../live/README.md)) |

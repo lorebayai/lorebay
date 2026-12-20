@@ -223,9 +223,9 @@ macro_rules! isolation_sweep {
     ($start:path $(, $assert:path)?) => {
         $crate::__isolation_write_cases! {
             AcceptTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept"),
-            AddPin => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api/isolation.rs"),
-            MovePin => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api/isolation.rs"),
-            RemovePin => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api/isolation.rs"),
+            AddPin => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
+            MovePin => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}/move"),
+            RemovePin => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}"),
             AddComment => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments"),
             AddExportContents => $crate::IsolationWriteDriver::Library("services/daemon/tests/api"),
             AddCheckpoint => $crate::IsolationWriteDriver::Tool("add_checkpoint"),

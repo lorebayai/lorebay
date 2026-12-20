@@ -277,6 +277,9 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}" => {
             &["web_api", "comments"]
         }
+        "/v1/namespaces/{namespace}/spaces/{space}/pins"
+        | "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}"
+        | "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}/move" => &["web_api", "pins"],
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
         "/v1/me/notification-settings" => &["web_api", "notifications"],
