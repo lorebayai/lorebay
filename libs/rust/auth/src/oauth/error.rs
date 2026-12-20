@@ -79,6 +79,10 @@ impl From<DeviceError> for OAuthError {
                 "unauthorized_client",
                 "Only the built-in CLI client may use device sign-in.",
             ),
+            DeviceError::InvalidDeviceName => Self::Device(
+                "invalid_request",
+                "The device_name must be at most 100 characters without control characters.",
+            ),
             DeviceError::InvalidGrant => Self::InvalidGrant,
             DeviceError::InvalidTarget => Self::InvalidTarget,
             DeviceError::RateLimit(error) => match Self::from(error) {

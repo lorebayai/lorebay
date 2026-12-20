@@ -20,6 +20,7 @@ pub(crate) const CONTEXT_PATH: &str = "personal-context";
 pub(crate) const CREDENTIALS_FILE: &str = "credentials.json";
 pub(crate) const DETAIL: &str = "detail";
 pub(crate) const DEVICE_CODE: &str = "device_code";
+pub(crate) const DEVICE_NAME_FIELD: &str = "device_name";
 pub(crate) const DISCOVERY_PATH: &str = "/v1/discovery";
 pub(crate) const ERROR: &str = "error";
 pub(crate) const EXIT_CODE: &str = "exit_code";

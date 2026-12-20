@@ -25,9 +25,7 @@ use super::access::{
 use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::cli_step::{decide_step, step_label};
-use super::person_sign_in::{
-    CLI_DEVICE_NAME, LoginError, Tokens, create_sign_in, new_refresh_token,
-};
+use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_token};
 use super::write::{PreparedWrite, finish_write};
 use super::{CLI_CODE_PATH, primary_key};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
@@ -67,6 +65,8 @@ pub(crate) enum DeviceError {
     Internal(#[from] anyhow::Error),
     #[error("Only the built-in CLI client may request device sign-in")]
     InvalidClient,
+    #[error("Invalid device name")]
+    InvalidDeviceName,
     #[error("Invalid device code")]
     InvalidGrant,
     #[error("Invalid target resource")]
@@ -173,15 +173,18 @@ pub(crate) async fn request_device_code(
     database: &Database,
     address: IpAddr,
     client_id: &str,
+    device_name: Option<&str>,
 ) -> Result<DeviceCodes, DeviceError> {
     check_device_code_limit(state, address).await?;
     require_cli(client_id)?;
+    let device_name = normalize_device_name(device_name)?;
     let transaction = database.begin_write().await?;
     let now = now_millis().map_err(anyhow::Error::from)?;
     let codes = mint_device_codes(
         &transaction,
         ActiveModel {
             id: Set(primary_key()),
+            device_name: Set(device_name),
             account_id: Set(None),
             tenant_id: Set(None),
             created_at: Set(stored_time(now)?),
@@ -252,7 +255,7 @@ pub(crate) async fn read_device_request(
     let (row, target) = result?;
     Ok(DeviceDetails::builder()
         .user_code(display_user_code(&normalized))
-        .device_name(CLI_DEVICE_NAME)
+        .device_name(row.device_name)
         .expires_at(ApiTime(row.expires_at.to_utc()))
         .target(target)
         .build())
@@ -599,7 +602,9 @@ pub(crate) async fn exchange_device_code(
     Ok(tokens)
 }
 
+const CLI_DEVICE_NAME: &str = "Lorebay CLI";
 const CODE_ALLOCATION_ATTEMPTS: usize = 5;
+const DEVICE_NAME_MAX_CHARS: usize = 100;
 const MILLIS_PER_SECOND: i64 = 1000;
 const SLOW_DOWN_SECONDS: i64 = 5;
 const USER_CODE_ALPHABET: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
@@ -658,7 +663,8 @@ async fn complete_device_request(
     let person = linked_person(transaction, *account_id, &tenant_id)
         .await?
         .ok_or(DeviceError::InvalidGrant)?;
-    let (_, tokens) = create_sign_in(state, transaction, *account_id, &person).await?;
+    let (_, tokens) =
+        create_sign_in(state, transaction, *account_id, &person, &row.device_name).await?;
     let tenant = tenants_by_id(transaction, from_ref(&person.tenant_id))
         .await?
         .remove(&person.tenant_id)
@@ -671,6 +677,21 @@ fn require_cli(client_id: &str) -> Result<(), DeviceError> {
         return Err(DeviceError::InvalidClient);
     }
     Ok(())
+}
+
+fn normalize_device_name(raw: Option<&str>) -> Result<String, DeviceError> {
+    let name = raw.unwrap_or_default().trim();
+    if name.is_empty() {
+        return Ok(CLI_DEVICE_NAME.to_owned());
+    }
+    if name.chars().count() > DEVICE_NAME_MAX_CHARS
+        || name
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(DeviceError::InvalidDeviceName);
+    }
+    Ok(name.to_owned())
 }
 
 fn normalize_user_code(code: &Secret<String>) -> Secret<String> {

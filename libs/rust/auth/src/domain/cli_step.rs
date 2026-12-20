@@ -85,6 +85,7 @@ pub(crate) async fn start_step(
         &transaction,
         ActiveModel {
             id: Set(id),
+            device_name: Set(sign_in.device_name),
             account_id: Set(Some(caller.account_id)),
             tenant_id: Set(Some(sign_in.tenant_id)),
             created_at: Set(now.into()),
