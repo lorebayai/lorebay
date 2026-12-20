@@ -16,6 +16,16 @@ pub(crate) struct DeviceSignInRequestRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> DeviceSignInRequestRepository<'_, C> {
+    pub async fn lock_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find_by_id(id);
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        query.one(self.connection).await
+    }
+
     pub async fn by_device_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
         let query = Entity::find().filter(Column::DeviceCodeHash.eq(hash));
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {

@@ -99,6 +99,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/profile",
     "/v1/me/notification-settings",
     "/v1/me/sessions",
+    "/v1/me/cli-steps",
     "/v1/me/device-requests",
     "/v1/me/username",
     "/v1/me/sign-in-requests",
@@ -346,6 +347,12 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut routes = lorebay_auth::routes()
         .merge(lorebay_web_api::routes())
+        .merge(gate(
+            lorebay_auth::cli_step_routes(),
+            state,
+            Surface("cli_sign_in"),
+            Some(WEB_API_SURFACE),
+        ))
         .merge(gate(
             lorebay_auth::link_routes(),
             state,

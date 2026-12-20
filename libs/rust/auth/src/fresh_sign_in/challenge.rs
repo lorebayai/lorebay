@@ -17,13 +17,13 @@ const VERSION: &str = "v1.";
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum ChallengeVia {
+pub(crate) enum ChallengeVia {
     Browser,
     Cli,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-pub(super) struct FreshChallenge {
+pub(crate) struct FreshChallenge {
     account: Uuid,
     sign_in: Uuid,
     via: ChallengeVia,
@@ -45,7 +45,7 @@ impl fmt::Debug for FreshChallenge {
 impl FreshChallenge {
     pub(super) fn issue(
         account: Uuid,
-        sign_in: Uuid,
+        (sign_in, via): (Uuid, ChallengeVia),
         ask: &FreshAsk<'_>,
         refused_at: i64,
     ) -> Result<Self, serde_json::Error> {
@@ -53,7 +53,7 @@ impl FreshChallenge {
         Ok(Self {
             account,
             sign_in,
-            via: ChallengeVia::Browser,
+            via,
             operation: ask.action.operation.to_owned(),
             label: ask
                 .action
@@ -80,7 +80,7 @@ impl FreshChallenge {
         Ok(Secret::from(text))
     }
 
-    pub(super) fn open(text: &str, hash_key: &HashKey) -> Option<Self> {
+    pub(crate) fn open(text: &str, hash_key: &HashKey) -> Option<Self> {
         if text.len() > MAX_CHALLENGE_BYTES {
             return None;
         }
@@ -93,6 +93,18 @@ impl FreshChallenge {
 
     pub(super) fn names_account(&self, account: Uuid, now: i64) -> bool {
         self.account == account && now <= self.until
+    }
+
+    pub(crate) fn names_cli(&self, account: Uuid, sign_in: Uuid) -> bool {
+        matches!(self.via, ChallengeVia::Cli) && self.sign_in == sign_in && self.account == account
+    }
+
+    pub(crate) fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub(crate) fn until(&self) -> i64 {
+        self.until
     }
 
     pub(super) fn refused_at(&self) -> i64 {

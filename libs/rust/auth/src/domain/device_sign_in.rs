@@ -12,7 +12,7 @@ use lorebay_core::{
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
 use lorebay_types::{Secret, now_millis, sha256_hex};
-use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
+use sea_orm::{DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -23,11 +23,12 @@ use super::access::{
 };
 use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
+use super::cli_step::{decide_step, step_label};
 use super::person_sign_in::{
     CLI_DEVICE_NAME, LoginError, Tokens, create_sign_in, new_refresh_token,
 };
-use super::primary_key;
 use super::write::{PreparedWrite, finish_write};
+use super::{CLI_CODE_PATH, primary_key};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
 use crate::rate_limit::{
@@ -58,7 +59,7 @@ pub(crate) enum DeviceError {
     #[error("The request has expired")]
     ExpiredToken,
     #[error("Sign in again to do this.")]
-    FreshSignInRequired,
+    FreshSignInRequired(Option<Secret<String>>),
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
@@ -77,6 +78,8 @@ pub(crate) enum DeviceError {
     NamespaceNotFound,
     #[error("Choose a namespace.")]
     NamespaceRequired,
+    #[error("A CLI step takes no namespace.")]
+    NamespaceUnexpected,
     #[error(transparent)]
     RateLimit(#[from] RateLimitError),
     #[error("Poll less frequently")]
@@ -118,7 +121,13 @@ pub(crate) struct DeviceDetails {
     pub user_code: Secret<String>,
     pub device_name: String,
     pub expires_at: ApiTime,
-    pub namespaces: Vec<Tenant>,
+    pub target: DeviceTarget,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum DeviceTarget {
+    Namespaces(Vec<Tenant>),
+    Step(String),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -128,6 +137,18 @@ pub(crate) struct DeviceVerification {
     pub address: IpAddr,
     #[builder(default = None)]
     pub namespace: Option<String>,
+}
+
+pub(crate) fn verification_uris(
+    state: &AuthState,
+    code: &Secret<String>,
+) -> (String, Secret<String>) {
+    let uri = format!(
+        "{}{CLI_CODE_PATH}",
+        state.bases.web.as_str().trim_end_matches('/')
+    );
+    let complete = format!("{uri}?code={}", code.expose()).into();
+    (uri, complete)
 }
 
 pub(crate) async fn request_device_code(
@@ -147,16 +168,10 @@ pub(crate) async fn request_device_code(
     require_cli(client_id)?;
     let transaction = database.begin_write().await?;
     let now = now_millis().map_err(anyhow::Error::from)?;
-    for _ in 0..CODE_ALLOCATION_ATTEMPTS {
-        let codes = DeviceCodes::builder()
-            .device_code(new_refresh_token()?)
-            .user_code(new_user_code()?)
-            .build();
-        let model = ActiveModel {
+    let codes = mint_device_codes(
+        &transaction,
+        ActiveModel {
             id: Set(primary_key()),
-            device_code_hash: Set(sha256_hex(codes.device_code.expose())),
-            user_code_hash: Set(sha256_hex(normalize_user_code(&codes.user_code).expose())),
-            status: Set(DeviceStatus::Pending.as_str().to_owned()),
             account_id: Set(None),
             tenant_id: Set(None),
             created_at: Set(stored_time(now)?),
@@ -164,7 +179,30 @@ pub(crate) async fn request_device_code(
                 now + state.config.device_request_lifetime_seconds as i64 * MILLIS_PER_SECOND,
             )?),
             poll_interval_seconds: Set(state.config.device_poll_interval_seconds as i64),
+            fresh_challenge: Set(None),
+            ..Default::default()
+        },
+    )
+    .await?;
+    database.commit_write(transaction).await?;
+    Ok(codes)
+}
+
+pub(super) async fn mint_device_codes(
+    transaction: &DatabaseTransaction,
+    row: ActiveModel,
+) -> Result<DeviceCodes, DeviceError> {
+    for _ in 0..CODE_ALLOCATION_ATTEMPTS {
+        let codes = DeviceCodes::builder()
+            .device_code(new_refresh_token()?)
+            .user_code(new_user_code()?)
+            .build();
+        let model = ActiveModel {
+            device_code_hash: Set(sha256_hex(codes.device_code.expose())),
+            user_code_hash: Set(sha256_hex(normalize_user_code(&codes.user_code).expose())),
+            status: Set(DeviceStatus::Pending.as_str().to_owned()),
             last_polled_at: Set(None),
+            ..row.clone()
         };
         let attempt = transaction.begin().await?;
         let inserted = DeviceSignInRequestRepository::builder()
@@ -175,7 +213,6 @@ pub(crate) async fn request_device_code(
         match inserted {
             Ok(_) => {
                 attempt.commit().await?;
-                database.commit_write(transaction).await?;
                 return Ok(codes);
             }
             Err(error) if matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
@@ -189,46 +226,66 @@ pub(crate) async fn request_device_code(
 
 pub(crate) async fn read_device_request(
     state: &AuthState,
-    database: &DatabaseConnection,
-    account_id: Uuid,
+    caller: &PersonAccount,
     input: DeviceVerification,
 ) -> Result<DeviceDetails, DeviceError> {
+    if caller.cli_tenant_id.is_some() {
+        return Err(DeviceError::FreshSignInRequired(None));
+    }
     let key = state
         .identity
         .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
     precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
     let normalized = normalize_user_code(&input.user_code);
-    let now = now_millis().map_err(anyhow::Error::from)?;
-    let row = DeviceSignInRequestRepository::builder()
-        .connection(database)
-        .build()
-        .read_by_user_hash(&sha256_hex(normalized.expose()))
-        .await?
-        .filter(|row| {
-            wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
-        });
-    let Some(row) = row else {
-        check_rate_limit(
-            state.identity.rate_limits.as_ref(),
-            &key,
-            &state.identity.device_verification_window,
-        )
-        .await?;
-        return Err(DeviceError::InvalidUserCode);
-    };
-    let read_tx = begin_read(database).await?;
-    let namespaces = active_account_namespaces(&read_tx, account_id)
-        .await?
-        .into_iter()
-        .map(|namespace| namespace.tenant)
-        .collect::<Vec<_>>();
-    read_tx.commit().await?;
+    let result = read_device_target(state, caller, &normalized).await;
+    count_wrong_code(state, input.address, &result).await?;
+    let (row, target) = result?;
     Ok(DeviceDetails::builder()
         .user_code(display_user_code(&normalized))
         .device_name(CLI_DEVICE_NAME)
         .expires_at(ApiTime(row.expires_at.to_utc()))
-        .namespaces(namespaces)
+        .target(target)
         .build())
+}
+
+async fn read_device_target(
+    state: &AuthState,
+    caller: &PersonAccount,
+    normalized: &Secret<String>,
+) -> Result<(Model, DeviceTarget), DeviceError> {
+    let database = state.database.connection();
+    let row = DeviceSignInRequestRepository::builder()
+        .connection(database)
+        .build()
+        .read_by_user_hash(&sha256_hex(normalized.expose()))
+        .await?;
+    if let Some(row) = row.as_ref().filter(|row| row.fresh_challenge.is_some()) {
+        if row.status != DeviceStatus::Pending.as_str() {
+            return Err(DeviceError::InvalidUserCode);
+        }
+        let label = step_label(state, row, caller.account_id)?;
+        return Ok((row.clone(), DeviceTarget::Step(label)));
+    }
+    if !FreshCaller::from(caller)
+        .is_fresh_for_cli_code(state, None)
+        .await?
+    {
+        return Err(DeviceError::FreshSignInRequired(None));
+    }
+    let now = now_millis().map_err(anyhow::Error::from)?;
+    let row = row
+        .filter(|row| {
+            wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
+        })
+        .ok_or(DeviceError::InvalidUserCode)?;
+    let read_tx = begin_read(database).await?;
+    let namespaces = active_account_namespaces(&read_tx, caller.account_id)
+        .await?
+        .into_iter()
+        .map(|namespace| namespace.tenant)
+        .collect();
+    read_tx.commit().await?;
+    Ok((row, DeviceTarget::Namespaces(namespaces)))
 }
 
 pub(crate) async fn decide_device_request(
@@ -239,7 +296,21 @@ pub(crate) async fn decide_device_request(
     idempotency_key: Option<IdempotencyKey>,
 ) -> Result<(), DeviceError> {
     if person.cli_tenant_id.is_some() {
-        return Err(DeviceError::FreshSignInRequired);
+        return Err(DeviceError::FreshSignInRequired(None));
+    }
+    let row = DeviceSignInRequestRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .read_by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
+        .await?;
+    if let Some(row) = row.filter(|row| row.fresh_challenge.is_some()) {
+        let key = state
+            .identity
+            .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
+        precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
+        let result = decide_step(state, person, &input, decision, row).await;
+        count_wrong_code(state, input.address, &result).await?;
+        return result;
     }
     let account_id = person.account_id;
     let caller = device_decision_caller(state, account_id, &input, decision).await?;
@@ -252,10 +323,19 @@ pub(crate) async fn decide_device_request(
         (&input, decision, keyed.as_ref()),
     )
     .await;
+    count_wrong_code(state, input.address, &result).await?;
+    result
+}
+
+async fn count_wrong_code<T: Sync>(
+    state: &AuthState,
+    address: IpAddr,
+    result: &Result<T, DeviceError>,
+) -> Result<(), DeviceError> {
     if matches!(result, Err(DeviceError::InvalidUserCode)) {
         let key = state
             .identity
-            .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
+            .address_limit_key(DEVICE_VERIFICATION_PREFIX, address);
         check_rate_limit(
             state.identity.rate_limits.as_ref(),
             &key,
@@ -263,7 +343,7 @@ pub(crate) async fn decide_device_request(
         )
         .await?;
     }
-    result
+    Ok(())
 }
 
 async fn device_decision_caller(
@@ -318,7 +398,7 @@ async fn device_decision_claim(
             .build()
             .read_by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
             .await?;
-        match row.filter(|row| wire_time(row.expires_at) > now) {
+        match row.filter(|row| row.fresh_challenge.is_none() && wire_time(row.expires_at) > now) {
             Some(row) => row.id,
             None => {
                 read.rollback().await?;
@@ -386,7 +466,7 @@ async fn run_device_decision(
                 .is_fresh_for_cli_code(state, Some(&transaction))
                 .await?
             {
-                return Err(DeviceError::FreshSignInRequired);
+                return Err(DeviceError::FreshSignInRequired(None));
             }
             precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
             let id =
@@ -430,7 +510,8 @@ async fn write_device_decision(
         .by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
         .await?
         .filter(|row| {
-            wire_time(row.expires_at) > now
+            row.fresh_challenge.is_none()
+                && wire_time(row.expires_at) > now
                 && row.status == DeviceStatus::Pending.as_str()
                 && resolved.is_none_or(|id| id == row.id)
         })
@@ -515,7 +596,7 @@ const USER_CODE_ALPHABET: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
 const USER_CODE_LENGTH: usize = 8;
 
 #[derive(Clone, Copy, Debug)]
-enum DeviceStatus {
+pub(super) enum DeviceStatus {
     Approved,
     Declined,
     Pending,
@@ -523,7 +604,7 @@ enum DeviceStatus {
 }
 
 impl DeviceStatus {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Approved => "approved",
             Self::Declined => "declined",
@@ -617,6 +698,7 @@ async fn lock_device_request(
     let discovered = repository
         .read_by_device_hash(hash)
         .await?
+        .filter(|row| row.fresh_challenge.is_none())
         .ok_or(DeviceError::InvalidGrant)?;
     let mut owner = discovered.account_id.zip(discovered.tenant_id);
     if owner.is_none() {

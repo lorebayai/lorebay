@@ -10,10 +10,12 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::AuthState;
-use crate::caller_resolver::{CallerAccess, WEB_API_SURFACE, authenticate, verify_web_api_bearer};
+use crate::caller_resolver::{
+    CallerAccess, WEB_API_SURFACE, authenticate, verify_cli_step_bearer, verify_web_api_bearer,
+};
 use crate::domain::caller::{PersonCallerError, VerifiedCaller};
 use crate::problem::{AuthProblem, internal_problem};
-use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD};
+use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, Verified};
 
 /// An authenticated person's account, in no tenant.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -47,6 +49,33 @@ where
             .session_id(session_id)
             .cli_tenant_id(cli_tenant_id)
             .build())
+    }
+}
+
+pub(crate) struct CliStepAccount(pub(crate) PersonAccount);
+
+impl<S> FromRequestParts<S> for CliStepAccount
+where
+    AuthState: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = AuthProblem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let state = AuthState::from_ref(state);
+        let verified = verify_cli_step_bearer(&state, &parts.headers, &parts.extensions)
+            .await
+            .map_err(verification_problem)?
+            .ok_or_else(AuthProblem::unauthorized)?;
+        let (account_id, session_id) = account_ids(&verified)?;
+        let tenant = verified.tenant.ok_or_else(AuthProblem::unauthorized)?;
+        Ok(Self(
+            PersonAccount::builder()
+                .account_id(account_id)
+                .session_id(session_id)
+                .cli_tenant_id(Some(tenant))
+                .build(),
+        ))
     }
 }
 
@@ -130,9 +159,14 @@ async fn verified_account(
         .await
         .map_err(verification_problem)?
         .ok_or_else(AuthProblem::unauthorized)?;
+    let (account_id, session_id) = account_ids(&verified)?;
+    Ok((account_id, session_id, verified.method, verified.tenant))
+}
+
+fn account_ids(verified: &Verified) -> Result<(Uuid, Uuid), AuthProblem> {
     let account_id = Uuid::parse_str(&verified.account).map_err(|_| AuthProblem::unauthorized())?;
     let session_id = Uuid::parse_str(&verified.session).map_err(|_| AuthProblem::unauthorized())?;
-    Ok((account_id, session_id, verified.method, verified.tenant))
+    Ok((account_id, session_id))
 }
 
 fn verification_problem(error: Error) -> AuthProblem {

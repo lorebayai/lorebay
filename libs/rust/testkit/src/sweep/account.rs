@@ -65,8 +65,43 @@ pub async fn accounts(
     problem(response, status, code).await?;
     record(ledger, "GET", "/v1/me/setup-links/by-code");
     device(server, fixture, ledger).await?;
+    cli_step_boundaries(server, &fixture.alice.browser, &alice_cli, ledger).await?;
     notification_settings(server, fixture, &alice_cli, ledger).await?;
     cli_sessions(server, fixture, alice_cli, bob_cli, ledger).await
+}
+
+async fn cli_step_boundaries(
+    server: &RunningServer,
+    browser: &TokenHandle,
+    cli: &TokenHandle,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    for (token, status, code) in [
+        (browser, StatusCode::FORBIDDEN, "caller.person_only"),
+        (cli, StatusCode::NOT_FOUND, "not_found.generic"),
+    ] {
+        let response = server
+            .client
+            .post(format!("{}/v1/me/cli-steps", server.public_api))
+            .bearer_auth(&token.bearer)
+            .json(&json!({"challenge":"invalid"}))
+            .send()
+            .await?;
+        problem(response, status, code).await?;
+        let response = server
+            .client
+            .get(format!(
+                "{}/v1/me/cli-steps/00000000-0000-7000-8000-000000000001",
+                server.public_api
+            ))
+            .bearer_auth(&token.bearer)
+            .send()
+            .await?;
+        problem(response, status, code).await?;
+    }
+    record(ledger, "POST", "/v1/me/cli-steps");
+    record(ledger, "GET", "/v1/me/cli-steps/{id}");
+    Ok(())
 }
 
 async fn notification_settings(

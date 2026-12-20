@@ -1391,6 +1391,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
                 lorebay_auth::delete_session_route(),
             )
             .merge(cli_sign_in_routes())
+            .merge(lorebay_auth::cli_step_routes())
             .merge(profile_routes())
             .merge(
                 consent_request_routes()

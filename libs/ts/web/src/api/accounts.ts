@@ -296,15 +296,19 @@ export const confirmEmailChange = {
   caller: "signed_out",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+const deviceRequest = z.object({
+  device_name: z.string(),
+  expires_at: timestamp,
+});
+
 export const getDeviceRequest = {
   method: "GET",
   path: "/v1/me/device-requests/{user_code}",
   input: z.object({ user_code: z.string() }),
-  answer: z.object({
-    device_name: z.string(),
-    expires_at: timestamp,
-    namespaces: z.array(scoped),
-  }),
+  answer: z.union([
+    deviceRequest.extend({ step: z.object({ label: z.string() }) }),
+    deviceRequest.extend({ namespaces: z.array(scoped) }),
+  ]),
   surface: "cli_sign_in",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

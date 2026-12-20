@@ -13,17 +13,19 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::caller::SignedInAccount;
+use crate::domain::person_sign_in::cli_sign_in_is_live;
 use crate::domain::session::session_is_live;
 use crate::domain::stored::stored_id;
-use crate::entity::session;
+use crate::entity::{person_sign_in, session};
 use crate::repository::account::AccountRepository;
+use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::session::SessionRepository;
 use crate::{AuthProblem, AuthState, PersonAccount, PersonSignIn, VerifiedCaller};
 
 mod challenge;
 
-use challenge::FreshChallenge;
-pub(crate) use challenge::MAX_CHALLENGE_BYTES;
+use challenge::ChallengeVia;
+pub(crate) use challenge::{FreshChallenge, MAX_CHALLENGE_BYTES};
 
 /// Use IDs from an authenticated caller extractor. The check reads the session's time from the database.
 #[derive(Clone, Copy, Debug)]
@@ -98,13 +100,7 @@ pub enum FreshClaim {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FreshSignIn {
     Browser(Uuid),
-    Cli(
-        #[expect(
-            dead_code,
-            reason = "CLI sign-ins are identified without granting freshness"
-        )]
-        Uuid,
-    ),
+    Cli(Uuid),
     None,
 }
 
@@ -133,7 +129,7 @@ pub(crate) enum FreshProof {
 }
 
 impl AuthState {
-    /// Claims the key, then requires a live, fresh browser session for a first execution.
+    /// Claims the key, then requires a live sign-in fresh enough for a first execution.
     pub async fn claim_fresh_write(
         &self,
         caller: &FreshCaller,
@@ -181,7 +177,7 @@ impl AuthState {
         outcome
     }
 
-    fn fresh_parts(&self) -> FreshParts<'_> {
+    pub(crate) fn fresh_parts(&self) -> FreshParts<'_> {
         FreshParts {
             hash_key: &self.identity.hash_key,
             window: self.config.fresh_sign_in_for,
@@ -236,6 +232,30 @@ impl FreshCaller {
         };
         Ok(row.filter(|row| row.account_id == self.account_id))
     }
+
+    pub(crate) async fn cli_sign_in(
+        &self,
+        connection: &impl ConnectionTrait,
+        lock: bool,
+    ) -> anyhow::Result<Option<person_sign_in::Model>> {
+        let FreshSignIn::Cli(id) = self.sign_in else {
+            return Ok(None);
+        };
+        let sign_ins = PersonSignInRepository::builder()
+            .connection(connection)
+            .build();
+        let row = if lock {
+            AccountRepository::builder()
+                .connection(connection)
+                .build()
+                .lock_key_share(self.account_id)
+                .await?;
+            sign_ins.lock_for_no_key_update(id).await?
+        } else {
+            sign_ins.read_by_id(id).await?
+        };
+        Ok(row.filter(|row| row.account_id == self.account_id))
+    }
 }
 
 pub(crate) async fn freshness(
@@ -245,6 +265,16 @@ pub(crate) async fn freshness(
     ask: FreshAsk<'_>,
     lock: bool,
 ) -> anyhow::Result<Freshness> {
+    if matches!(caller.sign_in, FreshSignIn::Cli(_)) {
+        let Some(row) = caller.cli_sign_in(transaction, lock).await? else {
+            return Ok(Freshness::Stale(None));
+        };
+        let now = DateTime::<Utc>::from(parts.clock.now());
+        if !cli_sign_in_is_live(&row, now.timestamp_millis()) {
+            return Ok(Freshness::Stale(None));
+        }
+        return action_freshness(parts, caller, ask, row.fresh_challenge, now.timestamp());
+    }
     let Some(row) = caller.browser_session(transaction, lock).await? else {
         return Ok(Freshness::Stale(None));
     };
@@ -259,15 +289,29 @@ pub(crate) async fn freshness(
             Freshness::Stale(None)
         });
     }
-    if let Some(challenge) = row
-        .fresh_challenge
+    action_freshness(parts, caller, ask, row.fresh_challenge, now.timestamp())
+}
+
+fn action_freshness(
+    parts: FreshParts<'_>,
+    caller: &FreshCaller,
+    ask: FreshAsk<'_>,
+    bound: Option<String>,
+    now: i64,
+) -> anyhow::Result<Freshness> {
+    if let Some(challenge) = bound
         .as_deref()
         .and_then(|text| FreshChallenge::open(text, parts.hash_key))
-        && challenge.admits(caller.account_id, &ask, now.timestamp())?
+        && challenge.admits(caller.account_id, &ask, now)?
     {
         return Ok(Freshness::Fresh);
     }
-    let challenge = FreshChallenge::issue(caller.account_id, row.id, &ask, now.timestamp())?;
+    let sign_in = match caller.sign_in {
+        FreshSignIn::Browser(id) => (id, ChallengeVia::Browser),
+        FreshSignIn::Cli(id) => (id, ChallengeVia::Cli),
+        FreshSignIn::None => return Ok(Freshness::Stale(None)),
+    };
+    let challenge = FreshChallenge::issue(caller.account_id, sign_in, &ask, now)?;
     Ok(Freshness::Stale(Some(challenge.seal(parts.hash_key)?)))
 }
 

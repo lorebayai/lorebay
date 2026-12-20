@@ -42,19 +42,11 @@ pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Res
     let deadline = started
         .checked_add(Duration::from_secs(request.expires_in))
         .ok_or_else(invalid_request)?;
-    output::hint(&format!(
-        "Open this address to sign in: {}",
-        request.verification_uri
-    ))?;
-    output::hint(&format!("Enter this code: {}", request.user_code.expose()))?;
-    output::hint(&format!(
-        "Or open this link: {}",
-        request.verification_uri_complete.expose()
-    ))?;
-    output::hint(&format!(
-        "Code {}. Confirm in your browser only if it shows this code.",
-        request.user_code.expose()
-    ))?;
+    show_code(
+        &request.verification_uri,
+        request.verification_uri_complete.expose(),
+        request.user_code.expose(),
+    )?;
     if !no_browser {
         open_browser(request.verification_uri_complete.expose().clone());
     }
@@ -66,6 +58,15 @@ pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Res
     let sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
     let _lock = store.lock().await?;
     store.save(sign_in)
+}
+
+pub(crate) fn show_code(uri: &str, complete: &str, code: &str) -> Result<()> {
+    output::hint(&format!("Open this address to sign in: {uri}"))?;
+    output::hint(&format!("Enter this code: {code}"))?;
+    output::hint(&format!("Or open this link: {complete}"))?;
+    output::hint(&format!(
+        "Code {code}. Confirm in your browser only if it shows this code."
+    ))
 }
 
 const ACCESS_DENIED: &str = "access_denied";

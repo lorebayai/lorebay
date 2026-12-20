@@ -28,6 +28,8 @@ export type CliNamespace = {
   disabled?: boolean;
 };
 
+export type CliStep = { label: string };
+
 export type CliSignInViewProps = {
   code: string;
   device: string;
@@ -39,13 +41,15 @@ export type CliSignInViewProps = {
   busy?: boolean;
   offline?: boolean;
   onNamespaceChange: (namespace: string) => void;
-  onConfirm: (namespace: string) => void;
   onCancel: () => void;
   refusal?: string;
   controls?: AccountFormControls;
   /** Offers the choice as form controls until the page's script runs. */
   native?: boolean;
-};
+} & (
+  | { step?: undefined; onConfirm: (namespace: string) => void }
+  | { step: CliStep; onConfirm: () => void }
+);
 
 function namespaceName({ kind, name }: CliNamespace) {
   return kind === "personal" ? `${name}, your Personal namespace` : name;
@@ -57,6 +61,7 @@ export function CliSignInView({
   asked,
   expires,
   email,
+  step,
   namespace,
   namespaces,
   busy,
@@ -70,22 +75,26 @@ export function CliSignInView({
 }: CliSignInViewProps) {
   const namespaceLabel = useId();
   const formId = useId();
-  const available = namespaces.filter((option) => !option.disabled);
+  const available = step ? [] : namespaces.filter((option) => !option.disabled);
   const selected =
     available.length === 1
       ? available[0]?.id
       : available.find((option) => option.id === namespace)?.id;
   return (
     <AccountFocused
-      title={`Sign in the Lorebay CLI on ${device}? Code ${code}`}
+      title={
+        step
+          ? `Confirm ${step.label} from the Lorebay CLI on ${device}? Code ${code}`
+          : `Sign in the Lorebay CLI on ${device}? Code ${code}`
+      }
       titleSize="section"
       primaryAction={
         <Button
           size="lg"
           variant="primary"
           loading={busy}
-          loadingLabel="Signing in…"
-          disabled={(!selected && !native) || offline}
+          loadingLabel={step ? "Confirming…" : "Signing in…"}
+          disabled={(!step && !selected && !native) || offline}
           type={controls ? "submit" : "button"}
           form={controls ? formId : undefined}
           name={controls ? "decision" : undefined}
@@ -94,7 +103,8 @@ export function CliSignInView({
             controls
               ? undefined
               : () => {
-                  if (selected) onConfirm(selected);
+                  if (step) onConfirm();
+                  else if (selected) onConfirm(selected);
                 }
           }
         >
@@ -263,10 +273,14 @@ export function CliCodeLapsedView() {
   );
 }
 
-export function CliNotSignedInView() {
+export function CliNotSignedInView({ step }: { step?: CliStep } = {}) {
   return (
     <AccountFocused
-      title="The Lorebay CLI is not signed in"
+      title={
+        step
+          ? "Not confirmed. The Lorebay CLI won't go on."
+          : "The Lorebay CLI is not signed in"
+      }
       titleSize="section"
     />
   );

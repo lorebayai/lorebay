@@ -241,7 +241,7 @@ impl From<DeviceError> for AuthProblem {
         match error {
             DeviceError::Idempotency(error) => idempotency_problem(error),
             DeviceError::AccountDeleted => account_deleted().into(),
-            DeviceError::FreshSignInRequired => Self::fresh_sign_in_required(None),
+            DeviceError::FreshSignInRequired(challenge) => Self::fresh_sign_in_required(challenge),
             DeviceError::Tenant(error) => error.into(),
             DeviceError::Login(error) => error.into(),
             DeviceError::InvalidTarget => field_problem(
@@ -255,6 +255,9 @@ impl From<DeviceError> for AuthProblem {
             }
             error @ DeviceError::NamespaceRequired => {
                 field_problem("namespace", "required", error.to_string()).into()
+            }
+            error @ DeviceError::NamespaceUnexpected => {
+                field_problem("namespace", "unexpected", error.to_string()).into()
             }
             DeviceError::Unauthorized => Self::unauthorized(),
             error => internal_problem(&error, "device verification operation failed").into(),

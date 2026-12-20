@@ -27,6 +27,7 @@ use crate::constants::{
 
 use crate::credentials::{Bases, CliSignIn, PrivateWriteIndex, Session, Store, now};
 use crate::error::{Failure, Result};
+use crate::fresh;
 use crate::writes::WriteKey;
 
 pub(crate) const CLIENT_ID: &str = "lorebay-cli";
@@ -315,11 +316,38 @@ impl Http {
             }
             result => result,
         };
+        let result = match result {
+            Err(error) => {
+                self.confirm_and_retry(&sign_in, request, retry, error)
+                    .await
+            }
+            result => result,
+        };
         if result.as_ref().is_err_and(Failure::is_ended) {
             let _lock = store.lock().await?;
             store.remove_sign_in(&sign_in)?;
         }
         result
+    }
+
+    async fn confirm_and_retry(
+        &self,
+        sign_in: &CliSignIn,
+        request: &ApiRequest<'_>,
+        retry: &mut Option<WriteRetry>,
+        mut error: Failure,
+    ) -> Result<Response> {
+        let Some(challenge) = fresh::take_challenge(&mut error) else {
+            return Err(error);
+        };
+        *retry = None;
+        fresh::confirm(self, sign_in, &challenge).await?;
+        self.call(sign_in, request, retry)
+            .await
+            .map_err(|mut error| {
+                let _ = fresh::take_challenge(&mut error);
+                error
+            })
     }
 
     async fn refresh_latest(&self, store: &Store, snapshot: &CliSignIn) -> Result<CliSignIn> {
@@ -671,7 +699,7 @@ fn allowed(url: &Url) -> bool {
         && url.fragment().is_none()
 }
 
-fn api_url(bases: &Bases, path: &str) -> Result<Url> {
+pub(crate) fn api_url(bases: &Bases, path: &str) -> Result<Url> {
     let api = Url::parse(&bases.api).map_err(|_| invalid_response())?;
     let url = Url::parse(&format!("{}{path}", bases.api.trim_end_matches('/')))
         .map_err(|_| invalid_response())?;

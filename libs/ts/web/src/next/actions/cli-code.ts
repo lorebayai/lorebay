@@ -1,9 +1,11 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { z } from "zod";
 
 import { decideDeviceRequest } from "../../api/accounts";
 import { call, newIdempotencyKey } from "../../server/caller";
+import { freshChallengeCookie } from "../../server/fresh-challenge";
 import { endSessionOnRefusal } from "../../server/session";
 import {
   authAccess,
@@ -75,6 +77,8 @@ export async function decideCliCodeAction(
     );
     return { ok: true, value: result.decision };
   } catch (error) {
+    const challenge = freshChallengeCookie(error);
+    if (challenge) (await cookies()).set(challenge);
     endSessionOnRefusal(error, address);
     return refused(error);
   }

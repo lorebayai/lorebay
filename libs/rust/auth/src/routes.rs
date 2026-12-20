@@ -120,6 +120,17 @@ where
         .layer(idempotency_layer())
 }
 
+/// CLI command confirmation routes, mounted behind the `cli_sign_in` release gate.
+pub fn cli_step_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route("/me/cli-steps", post(cli_steps::start))
+        .route("/me/cli-steps/{id}", get(cli_steps::poll))
+}
+
 /// The internal consent POST, for Hosts sharing its path with connection reads.
 pub fn consent_decision_route<S>() -> MethodRouter<S>
 where
@@ -161,6 +172,7 @@ where
 
 mod agents;
 mod authorization;
+mod cli_steps;
 mod device_sign_in;
 mod openapi;
 mod people;

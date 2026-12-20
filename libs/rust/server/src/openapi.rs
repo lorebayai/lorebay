@@ -66,7 +66,7 @@ pub(crate) fn documents(
         .version(env!("CARGO_PKG_VERSION"))
         .description(Some(
             "An unsupported method on a recognized path returns 405 `validation.method_not_allowed`. An unknown path normally returns 404 `not_found.generic`.\n\n\
-             For the operations in this document, 401 responses send `WWW-Authenticate: Bearer` and 503 responses send `Retry-After`. Write requests accept optional `Idempotency-Key` (a UUIDv7) and `Idempotency-Item` (a decimal index from 0 to 2147483647). Every write route with a verified caller claims the key and replays its committed outcome after checking current access. Writes without a verified caller check key format alone.",
+             For the operations in this document, 401 responses send `WWW-Authenticate: Bearer` and 503 responses send `Retry-After`. Write requests accept optional `Idempotency-Key` (a UUIDv7) and `Idempotency-Item` (a decimal index from 0 to 2147483647). Keyed writes with a verified caller claim the key and replay their committed outcome after checking current access. CLI step decisions and polls record their state on the step. Writes without a verified caller check key format alone.",
         ))
         .build();
     let full = filter_openapi(&document, |path, method, _| {
@@ -272,6 +272,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/me/setup-links/by-code"
         | "/v1/me/username/accept" => &["sign_in"],
         "/v1/me/device-requests/{user_code}" => &["cli_sign_in"],
+        "/v1/me/cli-steps" | "/v1/me/cli-steps/{id}" => &["web_api", "cli_sign_in"],
         "/v1/namespaces/{namespace}/links/{token}" => &["web_api", "short_links"],
         "/v1/me/sign-in-requests/authorize" | "/v1/me/sign-in-requests/{request}" => &["oauth"],
         "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],

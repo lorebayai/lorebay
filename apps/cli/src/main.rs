@@ -15,6 +15,7 @@ mod constants;
 mod credentials;
 mod device;
 mod error;
+mod fresh;
 mod http;
 mod links;
 mod login;

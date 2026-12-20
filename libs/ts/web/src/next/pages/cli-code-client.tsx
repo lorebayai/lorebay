@@ -9,6 +9,7 @@ import {
   CliSignInView,
   CliSignedInView,
   type CliNamespace,
+  type CliStep,
 } from "../../views/account/accounts/sign-in/cli-sign-in-view";
 import type { CliCodeResult } from "../actions/cli-code";
 import { HiddenFields, useHydrated } from "../auth/auth-forms";
@@ -19,6 +20,7 @@ type Request = {
   device: string;
   email?: string;
   expires: string;
+  step?: CliStep;
   namespaces: readonly CliNamespace[];
   action: (
     previous: CliCodeResult | null,
@@ -45,6 +47,7 @@ function CliDecision({
   email,
   expires,
   namespaces,
+  step,
   action,
 }: Request) {
   const hydrated = useHydrated();
@@ -58,14 +61,17 @@ function CliDecision({
   );
   if (result?.ok)
     return result.value === "confirm" ? (
-      <CliSignedInView device={device} />
+      <CliSignedInView device={device} freshSignIn={step !== undefined} />
     ) : (
-      <CliNotSignedInView />
+      <CliNotSignedInView step={step} />
     );
   if (result?.code === "not_found.generic") return <CliCodeLapsedView />;
   const native = !hydrated && namespaces.length > 1;
+  const onConfirm = () => {};
+  const confirmation = step ? { step, onConfirm } : { onConfirm };
   return (
     <CliSignInView
+      {...confirmation}
       code={code}
       device={device}
       email={email}
@@ -86,13 +92,12 @@ function CliDecision({
       controls={{
         action: formAction,
         onSubmit,
-        hidden: !native && (
+        hidden: !step && !native && (
           <HiddenFields values={{ namespace: namespace || undefined }} />
         ),
       }}
       native={native}
       onNamespaceChange={setNamespace}
-      onConfirm={() => {}}
       onCancel={() => {}}
     />
   );

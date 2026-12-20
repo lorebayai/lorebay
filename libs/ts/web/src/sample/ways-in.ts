@@ -59,6 +59,7 @@ export type WaysInState =
   | "sign-in:cli-done"
   | "sign-in:cli-offline"
   | "sign-in:cli-slow"
+  | "sign-in:cli-step"
   | "sign-in:cli-loading"
   | "sign-in:cli-worst-case"
   | "sign-in:deleted"
