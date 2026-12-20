@@ -21,7 +21,7 @@ Session verification exposes the immutable `Verified.qualifying_sign_in` recorde
 `consent_decision_route()` supplies the consent POST at
 `/namespaces/{namespace}/sign-ins`, separately gated from connection reads.
 `cli_sign_in_routes()` serves Internal `GET`/`POST` device approval at
-`/me/device-requests/{user_code}` behind `cli_sign_in` for fresh browser sessions. `oauth_routes()` serves
+`/me/device-requests/{user_code}`. `cli_step_routes()` serves `/me/cli-steps` for CLI bearers under `cli_sign_in`. Step decisions use the web's freshness rule, and polling records the confirmation once without issuing credentials. `oauth_routes()` serves
 root OAuth/metadata. Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 `org_role_in`, `active_org_admins_in` and `org_members_in` read the supplied connection: active roles/admins and members' verified addresses/deletion state, tenant-scoped.
@@ -72,7 +72,7 @@ them); device decisions write via `CreateCliSignIn`.
 OAuth exchange creates an unnamed connection with live per-account/tenant and hourly cross-tenant caps (`agent_sign_in_limit`: 25, `agent_sign_in_rate_limit`: 20).
 Verified-caller writes claim and replay `Idempotency-Key`. Sign-in and refresh check only its format.
 `claim_fresh_write` takes IDs from the authenticated caller and claims the account's key first. Return a committed receipt after route authorization, without one-time secrets.
-A first execution locks the live browser session through the write. A stale refusal rolls back. At zero, sign in with its challenge to take that action under the same key within 10 minutes. A `FreshClaim::Run` that calls a provider records a pending operation in its transaction and settles it once on retry.
+A first execution locks the live sign-in through the write. A stale refusal rolls back. At zero, a browser signs in with its challenge to take that action under the same key within 10 minutes. A CLI sign-in confirms the command in the browser at any window. A `FreshClaim::Run` that calls a provider records a pending operation in its transaction and settles it once on retry.
 Joins name agents per tenant/sponsor; more agents or connections need sponsor consent. Link and session bindings are independent
 of Core membership. Connections keep first/last use; `AgentSignInTimers`
 defaults unused, disconnect and retention to 45/90/30 days. Activity resets

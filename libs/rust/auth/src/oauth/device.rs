@@ -10,8 +10,7 @@ use typed_builder::TypedBuilder;
 
 use super::error::{OAuthError, no_store_headers};
 use crate::AuthState;
-use crate::domain::CLI_CODE_PATH;
-use crate::domain::device_sign_in::request_device_code;
+use crate::domain::device_sign_in::{request_device_code, verification_uris};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -34,15 +33,9 @@ pub(super) async fn request(
         return Err(OAuthError::InvalidDeviceRequest(StatusCode::BAD_REQUEST));
     }
     let codes = request_device_code(&state, &state.database, address, &input.client_id).await?;
-    let verification_uri = format!(
-        "{}{CLI_CODE_PATH}",
-        state.bases.web.as_str().trim_end_matches('/')
-    );
+    let (verification_uri, verification_uri_complete) = verification_uris(&state, &codes.user_code);
     let body = DeviceResponse::builder()
-        .verification_uri_complete(format!(
-            "{verification_uri}?code={}",
-            codes.user_code.expose()
-        ))
+        .verification_uri_complete(verification_uri_complete)
         .verification_uri(verification_uri)
         .device_code(codes.device_code)
         .user_code(codes.user_code)

@@ -10,9 +10,11 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
+use super::present_field;
+use crate::AuthState;
 use crate::caller::PersonAccount;
 use crate::domain::device_sign_in::{
-    self, DeviceDecision, DeviceDetails, DeviceError, DeviceVerification,
+    self, DeviceDecision, DeviceDetails, DeviceError, DeviceTarget, DeviceVerification,
 };
 use crate::domain::session::retry_at;
 use crate::oauth::no_store_headers;
@@ -20,7 +22,6 @@ use crate::problem::{
     AuthProblem, internal_problem, not_found_problem, read_json, require_non_empty,
 };
 use crate::rate_limit::RateLimitError;
-use crate::{AuthState, FreshCaller};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -28,15 +29,16 @@ pub(crate) struct DeviceDecisionRequest {
     decision: Decision,
     /// Target namespace slug; required to confirm when several active namespaces exist.
     #[builder(default = None)]
-    #[schema(nullable = false)]
-    namespace: Option<String>,
+    #[serde(default, deserialize_with = "present_field")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    namespace: Option<Option<String>>,
 }
 
 #[utoipa::path(
     get,
     path = "/v1/me/device-requests/{user_code}",
     operation_id = "create_cli_sign_in",
-    description = "Read a pending CLI device sign-in request and all active namespaces, Personal first, then orgs by join time and tenant ID.",
+    description = "Read a pending CLI sign-in and its active namespaces, or the action label of a CLI step owned by this account.",
     params(("user_code" = String, Path, description = "The code shown by the CLI")),
     responses(
         (status = 200, description = "Pending device sign-in request", body = DeviceResponse,
@@ -61,17 +63,10 @@ pub(crate) async fn read(
     Extension(ClientIp(address)): Extension<ClientIp>,
     path: Result<Path<Secret<String>>, PathRejection>,
 ) -> Result<Response, AuthProblem> {
-    if !FreshCaller::from(&caller)
-        .is_fresh_for_cli_code(&state, None)
-        .await?
-    {
-        return Err(AuthProblem::fresh_sign_in_required(None));
-    }
     let Path(user_code) = path.map_err(|_| not_found_problem())?;
     let details = device_sign_in::read_device_request(
         &state,
-        state.database.connection(),
-        caller.account_id,
+        &caller,
         DeviceVerification::builder()
             .user_code(user_code)
             .address(address)
@@ -86,7 +81,7 @@ pub(crate) async fn read(
     post,
     path = "/v1/me/device-requests/{user_code}",
     operation_id = "create_cli_sign_in_decide",
-    description = "Confirm or decline a pending CLI device sign-in request. Confirmation binds the sign-in to the chosen namespace slug, required when several active namespaces exist; a sole namespace is selected automatically.",
+    description = "Confirm or decline a pending CLI sign-in or CLI step. Sign-in confirmation chooses a namespace. A step takes no namespace, follows the fresh sign-in policy for web actions, and issues no credentials.",
     params(("user_code" = String, Path, description = "The code shown by the CLI")),
     request_body = DeviceDecisionRequest,
     responses(
@@ -100,7 +95,7 @@ pub(crate) async fn read(
         (status = 404, description = "not_found.generic for an unknown, expired or already decided request or an unavailable namespace", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed for an empty namespace, a missing namespace when confirming with several active namespaces, or malformed idempotency headers; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed for an empty namespace, a missing namespace when confirming with several active namespaces, a namespace on a CLI step, or malformed idempotency headers; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
         ),
@@ -125,7 +120,9 @@ pub(crate) async fn decide(
     let request = Request::from_parts(parts, body);
     let Path(user_code) = path.map_err(|_| not_found_problem())?;
     let input: DeviceDecisionRequest = read_json(request, &state).await?;
-    if let Some(namespace) = &input.namespace {
+    let namespace_supplied = input.namespace.is_some();
+    let namespace = input.namespace.flatten();
+    if let Some(namespace) = &namespace {
         require_non_empty("namespace", namespace)?;
     }
     let decision = match input.decision {
@@ -138,7 +135,8 @@ pub(crate) async fn decide(
         DeviceVerification::builder()
             .user_code(user_code)
             .address(address)
-            .namespace(input.namespace)
+            .namespace(namespace)
+            .namespace_supplied(namespace_supplied)
             .build(),
         decision,
         key,
@@ -172,7 +170,18 @@ struct DeviceResponse {
     user_code: Secret<String>,
     device_name: String,
     expires_at: ApiTime,
-    namespaces: Vec<DeviceNamespaceResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    namespaces: Option<Vec<DeviceNamespaceResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    step: Option<DeviceStepResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct DeviceStepResponse {
+    label: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -193,35 +202,43 @@ struct DeviceDecisionResponse {
 
 impl From<DeviceDetails> for DeviceResponse {
     fn from(details: DeviceDetails) -> Self {
+        let (namespaces, step) = match details.target {
+            DeviceTarget::Namespaces(namespaces) => (
+                Some(
+                    namespaces
+                        .into_iter()
+                        .map(|tenant| {
+                            DeviceNamespaceResponse::builder()
+                                .id(tenant.id)
+                                .slug(tenant.slug)
+                                .name(tenant.name)
+                                .build()
+                        })
+                        .collect(),
+                ),
+                None,
+            ),
+            DeviceTarget::Step(label) => (
+                None,
+                Some(DeviceStepResponse::builder().label(label).build()),
+            ),
+        };
         Self::builder()
             .user_code(details.user_code)
             .device_name(details.device_name)
             .expires_at(details.expires_at)
-            .namespaces(
-                details
-                    .namespaces
-                    .into_iter()
-                    .map(|tenant| {
-                        DeviceNamespaceResponse::builder()
-                            .id(tenant.id)
-                            .slug(tenant.slug)
-                            .name(tenant.name)
-                            .build()
-                    })
-                    .collect::<Vec<_>>(),
-            )
+            .namespaces(namespaces)
+            .step(step)
             .build()
     }
 }
 
-fn device_problem(clock: &dyn Clock, error: DeviceError) -> AuthProblem {
+pub(super) fn device_problem(clock: &dyn Clock, error: DeviceError) -> AuthProblem {
     match error {
         DeviceError::RateLimit(RateLimitError::Exceeded { retry_after }) => {
             match retry_at(clock, retry_after) {
                 Ok(retry_at) => AuthProblem::locked(retry_after, retry_at),
-                Err(error) => {
-                    internal_problem(error.as_ref(), "device verification rate limit").into()
-                }
+                Err(error) => internal_problem(error.as_ref(), "device code rate limit").into(),
             }
         }
         other => AuthProblem::from(other),

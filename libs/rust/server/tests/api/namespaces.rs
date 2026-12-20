@@ -438,6 +438,7 @@ async fn assert_openapi(address: SocketAddr) {
     );
     for document in [&document, &body(&public_response)] {
         assert_write_outcome_openapi(document);
+        assert_cli_step_openapi(document);
         assert_eq!(
             document["paths"]["/v1/namespaces/{namespace}/tasks"]["get"]["operationId"],
             "list_namespace_tasks"
@@ -1185,6 +1186,7 @@ fn assert_write_outcome_openapi(document: &Value) {
                 path.as_str(),
                 "/v1/namespaces/{namespace}/sign-ins/current/renewal-token"
                     | "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals"
+                    | "/v1/me/cli-steps"
             );
             for (status, response) in operation["responses"].as_object().unwrap() {
                 if !status.starts_with('2') {
@@ -1215,5 +1217,32 @@ fn assert_write_outcome_openapi(document: &Value) {
             !schema_requires(document, schema, "outcome"),
             "{path}: {schema}"
         );
+    }
+}
+
+fn assert_cli_step_openapi(document: &Value) {
+    let paths = &document["paths"];
+    for (path, method, fields) in [
+        (
+            "/v1/me/cli-steps",
+            "post",
+            &[
+                "id",
+                "user_code",
+                "verification_uri",
+                "verification_uri_complete",
+                "interval",
+                "expires_in",
+            ][..],
+        ),
+        ("/v1/me/cli-steps/{id}", "get", &["state"][..]),
+    ] {
+        let schema =
+            &paths[path][method]["responses"]["200"]["content"]["application/json"]["schema"];
+        let properties = resolve_schema(document, schema)["properties"]
+            .as_object()
+            .unwrap();
+        assert_eq!(properties.len(), fields.len());
+        assert!(fields.iter().all(|field| properties.contains_key(*field)));
     }
 }

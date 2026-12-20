@@ -1613,6 +1613,8 @@ get /v1/namespaces/{namespace}/spaces/{space}/changes web_api,live internal-only
 get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers web_api,presence internal-only
 get /v1/namespaces/{namespace}/spaces/{space}/viewers web_api,presence internal-only
 get /v1/discovery - public
+post /v1/me/cli-steps web_api,cli_sign_in public
+get /v1/me/cli-steps/{id} web_api,cli_sign_in public
 get /v1/me/device-requests/{user_code} cli_sign_in internal-only
 post /v1/me/device-requests/{user_code} cli_sign_in internal-only
 get /v1/me/notification-settings web_api,notifications public email

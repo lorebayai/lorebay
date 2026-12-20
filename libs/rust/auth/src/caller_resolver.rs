@@ -34,6 +34,7 @@ use crate::domain::stored::stored_id;
 use crate::domain::{authorization_server_metadata, mcp_resource};
 use crate::fresh_sign_in::{FreshCaller, FreshParts, FreshSignIn, Freshness, freshness};
 use crate::repository::account_person::tenant_roles_select;
+use crate::repository::session::SessionRepository;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
 use crate::{AgentSignInTimers, Config, Identity, OrgTenant, VerifiedCaller};
 
@@ -191,7 +192,27 @@ pub async fn verify_web_api_bearer(
     headers: &HeaderMap,
     extensions: &Extensions,
 ) -> Result<Option<Verified>> {
-    let access = CallerAccess::builder()
+    verify_bearer(&web_api_access(state), headers, extensions, WEB_API_SURFACE).await
+}
+
+pub(crate) async fn verify_cli_step_bearer(
+    state: &AuthState,
+    headers: &HeaderMap,
+    extensions: &Extensions,
+) -> Result<Option<Verified>> {
+    let verified =
+        verify_for_audience(&web_api_access(state), headers, extensions, WEB_API_SURFACE).await?;
+    if verified
+        .as_ref()
+        .is_some_and(|token| token.method != CLI_SIGN_IN_METHOD)
+    {
+        return Err(CallerError::PersonRequired.into());
+    }
+    Ok(verified)
+}
+
+fn web_api_access(state: &AuthState) -> CallerAccess<'_> {
+    CallerAccess::builder()
         .token_verifier(state.token_verifier.as_ref())
         .bases(&state.bases)
         .org_tenant(&state.org_tenant)
@@ -199,12 +220,29 @@ pub async fn verify_web_api_bearer(
         .clock(state.clock.as_ref())
         .agent_timers(&state.agent_timers)
         .server_words(&state.library.settings().server_words)
-        .build();
-    verify_bearer(&access, headers, extensions, WEB_API_SURFACE).await
+        .build()
 }
 
 /// Verifies the bearer for the surface: its audiences, and the Internal listener for a browser session.
 pub(crate) async fn verify_bearer(
+    access: &CallerAccess<'_>,
+    headers: &HeaderMap,
+    extensions: &Extensions,
+    surface: Surface,
+) -> Result<Option<Verified>> {
+    let verified = verify_for_audience(access, headers, extensions, surface).await?;
+    if extensions.get::<ListenerKind>() == Some(&ListenerKind::Internal) {
+        return Ok(verified);
+    }
+    Ok(verified.filter(|token| {
+        matches!(
+            token.method.as_str(),
+            AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD
+        )
+    }))
+}
+
+async fn verify_for_audience(
     access: &CallerAccess<'_>,
     headers: &HeaderMap,
     extensions: &Extensions,
@@ -236,13 +274,6 @@ pub(crate) async fn verify_bearer(
         return Ok(None);
     };
     if !verified.audiences.iter().any(|aud| aud == &expected_base) {
-        return Ok(None);
-    }
-    let is_browser = !matches!(
-        verified.method.as_str(),
-        AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD
-    );
-    if is_browser && extensions.get::<ListenerKind>() != Some(&ListenerKind::Internal) {
         return Ok(None);
     }
     Ok(Some(verified))
@@ -343,6 +374,14 @@ impl CallerResolver for SignInResolver {
                 (false, Some(id)) if caller.channel == Some(ActorChannel::Cli) => {
                     FreshSignIn::Cli(id)
                 }
+                (false, Some(id)) if caller.channel.is_none() => {
+                    let sessions = SessionRepository::builder().connection(transaction).build();
+                    if sessions.by_id(id).await?.is_some() {
+                        FreshSignIn::Browser(id)
+                    } else {
+                        FreshSignIn::Cli(id)
+                    }
+                }
                 (false, Some(id)) => FreshSignIn::Browser(id),
             };
             let parts = FreshParts {
@@ -365,9 +404,7 @@ impl CallerResolver for SignInResolver {
             .await?
             {
                 Freshness::Fresh => Ok(()),
-                Freshness::Stale(challenge) => {
-                    Err(CallerError::FreshSignInRequired { challenge }.into())
-                }
+                Freshness::Stale(error) => Err(error.into()),
             }
         })
     }

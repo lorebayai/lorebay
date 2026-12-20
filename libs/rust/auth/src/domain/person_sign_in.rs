@@ -1246,6 +1246,7 @@ pub(crate) async fn create_sign_in(
         expires_at: Set(stored_time(sign_in_expiry(state, now))?),
         ended_at: Set(None),
         end_reason: Set(None),
+        fresh_challenge: Set(None),
     };
     PersonSignInRepository::builder()
         .connection(transaction)
@@ -1326,7 +1327,7 @@ async fn require_active_sign_in(
     Ok(())
 }
 
-pub(super) fn cli_sign_in_is_live(row: &Model, now: i64) -> bool {
+pub(crate) fn cli_sign_in_is_live(row: &Model, now: i64) -> bool {
     row.ended_at.is_none()
         && wire_time(row.expires_at) > now
         && wire_time(row.last_used_at) > now - CLI_INACTIVITY_MILLIS

@@ -3,7 +3,7 @@ use std::fmt;
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::{FreshAsk, FreshNeed};
+use lorebay_core::{FreshAction, FreshAsk, FreshNeed};
 use lorebay_http::RequestDigest;
 use lorebay_types::{HashKey, Secret};
 use serde::{Deserialize, Serialize};
@@ -17,13 +17,13 @@ const VERSION: &str = "v1.";
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum ChallengeVia {
+pub(crate) enum ChallengeVia {
     Browser,
     Cli,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-pub(super) struct FreshChallenge {
+pub(crate) struct FreshChallenge {
     account: Uuid,
     sign_in: Uuid,
     via: ChallengeVia,
@@ -45,7 +45,7 @@ impl fmt::Debug for FreshChallenge {
 impl FreshChallenge {
     pub(super) fn issue(
         account: Uuid,
-        sign_in: Uuid,
+        (sign_in, via): (Uuid, ChallengeVia),
         ask: &FreshAsk<'_>,
         refused_at: i64,
     ) -> Result<Self, serde_json::Error> {
@@ -53,12 +53,9 @@ impl FreshChallenge {
         Ok(Self {
             account,
             sign_in,
-            via: ChallengeVia::Browser,
+            via,
             operation: ask.action.operation.to_owned(),
-            label: ask
-                .action
-                .label
-                .replace("{target}", &short_target(ask.action.target)),
+            label: render_label(ask.action),
             key,
             digest,
             // Refusals in the same second must still bind independently.
@@ -80,7 +77,7 @@ impl FreshChallenge {
         Ok(Secret::from(text))
     }
 
-    pub(super) fn open(text: &str, hash_key: &HashKey) -> Option<Self> {
+    pub(crate) fn open(text: &str, hash_key: &HashKey) -> Option<Self> {
         if text.len() > MAX_CHALLENGE_BYTES {
             return None;
         }
@@ -95,6 +92,22 @@ impl FreshChallenge {
         self.account == account && now <= self.until
     }
 
+    pub(crate) fn names_cli(&self, account: Uuid, sign_in: Uuid) -> bool {
+        matches!(self.via, ChallengeVia::Cli) && self.sign_in == sign_in && self.account == account
+    }
+
+    pub(super) fn is_browser(&self) -> bool {
+        matches!(self.via, ChallengeVia::Browser)
+    }
+
+    pub(crate) fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub(crate) fn until(&self) -> i64 {
+        self.until
+    }
+
     pub(super) fn refused_at(&self) -> i64 {
         self.refused_at
     }
@@ -105,11 +118,21 @@ impl FreshChallenge {
         ask: &FreshAsk<'_>,
         now: i64,
     ) -> Result<bool, serde_json::Error> {
-        if !self.names_account(account, now) || self.operation != ask.action.operation {
+        if !self.names_account(account, now)
+            || self.operation != ask.action.operation
+            || self.label != render_label(ask.action)
+        {
             return Ok(false);
         }
         let (key, digest) = request_binding(ask.need)?;
         Ok(self.key == key && self.digest == digest)
+    }
+
+    pub(super) fn same_command(&self, other: &Self) -> bool {
+        match (self.key, other.key) {
+            (None, None) => self.operation == other.operation && self.digest == other.digest,
+            (left, right) => left == right,
+        }
     }
 }
 
@@ -124,6 +147,12 @@ fn request_binding(need: FreshNeed<'_>) -> Result<(Option<Uuid>, String), serde_
         .map(|byte| format!("{byte:02x}"))
         .collect();
     Ok((key, hex))
+}
+
+fn render_label(action: FreshAction<'_>) -> String {
+    action
+        .label
+        .replace("{target}", &short_target(action.target))
 }
 
 fn short_target(target: &str) -> String {

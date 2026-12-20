@@ -11,6 +11,7 @@ pub(crate) mod agent_ending;
 pub(crate) mod agents;
 pub(crate) mod authorization;
 pub(crate) mod caller;
+pub(crate) mod cli_step;
 pub(crate) mod credential_cleanup;
 pub(crate) mod device_sign_in;
 pub(crate) mod id;

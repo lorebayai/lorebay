@@ -19,6 +19,8 @@ pub struct Model {
     pub expires_at: DateTimeWithTimeZone,
     pub poll_interval_seconds: i64,
     pub last_polled_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub fresh_challenge: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

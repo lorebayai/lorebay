@@ -20,6 +20,8 @@ pub struct Model {
     pub ended_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub end_reason: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub fresh_challenge: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

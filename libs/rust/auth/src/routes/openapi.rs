@@ -3,8 +3,8 @@ use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
 use super::{
-    agents, authorization, device_sign_in, people, person_sign_in, sessions, setup_links, username,
-    users,
+    agents, authorization, cli_steps, device_sign_in, people, person_sign_in, sessions,
+    setup_links, username, users,
 };
 use crate::me::{self, namespaces};
 
@@ -43,6 +43,8 @@ use crate::me::{self, namespaces};
         me::sessions::delete,
         device_sign_in::read,
         device_sign_in::decide,
+        cli_steps::start,
+        cli_steps::poll,
         authorization::get_sign_in_request,
         authorization::get_hand_off_request,
         authorization::get_link,

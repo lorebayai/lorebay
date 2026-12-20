@@ -27,6 +27,7 @@ use crate::constants::{
 
 use crate::credentials::{Bases, CliSignIn, PrivateWriteIndex, Session, Store, now};
 use crate::error::{Failure, Result};
+use crate::fresh;
 use crate::writes::WriteKey;
 
 pub(crate) const CLIENT_ID: &str = "lorebay-cli";
@@ -297,24 +298,30 @@ impl Http {
         request: &ApiRequest<'_>,
         retry: &mut Option<WriteRetry>,
     ) -> Result<Response> {
-        let mut refreshed = false;
-        if sign_in.expires_at <= now() {
-            sign_in = self.refresh_latest(store, &sign_in).await?;
-            refreshed = true;
+        let result = async {
+            let result = self
+                .call_with_refresh(store, &mut sign_in, request, retry)
+                .await;
+            let Err(mut error) = result else {
+                return result;
+            };
+            let Some(challenge) = fresh::take_challenge(&mut error) else {
+                return Err(error);
+            };
+            *retry = None;
+            fresh::confirm(self, store, &mut sign_in, &challenge).await?;
+            self.call_with_refresh(store, &mut sign_in, request, retry)
+                .await
+                .map_err(|mut error| {
+                    if fresh::take_challenge(&mut error).is_some()
+                        && let Some(suggestion) = error.body()["suggestion"].as_str()
+                    {
+                        return error.context(suggestion);
+                    }
+                    error
+                })
         }
-        let result = self.call(&sign_in, request, retry).await;
-        let result = match result {
-            Err(error)
-                if error.body()["status"] == StatusCode::UNAUTHORIZED.as_u16()
-                    && !error.is_ended()
-                    && !refreshed =>
-            {
-                sign_in =
-                    within_retry(retry.as_ref(), self.refresh_latest(store, &sign_in)).await?;
-                self.call(&sign_in, request, retry).await
-            }
-            result => result,
-        };
+        .await;
         if result.as_ref().is_err_and(Failure::is_ended) {
             let _lock = store.lock().await?;
             store.remove_sign_in(&sign_in)?;
@@ -322,7 +329,33 @@ impl Http {
         result
     }
 
-    async fn refresh_latest(&self, store: &Store, snapshot: &CliSignIn) -> Result<CliSignIn> {
+    async fn call_with_refresh(
+        &self,
+        store: &Store,
+        sign_in: &mut CliSignIn,
+        request: &ApiRequest<'_>,
+        retry: &mut Option<WriteRetry>,
+    ) -> Result<Response> {
+        let mut refreshed = false;
+        if sign_in.expires_at <= now() {
+            *sign_in = self.refresh_latest(store, sign_in).await?;
+            refreshed = true;
+        }
+        match self.call(sign_in, request, retry).await {
+            Err(error) if !refreshed && can_refresh(&error) => {
+                *sign_in =
+                    within_retry(retry.as_ref(), self.refresh_latest(store, sign_in)).await?;
+                self.call(sign_in, request, retry).await
+            }
+            result => result,
+        }
+    }
+
+    pub(crate) async fn refresh_latest(
+        &self,
+        store: &Store,
+        snapshot: &CliSignIn,
+    ) -> Result<CliSignIn> {
         let _lock = store.lock().await?;
         let latest = store
             .read()?
@@ -636,7 +669,11 @@ async fn within_retry<T>(
     }
 }
 
-fn redact(value: &mut Value, secrets: &[&str]) {
+pub(crate) fn can_refresh(error: &Failure) -> bool {
+    error.body()["status"] == StatusCode::UNAUTHORIZED.as_u16() && !error.is_ended()
+}
+
+pub(crate) fn redact(value: &mut Value, secrets: &[&str]) {
     match value {
         Value::String(text) => {
             for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
@@ -671,7 +708,7 @@ fn allowed(url: &Url) -> bool {
         && url.fragment().is_none()
 }
 
-fn api_url(bases: &Bases, path: &str) -> Result<Url> {
+pub(crate) fn api_url(bases: &Bases, path: &str) -> Result<Url> {
     let api = Url::parse(&bases.api).map_err(|_| invalid_response())?;
     let url = Url::parse(&format!("{}{path}", bases.api.trim_end_matches('/')))
         .map_err(|_| invalid_response())?;

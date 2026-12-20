@@ -9,11 +9,12 @@ use lorebay_core::CallerError;
 use lorebay_http::{ApiTime, ClientIp, malformed};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
+use super::present_field;
 use crate::AuthState;
 use crate::caller::bearer;
 use crate::domain::person_sign_in::{self, Tokens};
@@ -310,14 +311,6 @@ async fn create_hosted(
         )
         .build();
     Ok((status, no_store_headers(), Json(response)).into_response())
-}
-
-fn present_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
 }
 
 fn password_field(value: Option<&Value>) -> Result<&str, AuthProblem> {

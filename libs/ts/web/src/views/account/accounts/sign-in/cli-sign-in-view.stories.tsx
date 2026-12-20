@@ -35,6 +35,14 @@ function story(
 }
 
 export const Cli = { ...story("sign-in:cli"), name: "Pick the namespace" };
+export const CliStep: Story = {
+  ...story("sign-in:cli-step"),
+  name: "Confirm the CLI command",
+};
+export const CliStepPhone: Story = {
+  ...story("sign-in:cli-step", true),
+  name: "Confirm the CLI command on a phone",
+};
 export const CliPhone: Story = {
   ...story("sign-in:cli", true),
   name: "The CLI and its code on a phone",

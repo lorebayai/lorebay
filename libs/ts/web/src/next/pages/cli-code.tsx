@@ -45,13 +45,15 @@ export default withAuthPageRetry(async function CliCodePage() {
     throw error;
   }
 
+  const namespaces = "namespaces" in request ? request.namespaces : [];
   return (
     <CliCodeClient
       code={input.data.user_code}
       device={request.device_name}
       email={profile?.email ?? undefined}
       expires={request.expires_at}
-      namespaces={request.namespaces.map(({ slug, name }) => ({
+      step={"step" in request ? request.step : undefined}
+      namespaces={namespaces.map(({ slug, name }) => ({
         id: slug,
         name,
       }))}
@@ -59,7 +61,7 @@ export default withAuthPageRetry(async function CliCodePage() {
         null,
         input.data.user_code,
         path,
-        request.namespaces.map(({ slug }) => slug),
+        namespaces.map(({ slug }) => slug),
       )}
     />
   );

@@ -144,6 +144,16 @@ async fn create_previous_email_table(manager: &SchemaManager<'_>) -> Result<(), 
         .await
 }
 
+const PERSON_SIGN_IN_END_REASONS: [&str; 7] = [
+    "signed_out",
+    "signed_out_elsewhere",
+    "recovered",
+    "refresh_reused",
+    "unused",
+    "removed",
+    "expired",
+];
+
 fn person_sign_in() -> TableCreateStatement {
     Table::create()
         .table(PersonSignIn::Table)
@@ -158,6 +168,11 @@ fn person_sign_in() -> TableCreateStatement {
         .col(timestamp_with_time_zone(PersonSignIn::ExpiresAt))
         .col(timestamp_with_time_zone_null(PersonSignIn::EndedAt))
         .col(text_null(PersonSignIn::EndReason))
+        .col(text_null(PersonSignIn::FreshChallenge))
+        .check((
+            "person_sign_in_fresh_challenge_check",
+            length(PersonSignIn::FreshChallenge).between(1, 2048),
+        ))
         .check((
             "person_sign_in_ended_at_end_reason_check",
             Expr::col(PersonSignIn::EndedAt)
@@ -168,15 +183,7 @@ fn person_sign_in() -> TableCreateStatement {
             "person_sign_in_end_reason_check",
             Expr::col(PersonSignIn::EndReason)
                 .is_null()
-                .or(Expr::col(PersonSignIn::EndReason).is_in([
-                    "signed_out",
-                    "signed_out_elsewhere",
-                    "recovered",
-                    "refresh_reused",
-                    "unused",
-                    "removed",
-                    "expired",
-                ])),
+                .or(Expr::col(PersonSignIn::EndReason).is_in(PERSON_SIGN_IN_END_REASONS)),
         ))
         .foreign_key(
             ForeignKey::create()
@@ -217,6 +224,11 @@ fn device_sign_in_request() -> TableCreateStatement {
         .col(big_integer(DeviceSignInRequest::PollIntervalSeconds))
         .col(timestamp_with_time_zone_null(
             DeviceSignInRequest::LastPolledAt,
+        ))
+        .col(text_null(DeviceSignInRequest::FreshChallenge))
+        .check((
+            "device_sign_in_request_fresh_challenge_check",
+            length(DeviceSignInRequest::FreshChallenge).between(1, 2048),
         ))
         .check(
             Expr::col(DeviceSignInRequest::Status)

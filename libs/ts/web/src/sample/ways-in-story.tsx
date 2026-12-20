@@ -12,6 +12,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   CliCodeLapsedView,
   CliCodeView,
+  CliNotSignedInView,
   CliSignInView,
   CliSignedInView,
 } from "../views/account/accounts/sign-in/cli-sign-in-view";
@@ -992,6 +993,8 @@ function WaysInScenario({
             device={cliCodeFromTerminal ? cast.headless : cast.device}
           />
         );
+      case "sign-in:cli-step":
+        return <WaysInCliStep device={cast.device} email={cast.email} />;
       case "sign-in:cli-code":
       case "sign-in:cli-code-signed-out":
       case "sign-in:cli-code-error":
@@ -1261,6 +1264,31 @@ function WaysInScenario({
         </div>
       </details>
     </>
+  );
+}
+
+function WaysInCliStep({ device, email }: { device: string; email: string }) {
+  const [decision, setDecision] = useState<"confirm" | "decline">();
+  const step = { label: "starting an export of Quarterly planning" };
+  if (decision === "confirm")
+    return <CliSignedInView device={device} freshSignIn />;
+  if (decision === "decline") return <CliNotSignedInView step={step} />;
+  return (
+    <CliSignInView
+      code={waysInCliCode}
+      device={device}
+      email={email}
+      step={step}
+      namespace=""
+      namespaces={[]}
+      onNamespaceChange={() => {}}
+      onConfirm={() => {
+        setDecision("confirm");
+      }}
+      onCancel={() => {
+        setDecision("decline");
+      }}
+    />
   );
 }
 

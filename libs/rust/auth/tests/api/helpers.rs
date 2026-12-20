@@ -1332,7 +1332,7 @@ pub(super) async fn auth_request_on_listener(
     auth_request_inner(state, listener, (method, path), body, (token, &[])).await
 }
 
-async fn auth_request_inner(
+pub(super) async fn auth_request_inner(
     state: &AuthState,
     listener: ListenerKind,
     (method, path): (Method, &str),
@@ -1391,6 +1391,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
                 lorebay_auth::delete_session_route(),
             )
             .merge(cli_sign_in_routes())
+            .merge(lorebay_auth::cli_step_routes())
             .merge(profile_routes())
             .merge(
                 consent_request_routes()

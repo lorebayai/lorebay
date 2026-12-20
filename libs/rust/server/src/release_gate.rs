@@ -161,6 +161,7 @@ fn verification_refusal(error: anyhow::Error) -> Response {
     let error = match error.downcast::<CallerError>() {
         Ok(
             caller_error @ (CallerError::AccountDeleted
+            | CallerError::CliConfirmationReplaced { .. }
             | CallerError::CliSignInEnded { .. }
             | CallerError::FreshSignInRequired { .. }
             | CallerError::SessionEnded

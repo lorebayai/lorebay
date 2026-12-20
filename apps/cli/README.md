@@ -64,10 +64,10 @@ cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 ```
 
-Sign-in uses a device code (`--device` has no effect), one per server and
-namespace (`--namespace`). `--json` prints JSON lines, `count` (`task history`)
-and `next`; multiple task continuations go to stderr. `member list` nests agents
-in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
+Use device codes to sign in per server and namespace (`--namespace`).
+The `--device` flag has no effect. Commands that need a fresh sign-in open the browser for confirmation and continue under the same sign-in and request key.
+`--json` prints JSON lines, `count` (`task history`) and `next`. Multiple task continuations go to stderr.
+`member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve`/`decline` decide Approvals or single Knowledge proposals;
 `approve` also opens browser for join Approvals (`--no-wait` exits 5).
 `request answer` takes text or `--option <id>`, reads Question, binds version,
