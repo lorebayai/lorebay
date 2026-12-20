@@ -1,15 +1,16 @@
 use sea_orm::Set;
 
 use super::super::id::primary_key;
+use super::super::key::{KeyKind, format_key};
 use super::super::stored::{require_stored_id, stored_time};
 use super::read::{kind_key, pin_places, render_pin, visible_pins};
 use super::replay::{authorize_pin_write, check_pin_caller};
 use super::target::{Resolver, Target};
-use super::{Pin, PinCallIds, PinError};
+use super::{Pin, PinCallIds, PinError, PinTargetKind};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::entity::space_pin;
-use crate::operation::object_refs;
-use crate::repository::{MemberRepository, PinLockRepository, PinRepository};
+use crate::operation::{object_ref, object_refs};
+use crate::repository::{MemberRepository, PinLockRepository, PinRepository, TaskRepository};
 use crate::{
     CallTarget, Caller, SpaceAccessError, SpaceEntry, Write, WriteOperation, lock_tenant_for_write,
     open_space,
@@ -181,13 +182,27 @@ async fn current_pin(
 ) -> Result<space_pin::Model, PinError> {
     let target = resolver.record(reference).await?;
     check_expected(resolver.space, &target, expected)?;
-    PinRepository(resolver.handle.transaction())
+    let tx = resolver.handle.transaction();
+    if let Some(row) = PinRepository(tx)
         .by_target(resolver.space.space.id, kind_key(target.kind), target.id)
         .await?
-        .ok_or_else(|| PinError::NotPinned {
-            target: target.name,
-            space: resolver.space.space.name.clone(),
-        })
+    {
+        return Ok(row);
+    }
+    let mut name = target.name;
+    if target.kind == PinTargetKind::File {
+        let task = TaskRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(&target.outer.to_string())
+            .await?
+            .ok_or(PinError::NotFound)?;
+        name = format!("{}/{name}", format_key(KeyKind::Task, task.number));
+    }
+    Err(PinError::NotPinned {
+        target: name,
+        space: resolver.space.space.name.clone(),
+    })
 }
 
 fn record(
@@ -196,9 +211,14 @@ fn record(
     operation: WriteOperation,
     row: &space_pin::Model,
 ) {
-    write.record(
-        operation,
-        &caller.tenant_id,
-        vec![object_refs("pin", row.target_id, Some(row.space_id))],
-    );
+    let kind = match row.target_kind.as_str() {
+        "entry" => "knowledge",
+        "file" | "link" => "file",
+        other => other,
+    };
+    let mut refs = object_refs(kind, row.target_id, Some(row.space_id));
+    if kind == "file" {
+        refs.outermost = Some(object_ref("task", row.outer_id));
+    }
+    write.record(operation, &caller.tenant_id, vec![refs]);
 }

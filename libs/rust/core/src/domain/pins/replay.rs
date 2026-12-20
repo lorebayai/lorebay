@@ -6,8 +6,8 @@ use super::target::Resolver;
 use super::{Pin, PinCallIds, PinError};
 use crate::repository::{PinLockRepository, PinRepository};
 use crate::{
-    Caller, LibraryState, OperationAccess, OperationHandle, PINS_SURFACE, SpaceAccessError,
-    SpaceRole,
+    CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, PINS_SURFACE,
+    SpaceAccessError, SpaceRole, WriteOperation,
 };
 
 /// Checks the namespace before applying the person-only restriction.
@@ -34,9 +34,13 @@ pub async fn prepare_pin_add(
     target: &str,
     version: Option<i64>,
 ) -> Result<PinCallIds, PinError> {
-    prepare(state, caller, space, async |resolver| {
-        resolver.add(target, version).await.map(|row| row.id)
-    })
+    prepare(
+        state,
+        caller,
+        space,
+        WriteOperation::AddPin,
+        async |resolver| resolver.add(target, version).await.map(|row| row.id),
+    )
     .await
 }
 
@@ -46,8 +50,9 @@ pub async fn prepare_pin_record(
     caller: &Caller,
     space: &str,
     record: &str,
+    operation: WriteOperation,
 ) -> Result<PinCallIds, PinError> {
-    prepare(state, caller, space, async |resolver| {
+    prepare(state, caller, space, operation, async |resolver| {
         resolver.record(record).await.map(|row| row.id)
     })
     .await
@@ -96,7 +101,14 @@ pub async fn replay_pin_remove(
     reference: &str,
     expected: PinCallIds,
 ) -> Result<(), PinError> {
-    let ids = prepare_pin_record(state, caller, reference, &expected.target_id.to_string()).await?;
+    let ids = prepare_pin_record(
+        state,
+        caller,
+        reference,
+        &expected.target_id.to_string(),
+        WriteOperation::RemovePin,
+    )
+    .await?;
     if ids != expected {
         return Err(PinError::NotFound);
     }
@@ -137,33 +149,39 @@ async fn prepare(
     state: &LibraryState,
     caller: &Caller,
     reference: &str,
+    operation: WriteOperation,
     resolve: impl AsyncFnOnce(Resolver<'_>) -> Result<uuid::Uuid, PinError>,
 ) -> Result<PinCallIds, PinError> {
     check_pin_caller(state, caller)?;
     state
-        .run_server_read(async |handle| {
-            let space = authorize_pin_write(handle, caller, reference).await?;
-            let result = resolve(Resolver {
-                handle,
-                state,
-                caller,
-                space: &space,
-                space_ref: reference,
-            })
-            .await;
-            let target_id = match result {
-                Err(error) if space.space.state == "archived" && error.problem().is_some() => {
-                    return Err(SpaceAccessError::Archived {
-                        space: space.space.name,
+        .run_read(
+            caller,
+            operation,
+            CallTarget::Space(reference),
+            async |handle| {
+                let space = authorize_pin_write(handle, caller, reference).await?;
+                let result = resolve(Resolver {
+                    handle,
+                    state,
+                    caller,
+                    space: &space,
+                    space_ref: reference,
+                })
+                .await;
+                let target_id = match result {
+                    Err(error) if space.space.state == "archived" && error.problem().is_some() => {
+                        return Err(SpaceAccessError::Archived {
+                            space: space.space.name,
+                        }
+                        .into());
                     }
-                    .into());
-                }
-                other => other?,
-            };
-            Ok(PinCallIds {
-                space_id: space.space.id,
-                target_id,
-            })
-        })
+                    other => other?,
+                };
+                Ok(PinCallIds {
+                    space_id: space.space.id,
+                    target_id,
+                })
+            },
+        )
         .await
 }

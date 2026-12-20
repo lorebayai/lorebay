@@ -3,13 +3,14 @@ use url::form_urlencoded;
 use uuid::Uuid;
 
 use super::super::agent_files::{completed_file_in_space, file_display_name};
-use super::super::key::{ItemRef, KeyKind, is_key_shaped as key};
+use super::super::key::{ItemRef, KeyKind, is_key_shaped as key, parse_key};
 use super::super::knowledge::{find_entry_in_space, resolved_display_name};
 use super::super::knowledge_proposals::proposal_visible;
 use super::super::person_requests::request_in_space;
 use super::super::space_access::{
     AuthorizedSpace, check_caller_namespace, read_operation_allowed, tenant_space,
 };
+use super::super::stored::stored_id;
 use super::super::tasks::task_in_resolved_space;
 use super::{PinError, PinTargetKind};
 use crate::caller_policy::target_space_row;
@@ -38,6 +39,9 @@ pub(super) struct Resolver<'a> {
 
 impl Resolver<'_> {
     pub async fn add(&self, input: &str, version: Option<i64>) -> Result<Target, PinError> {
+        if input.is_empty() || input.contains('\0') {
+            return Err(PinError::InvalidTarget("Send a valid record target."));
+        }
         let base = self.state.settings().web_base.trim_end_matches('/');
         let path = input
             .strip_prefix(base)
@@ -46,7 +50,7 @@ impl Resolver<'_> {
         let target = if path.starts_with('/') {
             self.address(path, version).await?
         } else if key(KeyKind::File, input) || key(KeyKind::Knowledge, input) || is_uuid(input) {
-            match self.record(input).await {
+            match self.record(&record_identifier(input)).await {
                 Err(PinError::NotFound) if is_uuid(input) => {
                     self.refuse_request_or_proposal(input).await?
                 }
@@ -65,17 +69,21 @@ impl Resolver<'_> {
     }
 
     pub async fn record(&self, input: &str) -> Result<Target, PinError> {
-        let id = is_uuid(input);
-        let key_value = record_identifier(input);
-        if id || key(KeyKind::File, input) {
-            match self.file(&key_value).await {
+        let id = stored_id(input).is_some();
+        let file = parse_key(KeyKind::File, input).is_some();
+        let entry = parse_key(KeyKind::Knowledge, input).is_some();
+        if !id && !file && !entry {
+            return Err(PinError::InvalidTarget("Send a record key or ID."));
+        }
+        if id || file {
+            match self.file(input).await {
                 Err(PinError::NotFound) if id => {}
                 found => return found,
             }
         }
-        if id || key(KeyKind::Knowledge, input) {
+        if id || entry {
             match self
-                .entry(KnowledgeTarget::new(None, Some(key_value)))
+                .entry(KnowledgeTarget::new(None, Some(input.to_owned())))
                 .await
             {
                 Err(PinError::NotFound) if id => {}
@@ -96,6 +104,7 @@ impl Resolver<'_> {
     }
 
     async fn address(&self, path: &str, version: Option<i64>) -> Result<Target, PinError> {
+        let path = path.split_once('#').map_or(path, |(path, _)| path);
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
         let path = path.trim_start_matches('/');
         let tx = self.handle.transaction();
@@ -121,7 +130,8 @@ impl Resolver<'_> {
         if tenant_space(tx, self.caller, space).await?.0.id != self.space.space.id {
             return Err(PinError::NotFound);
         }
-        let value = decode_address_value(value).ok_or(PinError::NotFound)?;
+        let value = decode_address_value(value)
+            .ok_or(PinError::InvalidTarget("Send a valid record address."))?;
         let value = value.as_str();
         match *kind {
             "files" => {
@@ -137,12 +147,12 @@ impl Resolver<'_> {
                 if let Some(proposal) = value.strip_prefix("proposals/") {
                     return self.proposal(proposal).await;
                 }
-                let target = if key(KeyKind::Knowledge, value) || is_uuid(value) {
-                    KnowledgeTarget::new(None, Some(record_identifier(value)))
+                let reference = if key(KeyKind::Knowledge, value) {
+                    value.to_ascii_uppercase()
                 } else {
-                    KnowledgeTarget::new(Some(value.to_owned()), None)
+                    value.to_owned()
                 };
-                self.entry(target).await
+                self.entry(KnowledgeTarget::from_reference(reference)).await
             }
             "tasks" => self.refuse_task(value).await,
             "requests" => {
@@ -444,8 +454,14 @@ fn decode_address_value(value: &str) -> Option<String> {
     let mut decoded = parts.next()?.as_bytes().to_vec();
     for part in parts {
         let hex = part.get(..2)?;
+        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
         decoded.push(u8::from_str_radix(hex, 16).ok()?);
         decoded.extend_from_slice(part.get(2..)?.as_bytes());
+    }
+    if decoded.is_empty() || decoded.contains(&0) {
+        return None;
     }
     String::from_utf8(decoded).ok()
 }
