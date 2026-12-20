@@ -790,6 +790,7 @@ async fn complete(
     complete_task_event(transaction, event).await?;
     request_moment(kind, event)?;
     match kind {
+        COMMENT_ADDED | COMMENT_EDITED => take_recipients(event),
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_REMOVED => {
@@ -1266,6 +1267,15 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
         })
 }
 
+fn take_recipients(event: &mut Event) -> Result<()> {
+    if let Some(value) = event.metadata.remove("recipients") {
+        event
+            .recipients
+            .extend(serde_json::from_value::<Vec<Uuid>>(value)?);
+    }
+    Ok(())
+}
+
 fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if !matches!(
         kind,
@@ -1285,11 +1295,7 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     ) {
         return Ok(());
     }
-    if let Some(value) = event.metadata.remove("recipients") {
-        event
-            .recipients
-            .extend(serde_json::from_value::<Vec<Uuid>>(value)?);
-    }
+    take_recipients(event)?;
     let recipient = match kind {
         REQUEST_CREATED | REQUEST_REMINDER_DUE => event.metadata.get(REQUEST_WAITS_ON_AFTER),
         REQUEST_RESOLVED

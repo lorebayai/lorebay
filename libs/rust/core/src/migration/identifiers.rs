@@ -85,6 +85,7 @@ pub(super) enum SpaceComment {
     DeletedAt,
     EditedAt,
     Id,
+    Mentions,
     Number,
     OuterId,
     RecordId,

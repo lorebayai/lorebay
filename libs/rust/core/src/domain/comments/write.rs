@@ -9,11 +9,14 @@ use uuid::Uuid;
 use super::super::id::primary_key;
 use super::super::people::people_names;
 use super::super::stored::{require_stored_id, stored_time};
+use super::mentions::{
+    ResolvedMentions, decode_mentions, encode_mentions, recipient_ids, resolve_mentions,
+};
 use super::read::{live_visible, render_one};
 use super::record::{OpenRecord, open_record};
 use super::{
-    COMMENT_BODY_LIMIT, Comment, CommentCallIds, CommentEdit, CommentError, CommentTarget,
-    CommentWrite, NewComment, SpaceAccessError, check_comment_caller,
+    CommentCallIds, CommentEdit, CommentError, CommentTarget, CommentWrite, NewComment,
+    SpaceAccessError, check_comment_caller,
 };
 use crate::entity::{space_comment, space_comment_target};
 use crate::operation::{object_ref, object_refs};
@@ -39,22 +42,16 @@ pub async fn add_comment(
     let version = open.version_for_add(input.version)?;
     let thread = reply_thread(tx, &open, input.reply_to).await?;
     let (body, removed) = clean_body(input.body)?;
-    let number = counter.next_number;
-    let next = number
-        .checked_add(1)
-        .ok_or_else(|| anyhow::anyhow!("Comment number overflow"))?;
-    CommentTargetRepository::builder()
-        .connection(tx)
-        .build()
-        .update(
-            open.key,
-            space_comment_target::ActiveModel {
-                next_number: Set(next),
-                updated_at: Set(now),
-                ..counter.into()
-            },
-        )
-        .await?;
+    let resolved = resolve_mentions(tx, &open, body, &[]).await?;
+    let recipients = recipient_ids(
+        write,
+        caller,
+        &open,
+        &resolved,
+        (&[], version.and_then(|v| v.id)),
+    )
+    .await?;
+    let number = advance_target(tx, &open, counter, now).await?;
     let row = insert_comment(
         tx,
         &open,
@@ -64,11 +61,12 @@ pub async fn add_comment(
             version,
             number,
             thread,
-            body,
+            resolved,
         },
     )
     .await?;
-    let comment = render_and_record(write, caller, &open, row, operation).await?;
+    record_event(write, caller, &open, &row, (operation, &recipients));
+    let comment = render_one(write.transaction(), caller, &open, row).await?;
     Ok(CommentWrite { comment, removed })
 }
 
@@ -89,25 +87,30 @@ pub async fn edit_comment(
     }
     require_author(tx, caller, &open, &row).await?;
     let (body, removed) = clean_body(edit.body)?;
-    if row.body.as_deref() == Some(body.as_str()) {
+    let prior = decode_mentions(row.mentions.as_ref())?;
+    let Some(resolved) = resolve_edit(tx, &open, &row, body, &prior).await? else {
         let comment = render_one(tx, caller, &open, row).await?;
         write.finish_without_record();
         return Ok(CommentWrite { comment, removed });
-    }
+    };
+    let recipients =
+        recipient_ids(write, caller, &open, &resolved, (&prior, row.version_id)).await?;
     let now = stored_time(write.now_millis()?)?;
     let row = repo
         .update(
             open.key,
             row.id,
             space_comment::ActiveModel {
-                body: Set(Some(body)),
+                body: Set(Some(resolved.body)),
+                mentions: Set(encode_mentions(&resolved.ids)),
                 edited_at: Set(Some(now)),
                 updated_at: Set(now),
                 ..row.into()
             },
         )
         .await?;
-    let comment = render_and_record(write, caller, &open, row, operation).await?;
+    record_event(write, caller, &open, &row, (operation, &recipients));
+    let comment = render_one(write.transaction(), caller, &open, row).await?;
     Ok(CommentWrite { comment, removed })
 }
 
@@ -131,6 +134,7 @@ pub async fn delete_comment(
             row.id,
             space_comment::ActiveModel {
                 body: Set(None),
+                mentions: Set(None),
                 state: Set("deleted".to_owned()),
                 deleted_at: Set(Some(now)),
                 updated_at: Set(now),
@@ -138,7 +142,7 @@ pub async fn delete_comment(
             },
         )
         .await?;
-    record_event(write, caller, &open, &row, operation);
+    record_event(write, caller, &open, &row, (operation, &[]));
     Ok(())
 }
 
@@ -167,7 +171,32 @@ struct CommentInsert {
     version: Option<super::CommentVersion>,
     number: i64,
     thread: Option<Uuid>,
-    body: String,
+    resolved: ResolvedMentions,
+}
+
+async fn advance_target(
+    tx: &DatabaseTransaction,
+    open: &OpenRecord,
+    counter: space_comment_target::Model,
+    now: DateTimeWithTimeZone,
+) -> Result<i64, CommentError> {
+    let number = counter.next_number;
+    let next = number
+        .checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("Comment number overflow"))?;
+    CommentTargetRepository::builder()
+        .connection(tx)
+        .build()
+        .update(
+            open.key,
+            space_comment_target::ActiveModel {
+                next_number: Set(next),
+                updated_at: Set(now),
+                ..counter.into()
+            },
+        )
+        .await?;
+    Ok(number)
 }
 
 async fn lock_new_target(
@@ -213,7 +242,8 @@ async fn insert_comment(
             number: Set(input.number),
             thread_id: Set(input.thread),
             author_id: Set(author_id),
-            body: Set(Some(input.body)),
+            body: Set(Some(input.resolved.body)),
+            mentions: Set(encode_mentions(&input.resolved.ids)),
             state: Set("live".to_owned()),
             created_at: Set(now),
             updated_at: Set(now),
@@ -297,22 +327,24 @@ fn clean_body(mut body: String) -> Result<(String, Vec<String>), CommentError> {
     if body.trim().is_empty() {
         return Err(CommentError::Blank);
     }
-    let actual = body.chars().count();
-    if actual > COMMENT_BODY_LIMIT {
-        return Err(CommentError::TooLong { actual });
-    }
     Ok((body, sanitizer.into_removals()))
 }
 
-async fn render_and_record(
-    write: &mut Write<'_>,
-    caller: &Caller,
+async fn resolve_edit(
+    tx: &DatabaseTransaction,
     open: &OpenRecord,
-    row: space_comment::Model,
-    operation: WriteOperation,
-) -> Result<Comment, CommentError> {
-    record_event(write, caller, open, &row, operation);
-    render_one(write.transaction(), caller, open, row).await
+    row: &space_comment::Model,
+    body: String,
+    prior: &[Uuid],
+) -> Result<Option<ResolvedMentions>, CommentError> {
+    if row.body.as_deref() == Some(body.as_str()) {
+        return Ok(None);
+    }
+    let resolved = resolve_mentions(tx, open, body, prior).await?;
+    Ok(
+        (row.body.as_deref() != Some(resolved.body.as_str()) || prior != resolved.ids)
+            .then_some(resolved),
+    )
 }
 
 fn record_event(
@@ -320,7 +352,7 @@ fn record_event(
     caller: &Caller,
     open: &OpenRecord,
     row: &space_comment::Model,
-    operation: WriteOperation,
+    (operation, recipients): (WriteOperation, &[Uuid]),
 ) {
     let mut refs = object_refs("comment", row.id, Some(row.space_id));
     refs.outermost = Some(object_ref(open.record.kind.outer_kind(), open.outer_id));
@@ -328,8 +360,15 @@ fn record_event(
     let mut metadata = BTreeMap::from([
         ("record_kind".into(), json!(open.key.kind)),
         ("record_id".into(), json!(open.key.record_id)),
+        ("record_key".into(), json!(open.record_key)),
         ("comment_number".into(), json!(row.number)),
     ]);
+    if let Some(key) = &open.request_key {
+        metadata.insert("proposal_request_key".into(), json!(key));
+    }
+    if !recipients.is_empty() {
+        metadata.insert("recipients".into(), json!(recipients));
+    }
     if let Some(id) = row.version_id {
         metadata.insert("version_id".into(), json!(id));
     }

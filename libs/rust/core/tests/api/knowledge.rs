@@ -139,7 +139,8 @@ async fn assert_version_erasure(fixture: &Fixture) {
     .await
     .unwrap();
     let target = comment_target(CommentRecordRef::Entry(&entry.key));
-    let first = add_test_comment(fixture, target).await;
+    let first = add_entry_comment(fixture, target, None, 1).await;
+    assert_eq!(first.mentions.len(), 1);
     change(
         &fixture.state,
         &fixture.person,
@@ -149,8 +150,8 @@ async fn assert_version_erasure(fixture: &Fixture) {
     )
     .await
     .unwrap();
-    let old_reply = add_entry_reply(fixture, target, first.number, 1).await;
-    let surviving_reply = add_entry_reply(fixture, target, first.number, 2).await;
+    let old_reply = add_entry_comment(fixture, target, Some(first.number), 1).await;
+    let surviving_reply = add_entry_comment(fixture, target, Some(first.number), 2).await;
     assert_eq!(test_comment_count(fixture, target).await, 3);
     let scope = Scope {
         kind: ScopeKind::Version,
@@ -198,10 +199,10 @@ async fn prepare_add(fixture: &Fixture, target: CommentTarget<'_>) -> CommentCal
     .unwrap()
 }
 
-async fn add_entry_reply(
+async fn add_entry_comment(
     fixture: &Fixture,
     target: CommentTarget<'_>,
-    first: i64,
+    first: Option<i64>,
     version: i64,
 ) -> Comment {
     let expected = prepare_add(fixture, target).await;
@@ -213,8 +214,8 @@ async fn add_entry_reply(
                 &fixture.person,
                 target,
                 NewComment {
-                    body: format!("Follow up on version {version}."),
-                    reply_to: Some(first),
+                    body: format!("Follow up on version {version}, @alice."),
+                    reply_to: first,
                     version: Some(version),
                 },
                 &expected,
@@ -267,6 +268,7 @@ async fn assert_erased_thread(
         (first.id, CommentState::Deleted, &None)
     );
     assert!(header.version.is_none());
+    assert!(header.mentions.is_empty());
     assert_eq!((visible.id, visible.thread), (reply.id, Some(first.number)));
     assert_eq!(visible.version.unwrap().number, 2);
 }

@@ -31,9 +31,9 @@ use lorebay_core::{
     add_space_member, approve_personal_context_proposal, comment_purge_functions, create_space,
     create_task, create_tenant, decline_personal_context_proposal, delete_agent_file,
     delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
-    prepare_comment_call, propose_personal_context, put_agent_file_part, read_task, remove_person,
-    remove_space_member_in, report_agent_file, set_personal_context, space_of_target,
-    start_agent_file_store,
+    prepare_comment_call, propose_personal_context, put_agent_file_part, read_task,
+    record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
+    set_personal_context, space_of_target, start_agent_file_store,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_http::RateLimitStore;
@@ -561,6 +561,52 @@ impl CallerPolicy for RefuseRead {
             ))
         }
         .boxed()
+    }
+}
+
+pub struct RefuseReadForPerson {
+    pub person: String,
+    pub refuse: RefuseRead,
+    pub batch_sizes: Mutex<Vec<usize>>,
+}
+
+impl CallerPolicy for RefuseReadForPerson {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        self.refuse.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        if call.caller.person_id() == self.person {
+            self.refuse.allow(tx, call)
+        } else {
+            CallerPolicy::allow(&AllowAll, tx, call)
+        }
+    }
+
+    fn allow_batch<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        calls: &'a [CallContext<'a>],
+    ) -> BoxFuture<'a, Result<Vec<Allowance>>> {
+        async move {
+            self.batch_sizes.lock().unwrap().push(calls.len());
+            let mut answers = Vec::new();
+            for call in calls {
+                assert!(matches!(call.target, lorebay_core::CallTarget::Space(space) if Uuid::parse_str(space).is_ok()));
+                assert!(call.space.is_none());
+                assert!(call.caller.account_id.is_some());
+                answers.push(self.allow(tx, call).await?);
+            }
+            Ok(answers)
+        }.boxed()
     }
 }
 
@@ -1313,7 +1359,12 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         ..person.clone()
     };
     let registry = ErasureRegistry::new(
-        [purge_functions(), comment_purge_functions()].concat(),
+        [
+            purge_functions(),
+            comment_purge_functions(),
+            record_deletion_purge_functions(),
+        ]
+        .concat(),
         Vec::new(),
     )
     .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))

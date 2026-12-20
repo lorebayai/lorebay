@@ -353,25 +353,39 @@ async fn deletions_record_no_entry_when_tenant_is_deleted() -> Result<()> {
 async fn version_deletion_records_entry_when_owner_authorized() -> Result<()> {
     let tenant = Uuid::now_v7();
     let scenario = Scenario::new(&[tenant]).await?;
-    let version = Uuid::now_v7();
-    let deleted = version_deleted(tenant, Uuid::now_v7(), Some(true));
+    let space = Uuid::now_v7();
+    let deleted = version_deleted(tenant, space, Some(true));
+    let mut file_deleted = version_deleted(tenant, space, Some(true));
+    file_deleted.operation = "DeleteAgentFile".into();
+    file_deleted.refs.version = None;
+    let file = file_deleted.refs.record.as_ref().unwrap().id;
+    let mut covered = file_deleted.clone();
+    covered.id = Uuid::now_v7();
+    let task = Uuid::now_v7();
+    covered.refs.outermost = Some(RecordRef::builder().kind("task").id(task).build());
+    let erasures = [
+        (ScopeKind::Version, Uuid::now_v7()),
+        (ScopeKind::File, file),
+        (ScopeKind::Record, task),
+    ]
+    .map(|(kind, id)| erasure(kind, id, tenant, ErasureCause::Deletion));
     scenario
-        .erase_and_append(
-            &[erasure(
-                ScopeKind::Version,
-                version,
-                tenant,
-                ErasureCause::Deletion,
-            )],
-            from_ref(&deleted),
-        )
+        .erase_and_append(&erasures, &[file_deleted.clone(), covered, deleted.clone()])
         .await?;
-    scenario.run_until_recorded(&deleted).await?;
-
     assert_eq!(
         entry_ids(&scenario.entries(tenant).await?),
-        [deleted.id],
-        "an Owner's version deletion keeps its audit entry"
+        [file_deleted.id],
+        "only the Owner's file deletion in a live task records its entry in the write"
+    );
+    scenario.run_until_recorded(&deleted).await?;
+
+    let mut recorded = entry_ids(&scenario.entries(tenant).await?);
+    recorded.sort_unstable();
+    let mut expected = [file_deleted.id, deleted.id];
+    expected.sort_unstable();
+    assert_eq!(
+        recorded, expected,
+        "the audit job keeps both Owner entries without duplicating the file deletion"
     );
     Ok(())
 }

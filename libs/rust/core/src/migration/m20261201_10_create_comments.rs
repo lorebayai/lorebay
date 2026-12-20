@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, text, text_null, timestamp_with_time_zone,
+    big_integer, big_integer_null, json_binary_null, text, text_null, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
@@ -72,6 +72,7 @@ fn comment() -> TableCreateStatement {
         .col(uuid_null(Comment::ThreadId))
         .col(uuid(Comment::AuthorId))
         .col(text_null(Comment::Body))
+        .col(json_binary_null(Comment::Mentions))
         .col(text(Comment::State))
         .col(timestamp_with_time_zone(Comment::CreatedAt))
         .col(timestamp_with_time_zone(Comment::UpdatedAt))
@@ -113,12 +114,17 @@ fn comment_checks(table: &mut TableCreateStatement) {
             "space_comment_number_check",
             Expr::col(Comment::Number).gte(1),
         ))
-        .check(("space_comment_body_check", length(Comment::Body).lte(5000)))
+        .check((
+            "space_comment_body_check",
+            length(Comment::Body).lte(120_000),
+        ))
         .check((
             "space_comment_deleted_body_check",
             Expr::col(Comment::State)
                 .ne("deleted")
-                .or(Expr::col(Comment::Body).is_null()),
+                .or(Expr::col(Comment::Body)
+                    .is_null()
+                    .and(Expr::col(Comment::Mentions).is_null())),
         ));
 }
 

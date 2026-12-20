@@ -40,6 +40,10 @@ pub(super) struct OpenRecord {
     pub outer_id: Uuid,
     pub record: CommentRecordIds,
     pub label: String,
+    pub record_key: String,
+    pub request_key: Option<String>,
+    pub pending_proposal_rule_change: Option<bool>,
+    latest_entry_version: Option<i64>,
     versions: Vec<CommentVersion>,
     revision: Option<i64>,
     unversioned: bool,
@@ -50,12 +54,33 @@ struct Record {
     id: Uuid,
     wire: CommentRecordIds,
     label: String,
+    record_key: String,
+    request_key: Option<String>,
+    pending_proposal_rule_change: Option<bool>,
+    latest_entry_version: Option<i64>,
     versions: Vec<(Uuid, i64)>,
     revision: Option<i64>,
     unversioned: bool,
 }
 
+impl CommentRecordKind {
+    pub(super) const fn read_operation(self) -> &'static str {
+        match self {
+            Self::Entry => "get_knowledge",
+            Self::File => "get_file",
+            Self::Proposal => "get_request",
+            Self::Result => "get_task",
+        }
+    }
+}
+
 impl OpenRecord {
+    pub fn requires_history(&self, id: Option<Uuid>) -> bool {
+        self.versions
+            .iter()
+            .any(|version| version.id == id && Some(version.number) != self.latest_entry_version)
+    }
+
     pub fn writable(&self) -> Result<(), CommentError> {
         if self.space.role == SpaceRole::Viewer {
             return Err(CommentError::ViewerWrite {
@@ -155,11 +180,12 @@ pub(super) async fn open_record(
     let space = check_space(access, caller, target.space, READ_ROLES).await?;
     let tx = access.handle().transaction();
     let operation = match target.record {
-        CommentRecordRef::Entry(_) => "get_knowledge",
-        CommentRecordRef::File(_) => "get_file",
-        CommentRecordRef::Proposal(_) => "get_request",
-        CommentRecordRef::Result(_) => "get_task",
-    };
+        CommentRecordRef::Entry(_) => CommentRecordKind::Entry,
+        CommentRecordRef::File(_) => CommentRecordKind::File,
+        CommentRecordRef::Proposal(_) => CommentRecordKind::Proposal,
+        CommentRecordRef::Result(_) => CommentRecordKind::Result,
+    }
+    .read_operation();
     if !read_allowed(tx, state, caller, target.space, operation).await? {
         return Err(CommentError::NotFound);
     }
@@ -194,6 +220,10 @@ pub(super) async fn open_record(
         outer_id: record.outer_id,
         record: record.wire,
         label: record.label,
+        record_key: record.record_key,
+        request_key: record.request_key,
+        pending_proposal_rule_change: record.pending_proposal_rule_change,
+        latest_entry_version: record.latest_entry_version,
         versions,
         revision: record.revision,
         unversioned: record.unversioned,
@@ -262,6 +292,10 @@ async fn open_file(
             id: file.id.to_string(),
         },
         label: file_display_name(&file),
+        record_key: format_key(KeyKind::File, file.number),
+        request_key: None,
+        pending_proposal_rule_change: None,
+        latest_entry_version: None,
         versions,
         revision: None,
         unversioned: link,
@@ -295,6 +329,10 @@ async fn open_result(
             id: encode_task_id(task.random_id),
         },
         label: format!("{}'s result", format_key(KeyKind::Task, task.number)),
+        record_key: format_key(KeyKind::Task, task.number),
+        request_key: None,
+        pending_proposal_rule_change: None,
+        latest_entry_version: None,
         versions,
         revision: None,
         unversioned: false,
@@ -351,6 +389,10 @@ async fn open_entry(
             id: entry.id.to_string(),
         },
         label: format_key(KeyKind::Knowledge, entry.number),
+        record_key: format_key(KeyKind::Knowledge, entry.number),
+        request_key: None,
+        pending_proposal_rule_change: None,
+        latest_entry_version: Some(latest),
         versions,
         revision: None,
         unversioned: false,
@@ -383,7 +425,7 @@ async fn open_proposal(
         .iter()
         .find(|proposal| proposal.id == child_id)
         .ok_or(CommentError::NotFound)?;
-    if proposal.status == PersonRequestStatus::Pending {
+    let pending_proposal_rule_change = if proposal.status == PersonRequestStatus::Pending {
         if !read_allowed(tx, state, caller, space_ref, "list_knowledge_proposals").await? {
             return Err(CommentError::NotFound);
         }
@@ -393,10 +435,14 @@ async fn open_proposal(
             .open_meta(space.space.id, child.id)
             .await?
             .ok_or(CommentError::NotFound)?;
-        if !proposal_visible(space.role, open.entry_rule || open.new_rule.is_some()) {
+        let rule_change = open.entry_rule || open.new_rule.is_some();
+        if !proposal_visible(space.role, rule_change) {
             return Err(CommentError::NotFound);
         }
-    }
+        Some(rule_change)
+    } else {
+        None
+    };
     let key = proposal
         .target
         .key
@@ -410,6 +456,10 @@ async fn open_proposal(
             id: child_id,
         },
         label: format!("the change to {key}"),
+        record_key: key.to_owned(),
+        request_key: request.details.key.clone(),
+        pending_proposal_rule_change,
+        latest_entry_version: None,
         versions: Vec::new(),
         revision: Some(proposal.revision),
         unversioned: false,

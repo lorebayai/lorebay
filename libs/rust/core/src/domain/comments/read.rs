@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::slice::from_ref;
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
@@ -7,15 +8,15 @@ use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use super::super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::super::people::people_names;
+use super::mentions::decode_mentions;
 use super::record::{OpenRecord, open_record};
 use super::{
-    Comment, CommentError, CommentPage, CommentState, CommentTarget, PersonRef,
+    Comment, CommentError, CommentMention, CommentPage, CommentState, CommentTarget, PersonRef,
     check_comment_caller,
 };
 use crate::entity::space_comment::Model;
 use crate::operation::OperationAccess;
-use crate::repository::{CommentRepository, CommentThreadSize};
+use crate::repository::{CommentRepository, CommentThreadSize, PersonRepository};
 use crate::{CallTarget, Caller, LibraryState, PageOptions};
 
 /// Lists complete threads in ascending order of their first comment's number.
@@ -59,8 +60,8 @@ pub(super) async fn render_one(
         ),
         None => None,
     };
-    let names = people_names(tx, &caller.tenant_id, &[row.author_id.to_string()]).await?;
-    render(open, row, thread, &names)
+    let people = comment_people(tx, caller, open, from_ref(&row)).await?;
+    render(open, row, thread, &people)
 }
 
 pub(super) fn live_visible(open: &OpenRecord, row: &Model) -> bool {
@@ -71,12 +72,12 @@ fn render(
     open: &OpenRecord,
     row: Model,
     thread: Option<i64>,
-    names: &HashMap<String, String>,
+    people: &HashMap<Uuid, CommentMention>,
 ) -> Result<Comment, CommentError> {
     let live = live_visible(open, &row);
-    let name = names
-        .get(&row.author_id.to_string())
-        .cloned()
+    let name = people
+        .get(&row.author_id)
+        .map(|person| person.name.clone())
         .ok_or_else(|| anyhow::anyhow!("Missing comment author"))?;
     Ok(Comment {
         id: row.id,
@@ -94,7 +95,15 @@ fn render(
             CommentState::Deleted
         },
         body: if live { row.body } else { None },
-        mentions: Vec::new(),
+        mentions: if live {
+            decode_mentions(row.mentions.as_ref())?
+                .into_iter()
+                .filter_map(|id| people.get(&id))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        },
         created_at: ApiTime(row.created_at.with_timezone(&Utc)),
         edited_at: row.edited_at.map(|time| ApiTime(time.with_timezone(&Utc))),
     })
@@ -170,17 +179,47 @@ async fn render_page(
         .map(|thread| (thread.id, thread.number))
         .collect();
     rows.sort_unstable_by_key(|row| (numbers.get(&row.thread_id.unwrap_or(row.id)), row.number));
-    let authors: HashSet<_> = rows.iter().map(|row| row.author_id.to_string()).collect();
-    let names = people_names(
-        tx,
-        &caller.tenant_id,
-        &authors.into_iter().collect::<Vec<_>>(),
-    )
-    .await?;
+    let people = comment_people(tx, caller, open, &rows).await?;
     rows.into_iter()
         .map(|row| {
             let thread = row.thread_id.and_then(|id| numbers.get(&id).copied());
-            render(open, row, thread, &names)
+            render(open, row, thread, &people)
         })
         .collect()
+}
+
+async fn comment_people(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    open: &OpenRecord,
+    rows: &[Model],
+) -> Result<HashMap<Uuid, CommentMention>, CommentError> {
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(row.author_id.to_string());
+        if live_visible(open, row) {
+            ids.extend(
+                decode_mentions(row.mentions.as_ref())?
+                    .iter()
+                    .map(Uuid::to_string),
+            );
+        }
+    }
+    Ok(PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&caller.tenant_id, &ids)
+        .await?
+        .into_iter()
+        .map(|person| {
+            (
+                person.id,
+                CommentMention {
+                    id: person.id,
+                    username: person.username,
+                    name: person.name,
+                },
+            )
+        })
+        .collect())
 }

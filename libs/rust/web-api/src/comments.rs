@@ -21,7 +21,7 @@ use crate::idempotency::keyed_write;
 use crate::knowledge::method_refusal;
 use crate::problems::ApiProblem;
 
-const BODY_LIMIT: usize = 32 * 1024;
+const BODY_LIMIT: usize = 128 * 1024;
 pub(crate) const ENTRY_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments";
 const ENTRY_ITEM_ROUTE: &str =

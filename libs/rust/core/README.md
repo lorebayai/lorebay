@@ -46,8 +46,8 @@ before operations. The runner owns locking, commit and rollback.
 
 `run_write` forwards ordered records. Handed transactions call `finish_write`
 with records and reservation, or empty records and `None` without Core changes.
-Reservations release on drop unless committed. File/task deletions leave durable
-bytes rows for storage jobs. Agent uploads scan UTF-8 and PDF text in memory,
+Reservations release on drop unless committed. Register `record_deletion_purge_functions()`
+to replay file and task deletions and their byte cleanup. Agent uploads scan UTF-8 and PDF text in memory,
 seal extracted text and hidden runs under the version scope, and purge both on
 delete/erase; `read_agent_file` returns stripped text (1 MB max) or metadata.
 

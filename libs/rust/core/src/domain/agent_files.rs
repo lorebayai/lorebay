@@ -16,6 +16,7 @@ use super::agent_names::{agent_name, agent_names};
 use super::comments::lock_task_comment_threads;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
+use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::require_stored_id;
@@ -308,45 +309,99 @@ pub async fn delete_agent_file(
     let file_repo = AgentFileRepository::builder()
         .connection(write.transaction())
         .build();
-    let existing = file_repo
+    let file = file_repo
         .completed_for_task_item(task.id, item)
         .await?
         .ok_or(AgentFileError::NotFound)?;
     open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
-    let tombstone = deleted_deliverable_tombstone(write, caller).await?;
-    let deleted_name = file_display_name(&existing);
-    let deleted_role = deleted_deliverable_role(&existing)?;
-    crate::repository::TaskResultDeliverableRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .tombstone_for_files(
-            from_ref(&existing.id),
-            &tombstone,
-            &deleted_name,
-            deleted_role,
-        )
-        .await?;
-    let file = file_repo
-        .delete_completed(&task.id.to_string(), item)
-        .await?
-        .ok_or(AgentFileError::NotFound)?;
-    delete_file_comments(write.transaction(), &file).await?;
-    let refs = agent_file_refs(&file);
-    schedule_deleted_file_purge(
-        write.transaction(),
-        &file,
-        PurgeClass::Hour,
-        SystemTime::now(),
-    )
-    .await?;
+    let person_id = require_stored_id(caller.person_id())?;
+    let deletion = RecordDeletion::builder()
+        .tenant_id(task.tenant_id)
+        .space_id(task.space_id)
+        .id(file.id)
+        .at_millis(write.now_millis()?)
+        .target(DeletedRecord::File {
+            task_id: task.id,
+            person_id,
+        })
+        .build();
+    delete_file_source(write.transaction(), &file, person_id, deletion.at_millis).await?;
     free_stored_bytes(write, &file).await?;
+    deletion.record(write).await?;
     let fact_names = deleted_file_names(&file, &task);
     write.record_with_names(
         WriteOperation::DeleteAgentFile,
         &caller.tenant_id,
-        vec![refs],
+        vec![agent_file_refs(&file)],
         fact_names,
     );
+    Ok(())
+}
+
+pub(super) async fn replay_file_deletion(
+    tx: &DatabaseTransaction,
+    deletion: &RecordDeletion,
+    task_id: Uuid,
+    person_id: Uuid,
+) -> Result<(), AgentFileError> {
+    let file = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(
+            &deletion.tenant_id.to_string(),
+            &deletion.id.to_string(),
+            true,
+        )
+        .await?;
+    if let Some((file, _)) =
+        file.filter(|(file, _)| file.space_id == deletion.space_id && file.task_id == task_id)
+    {
+        delete_file_source(tx, &file, person_id, deletion.at_millis).await?;
+    }
+    Ok(())
+}
+
+async fn delete_file_source(
+    tx: &DatabaseTransaction,
+    file: &agent_file::Model,
+    person_id: Uuid,
+    at_millis: i64,
+) -> Result<(), AgentFileError> {
+    if file.completed_at.is_some() {
+        tombstone_deleted_deliverable(tx, file, person_id, at_millis).await?;
+    }
+    AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .delete(file.id)
+        .await?;
+    delete_file_comments(tx, file).await?;
+    schedule_deleted_file_purge(tx, file, PurgeClass::Hour, SystemTime::now()).await
+}
+
+async fn tombstone_deleted_deliverable(
+    tx: &DatabaseTransaction,
+    file: &agent_file::Model,
+    person_id: Uuid,
+    at_millis: i64,
+) -> Result<(), AgentFileError> {
+    let person_id = person_id.to_string();
+    let names = people_names(tx, &file.tenant_id.to_string(), from_ref(&person_id)).await?;
+    let person = names
+        .get(&person_id)
+        .map_or("a former member", String::as_str);
+    let at = stored_time(at_millis)?;
+    let tombstone = format!("deleted by {person} · {}", at.format("%b %-d, %Y"));
+    crate::repository::TaskResultDeliverableRepository::builder()
+        .connection(tx)
+        .build()
+        .tombstone_for_files(
+            from_ref(&file.id),
+            &tombstone,
+            &file_display_name(file),
+            deleted_deliverable_role(file)?,
+        )
+        .await?;
     Ok(())
 }
 
@@ -394,25 +449,6 @@ async fn delete_file_comments(
         .build()
         .delete_record(key)
         .await
-}
-
-async fn deleted_deliverable_tombstone(
-    write: &Write<'_>,
-    caller: &Caller,
-) -> Result<String, AgentFileError> {
-    let names = super::people::people_names(
-        write.transaction(),
-        &caller.tenant_id,
-        from_ref(&caller.person_id),
-    )
-    .await?;
-    let person = names
-        .get(&caller.person_id)
-        .map(String::as_str)
-        .ok_or_else(|| anyhow::anyhow!("Missing caller person name"))?;
-    let at = chrono::DateTime::from_timestamp_millis(write.now_millis()?)
-        .ok_or_else(|| anyhow::anyhow!("Invalid timestamp"))?;
-    Ok(format!("deleted by {person} · {}", at.format("%b %-d, %Y")))
 }
 
 fn deleted_deliverable_role(model: &agent_file::Model) -> Result<&'static str, AgentFileError> {

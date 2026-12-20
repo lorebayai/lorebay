@@ -9,8 +9,9 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerResolver,
-    DeliveryAgentCheck, FreshAsk, FreshNeed, PersonalContextAccess, PersonalContextAgentWriter,
-    PersonalContextVendor, RequestAudience, ServerWords, VendorStrength, VerifiedDeliveryCaller,
+    DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonalContextAccess,
+    PersonalContextAgentWriter, PersonalContextVendor, RequestAudience, ServerWords,
+    VendorStrength, VerifiedDeliveryCaller,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -33,6 +34,7 @@ use crate::domain::personal_context::personal_context_access_in_transaction;
 use crate::domain::stored::stored_id;
 use crate::domain::{authorization_server_metadata, mcp_resource};
 use crate::fresh_sign_in::{FreshCaller, FreshParts, FreshSignIn, Freshness, freshness};
+use crate::notification_reads::person_identities_in;
 use crate::repository::account_person::tenant_roles_select;
 use crate::repository::session::SessionRepository;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
@@ -352,6 +354,15 @@ impl Debug for SignInResolver {
 }
 
 impl CallerResolver for SignInResolver {
+    fn person_identities_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<PersonIdentities>> {
+        Box::pin(async move { Ok(person_identities_in(transaction, tenant_id, ids).await?) })
+    }
+
     fn require_fresh_sign_in_in_transaction<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
