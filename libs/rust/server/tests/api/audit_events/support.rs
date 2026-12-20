@@ -5,7 +5,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::http::{Extensions, HeaderMap};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver, state as auth_state};
 use lorebay_core::{
@@ -14,15 +13,12 @@ use lorebay_core::{
     TenantKind, delete_agent_file, delete_task, keep_moment_facts, read_events,
 };
 use lorebay_database::{Database, DatabaseOptions};
-use lorebay_http::ListenerKind;
 use lorebay_jobs::ProcessRole;
 use lorebay_server::ServerConfig;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
     purge_functions,
 };
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Query};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -54,11 +50,9 @@ pub struct AuditedWorld {
     pub alice: String,
     pub bob: String,
     pub carol: String,
-    pub dave: String,
     pub alice_id: String,
     pub bob_id: String,
     pub carol_id: String,
-    pub dave_id: String,
     pub tenant_id: String,
     pub public: SocketAddr,
     pub internal: SocketAddr,
@@ -122,7 +116,7 @@ pub async fn start_audited_server_with_tenants(tenants: Vec<NewTenant>) -> Audit
     fixture.config.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",
-        &["alice", "bob", "carol", "dave"],
+        &["alice", "bob", "carol"],
     ));
     let pause = Arc::new(ReadPause::default());
     let policy = Arc::new(
@@ -136,13 +130,12 @@ pub async fn start_audited_server_with_tenants(tenants: Vec<NewTenant>) -> Audit
     );
     let (serving, public, internal, auth, web_caller) =
         serve_with_auth(&fixture.config, policy.clone()).await;
-    let [alice, bob, carol, dave] = sign_in_users(&auth).await;
+    let [alice, bob, carol] = sign_in_users(&auth).await;
     let ns = json_get(internal, "/v1/namespaces/team", &alice).await;
     let people = json_get(internal, "/v1/namespaces/team/people", &alice).await;
-    let [alice_id, bob_id, carol_id, dave_id] =
-        ["alice", "bob", "carol", "dave"].map(|name| person_id_of(&people, name));
+    let [alice_id, bob_id, carol_id] =
+        ["alice", "bob", "carol"].map(|name| person_id_of(&people, name));
     promote_admin(&fixture, &alice_id).await;
-    set_person_role(public, &alice, &dave_id, "admin").await;
     AuditedWorld {
         fixture,
         auth,
@@ -152,11 +145,9 @@ pub async fn start_audited_server_with_tenants(tenants: Vec<NewTenant>) -> Audit
         alice,
         bob,
         carol,
-        dave,
         alice_id,
         bob_id,
         carol_id,
-        dave_id,
         tenant_id: ns["id"].as_str().unwrap().to_owned(),
         public,
         internal,
@@ -202,26 +193,12 @@ async fn serve_with_auth(
     (serving, public.unwrap(), internal, auth, web_caller)
 }
 
-async fn sign_in_users(auth: &AuthState) -> [String; 4] {
+async fn sign_in_users(auth: &AuthState) -> [String; 3] {
     [
         sign_in_with(auth, "alice").await.unwrap(),
         sign_in_with(auth, "bob").await.unwrap(),
         sign_in_with(auth, "carol").await.unwrap(),
-        sign_in_with(auth, "dave").await.unwrap(),
     ]
-}
-
-pub async fn resolve_caller_for_token(world: &AuditedWorld, token: &str) -> Caller {
-    let mut headers = HeaderMap::new();
-    headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
-    let mut extensions = Extensions::new();
-    extensions.insert(ListenerKind::Internal);
-    world
-        .web_caller
-        .resolve(&headers, &extensions)
-        .await
-        .unwrap()
-        .unwrap()
 }
 
 pub async fn stop_server(serving: JoinHandle<anyhow::Result<()>>) {
@@ -695,108 +672,6 @@ fn person_actor(person_id: Uuid, token_id: Option<Uuid>) -> Actor {
         .build()
 }
 
-pub async fn seed_csv_batch_events(
-    world: &AuditedWorld,
-    space_slug: &str,
-    count: usize,
-) -> Vec<String> {
-    let space = json_get(
-        world.internal,
-        &format!("/v1/namespaces/team/spaces/{space_slug}"),
-        &world.alice,
-    )
-    .await;
-    let tenant_id = Uuid::parse_str(&world.tenant_id).unwrap();
-    let space_id = Uuid::parse_str(space["id"].as_str().unwrap()).unwrap();
-    let alice_id = Uuid::parse_str(&world.alice_id).unwrap();
-    let base_time =
-        Utc::now() - ChronoDuration::seconds(5) - ChronoDuration::milliseconds(count as i64);
-    let mut events = Vec::with_capacity(count);
-    let mut facts = BTreeMap::new();
-    for idx in 0..count {
-        let ev_id = Uuid::now_v7();
-        let target_id = Uuid::now_v7();
-        events.push(host_event(
-            ev_id,
-            HostEventSpec {
-                kind: "task.checkpoint_added",
-                occurred_at: base_time + ChronoDuration::milliseconds(idx as i64),
-                tenant_id,
-                space_id: Some(space_id),
-                actor: Some(person_actor(alice_id, None)),
-                record: Some(
-                    RecordRef::builder()
-                        .kind("task")
-                        .id(target_id)
-                        .key(Some(format!("T-{}", 100 + idx)))
-                        .build(),
-                ),
-            },
-        ));
-        facts.insert(
-            ev_id,
-            BTreeMap::from([(target_id, format!("Batch, \"Row\" {idx}"))]),
-        );
-    }
-    let ids: Vec<String> = events.iter().map(|ev| ev.id.to_string()).collect();
-    for batch in events.chunks(500) {
-        append_with_library(&world.fixture, tenant_id, batch, &facts, None).await;
-    }
-    ids
-}
-
-pub async fn seed_csv_backpressure_rows(world: &AuditedWorld, space_slug: &str) {
-    let space = json_get(
-        world.internal,
-        &format!("/v1/namespaces/team/spaces/{space_slug}"),
-        &world.alice,
-    )
-    .await;
-    let tenant_id = Uuid::parse_str(&world.tenant_id).unwrap();
-    let space_id = Uuid::parse_str(space["id"].as_str().unwrap()).unwrap();
-    let person_id = Uuid::parse_str(&world.alice_id).unwrap();
-    let at = (Utc::now() - ChronoDuration::seconds(5)).fixed_offset();
-    let tx = world.auth.database.begin_write().await.unwrap();
-    for _ in 0..16 {
-        let mut insert = Query::insert();
-        insert.into_table(Alias::new("audit_event")).columns(
-            [
-                "event_id",
-                "tenant_id",
-                "kind",
-                "actor_kind",
-                "actor_person_id",
-                "space_id",
-                "target_kind",
-                "target_id",
-                "codes",
-                "is_deletion",
-                "occurred_at",
-                "created_at",
-            ]
-            .map(Alias::new),
-        );
-        for _ in 0..500 {
-            insert.values_panic([
-                Uuid::now_v7().into(),
-                tenant_id.into(),
-                "space.changed".into(),
-                "person".into(),
-                person_id.into(),
-                space_id.into(),
-                "space".into(),
-                space_id.into(),
-                json!({}).into(),
-                false.into(),
-                at.into(),
-                at.into(),
-            ]);
-        }
-        tx.execute(&insert).await.unwrap();
-    }
-    world.auth.database.commit_write(tx).await.unwrap();
-}
-
 async fn append_with_library(
     fixture: &Fixture,
     tenant_id: Uuid,
@@ -1002,24 +877,6 @@ pub async fn restart_with_accounts(world: &mut AuditedWorld) {
     world.internal = internal;
     world.auth = auth;
     world.web_caller = web_caller;
-}
-
-pub async fn set_person_role(public: SocketAddr, admin: &str, person_id: &str, role: &str) {
-    json_call(
-        public,
-        (
-            "PATCH",
-            &format!("/api/v1/namespaces/team/people/{person_id}"),
-        ),
-        admin,
-        json!({"role": role}),
-        200,
-    )
-    .await;
-}
-
-pub async fn demote_person(public: SocketAddr, admin: &str, person_id: &str) {
-    set_person_role(public, admin, person_id, "member").await;
 }
 
 fn host_event(id: Uuid, spec: HostEventSpec) -> Event {
