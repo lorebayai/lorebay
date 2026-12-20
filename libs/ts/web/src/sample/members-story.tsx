@@ -1891,8 +1891,12 @@ export function OrgMembersStory({
     setDemoState("default");
   };
   const privateRolePreview = state === "host-role-private";
+  const listsCoreRoleIds = state === "host-role-core-ids";
   const offersHostRole =
-    state === "host-role" || state === "host-role-filter" || privateRolePreview;
+    state === "host-role" ||
+    state === "host-role-filter" ||
+    privateRolePreview ||
+    listsCoreRoleIds;
   const orgRoles: readonly HostRole[] =
     offersHostRole || state === "host-role-off"
       ? [...coreRoles, readerRole]
@@ -1958,13 +1962,16 @@ export function OrgMembersStory({
       const sponsoredAgents = state === "no-agent-tiles" ? [] : sponsored;
       const sampleRole =
         state === "role-saved" && id === "priya" ? "Admin" : role;
+      const coreRoleId =
+        (override ?? sampleRole) === "Admin" ? "admin" : "member";
       return [
         {
           id,
           username: id,
           name: who.name,
-          role: (override ?? sampleRole) === "Admin" ? "admin" : "member",
-          hostRoleId: hostRoles[id],
+          role: coreRoleId,
+          hostRoleId:
+            hostRoles[id] ?? (listsCoreRoleIds ? coreRoleId : undefined),
           added_at: `${joined}, 2026`,
           removed_at: removed ? "2026-11-25" : null,
           left: removed ? false : null,
