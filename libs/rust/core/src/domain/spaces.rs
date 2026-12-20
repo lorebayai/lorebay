@@ -568,9 +568,7 @@ pub async fn list_spaces_with_reach(
     q: Option<&TaskKeyword>,
 ) -> Result<Page<ListedSpace>, SpaceError> {
     options.validate()?;
-    let scope = serde_json::to_string(&(&caller.tenant_id, q.map(TaskKeyword::as_str)))
-        .map_err(anyhow::Error::from)?;
-    let hash = sha256_hex(&scope);
+    let hash = space_cursor_scope(caller, q, SpaceView::Active)?;
     let member_binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let found_binding = cursor_binding(format!("spaces-reach:{hash}"), CURSOR_VERSION, caller);
     let found_position = options
@@ -712,14 +710,8 @@ pub(super) async fn read_agent_session_start_spaces_in(
         .allow_call(handle.transaction(), &call)
         .await?
         .map_err(SpaceError::from)?;
-    let scope =
-        serde_json::to_string(&(&caller.tenant_id, Option::<&str>::None, SpaceView::Active))
-            .map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(
-        format!("spaces:{}", sha256_hex(&scope)),
-        CURSOR_VERSION,
-        caller,
-    );
+    let hash = space_cursor_scope(caller, None, SpaceView::Active)?;
+    let binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let position = space_position(&binding, &options)?;
     space_page_in(
         state,
@@ -739,13 +731,8 @@ async fn space_page(
     (view, operation): (SpaceView, &'static str),
 ) -> Result<Page<Space>, SpaceError> {
     options.validate()?;
-    let scope = serde_json::to_string(&(&caller.tenant_id, q.map(TaskKeyword::as_str), view))
-        .map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(
-        format!("spaces:{}", sha256_hex(&scope)),
-        CURSOR_VERSION,
-        caller,
-    );
+    let hash = space_cursor_scope(caller, q, view)?;
+    let binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let position = space_position(&binding, &options)?;
     state
         .run_read(caller, operation, CallTarget::None, async |handle| {
@@ -1366,6 +1353,16 @@ async fn membership_spaces(
             })
         })
         .collect())
+}
+
+fn space_cursor_scope(
+    caller: &Caller,
+    q: Option<&TaskKeyword>,
+    view: SpaceView,
+) -> Result<String, SpaceError> {
+    let scope = serde_json::to_string(&(&caller.tenant_id, q.map(TaskKeyword::as_str), view))
+        .map_err(anyhow::Error::from)?;
+    Ok(sha256_hex(&scope))
 }
 
 fn space_position(
