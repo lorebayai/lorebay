@@ -274,16 +274,22 @@ async fn check_purge(fixture: &Fixture) {
     let bus = Arc::new(Hints::default());
     let consumer = change_index_consumer(bus.clone(), []);
     let handler = consumer.after_commit().unwrap();
-    let batch = [result.clone(), knowledge.clone()];
+    let mut approval = knowledge.clone();
+    approval.kind = "knowledge.approved".into();
+    approval.metadata.extend([
+        ("action".into(), json!("change")),
+        ("request".into(), json!(Uuid::now_v7())),
+    ]);
+    let batch = [result.clone(), approval];
     apply_batch(&fixture.runtime, handler, &batch)
         .await
         .unwrap();
     assert_eq!(bus.take(), batch.iter().flat_map(expected_scopes).collect());
-    handler.resync(&fixture.runtime, &batch).await.unwrap();
-    assert_eq!(
-        bus.take_kind(RESYNC_KIND),
-        batch.iter().flat_map(expected_scopes).collect()
-    );
+    for event in &batch {
+        let events = from_ref(event);
+        handler.resync(&fixture.runtime, events).await.unwrap();
+        assert_eq!(bus.take_kind(RESYNC_KIND), expected_scopes(event).collect());
+    }
     delete_and_purge(fixture, &task, knowledge, record, version).await;
     handler.resync(&fixture.runtime, &batch).await.unwrap();
     assert!(bus.take_kind(RESYNC_KIND).is_empty());

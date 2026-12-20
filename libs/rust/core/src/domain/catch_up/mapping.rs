@@ -270,6 +270,29 @@ struct KnowledgeVersion {
     kind: String,
 }
 
+impl KnowledgeVersion {
+    fn for_event(&self, event: &Event, version_id: Option<Uuid>) -> Option<Uuid> {
+        if event.kind == "knowledge.removed" && self.kind != "deletion" {
+            return None;
+        }
+        let request = id(event, "request");
+        let approval = event.kind == "knowledge.approved";
+        if approval && request.is_none() {
+            return None;
+        }
+        // A metadata-only approval can name a version written by another request.
+        // Retained approvals without the version UUID still need request linkage.
+        let reuses_content_version = approval
+            && event.metadata.get("action").and_then(Value::as_str) == Some("change")
+            && self.kind == "content"
+            && version_id == Some(self.id);
+        if request.is_some() && request != self.request && !reuses_content_version {
+            return None;
+        }
+        Some(self.id)
+    }
+}
+
 impl Versions {
     async fn read(db: &impl ConnectionTrait, events: &[Event]) -> Result<Self> {
         use knowledge::Column as K;
@@ -344,23 +367,13 @@ impl Versions {
 
     fn exact_id(&self, event: &Event, kind: &str, record: Uuid, number: i64) -> Option<Uuid> {
         let key = (record, number);
+        let version_id = id(event, "version_id");
         let matched = if kind == "knowledge" {
-            let version = self.knowledge.get(&key)?;
-            let request = id(event, "request");
-            if (event.kind == "knowledge.approved" || request.is_some())
-                && request != version.request
-            {
-                return None;
-            }
-            if event.kind == "knowledge.removed" && version.kind != "deletion" {
-                return None;
-            }
-            version.id
+            self.knowledge.get(&key)?.for_event(event, version_id)?
         } else {
             *self.results.get(&key)?
         };
-        id(event, "version_id")
-            .is_none_or(|id| id == matched)
+        (!event.metadata.contains_key("version_id") || version_id == Some(matched))
             .then_some(matched)
     }
 }
