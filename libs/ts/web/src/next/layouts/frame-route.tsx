@@ -454,6 +454,7 @@ export default function FrameRoute({
 
       const url = new URL(base + "/web/counts");
       url.searchParams.set("namespace", namespace.slug);
+      url.searchParams.set("namespace_id", namespace.id);
       const active = countsScope.current;
       if (!active || active.id !== namespace.id) return;
       const readNumber = ++active.latest;

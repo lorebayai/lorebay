@@ -481,22 +481,29 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       await expect(taskPage.waitingCard()).toContainText(
         "Publish status DNS CNAME change",
       );
-      cliRecord(
-        await session.cli.run(
-          "request",
-          "decline",
-          conflictApproval.key,
-          "--reason",
-          "Superseded from CLI",
-          "--space",
-          newSlug,
-        ),
-      );
+      const taskUrl = session.page.url();
+      // The approval must be in flight before the live update can remove its card.
+      await session.page.route(taskUrl, async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        cliRecord(
+          await session.cli.run(
+            "request",
+            "decline",
+            conflictApproval.key,
+            "--reason",
+            "Superseded from CLI",
+            "--space",
+            newSlug,
+          ),
+        );
+        await route.fallback();
+      });
       await taskPage.approveWaitingRequest();
       await taskPage.expectState("Working");
       await taskPage.expectDecisionConflict(
         /Nothing new was recorded\..*was already declined/u,
       );
+      await session.page.unroute(taskUrl);
 
       await toolWrite(agent, "ask_approval", {
         space_id: space.id,
