@@ -16,6 +16,9 @@ use crate::domain::device_sign_in::{request_device_code, verification_uris};
 #[builder(field_defaults(setter(into)))]
 pub(super) struct DeviceRequest {
     client_id: String,
+    #[builder(default = None)]
+    #[serde(default)]
+    device_name: Option<String>,
 }
 
 pub(super) async fn request(
@@ -32,7 +35,14 @@ pub(super) async fn request(
     if input.client_id.is_empty() {
         return Err(OAuthError::InvalidDeviceRequest(StatusCode::BAD_REQUEST));
     }
-    let codes = request_device_code(&state, &state.database, address, &input.client_id).await?;
+    let codes = request_device_code(
+        &state,
+        &state.database,
+        address,
+        &input.client_id,
+        input.device_name.as_deref(),
+    )
+    .await?;
     let (verification_uri, verification_uri_complete) = verification_uris(&state, &codes.user_code);
     let body = DeviceResponse::builder()
         .verification_uri_complete(verification_uri_complete)

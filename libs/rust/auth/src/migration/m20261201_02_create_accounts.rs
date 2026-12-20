@@ -170,6 +170,10 @@ fn person_sign_in() -> TableCreateStatement {
         .col(text_null(PersonSignIn::EndReason))
         .col(text_null(PersonSignIn::FreshChallenge))
         .check((
+            "person_sign_in_device_name_check",
+            length(PersonSignIn::DeviceName).between(1, 100),
+        ))
+        .check((
             "person_sign_in_fresh_challenge_check",
             length(PersonSignIn::FreshChallenge).between(1, 2048),
         ))
@@ -216,6 +220,7 @@ fn device_sign_in_request() -> TableCreateStatement {
         .col(uuid(DeviceSignInRequest::Id).primary_key())
         .col(text_uniq(DeviceSignInRequest::DeviceCodeHash))
         .col(text_uniq(DeviceSignInRequest::UserCodeHash))
+        .col(text(DeviceSignInRequest::DeviceName))
         .col(text(DeviceSignInRequest::Status))
         .col(uuid_null(DeviceSignInRequest::AccountId))
         .col(uuid_null(DeviceSignInRequest::TenantId))
@@ -226,6 +231,10 @@ fn device_sign_in_request() -> TableCreateStatement {
             DeviceSignInRequest::LastPolledAt,
         ))
         .col(text_null(DeviceSignInRequest::FreshChallenge))
+        .check((
+            "device_sign_in_request_device_name_check",
+            length(DeviceSignInRequest::DeviceName).between(1, 100),
+        ))
         .check((
             "device_sign_in_request_fresh_challenge_check",
             length(DeviceSignInRequest::FreshChallenge).between(1, 2048),

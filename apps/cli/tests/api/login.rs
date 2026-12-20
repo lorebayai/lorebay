@@ -1,6 +1,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
@@ -50,7 +51,31 @@ async fn login_saves_cli_sign_in_when_person_approves() {
                 assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
             }
         }
+        assert_sign_in_names_host(&server, credentials["access_token"].as_str()).await;
     }
+}
+
+async fn assert_sign_in_names_host(server: &Server, access: Option<&str>) {
+    server
+        .internal_json(Method::DELETE, "/v1/sign-in", Value::Null, access)
+        .await;
+    let ended = server.run(&["agent", "list", "--json"]).await;
+    let problem: Value = serde_json::from_slice(&ended.stderr).unwrap_or_default();
+    let detail = problem["detail"].as_str().unwrap_or_default();
+    let host = whoami::hostname().unwrap_or_default();
+    let host = host.trim();
+    let bounded: String = host.chars().take(100).collect();
+    let expected = if host.is_empty()
+        || host
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        "Lorebay CLI"
+    } else {
+        bounded.trim_end()
+    };
+    let expected = format!("This CLI's sign-in ended: {expected} was signed out.");
+    assert!(detail.starts_with(&expected));
 }
 
 #[tokio::test]

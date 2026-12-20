@@ -12,6 +12,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", unique)]
     pub user_code_hash: String,
     #[sea_orm(column_type = "Text")]
+    pub device_name: String,
+    #[sea_orm(column_type = "Text")]
     pub status: String,
     pub account_id: Option<Uuid>,
     pub tenant_id: Option<Uuid>,

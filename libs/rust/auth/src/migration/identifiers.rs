@@ -110,6 +110,7 @@ pub(super) enum DeviceSignInRequest {
     AccountId,
     CreatedAt,
     DeviceCodeHash,
+    DeviceName,
     ExpiresAt,
     FreshChallenge,
     Id,

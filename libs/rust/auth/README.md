@@ -53,8 +53,8 @@ ownership. Account-bound calls take account and live-tenant key-share locks and
 a link share lock before credential locks and writes, including replay
 revocation. Unbound device requests are global. Exchange rechecks binding under
 their lock. Only the device grant issues CLI sign-ins, binding tenant, person,
-`Lorebay CLI` and `last_used_at` (with bound `namespace` slug). Agent OAuth
-registration keeps `software_id`, `software_version`, `software_statement` and
+trimmed `device_name` (1–100 characters, default `Lorebay CLI`), `last_used_at`
+and `namespace` slug. Agent OAuth keeps `software_id`, `software_version`, `software_statement` and
 `posts`, derives a vendor mark (`verified` by `redirect_origins`, `declared` by
 `software_id`, or `self_described`), exposes them on consent and connection
 history under `GET /v1/namespaces/{namespace}/sign-ins`, and snapshots them with

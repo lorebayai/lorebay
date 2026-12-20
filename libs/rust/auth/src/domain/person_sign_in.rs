@@ -1209,13 +1209,12 @@ async fn end_idle_cli_sign_in(
     Ok(locked)
 }
 
-pub(crate) const CLI_DEVICE_NAME: &str = "Lorebay CLI";
-
 pub(crate) async fn create_sign_in(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account: Uuid,
     person: &Person,
+    device_name: &str,
 ) -> Result<(Uuid, Tokens), LoginError> {
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let id = primary_key();
@@ -1239,7 +1238,7 @@ pub(crate) async fn create_sign_in(
         account_id: Set(account),
         tenant_id: Set(tenant_id),
         person_id: Set(require_stored_id(&person.id)?),
-        device_name: Set(CLI_DEVICE_NAME.to_owned()),
+        device_name: Set(device_name.to_owned()),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
         created_at: Set(created_at),
         last_used_at: Set(created_at),

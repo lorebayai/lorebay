@@ -11,7 +11,8 @@ use url::Url;
 
 use crate::constants::{
     CLI_CANCELLED, CLI_CONNECTION, CLI_SIGN_IN_SURFACE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE,
-    EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED, GRANT_TYPE, OAUTH_SURFACE, RESOURCE,
+    DEVICE_NAME_FIELD, EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED, GRANT_TYPE, OAUTH_SURFACE,
+    RESOURCE,
 };
 use crate::credentials::{Bases, Store};
 use crate::error::{Failure, Result};
@@ -74,6 +75,7 @@ const AUTHORIZATION_PENDING: &str = "authorization_pending";
 const EXPIRED_TOKEN: &str = "expired_token";
 const DEFAULT_INTERVAL_SECONDS: u64 = 5;
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+const DEVICE_NAME_MAX_CHARS: usize = 100;
 const SLOW_DOWN: &str = "slow_down";
 const SLOW_DOWN_INCREMENT: Duration = Duration::from_secs(5);
 
@@ -96,10 +98,15 @@ async fn start(http: &Http, metadata: &Metadata) -> Result<DeviceRequest> {
         .ok_or_else(|| {
             Failure::local(CLI_CONNECTION, "The server does not offer device sign-in.")
         })?;
+    let device_name = current_device_name();
+    let mut form = vec![(CLIENT_ID_FIELD, CLIENT_ID)];
+    if let Some(name) = device_name.as_deref() {
+        form.push((DEVICE_NAME_FIELD, name));
+    }
     let response = http
         .client
         .post(endpoint)
-        .form(&[(CLIENT_ID_FIELD, CLIENT_ID)])
+        .form(&form)
         .send()
         .await
         .map_err(Failure::connection)?;
@@ -113,6 +120,23 @@ async fn start(http: &Http, metadata: &Metadata) -> Result<DeviceRequest> {
         return Err(invalid_request());
     }
     Ok(request)
+}
+
+fn current_device_name() -> Option<String> {
+    device_name_from_host(whoami::hostname().ok().as_deref())
+}
+
+fn device_name_from_host(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        return None;
+    }
+    let bounded: String = trimmed.chars().take(DEVICE_NAME_MAX_CHARS).collect();
+    Some(bounded.trim_end().to_owned())
 }
 
 async fn poll(

@@ -29,6 +29,7 @@ typed-builder.workspace = true
 url.workspace = true
 uuid = { workspace = true, features = ["serde"] }
 webbrowser.workspace = true
+whoami.workspace = true
 
 [dev-dependencies]
 rustix = { workspace = true, features = ["pty"] }

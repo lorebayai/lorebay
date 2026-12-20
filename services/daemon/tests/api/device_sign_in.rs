@@ -79,7 +79,61 @@ async fn request_device_code_returns_user_code_and_verification_address() {
         "{expires_at}"
     );
     DateTime::parse_from_rfc3339(expires_at).unwrap();
+    assert_ended_device_name(&server, &person, &body, "Lorebay CLI").await;
+    assert_device_name_limits(&server, &person).await;
     server.stop().await;
+}
+
+async fn assert_device_name_limits(server: &Server, person: &Value) {
+    let request = |name| {
+        server
+            .client
+            .post(format!("http://{}{}", server.address, oauth("/device")))
+            .form(&[("client_id", CLI_CLIENT), ("device_name", name)])
+            .send()
+    };
+    let limit = "é".repeat(100);
+    let surrounded = format!(" {limit} ");
+    for (name, expected) in [
+        (surrounded.as_str(), limit.as_str()),
+        ("   ", "Lorebay CLI"),
+    ] {
+        let codes: Value = request(name).await.unwrap().json().await.unwrap();
+        let response = read(server, codes["user_code"].as_str().unwrap(), person).await;
+        let details = response.json::<Value>().await.unwrap();
+        assert_eq!(details["device_name"], expected);
+        assert_ended_device_name(server, person, &codes, expected).await;
+    }
+
+    let database = server.open_database().await;
+    let count = Query::select()
+        .expr(Expr::col(Alias::new("id")).count())
+        .from(Alias::new("device_sign_in_request"))
+        .to_owned();
+    let row_count = async || {
+        let row = database.query_one(&count).await.unwrap().unwrap();
+        row.try_get_by_index::<i64>(0).unwrap()
+    };
+    let before = row_count().await;
+    let too_long = format!("{limit}é");
+    assert_error(request(&too_long).await.unwrap(), "invalid_request").await;
+    assert_eq!(row_count().await, before);
+    database.close().await.unwrap();
+}
+
+async fn assert_ended_device_name(server: &Server, person: &Value, codes: &Value, expected: &str) {
+    let confirmation = decide(server, codes, person, "confirm", Some("team")).await;
+    assert_decision(confirmation, "confirm").await;
+    let response = exchange(server, CLI_CLIENT, codes).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let cli = response.json::<Value>().await.unwrap();
+    let access = Some(token(&cli));
+    assert_eq!(server.log_out(access).await.status(), StatusCode::OK);
+    let response = server.log_out(access).await;
+    let ended = assert_problem(response, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
+    let detail = ended["detail"].as_str().unwrap();
+    let expected = format!("This CLI's sign-in ended: {expected} was signed out.");
+    assert!(detail.starts_with(&expected));
 }
 
 #[tokio::test]
