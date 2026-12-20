@@ -847,7 +847,10 @@ async fn assert_namespace_task_pages(
         assert_eq!(error["errors"][0]["field"], "cursor");
         assert_eq!(error["errors"][0]["code"], "invalid");
     }
-    assert_invalid_cursor_times(server, person, &path, cursor, |time| time.to_string()).await;
+    assert_invalid_cursor_times(server, person, &path, cursor, |millis| {
+        (i128::from(millis) * 1_000).to_string()
+    })
+    .await;
 }
 
 async fn assert_namespace_task_spaceless(server: &Server, person: &Value, reader: &Value) {
