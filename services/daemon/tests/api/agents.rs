@@ -469,6 +469,41 @@ async fn assert_agent_sign_in_list(server: &Server, person: &Value, bob: &Value)
         assert_eq!(error["errors"][0]["field"], "cursor");
     }
     assert_agent_sign_in_refusals(server, person, bob, &path).await;
+    assert_agent_sign_in_paging_survives_disconnect(server, person).await;
+}
+
+async fn assert_agent_sign_in_paging_survives_disconnect(server: &Server, person: &Value) {
+    let client = server.register_client("Shifting").await;
+    let mut sign_ins = Vec::new();
+    for _ in 0..3 {
+        let tokens = authorize_for_client(server, &client, person).await.tokens;
+        let sid = decode_claims(tokens["access_token"].as_str().unwrap())["sid"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        sign_ins.push((sid, tokens));
+    }
+    let agent = named_agent_id(server, &sign_ins[0].1).await;
+    let path = namespace_path(&format!("/agents/{agent}/sign-ins"));
+    let first = list_page(server, person, &path, &[("limit", "1")]).await;
+    let first_id = first["items"][0]["id"].as_str().unwrap().to_owned();
+    let disconnected =
+        disconnect_with_key(server, person, &first_id, &Uuid::now_v7().to_string()).await;
+    assert_eq!(disconnected.status(), StatusCode::OK);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let rest = list_page(server, person, &path, &[("cursor", cursor)]).await;
+    let seen: BTreeSet<_> = rest["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect();
+    let expected: BTreeSet<_> = sign_ins
+        .iter()
+        .map(|(sid, _)| sid.clone())
+        .filter(|sid| *sid != first_id)
+        .collect();
+    assert!(expected.is_subset(&seen));
 }
 
 async fn assert_agent_sign_in_refusals(server: &Server, person: &Value, bob: &Value, path: &str) {

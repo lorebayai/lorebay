@@ -1302,6 +1302,18 @@ async fn load_agent_target(
     Ok((row, auth_facts))
 }
 
+type SignInKey = (bool, Reverse<i64>, Reverse<Uuid>);
+
+fn decode_sign_in_boundary(binding: &CursorBinding, cursor: &str) -> Result<SignInKey, AgentError> {
+    let position = decode_keyset_cursor(binding, cursor).map_err(|_| AgentError::InvalidCursor)?;
+    let SortKey::Text(key) = position.sort_key else {
+        return Err(AgentError::InvalidCursor);
+    };
+    let (group, used) = key.split_once(':').ok_or(AgentError::InvalidCursor)?;
+    let used = used.parse().map_err(|_| AgentError::InvalidCursor)?;
+    Ok((group == "1", Reverse(used), Reverse(position.id)))
+}
+
 pub(crate) async fn list_agent_sign_ins(
     state: &AuthState,
     caller: &VerifiedCaller,
@@ -1318,42 +1330,45 @@ pub(crate) async fn list_agent_sign_ins(
         .caller(person.account_id.clone())
         .version(1_u16)
         .build();
-    let offset = options
+    let after = options
         .cursor
         .as_deref()
-        .map(|cursor| {
-            let position =
-                decode_keyset_cursor(&binding, cursor).map_err(|_| AgentError::InvalidCursor)?;
-            match position.sort_key {
-                SortKey::Integer(offset) if position.id == row.id => {
-                    usize::try_from(offset).map_err(|_| AgentError::InvalidCursor)
-                }
-                _ => Err(AgentError::InvalidCursor),
-            }
+        .map(|cursor| decode_sign_in_boundary(&binding, cursor))
+        .transpose()?;
+    let mut keyed = AgentFactsIndex::new(&auth_facts)
+        .sign_ins(row.id, time)?
+        .into_iter()
+        .map(|sign_in| {
+            let used = sign_in.last_used_at.unwrap_or(sign_in.created_at).0;
+            let id =
+                Uuid::parse_str(&sign_in.id).map_err(|error| DbErr::Custom(error.to_string()))?;
+            let key = (
+                sign_in.state == "disconnected",
+                Reverse(used.timestamp_millis()),
+                Reverse(id),
+            );
+            Ok((key, sign_in))
         })
-        .transpose()?
-        .unwrap_or(0);
-    let mut sign_ins = AgentFactsIndex::new(&auth_facts).sign_ins(row.id, time)?;
-    sign_ins.sort_by_key(|sign_in| {
-        (
-            sign_in.state == "disconnected",
-            Reverse(sign_in.last_used_at.unwrap_or(sign_in.created_at)),
-            Reverse(sign_in.id.clone()),
-        )
-    });
+        .collect::<Result<Vec<_>, DbErr>>()?;
+    keyed.sort_by_key(|(key, _)| *key);
     let limit = usize::try_from(options.page_size.min(MAX_AGENT_PAGE_LIMIT))
         .map_err(|_| AgentError::InvalidCursor)?;
-    let end = offset.saturating_add(limit).min(sign_ins.len());
-    let next_cursor = (end < sign_ins.len()).then(|| {
+    let mut rest = keyed
+        .into_iter()
+        .filter(|(key, _)| after.is_none_or(|after| *key > after))
+        .collect::<Vec<_>>();
+    let more = rest.len() > limit;
+    rest.truncate(limit);
+    let next_cursor = rest.last().filter(|_| more).map(|((group, used, id), _)| {
         encode_keyset_cursor(
             &binding,
             &KeysetPosition::builder()
-                .sort_key(SortKey::Integer(i64::try_from(end).unwrap_or(i64::MAX)))
-                .id(row.id)
+                .sort_key(SortKey::Text(format!("{}:{}", u8::from(*group), used.0)))
+                .id(id.0)
                 .build(),
         )
     });
-    let items = sign_ins.into_iter().skip(offset).take(limit).collect();
+    let items = rest.into_iter().map(|(_, sign_in)| sign_in).collect();
     Ok(Page { items, next_cursor })
 }
 
