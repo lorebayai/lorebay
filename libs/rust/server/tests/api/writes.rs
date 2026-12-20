@@ -877,10 +877,12 @@ async fn assert_removals(
         (callers.alice, None),
         (callers.carol, Some(ids["carol"].as_str())),
     ]) {
-        assert_eq!(
-            request_waiter(router, &path, bearer).await["id"].as_str(),
-            person
-        );
+        let request = read_departure_request(router, &path, bearer).await;
+        assert_eq!(request["status"], "pending");
+        assert_eq!(request["waits_on"]["id"].as_str(), person);
+        if person.is_none() {
+            assert_eq!(request.get("waits_on"), Some(&Value::Null));
+        }
     }
     assert_bob_cleaned_up(router, callers.alice, callers.bob, &members_path).await;
     expect_problem(
@@ -903,6 +905,17 @@ async fn assert_departure_preview(
     let handoff = departure_handoff(router, callers, "Handoff", (true, "alice")).await;
     let unassigned = departure_handoff(router, callers, "Unassigned", (true, "")).await;
     let hidden = departure_handoff(router, callers, "Private notes", (false, "carol")).await;
+    for body in [json!([true]), json!({})] {
+        let rejected = expect_problem(
+            router,
+            (Method::DELETE, bob_path),
+            Some(body),
+            (Some(callers.alice), Some(key)),
+            (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
+        )
+        .await;
+        assert!(rejected.get("preview").is_none());
+    }
     let preview = expect_problem(
         router,
         (Method::DELETE, bob_path),
@@ -923,7 +936,7 @@ async fn assert_departure_preview(
         ])
     );
     assert_eq!(
-        request_waiter(router, &handoff.1, callers.alice).await["id"],
+        read_departure_request(router, &handoff.1, callers.alice).await["waits_on"]["id"],
         ids["bob"]
     );
     assert!(
@@ -988,7 +1001,7 @@ async fn departure_handoff(
     )
 }
 
-async fn request_waiter(router: &Router, path: &str, bearer: &str) -> Value {
+async fn read_departure_request(router: &Router, path: &str, bearer: &str) -> Value {
     expect_json(
         router,
         (Method::GET, path),
@@ -996,8 +1009,7 @@ async fn request_waiter(router: &Router, path: &str, bearer: &str) -> Value {
         (Some(bearer), None),
         StatusCode::OK,
     )
-    .await["waits_on"]
-        .clone()
+    .await
 }
 
 async fn assert_bob_cleaned_up(router: &Router, alice: &str, prior_bob: &str, members_path: &str) {

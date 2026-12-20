@@ -132,7 +132,6 @@ pub(crate) async fn change(
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemovePersonRequest {
-    #[serde(default)]
     confirm: bool,
 }
 
@@ -209,6 +208,14 @@ async fn read_remove_person_request(
     let body: Value = read_json(request, state)
         .await
         .map_err(AuthProblem::into_problem)?;
+    if !body.is_object() {
+        return Err(validation_failed(vec![invalid_field(
+            "confirm",
+            "invalid",
+            "Send a JSON object with a boolean confirm field.",
+        )])
+        .into());
+    }
     serde_json::from_value(body).map_err(|error| {
         validation_failed(vec![invalid_field("confirm", "invalid", error.to_string())]).into()
     })

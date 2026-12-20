@@ -112,6 +112,20 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
+    pub async fn names_in(&self, tenant: &str, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Name])
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn identity(&self, id: &str) -> Result<Option<SpaceIdentity>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);

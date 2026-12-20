@@ -86,6 +86,17 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
             .await
     }
 
+    pub async fn ownerless_candidates(&self, tenant: &str) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::RemovedAt.is_null())
+            .filter(Column::TakesOwnerless.is_in(["first", "fallback"]))
+            .order_by_asc(Column::Username)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_id(&self, tenant: &str, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);

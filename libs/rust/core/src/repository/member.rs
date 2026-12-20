@@ -13,6 +13,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::DepartureSpaces;
 use super::knowledge::{collated, keyword_condition};
 use super::space::space_page_query;
 use crate::domain::stored::{stored_id, stored_time};
@@ -453,9 +454,22 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         agents: Option<&[Uuid]>,
         sponsor: Option<Uuid>,
     ) -> Result<Vec<Model>, DbErr> {
+        self.current_agents(DepartureSpaces::Selected(spaces), agents, sponsor)
+            .await
+    }
+
+    pub async fn current_agents(
+        &self,
+        spaces: DepartureSpaces<'_>,
+        agents: Option<&[Uuid]>,
+        sponsor: Option<Uuid>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if agents.is_some_and(<[Uuid]>::is_empty) {
+            return Ok(Vec::new());
+        }
         let mut query = Entity::find()
             .filter(Column::AgentId.is_not_null())
-            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(spaces.filter(Column::TenantId, Column::SpaceId))
             .filter(Column::State.is_in(["active", "pending"]));
         if let Some(agents) = agents {
             query = query.filter(Column::AgentId.is_in(agents.iter().copied()));

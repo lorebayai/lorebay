@@ -4,7 +4,6 @@ use std::slice::from_ref;
 use chrono::{DateTime, Utc};
 use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
 use lorebay_storage::{Scope, ScopeKind};
-use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
 use serde_json::Value;
@@ -22,9 +21,9 @@ use crate::entity::{
 };
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
-    PersonRepository, PersonRequestRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository,
+    AgentApprovalRepository, DepartureSpaces, KnowledgeProposalRepository, KnowledgeRepository,
+    MemberRepository, PersonRepository, PersonRequestRepository, RequestHoldRepository,
+    SpaceRepository, TaskRepository,
 };
 use crate::{
     AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller, CallerError,
@@ -368,11 +367,12 @@ async fn withdraw_departing_host_joins(
     actor: Option<Uuid>,
 ) -> Result<(), AgentMembershipError> {
     let member_ids: Vec<Uuid> = rows.members.iter().map(|member| member.id).collect();
-    let fixed_now = stored_time(input.now)?;
-    let mut check_requests: BTreeSet<Uuid> = rows.host_joins.iter().map(|row| row.id).collect();
-    check_requests.extend(
-        withdraw_pending_host_approvals(write.transaction(), &member_ids, actor, fixed_now).await?,
-    );
+    AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .withdraw_pending(&member_ids, actor, stored_time(input.now)?)
+        .await?;
+    let check_requests: Vec<_> = rows.host_joins.iter().map(|row| row.id).collect();
     if check_requests.is_empty() {
         return Ok(());
     }
@@ -380,38 +380,19 @@ async fn withdraw_departing_host_joins(
     Ok(())
 }
 
-async fn withdraw_pending_host_approvals(
-    transaction: &DatabaseTransaction,
-    member_ids: &[Uuid],
-    actor: Option<Uuid>,
-    fixed_now: DateTimeWithTimeZone,
-) -> Result<BTreeSet<Uuid>, AgentMembershipError> {
-    let repo = AgentApprovalRepository::builder()
-        .connection(transaction)
-        .build();
-    let requests = repo
-        .for_members(member_ids)
-        .await?
-        .into_iter()
-        .filter(|approval| approval.state == "pending" && approval.origin == "host")
-        .map(|approval| approval.request_id)
-        .collect();
-    repo.withdraw_pending(member_ids, actor, fixed_now).await?;
-    Ok(requests)
-}
-
 async fn close_unblocked_host_requests(
     write: &mut Write<'_>,
     tenant: &str,
-    check_requests: BTreeSet<Uuid>,
+    check_requests: Vec<Uuid>,
     input: &AgentDepartureInput,
     actor: Option<Uuid>,
 ) -> Result<(), AgentMembershipError> {
     let host_requests = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .locked_ids(&check_requests.into_iter().collect::<Vec<_>>())
+        .locked_ids(&check_requests)
         .await?;
+    let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
     for mut host_req in host_requests {
         if host_req.status != "pending" || host_req.space_id.is_some() {
             continue;
@@ -421,14 +402,13 @@ async fn close_unblocked_host_requests(
             .build()
             .in_request(host_req.id)
             .await?;
-        if remaining.iter().any(|row| row.state == "pending") {
+        if pending_attachment_survives(&remaining, &BTreeSet::new()) {
             continue;
         }
         super::request_decide::settle_or_take_back(
             write,
             &mut host_req,
-            chrono::DateTime::from_timestamp_millis(input.now)
-                .ok_or_else(|| anyhow::anyhow!("Invalid departure timestamp"))?,
+            now,
             super::request_decide::HoldAction::TakeBack,
         )
         .await
@@ -460,6 +440,15 @@ async fn close_unblocked_host_requests(
         );
     }
     Ok(())
+}
+
+fn pending_attachment_survives(
+    approvals: &[space_agent_approval::Model],
+    ended_members: &BTreeSet<Uuid>,
+) -> bool {
+    approvals
+        .iter()
+        .any(|row| row.state == "pending" && !ended_members.contains(&row.member_id))
 }
 
 async fn withdraw_departure_requests(
@@ -589,7 +578,7 @@ pub(super) async fn end_sponsored_work_in_spaces(
     let rows = departure_rows_in_spaces(
         transaction,
         &agents,
-        &spaces,
+        DepartureSpaces::Selected(&spaces),
         (members, AgentMembershipEffect::Keep),
         in_scope,
     )
@@ -625,19 +614,11 @@ async fn sponsored_members(
     person: &str,
     space: Option<Uuid>,
 ) -> Result<Vec<member::Model>, AgentMembershipError> {
-    let spaces = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .in_tenant(tenant)
-        .await?
-        .into_iter()
-        .filter(|row| space.is_none_or(|id| row.id == id))
-        .map(|row| row.id)
-        .collect::<Vec<_>>();
+    let spaces = DepartureSpaces::Tenant(require_stored_id(tenant)?, space);
     Ok(MemberRepository::builder()
         .connection(transaction)
         .build()
-        .current_agents_in_spaces(&spaces, None, Some(require_stored_id(person)?))
+        .current_agents(spaces, None, Some(require_stored_id(person)?))
         .await?)
 }
 
@@ -1399,24 +1380,16 @@ async fn departure_rows_for(
     agents: &[Uuid],
     (space, membership): (Option<Uuid>, AgentMembershipEffect),
 ) -> Result<DepartureRows, AgentMembershipError> {
-    let spaces = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .in_tenant(tenant)
-        .await?
-        .into_iter()
-        .map(|row| row.id)
-        .filter(|id| space.is_none_or(|space| *id == space))
-        .collect::<Vec<_>>();
+    let spaces = DepartureSpaces::Tenant(require_stored_id(tenant)?, space);
     let members = MemberRepository::builder()
         .connection(transaction)
         .build()
-        .current_agents_in_spaces(&spaces, Some(agents), None)
+        .current_agents(spaces, Some(agents), None)
         .await?;
     departure_rows_in_spaces(
         transaction,
         agents,
-        &spaces,
+        spaces,
         (members, membership),
         |_, _| true,
     )
@@ -1426,7 +1399,7 @@ async fn departure_rows_for(
 async fn departure_rows_in_spaces(
     transaction: &DatabaseTransaction,
     agents: &[Uuid],
-    spaces: &[Uuid],
+    spaces: DepartureSpaces<'_>,
     (members, membership): (Vec<member::Model>, AgentMembershipEffect),
     in_scope: impl Fn(Uuid, Uuid) -> bool + Copy,
 ) -> Result<DepartureRows, AgentMembershipError> {
@@ -1452,13 +1425,13 @@ async fn departure_rows_in_spaces(
 
 async fn departure_tasks(
     transaction: &DatabaseTransaction,
-    (spaces, agents): (&[Uuid], &[Uuid]),
+    (spaces, agents): (DepartureSpaces<'_>, &[Uuid]),
     in_scope: impl Fn(Uuid, Uuid) -> bool,
 ) -> Result<(Vec<space_task::Model>, BTreeMap<Uuid, String>), AgentMembershipError> {
     let mut tasks = TaskRepository::builder()
         .connection(transaction)
         .build()
-        .open_for_agents(agents, spaces)
+        .open_agent_work(agents, spaces)
         .await?;
     tasks.retain(|row| {
         row.holder
@@ -1471,7 +1444,7 @@ async fn departure_requests(
     transaction: &DatabaseTransaction,
     tasks: &[space_task::Model],
     member_ids: &[Uuid],
-    (spaces, agents): (&[Uuid], &[Uuid]),
+    (spaces, agents): (DepartureSpaces<'_>, &[Uuid]),
     in_scope: impl Fn(Uuid, Uuid) -> bool,
 ) -> Result<Vec<space_person_request::Model>, DbErr> {
     let mut requests = PersonRequestRepository::builder()
@@ -1488,6 +1461,7 @@ async fn departure_requests(
     requests.retain(|row| {
         row.from_task_id.is_some()
             || row.kind == "agent_join"
+            || row.space_id.is_none()
             || row
                 .space_id
                 .zip(row.requester_agent_id)
@@ -1563,7 +1537,8 @@ async fn lock_sponsor_work(
     person: Uuid,
     in_scope: impl Fn(Uuid, Uuid) -> bool + Copy,
 ) -> anyhow::Result<()> {
-    let (tasks, _) = departure_tasks(transaction, (spaces, agents), in_scope).await?;
+    let scope = DepartureSpaces::Selected(spaces);
+    let (tasks, _) = departure_tasks(transaction, (scope, agents), in_scope).await?;
     let waiting = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -1582,7 +1557,7 @@ async fn lock_sponsor_work(
         .lock_ids(&task_ids)
         .await?;
     let requests =
-        departure_requests(transaction, &tasks, member_ids, (spaces, agents), in_scope).await?;
+        departure_requests(transaction, &tasks, member_ids, (scope, agents), in_scope).await?;
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -2118,6 +2093,7 @@ pub(crate) async fn preview_sponsored_agent_departures(
     Ok((previews, withdrawn))
 }
 
+#[derive(Default)]
 pub(crate) struct SponsoredDeparturePreview {
     pub(crate) agents: Vec<crate::AgentRemovalPreview>,
     pub(crate) private_work: crate::PrivateAgentWorkPreview,
@@ -2129,8 +2105,7 @@ pub(crate) struct SponsoredDeparturePreview {
 pub(crate) async fn preview_org_sponsored_agent_departures(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
-    (tenant, person): (&str, &str),
-    visible: &BTreeSet<Uuid>,
+    (tenant, person, viewer): (&str, &str, &str),
     now: DateTime<Utc>,
 ) -> anyhow::Result<SponsoredDeparturePreview> {
     let members = sponsored_members(transaction, tenant, person, None).await?;
@@ -2141,6 +2116,9 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    if agents.is_empty() {
+        return Ok(SponsoredDeparturePreview::default());
+    }
     let rows = departure_rows_for(
         transaction,
         tenant,
@@ -2149,100 +2127,159 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
     )
     .await?;
     let tasks = departure_task_agents(&rows, &agents);
-    let mut private_work = crate::PrivateAgentWorkPreview::default();
-    let mut private_spaces = BTreeSet::new();
+    let visible = sponsored_visible_spaces(transaction, &rows, viewer).await?;
+    let mut preview = SponsoredDeparturePreview {
+        ended_members: rows.members.iter().map(|row| row.id).collect(),
+        ..Default::default()
+    };
     for task in &rows.tasks {
         let returned = rows.returns(task);
         if !visible.contains(&task.space_id) {
-            private_spaces.insert(task.space_id);
-            private_work.tasks_canceled += u64::from(!returned);
-            private_work.planned_tasks_returned += u64::from(returned);
+            preview.private_spaces.insert(task.space_id);
+            preview.private_work.tasks_canceled += u64::from(!returned);
+            preview.private_work.planned_tasks_returned += u64::from(returned);
         } else if let Some(preview) = tasks.get(&task.id).and_then(|id| previews.get_mut(id)) {
             preview.tasks_canceled += u64::from(!returned);
             preview.planned_tasks_returned += u64::from(returned);
         }
     }
-    let (withdrawn, approvals) = sponsored_withdrawals(state, transaction, &rows, now).await?;
-    for request in rows
-        .requests
-        .iter()
-        .chain(&rows.host_joins)
-        .filter(|row| withdrawn.contains(&row.id))
-    {
-        let spaces = withdrawal_spaces(request, &approvals, &rows.members);
-        if !spaces.is_empty() && spaces.iter().all(|id| !visible.contains(id)) {
-            private_spaces.extend(spaces);
-            private_work.requests_withdrawn += 1;
-        } else if let Some(preview) =
-            departure_request_agent(request, &tasks, &approvals, &rows.members)
-                .and_then(|id| previews.get_mut(&id))
-        {
-            preview.requests_withdrawn += 1;
-        }
-    }
-    Ok(SponsoredDeparturePreview {
-        agents: previews.into_values().collect(),
-        private_work,
-        private_spaces,
-        withdrawn,
-        ended_members: rows.members.iter().map(|row| row.id).collect(),
-    })
+    let approvals = withdrawal_approvals(transaction, &rows).await?;
+    preview.withdrawn = sponsored_withdrawals(
+        state,
+        transaction,
+        &rows,
+        (&approvals, &preview.ended_members),
+        now,
+    )
+    .await?;
+    count_sponsored_withdrawals(
+        &rows,
+        &mut preview,
+        &mut previews,
+        (&tasks, &approvals),
+        &visible,
+    );
+    preview.agents = previews.into_values().collect();
+    Ok(preview)
 }
 
-async fn sponsored_withdrawals(
-    state: &LibraryState,
+async fn sponsored_visible_spaces(
     transaction: &DatabaseTransaction,
     rows: &DepartureRows,
-    now: DateTime<Utc>,
-) -> anyhow::Result<(BTreeSet<Uuid>, Vec<space_agent_approval::Model>)> {
+    viewer: &str,
+) -> anyhow::Result<BTreeSet<Uuid>> {
+    let spaces: Vec<_> = rows
+        .tasks
+        .iter()
+        .map(|row| row.space_id)
+        .chain(rows.requests.iter().filter_map(|row| row.space_id))
+        .chain(
+            rows.members
+                .iter()
+                .filter(|_| !rows.host_joins.is_empty())
+                .map(|row| row.space_id),
+        )
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_spaces_and_account(&spaces, viewer)
+        .await?
+        .into_iter()
+        .map(|row| row.space_id)
+        .collect())
+}
+
+type WithdrawalApprovals = BTreeMap<Uuid, Vec<space_agent_approval::Model>>;
+
+async fn withdrawal_approvals(
+    transaction: &DatabaseTransaction,
+    rows: &DepartureRows,
+) -> anyhow::Result<WithdrawalApprovals> {
     let ids: Vec<_> = rows
         .requests
         .iter()
         .chain(&rows.host_joins)
         .map(|row| row.id)
         .collect();
-    let approvals = AgentApprovalRepository::builder()
+    let mut approvals = WithdrawalApprovals::new();
+    for row in AgentApprovalRepository::builder()
         .connection(transaction)
         .build()
         .for_requests(&ids)
-        .await?;
-    let members: BTreeSet<_> = rows.members.iter().map(|row| row.id).collect();
+        .await?
+    {
+        approvals.entry(row.request_id).or_default().push(row);
+    }
+    Ok(approvals)
+}
+
+async fn sponsored_withdrawals(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    rows: &DepartureRows,
+    (approvals, members): (&WithdrawalApprovals, &BTreeSet<Uuid>),
+    now: DateTime<Utc>,
+) -> anyhow::Result<BTreeSet<Uuid>> {
     let mut requests = rows.requests.clone();
     requests.extend(
         rows.host_joins
             .iter()
             .filter(|row| {
-                !approvals.iter().any(|approval| {
-                    approval.request_id == row.id
-                        && approval.state == "pending"
-                        && !members.contains(&approval.member_id)
-                })
+                !pending_attachment_survives(
+                    approvals.get(&row.id).map_or(&[], Vec::as_slice),
+                    members,
+                )
             })
             .cloned(),
     );
-    let withdrawn =
-        super::request_decide::effectively_pending_ids(state, transaction, &requests, now).await?;
-    Ok((withdrawn, approvals))
+    Ok(super::request_decide::effectively_pending_ids(state, transaction, &requests, now).await?)
 }
 
-fn withdrawal_spaces(
-    request: &space_person_request::Model,
-    approvals: &[space_agent_approval::Model],
-    members: &[member::Model],
-) -> Vec<Uuid> {
-    if let Some(id) = request.space_id {
-        return vec![id];
-    }
-    approvals
+fn count_sponsored_withdrawals(
+    rows: &DepartureRows,
+    preview: &mut SponsoredDeparturePreview,
+    agents: &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
+    (tasks, approvals): (&BTreeMap<Uuid, Uuid>, &WithdrawalApprovals),
+    visible: &BTreeSet<Uuid>,
+) {
+    let members: BTreeMap<_, _> = rows.members.iter().map(|row| (row.id, row)).collect();
+    for request in rows
+        .requests
         .iter()
-        .filter(|row| row.request_id == request.id)
-        .filter_map(|approval| {
-            members
-                .iter()
-                .find(|row| row.id == approval.member_id)
-                .map(|row| row.space_id)
-        })
-        .collect()
+        .chain(&rows.host_joins)
+        .filter(|row| preview.withdrawn.contains(&row.id))
+    {
+        let attachments: Vec<_> = approvals
+            .get(&request.id)
+            .into_iter()
+            .flatten()
+            .filter(|row| {
+                request.space_id.is_some() || (row.state == "pending" && row.origin == "host")
+            })
+            .filter_map(|row| members.get(&row.member_id).copied())
+            .collect();
+        let spaces: Vec<_> = if let Some(id) = request.space_id {
+            vec![id]
+        } else {
+            attachments.iter().map(|member| member.space_id).collect()
+        };
+        if !spaces.is_empty() && spaces.iter().all(|id| !visible.contains(id)) {
+            preview.private_spaces.extend(spaces);
+            preview.private_work.requests_withdrawn += 1;
+            continue;
+        }
+        let agent = request
+            .from_task_id
+            .and_then(|id| tasks.get(&id).copied())
+            .or(request.requester_agent_id)
+            .or_else(|| attachments.iter().find_map(|member| member.agent_id));
+        if let Some(agent) = agent.and_then(|id| agents.get_mut(&id)) {
+            agent.requests_withdrawn += 1;
+        }
+    }
 }
 
 fn agent_removal_previews(members: &[member::Model]) -> BTreeMap<Uuid, crate::AgentRemovalPreview> {

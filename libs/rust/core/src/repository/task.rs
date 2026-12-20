@@ -15,6 +15,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::DepartureSpaces;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::effective_request_status;
 use crate::domain::id::decode_task_id;
@@ -200,11 +201,20 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         agents: &[Uuid],
         spaces: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
-        if agents.is_empty() || spaces.is_empty() {
+        self.open_agent_work(agents, DepartureSpaces::Selected(spaces))
+            .await
+    }
+
+    pub async fn open_agent_work(
+        &self,
+        agents: &[Uuid],
+        spaces: DepartureSpaces<'_>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if agents.is_empty() || matches!(spaces, DepartureSpaces::Selected([])) {
             return Ok(Vec::new());
         }
         self.query()
-            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(spaces.filter(Column::TenantId, Column::SpaceId))
             .filter(Column::Holder.is_in(agents.iter().copied()))
             .filter(Column::State.is_in(["working", "waiting"]))
             .order_by_asc(Column::SpaceId)

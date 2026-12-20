@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::DepartureSpaces;
 use super::knowledge::keyword_condition;
 use super::member::reader_active_spaces;
 use super::request_hold::effective_request_status;
@@ -307,13 +308,25 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         tasks: &[Uuid],
         members: &[Uuid],
         agents: &[Uuid],
-        spaces: &[Uuid],
+        spaces: DepartureSpaces<'_>,
     ) -> Result<Vec<Model>, DbErr> {
+        if tasks.is_empty() && members.is_empty() && agents.is_empty() {
+            return Ok(Vec::new());
+        }
         let joins = Query::select()
             .column(space_agent_approval::Column::RequestId)
             .from(space_agent_approval::Entity)
             .and_where(
                 Expr::col(space_agent_approval::Column::MemberId).is_in(members.iter().copied()),
+            )
+            .cond_where(
+                Condition::any()
+                    .add(Expr::col((Entity, Column::SpaceId)).is_not_null())
+                    .add(
+                        Condition::all()
+                            .add(space_agent_approval::Column::State.eq("pending"))
+                            .add(space_agent_approval::Column::Origin.eq("host")),
+                    ),
             )
             .to_owned();
         Entity::find()
@@ -327,7 +340,8 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                             .add(Column::Kind.ne("agent_join"))
                             .add(Column::FromTaskId.is_null())
                             .add(Column::RequesterAgentId.is_in(agents.iter().copied()))
-                            .add(Column::SpaceId.is_in(spaces.iter().copied())),
+                            .add(Column::SpaceId.is_not_null())
+                            .add(spaces.filter(Column::TenantId, Column::SpaceId)),
                     ),
             )
             .order_by_asc(Column::Id)

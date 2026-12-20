@@ -42,8 +42,16 @@ async fn withdraw_host_join_parent(
     person: Uuid,
     cause: &str,
 ) -> anyhow::Result<()> {
-    let (matching, pending_members) =
-        host_join_members(write.transaction(), parent, person, &BTreeSet::new()).await?;
+    if parent.status != "pending" {
+        return Ok(());
+    }
+    let approvals = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .in_request(parent.id)
+        .await?;
+    let matching = matching_host_approvals(approvals, person, &BTreeSet::new());
+    let pending_members = pending_host_members(write.transaction(), &matching).await?;
     if pending_members.is_empty() {
         return Ok(());
     }
@@ -62,20 +70,12 @@ async fn withdraw_host_join_parent(
     .await
 }
 
-async fn host_join_members(
-    transaction: &DatabaseTransaction,
-    parent: &space_person_request::Model,
+fn matching_host_approvals(
+    approvals: Vec<space_agent_approval::Model>,
     person: Uuid,
     ended_members: &BTreeSet<Uuid>,
-) -> anyhow::Result<(Vec<space_agent_approval::Model>, Vec<Uuid>)> {
-    if parent.status != "pending" {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let matching: Vec<_> = AgentApprovalRepository::builder()
-        .connection(transaction)
-        .build()
-        .in_request(parent.id)
-        .await?
+) -> Vec<space_agent_approval::Model> {
+    approvals
         .into_iter()
         .filter(|row| {
             row.person_id == person
@@ -83,9 +83,20 @@ async fn host_join_members(
                 && row.state == "pending"
                 && !ended_members.contains(&row.member_id)
         })
+        .collect()
+}
+
+async fn pending_host_members(
+    transaction: &DatabaseTransaction,
+    matching: &[space_agent_approval::Model],
+) -> anyhow::Result<Vec<Uuid>> {
+    let member_ids: Vec<_> = matching
+        .iter()
+        .map(|row| row.member_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect();
-    let member_ids: Vec<_> = matching.iter().map(|row| row.member_id).collect();
-    let pending = MemberRepository::builder()
+    Ok(MemberRepository::builder()
         .connection(transaction)
         .build()
         .by_ids(&member_ids)
@@ -93,8 +104,7 @@ async fn host_join_members(
         .into_iter()
         .filter(|row| row.state == "pending")
         .map(|row| row.id)
-        .collect();
-    Ok((matching, pending))
+        .collect())
 }
 
 pub(crate) async fn plan_host_join_withdrawals(
@@ -106,31 +116,49 @@ pub(crate) async fn plan_host_join_withdrawals(
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
-    let mut withdrawn = already_withdrawn.clone();
-    let mut result = Vec::new();
-    for parent in requests.pending_agent_approvals(tenant, person).await? {
-        if withdrawn.contains(&parent.id) {
-            continue;
-        }
-        let (_, members) = host_join_members(transaction, &parent, person, ended_members).await?;
-        if members.is_empty() {
-            continue;
-        }
-        withdrawn.insert(parent.id);
-        let siblings =
-            super::request_decide::sibling_join_request_ids(transaction, parent.id, &members)
-                .await?;
-        for sibling in requests.by_ids(&siblings).await? {
-            if sibling.status == "pending"
-                && sibling.kind == "agent_join"
-                && withdrawn.insert(sibling.id)
-            {
-                result.push(sibling);
-            }
-        }
-        result.push(parent);
+    let mut parents = requests.pending_agent_approvals(tenant, person).await?;
+    parents.retain(|row| !already_withdrawn.contains(&row.id));
+    if parents.is_empty() {
+        return Ok(parents);
     }
-    Ok(result)
+    let approvals = AgentApprovalRepository::builder()
+        .connection(transaction)
+        .build();
+    let parent_ids: Vec<_> = parents.iter().map(|row| row.id).collect();
+    let matching = matching_host_approvals(
+        approvals.for_requests(&parent_ids).await?,
+        person,
+        ended_members,
+    );
+    let members = pending_host_members(transaction, &matching).await?;
+    if members.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pending_members: BTreeSet<_> = members.iter().copied().collect();
+    let selected_parents: BTreeSet<_> = matching
+        .iter()
+        .filter(|row| pending_members.contains(&row.member_id))
+        .map(|row| row.request_id)
+        .collect();
+    parents.retain(|row| selected_parents.contains(&row.id));
+    let sibling_ids: Vec<_> = approvals
+        .for_members(&members)
+        .await?
+        .into_iter()
+        .filter(|row| row.state == "pending")
+        .map(|row| row.request_id)
+        .filter(|id| !selected_parents.contains(id) && !already_withdrawn.contains(id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    parents.extend(
+        requests
+            .by_ids(&sibling_ids)
+            .await?
+            .into_iter()
+            .filter(|row| row.status == "pending" && row.kind == "agent_join"),
+    );
+    Ok(parents)
 }
 
 async fn withdraw_host_join_records(

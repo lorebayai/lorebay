@@ -1416,6 +1416,71 @@ async fn hold_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
         && e.states.as_ref().and_then(|s| s.after.as_deref()) == Some("working")));
     stale_hold(fixture, false).await?;
     stale_hold(fixture, true).await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    due_hold_at_org_departure(fixture, &holder).await
+}
+
+async fn due_hold_at_org_departure(fixture: &Fixture, holder: &Caller) -> anyhow::Result<()> {
+    let question = question(
+        fixture,
+        &fixture.agent,
+        holder,
+        json!({"question":"Keep this answer?", "options":[{"label":"Yes"}]}),
+    )
+    .await?;
+    let id = &question.request.details.id;
+    let words = serde_json::to_value(question.request.details.words)?;
+    let input = serde_json::from_value(json!({"option":words["options"][0]["id"],"hold":true}))?;
+    let time = (Utc::now() + Duration::hours(1))
+        .with_nanosecond(250_000_000)
+        .unwrap();
+    let clock = Arc::new(StepClock::at(time.into()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Default::default()
+    });
+    state
+        .run_write(async |w| answer_request(w, holder, SPACE, id, input).await)
+        .await?;
+    for (advance, expected) in [(0, 1), (10, 0)] {
+        clock.advance(advance);
+        let transaction = lorebay_database::begin_read(&fixture.database).await?;
+        let preview = lorebay_core::preview_person_departure(
+            &state,
+            &transaction,
+            &fixture.person,
+            &holder.person_id,
+        )
+        .await?;
+        transaction.commit().await?;
+        assert_eq!(
+            preview
+                .passing_requests
+                .iter()
+                .map(|row| row.count)
+                .sum::<u64>(),
+            expected
+        );
+    }
+    state
+        .run_write(async |w| {
+            lorebay_core::remove_person(w, &holder.tenant_id, &holder.person_id).await
+        })
+        .await?;
+    let resolved = read_person_request(&state, &fixture.person, SPACE, id).await?;
+    assert_eq!(resolved.details.status, PersonRequestStatus::Resolved);
+    let resolution = resolved
+        .details
+        .resolution
+        .context("resolved held answer")?;
+    assert_eq!(resolution.resolved_at.0, time + Duration::seconds(10));
     Ok(())
 }
 
