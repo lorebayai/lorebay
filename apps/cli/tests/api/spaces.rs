@@ -200,6 +200,81 @@ async fn member_change_changes_role_in_member_list() {
 }
 
 #[tokio::test]
+async fn member_change_updates_named_agent_with_sponsor() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await,
+    );
+    server.agent("Moss").await;
+    server.agent_as("Moss", SECOND_USERNAME).await;
+
+    let command = [
+        "member",
+        "change",
+        "Moss",
+        "--sponsor",
+        SECOND_USERNAME,
+        "--space",
+        &space,
+        "--role",
+    ];
+    for mode in ["human", "json"] {
+        let args = [command.as_slice(), &["viewer"]].concat();
+        let changed = server.run(&output_args(mode, &args)).await;
+        assert_agent_role_output(&changed, mode);
+    }
+    let roster = server
+        .run(&["member", "list", "--space", &space, "--json"])
+        .await;
+    assert_success(&roster);
+    let items = list_items(&roster);
+    assert_eq!(items.len(), 2);
+    for (username, role) in [
+        (server.username.as_str(), "contributor"),
+        (SECOND_USERNAME, "viewer"),
+    ] {
+        let sponsor = items
+            .iter()
+            .find(|item| item["person"]["username"] == username)
+            .unwrap();
+        assert_eq!(sponsor["agents"][0]["agent"]["name"], "Moss");
+        assert_eq!(sponsor["agents"][0]["role"], role);
+    }
+
+    let invalid = [command.as_slice(), &["admin"]].concat();
+    let refused = server.run(&output_args("json", &invalid)).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("validation.failed"));
+}
+
+fn assert_agent_role_output(changed: &Output, mode: &str) {
+    assert_success(changed);
+    if mode == "json" {
+        let member = body(changed);
+        assert_eq!(member["type"], "agent");
+        assert_eq!(member["username"], SECOND_USERNAME);
+        assert_eq!(member["agent_name"], "Moss");
+        assert_eq!(member["role"], "viewer");
+    } else {
+        assert_eq!(
+            String::from_utf8_lossy(&changed.stdout),
+            format!("Type\tUsername\tAgent name\tRole\nagent\t{SECOND_USERNAME}\tMoss\tviewer\n"),
+        );
+    }
+}
+
+#[tokio::test]
 async fn member_add_fails_with_server_error_when_caller_is_contributor() {
     let server = team().await;
     let space = create(&server, "Team").await;

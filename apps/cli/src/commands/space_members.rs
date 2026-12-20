@@ -49,9 +49,10 @@ pub(super) async fn run(
         } => remove(store, &space, &username, yes, mode).await,
         MemberCommand::Change {
             space,
-            username,
+            member,
+            sponsor,
             role,
-        } => set_role(store, &space, &username, role.as_str()).await,
+        } => set_role(store, &space, &member, sponsor.as_deref(), role.as_str()).await,
     }
 }
 
@@ -170,15 +171,25 @@ pub(super) fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Res
     Ok(())
 }
 
-async fn set_role(store: &Store, space: &str, username: &str, role: &str) -> Result<Outcome> {
-    api_path(&[username])?;
+async fn set_role(
+    store: &Store,
+    space: &str,
+    member: &str,
+    sponsor: Option<&str>,
+    role: &str,
+) -> Result<Outcome> {
+    api_path(&[member])?;
     let space = Space::resolve(store, space, MEMBER_GROUP)?;
+    let request = match sponsor {
+        Some(sponsor) => json!({"role": role, "sponsor": sponsor}),
+        None => json!({"role": role}),
+    };
     let body = Http::new()?
         .authorized(
             &space.session,
             Method::PATCH,
-            &space.path(&[SPACE_MEMBERS, username])?,
-            Some(&json!({"role": role})),
+            &space.path(&[SPACE_MEMBERS, member])?,
+            Some(&request),
         )
         .await?;
     Ok(space_member_output(body))

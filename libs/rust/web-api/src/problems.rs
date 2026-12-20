@@ -404,6 +404,11 @@ impl From<SpaceMemberError> for ApiProblem {
                 problem.into()
             }
             SpaceMemberError::InvalidCursor => invalid_cursor().into(),
+            SpaceMemberError::InvalidInput {
+                field,
+                code,
+                detail,
+            } => Self::invalid(field, code, detail),
             SpaceMemberError::InvalidPageSize(_) => invalid_limit().into(),
             SpaceMemberError::JoinPreview { space_name } => {
                 let mut problem = validation_failed(vec![

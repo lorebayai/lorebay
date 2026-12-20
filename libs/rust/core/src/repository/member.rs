@@ -518,6 +518,20 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    pub async fn active_agents_for_sponsor(
+        &self,
+        space: Uuid,
+        sponsor: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::AccountId.eq(sponsor))
+            .filter(Column::AgentId.is_not_null())
+            .filter(Column::State.eq("active"))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn active_for_agents(
         &self,
         spaces: &[Uuid],
