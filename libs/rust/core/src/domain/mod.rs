@@ -13,6 +13,8 @@ pub use agent_space_access::*;
 pub use agent_waiting::*;
 pub use agent_waiting_list::*;
 pub use audit::*;
+pub use comments::*;
+mod comments;
 pub use id::{decode_task_id, encode_task_id};
 pub use inbox_requests::*;
 pub use join_prompt_connect::JOIN_PROMPT_TOOLS;

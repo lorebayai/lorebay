@@ -1,9 +1,11 @@
 use lorebay_http::set_openapi_bearer_auth;
 use utoipa::OpenApi;
-use utoipa::openapi::OpenApi as Document;
+use utoipa::openapi::path::Operation;
+use utoipa::openapi::{OpenApi as Document, RefOr};
 
 use crate::{
-    files, knowledge, namespaces, person_requests, personal_context, space_members, spaces, tasks,
+    comments, files, knowledge, namespaces, person_requests, personal_context, space_members,
+    spaces, tasks,
 };
 
 #[derive(OpenApi)]
@@ -16,6 +18,10 @@ use crate::{
     crate::person_requests_actions::approve_namespace,
     crate::person_requests_actions::decline,
     crate::person_requests_actions::decline_namespace,
+    comments::list,
+    comments::add,
+    comments::edit,
+    comments::remove,
     namespaces::read,
     spaces::list,
     spaces::create,
@@ -85,6 +91,50 @@ struct WebApiDocument;
 /// Returns the Web API routes under the API base, with the problem codes each answers.
 pub fn openapi() -> Document {
     let mut document = WebApiDocument::openapi();
+    describe_file_comments(&mut document);
     set_openapi_bearer_auth(&mut document);
     document
+}
+
+fn describe_file_comments(document: &mut Document) {
+    const RESULT: &str = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments";
+    const FILE: &str = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments";
+    for suffix in ["", "/{comment}"] {
+        let Some(mut item) = document
+            .paths
+            .paths
+            .get(&format!("{RESULT}{suffix}"))
+            .cloned()
+        else {
+            continue;
+        };
+        for operation in [
+            &mut item.get,
+            &mut item.post,
+            &mut item.patch,
+            &mut item.delete,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            describe_file_operation(operation);
+        }
+        document.paths.paths.insert(format!("{FILE}{suffix}"), item);
+    }
+}
+
+fn describe_file_operation(operation: &mut Operation) {
+    if let Some(id) = &mut operation.operation_id {
+        *id = id.replace("_result_", "_file_");
+    }
+    if let Some(parameters) = &mut operation.parameters {
+        for parameter in parameters {
+            if let RefOr::T(parameter) = parameter
+                && parameter.name == "task"
+            {
+                parameter.name = "file".to_owned();
+                parameter.description = Some("The file's key or ID".to_owned());
+            }
+        }
+    }
 }

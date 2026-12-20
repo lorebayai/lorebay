@@ -261,6 +261,12 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/namespaces/{namespace}/spaces/{space}/changes" => &["web_api", "live"],
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers"
         | "/v1/namespaces/{namespace}/spaces/{space}/viewers" => &["web_api", "presence"],
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments"
+        | "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}"
+        | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments"
+        | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}" => {
+            &["web_api", "comments"]
+        }
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
         "/v1/me/notification-settings" => &["web_api", "notifications"],

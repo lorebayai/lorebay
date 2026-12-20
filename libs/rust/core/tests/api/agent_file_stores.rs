@@ -1,4 +1,5 @@
 use std::env;
+use std::iter::once;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
@@ -6,17 +7,18 @@ use std::time::{Duration, SystemTime};
 use futures_util::TryStreamExt;
 use lorebay_core::{
     AgentFileError, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary, AgentFileText,
-    AgentFileTextError, ByteRange, CallTarget, Caller, CreatedTask, FILE_LINKED, FileAt,
-    FileStreams, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFile,
-    NewAgentFileLink, NewAgentFileStore, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions,
-    ResultDeliverable, STORE_SIZE_LIMIT, Space, SpaceFileFilters, StartedAgentFile, StorePart,
-    StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
-    TenantDetails, TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat,
-    change_tenant, create_space, create_space_as_owner, create_task, delete_agent_file,
-    delete_task, delete_tenant, finish_task, link_agent_file, list_space_files, list_task_files,
-    parse_link_status_at, put_agent_file_part, read_agent_file, read_agent_file_content,
-    read_linked_agent_file, read_space_file, read_started_agent_file, read_task, report_agent_file,
-    start_agent_file_store, tenants_by_id,
+    AgentFileTextError, ByteRange, CallTarget, Caller, CommentError, CommentRecordRef,
+    CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams, LibraryState, LinkAddress,
+    LinkAudience, LinkRole, LinkText, NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewSpace,
+    PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, ResultDeliverable, STORE_SIZE_LIMIT, Space,
+    SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TaskEnding,
+    TaskFinishInput, TaskResultDraft, TaskResultInput, TenantDetails, TenantKind,
+    TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant, create_space,
+    create_space_as_owner, create_task, delete_agent_file, delete_task, delete_tenant, finish_task,
+    link_agent_file, list_comments, list_space_files, list_task_files, parse_link_status_at,
+    put_agent_file_part, read_agent_file, read_agent_file_content, read_linked_agent_file,
+    read_space_file, read_started_agent_file, read_task, report_agent_file, start_agent_file_store,
+    tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -29,8 +31,8 @@ use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::time::{sleep, timeout};
 
 use super::helpers::{
-    Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, assert_read_refusal, new_task, target,
-    with_blob_stores, with_postgres, with_sqlite,
+    Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, add_test_comment, assert_read_refusal,
+    new_task, page, target, test_comment_count, with_blob_stores, with_postgres, with_sqlite,
 };
 use support::{
     FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, data, download, erase_scope,
@@ -2077,15 +2079,7 @@ async fn finish_and_delete_keys(
         .run_write(async |write| finish_task(write, &fixture.agent, target(task), finish).await)
         .await
         .unwrap();
-    for key in keys {
-        fixture
-            .state
-            .run_write(async |write| {
-                delete_agent_file(write, &fixture.person, target(task), key).await
-            })
-            .await
-            .unwrap();
-    }
+    delete_files_with_threads(fixture, task, keys).await;
     read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
         .await
         .unwrap()
@@ -2093,6 +2087,41 @@ async fn finish_and_delete_keys(
         .result
         .unwrap()
         .deliverables
+}
+
+async fn delete_files_with_threads(fixture: &Fixture, task: &CreatedTask, keys: &[&str]) {
+    let result = CommentTarget {
+        space: SPACE,
+        record: CommentRecordRef::Result(&task.key),
+    };
+    let files: Vec<_> = keys
+        .iter()
+        .map(|key| CommentTarget {
+            space: SPACE,
+            record: CommentRecordRef::File(key),
+        })
+        .collect();
+    for thread in once(&result).chain(&files) {
+        assert_eq!(add_test_comment(fixture, *thread).await.number, 1);
+    }
+    for (index, key) in keys.iter().enumerate() {
+        fixture
+            .state
+            .run_write(async |write| {
+                delete_agent_file(write, &fixture.person, target(task), key).await
+            })
+            .await
+            .unwrap();
+        let error = list_comments(&fixture.state, &fixture.person, files[index], page())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, CommentError::NotFound));
+        assert_eq!(test_comment_count(fixture, result).await, 1);
+        for sibling in &files[index + 1..] {
+            assert_eq!(test_comment_count(fixture, *sibling).await, 1);
+            assert_eq!(add_test_comment(fixture, *sibling).await.number, 2);
+        }
+    }
 }
 
 #[tokio::test]

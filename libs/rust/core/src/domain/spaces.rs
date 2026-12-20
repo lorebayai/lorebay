@@ -277,13 +277,16 @@ async fn build_spaces(
                 namespace: namespace.clone(),
                 name: authorized.space.name,
                 about: authorized.space.about,
-                short_link: settings.short_links_released.then(|| {
-                    short_link_address(
-                        &settings.web_base,
-                        LinkKind::Space,
-                        &authorized.space.link_token,
-                    )
-                }),
+                short_link: settings
+                    .released
+                    .contains(crate::SHORT_LINKS_SURFACE)
+                    .then(|| {
+                        short_link_address(
+                            &settings.web_base,
+                            LinkKind::Space,
+                            &authorized.space.link_token,
+                        )
+                    }),
                 role: authorized.role,
                 space_role_cap: space_role_cap.clone(),
                 caller_person: caller_person.name.clone(),
@@ -1390,7 +1393,10 @@ pub async fn create_space_for_agent(
 ) -> Result<CreatedAgentSpace, SpaceError> {
     caller.agent()?;
     if caller.tenant_kind == crate::TenantKind::Personal
-        && !state.settings().personal_spaces_released
+        && !state
+            .settings()
+            .released
+            .contains(crate::PERSONAL_SPACES_SURFACE)
     {
         return Err(SpaceError::FeatureUnsupported);
     }
@@ -1415,24 +1421,26 @@ enum RepeatAccess {
 fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAccess, CallerError> {
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
-        AcceptTask, AddCheckpoint, AddMember, AddPerson, AddRequestReminders, AnswerRequest,
-        ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, AskApproval,
-        AskQuestion, BindAgentSession, CancelTask, ChangeKnowledgeEntry, ChangeLapsedClaims,
-        ChangeMember, ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
-        ChangeQuietFlags, ChangeSpace, ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask,
-        CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn, CreateKnowledgeEntry,
-        CreateSession, CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
-        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
+        AcceptTask, AddCheckpoint, AddComment, AddMember, AddPerson, AddRequestReminders,
+        AnswerRequest, ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest,
+        AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeKnowledgeEntry,
+        ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings, ChangePerson,
+        ChangePersonGrants, ChangeProfile, ChangeQuietFlags, ChangeSpace, ChangeSpaceRoleCap,
+        ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
+        CreateCliSignIn, CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace,
+        CreateTask, CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest,
+        DeclineTask, DeleteAccount, DeleteAgentFile, DeleteComment,
+        DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
         DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
         DeletePersonalContext, DeleteReplacedRefreshTokens, DeleteSession, DeleteTask,
-        DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, EndAbandonedStores,
-        FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkUnusedAgentSignIn,
-        OkAgent, PassPersonRequest, ProposePersonalContext, RecordRequestPickup,
-        RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
-        RemoveAgent, RemoveMember, RemovePerson, ReturnTask, ReviewTask, RevisePersonRequest,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetPersonalContext, StartTask,
-        SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, EditComment,
+        EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile, MarkInboxRead,
+        MarkUnusedAgentSignIn, OkAgent, PassPersonRequest, ProposePersonalContext,
+        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson, ReturnTask, ReviewTask,
+        RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        WithdrawRequest,
     };
     match operation {
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
@@ -1440,6 +1448,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
         AcceptTask
+        | AddComment
         | AnswerRequest
         | ApprovePersonRequest
         | ApproveRequest
@@ -1449,7 +1458,9 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | DeclineAgent
         | DeclineRequest
         | DeclineTask
+        | DeleteComment
         | DeleteKnowledgeEntry
+        | EditComment
         | OkAgent
         | RejectPersonRequest
         | ReturnTask

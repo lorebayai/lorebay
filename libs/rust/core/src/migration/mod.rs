@@ -8,6 +8,7 @@ mod m20261201_06_create_knowledge;
 mod m20261201_07_create_requests;
 mod m20261201_08_create_files;
 mod m20261201_09_create_events;
+mod m20261201_10_create_comments;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
@@ -18,6 +19,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261201_07_create_requests::Migration),
         Box::new(m20261201_08_create_files::Migration),
         Box::new(m20261201_09_create_events::Migration),
+        Box::new(m20261201_10_create_comments::Migration),
     ]
 }
 

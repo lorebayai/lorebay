@@ -29,6 +29,8 @@ pub(crate) use agent_file::{
     AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter,
 };
 pub(crate) use checkpoint::CheckpointRepository;
+pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize};
+pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
 pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
     PublishedFolderEntryRow,
@@ -67,6 +69,8 @@ mod agent_departure_notice;
 pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
 mod agent_file;
 mod checkpoint;
+mod comment;
+mod comment_target;
 mod knowledge;
 mod knowledge_proposal;
 pub(crate) use knowledge_proposal::{KnowledgeProposalRepository, OpenProposalMeta};

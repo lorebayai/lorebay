@@ -1,12 +1,13 @@
 use std::env;
 
 use lorebay_core::{
-    Caller, CreatedTask, NewCheckpoint, NewTenant, PersonDetails, PersonGrantChanges,
-    PersonalContextAccess, RemovalConfirmation, SpaceRole, SpaceRoleCapInput, TaskInclude,
-    TaskRead, TenantDetails, TenantKind, add_checkpoint, add_person, add_space_member,
-    change_person_grants, change_space_member_role, change_space_role_cap, create_tenant,
-    delete_agent_file, delete_task, delete_tenant, get_personal_context, list_namespace_tasks,
-    person_by_id, read_task, tenants_by_id,
+    Caller, CommentError, CommentRecordRef, CommentTarget, CreatedTask, NewCheckpoint, NewTenant,
+    PersonDetails, PersonGrantChanges, PersonalContextAccess, RemovalConfirmation, SpaceRole,
+    SpaceRoleCapInput, TaskInclude, TaskRead, TenantDetails, TenantKind, add_checkpoint,
+    add_person, add_space_member, change_person_grants, change_space_member_role,
+    change_space_role_cap, create_tenant, delete_agent_file, delete_task, delete_tenant,
+    get_personal_context, list_comments, list_namespace_tasks, person_by_id, read_task,
+    tenants_by_id,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
@@ -74,11 +75,23 @@ async fn isolation(fixture: &Fixture) {
     assert_eq!(before.outline.as_ref().unwrap().items.len(), 1);
     assert_eq!(before.task.title, "Other tenant task");
     assert_foreign_grants(fixture, &other).await;
+    assert_comment_thread_not_found(fixture, &task).await;
     super::person_requests::cross_tenant_pass(fixture, &other)
         .await
         .unwrap();
     assert_same_space_personal_context_isolation(fixture).await;
     assert_other_tenant_survives(fixture, other, &task, before).await;
+}
+
+async fn assert_comment_thread_not_found(fixture: &Fixture, task: &CreatedTask) {
+    let thread = CommentTarget {
+        space: SPACE,
+        record: CommentRecordRef::Result(task.task_id.expose()),
+    };
+    assert!(matches!(
+        list_comments(&fixture.state, &fixture.person, thread, page()).await,
+        Err(CommentError::NotFound)
+    ));
 }
 
 async fn assert_same_space_personal_context_isolation(fix: &Fixture) {

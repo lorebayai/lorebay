@@ -60,6 +60,41 @@ pub(super) enum SpaceAgentFile {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SpaceComment {
+    AuthorId,
+    Body,
+    CreatedAt,
+    DeletedAt,
+    EditedAt,
+    Id,
+    Number,
+    OuterId,
+    RecordId,
+    RecordKind,
+    SpaceId,
+    State,
+    Table,
+    TenantId,
+    ThreadId,
+    UpdatedAt,
+    VersionId,
+    VersionNumber,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceCommentTarget {
+    CreatedAt,
+    NextNumber,
+    OuterId,
+    RecordId,
+    RecordKind,
+    SpaceId,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpacePersonalContext {
     ApprovedByPersonId,
     ContextOwner,

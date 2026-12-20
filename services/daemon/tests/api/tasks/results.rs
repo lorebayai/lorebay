@@ -1,3 +1,4 @@
+use crate::comments::{add as add_comment, server_with_comments};
 use crate::helpers::done_result;
 use crate::idempotency;
 use reqwest::{Method, StatusCode};
@@ -20,10 +21,14 @@ use super::helpers::{
     reason = "scenario covers draft replacement, promotion to done, provenance, and partial results"
 )]
 async fn change_task_keeps_draft_results_until_finish() {
-    let (server, person, agent) = setup().await;
+    let (server, person) = server_with_comments().await;
+    let agent = authorize_for(&server, &person, "Research agent").await;
     let task = create(&server, &agent, SPACE, "Versioned work").await;
     let path = format!("{}/{}", tasks_path(), task_key(1));
     assert_unwritten(&server, &person, &path).await;
+    let comment_path = format!("{path}/comments");
+    append(&server, &agent, &task, "Checked the reconciliation inputs").await;
+    assert_checkpoint_has_no_thread(&server, &person, &comment_path).await;
     let first = replace(
         &server,
         &agent,
@@ -66,6 +71,14 @@ async fn change_task_keeps_draft_results_until_finish() {
         json!([])
     );
     assert_result_version_malformed(&server, &agent, &task).await;
+    let draft_comment = add_comment(
+        &server,
+        &person,
+        &comment_path,
+        json!({"body":"Review this draft."}),
+    )
+    .await;
+    assert_eq!(draft_comment["version"]["number"], 0);
     let finished = finish_done(&server, &agent, &task, json!({"state":"done"})).await;
     assert_eq!(finished["result_version"], 1);
     assert_eq!(
@@ -85,9 +98,59 @@ async fn change_task_keeps_draft_results_until_finish() {
     assert_task_space(&server, &person, &history).await;
     assert_eq!(history["task_id"], task["task_id"]);
     assert_result_history(&history, &finished);
+    let promoted = &list_page(&server, &person, &comment_path, &[]).await["items"][0];
+    assert_eq!(promoted["version"]["id"], draft_comment["version"]["id"]);
+    assert_eq!(promoted["version"]["number"], 1);
     assert_structured_provenance_and_deliverables(&server, &person, &agent).await;
     assert_failed_partial_result(&server, &person, &agent).await;
+    assert_canceled_partial_comment(&server, &person, &agent).await;
     server.stop().await;
+}
+
+async fn assert_checkpoint_has_no_thread(server: &Server, person: &Value, path: &str) {
+    assert_problem(
+        request(
+            server,
+            person,
+            Method::POST,
+            path,
+            json!({"body":"Review the checkpoint."}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "comment.not_offered",
+    )
+    .await;
+    assert_eq!(list_page(server, person, path, &[]).await["count"], 0);
+}
+
+async fn assert_canceled_partial_comment(server: &Server, person: &Value, agent: &Value) {
+    let task = create(server, agent, SPACE, "Canceled partial work").await;
+    replace(
+        server,
+        agent,
+        &task,
+        json!({"result":{"headline":"Partial reconciliation"}}),
+    )
+    .await;
+    let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
+    let canceled = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{path}/cancel"),
+        json!({"reason":{"code":"stopped","words":"No further work required"}}),
+    )
+    .await;
+    assert_eq!(canceled.status(), StatusCode::OK);
+    let comment = add_comment(
+        server,
+        person,
+        &format!("{path}/comments"),
+        json!({"body":"Keep the partial findings."}),
+    )
+    .await;
+    assert_eq!(comment["version"]["number"], 0);
 }
 
 #[tokio::test]
@@ -1336,7 +1399,7 @@ async fn assert_failed_partial_result(server: &Server, person: &Value, agent: &V
 
 #[tokio::test]
 async fn task_verdicts_and_next_attempt_web_api_flow() {
-    let (server, alice, _) = space_members::helpers::setup_with_space().await;
+    let (server, alice) = server_with_comments().await;
     let bob = login(&server, "bob").await;
     let carol = login(&server, "carol").await;
     let dave = login(&server, "dave").await;
@@ -2088,6 +2151,16 @@ async fn assert_attempt_two_claim_and_v2_isolation(
     assert_eq!(claimed_json["result"], Value::Null);
     assert_eq!(claimed_json["return_reason"], "Add second citation");
     assert_eq!(claimed_json["return_tag"], "needs_evidence");
+
+    let comment = add_comment(
+        server,
+        alice,
+        &format!("{task_path}/comments"),
+        json!({"body":"The first result needs a citation."}),
+    )
+    .await;
+    assert_eq!(comment["version"]["number"], 1);
+    assert_eq!(comment["version"]["is_latest"], true);
 
     let cp2 = append(server, alice_agent_2, &claimed_json, "Attempt 2 checkpoint").await;
     let cp2_id = cp2["checkpoint"]["id"].as_str().unwrap().to_owned();

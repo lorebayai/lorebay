@@ -895,7 +895,11 @@ pub async fn create_space_for_agent(
 ) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
     let agent_id = caller.agent()?.to_owned();
     if caller.tenant_kind == lorebay_core::TenantKind::Personal
-        && !state.library.settings().personal_spaces_released
+        && !state
+            .library
+            .settings()
+            .released
+            .contains(lorebay_core::PERSONAL_SPACES_SURFACE)
     {
         return Err(SpaceError::FeatureUnsupported.into());
     }

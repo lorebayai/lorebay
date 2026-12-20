@@ -212,6 +212,7 @@ macro_rules! isolation_sweep {
     ($start:path $(, $assert:path)?) => {
         $crate::__isolation_write_cases! {
             AcceptTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept"),
+            AddComment => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments"),
             AddCheckpoint => $crate::IsolationWriteDriver::Tool("add_checkpoint"),
             AddMember => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
             AddPerson => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/people"),
@@ -247,6 +248,7 @@ macro_rules! isolation_sweep {
             DeclineAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeclinePersonalContextProposal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline"),
             DeleteAccount => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            DeleteComment => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}"),
             DeleteAgentFile => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteExpiredAuthorizationCodes => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteExpiredConsentHandOffs => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
@@ -261,6 +263,7 @@ macro_rules! isolation_sweep {
             DeleteUnusedClients => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DisconnectAgent => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             DisconnectSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            EditComment => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}"),
             EndAbandonedStores => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             FinishTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish"),
             JoinSpace => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),

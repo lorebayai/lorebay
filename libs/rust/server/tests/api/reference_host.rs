@@ -493,13 +493,14 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     let space = body(
         server
             .request(Method::POST, &path, Some(&owner.browser))
-            .json(&json!({"name":"Frozen vault"}))
+            .json(&json!({"name":"Working vault"}))
             .send()
             .await?,
         StatusCode::CREATED,
     )
     .await?;
     let space_path = format!("{path}/{}", text(&space, "slug")?);
+    let task_key = result_before_freezing(server, owner, org, &space_path, &space).await?;
     let before = read(server, &space_path, &owner.browser).await?;
     let prompt = read(
         server,
@@ -523,5 +524,71 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     assert_eq!(read(server, &space_path, &owner.browser).await?, before);
     let agent = caller_token(server, owner, org, AuthKind::AgentSignIn).await?;
     call_isolation_tool(server, org, &agent, "list_spaces", json!({})).await?;
+    let response = server
+        .request(
+            Method::POST,
+            &format!("{space_path}/tasks/{task_key}/comments"),
+            Some(&owner.browser),
+        )
+        .json(&json!({"body":"Review the completed result."}))
+        .send()
+        .await?;
+    problem(response, StatusCode::FORBIDDEN, "ref.space_frozen").await?;
+
     Ok(())
+}
+
+async fn result_before_freezing(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    org: &OrgHandle,
+    path: &str,
+    space: &Value,
+) -> Result<String> {
+    let agent = server
+        .host
+        .mint_token(owner, org, AuthKind::AgentSignIn)
+        .await?;
+    let prompt = read(
+        server,
+        &format!("{path}/join-prompt?tool=other"),
+        &owner.browser,
+    )
+    .await?;
+    let joined = call_isolation_tool(
+        server,
+        org,
+        &agent,
+        "join_space",
+        json!({"name":"Report agent","code":prompt["join_code"]}),
+    )
+    .await?;
+    ensure!(joined["join"] == "joined", "{joined}");
+    let task = call_isolation_tool(
+        server,
+        org,
+        &agent,
+        "start_task",
+        json!({"space_id":space["id"],"title":"Review the report"}),
+    )
+    .await?;
+    let key = text(&task, "key")?.to_owned();
+    call_isolation_tool(
+        server,
+        org,
+        &agent,
+        "finish_task",
+        json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Report reviewed"}}),
+    )
+    .await?;
+    body(
+        server
+            .request(Method::PATCH, path, Some(&owner.browser))
+            .json(&json!({"name":"Frozen vault"}))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(key)
 }

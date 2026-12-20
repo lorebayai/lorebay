@@ -879,9 +879,7 @@ impl ServerBuilder {
             .get::<lorebay_core::ServerWords>()
             .context("missing ServerWords")?;
         if let Some(released) = self.parts.get::<lorebay_types::Released>() {
-            settings.personal_spaces_released = released.contains(Surface("personal_spaces"));
-            settings.inbox_released = released.contains(Surface("inbox"));
-            settings.short_links_released = released.contains(Surface("short_links"));
+            settings.released = released.clone();
         }
         let library = library_state(settings, database, &self.parts)?;
         self.parts.insert(library);

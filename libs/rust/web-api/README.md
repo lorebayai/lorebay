@@ -6,11 +6,12 @@ and shared `FileStreams` and `UploadSlots`. `routes()` exports paths relative
 to the host's API prefix. `file_routes()` serves authenticated namespace
 upload and content routes under `/v1` with streaming limits and download
 security headers.
-`openapi()` documents every route served by both routers. Namespace reads
+`comment_routes()` serves comments on files and task results for people.
+`openapi()` documents every route served by these routers. Namespace reads
 include the canonical web address, org role (null for Personal), the
 caller's person ID in that namespace, and the caller's policy permissions,
 including Host permission names.
-Neither router installs a global fallback. A space's path segment is its slug
+The routers install no global fallback. A space's path segment is its slug
 or its ID, and an item's is its key, such as `T-41`, or its ID. Full task
 answers include their space's ID, current slug and name.
 

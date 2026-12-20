@@ -3,9 +3,9 @@ use std::error::Error as StdError;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, CheckpointStepsError, KnowledgeError, KnowledgeInputError, KnowledgeProposal,
-    PersonRequestError, PersonalContextError, Refusal, SpaceAccessError, SpaceError,
-    SpaceInputError, SpaceMemberError, TaskAccessError, TaskChangeError, TaskError,
+    CallerError, CheckpointStepsError, CommentError, KnowledgeError, KnowledgeInputError,
+    KnowledgeProposal, PersonRequestError, PersonalContextError, Refusal, SpaceAccessError,
+    SpaceError, SpaceInputError, SpaceMemberError, TaskAccessError, TaskChangeError, TaskError,
     TaskFilterError, TaskGroupError, TaskStateError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
@@ -238,6 +238,14 @@ impl IntoResponse for ApiProblem {
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
         response
+    }
+}
+
+impl From<CommentError> for ApiProblem {
+    fn from(error: CommentError) -> Self {
+        error
+            .problem()
+            .map_or_else(|| Self::internal(&error), Into::into)
     }
 }
 

@@ -353,6 +353,12 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ))
         .merge(file_routes())
+        .merge(gate(
+            lorebay_web_api::comment_routes(),
+            state,
+            Surface("comments"),
+            Some(WEB_API_SURFACE),
+        ))
         .merge(previews::operation_routes(state))
         .merge(gate(
             lorebay_auth::profile_routes(),
