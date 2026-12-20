@@ -85,6 +85,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "GET",
         "/v1/namespaces/{namespace}/agents/{agent}/session-start",
     ),
+    ("GET", "/v1/namespaces/{namespace}/agents/{agent}/sign-ins"),
     ("GET", "/v1/namespaces/{namespace}/audit-events"),
     ("GET", "/v1/namespaces/{namespace}/session-start"),
     ("GET", "/v1/namespaces/{namespace}/sign-ins"),

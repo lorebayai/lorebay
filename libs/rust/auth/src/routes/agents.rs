@@ -1482,7 +1482,7 @@ pub(crate) async fn prompt(
     Ok(Json(response))
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins",operation_id="list_agent_sign_ins",params(("namespace"=String,Path),PageQuery),responses((status=200,body=Page<agents::AgentSignIn>)))]
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins",operation_id="list_sign_ins",params(("namespace"=String,Path),PageQuery),responses((status=200,body=Page<agents::AgentSignIn>)))]
 pub(crate) async fn list_sign_ins(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -1493,6 +1493,60 @@ pub(crate) async fn list_sign_ins(
     let result = agents::list_sign_ins(&state, &caller, agent_page(page))
         .await
         .map_err(agent_problem)?;
+    Ok(Json(
+        Page::builder()
+            .items(result.items)
+            .next_cursor(result.next_cursor)
+            .build(),
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/agents/{agent}/sign-ins",
+    operation_id = "list_agent_sign_ins",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("agent" = String, Path, description = "The agent's ID or name"),
+        PageQuery,
+        GetAgentQuery,
+    ),
+    responses(
+        (status = 200, body = Page<agents::AgentSignIn>),
+        (status = 403, description = "access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn list_agent_sign_ins(
+    State(state): State<AuthState>,
+    caller: VerifiedCaller,
+    path: Result<Path<AgentPath>, PathRejection>,
+    page: Result<PageQuery, ProblemResponse>,
+    query: Result<Query<GetAgentQuery>, QueryRejection>,
+) -> Result<Json<Page<agents::AgentSignIn>>, ProblemResponse> {
+    let Path(path) = path.map_err(|_| not_found())?;
+    let namespace = read_namespace(&state.library, &caller.library_caller(), &path.namespace)
+        .await
+        .map_err(tenant_problem)?;
+    let page = page?;
+    let can_manage = namespace
+        .permissions
+        .iter()
+        .any(|permission| permission == "manage_agents");
+    let sponsor_query = match query {
+        Ok(Query(query)) => Ok(query.sponsor),
+        Err(_) => Err(()),
+    };
+    let result = agents::list_agent_sign_ins(
+        &state,
+        &caller,
+        (&path.agent, sponsor_query),
+        (can_manage, &namespace.name),
+        agent_page(page),
+    )
+    .await
+    .map_err(|error| agent_problem(error).into_problem())?;
     Ok(Json(
         Page::builder()
             .items(result.items)

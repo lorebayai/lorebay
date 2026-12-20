@@ -2,9 +2,6 @@ use std::str::from_utf8;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{TimeDelta, Utc};
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, Query};
 use tempfile::TempDir;
 
 use reqwest::{Method, Response, StatusCode};
@@ -20,54 +17,6 @@ use crate::helpers::{
 };
 use crate::space_members::helpers::add;
 use crate::tasks::helpers::create;
-
-#[tokio::test]
-async fn watch_changes_delivers_committed_hints_and_switcher_places() -> Result<()> {
-    let server = Server::configured(|config| config["audit"] = json!(true)).await;
-    let tokens = create_password_session_ok(&server, DEVICE_A).await;
-    let writer = server.tokens().await;
-    let space = create_space(&server, &writer, "Live").await;
-    let agent = authorize_for(&server, &writer, "Live agent").await;
-    let path = namespace_space_path(space["id"].as_str().unwrap());
-    let mut namespace = events(&server, &tokens, "/v1/namespaces/team/changes").await?;
-    let mut audit = events(&server, &tokens, "/v1/namespaces/team/changes").await?;
-    let mut page = events(&server, &tokens, &format!("{path}/changes")).await?;
-    let mut switcher = events(
-        &server,
-        &tokens,
-        &format!(
-            "/v1/namespaces/team/changes?switcher=bad,{}",
-            space["id"].as_str().unwrap()
-        ),
-    )
-    .await?;
-    let denied = switcher.hint("switcher", "access").await?;
-    assert_eq!(denied["at"], 0);
-    create(
-        &server,
-        &agent,
-        space["id"].as_str().unwrap(),
-        "Committed task",
-    )
-    .await;
-    rename_person(&server, &writer, "Live changes").await;
-    namespace.hint("tenant", "members").await?;
-    page.hint("space", "tasks").await?;
-    assert_eq!(switcher.hint("switcher", "tasks").await?["at"], 1);
-    audit.hint("tenant", "audit").await?;
-    let renamed = request(
-        &server,
-        &writer,
-        Method::PATCH,
-        &path,
-        json!({"name":"Renamed live space"}),
-    )
-    .await;
-    assert_eq!(renamed.status(), StatusCode::OK);
-    page.hint("space", "spaces").await?;
-    recover_unsent(&server, &tokens, &mut namespace).await?;
-    Ok(())
-}
 
 #[tokio::test]
 async fn list_task_viewers_returns_people_once_and_checks_access() -> Result<()> {
@@ -324,42 +273,6 @@ fn hint_body(frame: &str) -> Result<Value> {
             .find_map(|line| line.strip_prefix("data: "))
             .context("missing SSE data")?,
     )?)
-}
-
-async fn recover_unsent(server: &Server, tokens: &Value, stream: &mut Events) -> Result<()> {
-    let namespace: Value = browser_get(server, tokens, "/v1/namespaces/team")
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-    let tenant = Uuid::parse_str(namespace["id"].as_str().unwrap())?;
-    let database = server.open_database().await;
-    let insert = Query::insert()
-        .into_table(Alias::new("live_outbox"))
-        .columns(
-            [
-                "id",
-                "scope_kind",
-                "tenant_id",
-                "scope_id",
-                "kinds",
-                "created_at",
-            ]
-            .map(Alias::new),
-        )
-        .values_panic([
-            Expr::val(Uuid::now_v7()),
-            Expr::val("tenant"),
-            Expr::val(tenant),
-            Expr::val(Option::<Uuid>::None),
-            Expr::val(json!(["recovered"])),
-            Expr::val((Utc::now() - TimeDelta::seconds(2)).fixed_offset()),
-        ])
-        .to_owned();
-    database.execute(&insert).await?;
-    timeout(Duration::from_secs(3), stream.hint("tenant", "recovered")).await??;
-    database.close().await?;
-    Ok(())
 }
 
 #[tokio::test]

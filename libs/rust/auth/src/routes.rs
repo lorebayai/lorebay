@@ -75,6 +75,18 @@ where
         .route("/sign-in", delete(person_sign_in::log_out))
         .layer(idempotency_layer())
         .merge(renewal_routes())
+        .merge(agent_sign_in_routes())
+}
+
+fn agent_sign_in_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new().route(
+        "/namespaces/{namespace}/agents/{agent}/sign-ins",
+        get(agents::list_agent_sign_ins),
+    )
 }
 
 fn renewal_routes<S>() -> Router<S>

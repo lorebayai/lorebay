@@ -19,6 +19,7 @@ use crate::me::{self, namespaces};
         agents::list,
         agents::read,
         agents::prompt,
+        agents::list_agent_sign_ins,
         agents::list_sign_ins,
         agents::read_sign_in,
         agents::disconnect,
