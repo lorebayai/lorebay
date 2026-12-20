@@ -1,21 +1,22 @@
 use std::net::IpAddr;
 
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{TenantError, TenantSlug, tenant_slug_availability};
 use lorebay_database::begin_read;
-use lorebay_http::{ClientIp, feature_unsupported, validation_failed};
-use lorebay_problem::{ErrorCode, InvalidField, Problem, ProblemDocument};
+use lorebay_http::{ClientIp, check_idempotency_headers, feature_unsupported, validation_failed};
+use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use lorebay_types::{Secret, Surface};
 use sea_orm::{DbErr, SqlErr};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::sessions::{CreateSessionResponse, device_headers};
+use crate::bot_check::verify_bot_check;
 use crate::database_accounts::{password_rule, prepare_password};
 use crate::domain::profile::{validate_name, validate_time_zone};
 use crate::domain::session::retry_at;
@@ -95,23 +96,9 @@ pub(crate) async fn create(
     Extension(ClientIp(address)): Extension<ClientIp>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
-    let released = &state.library.settings().released;
-    if !released.contains(Surface("sign_in")) && !released.contains(Surface("sign_up")) {
-        return Err(feature_unsupported("sign_in").into());
-    }
     let headers = request.headers().clone();
-    let request: CreateAccountRequest = read_json(request, &state).await?;
-    let surface = if request.code.is_some() {
-        "sign_in"
-    } else {
-        "sign_up"
-    };
-    if !released.contains(Surface(surface)) {
-        return Err(feature_unsupported(surface).into());
-    }
-    require_database_sign_up(&state)?;
+    let request = read_sign_up_request(&state, address, &headers, request).await?;
     let code = request.code.as_ref().ok_or_else(sign_up_not_allowed)?;
-    verify_bot_check(&state, request.bot_check.as_ref(), address).await?;
     limit_sign_up(&state, address).await?;
 
     let code_hash = state
@@ -150,6 +137,37 @@ pub(crate) async fn create(
         }),
     )
         .into_response())
+}
+
+async fn read_sign_up_request(
+    state: &AuthState,
+    address: IpAddr,
+    headers: &HeaderMap,
+    request: Request,
+) -> Result<CreateAccountRequest, AuthProblem> {
+    let released = &state.library.settings().released;
+    if !released.contains(Surface("sign_in")) && !released.contains(Surface("sign_up")) {
+        return Err(feature_unsupported("sign_in").into());
+    }
+    let checks_bots = state.bot_check.capabilities().provider.is_some();
+    if !checks_bots {
+        check_idempotency_headers(headers)?;
+    }
+    let request: CreateAccountRequest = read_json(request, state).await?;
+    let surface = if request.code.is_some() {
+        "sign_in"
+    } else {
+        "sign_up"
+    };
+    if !released.contains(Surface(surface)) {
+        return Err(feature_unsupported(surface).into());
+    }
+    require_database_sign_up(state)?;
+    if checks_bots {
+        verify_bot_check(state, request.bot_check.as_ref(), Some(address)).await?;
+        check_idempotency_headers(headers)?;
+    }
+    Ok(request)
 }
 
 fn require_database_sign_up(state: &AuthState) -> Result<(), AuthProblem> {
@@ -290,37 +308,6 @@ fn email_in_use() -> InvalidField {
         .detail("An account already uses this address.")
         .build()
 }
-
-async fn verify_bot_check(
-    state: &AuthState,
-    token: Option<&Secret<String>>,
-    address: IpAddr,
-) -> Result<(), AuthProblem> {
-    if state.bot_check.capabilities().provider.is_none() {
-        return Ok(());
-    }
-    if let Some(token) = token
-        && !token.expose().is_empty()
-        && matches!(
-            state.bot_check.verify(token.expose(), Some(address)).await,
-            Ok(true)
-        )
-    {
-        return Ok(());
-    }
-    Err(Problem::builder()
-        .code(BOT_CHECK_FAILED)
-        .detail("We couldn't finish the security check. Your details are kept.")
-        .build()
-        .into())
-}
-
-const BOT_CHECK_FAILED: ErrorCode = ErrorCode {
-    code: "bot_check.failed",
-    status: 422,
-    title: "Security check failed",
-    exit_code: 2,
-};
 
 async fn limit_sign_up(state: &AuthState, address: IpAddr) -> Result<(), AuthProblem> {
     match check_rate_limit(

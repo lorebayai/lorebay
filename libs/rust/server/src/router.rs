@@ -24,7 +24,7 @@ use url::Url;
 use crate::bases::{base_authority, join, request_authority};
 use crate::discovery::DISCOVERY_PATH;
 use crate::release_gate::{
-    gate, gate_entry_comments, gate_method, gate_methods, gate_notification_settings,
+    gate, gate_any, gate_entry_comments, gate_method, gate_methods, gate_notification_settings,
     gate_other_session,
 };
 use crate::signature::{apply_signature, apply_signed_limits};
@@ -99,6 +99,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     NAMESPACES,
     "/v1/me/profile",
     "/v1/me/account",
+    "/v1/me/bot-checks",
     "/v1/me/notification-settings",
     "/v1/me/sessions",
     "/v1/me/cli-steps",
@@ -506,7 +507,7 @@ fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
 
 // Only the web calls these routes, so their problems carry no `exit_code`.
 fn internal_auth_routes(state: &AppState) -> Router<AppState> {
-    Router::new()
+    bot_check_routes(state)
         .route(
             "/v1/me/account",
             lorebay_auth::create_account_route().layer(map_response(omit_exit_codes)),
@@ -566,6 +567,16 @@ fn verified_internal_routes(
         "/v1",
         without_exit_codes(gate(routes, state, surface, Some(WEB_API_SURFACE))),
     )
+}
+
+fn bot_check_routes(state: &AppState) -> Router<AppState> {
+    without_exit_codes(gate_any(
+        Router::new().route("/v1/me/bot-checks", lorebay_auth::bot_check_route()),
+        state,
+        &[Surface("sign_in"), Surface("sign_up"), Surface("recovery")],
+        Surface("sign_in"),
+        None,
+    ))
 }
 
 fn browser_session_routes(state: &AppState, listener: Listener) -> Router<AppState> {

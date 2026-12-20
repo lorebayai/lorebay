@@ -416,6 +416,28 @@ async fn check_host_refusals(
         .await
         .unwrap();
     let request = || sign_up_request(client, format!("http://{api}/v1/me/account"));
+    let mut code_free = sign_up_body(link, "invited", "invited@example.com");
+    code_free.as_object_mut().unwrap().remove("code");
+    for token in [None, Some("refused")] {
+        if let Some(token) = token {
+            code_free["bot_check"] = json!(token);
+        }
+        let response = request()
+            .header("Idempotency-Key", "invalid")
+            .json(&code_free)
+            .send()
+            .await
+            .unwrap();
+        assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "bot_check.failed",
+        )
+        .await;
+    }
+    code_free["bot_check"] = json!("accepted");
+    let response = request().json(&code_free).send().await.unwrap();
+    assert_problem(response, StatusCode::FORBIDDEN, "sign_up.not_allowed").await;
     for token in [None, Some("refused"), Some("unavailable")] {
         let mut body = sign_up_body(link, "invited", "invited@example.com");
         if let Some(token) = token {

@@ -2972,11 +2972,13 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "typed-builder",
  "unicode-normalization",
  "url",
  "utoipa",
  "uuid",
+ "wiremock",
  "zeroize",
 ]
 

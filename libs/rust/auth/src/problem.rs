@@ -143,6 +143,21 @@ impl From<Problem> for AuthProblem {
     }
 }
 
+pub(crate) const BOT_CHECK_FAILED: ErrorCode = ErrorCode {
+    code: "bot_check.failed",
+    status: 422,
+    title: "Security check failed",
+    exit_code: 2,
+};
+
+pub(crate) fn bot_check_failed() -> AuthProblem {
+    Problem::builder()
+        .code(BOT_CHECK_FAILED)
+        .detail("We couldn't finish the security check. Your details are kept.")
+        .build()
+        .into()
+}
+
 impl From<AccessError> for AuthProblem {
     fn from(error: AccessError) -> Self {
         match error {

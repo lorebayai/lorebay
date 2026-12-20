@@ -257,6 +257,15 @@ export const getSetupLink = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const verifyBotCheck = {
+  method: "POST",
+  path: "/v1/me/bot-checks",
+  input: z.object({ bot_check: z.string().optional() }),
+  answer: z.object({ outcome: done }),
+  surface: "sign_in",
+  caller: "signed_out",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export const createRecoveryLink = {
   method: "POST",
   path: "/v1/me/recovery-links",

@@ -4,10 +4,10 @@ use axum::extract::{OptionalFromRequestParts, Request};
 use axum::middleware::{FromFnLayer, Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
-use http::Method;
 use http::header::{GetAll, HeaderValue};
 use http::request::Parts;
-use lorebay_problem::InvalidField;
+use http::{HeaderMap, Method};
+use lorebay_problem::{InvalidField, Problem};
 use uuid::{Uuid, Variant, Version};
 
 use crate::{ProblemResponse, validation_failed};
@@ -93,16 +93,34 @@ fn check_keys(mut request: Request, next: Next) -> BoxFuture<'static, Response> 
 }
 
 fn check_headers(request: &mut Request) -> Result<(), ProblemResponse> {
-    if let Some(key) = parse_header(
-        request.headers().get_all(IDEMPOTENCY_KEY_HEADER),
+    let (key, item) =
+        check_idempotency_headers(request.headers()).map_err(ProblemResponse::from)?;
+    if let Some(key) = key {
+        request.extensions_mut().insert(key);
+    }
+    if let Some(item) = item {
+        request.extensions_mut().insert(item);
+    }
+    Ok(())
+}
+
+/// Checks the format of the idempotency headers without claiming or recording a write.
+#[expect(
+    clippy::result_large_err,
+    reason = "callers turn the shared problem into their listener's response type"
+)]
+pub fn check_idempotency_headers(
+    headers: &HeaderMap,
+) -> Result<(Option<IdempotencyKey>, Option<IdempotencyItem>), Problem> {
+    let key = parse_header(
+        headers.get_all(IDEMPOTENCY_KEY_HEADER),
         "Idempotency-Key",
         "Send a UUIDv7 as the Idempotency-Key.",
         IdempotencyKey::parse,
-    )? {
-        request.extensions_mut().insert(key);
-    }
-    if let Some(item) = parse_header(
-        request.headers().get_all(IDEMPOTENCY_ITEM_HEADER),
+    )
+    .map_err(|field| validation_failed(vec![field]))?;
+    let item = parse_header(
+        headers.get_all(IDEMPOTENCY_ITEM_HEADER),
         "Idempotency-Item",
         "Send the item's index as the Idempotency-Item.",
         |value| {
@@ -115,10 +133,9 @@ fn check_headers(request: &mut Request) -> Result<(), ProblemResponse> {
                 .filter(|&item| item < ITEM_INDEX_LIMIT)
                 .map(IdempotencyItem)
         },
-    )? {
-        request.extensions_mut().insert(item);
-    }
-    Ok(())
+    )
+    .map_err(|field| validation_failed(vec![field]))?;
+    Ok((key, item))
 }
 
 fn parse_header<T>(
@@ -126,7 +143,7 @@ fn parse_header<T>(
     field: &'static str,
     detail: &'static str,
     parse: impl FnOnce(&str) -> Option<T>,
-) -> Result<Option<T>, ProblemResponse> {
+) -> Result<Option<T>, InvalidField> {
     let mut values = values.iter();
     match (values.next(), values.next()) {
         (None, _) => Ok(None),
@@ -140,13 +157,10 @@ fn parse_header<T>(
     }
 }
 
-fn invalid_header(field: &'static str, detail: &'static str) -> ProblemResponse {
-    validation_failed(vec![
-        InvalidField::builder()
-            .field(field)
-            .code("invalid_format")
-            .detail(detail)
-            .build(),
-    ])
-    .into()
+fn invalid_header(field: &'static str, detail: &'static str) -> InvalidField {
+    InvalidField::builder()
+        .field(field)
+        .code("invalid_format")
+        .detail(detail)
+        .build()
 }

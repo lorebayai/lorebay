@@ -33,6 +33,20 @@ pub(crate) fn gate(
         .layer(from_fn_with_state(settings, check))
 }
 
+pub(crate) fn gate_any(
+    router: Router<AppState>,
+    state: &AppState,
+    surfaces: &[Surface],
+    fallback: Surface,
+    verifier: Option<Surface>,
+) -> Router<AppState> {
+    let released = Released::from_ref(state);
+    if surfaces.iter().any(|&surface| released.contains(surface)) {
+        return router;
+    }
+    gate(router, state, fallback, verifier)
+}
+
 pub(crate) fn gate_method(
     router: MethodRouter<AppState>,
     state: &AppState,

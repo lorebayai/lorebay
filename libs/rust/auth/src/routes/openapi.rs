@@ -3,8 +3,8 @@ use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
 use super::{
-    accounts, agents, authorization, cli_steps, device_sign_in, people, person_sign_in, sessions,
-    setup_links, username, users,
+    accounts, agents, authorization, bot_checks, cli_steps, device_sign_in, people, person_sign_in,
+    sessions, setup_links, username, users,
 };
 use crate::me::{self, namespaces};
 
@@ -34,6 +34,7 @@ use crate::me::{self, namespaces};
         agents::decline,
         sessions::create,
         accounts::create,
+        bot_checks::verify,
         sessions::refresh,
         setup_links::read,
         setup_links::create_confirm_link,

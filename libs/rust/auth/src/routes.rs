@@ -218,6 +218,7 @@ where
 mod accounts;
 mod agents;
 mod authorization;
+mod bot_checks;
 mod cli_steps;
 mod device_sign_in;
 mod openapi;
@@ -234,7 +235,7 @@ where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    post(accounts::create).layer(idempotency_layer())
+    post(accounts::create)
 }
 
 /// Internal password sign-in POST, for Hosts sharing its path with session reads.
@@ -243,5 +244,14 @@ where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    post(sessions::create).layer(idempotency_layer())
+    post(sessions::create)
+}
+
+/// Internal verification POST for signed-out account flows.
+pub fn bot_check_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    post(bot_checks::verify).layer(idempotency_layer())
 }

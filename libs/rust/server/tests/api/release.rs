@@ -1344,6 +1344,7 @@ async fn assert_release_documents() {
         json!({"notifications":false,"unsubscribe":false}),
         json!({"sign_in":false}),
         json!({"sign_in":false,"sign_up":false}),
+        json!({"sign_in":false,"sign_up":false,"recovery":false}),
         json!({"sign_in_security":false}),
         json!({"sign_in":false,"sign_in_security":false}),
         json!({"web_api":false,"sign_in":false}),
@@ -1703,6 +1704,7 @@ patch /v1/me/notification-settings web_api,notifications|unsubscribe public emai
 get /v1/me/profile web_api,profile public
 patch /v1/me/profile web_api,profile public
 post /v1/me/account sign_in|sign_up internal-only
+post /v1/me/bot-checks sign_in|sign_up|recovery internal-only
 get /v1/me/sessions web_api,sign_in_security public
 delete /v1/me/sessions/{session} web_api,sign_in,sign_in_security public
 post /v1/me/sessions sign_in internal

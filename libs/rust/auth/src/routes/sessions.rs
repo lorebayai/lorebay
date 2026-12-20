@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_core::CallerError;
-use lorebay_http::{ApiTime, ClientIp, malformed};
+use lorebay_http::{ApiTime, ClientIp, check_idempotency_headers, malformed};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use utoipa::ToSchema;
 
 use super::present_field;
 use crate::AuthState;
+use crate::bot_check::verify_bot_check;
 use crate::caller::bearer;
 use crate::domain::person_sign_in::{self, Tokens};
 use crate::domain::session::{
@@ -35,6 +36,10 @@ const PASSWORD_METHOD: &str = "password";
 pub(crate) struct CreateSessionRequest {
     #[serde(flatten)]
     extra: BTreeMap<String, Value>,
+    /// Challenge token for password sign-in when the server enables bot checks.
+    #[serde(default, deserialize_with = "present_field")]
+    #[schema(value_type = Option<String>)]
+    bot_check: Option<Secret<Value>>,
     /// Challenge from the Web API's fresh sign-in refusal.
     #[serde(default, deserialize_with = "present_field")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1, max_length = 2048)]
@@ -164,7 +169,7 @@ impl From<HostedSessionError> for AuthProblem {
         (status = 403, description = "sign_up.not_allowed; sign_up.provider_email_unverified", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed, including a fresh_challenge that is not a string of 1 to 2048 bytes", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "bot_check.failed; validation.failed, including a fresh_challenge that is not a string of 1 to 2048 bytes", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.locked. retry_at gives the time password sign-in can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
         ),
@@ -180,8 +185,28 @@ pub(crate) async fn create(
     headers: HeaderMap,
     request: Request,
 ) -> Result<Response, AuthProblem> {
-    let device = device_headers(&headers)?;
-    let request: CreateSessionRequest = read_json(request, &state).await?;
+    let checks_bots = state.bot_check.capabilities().provider.is_some();
+    let (request, device) = if checks_bots {
+        let request: CreateSessionRequest = read_json(request, &state).await?;
+        if request.method == PASSWORD_METHOD {
+            let token = request
+                .bot_check
+                .as_ref()
+                .map(Secret::expose)
+                .filter(|value| !value.is_null())
+                .map(|value| {
+                    password_field(Some(value)).map(|token| Secret::from(token.to_owned()))
+                })
+                .transpose()?;
+            verify_bot_check(&state, token.as_ref(), Some(address)).await?;
+        }
+        check_idempotency_headers(&headers)?;
+        (request, device_headers(&headers)?)
+    } else {
+        check_idempotency_headers(&headers)?;
+        let device = device_headers(&headers)?;
+        (read_json(request, &state).await?, device)
+    };
     let fresh_challenge = request
         .fresh_challenge
         .as_ref()
@@ -199,6 +224,9 @@ pub(crate) async fn create(
             }
             if let Some(field) = request.extra.keys().next() {
                 return Err(unaccepted_field(field));
+            }
+            if !checks_bots {
+                password_field(request.bot_check.as_ref().map(Secret::expose))?;
             }
             create_password(
                 &state,
@@ -278,8 +306,9 @@ async fn create_hosted(
     let forbidden = request
         .extra
         .keys()
-        .next()
         .map(String::as_str)
+        .chain(request.bot_check.is_some().then_some("bot_check"))
+        .min()
         .or(request.login.is_some().then_some("login"))
         .or(request.password.is_some().then_some("password"));
     if let Some(field) = forbidden {

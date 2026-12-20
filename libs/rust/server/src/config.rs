@@ -53,6 +53,7 @@ pub struct ServerConfig {
     #[serde(deserialize_with = "release_overrides")]
     pub release: BTreeMap<String, bool>,
     pub identity: lorebay_auth::Config,
+    pub bot_check: lorebay_auth::BotCheckConfig,
     #[serde(skip)]
     pub core: lorebay_core::Config,
     pub http: lorebay_http::Config,

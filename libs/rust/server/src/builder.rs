@@ -112,7 +112,6 @@ impl Server {
             config.storage.path = Some(config.data_directory.join("blobs"));
         }
         let mut parts = Parts::default();
-        parts.insert(default_bot_check(&config.identity));
         parts.insert(default_entitlements(AuditLog::from(config.audit)));
         parts.insert(default_key_provider(&config.storage));
         parts.insert(default_notifier(&config.notifier));
@@ -313,7 +312,7 @@ impl ServerBuilder {
         self
     }
 
-    /// Supplies the bot check used for account creation and advertised in discovery.
+    /// Overrides the configured bot check for signed-out account flows and discovery.
     pub fn bot_check(mut self, bot_check: Arc<dyn BotCheck>) -> Self {
         self.parts.insert(bot_check);
         self
@@ -467,6 +466,7 @@ impl ServerBuilder {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
         self.emit_startup_diagnostics();
+        self.load_bot_check();
         let unsubscribe_keys = match UnsubscribeKeys::from_config(&self.config.notifications) {
             Ok(keys) => keys,
             Err(error) => {
@@ -533,6 +533,12 @@ impl ServerBuilder {
         self.parts.insert(reader);
         self.parts.insert(Arc::new(types));
         Ok(())
+    }
+
+    fn load_bot_check(&mut self) {
+        if self.parts.get::<Arc<dyn BotCheck>>().is_none() {
+            self.parts.insert(default_bot_check(&self.config.bot_check));
+        }
     }
 
     /// Registers every change consumer and the wake they share; returns the log consumers' jobs and the wake's.
@@ -961,6 +967,7 @@ type Initializer = Box<dyn FnOnce(&AppState) -> Result<()> + Send + Sync>;
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.identity.clone());
+    parts.insert(config.bot_check.clone());
     parts.insert(
         lorebay_auth::AgentSignInTimers::builder()
             .unused(config.timers.sign_in_unused)
