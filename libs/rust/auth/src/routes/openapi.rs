@@ -52,6 +52,7 @@ use crate::me::{self, namespaces};
         authorization::create_sign_in,
     ),
     components(schemas(
+        people::RemovePersonRequest,
         agents::PersonalContextDeliveryResponse,
         agents::PersonalContextWriterResponse,
         agents::PersonalContextVendorResponse,

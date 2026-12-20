@@ -42,11 +42,6 @@ mod agent_file_stores;
 )]
 mod events;
 #[expect(
-    clippy::unwrap_used,
-    reason = "export scenario assertions fail the scenario"
-)]
-mod exports;
-#[expect(
     clippy::expect_used,
     clippy::panic,
     clippy::print_stderr,

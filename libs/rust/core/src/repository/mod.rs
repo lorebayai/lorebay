@@ -2,10 +2,27 @@ use std::collections::{BTreeMap, HashMap};
 
 use sea_orm::sea_query::{CaseStatement, Expr, IntoColumnRef};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Select,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Select,
 };
 use uuid::Uuid;
+
+#[derive(Clone, Copy)]
+pub(crate) enum DepartureSpaces<'a> {
+    Selected(&'a [Uuid]),
+    Tenant(Uuid, Option<Uuid>),
+}
+
+impl DepartureSpaces<'_> {
+    fn filter(self, tenant_id: impl ColumnTrait, space_id: impl ColumnTrait) -> Condition {
+        match self {
+            Self::Selected(spaces) => Condition::all().add(space_id.is_in(spaces.iter().copied())),
+            Self::Tenant(tenant, space) => Condition::all()
+                .add(tenant_id.eq(tenant))
+                .add_option(space.map(|id| space_id.eq(id))),
+        }
+    }
+}
 
 fn grouped_reason(
     id: impl ColumnTrait,

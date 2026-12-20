@@ -1818,7 +1818,7 @@ async fn run_remove_person_and_end_sessions(
         .await?;
         let (a1, p1, b1) = (auth.clone(), path.to_owned(), bearer.to_owned());
         let remove = tokio::spawn(async move {
-            auth_request(&a1, Method::DELETE, &p1, json!({}), Some(&b1)).await
+            auth_request(&a1, Method::DELETE, &p1, json!({"confirm":true}), Some(&b1)).await
         });
         wait_for_database_lock_waiters(auth.database.connection(), 1, |w| {
             w[0].contains("person_sign_in")
@@ -1849,8 +1849,9 @@ async fn run_remove_person_and_end_sessions(
         end_sessions.await??;
     } else {
         let inbound = AccountInbound::new(auth.clone());
+        let confirm = json!({"confirm":true});
         let (remove_res, end_res) = tokio::join!(
-            auth_request(auth, Method::DELETE, path, json!({}), Some(bearer)),
+            auth_request(auth, Method::DELETE, path, confirm, Some(bearer)),
             inbound.delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere),
         );
         assert!(matches!(
@@ -3013,7 +3014,7 @@ async fn assert_invitation_existing(
             auth,
             Method::DELETE,
             &format!("/namespaces/{slug}/people/{}", added.id),
-            Value::Null,
+            json!({"confirm":true}),
             Some(browser),
         )
         .await?,
@@ -3395,7 +3396,7 @@ async fn apply_invitation_admin_change(
                 "/namespaces/{}/people/{}",
                 invitation.namespace, invitation.caller.person_id
             ),
-            Value::Null,
+            json!({"confirm":true}),
             Some(browser),
         )
         .await?,
@@ -3630,7 +3631,7 @@ async fn assert_org_restore(
             auth,
             Method::DELETE,
             &format!("/namespaces/org-a/people/{}", added.id),
-            Value::Null,
+            json!({"confirm":true}),
             Some(browser),
         )
         .await?,
@@ -5626,7 +5627,14 @@ async fn race_removal_before_cancel(
         cli.to_owned(),
     );
     let remove = tokio::spawn(async move {
-        auth_request(&a1, Method::DELETE, &p_del, json!({}), Some(&b_cli)).await
+        auth_request(
+            &a1,
+            Method::DELETE,
+            &p_del,
+            json!({"confirm":true}),
+            Some(&b_cli),
+        )
+        .await
     });
     wait_for_database_lock_waiters(observer, 1, |w| w[0].contains("account_person")).await?;
     let k_race = Uuid::now_v7().to_string();

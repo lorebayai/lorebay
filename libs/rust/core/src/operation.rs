@@ -742,6 +742,7 @@ impl LibraryState {
             progress: WriteProgress::Empty,
             caller: None,
             caller_policy_asked: None,
+            person_removal_allowed: None,
             task_operation: None,
             current_operation: None,
             planned_space: None,
@@ -995,6 +996,37 @@ impl LibraryState {
         check_agent_in_space(self, transaction, call).await
     }
 
+    /// Checks the caller policy for a write preview inside the caller's read snapshot.
+    pub async fn allow_write_caller_policy(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+        operation: WriteOperation,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        self.allow_call(
+            transaction,
+            &CallContext {
+                caller,
+                operation: CallOperation::Write(operation),
+                target: CallTarget::None,
+                space: None,
+                person_add: (operation == WriteOperation::AddPerson)
+                    .then_some(PersonAddVia::Caller),
+                new_agent: false,
+            },
+        )
+        .await
+    }
+
+    /// Reads the server's preview in the supplied snapshot, including for operations it always allows.
+    pub async fn preview_entitlements(
+        &self,
+        transaction: &DatabaseTransaction,
+        ask: &WriteAsk<'_>,
+    ) -> InterfaceResult<Preview> {
+        self.entitlements.preview(&transaction.into(), ask).await
+    }
+
     /// Repeats Host policy within a read that already checked this caller's agent-space access.
     pub(crate) async fn allow_caller_policy(
         &self,
@@ -1125,6 +1157,7 @@ pub struct Write<'a> {
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
+    person_removal_allowed: Option<(Caller, String)>,
     task_operation: Option<WriteOperation>,
     current_operation: Option<WriteOperation>,
     planned_space: Option<Option<Uuid>>,
@@ -1368,6 +1401,7 @@ impl Write<'_> {
             _ => (operation == WriteOperation::AddPerson).then_some(PersonAddVia::Caller),
         };
         let asked = self.caller_policy_asked.take();
+        let removal_allowed = self.take_person_removal_approval(caller, operation, target, subject);
         self.begin(Some(caller))?;
         self.task_operation = Some(operation);
         self.current_operation = Some(operation);
@@ -1394,7 +1428,7 @@ impl Write<'_> {
                 return Ok(Err(refused));
             }
         }
-        let entitled = if operation == WriteOperation::RestoreSpace {
+        let entitled = if operation == WriteOperation::RestoreSpace || removal_allowed {
             // Restore asks after the Owner check and only when it would change the space.
             Ok(())
         } else {
@@ -1597,6 +1631,49 @@ impl Write<'_> {
             .await
     }
 
+    fn take_person_removal_approval(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        target: CallTarget<'_>,
+        subject: Option<WriteSubject<'_>>,
+    ) -> bool {
+        let removal = self.person_removal_allowed.take();
+        operation == WriteOperation::RemovePerson
+            && target == CallTarget::None
+            && removal.is_some_and(|(who, id)| {
+                who == *caller
+                    && matches!(subject, Some(WriteSubject::Person(person)) if person == id)
+            })
+    }
+
+    /// Checks removal Entitlements before credential changes, with caller policy already allowed.
+    pub async fn allow_person_removal(
+        &mut self,
+        caller: &Caller,
+        id: &str,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        anyhow::ensure!(
+            self.person_removal_allowed.is_none()
+                && self.caller_policy_asked.as_ref().is_some_and(|asked| {
+                    asked.caller == *caller && asked.operation == WriteOperation::RemovePerson
+                }),
+            "Removal must be authorized once after the caller policy"
+        );
+        let allowed = self
+            .allow_write(
+                caller,
+                WriteOperation::RemovePerson,
+                None,
+                Some(WriteSubject::Person(id)),
+            )
+            .await?;
+        if allowed.is_ok() {
+            self.person_removal_allowed = Some((caller.clone(), id.to_owned()));
+        }
+        Ok(allowed)
+    }
+
     async fn allow_write(
         &self,
         caller: &Caller,
@@ -1621,10 +1698,7 @@ impl Write<'_> {
         &self,
         ask: &WriteAsk<'_>,
     ) -> InterfaceResult<Preview> {
-        self.state
-            .entitlements
-            .preview(&self.transaction.into(), ask)
-            .await
+        self.state.preview_entitlements(self.transaction, ask).await
     }
 
     pub(crate) async fn allow_server_write(
@@ -1658,6 +1732,7 @@ impl Write<'_> {
 
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         self.caller_policy_asked = None;
+        self.person_removal_allowed = None;
         self.deferred_agent_write_limit = None;
         self.unchanged_person = None;
         self.join_new_agent = false;

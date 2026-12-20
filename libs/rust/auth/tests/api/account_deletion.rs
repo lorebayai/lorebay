@@ -27,7 +27,6 @@ use lorebay_core::{
     set_personal_context, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
-use lorebay_problem::ExitCodes;
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
@@ -1950,7 +1949,7 @@ impl Entitlements for PeopleEntitlements {
     ) -> BoxFuture<'a, Result<Preview>> {
         Box::pin(async move {
             Ok(Preview {
-                lines: Vec::new(),
+                lines: vec!["The server records this departure.".to_owned()],
                 refusal: self.refusal(connection, ask).await?,
             })
         })
@@ -2027,12 +2026,37 @@ impl PeopleEntitlements {
                 person: person.to_owned(),
                 role,
             });
-        Ok(self.refusal.map(|kind| Refusal {
+        let refusal = if ask.operation == WriteOperation::RemovePerson
+            && self.refusal.is_some()
+            && !caller_has_unended_sign_in(connection, caller).await?
+        {
+            None
+        } else {
+            self.refusal
+        };
+        Ok(refusal.map(|kind| Refusal {
             kind,
             code: "test.people_refused",
             sentence: "People change refused by entitlements.".to_owned(),
         }))
     }
+}
+
+async fn caller_has_unended_sign_in(
+    connection: &impl ConnectionTrait,
+    caller: &Caller,
+) -> Result<bool> {
+    let session = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("person_sign_in"))
+        .and_where(Expr::col(Alias::new("tenant_id")).eq(Uuid::parse_str(&caller.tenant_id)?))
+        .and_where(Expr::col(Alias::new("account_id")).eq(Uuid::parse_str(
+            caller.account_id.as_deref().context("removal account")?,
+        )?))
+        .and_where(Expr::col(Alias::new("ended_at")).is_null())
+        .limit(1)
+        .to_owned();
+    Ok(connection.query_one(&session).await?.is_some())
 }
 
 async fn org_person_caller(state: &AuthState, bearer: &str, slug: &str) -> Result<Caller> {
@@ -2251,7 +2275,7 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
                     &state_bg,
                     Method::DELETE,
                     &path,
-                    json!({}),
+                    json!({"confirm":true}),
                     Some(&alice_bearer),
                 )
                 .await?;
@@ -2287,23 +2311,45 @@ async fn assert_remove_refusals(
     ] {
         let port = Arc::new(PeopleEntitlements::new(Some(kind)));
         let refused_state = harness.with_entitlements(state, port.clone())?;
-        let response = auth_request(
-            &refused_state,
-            Method::DELETE,
-            &format!("/namespaces/org-a/people/{alice_person}"),
-            json!({}),
-            Some(token(&alice.cli)?),
+        let path = format!("/namespaces/org-a/people/{alice_person}");
+        let bearer = Some(token(&alice.cli)?);
+        let preview = response_json(
+            auth_request(
+                &refused_state,
+                Method::DELETE,
+                &path,
+                json!({"confirm":false}),
+                bearer,
+            )
+            .await?,
+            StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await?;
-        let body = response_json(response, status).await?;
+        let body = response_json(
+            auth_request(
+                &refused_state,
+                Method::DELETE,
+                &path,
+                json!({"confirm":true}),
+                bearer,
+            )
+            .await?,
+            status,
+        )
+        .await?;
         assert_eq!(body["code"], "test.people_refused");
         assert_eq!(body["detail"], "People change refused by entitlements.");
         assert_eq!(body["status"], status.as_u16());
         assert!(verify_token(parts, token(&alice.cli)?).await?.is_some());
         assert!(resolve_agent(parts, token(&alice.agent)?).await?.is_some());
-        let caller = org_person_caller(state, token(&alice.cli)?, "org-a").await?;
-        let person = alice_person.to_string();
-        assert_eq!(body, remove_preview(&port, state, &caller, &person).await?);
+        assert_removal_refusal_preview(&preview, &body)?;
+        assert_eq!(
+            port.asks()
+                .iter()
+                .map(|ask| ask.person.clone())
+                .collect::<Vec<_>>(),
+            [alice_person.to_string(), alice_person.to_string()]
+        );
         assert!(
             harness
                 .snapshot_records()
@@ -2316,30 +2362,16 @@ async fn assert_remove_refusals(
     Ok(())
 }
 
-async fn remove_preview(
-    port: &PeopleEntitlements,
-    state: &AuthState,
-    caller: &Caller,
-    person: &str,
-) -> Result<Value> {
-    let ask = WriteAsk {
-        operation: WriteOperation::RemovePerson,
-        caller: Some(caller),
-        space_id: None,
-        subject: Some(WriteSubject::Person(person)),
-    };
-    let read = state.database.connection().begin().await?;
-    let preview = port.preview(&(&read).into(), &ask).await?;
-    let problem = CallerError::Refused(preview.refusal.context("removal refusal")?).problem();
+fn assert_removal_refusal_preview(preview: &Value, refusal: &Value) -> Result<()> {
+    let items = preview["preview"].as_array().context("removal preview")?;
+    assert_eq!(items[items.len() - 2], "The server records this departure.");
     assert_eq!(
-        port.asks()
-            .iter()
-            .map(|ask| ask.person.as_str())
-            .collect::<Vec<_>>(),
-        [person, person]
+        items.last(),
+        Some(&json!({
+            "kind":"refusal", "code":refusal["code"], "status":refusal["status"], "sentence":refusal["detail"]
+        }))
     );
-    read.commit().await?;
-    Ok(serde_json::to_value(problem.document(ExitCodes::Include))?)
+    Ok(())
 }
 
 async fn assert_admin_remove_person_interleaving() -> Result<()> {
@@ -2380,7 +2412,7 @@ async fn assert_admin_remove_person_interleaving() -> Result<()> {
                     &state_bg,
                     Method::DELETE,
                     &path,
-                    json!({}),
+                    json!({"confirm":true}),
                     Some(&bob_bearer),
                 )
                 .await?;

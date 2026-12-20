@@ -2478,7 +2478,7 @@ async fn assert_create_and_bind_connection_classification(
             accounts,
             Method::DELETE,
             &format!("/namespaces/org-a/people/{}", carol_person.person_id),
-            json!({}),
+            json!({"confirm":true}),
             Some(token(alice)?),
         )
         .await?,
@@ -3881,6 +3881,15 @@ async fn approve_agent_host_request(
     caller: &Caller,
     agent_id: &str,
 ) -> Result<DecidedRequest> {
+    let id = agent_host_request(library, caller, agent_id).await?;
+    approve_host_request(library, caller, &id).await
+}
+
+async fn agent_host_request(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    agent_id: &str,
+) -> Result<String> {
     let inbox = list_waiting_requests(
         library,
         caller,
@@ -3889,9 +3898,9 @@ async fn approve_agent_host_request(
         None,
     )
     .await?;
-    let host_req = inbox
+    Ok(inbox
         .items
-        .iter()
+        .into_iter()
         .find(|item| {
             item.kind == "approval"
                 && item
@@ -3900,9 +3909,7 @@ async fn approve_agent_host_request(
                     .is_some_and(|target| target.id == agent_id)
         })
         .context("host approval request")?
-        .id
-        .clone();
-    approve_host_request(library, caller, &host_req).await
+        .id)
 }
 
 struct JoinHold {
@@ -5513,7 +5520,7 @@ async fn approval_departures(
             &accounts,
             Method::DELETE,
             &format!("/namespaces/org-a/people/{}", carol_caller.person_id),
-            json!({}),
+            json!({"confirm":true}),
             Some(token(&carol)?),
         )
         .await?,
@@ -5538,6 +5545,90 @@ async fn approval_departures(
     );
     pending_host_self_departure(harness, auth, person, team).await?;
     lead_approval_departure(harness, auth, person, team).await
+}
+
+async fn pending_sponsor_departure(
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    owner: &Caller,
+    team: &lorebay_core::SpaceJoinPrompt,
+    tool: &Value,
+) -> Result<()> {
+    lorebay_core::add_space_member(
+        &auth.library,
+        owner,
+        &team.space.id,
+        "eve",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let dana = create_browser_session(auth, "dana").await?;
+    let approver = token_caller(auth, token(&dana)?, "org-a").await?;
+    let mut auth = auth.clone();
+    auth.people_source = lorebay_auth::PeopleSource::Accounts;
+    auth.library = join_hold_state(
+        harness,
+        &approver.person_id,
+        Some(&team.space.id),
+        "Soon departing waits for Host approval.",
+    )?;
+    let eve = create_browser_session(&auth, "eve").await?;
+    let bearer = token(&eve)?;
+    let sponsor = token_caller(&auth, bearer, "org-a").await?;
+    let consent = join_new_agent(
+        &auth,
+        token(tool)?,
+        (&team.space.id, &team.join_code),
+        "Soon departing",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let answer = confirm(&auth, bearer, &consent, "connect").await?;
+    let waiting = &answer["join"];
+    let agent = waiting["agent"]["id"].as_str().context("agent")?;
+    let lead_request = waiting["admission"]["request"]
+        .as_str()
+        .context("lead request")?;
+    let host_request = agent_host_request(&auth.library, &approver, agent).await?;
+    let path = format!("/namespaces/org-a/people/{}", sponsor.person_id);
+    assert_sponsored_join_withdrawal(&auth, (&path, bearer), agent).await?;
+    for (id, reader) in [(lead_request, owner), (host_request.as_str(), &approver)] {
+        let (request, _) = read_person_request_by_id(&auth.library, reader, id).await?;
+        assert_eq!(
+            request.details.status,
+            lorebay_core::PersonRequestStatus::Withdrawn
+        );
+    }
+    Ok(())
+}
+
+async fn assert_sponsored_join_withdrawal(
+    auth: &lorebay_auth::AuthState,
+    (path, bearer): (&str, &str),
+    agent: &str,
+) -> Result<()> {
+    let preview = auth_json(
+        auth,
+        (Method::DELETE, path),
+        json!({"confirm":false}),
+        Some(bearer),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    let entries = preview["preview"].as_array().context("removal preview")?;
+    assert!(entries.contains(&json!({
+        "kind":"agent","agent_id":agent,"agent_name":"Soon departing","tasks_canceled":0,
+        "planned_tasks_returned":0,"requests_withdrawn":2
+    })));
+    auth_json(
+        auth,
+        (Method::DELETE, path),
+        json!({"confirm":true}),
+        Some(bearer),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
 }
 
 async fn pending_host_self_departure(
@@ -5565,12 +5656,14 @@ async fn pending_host_self_departure(
     .await?;
     let mut accounts = auth.clone();
     accounts.people_source = lorebay_auth::PeopleSource::Accounts;
+    let path = format!("/namespaces/org-a/people/{}", caller.person_id);
+    assert_host_withdrawal_preview(&accounts, &path, token(&dana)?).await?;
     response_json(
         auth_request(
             &accounts,
             Method::DELETE,
-            &format!("/namespaces/org-a/people/{}", caller.person_id),
-            json!({}),
+            &path,
+            json!({"confirm":true}),
             Some(token(&dana)?),
         )
         .await?,
@@ -5593,6 +5686,32 @@ async fn pending_host_self_departure(
     assert_eq!(request.details.cause.as_deref(), Some("person_left"));
     assert_eq!(request.decided_by.as_deref(), Some("dana"));
     assert!(request.details.waits_on.is_none());
+    Ok(())
+}
+
+async fn assert_host_withdrawal_preview(
+    auth: &lorebay_auth::AuthState,
+    path: &str,
+    bearer: &str,
+) -> Result<()> {
+    let preview = response_json(
+        auth_request(
+            auth,
+            Method::DELETE,
+            path,
+            json!({"confirm":false}),
+            Some(bearer),
+        )
+        .await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    let items = preview["preview"].as_array().context("removal preview")?;
+    assert!(items.contains(
+        &json!({"kind":"withdrawn_requests","space_id":null,"space_name":null,"count":1})
+    ));
+    assert!(items.contains(&json!({"kind":"private_tasks","tasks_canceled":0,"planned_tasks_returned":0,"requests_withdrawn":1,"spaces":1})));
+    assert!(items.iter().all(|item| item["kind"] != "requests"));
     Ok(())
 }
 
@@ -5818,7 +5937,7 @@ async fn lead_approval_departure(
     }
     assert_eq!(start(auth, token(&tool)?, "").await?["agent"]["id"], id);
     assert!(sponsor.person_id != owner.person_id);
-    Ok(())
+    pending_sponsor_departure(harness, auth, &owner, team, &tool).await
 }
 
 #[expect(

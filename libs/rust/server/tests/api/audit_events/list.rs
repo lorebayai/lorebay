@@ -627,7 +627,7 @@ pub async fn assert_removed_person_history(world: &mut AuditedWorld, expected: &
             &format!("/api/v1/namespaces/team/people/{}", expected.carol_id),
         ),
         &world.alice,
-        Value::Null,
+        json!({"confirm":true}),
         200,
     )
     .await;

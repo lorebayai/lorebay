@@ -1,15 +1,27 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use sea_orm::{DatabaseTransaction, Set};
+use chrono::{DateTime, Utc};
+use sea_orm::{DatabaseTransaction, Set, prelude::DateTimeWithTimeZone};
 use uuid::Uuid;
 
-use crate::domain::agent_approval_departure::withdraw_host_joins;
-use crate::domain::request_routing::pass_ineligible_requests;
+use crate::domain::agent_approval_departure::{plan_host_join_withdrawals, withdraw_host_joins};
+use crate::domain::request_routing::{
+    SpacePassingCounts, pass_ineligible_requests, passing_request_groups,
+    preview_departure_handoffs, preview_recipients,
+};
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{member, space_person};
+use crate::domain::{
+    SponsoredDeparturePreview, effectively_pending_ids, preview_org_sponsored_agent_departures,
+};
+use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
-use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
-use crate::{SpaceEntry, SpaceRole, Write, WriteOperation, end_sponsored_agent_work, open_space};
+use crate::repository::{
+    MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
+};
+use crate::{
+    AgentRemovalPreview, Caller, LibraryState, PreviewPerson, SpaceEntry, SpaceRole, Write,
+    WriteOperation, end_sponsored_agent_work, open_space,
+};
 
 use super::PersonMemberRoles;
 
@@ -31,30 +43,9 @@ pub(crate) async fn depart_memberships(
     }
     // Discovery supplies lock IDs only; promotion uses the membership state after those locks.
     memberships = repository.memberships(person).await?;
-    let people = PersonRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .all(tenant)
-        .await?;
     let roster = repository.active_in_spaces(tenant, &spaces).await?;
-    let mut promotions = Vec::new();
-    for departing in &memberships {
-        if departing.role != "owner" {
-            continue;
-        }
-        let roster: Vec<_> = roster
-            .iter()
-            .filter(|member| member.space_id == departing.space_id)
-            .collect();
-        let Some(successors) = successor_people(&roster, &people, departing.account_id) else {
-            continue;
-        };
-        promotions.extend(
-            successors
-                .into_iter()
-                .map(|successor| (departing.space_id, successor)),
-        );
-    }
+    let (promotions, people) =
+        planned_owner_promotions(write.transaction(), tenant, &memberships, &roster).await?;
     assign_owners(write, tenant, &promotions, &roster, &people).await?;
     let effects = end_sponsored_agent_work(
         write,
@@ -75,6 +66,304 @@ pub(crate) async fn depart_memberships(
     )
     .await?;
     Ok(effects)
+}
+
+async fn planned_owner_promotions(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    memberships: &[member::Model],
+    roster: &[member::Model],
+) -> anyhow::Result<(Vec<(Uuid, Uuid)>, Vec<space_person::Model>)> {
+    let mut rosters = BTreeMap::<_, Vec<_>>::new();
+    for member in roster {
+        rosters.entry(member.space_id).or_default().push(member);
+    }
+    let successors: Vec<_> = memberships
+        .iter()
+        .filter(|row| row.role == "owner")
+        .filter_map(|row| {
+            let roster = rosters.get(&row.space_id).map_or(&[][..], Vec::as_slice);
+            local_owner_successors(roster, row.account_id)
+                .map(|admins| (row.space_id, row.account_id, admins))
+        })
+        .collect();
+    let people = PersonRepository::builder().connection(transaction).build();
+    let ids: Vec<_> = successors
+        .iter()
+        .flat_map(|(_, _, ids)| ids.iter().map(ToString::to_string))
+        .collect();
+    let mut people_by_id = people.by_ids(tenant, &ids).await?;
+    let fallback = if successors.iter().any(|(_, _, admins)| admins.is_empty()) {
+        people.ownerless_candidates(tenant).await?
+    } else {
+        Vec::new()
+    };
+    let promotions = successors
+        .into_iter()
+        .flat_map(|(space, departing, admins)| {
+            let candidates = if admins.is_empty() {
+                ownerless_successors(&fallback, departing)
+            } else {
+                admins
+            };
+            candidates.into_iter().map(move |person| (space, person))
+        })
+        .collect();
+    people_by_id.extend(fallback);
+    Ok((promotions, people_by_id))
+}
+
+#[derive(Debug, Default)]
+pub struct PersonDeparturePreview {
+    pub agents: Vec<AgentRemovalPreview>,
+    pub private_work: Option<PrivateAgentWorkPreview>,
+    pub withdrawn_requests: Vec<SpaceWithdrawnRequestsPreview>,
+    pub passing_requests: Vec<SpacePassingRequestsPreview>,
+    pub private_requests: Option<PrivateRequestsPreview>,
+}
+
+#[derive(Debug, Default)]
+pub struct PrivateAgentWorkPreview {
+    pub tasks_canceled: u64,
+    pub planned_tasks_returned: u64,
+    pub requests_withdrawn: u64,
+    pub spaces: u64,
+}
+
+#[derive(Debug)]
+pub struct SpaceWithdrawnRequestsPreview {
+    pub space_id: Option<String>,
+    pub space_name: Option<String>,
+    pub count: u64,
+}
+
+#[derive(Debug)]
+pub struct SpacePassingRequestsPreview {
+    pub space_id: String,
+    pub space_name: String,
+    pub count: u64,
+    pub recipient: Option<PreviewPerson>,
+}
+
+#[derive(Debug, Default)]
+pub struct PrivateRequestsPreview {
+    pub count: u64,
+    pub unassigned: u64,
+    pub spaces: u64,
+}
+
+/// Projects org departure in an authorized read snapshot without exposing work from spaces outside the caller's memberships.
+pub async fn preview_person_departure(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    person: &str,
+) -> anyhow::Result<PersonDeparturePreview> {
+    let tenant = &caller.tenant_id;
+    let now = stored_time(state.now_millis()?)?.with_timezone(&Utc);
+    let mut sponsored = preview_org_sponsored_agent_departures(
+        state,
+        transaction,
+        (tenant, person, caller.person_id()),
+        now,
+    )
+    .await?;
+    let host_joins = plan_host_join_withdrawals(
+        transaction,
+        tenant,
+        require_stored_id(person)?,
+        (&sponsored.ended_members, &sponsored.withdrawn),
+    )
+    .await?;
+    sponsored
+        .withdrawn
+        .extend(host_joins.iter().map(|row| row.id));
+    let handoffs = preview_handoffs(
+        state,
+        transaction,
+        (tenant, person),
+        (&sponsored.withdrawn, now),
+    )
+    .await?;
+    let affected: Vec<_> = host_joins
+        .iter()
+        .filter_map(|row| row.space_id)
+        .chain(handoffs.keys().copied())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
+    let withdrawn_requests = render_withdrawals(&mut sponsored, &host_joins, &visible);
+    let (passing_requests, private_requests) =
+        render_handoffs(transaction, tenant, handoffs, &visible).await?;
+    sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
+    Ok(PersonDeparturePreview {
+        agents: sponsored.agents,
+        private_work: (sponsored.private_work.spaces > 0).then_some(sponsored.private_work),
+        withdrawn_requests,
+        passing_requests,
+        private_requests,
+    })
+}
+
+async fn departure_space_names(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    viewer: &str,
+    affected: &[Uuid],
+) -> anyhow::Result<BTreeMap<Uuid, String>> {
+    let ids: Vec<_> = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_spaces_and_account(affected, viewer)
+        .await?
+        .into_iter()
+        .map(|row| row.space_id)
+        .collect();
+    Ok(SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .names_in(tenant, &ids)
+        .await?
+        .into_iter()
+        .collect())
+}
+
+fn render_withdrawals(
+    sponsored: &mut SponsoredDeparturePreview,
+    host_joins: &[space_person_request::Model],
+    visible: &BTreeMap<Uuid, String>,
+) -> Vec<SpaceWithdrawnRequestsPreview> {
+    let mut withdrawals = BTreeMap::<Option<Uuid>, u64>::new();
+    for request in host_joins {
+        if let Some(id) = request.space_id.filter(|id| !visible.contains_key(id)) {
+            sponsored.private_spaces.insert(id);
+            sponsored.private_work.requests_withdrawn += 1;
+        } else {
+            *withdrawals.entry(request.space_id).or_default() += 1;
+        }
+    }
+    withdrawals
+        .into_iter()
+        .map(|(id, count)| SpaceWithdrawnRequestsPreview {
+            space_id: id.map(|id| id.to_string()),
+            space_name: id.and_then(|id| visible.get(&id)).cloned(),
+            count,
+        })
+        .collect()
+}
+
+async fn preview_handoffs(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    (tenant, person): (&str, &str),
+    (withdrawn, now): (&BTreeSet<Uuid>, DateTime<Utc>),
+) -> anyhow::Result<BTreeMap<Uuid, SpacePassingCounts>> {
+    let person_id = require_stored_id(person)?;
+    let members = MemberRepository::builder().connection(transaction).build();
+    let memberships = members.memberships(person).await?;
+    let affected = departure_spaces(transaction, tenant, person, &memberships).await?;
+    let mut pending = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_waiting_on(&affected, person_id)
+        .await?;
+    pending.retain(|row| !withdrawn.contains(&row.id));
+    let effective = effectively_pending_ids(state, transaction, &pending, now).await?;
+    pending.retain(|row| effective.contains(&row.id));
+    if pending.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let spaces: Vec<_> = pending
+        .iter()
+        .filter_map(|row| row.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let roster = members.active_in_spaces(tenant, &spaces).await?;
+    let memberships: Vec<_> = memberships
+        .into_iter()
+        .filter(|row| spaces.binary_search(&row.space_id).is_ok())
+        .collect();
+    let (promotions, people) =
+        planned_owner_promotions(transaction, tenant, &memberships, &roster).await?;
+    let people = people.iter().map(|row| (row.id, row)).collect();
+    let mut new_owners = BTreeMap::<Uuid, Vec<_>>::new();
+    for (space, successor) in promotions {
+        let roles = owner_roles(&people, successor)?;
+        new_owners
+            .entry(space)
+            .or_default()
+            .push((successor, roles.authorized()));
+    }
+    preview_departure_handoffs(transaction, &pending, roster, person_id, &new_owners).await
+}
+
+async fn render_handoffs(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    handoffs: BTreeMap<Uuid, SpacePassingCounts>,
+    names: &BTreeMap<Uuid, String>,
+) -> anyhow::Result<(
+    Vec<SpacePassingRequestsPreview>,
+    Option<PrivateRequestsPreview>,
+)> {
+    let mut visible = Vec::new();
+    let mut private = PrivateRequestsPreview::default();
+    for (id, counts) in handoffs {
+        if let Some(name) = names.get(&id) {
+            visible.push((name, id, counts));
+        } else {
+            private.count += counts.assigned.values().sum::<u64>();
+            private.unassigned += counts.unassigned;
+            private.spaces += 1;
+        }
+    }
+    visible.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    let recipients = preview_recipients(
+        transaction,
+        tenant,
+        visible
+            .iter()
+            .flat_map(|(_, _, counts)| counts.assigned.keys().copied()),
+    )
+    .await?;
+    let mut passing = Vec::new();
+    for (name, id, counts) in visible {
+        passing.extend(
+            passing_request_groups(counts.assigned, &recipients)
+                .into_iter()
+                .map(|group| passing_preview(id, name, group.count, Some(group.recipient))),
+        );
+        if counts.unassigned > 0 {
+            passing.push(passing_preview(id, name, counts.unassigned, None));
+        }
+    }
+    Ok((passing, (private.spaces > 0).then_some(private)))
+}
+
+fn owner_roles(
+    people: &BTreeMap<Uuid, &space_person::Model>,
+    id: Uuid,
+) -> anyhow::Result<PersonMemberRoles> {
+    let person = people
+        .get(&id)
+        .ok_or_else(|| anyhow::anyhow!("Missing successor person"))?;
+    Ok(PersonMemberRoles::of(person, SpaceRole::Owner)?)
+}
+
+fn passing_preview(
+    space: Uuid,
+    name: &str,
+    count: u64,
+    recipient: Option<PreviewPerson>,
+) -> SpacePassingRequestsPreview {
+    SpacePassingRequestsPreview {
+        space_id: space.to_string(),
+        space_name: name.to_owned(),
+        count,
+        recipient,
+    }
 }
 
 async fn remove_departed_memberships(
@@ -150,7 +439,6 @@ pub(crate) async fn assign_owners(
         .iter()
         .map(|member| ((member.space_id, member.account_id), member))
         .collect();
-    let people: BTreeMap<_, _> = people.iter().map(|person| (person.id, person)).collect();
     let missing: Vec<_> = promotions
         .iter()
         .copied()
@@ -159,11 +447,11 @@ pub(crate) async fn assign_owners(
     let removed = removed_owner_rows(write.transaction(), &missing).await?;
     let (mut reactivated, mut existing, mut additions) = (Vec::new(), Vec::new(), Vec::new());
     let mut records = Vec::new();
+    let people = people.iter().map(|row| (row.id, row)).collect();
+    let promotion_now = lorebay_types::now_millis()?;
+    let timestamp = stored_time(promotion_now)?;
     for &(space, person) in promotions {
-        let candidate = people
-            .get(&person)
-            .ok_or_else(|| anyhow::anyhow!("Missing successor person"))?;
-        let roles = PersonMemberRoles::of(candidate, SpaceRole::Owner)?;
+        let roles = owner_roles(&people, person)?;
         let operation = if let Some(member) = roster.get(&(space, person)) {
             existing.push((member.id, roles));
             WriteOperation::ChangeMember
@@ -176,7 +464,8 @@ pub(crate) async fn assign_owners(
                     space,
                     person,
                     roles,
-                )?);
+                    timestamp,
+                ));
             }
             WriteOperation::AddMember
         };
@@ -185,11 +474,9 @@ pub(crate) async fn assign_owners(
     let repository = MemberRepository::builder()
         .connection(write.transaction())
         .build();
+    repository.update_person_roles(&existing, timestamp).await?;
     repository
-        .update_person_roles(&existing, stored_time(lorebay_types::now_millis()?)?)
-        .await?;
-    repository
-        .reactivate_owners(&reactivated, lorebay_types::now_millis()?)
+        .reactivate_owners(&reactivated, promotion_now)
         .await?;
     repository.insert_many(additions).await?;
     // Each promotion keeps its own record in promotion order.
@@ -234,8 +521,8 @@ fn owner_membership(
     space: Uuid,
     person: Uuid,
     roles: PersonMemberRoles,
-) -> anyhow::Result<member::ActiveModel> {
-    let now = stored_time(lorebay_types::now_millis()?)?;
+    now: DateTimeWithTimeZone,
+) -> member::ActiveModel {
     let mut model = member::ActiveModel {
         agent_id: Set(None),
         agent_name: Set(None),
@@ -250,7 +537,7 @@ fn owner_membership(
         ..Default::default()
     };
     roles.set_on(&mut model);
-    Ok(model)
+    model
 }
 
 pub(crate) fn successor_people(
@@ -258,39 +545,44 @@ pub(crate) fn successor_people(
     people: &[space_person::Model],
     departing: Uuid,
 ) -> Option<Vec<Uuid>> {
-    let remaining: Vec<_> = roster
-        .iter()
-        .filter(|member| member.account_id != departing)
-        .collect();
-    if remaining.iter().any(|member| member.role == "owner") {
+    local_owner_successors(roster, departing).map(|admins| {
+        if admins.is_empty() {
+            ownerless_successors(people, departing)
+        } else {
+            admins
+        }
+    })
+}
+
+fn local_owner_successors(roster: &[&member::Model], departing: Uuid) -> Option<Vec<Uuid>> {
+    let remaining = || roster.iter().filter(|row| row.account_id != departing);
+    if remaining().any(|row| row.role == "owner") {
         return None;
     }
-    let admins: Vec<_> = remaining
-        .iter()
-        .filter(|member| member.role == "admin" && member.own_role != "owner")
-        .map(|member| member.account_id)
-        .collect();
-    let successors = if admins.is_empty() {
-        let active: Vec<_> = people
+    Some(
+        remaining()
+            .filter(|member| member.role == "admin" && member.own_role != "owner")
+            .map(|member| member.account_id)
+            .collect(),
+    )
+}
+
+fn ownerless_successors(people: &[space_person::Model], departing: Uuid) -> Vec<Uuid> {
+    let active = || {
+        people
             .iter()
-            .filter(|candidate| candidate.removed_at.is_none() && candidate.id != departing)
-            .collect();
-        let first: Vec<_> = active
-            .iter()
-            .filter(|candidate| candidate.takes_ownerless.as_deref() == Some("first"))
-            .map(|candidate| candidate.id)
-            .collect();
-        if first.is_empty() {
-            active
-                .iter()
-                .filter(|candidate| candidate.takes_ownerless.as_deref() == Some("fallback"))
-                .map(|candidate| candidate.id)
-                .collect()
-        } else {
-            first
-        }
-    } else {
-        admins
+            .filter(|row| row.removed_at.is_none() && row.id != departing)
     };
-    Some(successors)
+    let first: Vec<_> = active()
+        .filter(|row| row.takes_ownerless.as_deref() == Some("first"))
+        .map(|row| row.id)
+        .collect();
+    if first.is_empty() {
+        active()
+            .filter(|row| row.takes_ownerless.as_deref() == Some("fallback"))
+            .map(|row| row.id)
+            .collect()
+    } else {
+        first
+    }
 }

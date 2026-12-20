@@ -65,6 +65,7 @@ export const removePerson = endpoint({
   input: z.object({
     namespace: z.string(),
     person: z.string(),
+    confirm: z.boolean(),
   }),
   answer: z.object({
     outcome: z.literal("done"),
@@ -72,3 +73,82 @@ export const removePerson = endpoint({
   surface: "web_api",
   caller: "web_session",
 });
+
+const count = z.number().int().nonnegative();
+const workCounts = {
+  tasks_canceled: count,
+  planned_tasks_returned: count,
+  requests_withdrawn: count,
+};
+
+export const personRemovalPreviewItem = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("agent"),
+    agent_id: z.string(),
+    agent_name: z.string(),
+    ...workCounts,
+  }),
+  z.object({ kind: z.literal("private_tasks"), ...workCounts, spaces: count }),
+  z.object({
+    kind: z.literal("withdrawn_requests"),
+    space_id: z.string().nullable(),
+    space_name: z.string().nullable(),
+    count,
+  }),
+  z.object({
+    kind: z.literal("requests"),
+    space_id: z.string(),
+    space_name: z.string(),
+    count,
+    recipient: z
+      .object({ id: z.string(), username: z.string(), name: z.string() })
+      .nullable(),
+  }),
+  z.object({
+    kind: z.literal("private_requests"),
+    count,
+    unassigned: count,
+    spaces: count,
+  }),
+  z.object({
+    kind: z.literal("credentials"),
+    cli_sign_ins: count,
+    tokens: count.optional(),
+    webhooks: count.optional(),
+  }),
+  z.object({
+    kind: z.literal("refusal"),
+    code: z.string(),
+    status: z.union([z.literal(402), z.literal(403), z.literal(409)]),
+    sentence: z.string(),
+  }),
+]);
+
+type PersonRemovalRecord = z.output<typeof personRemovalPreviewItem>;
+
+export type PersonRemovalPreview = {
+  access: string;
+  items: PersonRemovalRecord[];
+  hostLines: string[];
+};
+
+const previewWire = z
+  .tuple([z.string()])
+  .rest(z.union([z.string(), z.looseObject({ kind: z.string() })]));
+const previewKinds = new Set<string>(
+  personRemovalPreviewItem.options.map((schema) => schema.shape.kind.value),
+);
+
+export function parsePersonRemovalPreview(
+  value: unknown,
+): PersonRemovalPreview {
+  const [access, ...remaining] = previewWire.parse(value);
+  const items: PersonRemovalRecord[] = [];
+  const hostLines: string[] = [];
+  for (const item of remaining) {
+    if (typeof item === "string") hostLines.push(item);
+    else if (previewKinds.has(item.kind))
+      items.push(personRemovalPreviewItem.parse(item));
+  }
+  return { access, items, hostLines };
+}

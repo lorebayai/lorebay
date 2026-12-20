@@ -694,7 +694,7 @@ async fn sponsor_self_departure(db: &TestDatabase, harness: &mut InboxHarness) -
             Method::DELETE,
             &format!("/namespaces/team/people/{}", harness.person),
         ),
-        (json!({}), StatusCode::OK),
+        (json!({"confirm":true}), StatusCode::OK),
         "password:alice",
     )
     .await?;

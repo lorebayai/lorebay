@@ -45,16 +45,14 @@ async fn withdraw_host_join_parent(
     if parent.status != "pending" {
         return Ok(());
     }
-    let rows = AgentApprovalRepository::builder()
+    let approvals = AgentApprovalRepository::builder()
         .connection(write.transaction())
         .build()
         .in_request(parent.id)
         .await?;
-    let matching: Vec<_> = rows
-        .iter()
-        .filter(|row| row.person_id == person && row.origin == "host" && row.state == "pending")
-        .collect();
-    if matching.is_empty() {
+    let matching = matching_host_approvals(approvals, person, &BTreeSet::new());
+    let pending_members = pending_host_members(write.transaction(), &matching).await?;
+    if pending_members.is_empty() {
         return Ok(());
     }
     let now = super::time::now_millis()?;
@@ -62,19 +60,6 @@ async fn withdraw_host_join_parent(
         .caller()
         .map(|caller| require_stored_id(caller.person_id()))
         .transpose()?;
-    let member_ids: Vec<_> = matching.iter().map(|row| row.member_id).collect();
-    let pending_members: Vec<_> = MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_ids(&member_ids)
-        .await?
-        .into_iter()
-        .filter(|row| row.state == "pending")
-        .map(|row| row.id)
-        .collect();
-    if pending_members.is_empty() {
-        return Ok(());
-    }
     withdraw_host_join_records(
         write,
         tenant,
@@ -85,16 +70,107 @@ async fn withdraw_host_join_parent(
     .await
 }
 
+fn matching_host_approvals(
+    approvals: Vec<space_agent_approval::Model>,
+    person: Uuid,
+    ended_members: &BTreeSet<Uuid>,
+) -> Vec<space_agent_approval::Model> {
+    approvals
+        .into_iter()
+        .filter(|row| {
+            row.person_id == person
+                && row.origin == "host"
+                && row.state == "pending"
+                && !ended_members.contains(&row.member_id)
+        })
+        .collect()
+}
+
+async fn pending_host_members(
+    transaction: &DatabaseTransaction,
+    matching: &[space_agent_approval::Model],
+) -> anyhow::Result<Vec<Uuid>> {
+    let member_ids: Vec<_> = matching
+        .iter()
+        .map(|row| row.member_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&member_ids)
+        .await?
+        .into_iter()
+        .filter(|row| row.state == "pending")
+        .map(|row| row.id)
+        .collect())
+}
+
+pub(crate) async fn plan_host_join_withdrawals(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person: Uuid,
+    (ended_members, already_withdrawn): (&BTreeSet<Uuid>, &BTreeSet<Uuid>),
+) -> anyhow::Result<Vec<space_person_request::Model>> {
+    let requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build();
+    let mut parents = requests.pending_agent_approvals(tenant, person).await?;
+    parents.retain(|row| !already_withdrawn.contains(&row.id));
+    if parents.is_empty() {
+        return Ok(parents);
+    }
+    let approvals = AgentApprovalRepository::builder()
+        .connection(transaction)
+        .build();
+    let parent_ids: Vec<_> = parents.iter().map(|row| row.id).collect();
+    let matching = matching_host_approvals(
+        approvals.for_requests(&parent_ids).await?,
+        person,
+        ended_members,
+    );
+    let members = pending_host_members(transaction, &matching).await?;
+    if members.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pending_members: BTreeSet<_> = members.iter().copied().collect();
+    let selected_parents: BTreeSet<_> = matching
+        .iter()
+        .filter(|row| pending_members.contains(&row.member_id))
+        .map(|row| row.request_id)
+        .collect();
+    parents.retain(|row| selected_parents.contains(&row.id));
+    let sibling_ids: Vec<_> = approvals
+        .for_members(&members)
+        .await?
+        .into_iter()
+        .filter(|row| row.state == "pending")
+        .map(|row| row.request_id)
+        .filter(|id| !selected_parents.contains(id) && !already_withdrawn.contains(id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    parents.extend(
+        requests
+            .by_ids(&sibling_ids)
+            .await?
+            .into_iter()
+            .filter(|row| row.status == "pending" && row.kind == "agent_join"),
+    );
+    Ok(parents)
+}
+
 async fn withdraw_host_join_records(
     write: &mut Write<'_>,
     tenant: &str,
     parent: &space_person_request::Model,
-    (matching, pending_members): (&[&space_agent_approval::Model], &[Uuid]),
+    (matching, pending_members): (&[space_agent_approval::Model], &[Uuid]),
     (actor, cause, now): (Option<Uuid>, &str, i64),
 ) -> anyhow::Result<()> {
     let fixed_now = stored_time(now)?;
     for row in matching {
-        let mut active = (*row).clone().into_active_model();
+        let mut active = row.clone().into_active_model();
         active.state = Set("withdrawn".into());
         active.decided_by = Set(actor);
         active.decided_at = Set(Some(fixed_now));

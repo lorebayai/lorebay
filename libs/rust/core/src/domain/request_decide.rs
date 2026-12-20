@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel, Set};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -1461,6 +1461,25 @@ async fn decline_attached_members(
     .await
 }
 
+pub(super) async fn sibling_join_request_ids(
+    transaction: &DatabaseTransaction,
+    parent_request_id: Uuid,
+    member_ids: &[Uuid],
+) -> Result<Vec<Uuid>, PersonRequestError> {
+    let all_rows = AgentApprovalRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_members(member_ids)
+        .await?;
+    Ok(all_rows
+        .iter()
+        .filter(|row| row.request_id != parent_request_id && row.state == "pending")
+        .map(|row| row.request_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect())
+}
+
 pub(super) async fn close_sibling_join_requests(
     write: &mut Write<'_>,
     (tenant, actor, cause): (&str, Option<Uuid>, Option<&str>),
@@ -1471,18 +1490,8 @@ pub(super) async fn close_sibling_join_requests(
     if member_ids.is_empty() {
         return Ok(());
     }
-    let all_rows = AgentApprovalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .for_members(member_ids)
-        .await?;
-    let sibling_ids: Vec<Uuid> = all_rows
-        .iter()
-        .filter(|row| row.request_id != parent_request_id && row.state == "pending")
-        .map(|row| row.request_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let sibling_ids =
+        sibling_join_request_ids(write.transaction(), parent_request_id, member_ids).await?;
     if sibling_ids.is_empty() {
         return Ok(());
     }
@@ -1615,19 +1624,58 @@ pub(super) async fn can_settle_hold(
     row: &space_person_request::Model,
     hold: &space_request_hold::Model,
 ) -> Result<bool, PersonRequestError> {
-    if row.host_kind.is_none() {
-        return Ok(true);
-    }
+    can_settle_hold_read(write.state(), write.transaction(), row, hold).await
+}
+
+async fn can_settle_hold_read(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    row: &space_person_request::Model,
+    hold: &space_request_hold::Model,
+) -> Result<bool, PersonRequestError> {
+    let kind = match host_kind(state, row) {
+        Ok(Some(kind)) => kind,
+        Ok(None) => return Ok(true),
+        Err(_) => return Ok(false),
+    };
     let (decider, input) = held_decision(hold);
-    Ok(host_kind(write, row).is_ok()
-        && host_check(
-            write,
-            row,
-            &decider,
-            (WriteOperation::AnswerRequest, &input),
-        )
-        .await?
-        .is_none())
+    let target = host_target(row)?;
+    let ask = host_ask(
+        row,
+        &decider,
+        (WriteOperation::AnswerRequest, &input),
+        target.as_ref(),
+    );
+    Ok(kind.check(transaction, &ask).await?.is_none())
+}
+
+pub(crate) async fn effectively_pending_ids(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    rows: &[space_person_request::Model],
+    now: DateTime<Utc>,
+) -> Result<BTreeSet<Uuid>, PersonRequestError> {
+    let ids: Vec<_> = rows
+        .iter()
+        .filter(|row| row.status == "pending")
+        .map(|row| row.id)
+        .collect();
+    let holds = RequestHoldRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_for_requests(&ids)
+        .await?;
+    let mut pending = BTreeSet::new();
+    for row in rows.iter().filter(|row| row.status == "pending") {
+        if let Some(hold) = holds.get(&row.id)
+            && hold.deadline_at <= now
+            && can_settle_hold_read(state, transaction, row, hold).await?
+        {
+            continue;
+        }
+        pending.insert(row.id);
+    }
+    Ok(pending)
 }
 
 fn held_decision(hold: &space_request_hold::Model) -> (KindDecider, RequestAnswer) {
@@ -1790,14 +1838,13 @@ fn kind_operation(operation: WriteOperation) -> KindOperation {
 }
 
 fn host_kind(
-    write: &Write<'_>,
+    state: &LibraryState,
     row: &space_person_request::Model,
 ) -> Result<Option<Arc<dyn HostRequestKind>>, PersonRequestError> {
     row.host_kind
         .as_deref()
         .map(|name| {
-            write
-                .state()
+            state
                 .settings()
                 .request_kinds
                 .get(name)
@@ -1816,7 +1863,7 @@ fn validate_host_parts(
     if input.undo == Some(true) {
         return Ok(());
     }
-    let Some(kind) = host_kind(write, row)? else {
+    let Some(kind) = host_kind(write.state(), row)? else {
         return Ok(());
     };
     let decision = kind
@@ -1867,7 +1914,7 @@ async fn host_check(
     decider: &KindDecider,
     decision: (WriteOperation, &RequestAnswer),
 ) -> Result<Option<Refusal>, PersonRequestError> {
-    let Some(kind) = host_kind(write, row)? else {
+    let Some(kind) = host_kind(write.state(), row)? else {
         return Ok(None);
     };
     let target = host_target(row)?;
@@ -1885,7 +1932,7 @@ async fn host_effect(
     decider: &KindDecider,
     decision: (WriteOperation, &RequestAnswer),
 ) -> Result<(), PersonRequestError> {
-    let Some(kind) = host_kind(write, row)? else {
+    let Some(kind) = host_kind(write.state(), row)? else {
         return Ok(());
     };
     let target = host_target(row)?;
