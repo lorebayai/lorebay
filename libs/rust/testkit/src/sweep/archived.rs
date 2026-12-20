@@ -44,6 +44,32 @@ const PERSON_WRITES: &[(&str, &str, &str)] = &[
         "/knowledge/proposals/{proposal}/decline",
     ),
     ("SubmitPersonRequest", "POST", "/knowledge/propose"),
+    ("AddComment", "POST", "/knowledge/{entry}/comments"),
+    (
+        "EditComment",
+        "PATCH",
+        "/knowledge/{entry}/comments/{comment}",
+    ),
+    (
+        "DeleteComment",
+        "DELETE",
+        "/knowledge/{entry}/comments/{comment}",
+    ),
+    (
+        "AddComment",
+        "POST",
+        "/knowledge/proposals/{proposal}/comments",
+    ),
+    (
+        "EditComment",
+        "PATCH",
+        "/knowledge/proposals/{proposal}/comments/{comment}",
+    ),
+    (
+        "DeleteComment",
+        "DELETE",
+        "/knowledge/proposals/{proposal}/comments/{comment}",
+    ),
 ];
 
 const AGENT_WRITES: &[&str] = &[
@@ -362,6 +388,7 @@ fn person_body(operation: &str, fixture: &TwoTenants, target: &Target) -> Value 
         "ChangeKnowledgeEntry" => json!({"version":1,"summary":"Read second"}),
         "RollBackKnowledgeEntry" => json!({"from":1,"version":1}),
         "RuleKnowledge" => json!({"version":1,"rule":true}),
+        "AddComment" | "EditComment" => json!({"body":"Review the guide."}),
         "ApprovePersonRequest" => json!({"hash":target.request["proposals"][0]["hash"]}),
         "RejectPersonRequest" => {
             json!({"hash":target.request["proposals"][0]["hash"],"reason":"not_needed"})
@@ -608,7 +635,7 @@ macro_rules! __archived_write_cases {
         $crate::__archived_write_cases! {
             AcceptTask => Refused(Case("archived_accept_task")),
             AddCheckpoint => Refused(Case("archived_add_checkpoint")),
-            AddComment => Refused(Library("agent_file_stores archive scenario")),
+            AddComment => Refused(Case("archived_AddComment")),
             AddExportContents => Allowed(Library("create_export_saves_space_zip_for_owner")),
             AddMember => Refused(Case("archived_AddMember")),
             AddPerson => Unscoped("operates outside a single space"),
@@ -652,7 +679,7 @@ macro_rules! __archived_write_cases {
             DeclineTask => Refused(Case("archived_decline_task")),
             DeleteAccount => Unscoped("operates outside a single space"),
             DeleteAgentFile => Allowed(Library("agent_file_stores archive scenario")),
-            DeleteComment => Refused(Library("shared comment write gate")),
+            DeleteComment => Refused(Case("archived_DeleteComment")),
             DeleteExpiredAuthorizationCodes => Unscoped("operates outside a single space"),
             DeleteExpiredConsentHandOffs => Unscoped("operates outside a single space"),
             DeleteExpiredDeviceSignInRequests => Unscoped("operates outside a single space"),
@@ -667,7 +694,7 @@ macro_rules! __archived_write_cases {
             DeleteUnusedClients => Unscoped("operates outside a single space"),
             DisconnectAgent => Unscoped("operates outside a single space"),
             DisconnectSignIn => Unscoped("operates outside a single space"),
-            EditComment => Refused(Library("shared comment write gate")),
+            EditComment => Refused(Case("archived_EditComment")),
             EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
             FinishTask => Refused(Case("archived_finish_task")),
             JoinSpace => Refused(Library("named_agents archive scenario")),

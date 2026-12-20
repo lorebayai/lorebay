@@ -5,13 +5,17 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::key::{KeyKind, is_key_shaped};
 use super::space_access::SpaceAccessError;
 use crate::{Caller, CallerError, LibraryState, WriteOperation};
 
+pub use purge::comment_purge_functions;
 pub use read::list_comments;
+pub use record::refuse_request_comments;
 pub use replay::{check_comment_namespace, prepare_comment_call, replay_comment};
 pub use write::{add_comment, delete_comment, edit_comment};
 
+mod purge;
 mod read;
 mod record;
 pub(super) use record::lock_task_comment_threads;
@@ -22,14 +26,18 @@ const COMMENT_BODY_LIMIT: usize = 5000;
 
 #[derive(Clone, Copy, Debug)]
 pub enum CommentRecordRef<'a> {
+    Entry(&'a str),
     File(&'a str),
+    Proposal(&'a str),
     Result(&'a str),
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CommentRecordKind {
+    Entry,
     File,
+    Proposal,
     Result,
 }
 
@@ -196,9 +204,33 @@ pub enum CommentError {
 impl CommentRecordKind {
     const fn as_str(self) -> &'static str {
         match self {
+            Self::Entry => "entry",
             Self::File => "file",
+            Self::Proposal => "proposal",
             Self::Result => "result",
         }
+    }
+
+    const fn outer_kind(self) -> &'static str {
+        match self {
+            Self::Entry | Self::Proposal => "knowledge",
+            Self::File | Self::Result => "task",
+        }
+    }
+}
+
+/// Matches the comment suffix of a Knowledge entry addressed by its key.
+pub fn entry_comment_address(rest: &str) -> Option<(String, Option<&str>)> {
+    let (key, suffix) = rest.split_once('/')?;
+    if !is_key_shaped(KeyKind::Knowledge, key) {
+        return None;
+    }
+    match suffix.split_once('/') {
+        None if suffix == "comments" => Some((key.to_ascii_uppercase(), None)),
+        Some(("comments", number)) if !number.is_empty() && !number.contains('/') => {
+            Some((key.to_ascii_uppercase(), Some(number)))
+        }
+        _ => None,
     }
 }
 

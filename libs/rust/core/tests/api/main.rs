@@ -59,6 +59,11 @@ mod helpers;
     reason = "isolation assertions fail the API scenario"
 )]
 mod isolation;
+#[expect(
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "integration fixture assertions must fail the scenario"
+)]
 mod knowledge;
 mod person_requests;
 #[expect(

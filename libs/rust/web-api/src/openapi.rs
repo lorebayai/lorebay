@@ -22,6 +22,7 @@ use crate::{
     comments::add,
     comments::edit,
     comments::remove,
+    comments::refuse_request,
     namespaces::read,
     spaces::list,
     spaces::create,
@@ -97,19 +98,43 @@ struct WebApiDocument;
 /// Returns the Web API routes under the API base, with the problem codes each answers.
 pub fn openapi() -> Document {
     let mut document = WebApiDocument::openapi();
-    describe_file_comments(&mut document);
+    describe_comments(
+        &mut document,
+        comments::FILE_ROUTE,
+        "file",
+        "file",
+        "The file's key or ID",
+    );
+    describe_comments(
+        &mut document,
+        comments::ENTRY_ROUTE,
+        "entry",
+        "key",
+        "The Knowledge entry's key",
+    );
+    describe_comments(
+        &mut document,
+        comments::PROPOSAL_ROUTE,
+        "proposal",
+        "proposal",
+        "The Knowledge proposal's ID",
+    );
     set_openapi_bearer_auth(&mut document);
     document
 }
 
-fn describe_file_comments(document: &mut Document) {
-    const RESULT: &str = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments";
-    const FILE: &str = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments";
+fn describe_comments(
+    document: &mut Document,
+    route: &str,
+    kind: &str,
+    parameter: &str,
+    description: &str,
+) {
     for suffix in ["", "/{comment}"] {
         let Some(mut item) = document
             .paths
             .paths
-            .get(&format!("{RESULT}{suffix}"))
+            .get(&format!("/v1{}{suffix}", comments::RESULT_ROUTE))
             .cloned()
         else {
             continue;
@@ -123,23 +148,31 @@ fn describe_file_comments(document: &mut Document) {
         .into_iter()
         .flatten()
         {
-            describe_file_operation(operation);
+            describe_comment_operation(operation, kind, parameter, description);
         }
-        document.paths.paths.insert(format!("{FILE}{suffix}"), item);
+        document
+            .paths
+            .paths
+            .insert(format!("/v1{route}{suffix}"), item);
     }
 }
 
-fn describe_file_operation(operation: &mut Operation) {
+fn describe_comment_operation(
+    operation: &mut Operation,
+    kind: &str,
+    name: &str,
+    description: &str,
+) {
     if let Some(id) = &mut operation.operation_id {
-        *id = id.replace("_result_", "_file_");
+        *id = id.replace("_result_", &format!("_{kind}_"));
     }
     if let Some(parameters) = &mut operation.parameters {
         for parameter in parameters {
             if let RefOr::T(parameter) = parameter
                 && parameter.name == "task"
             {
-                parameter.name = "file".to_owned();
-                parameter.description = Some("The file's key or ID".to_owned());
+                parameter.name = name.to_owned();
+                parameter.description = Some(description.to_owned());
             }
         }
     }

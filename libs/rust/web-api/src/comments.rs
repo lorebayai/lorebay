@@ -1,13 +1,13 @@
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{FromRequest, FromRequestParts, Request, State};
+use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     CallTarget, Caller, CommentCall, CommentEdit, CommentPage, CommentRecordRef, CommentReplay,
     CommentTarget, LibraryState, NewComment, PageOptions, Write, WriteCall, WriteOperation,
     Written, add_comment, authorize_repeat, delete_comment, edit_comment, list_comments,
-    prepare_comment_call, replay_comment, write_once,
+    prepare_comment_call, refuse_request_comments, replay_comment, write_once,
 };
 use lorebay_http::{IdempotencyKey, PageQuery, RecordedOutcome, idempotency_layer};
 use lorebay_problem::ProblemDocument;
@@ -18,13 +18,24 @@ use utoipa::ToSchema;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, CommentCaller};
 use crate::idempotency::keyed_write;
+use crate::knowledge::method_refusal;
 use crate::problems::ApiProblem;
 
 const BODY_LIMIT: usize = 32 * 1024;
-const FILE_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/files/{file}/comments";
+pub(crate) const ENTRY_ROUTE: &str =
+    "/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments";
+const ENTRY_ITEM_ROUTE: &str =
+    "/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}";
+pub(crate) const FILE_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/files/{file}/comments";
 const FILE_ITEM_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}";
-const RESULT_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments";
+pub(crate) const PROPOSAL_ROUTE: &str =
+    "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments";
+const PROPOSAL_ITEM_ROUTE: &str =
+    "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}";
+const REQUEST_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/requests/{request}/comments";
+pub(crate) const RESULT_ROUTE: &str =
+    "/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments";
 const RESULT_ITEM_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}";
 
@@ -32,10 +43,19 @@ const RESULT_ITEM_ROUTE: &str =
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CommentsPath {
     space: String,
+    entry: Option<String>,
     file: Option<String>,
+    proposal: Option<String>,
     task: Option<String>,
     #[serde(default, deserialize_with = "comment_number")]
     comment: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RequestCommentsPath {
+    space: String,
+    request: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -76,9 +96,16 @@ enum Mutation {
 
 impl CommentsPath {
     fn target(&self) -> Result<CommentTarget<'_>, ApiProblem> {
-        let record = match (self.file.as_deref(), self.task.as_deref()) {
-            (Some(file), None) => CommentRecordRef::File(file),
-            (None, Some(task)) => CommentRecordRef::Result(task),
+        let record = match (
+            self.entry.as_deref(),
+            self.file.as_deref(),
+            self.proposal.as_deref(),
+            self.task.as_deref(),
+        ) {
+            (Some(entry), None, None, None) => CommentRecordRef::Entry(entry),
+            (None, Some(file), None, None) => CommentRecordRef::File(file),
+            (None, None, Some(proposal), None) => CommentRecordRef::Proposal(proposal),
+            (None, None, None, Some(task)) => CommentRecordRef::Result(task),
             _ => return Err(ApiProblem::not_found()),
         };
         Ok(CommentTarget {
@@ -93,12 +120,11 @@ impl Mutation {
         &self,
         target: CommentTarget<'_>,
     ) -> (WriteOperation, &'static str, &'static str, StatusCode) {
-        let file = matches!(target.record, CommentRecordRef::File(_));
-        let collection = if file { FILE_ROUTE } else { RESULT_ROUTE };
-        let item = if file {
-            FILE_ITEM_ROUTE
-        } else {
-            RESULT_ITEM_ROUTE
+        let (collection, item) = match target.record {
+            CommentRecordRef::Entry(_) => (ENTRY_ROUTE, ENTRY_ITEM_ROUTE),
+            CommentRecordRef::File(_) => (FILE_ROUTE, FILE_ITEM_ROUTE),
+            CommentRecordRef::Proposal(_) => (PROPOSAL_ROUTE, PROPOSAL_ITEM_ROUTE),
+            CommentRecordRef::Result(_) => (RESULT_ROUTE, RESULT_ITEM_ROUTE),
         };
         match self {
             Self::Add(_) => (
@@ -118,14 +144,95 @@ impl Mutation {
     }
 }
 
-/// Routes for people to read and write comment threads on files and task results.
+/// Comment routes outside the Knowledge entry dispatcher.
 pub fn comment_routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(FILE_ROUTE, get(list::<S>).post(add::<S>))
         .route(FILE_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
+        .route(PROPOSAL_ROUTE, get(list::<S>).post(add::<S>))
+        .route(PROPOSAL_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
+        .route(REQUEST_ROUTE, post(refuse_request::<S>))
         .route(RESULT_ROUTE, get(list::<S>).post(add::<S>))
         .route(RESULT_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
         .layer(idempotency_layer())
+}
+
+pub(crate) async fn dispatch_entry<S: WebApiState>(
+    state: S,
+    caller: CommentCaller,
+    space: String,
+    (entry, number): (String, Option<&str>),
+    request: Request,
+) -> Result<Response, ApiProblem> {
+    let (mut parts, body) = request.into_parts();
+    let key = parts.extensions.get::<IdempotencyKey>().copied();
+    let method = parts.method.clone();
+    let comment = number.and_then(parse_number);
+    let path = CommentsPath {
+        space,
+        entry: Some(entry),
+        file: None,
+        proposal: None,
+        task: None,
+        comment,
+    };
+    match (number, method) {
+        (None, Method::GET | Method::HEAD) => {
+            let page = PageQuery::from_request_parts(&mut parts, &state).await?;
+            Ok(list(State(state), caller, ApiPath(path), page)
+                .await?
+                .into_response())
+        }
+        (None, Method::POST) => {
+            let input = ApiJson::from_request(Request::from_parts(parts, body), &state).await?;
+            add(State(state), caller, ApiPath(path), key, input).await
+        }
+        (Some(_), Method::PATCH | Method::DELETE) if comment.is_none() => {
+            Err(ApiProblem::not_found())
+        }
+        (Some(_), Method::PATCH) => {
+            let input = ApiJson::from_request(Request::from_parts(parts, body), &state).await?;
+            edit(State(state), caller, ApiPath(path), key, input).await
+        }
+        (Some(_), Method::DELETE) => remove(State(state), caller, ApiPath(path), key).await,
+        _ => Ok(method_refusal(
+            parts.uri.path(),
+            &parts.method,
+            if number.is_some() {
+                "PATCH, DELETE"
+            } else {
+                "GET, HEAD, POST"
+            },
+        )),
+    }
+}
+
+#[utoipa::path(
+    post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/comments",
+    operation_id = "refuse_request_comments",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("request" = String, Path, description = "The request's key or ID"),
+    ),
+    responses(
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String))),
+        (status = 403, description = "caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "comment.not_offered", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn refuse_request<S: WebApiState>(
+    State(state): State<S>,
+    CommentCaller(caller): CommentCaller,
+    ApiPath(path): ApiPath<RequestCommentsPath>,
+) -> Result<(), ApiProblem> {
+    Err(
+        refuse_request_comments(state.library(), &caller, &path.space, &path.request)
+            .await
+            .into(),
+    )
 }
 
 #[utoipa::path(
@@ -382,12 +489,13 @@ async fn apply(
 
 fn comment_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
     let value = String::deserialize(deserializer)?;
-    value
-        .parse::<i64>()
-        .ok()
-        .filter(|number| *number > 0)
+    parse_number(&value)
         .map(Some)
         .ok_or_else(|| de::Error::custom("Expected a positive comment number"))
+}
+
+fn parse_number(value: &str) -> Option<i64> {
+    value.parse::<i64>().ok().filter(|number| *number > 0)
 }
 
 fn response(status: StatusCode, comment: Option<CommentResponse>) -> Response {

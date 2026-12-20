@@ -6,7 +6,11 @@ use uuid::Uuid;
 
 use super::super::agent_files::{completed_file_in_space, file_display_name};
 use super::super::id::encode_task_id;
-use super::super::key::{ItemRef, KeyKind, format_key};
+use super::super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
+use super::super::knowledge::find_entry_in_space;
+use super::super::knowledge_proposals::proposal_visible;
+use super::super::person_request_input::PersonRequestStatus;
+use super::super::person_requests::{person_request_result, read_person_request};
 use super::super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space, tenant_space,
 };
@@ -15,14 +19,19 @@ use super::super::task_access::{TaskAccessError, TaskCheck, resolve_task};
 use super::super::tasks::{current_result_row, task_in_resolved_space};
 use super::{
     CommentError, CommentRecordIds, CommentRecordKind, CommentRecordRef, CommentTarget,
-    CommentVersion,
+    CommentVersion, check_comment_caller,
 };
-use crate::entity::{space, space_agent_file, space_task};
+use crate::entity::{
+    space, space_agent_file, space_comment, space_knowledge, space_knowledge_proposal, space_task,
+};
 use crate::operation::OperationAccess;
-use crate::repository::{CommentRecordKey, TaskRepository, TaskResultRepository, lock_comments};
+use crate::repository::{
+    CommentRecordKey, KnowledgeProposalRepository, KnowledgeVersionRepository, TaskRepository,
+    TaskResultRepository, lock_comments,
+};
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibraryState, TaskError, Write,
-    lock_tenant_for_write,
+    CallContext, CallOperation, CallTarget, Caller, CallerError, KnowledgeTarget, LibraryState,
+    PersonRequestError, TaskError, Write, lock_tenant_for_write,
 };
 
 pub(super) struct OpenRecord {
@@ -32,6 +41,7 @@ pub(super) struct OpenRecord {
     pub record: CommentRecordIds,
     pub label: String,
     versions: Vec<CommentVersion>,
+    revision: Option<i64>,
     unversioned: bool,
 }
 
@@ -41,6 +51,7 @@ struct Record {
     wire: CommentRecordIds,
     label: String,
     versions: Vec<(Uuid, i64)>,
+    revision: Option<i64>,
     unversioned: bool,
 }
 
@@ -61,15 +72,27 @@ impl OpenRecord {
             .collect()
     }
 
-    pub const fn unversioned(&self) -> bool {
-        self.unversioned
+    pub const fn allows_null_version_id(&self) -> bool {
+        self.unversioned || self.revision.is_some()
     }
 
     pub fn version_for_add(
         &self,
         number: Option<i64>,
     ) -> Result<Option<CommentVersion>, CommentError> {
-        if !self.unversioned && self.versions.is_empty() {
+        if let Some(revision) = self.revision {
+            return number
+                .is_none_or(|number| number == revision)
+                .then(|| Some(proposal_version(revision, revision)))
+                .ok_or(CommentError::NotFound);
+        }
+        if !self.unversioned
+            && self.versions.is_empty()
+            && matches!(
+                self.record.kind,
+                CommentRecordKind::File | CommentRecordKind::Result
+            )
+        {
             return Err(CommentError::NotOffered);
         }
         match (self.unversioned, number) {
@@ -86,19 +109,40 @@ impl OpenRecord {
                 .first()
                 .copied()
                 .map(Some)
-                .ok_or(CommentError::NotOffered),
+                .ok_or(CommentError::NotFound),
         }
     }
 
-    pub fn version(&self, id: Option<Uuid>) -> Option<CommentVersion> {
+    pub fn version(&self, row: &space_comment::Model) -> Option<CommentVersion> {
+        if let Some(revision) = self.revision {
+            return row
+                .version_number
+                .map(|number| proposal_version(number, revision));
+        }
         self.versions
             .iter()
             .copied()
-            .find(|version| version.id == id)
+            .find(|version| version.id == row.version_id)
     }
 
-    pub fn version_visible(&self, id: Option<Uuid>) -> bool {
-        self.unversioned && id.is_none() || self.version(id).is_some()
+    pub fn version_visible(&self, row: &space_comment::Model) -> bool {
+        self.unversioned && row.version_id.is_none() || self.version(row).is_some()
+    }
+}
+
+/// Refuses a comment on a request once the caller can read that request.
+pub async fn refuse_request_comments(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    request: &str,
+) -> CommentError {
+    if let Err(error) = check_comment_caller(state, caller) {
+        return error;
+    }
+    match read_person_request(state, caller, space, request).await {
+        Ok(_) => CommentError::NotOffered,
+        Err(error) => request_error(error),
     }
 }
 
@@ -111,29 +155,34 @@ pub(super) async fn open_record(
     let space = check_space(access, caller, target.space, READ_ROLES).await?;
     let tx = access.handle().transaction();
     let operation = match target.record {
+        CommentRecordRef::Entry(_) => "get_knowledge",
         CommentRecordRef::File(_) => "get_file",
+        CommentRecordRef::Proposal(_) => "get_request",
         CommentRecordRef::Result(_) => "get_task",
     };
-    let allowed = state
-        .allow_caller_policy(
-            tx,
-            &CallContext {
-                caller,
-                operation: CallOperation::Read(operation),
-                target: CallTarget::Space(target.space),
-                space: None,
-                person_add: None,
-                new_agent: false,
-            },
-        )
-        .await?;
-    if allowed.is_err() {
+    if !read_allowed(tx, state, caller, target.space, operation).await? {
         return Err(CommentError::NotFound);
     }
+    let locked_outer = if matches!(access, OperationAccess::Write(_)) {
+        let id = outer_id(tx, caller, &space.space, target.record).await?;
+        lock_comments(tx, space.space.tenant_id, id).await?;
+        Some(id)
+    } else {
+        None
+    };
     let record = match target.record {
+        CommentRecordRef::Entry(key) => {
+            open_entry(tx, state, caller, &space, (target.space, key)).await?
+        }
         CommentRecordRef::File(key) => open_file(tx, &space.space, key).await?,
+        CommentRecordRef::Proposal(id) => {
+            open_proposal(access, state, caller, &space, (target.space, id)).await?
+        }
         CommentRecordRef::Result(key) => open_result(tx, caller, &space.space, key).await?,
     };
+    if locked_outer.is_some_and(|id| id != record.outer_id) {
+        return Err(CommentError::NotFound);
+    }
     let versions = visible_versions(tx, &space.space, &record).await?;
     Ok(OpenRecord {
         key: CommentRecordKey {
@@ -146,19 +195,24 @@ pub(super) async fn open_record(
         record: record.wire,
         label: record.label,
         versions,
+        revision: record.revision,
         unversioned: record.unversioned,
     })
 }
 
-pub(super) async fn outer_id(
+async fn outer_id(
     tx: &DatabaseTransaction,
     caller: &Caller,
-    target: CommentTarget<'_>,
+    space: &space::Model,
+    record: CommentRecordRef<'_>,
 ) -> Result<Uuid, CommentError> {
-    let (space, _) = tenant_space(tx, caller, target.space).await?;
-    match target.record {
-        CommentRecordRef::File(key) => Ok(file_in_space(tx, &space, key).await?.task_id),
-        CommentRecordRef::Result(key) => Ok(result_task(tx, caller, &space, key).await?.id),
+    match record {
+        CommentRecordRef::Entry(key) => Ok(entry_in_space(tx, space.id, key).await?.id),
+        CommentRecordRef::File(key) => Ok(file_in_space(tx, space, key).await?.task_id),
+        CommentRecordRef::Proposal(id) => {
+            Ok(proposal_in_space(tx, space.id, id).await?.knowledge_id)
+        }
+        CommentRecordRef::Result(key) => Ok(result_task(tx, caller, space, key).await?.id),
     }
 }
 
@@ -209,6 +263,7 @@ async fn open_file(
         },
         label: file_display_name(&file),
         versions,
+        revision: None,
         unversioned: link,
     })
 }
@@ -241,8 +296,174 @@ async fn open_result(
         },
         label: format!("{}'s result", format_key(KeyKind::Task, task.number)),
         versions,
+        revision: None,
         unversioned: false,
     })
+}
+
+async fn read_allowed(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    operation: &'static str,
+) -> Result<bool, CommentError> {
+    Ok(state
+        .allow_caller_policy(
+            tx,
+            &CallContext {
+                caller,
+                operation: CallOperation::Read(operation),
+                target: CallTarget::Space(space),
+                space: None,
+                person_add: None,
+                new_agent: false,
+            },
+        )
+        .await?
+        .is_ok())
+}
+
+async fn open_entry(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    (space_ref, key): (&str, &str),
+) -> Result<Record, CommentError> {
+    let entry = entry_in_space(tx, space.space.id, key).await?;
+    let latest = entry.latest_version.ok_or(CommentError::NotFound)?;
+    let mut versions = KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .identities(entry.id)
+        .await?;
+    if versions.len() > 1
+        && !read_allowed(tx, state, caller, space_ref, "get_knowledge_history").await?
+    {
+        versions.retain(|(_, number)| *number == latest);
+    }
+    Ok(Record {
+        outer_id: entry.id,
+        id: entry.id,
+        wire: CommentRecordIds {
+            kind: CommentRecordKind::Entry,
+            id: entry.id.to_string(),
+        },
+        label: format_key(KeyKind::Knowledge, entry.number),
+        versions,
+        revision: None,
+        unversioned: false,
+    })
+}
+
+async fn open_proposal(
+    access: OperationAccess<'_>,
+    state: &LibraryState,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    (space_ref, id): (&str, &str),
+) -> Result<Record, CommentError> {
+    let handle = access.handle();
+    let tx = handle.transaction();
+    let child = proposal_in_space(tx, space.space.id, id).await?;
+    let request = person_request_result(
+        &caller.tenant_id,
+        Some(caller),
+        (handle, state),
+        Some(&space.space.id.to_string()),
+        ItemRef::Id(&child.request_id.to_string()),
+    )
+    .await
+    .map_err(request_error)?;
+    let child_id = child.id.to_string();
+    let proposal = request
+        .details
+        .proposals
+        .iter()
+        .find(|proposal| proposal.id == child_id)
+        .ok_or(CommentError::NotFound)?;
+    if proposal.status == PersonRequestStatus::Pending {
+        if !read_allowed(tx, state, caller, space_ref, "list_knowledge_proposals").await? {
+            return Err(CommentError::NotFound);
+        }
+        let open = KnowledgeProposalRepository::builder()
+            .connection(tx)
+            .build()
+            .open_meta(space.space.id, child.id)
+            .await?
+            .ok_or(CommentError::NotFound)?;
+        if !proposal_visible(space.role, open.entry_rule || open.new_rule.is_some()) {
+            return Err(CommentError::NotFound);
+        }
+    }
+    let key = proposal
+        .target
+        .key
+        .as_deref()
+        .ok_or(CommentError::NotFound)?;
+    Ok(Record {
+        outer_id: child.knowledge_id,
+        id: child.id,
+        wire: CommentRecordIds {
+            kind: CommentRecordKind::Proposal,
+            id: child_id,
+        },
+        label: format!("the change to {key}"),
+        versions: Vec::new(),
+        revision: Some(proposal.revision),
+        unversioned: false,
+    })
+}
+
+fn proposal_version(number: i64, current: i64) -> CommentVersion {
+    CommentVersion {
+        id: None,
+        number,
+        is_latest: number == current,
+    }
+}
+
+async fn entry_in_space(
+    tx: &DatabaseTransaction,
+    space: Uuid,
+    key: &str,
+) -> Result<space_knowledge::Model, CommentError> {
+    if !is_key_shaped(KeyKind::Knowledge, key) {
+        return Err(CommentError::NotFound);
+    }
+    let target = KnowledgeTarget::from_reference(key.to_ascii_uppercase())
+        .map_err(|_| CommentError::NotFound)?;
+    find_entry_in_space(tx, &space.to_string(), &target)
+        .await?
+        .ok_or(CommentError::NotFound)
+}
+
+async fn proposal_in_space(
+    tx: &DatabaseTransaction,
+    space: Uuid,
+    id: &str,
+) -> Result<space_knowledge_proposal::Model, CommentError> {
+    KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .in_space(space, id)
+        .await?
+        .ok_or(CommentError::NotFound)
+}
+
+fn request_error(error: PersonRequestError) -> CommentError {
+    match error {
+        PersonRequestError::NotFound
+        | PersonRequestError::Access(
+            SpaceAccessError::NotFound | SpaceAccessError::PermissionRequired,
+        )
+        | PersonRequestError::Caller(CallerError::Refused(_)) => CommentError::NotFound,
+        PersonRequestError::Access(error) => error.into(),
+        PersonRequestError::Caller(error) => error.into(),
+        PersonRequestError::Database(error) => error.into(),
+        other => CommentError::Internal(other.into()),
+    }
 }
 
 async fn file_in_space(
@@ -293,6 +514,12 @@ async fn visible_versions(
     if matches!(record.wire.kind, CommentRecordKind::File) {
         scopes.push(Scope {
             kind: ScopeKind::File,
+            id: record.id,
+        });
+    }
+    if matches!(record.wire.kind, CommentRecordKind::Proposal) {
+        scopes.push(Scope {
+            kind: ScopeKind::Record,
             id: record.id,
         });
     }

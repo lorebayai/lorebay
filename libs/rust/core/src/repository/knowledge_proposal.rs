@@ -4,7 +4,7 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, JoinType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult,
-    QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -164,41 +164,22 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
         proposal::Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub async fn in_space(&self, space: Uuid, id: &str) -> Result<Option<proposal::Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        proposal::Entity::find_by_id(id)
+            .filter(proposal::Column::SpaceId.eq(space))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn open_meta_in_space(
         &self,
         space: Uuid,
         batch: Option<ItemRef<'_>>,
     ) -> Result<Vec<OpenProposalMeta>, DbErr> {
-        let mut query = proposal::Entity::find()
-            .select_only()
-            .columns([
-                proposal::Column::Id,
-                proposal::Column::RequestId,
-                proposal::Column::KnowledgeId,
-                proposal::Column::NewPath,
-                proposal::Column::NewRule,
-                proposal::Column::RequestedBy,
-                proposal::Column::RequesterAgentId,
-                proposal::Column::CreatedAt,
-            ])
-            .column_as(request::Column::Number, "request_number")
-            .column_as(request::Column::WaitsOn, "request_waits_on")
-            .column_as(request::Column::CreatedAt, "request_created_at")
-            .column_as(entry::Column::Path, "entry_path")
-            .column_as(entry::Column::Rule, "entry_rule")
-            .join(
-                JoinType::InnerJoin,
-                proposal::Relation::SpacePersonRequest.def(),
-            )
-            .join(
-                JoinType::InnerJoin,
-                proposal::Relation::SpaceKnowledge1.def(),
-            )
-            .filter(proposal::Column::SpaceId.eq(space))
-            .filter(proposal::Column::Status.eq("pending"))
-            .filter(request::Column::SpaceId.eq(space))
-            .filter(request::Column::Status.eq("pending"))
-            .filter(request::Column::Kind.eq("knowledge"));
+        let mut query = open_in_space(space);
         if let Some(batch) = batch {
             let Some(condition) = batch.condition(request::Column::Number, request::Column::Id)
             else {
@@ -213,4 +194,49 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .all(self.connection)
             .await
     }
+
+    pub async fn open_meta(
+        &self,
+        space: Uuid,
+        id: Uuid,
+    ) -> Result<Option<OpenProposalMeta>, DbErr> {
+        open_in_space(space)
+            .filter(proposal::Column::Id.eq(id))
+            .into_model()
+            .one(self.connection)
+            .await
+    }
+}
+
+fn open_in_space(space: Uuid) -> Select<proposal::Entity> {
+    proposal::Entity::find()
+        .select_only()
+        .columns([
+            proposal::Column::Id,
+            proposal::Column::RequestId,
+            proposal::Column::KnowledgeId,
+            proposal::Column::NewPath,
+            proposal::Column::NewRule,
+            proposal::Column::RequestedBy,
+            proposal::Column::RequesterAgentId,
+            proposal::Column::CreatedAt,
+        ])
+        .column_as(request::Column::Number, "request_number")
+        .column_as(request::Column::WaitsOn, "request_waits_on")
+        .column_as(request::Column::CreatedAt, "request_created_at")
+        .column_as(entry::Column::Path, "entry_path")
+        .column_as(entry::Column::Rule, "entry_rule")
+        .join(
+            JoinType::InnerJoin,
+            proposal::Relation::SpacePersonRequest.def(),
+        )
+        .join(
+            JoinType::InnerJoin,
+            proposal::Relation::SpaceKnowledge1.def(),
+        )
+        .filter(proposal::Column::SpaceId.eq(space))
+        .filter(proposal::Column::Status.eq("pending"))
+        .filter(request::Column::SpaceId.eq(space))
+        .filter(request::Column::Status.eq("pending"))
+        .filter(request::Column::Kind.eq("knowledge"))
 }

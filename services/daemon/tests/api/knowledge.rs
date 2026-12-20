@@ -1,3 +1,4 @@
+use crate::comments::{add as add_comment, server_with_comments};
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
@@ -6,6 +7,7 @@ use crate::tasks::helpers as task_helpers;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
+use uuid::Uuid;
 
 use api_helpers::{
     Server, TEST_TIMEOUT, assert_problem, authorize_for, create_space, grant_org_admin,
@@ -766,15 +768,14 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
 
 #[tokio::test]
 async fn contributor_knowledge_writes_open_proposals_and_owner_writes_stay_direct() {
-    let server = two_people().await;
-    let owner = server.tokens().await;
-    create_space(&server, &owner, "Team").await;
+    let (server, owner) = server_with_comments().await;
     let bob = login(&server, "bob").await;
     space_member(&server, &owner, Method::POST, "contributor").await;
 
     assert_contributor_create_and_keyed_replay(&server, &owner, &bob).await;
     assert_contributor_entry_proposals(&server, &owner, &bob).await;
     assert_contributor_refusals(&server, &owner, &bob).await;
+    assert_declined_proposal_comments(&server, &owner, &bob).await;
     assert_viewer_knowledge_refusals(&server, &owner, &bob).await;
 
     space_member(&server, &owner, Method::PATCH, "admin").await;
@@ -787,6 +788,107 @@ async fn contributor_knowledge_writes_open_proposals_and_owner_writes_stay_direc
         &by_key(admin_direct["key"].as_str().unwrap()),
     )
     .await;
+}
+
+async fn assert_declined_proposal_comments(server: &Server, owner: &Value, bob: &Value) {
+    let submitted = assert_contributor_proposal(server, owner, request(
+        server, bob, Method::POST, &knowledge_path(),
+        json!({"path":"Review guide","summary":"A review guide","content":"Check each handoff."}),
+    ).await, "create").await;
+    let proposal = &submitted["proposals"][0];
+    let path = proposal_comments_path(proposal);
+    let comment = add_comment(
+        server,
+        bob,
+        &path,
+        json!({"body":"Check the handoff first."}),
+    )
+    .await;
+    assert_eq!(
+        comment["version"],
+        json!({"id":null,"number":proposal["revision"],"is_latest":true})
+    );
+    let key = submitted["key"].as_str().unwrap();
+    assert_request_and_stub_refuse_comments(server, owner, bob, proposal, key).await;
+    space_member(server, owner, Method::PATCH, "viewer").await;
+    assert_proposal_comments_hidden(server, bob, &path).await;
+    request_helpers::reject(server, owner, key).await;
+    assert_eq!(
+        list_page(server, bob, &path, &[]).await["items"],
+        json!([comment])
+    );
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &path,
+            json!({"body":"Revisit the handoff."}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+}
+
+async fn assert_request_and_stub_refuse_comments(
+    server: &Server,
+    owner: &Value,
+    bob: &Value,
+    proposal: &Value,
+    key: &str,
+) {
+    let stub = by_key(proposal["target"]["key"].as_str().unwrap());
+    assert_problem(
+        request(
+            server,
+            owner,
+            Method::GET,
+            &resource(&stub, "comments"),
+            Value::Null,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let request_comments = format!("{}/requests/{key}/comments", namespace_space_path("team"));
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &request_comments,
+            json!({"body":"Can I review this?"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "comment.not_offered",
+    )
+    .await;
+}
+
+fn proposal_comments_path(proposal: &Value) -> String {
+    format!(
+        "{}/proposals/{}/comments",
+        knowledge_path(),
+        proposal["id"].as_str().unwrap()
+    )
+}
+
+async fn assert_proposal_comments_hidden(server: &Server, caller: &Value, path: &str) {
+    for (method, body) in [
+        (Method::GET, Value::Null),
+        (Method::POST, json!({"body":"Review this change."})),
+    ] {
+        assert_problem(
+            request(server, caller, method, path, body).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
 }
 
 async fn assert_contributor_proposal(
@@ -1145,6 +1247,15 @@ async fn assert_rule_permissions(server: &Server, owner: &Value, bob: &Value, pa
     assert_eq!(proposal["rule_change"], true);
     assert_eq!(proposal["new_rule"], false);
     assert!(proposal["rationale"].is_null());
+    let comments = proposal_comments_path(proposal);
+    add_comment(
+        server,
+        owner,
+        &comments,
+        json!({"body":"Check the rule against the handbook."}),
+    )
+    .await;
+    assert_proposal_comments_hidden(server, bob, &comments).await;
     assert_contributor_rule_edge_cases(server, owner, bob, path).await;
     assert_eq!(read(server, owner, path).await["rule"], true);
 }
@@ -1850,7 +1961,7 @@ async fn read_knowledge_entry_returns_deletion_when_person_reads_deleted_entry()
 
 #[tokio::test]
 async fn read_knowledge_entry_finds_entry_by_key() {
-    let (server, owner) = setup().await;
+    let (server, owner) = server_with_comments().await;
     let first = seed(&server, &owner, "Guide").await;
     let key_named = seed(&server, &owner, "K-1.txt").await;
     assert_eq!(
@@ -1899,6 +2010,58 @@ async fn read_knowledge_entry_finds_entry_by_key() {
         "not_found.generic",
     )
     .await;
+    assert_entry_comments(&server, &owner).await;
+}
+
+async fn assert_entry_comments(server: &Server, owner: &Value) {
+    let ordinary_path = "K-03/comments/3";
+    let ordinary = seed(server, owner, ordinary_path).await;
+    assert_eq!(
+        read(server, owner, &resource(&knowledge_path(), ordinary_path)).await,
+        ordinary
+    );
+    let path = resource(&by_key("k-1"), "comments");
+    let first = add_comment(server, owner, &path, json!({"body":"Review the handoff."})).await;
+    let key = Uuid::now_v7().to_string();
+    let posted = idempotency::send(
+        server,
+        owner,
+        (Method::POST, &path, &key),
+        json!({"body":"Check password=secret12","reply_to":first["number"]}),
+    )
+    .await;
+    assert_eq!(posted.status(), StatusCode::CREATED);
+    let posted: Value = posted.json().await.unwrap();
+    assert_eq!(posted["removed"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        posted["comment"]["body"],
+        "Check password=[secret removed by Lorebay]"
+    );
+    let canonical = resource(&by_key("K-1"), "comments");
+    assert_eq!(
+        list_page(server, owner, &canonical, &[]).await["items"][1],
+        posted["comment"]
+    );
+    let item = format!("{canonical}/2");
+    let edited = request(
+        server,
+        owner,
+        Method::PATCH,
+        &item,
+        json!({"body":"The handoff is ready."}),
+    )
+    .await;
+    assert_eq!(edited.status(), StatusCode::OK);
+    let edited: Value = edited.json().await.unwrap();
+    for field in ["number", "thread", "version"] {
+        assert_eq!(edited["comment"][field], posted["comment"][field]);
+    }
+    let deleted = request(server, owner, Method::DELETE, &item, Value::Null).await;
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert_eq!(
+        list_page(server, owner, &canonical, &[]).await["items"],
+        json!([first])
+    );
 }
 
 #[tokio::test]

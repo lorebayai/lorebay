@@ -906,19 +906,11 @@ async fn entry_in_space(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    let entry = KnowledgeRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .target(&space.space.id.to_string(), target, false)
+    let entry = find_entry_in_space(handle.transaction(), &space.space.id.to_string(), target)
         .await?
+        .filter(|entry| entry_visible_to(entry, caller))
         .ok_or(KnowledgeError::NotFound)?;
-    if entry.deleted_at.is_some() && caller.is_agent() {
-        return Err(KnowledgeError::NotFound);
-    }
     if entry.latest_version.is_none() {
-        if entry.deleted_at.is_some() || caller.is_agent() {
-            return Err(KnowledgeError::NotFound);
-        }
         return Ok(KnowledgeEntry {
             space: Some(space.identity(handle.transaction()).await?),
             rule: false,
@@ -939,6 +931,18 @@ async fn entry_in_space(
     }
     let version = latest(handle.transaction(), &entry).await?;
     named_entry(&caller.tenant_id, handle, entry, version).await
+}
+
+pub(super) async fn find_entry_in_space(
+    tx: &DatabaseTransaction,
+    space: &str,
+    target: &KnowledgeTarget,
+) -> Result<Option<entry::Model>, sea_orm::DbErr> {
+    KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .target(space, target, false)
+        .await
 }
 
 // A call by entry ID names no space, so a space the caller can't see answers as an unknown entry.

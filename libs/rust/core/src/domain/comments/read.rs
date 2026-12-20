@@ -64,7 +64,7 @@ pub(super) async fn render_one(
 }
 
 pub(super) fn live_visible(open: &OpenRecord, row: &Model) -> bool {
-    row.state == "live" && open.version_visible(row.version_id)
+    row.state == "live" && open.version_visible(row)
 }
 
 fn render(
@@ -83,11 +83,7 @@ fn render(
         number: row.number,
         thread,
         record: open.record.clone(),
-        version: if live {
-            open.version(row.version_id)
-        } else {
-            None
-        },
+        version: if live { open.version(&row) } else { None },
         author: PersonRef {
             id: row.author_id,
             name,
@@ -125,7 +121,7 @@ async fn read_page(
     let repo = CommentRepository::builder().connection(tx).build();
     let versions = open.version_ids();
     let sizes = repo
-        .thread_sizes(open.key, &versions, open.unversioned())
+        .thread_sizes(open.key, &versions, open.allows_null_version_id())
         .await?;
     let count = sizes.iter().map(|thread| thread.size.unsigned_abs()).sum();
     let (selected, has_more) = choose_threads(sizes, after, page.page_size);
@@ -135,7 +131,7 @@ async fn read_page(
         .map(|thread| encode_keyset(&binding, SortKey::Integer(thread.number), thread.id));
     let ids: Vec<_> = selected.iter().map(|thread| thread.id).collect();
     let rows = repo
-        .thread_rows(open.key, &ids, &versions, open.unversioned())
+        .thread_rows(open.key, &ids, &versions, open.allows_null_version_id())
         .await?;
     let items = render_page(tx, caller, open, rows, selected).await?;
     Ok(CommentPage {

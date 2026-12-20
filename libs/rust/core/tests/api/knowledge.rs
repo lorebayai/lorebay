@@ -1,14 +1,318 @@
 use lorebay_core::{
-    Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeFilters,
-    KnowledgeInputError, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
-    VersionedKnowledgeTarget, WriteOperation, change_knowledge_entry, create_knowledge_entry,
-    list_knowledge, read_knowledge_entry,
+    Caller, Comment, CommentCall, CommentCallIds, CommentError, CommentRecordRef, CommentReplay,
+    CommentState, CommentTarget, KnowledgeChanges, KnowledgeEntry, KnowledgeError,
+    KnowledgeFilters, KnowledgeInputError, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
+    NewComment, NewKnowledgeEntry, PersonRequestContent, PersonRequestSource,
+    VersionedKnowledgeTarget, WriteOperation, add_comment, change_knowledge_entry,
+    comment_purge_functions, create_knowledge_entry, list_comments, list_knowledge,
+    prepare_comment_call, read_knowledge_entry, replay_comment, submit_person_requests,
+};
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureParts, KeyRange, PurgeClass, PurgeRequest, Scope, ScopeKind,
+    erase,
 };
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 use super::helpers::{
-    Gates, Pause, Records, SPACE, assert_record_refs, next_pid, page, with_postgres,
+    Fixture, Gates, Pause, Records, SPACE, add_test_comment, assert_record_refs, next_pid, page,
+    test_comment_count, with_postgres, with_sqlite,
 };
+
+#[tokio::test]
+async fn erased_proposal_refuses_new_and_replayed_comments_but_keeps_its_sibling() {
+    with_sqlite(async |fixture, _| assert_proposal_erasure(fixture).await).await;
+    with_postgres(assert_proposal_erasure).await;
+}
+
+#[tokio::test]
+async fn erased_knowledge_version_keeps_the_thread_with_replies_on_other_versions() {
+    with_sqlite(async |fixture, _| assert_version_erasure(fixture).await).await;
+    with_postgres(assert_version_erasure).await;
+}
+
+async fn assert_proposal_erasure(fixture: &Fixture) {
+    fixture.space().await;
+    let ids = submit_comment_proposals(fixture).await;
+    let [first, sibling] = ids.as_slice() else {
+        panic!("Expected two proposals in the request")
+    };
+    let first = comment_target(CommentRecordRef::Proposal(first));
+    let sibling = comment_target(CommentRecordRef::Proposal(sibling));
+    let stored = add_test_comment(fixture, first).await;
+    let kept = add_test_comment(fixture, sibling).await;
+    let expected = prepare_add(fixture, first).await;
+    let scope = Scope {
+        kind: ScopeKind::Record,
+        id: expected.record_id,
+    };
+    erase_comment_scope(fixture, &scope, expected.space_id, ErasureCause::Erasure).await;
+    assert_erased_proposal(fixture, first, expected, stored.id).await;
+    let sibling_page = list_comments(&fixture.state, &fixture.person, sibling, page())
+        .await
+        .unwrap();
+    assert_eq!(sibling_page.count, 1);
+    assert_eq!(sibling_page.items[0].id, kept.id);
+}
+
+async fn submit_comment_proposals(fixture: &Fixture) -> Vec<String> {
+    let mut submissions = fixture
+        .state
+        .run_write(async |write| {
+            let contents = ["Release guide", "Review guide"]
+                .into_iter()
+                .map(|path| PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        path.to_owned(),
+                        None,
+                        "Draft guide".to_owned(),
+                        "Review the steps.".to_owned(),
+                    )
+                    .unwrap(),
+                    rationale: Some("Fill a gap in the handoff.".to_owned()),
+                })
+                .collect();
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                contents,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(submissions.len(), 1);
+    submissions.pop().unwrap().proposal_ids
+}
+
+async fn assert_erased_proposal(
+    fixture: &Fixture,
+    first: CommentTarget<'_>,
+    expected: CommentCallIds,
+    comment_id: Uuid,
+) {
+    assert!(matches!(
+        list_comments(&fixture.state, &fixture.person, first, page()).await,
+        Err(CommentError::NotFound)
+    ));
+    assert!(matches!(
+        fixture
+            .state
+            .run_write(async |write| {
+                add_comment(
+                    write,
+                    &fixture.person,
+                    first,
+                    NewComment::builder().body("A second review").build(),
+                    &expected,
+                )
+                .await
+            })
+            .await,
+        Err(CommentError::NotFound)
+    ));
+    assert!(matches!(
+        replay_comment(
+            &fixture.state,
+            &fixture.person,
+            CommentReplay {
+                target: first,
+                operation: WriteOperation::AddComment,
+                comment_id,
+            }
+        )
+        .await,
+        Err(CommentError::NotFound)
+    ));
+}
+
+async fn assert_version_erasure(fixture: &Fixture) {
+    fixture.space().await;
+    let entry = create(
+        &fixture.state,
+        &fixture.person,
+        "Handoff",
+        "Release handoff",
+        "Review the draft.",
+    )
+    .await
+    .unwrap();
+    let target = comment_target(CommentRecordRef::Entry(&entry.key));
+    let first = add_test_comment(fixture, target).await;
+    change(
+        &fixture.state,
+        &fixture.person,
+        Some("Review the final checklist."),
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+    let old_reply = add_entry_reply(fixture, target, first.number, 1).await;
+    let surviving_reply = add_entry_reply(fixture, target, first.number, 2).await;
+    assert_eq!(test_comment_count(fixture, target).await, 3);
+    let scope = Scope {
+        kind: ScopeKind::Version,
+        id: first.version.unwrap().id.unwrap(),
+    };
+    erase_comment_scope(
+        fixture,
+        &scope,
+        prepare_add(fixture, target).await.space_id,
+        ErasureCause::Deletion,
+    )
+    .await;
+    assert_erased_thread(fixture, target, &first, &surviving_reply).await;
+    let first_sweep = purge_version_comments(fixture, &scope, 1).await;
+    assert!(
+        first_sweep
+            .iter()
+            .any(|key| key.ends_with(&old_reply.id.to_string()))
+    );
+    assert_erased_thread(fixture, target, &first, &surviving_reply).await;
+    let second_sweep = purge_version_comments(fixture, &scope, 1).await;
+    assert_eq!(second_sweep, vec![format!("comment:{}", first.id)]);
+    assert_erased_thread(fixture, target, &first, &surviving_reply).await;
+    assert_eq!(add_test_comment(fixture, target).await.number, 4);
+}
+
+fn comment_target(record: CommentRecordRef<'_>) -> CommentTarget<'_> {
+    CommentTarget {
+        space: SPACE,
+        record,
+    }
+}
+
+async fn prepare_add(fixture: &Fixture, target: CommentTarget<'_>) -> CommentCallIds {
+    prepare_comment_call(
+        &fixture.state,
+        &fixture.person,
+        CommentCall {
+            target,
+            operation: WriteOperation::AddComment,
+            number: None,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+async fn add_entry_reply(
+    fixture: &Fixture,
+    target: CommentTarget<'_>,
+    first: i64,
+    version: i64,
+) -> Comment {
+    let expected = prepare_add(fixture, target).await;
+    fixture
+        .state
+        .run_write(async |write| {
+            add_comment(
+                write,
+                &fixture.person,
+                target,
+                NewComment {
+                    body: format!("Follow up on version {version}."),
+                    reply_to: Some(first),
+                    version: Some(version),
+                },
+                &expected,
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .comment
+}
+
+async fn erase_comment_scope(
+    fixture: &Fixture,
+    scope: &Scope,
+    space_id: Uuid,
+    cause: ErasureCause,
+) {
+    let erasure = Erasure {
+        scope: *scope,
+        tenant_id: Some(fixture.person.tenant_id.parse().unwrap()),
+        space_id: Some(space_id),
+        cause,
+        class: PurgeClass::Hour,
+    };
+    fixture
+        .runtime
+        .write(async |tx| erase(tx, &fixture.registry, &[erasure], &ErasureParts::new()).await)
+        .await
+        .unwrap();
+}
+
+async fn assert_erased_thread(
+    fixture: &Fixture,
+    target: CommentTarget<'_>,
+    first: &Comment,
+    reply: &Comment,
+) {
+    let thread = list_comments(&fixture.state, &fixture.person, target, page())
+        .await
+        .unwrap();
+    assert_eq!(
+        thread.count, 2,
+        "the surviving reply needs its thread header"
+    );
+    let [header, visible] = thread.items.as_slice() else {
+        panic!("Expected a header and one reply")
+    };
+    assert_eq!(
+        (header.id, header.state, &header.body),
+        (first.id, CommentState::Deleted, &None)
+    );
+    assert!(header.version.is_none());
+    assert_eq!((visible.id, visible.thread), (reply.id, Some(first.number)));
+    assert_eq!(visible.version.unwrap().number, 2);
+}
+
+async fn purge_version_comments(fixture: &Fixture, scope: &Scope, limit: u64) -> Vec<String> {
+    let function = comment_purge_functions()
+        .into_iter()
+        .find(|f| f.scope_kind() == scope.kind && f.cause() == ErasureCause::Deletion)
+        .unwrap();
+    let mut keys = Vec::new();
+    let mut after = None;
+    loop {
+        let ranges = fixture
+            .runtime
+            .write(async |tx| function.split(tx, scope, after.as_deref(), limit).await)
+            .await
+            .unwrap();
+        let range = match ranges.into_iter().next() {
+            Some(range) => range,
+            None if after.is_none() => KeyRange {
+                from: None,
+                to: None,
+            },
+            None => break,
+        };
+        let request = PurgeRequest {
+            scope,
+            from: range.from.as_deref(),
+            to: range.to.as_deref(),
+            class: PurgeClass::Hour,
+            part: None,
+        };
+        let step = fixture
+            .runtime
+            .write(async |tx| function.purge(tx, &request).await)
+            .await
+            .unwrap();
+        assert!(step.done);
+        keys.extend(step.last_key);
+        after = range.to;
+        if after.is_none() {
+            break;
+        }
+    }
+    keys
+}
 
 #[tokio::test]
 async fn rule_knowledge_keeps_combined_limit_when_marks_race() {

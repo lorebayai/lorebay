@@ -336,6 +336,49 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}",
     ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments",
+    ),
+    (
+        "PATCH",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}",
+    ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}",
+    ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments",
+    ),
+    (
+        "PATCH",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}",
+    ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/comments",
+    ),
+];
+
+const COMMENT_COLLECTIONS: [&str; 4] = [
+    "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments",
+    "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments",
+    "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments",
+    "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments",
 ];
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -364,6 +407,7 @@ impl Target {
             .replace("{task}", text(&self.task, "key")?)
             .replace("{item}", "V-1")
             .replace("{entry}", text(&self.entry, "key")?)
+            .replace("{key}", text(&self.entry, "key")?)
             .replace("{request}", text(&self.request, "key")?)
             .replace("{proposal}", text(&self.request["proposals"][0], "id")?)
             .replace("{file}", text(&self.file, "key")?)
@@ -405,9 +449,10 @@ impl Target {
             "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}?include=outline",
             "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
             "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
-            "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments",
-            "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments",
-        ] {
+        ]
+        .into_iter()
+        .chain(COMMENT_COLLECTIONS)
+        {
             values.push(read(server, &self.path(template)?, &self.owner.browser).await?);
         }
         Ok(values)
@@ -447,9 +492,8 @@ pub async fn provision(
     )
     .await?;
     let (file, store) = provision_files(server, namespace, &agent, &task).await?;
-    seed_comments(server, owner, namespace, &agent, (&base, &task, &file)).await?;
     let (person_id, agent_id, sign_in_id) = identifiers(server, owner, namespace).await?;
-    Ok(Target::builder()
+    let target = Target::builder()
         .namespace(namespace.clone())
         .owner(owner.clone())
         .agent(agent)
@@ -463,29 +507,25 @@ pub async fn provision(
         .agent_id(agent_id)
         .sign_in_id(sign_in_id)
         .join_code(join_code)
-        .build())
+        .build();
+    seed_comments(server, &target).await?;
+    Ok(target)
 }
 
-async fn seed_comments(
-    server: &RunningServer,
-    owner: &PersonHandle,
-    namespace: &OrgHandle,
-    agent: &TokenHandle,
-    (base, task, file): (&str, &Value, &Value),
-) -> Result<()> {
+async fn seed_comments(server: &RunningServer, target: &Target) -> Result<()> {
     tool(
         server,
-        namespace,
-        agent,
+        &target.namespace,
+        &target.agent,
         "change_task",
-        json!({"task_id":task["task_id"],"result":{"headline":"Draft the private review"}}),
+        json!({"task_id":target.task["task_id"],"result":{"headline":"Draft the private review"}}),
     )
     .await?;
-    for (records, row) in [("tasks", task), ("files", file)] {
-        let path = format!("{base}/{records}/{}/comments", text(row, "key")?);
+    for template in COMMENT_COLLECTIONS {
+        let path = target.path(template)?;
         created(
             server
-                .request(Method::POST, &path, Some(&owner.browser))
+                .request(Method::POST, &path, Some(&target.owner.browser))
                 .json(&json!({"body":"Review the private notes."}))
                 .send()
                 .await?,

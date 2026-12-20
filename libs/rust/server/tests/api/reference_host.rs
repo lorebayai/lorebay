@@ -500,6 +500,7 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     )
     .await?;
     let space_path = format!("{path}/{}", text(&space, "slug")?);
+    let entry_key = knowledge_before_freezing(server, owner, &space_path).await?;
     let task_key = result_before_freezing(server, owner, org, &space_path, &space).await?;
     let before = read(server, &space_path, &owner.browser).await?;
     let prompt = read(
@@ -524,18 +525,46 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     assert_eq!(read(server, &space_path, &owner.browser).await?, before);
     let agent = caller_token(server, owner, org, AuthKind::AgentSignIn).await?;
     call_isolation_tool(server, org, &agent, "list_spaces", json!({})).await?;
-    let response = server
-        .request(
-            Method::POST,
-            &format!("{space_path}/tasks/{task_key}/comments"),
-            Some(&owner.browser),
-        )
-        .json(&json!({"body":"Review the completed result."}))
-        .send()
-        .await?;
-    problem(response, StatusCode::FORBIDDEN, "ref.space_frozen").await?;
+    for record in [
+        format!("tasks/{task_key}"),
+        format!("knowledge/{entry_key}"),
+    ] {
+        let response = server
+            .request(
+                Method::POST,
+                &format!("{space_path}/{record}/comments"),
+                Some(&owner.browser),
+            )
+            .json(&json!({"body":"Review the handoff."}))
+            .send()
+            .await?;
+        problem(response, StatusCode::FORBIDDEN, "ref.space_frozen").await?;
+    }
 
     Ok(())
+}
+
+async fn knowledge_before_freezing(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    space_path: &str,
+) -> Result<String> {
+    let entry = body(
+        server
+            .request(
+                Method::POST,
+                &format!("{space_path}/knowledge"),
+                Some(&owner.browser),
+            )
+            .json(
+                &json!({"path":"guide","summary":"A review guide","content":"Check each handoff."}),
+            )
+            .send()
+            .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    Ok(text(&entry, "key")?.to_owned())
 }
 
 async fn result_before_freezing(

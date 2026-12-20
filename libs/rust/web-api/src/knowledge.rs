@@ -10,8 +10,8 @@ use lorebay_core::{
     KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeTarget, KnowledgeVersion,
     KnowledgeVersionKind, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
     PROPOSAL_RATIONALE_MAX_CHARACTERS, SubmittedPersonRequest, VersionedKnowledgeTarget,
-    change_knowledge_entry, create_knowledge_entry, delete_knowledge_entry, list_knowledge,
-    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
+    change_knowledge_entry, create_knowledge_entry, delete_knowledge_entry, entry_comment_address,
+    list_knowledge, list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
     read_knowledge_entry_by_id, read_knowledge_version, read_space, read_submitted_person_requests,
     resolve_knowledge_target_id, roll_back_knowledge_entry,
 };
@@ -27,7 +27,8 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::WebApiState;
-use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::comments::dispatch_entry as dispatch_entry_comments;
+use crate::extract::{ApiJson, ApiPath, ApiQuery, CommentCaller, NamespaceCaller};
 use crate::idempotency::keyed_write;
 use crate::pagination::{api_page, page_options};
 use crate::person_requests::SubmittedBatchResponse;
@@ -1036,6 +1037,34 @@ async fn prepare_input<S: WebApiState>(
 
 async fn dispatch<S: WebApiState>(
     State(state): State<S>,
+    request: Request,
+) -> Result<Response, Response> {
+    let (mut parts, body) = request.into_parts();
+    let path = ApiPath::<RestPath>::from_request_parts(&mut parts, &state).await;
+    if let Ok(ApiPath(path)) = &path
+        && let Some(address) = entry_comment_address(&path.rest)
+    {
+        let caller = CommentCaller::from_request_parts(&mut parts, &state).await?;
+        return dispatch_entry_comments(
+            state,
+            caller,
+            path.space.clone(),
+            address,
+            Request::from_parts(parts, body),
+        )
+        .await
+        .map_err(IntoResponse::into_response);
+    }
+    let caller = NamespaceCaller::from_request_parts(&mut parts, &state).await?;
+    let path = path.map_err(IntoResponse::into_response)?;
+    let key = parts.extensions.get::<IdempotencyKey>().copied();
+    dispatch_entry(state, caller, path, key, Request::from_parts(parts, body))
+        .await
+        .map_err(IntoResponse::into_response)
+}
+
+async fn dispatch_entry<S: WebApiState>(
+    state: S,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RestPath>,
     key: Option<IdempotencyKey>,

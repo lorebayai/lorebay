@@ -553,15 +553,28 @@ enum RowVisibility {
     },
 }
 
-fn classify_role(role: SpaceRole, flags: RoleFlags) -> RowVisibility {
+pub(super) fn proposal_visible(role: SpaceRole, rule_change: bool) -> bool {
     match role {
-        SpaceRole::Viewer => RowVisibility::HiddenOtherPeople,
-        SpaceRole::Contributor if flags.rule_change => RowVisibility::HiddenRule,
+        SpaceRole::Admin | SpaceRole::Owner => true,
+        SpaceRole::Contributor => !rule_change,
+        SpaceRole::Viewer => false,
+    }
+}
+
+fn classify_role(role: SpaceRole, flags: RoleFlags) -> RowVisibility {
+    if !proposal_visible(role, flags.rule_change) {
+        return if role == SpaceRole::Viewer {
+            RowVisibility::HiddenOtherPeople
+        } else {
+            RowVisibility::HiddenRule
+        };
+    }
+    match role {
         SpaceRole::Contributor if flags.own_party => RowVisibility::Visible {
             section: KnowledgeProposalSection::OwnParty,
             can_approve: false,
         },
-        SpaceRole::Contributor | SpaceRole::Owner | SpaceRole::Admin => RowVisibility::Visible {
+        _ => RowVisibility::Visible {
             section: if flags.waits_on_reader {
                 KnowledgeProposalSection::WaitingOnYou
             } else if !flags.own_party {
