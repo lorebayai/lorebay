@@ -1530,7 +1530,7 @@ pub(super) async fn full_task(
     };
     let names = full_task_names(tenant, handle, &task, &holding, open_result.as_ref()).await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
-    let files = completed_agent_files(handle.transaction(), tenant, &task.id.to_string()).await?;
+    let files = completed_agent_files(handle.transaction(), tenant, &task).await?;
     let silent_flag =
         super::task_leases::waiting_silent_flag(handle.transaction(), tenant, &task, now).await?;
     let result = load_single_task_result(handle.transaction(), tenant, &task).await?;
@@ -1853,18 +1853,17 @@ pub(super) async fn task_in_resolved_space(
 async fn completed_agent_files(
     transaction: &DatabaseTransaction,
     tenant: &str,
-    task_id: &str,
+    task: &task::Model,
 ) -> Result<Vec<AgentFile>, DbErr> {
     let rows = AgentFileRepository::builder()
         .connection(transaction)
         .build()
-        .completed(task_id)
+        .completed(&task.id.to_string())
         .await?;
-    let names = agent_names(
-        transaction,
-        &rows.iter().map(|row| row.space_id).collect::<Vec<_>>(),
-    )
-    .await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names = agent_names(transaction, from_ref(&task.space_id)).await?;
     let people = link_person_names(transaction, tenant, &rows).await?;
     rows.into_iter()
         .map(|row| {
