@@ -42,8 +42,8 @@ use crate::{RequestKinds, ServerWords};
 
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
-    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole,
-    PersonAddVia, Preview, RecordRef, Refs, SpaceRole, StoreAsk, TaskKeyword, TenantError,
+    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, FreedBytes, OperationWriteRecord,
+    OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceRole, StoreAsk, TaskKeyword, TenantError,
     TenantKind, VendorStrength, WriteAsk, WriteOutcome, WriteSubject, append_write_events,
     lock_tenant_for_write, require_live_tenant, space_of_target,
 };
@@ -1985,6 +1985,13 @@ impl Write<'_> {
         self.state
             .entitlements
             .settle_store(self.transaction, store_id, size)
+            .await
+    }
+
+    pub(crate) async fn free_bytes(&self, freed: &[FreedBytes]) -> InterfaceResult<()> {
+        self.state
+            .entitlements
+            .free_bytes(self.transaction, freed)
             .await
     }
 

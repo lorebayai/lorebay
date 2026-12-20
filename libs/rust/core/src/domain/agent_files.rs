@@ -27,9 +27,10 @@ use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::{space, space_agent_file as agent_file, space_task as task};
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
-use crate::repository::{AgentFileRepository, SpaceRepository, TaskRepository};
+use crate::repository::{AgentFileRepository, MemberRepository, SpaceRepository, TaskRepository};
 use crate::{
-    AgentFileRole, Caller, OperationHandle, TenantError, TextSanitizer, Write, WriteOperation,
+    AgentFileRole, Caller, FreedBytes, OperationHandle, TenantError, TextSanitizer, Write,
+    WriteOperation,
 };
 use crate::{FactName, Refs};
 
@@ -331,6 +332,7 @@ pub async fn delete_agent_file(
         SystemTime::now(),
     )
     .await?;
+    free_stored_bytes(write, &file).await?;
     let fact_names = deleted_file_names(&file, &task);
     write.record_with_names(
         WriteOperation::DeleteAgentFile,
@@ -338,6 +340,31 @@ pub async fn delete_agent_file(
         vec![refs],
         fact_names,
     );
+    Ok(())
+}
+
+async fn free_stored_bytes(
+    write: &Write<'_>,
+    file: &agent_file::Model,
+) -> Result<(), AgentFileError> {
+    let Some(size) = file.size else {
+        return Ok(());
+    };
+    let sponsor = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_agent(file.space_id, file.agent_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Missing agent sponsor"))?
+        .account_id;
+    write
+        .free_bytes(&[FreedBytes::builder()
+            .id(file.id)
+            .bytes(size as u64)
+            .person_id(sponsor.to_string())
+            .agent_id(Some(file.agent_id))
+            .build()])
+        .await?;
     Ok(())
 }
 
