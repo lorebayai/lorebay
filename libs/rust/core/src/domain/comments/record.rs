@@ -263,7 +263,9 @@ async fn result_task(
     task_in_resolved_space(tx, caller, space, key)
         .await
         .map_err(|error| match error {
-            TaskError::NotFound => CommentError::NotFound,
+            TaskError::NotFound | TaskError::Access(TaskAccessError::NotFound) => {
+                CommentError::NotFound
+            }
             other => CommentError::Internal(other.into()),
         })
 }
