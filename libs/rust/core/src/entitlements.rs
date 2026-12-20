@@ -415,6 +415,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::OkAgent
         | WriteOperation::RemoveAgent
         | WriteOperation::ArchiveSpace
+        | WriteOperation::ChangeSpaceHold
         | WriteOperation::RestoreSpace
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge

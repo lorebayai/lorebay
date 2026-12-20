@@ -284,6 +284,8 @@ pub enum PersonRequestError {
     ProposalChanged { proposal: Box<KnowledgeProposal> },
     #[error("Entry was removed.")]
     ProposalStale,
+    #[error("The request’s attached spaces changed while the operation was being planned")]
+    StalePlan,
     #[error(transparent)]
     Task(#[from] TaskAccessError),
     #[error("{field} has {} characters; the limit is {}.", super::format_count(*actual), super::format_count(*limit))]
@@ -326,6 +328,7 @@ impl PersonRequestError {
             Self::Outdated { .. } => "knowledge.proposal_out_of_date",
             Self::ProposalChanged { .. } => "knowledge.proposal_changed",
             Self::ProposalStale => "knowledge.proposal_stale",
+            Self::StalePlan => "server.timeout",
             Self::InvalidHash | Self::InvalidDuplicateOf | Self::InvalidReason => {
                 "validation.failed"
             }

@@ -33,6 +33,8 @@ pub enum SpaceAccessError {
     Caller(#[from] crate::CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("{sentence}")]
+    Held { reason: String, sentence: String },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Space not found")]
@@ -56,6 +58,7 @@ impl SpaceAccessError {
             Self::Archived { .. } => "space.archived",
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::Held { .. } => "space.held",
             Self::NotFound => "space.not_found",
             Self::PermissionRequired => "access.role_not_allowed",
             Self::SponsorRemoved(_) => "space.sponsor_removed",

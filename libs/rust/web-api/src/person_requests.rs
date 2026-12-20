@@ -1826,26 +1826,29 @@ async fn withdraw_in<S: WebApiState>(
             PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
         },
     };
-    let request = match write_once(state.library(), call, async |write| {
-        let request =
-            withdraw_person_request(write, caller, target, body.proposal.as_deref()).await?;
-        let outcome = RecordedOutcome {
-            status: 200_u16,
-            result_ids: vec![Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?],
-            erasure_entry_id: None,
-        };
-        Ok::<_, ApiProblem>((request, outcome))
-    })
+    let proposal = body.proposal.as_deref();
+    let request = match lorebay_core::run_retrying_write(
+        || {
+            write_once(state.library(), call.clone(), async move |write| {
+                let request = withdraw_person_request(write, caller, target, proposal).await?;
+                let outcome = RecordedOutcome {
+                    status: 200_u16,
+                    result_ids: vec![
+                        Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?,
+                    ],
+                    erasure_entry_id: None,
+                };
+                Ok::<_, ApiProblem>((request, outcome))
+            })
+        },
+        ApiProblem::is_stale_plan,
+    )
     .await?
     {
         Written::First(request) => request,
         Written::Repeated(outcome) => {
-            read_person_request_after_withdrawal(
-                state.library(),
-                caller,
-                &outcome.result_ids[0].to_string(),
-            )
-            .await?
+            let id = outcome.result_ids[0].to_string();
+            read_person_request_after_withdrawal(state.library(), caller, &id).await?
         }
     };
     Ok(Json(WithdrawResponse {

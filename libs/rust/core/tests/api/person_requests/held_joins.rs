@@ -1,18 +1,22 @@
+use crate::space_hold::hold_for_review;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AllowAll, Allowance,
     ApproveRequestOutcome, AskHostRequest, CallContext, CallTarget, Caller, CallerPolicy, Event,
     HeldJoin, HostReason, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
-    KindOperation, LibraryState, NewSpace, PageOptions, PersonRequestStatus, PersonRequestTarget,
-    Refusal, RefusalKind, RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk,
-    SpaceRole, TaskState, WaitingRequestFilters, Write, admit_named_agent, agent_join_code,
-    approve_request_in_namespace, ask_approval, ask_request, create_space_as_owner,
-    decide_agent_join_in, decline_request_in_namespace, list_waiting_requests,
-    read_agent_admissions, read_agent_session_start_spaces, read_person_request_by_id, read_space,
-    remove_agent, withdraw_host_request, withdraw_person_request,
+    KindOperation, LibraryState, NewSpace, PageOptions, PersonRequestError, PersonRequestStatus,
+    PersonRequestTarget, Refusal, RefusalKind, RequestApproval, RequestDecline, RequestForm,
+    RequestKinds, RouteAsk, SpaceRole, TaskState, WaitingRequestFilters, Write, admit_named_agent,
+    agent_join_code, approve_request_in_namespace, ask_approval, ask_request,
+    create_space_as_owner, decide_agent_join_in, decline_request_in_namespace,
+    list_waiting_requests, read_agent_admissions, read_agent_session_start_spaces,
+    read_person_request_by_id, read_space, remove_agent, withdraw_host_request,
+    withdraw_person_request,
 };
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
@@ -23,6 +27,8 @@ use uuid::Uuid;
 use super::super::helpers::{
     Fixture, Gate, Gates, Pause, SPACE, next_pid, wait_for_events, with_postgres, with_sqlite,
 };
+use super::super::task_claims::StepClock;
+use super::reminders::run_reminders_cursor;
 use super::writes::{member, person};
 
 const KIND_NAME: &str = "test.held_join";
@@ -696,6 +702,7 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
         second_a.request.as_deref(),
         Some(r_approve.to_string().as_str())
     );
+    held_attachment_refuses_nonmember(fixture, &state, &host, &space_two.id, r_approve).await?;
     let is_created = |event: &Event| {
         event.kind == "request.created"
             && event
@@ -951,8 +958,59 @@ fn caller_a_from_space(sponsor: &Caller, agent_id: &str) -> Caller {
     }
 }
 
+async fn held_attachment_refuses_nonmember(
+    fixture: &Fixture,
+    state: &LibraryState,
+    host: &Caller,
+    space: &str,
+    request: Uuid,
+) -> anyhow::Result<()> {
+    use lorebay_core::{
+        SpaceAccessError, SpaceHoldScope, change_space_hold, read_person_request_by_id,
+    };
+    let scope = SpaceHoldScope::Space(Uuid::parse_str(space)?);
+    let id = request.to_string();
+    let before = read_person_request_by_id(state, host, &id).await?.0;
+    assert!(!before.details.decisions.is_empty());
+    hold_for_review(state, &host.tenant_id, scope).await?;
+    let held = read_person_request_by_id(state, host, &id).await?.0;
+    assert!(held.details.decisions.is_empty());
+    assert!(held.details.held_space_detail.is_none());
+    let refusal = state
+        .run_retrying_write(async |write| {
+            approve_request_in_namespace(write, host, &id, RequestApproval::default()).await
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        refusal,
+        PersonRequestError::Access(SpaceAccessError::NotFound)
+    ));
+    let overdue_at = SystemTime::now() + Duration::from_secs(18_000);
+    let clock = Arc::new(StepClock::at(overdue_at));
+    let worker = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    });
+    run_reminders_cursor(&worker).await?;
+    change_space_hold(state, &host.tenant_id, scope, None).await?;
+    clock.advance(10);
+    run_reminders_cursor(&worker).await?;
+    wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "request.reminder_due"
+            && event.occurred_at > DateTime::<Utc>::from(overdue_at)
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == request)
+    })
+    .await?;
+    Ok(())
+}
+
 #[tokio::test]
-async fn approve_and_withdraw_lock_spaces_attached_while_waiting_on_request() {
+async fn approve_and_withdraw_retry_when_attached_spaces_change_before_request_lock() {
     for withdraw_instead in [false, true] {
         with_postgres(async |fixture| {
             concurrent_attach_locks_after_request(fixture, withdraw_instead)
@@ -1083,20 +1141,20 @@ async fn run_parent_lock_target(
     r_id: &str,
     withdraw_instead: bool,
 ) -> anyhow::Result<()> {
-    if withdraw_instead {
-        state
-            .run_write(async |write| {
-                withdraw_person_request(write, agent_caller, PersonRequestTarget::Id(r_id), None)
-                    .await
-            })
-            .await?;
-    } else {
-        state
-            .run_write(async |write| {
-                approve_request_in_namespace(write, host, r_id, RequestApproval::default()).await
-            })
-            .await?;
-    }
+    let attempt = async |write: &mut lorebay_core::Write<'_>| {
+        if withdraw_instead {
+            withdraw_person_request(write, agent_caller, PersonRequestTarget::Id(r_id), None)
+                .await?;
+        } else {
+            approve_request_in_namespace(write, host, r_id, RequestApproval::default()).await?;
+        }
+        Ok::<_, PersonRequestError>(())
+    };
+    assert!(matches!(
+        state.run_write(attempt).await,
+        Err(PersonRequestError::StalePlan)
+    ));
+    state.run_retrying_write(attempt).await?;
     Ok(())
 }
 

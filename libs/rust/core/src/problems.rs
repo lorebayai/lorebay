@@ -183,6 +183,7 @@ impl SpaceAccessError {
             Self::AgentDisconnected { .. } => (self.code(), 403, "Agent membership refused", 3),
             Self::AgentJoinWaiting { .. } => (self.code(), 403, "Agent membership refused", 5),
             Self::Archived { .. } => (self.code(), 409, "Space archived", 1),
+            Self::Held { reason, .. } => return Some(held_problem(reason, self.to_string())),
             Self::NotFound | Self::Tenant(crate::TenantError::NotFound) => {
                 ("not_found.generic", 404, "Not found", 4)
             }
@@ -302,7 +303,7 @@ impl PersonalContextError {
                 return Some(problem);
             }
             Self::Database(_) | Self::Internal(_) => return None,
-            Self::Held { .. } => (self.code(), 409, "Conflict", 1),
+            Self::Held { reason, .. } => return Some(held_problem(reason, self.to_string())),
             Self::Knowledge(error) => {
                 return match error {
                     KnowledgeError::Access(error) => error.problem(),
@@ -428,6 +429,12 @@ fn join_validation(field: &'static str, code: &'static str, detail: String) -> P
             .detail(detail)
             .build(),
     );
+    problem
+}
+
+fn held_problem(reason: &str, detail: String) -> Problem {
+    let mut problem = refusal("space.held", 409, "Space held", 1, detail);
+    problem.reason = Some(reason.into());
     problem
 }
 

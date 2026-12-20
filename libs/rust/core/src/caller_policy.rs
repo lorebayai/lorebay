@@ -248,6 +248,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::OkAgent
             | WriteOperation::RemoveAgent
             | WriteOperation::ArchiveSpace
+            | WriteOperation::ChangeSpaceHold
             | WriteOperation::RestoreSpace
             | WriteOperation::RotateJoinCode
             | WriteOperation::RuleKnowledge

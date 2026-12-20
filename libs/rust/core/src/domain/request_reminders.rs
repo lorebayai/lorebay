@@ -15,6 +15,7 @@ use super::request_decide::event_parts;
 use super::stored::{stored_time, wire_time};
 use super::tenants::lock_live_job_tenant;
 use crate::entity::space_person_request;
+use crate::repository::request_hold_episodes;
 use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
 use crate::{FactName, LibraryState, Write};
 
@@ -82,11 +83,19 @@ pub async fn add_request_reminders(
         write.finish_without_record();
         return Ok(next);
     };
-    if let Some(space) = row.space_id
-        && !super::space_state::open_job_space(write, space).await?
+    match super::request_decide::open_request_spaces(write, &row, crate::SpaceEntry::Job, None)
+        .await
     {
-        write.finish_without_record();
-        return Ok(Some(id));
+        Ok(()) => (),
+        Err(crate::PersonRequestError::Access(
+            crate::SpaceAccessError::Archived { .. }
+            | crate::SpaceAccessError::Held { .. }
+            | crate::SpaceAccessError::NotFound,
+        )) => {
+            write.finish_without_record();
+            return Ok(Some(id));
+        }
+        Err(error) => return Err(error.into()),
     }
     let eligible = row.status == "pending" && row.reminded_at.is_none() && row.waits_on.is_some();
     let db_now = write.pick_now().await?;
@@ -132,7 +141,8 @@ async fn is_reminder_due(
         .unwrap_or(TYPICAL_WAIT_FALLBACK.as_millis() as f64);
     let floor_ms = write.request_reminder_floor().as_millis() as f64;
     let threshold_ms = (2.0 * typical_wait_ms).max(floor_ms);
-    let elapsed_ms = (now_ms - wire_time(row.created_at)) as f64;
+    let episodes = request_hold_episodes(write.transaction(), row).await?;
+    let elapsed_ms = episodes.active_elapsed(wire_time(row.created_at), now_ms) as f64;
     Ok(elapsed_ms > threshold_ms)
 }
 

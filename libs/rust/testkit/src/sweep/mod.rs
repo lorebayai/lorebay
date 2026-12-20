@@ -18,6 +18,7 @@ mod same_space_mcp;
 mod account;
 mod archived;
 mod extra;
+mod held;
 mod writes;
 
 pub use archived::ArchivedWriteCase;
@@ -58,6 +59,13 @@ pub async fn run(server: &RunningServer) -> Result<Ledger> {
     if let Some((org, target)) = &org_target {
         same_space::run(server, &fixture, org, target, &mut ledger).await?;
         archived::run(server, &fixture, target, &mut ledger).await?;
+        for (tenant_wide, name, agent) in [
+            (false, "Space under review", "space-review-agent"),
+            (true, "Tenant under review", "tenant-review-agent"),
+        ] {
+            let held = routes::provision_named(server, &fixture.alice, org, (name, agent)).await?;
+            held::run(server, &fixture, &held, tenant_wide, &mut ledger).await?;
+        }
     }
     routes::openapi_complete(server, &ledger).await?;
     Ok(ledger)
@@ -229,6 +237,7 @@ macro_rules! isolation_sweep {
             ChangeNotificationSettings => $crate::IsolationWriteDriver::Http("PATCH", "/v1/me/notification-settings"),
             ChangePerson => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/people/{person}"),
             ChangePersonGrants => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
+            ChangeSpaceHold => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             ChangeSpaceRoleCap => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             ChangeProfile => $crate::IsolationWriteDriver::Http("POST", "/v1/me/username/accept"),
             ChangeSpace => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}"),
@@ -314,6 +323,7 @@ macro_rules! isolation_sweep {
         }
 
         $crate::__archived_write_cases!();
+        $crate::__held_write_cases!();
 
         #[tokio::test]
         async fn isolation_sweep_org_and_user_namespace() -> ::anyhow::Result<()> {
@@ -324,6 +334,7 @@ macro_rules! isolation_sweep {
             let ledger = result?;
             write_operation_results(&ledger)?;
             archived_write_results(&ledger)?;
+            held_write_results(&ledger)?;
             $($assert(&ledger)?;)?
             Ok(())
         }

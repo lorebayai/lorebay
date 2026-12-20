@@ -83,6 +83,10 @@ impl Process {
         Ok(process)
     }
 
+    pub fn database_url(&self) -> String {
+        database_url(self.postgres.as_ref(), self.directory.path())
+    }
+
     pub async fn grant_reach(&self, person: Uuid) -> Result<()> {
         let database =
             Database::connect(database_url(self.postgres.as_ref(), self.directory.path())).await?;

@@ -672,6 +672,18 @@ impl LibraryState {
         Ok(outcome.value)
     }
 
+    /// Retries when the request's attached spaces change before its lock is acquired.
+    pub async fn run_retrying_write<T>(
+        &self,
+        write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, crate::PersonRequestError> + Clone,
+    ) -> Result<T, crate::PersonRequestError> {
+        crate::run_retrying_write(
+            || self.run_write(write.clone()),
+            |error| matches!(error, crate::PersonRequestError::StalePlan),
+        )
+        .await
+    }
+
     /// Appends the records' events and commits the host's original transaction; a failed append abandons the transaction.
     pub async fn finish_write(
         &self,
@@ -2420,6 +2432,7 @@ pub enum WriteOperation {
     ChangeProfile,
     ChangeQuietFlags,
     ChangeSpace,
+    ChangeSpaceHold,
     ChangeSpaceRoleCap,
     ChangeTask,
     ChangeTenant,

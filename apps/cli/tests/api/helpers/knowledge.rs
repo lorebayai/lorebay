@@ -96,7 +96,7 @@ pub async fn active_knowledge_space(server: &Server, slug: &str) -> Value {
     let output = server.run(&["space", "show", slug, "--json"]).await;
     assert_success(&output);
     let space = body(&output);
-    json!({"id":space["id"], "name":"Team", "slug":slug, "state":"active", "archived_at":null, "archived_by":null})
+    json!({"id":space["id"], "name":"Team", "slug":slug, "state":"active", "archived_at":null, "archived_by":null, "hold":null})
 }
 
 pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str, identity: &Value) {

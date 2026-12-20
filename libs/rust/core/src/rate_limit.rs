@@ -102,6 +102,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ReturnTask
         | WriteOperation::RollBackKnowledgeEntry
         | WriteOperation::ArchiveSpace
+        | WriteOperation::ChangeSpaceHold
         | WriteOperation::RestoreSpace
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge

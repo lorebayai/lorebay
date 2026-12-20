@@ -120,6 +120,8 @@ pub(crate) struct SpaceResponse {
     state: String,
     archived_by: Option<String>,
     archived_at: Option<ApiTime>,
+    #[schema(required = true)]
+    hold: Option<lorebay_core::SpaceHold>,
     /// The About line, at most 120 characters, or null.
     #[schema(required = true)]
     about: Option<String>,
@@ -216,6 +218,7 @@ impl TryFrom<Space> for SpaceResponse {
             .state(space.state)
             .archived_by(space.archived_by)
             .archived_at(space.archived_at)
+            .hold(space.hold)
             .about(space.about)
             .short_link(space.short_link)
             .role(space.role.as_str())

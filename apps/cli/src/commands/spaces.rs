@@ -295,6 +295,9 @@ fn space_output(body: Value) -> Outcome {
     if let Some(mark) = archive_mark(&body) {
         fields.push(Field::SingleLine("Status", mark));
     }
+    if let Some(sentence) = body["hold"]["sentence"].as_str() {
+        fields.push(Field::SingleLine("Hold", sentence.to_owned()));
+    }
     Outcome::new(body, Fields::builder().values(fields).build())
 }
 

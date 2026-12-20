@@ -242,17 +242,19 @@ pub(super) async fn withdraw(
         WriteOperation::WithdrawRequest,
         CallTarget::Object(TargetKind::Request, &request_id),
     );
-    let written = write_once(state, call, async |write| {
-        let request = withdraw_person_request(
-            write,
-            caller,
-            PersonRequestTarget::Id(&request_id),
-            proposal_id.as_deref(),
-        )
-        .await?;
-        let id = record_id(&request.details.id)?;
-        Ok::<_, ToolError>((request, recorded(id)))
-    })
+    let request_target = PersonRequestTarget::Id(&request_id);
+    let proposal = proposal_id.as_deref();
+    let written = lorebay_core::run_retrying_write(
+        || {
+            write_once(state, call.clone(), async move |write| {
+                let request =
+                    withdraw_person_request(write, caller, request_target, proposal).await?;
+                let id = record_id(&request.details.id)?;
+                Ok::<_, ToolError>((request, recorded(id)))
+            })
+        },
+        ToolError::is_stale_plan,
+    )
     .await?;
     let request = match written {
         Written::First(request) => request,

@@ -1,3 +1,4 @@
+use crate::space_hold::{hold_for_review, review_hold};
 use std::env;
 use std::iter::once;
 use std::sync::Arc;
@@ -2243,23 +2244,96 @@ async fn archived_store(store: &StoreFixture) {
         ..Default::default()
     });
     let published = uploaded_named(store, &task, "reading.txt", b"Keep this accessible").await;
+    let file = held_file_checks(store, &state, &task, &admin).await;
     let before = listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await;
-    let text = b"These notes can be read.";
-    let file = start_named(store, &state, &task, "notes.txt", text.len() as u64)
-        .await
-        .unwrap();
-    put(store, &task, &file, 0, text.to_vec()).await.unwrap();
-    archive_during_scan(store, &state, &file).await;
+    store_state_during_scan(store, &state, &file, None).await;
     assert_eq!(
         listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await,
         before
     );
     assert_eq!(fixture.read(&task).await.files.len(), 1);
     assert_archive_file_removal(store, &admin, &task, &published).await;
+    hold_for_review(&state, TENANT_ID, lorebay_core::SpaceHoldScope::Tenant)
+        .await
+        .unwrap();
     expire_archived_store(store, &state, &file, &entitlements).await;
 }
 
-async fn archive_during_scan(store: &StoreFixture, state: &LibraryState, file: &AgentFileStore) {
+async fn held_file_checks(
+    store: &StoreFixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    admin: &Caller,
+) -> AgentFileStore {
+    let owner_copy = uploaded_named(store, task, "owner.txt", b"Finished notes").await;
+    let admin_copy = uploaded_named(store, task, "admin.txt", b"Finished review").await;
+    let (contributor, writer_task, key) = contributor_file(&store.fixture).await;
+    let before = listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await;
+    let text = b"These notes can be read.";
+    let file = start_named(store, state, task, "notes.txt", text.len() as u64)
+        .await
+        .unwrap();
+    put(store, task, &file, 0, text.to_vec()).await.unwrap();
+    store_state_during_scan(store, state, &file, Some(review_hold())).await;
+    let held = put(store, task, &file, 0, text.to_vec()).await.unwrap_err();
+    assert_eq!(held.code(), "space.held");
+    assert_eq!(
+        listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await,
+        before
+    );
+    let refused = super::helpers::delete(state, &contributor, target(&writer_task), &key)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "space.held");
+    for (lead, key) in [
+        (admin, admin_copy.key),
+        (&store.fixture.person, owner_copy.key),
+    ] {
+        super::helpers::delete(state, lead, target(task), &key)
+            .await
+            .unwrap();
+    }
+    lorebay_core::change_space_hold(state, TENANT_ID, lorebay_core::SpaceHoldScope::Tenant, None)
+        .await
+        .unwrap();
+    file
+}
+
+async fn contributor_file(fixture: &Fixture) -> (Caller, CreatedTask, String) {
+    let (contributor, _) = super::helpers::org_member(
+        &fixture.state,
+        &Default::default(),
+        &fixture.person,
+        "writer",
+        &[SPACE],
+    )
+    .await;
+    let writer = fixture.agent_named(&contributor, "Reviewer").await;
+    let writer_task = new_task(&fixture.state, &writer, "Supporting references").await;
+    let link = fixture
+        .state
+        .run_write(async |write| {
+            link_agent_file(
+                write,
+                &writer,
+                target(&writer_task),
+                NewAgentFileLink::builder()
+                    .address(LinkAddress::try_from("https://example.com/guide".to_owned()).unwrap())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    (contributor, writer_task, link.file.key)
+}
+
+async fn store_state_during_scan(
+    store: &StoreFixture,
+    state: &LibraryState,
+    file: &AgentFileStore,
+    hold: Option<lorebay_core::SpaceHoldInput>,
+) {
     use super::helpers::Pause;
     use lorebay_core::archive_space;
     let fixture = &store.fixture;
@@ -2289,15 +2363,31 @@ async fn archive_during_scan(store: &StoreFixture, state: &LibraryState, file: &
             sent: file.declared_size,
         },
     );
-    let archive = async {
+    let code = if hold.is_some() {
+        "space.held"
+    } else {
+        "space.archived"
+    };
+    let change = async {
         pause.reached().await;
-        archive_space(state, &fixture.person, SPACE, true)
+        if hold.is_some() {
+            lorebay_core::change_space_hold(
+                state,
+                TENANT_ID,
+                lorebay_core::SpaceHoldScope::Tenant,
+                hold,
+            )
             .await
             .unwrap();
+        } else {
+            archive_space(state, &fixture.person, SPACE, true)
+                .await
+                .unwrap();
+        }
         pause.release();
     };
-    let (result, ()) = tokio::join!(report, archive);
-    assert_eq!(result.unwrap_err().code(), "space.archived");
+    let (result, ()) = tokio::join!(report, change);
+    assert_eq!(result.unwrap_err().code(), code);
 }
 
 async fn expire_archived_store(

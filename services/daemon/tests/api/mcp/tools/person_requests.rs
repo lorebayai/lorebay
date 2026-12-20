@@ -47,7 +47,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
         read["task_title"] = json!("Improve guide");
         read["space"] = json!({
             "id": server.space_id(), "slug": SPACE, "name": "Team",
-            "state": "active", "archived_by": null, "archived_at": null,
+            "state": "active", "archived_by": null, "archived_at": null, "hold": null,
         });
         read["from_task_id"] = task["task_id"].clone();
         assert_eq!(result, with_millis(read));
@@ -471,7 +471,7 @@ async fn call_get_person_request_returns_rejection_reason() {
     .await;
     let space = json!({
         "id": server.space_id(), "slug": SPACE, "name": "Team",
-        "state": "active", "archived_by": null, "archived_at": null,
+        "state": "active", "archived_by": null, "archived_at": null, "hold": null,
     });
     let arguments = json!({"request_id":submitted["id"]});
     let pending = call(&server, &agent, "get_request", arguments.clone()).await;

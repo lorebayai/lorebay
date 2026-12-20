@@ -23,7 +23,8 @@ use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
-    space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_agent_approval, space_hold as hold, space_knowledge as entry,
+    space_knowledge_proposal as proposal, space_request_attachment_span as span,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -740,6 +741,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     .is_null()
                     .or(Column::SpaceId.in_subquery(super::space::active_space_ids())),
             )
+            .filter(Expr::exists(active_request_hold()).not())
             .order_by_asc(Column::Id);
         if let Some(after) = after {
             query = query.filter(Column::Id.gt(after));
@@ -869,5 +871,41 @@ fn pending_approvals(person: Uuid) -> SelectStatement {
         .from(space_agent_approval::Entity)
         .and_where(space_agent_approval::Column::PersonId.eq(person))
         .and_where(space_agent_approval::Column::State.eq("pending"))
+        .to_owned()
+}
+
+fn active_request_hold() -> SelectStatement {
+    let hold_space = Expr::col((hold::Entity, hold::Column::SpaceId));
+    let attached = Query::select()
+        .expr(Expr::val(1))
+        .from(span::Entity)
+        .and_where(Expr::col((span::Entity, span::Column::RequestId)).equals((Entity, Column::Id)))
+        .and_where(span::Column::DetachedAt.is_null())
+        .and_where(
+            hold_space.clone().is_null().or(hold_space
+                .clone()
+                .equals((span::Entity, span::Column::SpaceId))),
+        )
+        .to_owned();
+    Query::select()
+        .expr(Expr::val(1))
+        .from(hold::Entity)
+        .and_where(
+            Expr::col((hold::Entity, hold::Column::TenantId)).equals((Entity, Column::TenantId)),
+        )
+        .and_where(hold::Column::EndedAt.is_null())
+        .and_where(
+            Expr::col((Entity, Column::SpaceId))
+                .is_not_null()
+                .and(
+                    hold_space
+                        .clone()
+                        .is_null()
+                        .or(hold_space.equals((Entity, Column::SpaceId))),
+                )
+                .or(Expr::col((Entity, Column::SpaceId))
+                    .is_null()
+                    .and(Expr::exists(attached))),
+        )
         .to_owned()
 }

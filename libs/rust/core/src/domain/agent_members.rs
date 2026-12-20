@@ -16,6 +16,7 @@ use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{member, space, space_agent_approval, space_person_request};
 use crate::operation::{OperationAccess, OperationHandle, object_refs};
+use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
     SpaceRepository,
@@ -580,9 +581,12 @@ async fn lock_rename_memberships(
     if ids != current.iter().map(|row| row.id).collect() {
         return Err(SpaceAccessError::StalePlan.into());
     }
-    for id in affected {
-        crate::open_space(write, id, crate::SpaceEntry::Other).await?;
-    }
+    super::space_state::open_spaces(
+        write,
+        &affected.into_iter().collect::<Vec<_>>(),
+        crate::SpaceEntry::Other,
+    )
+    .await?;
     Ok(member_ids)
 }
 
@@ -1651,6 +1655,7 @@ async fn attach_or_open_host_request(
         );
         repo.insert_many(vec![row]).await?;
     }
+    sync_request_attachments(write.transaction(), &[request_id], time).await?;
     Ok(())
 }
 

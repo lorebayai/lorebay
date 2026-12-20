@@ -352,6 +352,7 @@ pub(super) enum SpaceHold {
     EndedAt,
     Id,
     Reason,
+    RestartLeaseMs,
     Revision,
     Sentence,
     SetAt,

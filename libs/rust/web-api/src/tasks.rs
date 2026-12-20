@@ -899,6 +899,8 @@ pub(crate) struct TaskSpaceResponse {
     state: String,
     archived_by: Option<String>,
     archived_at: Option<ApiTime>,
+    #[schema(required = true)]
+    hold: Option<lorebay_core::SpaceHold>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1870,6 +1872,7 @@ impl From<SpaceIdentity> for TaskSpaceResponse {
             state: space.state,
             archived_by: space.archived_by,
             archived_at: space.archived_at,
+            hold: space.hold,
         }
     }
 }

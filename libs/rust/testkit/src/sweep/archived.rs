@@ -12,7 +12,7 @@ use super::{Ledger, WriteDriver, text};
 
 const SPACE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
 
-const PERSON_WRITES: &[(&str, &str, &str)] = &[
+pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("ChangeSpace", "PATCH", ""),
     ("AddMember", "POST", "/members"),
     ("ChangeMember", "PATCH", "/members/{member}"),
@@ -112,7 +112,7 @@ pub async fn run(
     let saved = save_context(server, target, &pc).await?;
     archived_task_fixtures(server, target).await?;
     let (approval, question, person_request) = prepare_requests(server, target, &path).await?;
-    let pending = pending_agent(server, target, &path).await?;
+    let pending = pending_agent(server, target, &path, "Waiting tool").await?;
     let proposal = tool(
         server, &target.namespace, &target.agent, "propose_personal_context",
         json!({"space_id":target.space["id"], "revision":saved["revision"], "text":"Prefer examples"}),
@@ -134,7 +134,7 @@ pub async fn run(
     .await?;
     refused_join_decisions(server, target, &pending, &before, ledger).await?;
     refused_agent_writes(server, target, &before, ledger).await?;
-    private_writes(server, target, &before, &proposal, ledger).await?;
+    private_writes(server, target, Some(&before), &proposal, ledger).await?;
     state_change(server, target, "restore", "active").await?;
     ledger.insert("case archived_RestoreSpace".into());
     Ok(())
@@ -163,7 +163,11 @@ async fn refused_reach_join(
     Ok(())
 }
 
-async fn save_context(server: &RunningServer, target: &Target, path: &str) -> Result<Value> {
+pub(super) async fn save_context(
+    server: &RunningServer,
+    target: &Target,
+    path: &str,
+) -> Result<Value> {
     let empty = read(server, path, &target.owner.browser).await?;
     Ok(server
         .request(Method::POST, path, Some(&target.owner.browser))
@@ -291,7 +295,12 @@ async fn refused_decisions(
     Ok(())
 }
 
-async fn pending_agent(server: &RunningServer, target: &Target, path: &str) -> Result<Value> {
+pub(super) async fn pending_agent(
+    server: &RunningServer,
+    target: &Target,
+    path: &str,
+    name: &str,
+) -> Result<Value> {
     server
         .request(Method::PATCH, path, Some(&target.owner.browser))
         .json(&json!({"agent_ok":true}))
@@ -311,7 +320,7 @@ async fn pending_agent(server: &RunningServer, target: &Target, path: &str) -> R
         &target.namespace,
         &token,
         "join_space",
-        json!({"name":"Waiting tool","code":target.join_code}),
+        json!({"name":name,"code":target.join_code}),
     )
     .await?;
     ensure!(joined["outcome"] == "waiting", "pending join: {joined}");
@@ -372,7 +381,7 @@ async fn refused_person_writes(
     Ok(())
 }
 
-fn person_body(operation: &str, fixture: &TwoTenants, target: &Target) -> Value {
+pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target) -> Value {
     match operation {
         "ChangeSpace" => json!({"name":"New name"}),
         "AddMember" => json!({"person":fixture.bob.username,"role":"viewer"}),
@@ -440,10 +449,10 @@ async fn refused_agent_writes(
     Ok(())
 }
 
-async fn private_writes(
+pub(super) async fn private_writes(
     server: &RunningServer,
     target: &Target,
-    before: &[Value],
+    archived_snapshot: Option<&[Value]>,
     proposal: &Value,
     ledger: &mut Ledger,
 ) -> Result<()> {
@@ -452,14 +461,21 @@ async fn private_writes(
     let id = proposal["proposal"]["id"]
         .as_str()
         .context("Personal context proposal ID")?;
+    let state = if archived_snapshot.is_some() {
+        "archived"
+    } else {
+        "held"
+    };
     let approve = server
         .request(Method::POST, &format!("{pc}/proposals/{id}/approve"), token)
         .json(&json!({"revision":proposal["revision"]}))
         .send()
         .await?;
-    problem(approve, StatusCode::CONFLICT, "space.archived").await?;
-    unchanged(server, target, before, "approve suggestion").await?;
-    ledger.insert("case archived_ApprovePersonalContextProposal".into());
+    problem(approve, StatusCode::CONFLICT, &format!("space.{state}")).await?;
+    if let Some(before) = archived_snapshot {
+        unchanged(server, target, before, "approve suggestion").await?;
+    }
+    ledger.insert(format!("case {state}_ApprovePersonalContextProposal"));
     let decline = server
         .request(Method::POST, &format!("{pc}/proposals/{id}/decline"), token)
         .json(&json!({"revision":proposal["revision"]}))
@@ -483,12 +499,12 @@ async fn private_writes(
         deletion.text().await?
     );
     ensure!(read(server, &pc, &target.owner.browser).await?["text"].is_null());
-    ledger.insert("case archived_DeletePersonalContext".into());
-    ledger.insert("case archived_DeclinePersonalContextProposal".into());
+    ledger.insert(format!("case {state}_DeletePersonalContext"));
+    ledger.insert(format!("case {state}_DeclinePersonalContextProposal"));
     Ok(())
 }
 
-async fn state_change(
+pub(super) async fn state_change(
     server: &RunningServer,
     target: &Target,
     action: &str,
@@ -536,6 +552,7 @@ async fn assert_space_link(server: &RunningServer, target: &Target, space: &Valu
                     "state": space["state"],
                     "archived_by": space["archived_by"],
                     "archived_at": space["archived_at"],
+                    "hold": space["hold"],
                 }),
         "{} space link: {link}",
         space["state"]
@@ -658,6 +675,7 @@ macro_rules! __archived_write_cases {
             ChangeProfile => Unscoped("operates outside a single space"),
             ChangeQuietFlags => Refused(Library("tenants archive scenario")),
             ChangeSpace => Refused(Case("archived_ChangeSpace")),
+            ChangeSpaceHold => Allowed(Library("space_hold")),
             ChangeSpaceRoleCap => Allowed(Library("change_space_role_cap_updates_archived_memberships")),
             ChangeTask => Refused(Case("archived_change_task")),
             ChangeTenant => Unscoped("operates outside a single space"),

@@ -336,6 +336,10 @@ impl From<SpaceAccessError> for PersonalContextError {
             SpaceAccessError::Caller(error) => Self::Caller(error),
             SpaceAccessError::Database(error) => Self::Database(error),
             SpaceAccessError::Internal(error) => Self::Internal(error),
+            SpaceAccessError::Held { reason, sentence } => Self::Held {
+                reason,
+                detail: sentence,
+            },
             SpaceAccessError::NotFound | SpaceAccessError::Tenant(TenantError::NotFound) => {
                 Self::NotFound
             }
@@ -372,6 +376,10 @@ impl From<PersonalContextError> for SpaceError {
             PersonalContextError::Caller(error) => Self::Caller(error),
             PersonalContextError::Database(error) => Self::Database(error),
             PersonalContextError::Internal(error) => Self::Internal(error),
+            PersonalContextError::Held { reason, detail } => Self::Access(SpaceAccessError::Held {
+                reason,
+                sentence: detail,
+            }),
             PersonalContextError::NotFound | PersonalContextError::ProposalNotFound => {
                 Self::Access(SpaceAccessError::NotFound)
             }

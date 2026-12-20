@@ -157,6 +157,7 @@ fn space_hold() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(Hold::EndedAt))
         .col(timestamp_with_time_zone(Hold::DbStartedAt))
         .col(timestamp_with_time_zone_null(Hold::DbEndedAt))
+        .col(ColumnDef::new(Hold::RestartLeaseMs).big_integer())
         .col(timestamp_with_time_zone(Hold::CreatedAt))
         .col(timestamp_with_time_zone(Hold::UpdatedAt))
         .check((
@@ -175,7 +176,12 @@ fn space_hold() -> TableCreateStatement {
             "space_hold_end_times_check",
             Expr::col(Hold::EndedAt)
                 .is_null()
-                .eq(Expr::col(Hold::DbEndedAt).is_null()),
+                .eq(Expr::col(Hold::DbEndedAt).is_null())
+                .and(
+                    Expr::col(Hold::EndedAt)
+                        .is_null()
+                        .eq(Expr::col(Hold::RestartLeaseMs).is_null()),
+                ),
         ))
         .foreign_key(
             ForeignKey::create()

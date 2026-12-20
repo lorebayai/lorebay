@@ -1,3 +1,4 @@
+use crate::space_hold::review_hold;
 use lorebay_types::Clock;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -927,6 +928,15 @@ async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, 
         })
         .await
         .unwrap();
+    space_time_hold(state, fixture, true).await;
+    clock.advance(86_401);
+    assert!(
+        read_at(state, &fixture.person, &planned)
+            .await
+            .flags
+            .is_empty()
+    );
+    space_time_hold(state, fixture, false).await;
     clock.advance(86_401);
     let read =
         lorebay_core::read_task_by_id(state, &fixture.person, planned.task_id.expose(), None)
@@ -940,6 +950,22 @@ async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, 
             .any(|flag| flag.kind == TaskFlagKind::NotStarted)
     );
     waiting_silent_lifecycle(fixture, state, clock).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "setup failures fail the clock scenarios"
+)]
+async fn space_time_hold(state: &lorebay_core::LibraryState, fixture: &Fixture, held: bool) {
+    use lorebay_core::{SpaceHoldScope, change_space_hold};
+    change_space_hold(
+        state,
+        &fixture.person.tenant_id,
+        SpaceHoldScope::Tenant,
+        held.then(review_hold),
+    )
+    .await
+    .unwrap();
 }
 
 #[expect(
@@ -1005,6 +1031,19 @@ async fn waiting_silent_lifecycle(
     lorebay_core::record_agent_call(state, &silent_agent)
         .await
         .unwrap();
+    space_time_hold(state, fixture, true).await;
+    clock.advance(86_400);
+    lorebay_core::record_agent_call(state, &silent_agent)
+        .await
+        .unwrap();
+    clock.advance(86_400);
+    assert!(
+        read_at(state, &fixture.person, &task)
+            .await
+            .flags
+            .is_empty()
+    );
+    space_time_hold(state, fixture, false).await;
     clock.advance(86_399);
     assert!(
         read_at(state, &fixture.person, &task)

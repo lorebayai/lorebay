@@ -1,3 +1,4 @@
+use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
 use anyhow::Context;
 use std::sync::Arc;
@@ -957,6 +958,7 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
         .await
         .unwrap_err();
     assert_eq!(error.code(), "validation.failed");
+    assert_pause_keeps_pick_private_and_undoable(fixture, &holder, id).await?;
     let undone = answer(fixture, &holder, id, json!({"undo":true})).await?;
     assert_eq!(
         undone.request.details.hold.as_ref().unwrap().state,
@@ -1054,6 +1056,62 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn assert_pause_keeps_pick_private_and_undoable(
+    fixture: &Fixture,
+    holder: &Caller,
+    id: &str,
+) -> anyhow::Result<()> {
+    use lorebay_core::{SpaceHoldScope, change_space_hold};
+    let scope = SpaceHoldScope::Tenant;
+    hold_for_review(&fixture.state, &holder.tenant_id, scope).await?;
+    let now = Utc::now();
+    for (table, field, predicate, at) in [
+        (
+            "space_request_hold",
+            "created_at",
+            ("request_id", Uuid::parse_str(id)?),
+            now - Duration::seconds(90),
+        ),
+        (
+            "space_hold",
+            "db_started_at",
+            ("tenant_id", Uuid::parse_str(&holder.tenant_id)?),
+            now - Duration::seconds(40),
+        ),
+    ] {
+        fixture
+            .database
+            .execute(
+                &Query::update()
+                    .table(Alias::new(table))
+                    .value(Alias::new(field), at)
+                    .and_where(Expr::col(Alias::new(predicate.0)).eq(predicate.1))
+                    .to_owned(),
+            )
+            .await?;
+    }
+    set_pick_deadline(fixture, id, now - Duration::seconds(10)).await?;
+    let held = read_person_request(&fixture.state, holder, SPACE, id).await?;
+    let pick = held.details.hold.context("held pick visible to decider")?;
+    assert_eq!(pick.deadline.0 - pick.server_time.0, Duration::seconds(30));
+    assert!(held.details.decisions.is_empty());
+    assert!(
+        read_person_request(&fixture.state, &fixture.agent, SPACE, id)
+            .await?
+            .details
+            .hold
+            .is_none()
+    );
+    let refused = answer(fixture, holder, id, json!({"undo":true}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "space.held");
+    change_space_hold(&fixture.state, &holder.tenant_id, scope, None).await?;
+    let resumed = read_person_request(&fixture.state, holder, SPACE, id).await?;
+    assert!(resumed.details.hold.context("resumed pick")?.deadline.0 > now);
+    Ok(())
+}
+
 async fn expired_hold(fixture: &Fixture, holder: &Caller) -> anyhow::Result<()> {
     let agent_id = expired_agent_pickup(fixture, holder).await?;
     let asker = person(fixture, "bob").await?;
@@ -1140,6 +1198,18 @@ async fn expired_agent_pickup(fixture: &Fixture, holder: &Caller) -> anyhow::Res
     )
     .await?;
     let deadline = backdate(fixture, agent_id).await?;
+    let scope = lorebay_core::SpaceHoldScope::Tenant;
+    hold_for_review(&fixture.state, &holder.tenant_id, scope).await?;
+    let mut held = read_person_request(&fixture.state, &fixture.agent, SPACE, agent_id).await?;
+    record_pickup_if_needed(&fixture.state, &fixture.agent, &mut held).await?;
+    assert!(held.details.receipts.unwrap().picked_up_at.is_none());
+    let refused = fixture
+        .state
+        .run_write(async |write| record_request_pickup(write, &fixture.agent, agent_id).await)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "space.held");
+    lorebay_core::change_space_hold(&fixture.state, &holder.tenant_id, scope, None).await?;
     let pickup = fixture
         .state
         .run_write(async |write| record_request_pickup(write, &fixture.agent, agent_id).await)
@@ -1937,7 +2007,17 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
         resumed.claim.unwrap().lapses_at,
         lease_start.timestamp_millis() + 1_800_000
     );
-    let lapse_at = lease_start + Duration::minutes(30);
+    let space_scope = lorebay_core::SpaceHoldScope::Tenant;
+    let hold_clock = Arc::new(StepClock::at(renew_at.into()));
+    let holding = fixture.state_with(Gates {
+        clock: Some(hold_clock.clone()),
+        ..Default::default()
+    });
+    hold_for_review(&holding, &holder.tenant_id, space_scope).await?;
+    hold_clock.advance(3600);
+    let lift = lorebay_types::unix_millis(lorebay_types::Clock::now(hold_clock.as_ref()))?;
+    lorebay_core::change_space_hold(&holding, &holder.tenant_id, space_scope, None).await?;
+    let lapse_at = DateTime::from_timestamp_millis(lift).unwrap() + Duration::minutes(30);
     let renew_at = lapse_at + Duration::seconds(1);
     let delayed = fixture.state_with(Gates {
         records: Some(reads.clone()),

@@ -153,7 +153,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             return Ok(HashMap::new());
         }
         let mut query = current_identity_query()
-            .columns([Column::State, Column::ArchivedAt])
+            .columns([Column::State, Column::ArchivedAt, Column::TenantId])
             .column(space_person::Column::Name)
             .join(JoinType::LeftJoin, Relation::SpacePerson.def())
             .filter(Column::Id.is_in(ids.iter().copied()));
@@ -167,13 +167,20 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
                 String,
                 String,
                 Option<DateTimeWithTimeZone>,
+                Uuid,
                 Option<String>,
             )>()
             .all(self.connection)
             .await?;
+        let mut holds = super::space_hold::active_space_holds(
+            self.connection,
+            rows.iter()
+                .map(|(id, _, _, _, _, tenant, _)| (*tenant, *id)),
+        )
+        .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, name, slug, state, archived_at, archived_by)| {
+            .map(|(id, name, slug, state, archived_at, _, archived_by)| {
                 (
                     id,
                     SpaceIdentity {
@@ -183,6 +190,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
                         state,
                         archived_at: archived_at.map(|at| ApiTime(at.with_timezone(&Utc))),
                         archived_by,
+                        hold: holds.remove(&id),
                     },
                 )
             })

@@ -174,9 +174,13 @@ pub(crate) const TASK_PASSAGE_OUT_OF_RANGE: ErrorCode = ErrorCode {
 
 /// A Web API refusal; the server's `apply_problems` layer renders it.
 #[derive(Debug)]
-pub(crate) struct ApiProblem(ProblemResponse);
+pub(crate) struct ApiProblem(ProblemResponse, bool);
 
 impl ApiProblem {
+    pub(crate) fn is_stale_plan(&self) -> bool {
+        self.1
+    }
+
     pub(crate) fn new(code: ErrorCode, detail: impl Into<String>) -> Self {
         Problem::builder().code(code).detail(detail).build().into()
     }
@@ -220,13 +224,13 @@ impl ApiProblem {
 
 impl From<Problem> for ApiProblem {
     fn from(problem: Problem) -> Self {
-        Self(problem.into())
+        Self(problem.into(), false)
     }
 }
 
 impl From<ProblemResponse> for ApiProblem {
     fn from(problem: ProblemResponse) -> Self {
-        Self(problem)
+        Self(problem, false)
     }
 }
 
@@ -558,7 +562,7 @@ impl From<KnowledgeError> for ApiProblem {
 impl From<PersonRequestError> for ApiProblem {
     fn from(error: PersonRequestError) -> Self {
         match error {
-            PersonRequestError::AlreadyDecided(_) => {
+            PersonRequestError::AlreadyDecided(_) | PersonRequestError::Decided => {
                 Self::new(REQUEST_ALREADY_DECIDED, error.to_string())
             }
             PersonRequestError::AlreadyStale(_) => {
@@ -584,11 +588,11 @@ impl From<PersonRequestError> for ApiProblem {
                 Self::invalid("request", "ambiguous", error.to_string())
             }
             PersonRequestError::Access(error) => error.into(),
+            PersonRequestError::StalePlan => Self(server_timeout().into(), true),
             PersonRequestError::Caller(error) => error.into(),
             PersonRequestError::InvalidProposal => {
                 Self::invalid("proposal", "invalid", error.to_string())
             }
-            PersonRequestError::Decided => Self::new(REQUEST_ALREADY_DECIDED, error.to_string()),
             PersonRequestError::Input(error) => error.into(),
             PersonRequestError::InvalidCursor => invalid_cursor().into(),
             PersonRequestError::InvalidFilter => {

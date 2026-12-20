@@ -79,6 +79,10 @@ pub use space_access::{
 pub(crate) use space_access::{role_in_space, tenant_space};
 pub use space_archive::*;
 pub use space_files::*;
+pub use space_hold::{
+    SpaceHold, SpaceHoldInput, SpaceHoldResult, SpaceHoldScope, change_space_hold,
+    change_space_hold_in,
+};
 pub use space_role_cap::*;
 pub(crate) use space_state::{ArchiveRule, archive_rule};
 pub use space_state::{SpaceEntry, open_space};
@@ -271,7 +275,7 @@ mod space_files;
 pub(crate) mod space_hold;
 mod space_role_cap;
 mod space_slug;
-mod space_state;
+pub(crate) mod space_state;
 mod spaces;
 pub(crate) mod stored;
 mod task_access;

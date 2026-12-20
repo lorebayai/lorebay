@@ -268,16 +268,16 @@ pub(super) fn task_claim(
     row: &task::Model,
     now: i64,
     episodes: &HoldEpisodes,
-    timers: (Duration, Duration),
+    grace: Duration,
 ) -> anyhow::Result<Option<EffectiveClaim>> {
-    task_claim_at(row, stored_time(now)?.to_utc(), episodes, timers)
+    task_claim_at(row, stored_time(now)?.to_utc(), episodes, grace)
 }
 
 fn task_claim_at(
     row: &task::Model,
     now: DateTime<Utc>,
     episodes: &HoldEpisodes,
-    (lease, grace): (Duration, Duration),
+    grace: Duration,
 ) -> anyhow::Result<Option<EffectiveClaim>> {
     let Some((started, lapses)) = row.claim_lease_started_at.zip(row.claim_lapses_at) else {
         return Ok(None);
@@ -285,10 +285,7 @@ fn task_claim_at(
     Ok(Some(effective_claim(
         episodes,
         (started.to_utc(), lapses.to_utc()),
-        (
-            chrono::Duration::from_std(lease)?,
-            chrono::Duration::from_std(grace)?,
-        ),
+        chrono::Duration::from_std(grace)?,
         now,
     )))
 }
@@ -311,7 +308,7 @@ async fn current_flags_at(
         .remove(&row.space_id)
         .unwrap_or_default();
     let timers = write.task_timers();
-    let claim = task_claim_at(row, now, &episodes, (timers.claim_lease, timers.lapse))?;
+    let claim = task_claim_at(row, now, &episodes, timers.lapse)?;
     Ok(flags(row, now.timestamp_millis(), &episodes, claim))
 }
 
@@ -607,7 +604,7 @@ async fn next_lapse_candidate(
         .build()
         .lapsed_candidates(
             (stored_time(now)?, db_now),
-            (timers.claim_lease, timers.lapse),
+            timers.lapse,
             after,
             LAPSE_PAGE_SIZE,
         )
@@ -637,8 +634,7 @@ async fn next_lapse_candidate(
         };
         let pause = episodes.get(&row.space_id).unwrap_or(&empty);
         if !pause.is_held()
-            && let Some(claim) =
-                task_claim(snapshot, now, pause, (timers.claim_lease, timers.lapse))?
+            && let Some(claim) = task_claim(snapshot, now, pause, timers.lapse)?
             && lapse_due(snapshot, claim, stored_time(now)?.to_utc())
         {
             return Ok((Some(row), cursor));
@@ -663,7 +659,7 @@ async fn current_claim(
         .remove(&row.space_id)
         .unwrap_or_default();
     let timers = write.task_timers();
-    task_claim(row, now, &episodes, (timers.claim_lease, timers.lapse))
+    task_claim(row, now, &episodes, timers.lapse)
 }
 
 async fn apply_lapse(

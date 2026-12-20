@@ -12,7 +12,8 @@ use super::person_requests::{person_request_result, unknown_request};
 use super::request_ask::{clean_text, invalid};
 use super::request_decide::{
     HoldAction, admit_unblocked_members, close_sibling_join_requests, event_parts,
-    lock_attached_join_spaces, lock_request_in_tenant, open_request_spaces, settle_or_take_back,
+    lock_attached_join_spaces, lock_request_in_tenant, open_request_spaces,
+    recheck_attached_join_spaces, settle_or_take_back,
 };
 use super::space_access::{READ_ROLES, check_active_person, check_space_membership, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time};
@@ -24,6 +25,7 @@ use super::{
 use crate::entity::{space_knowledge_proposal as proposal, space_person_request as request};
 use crate::events::{REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_WITHDRAWN};
 use crate::operation::{OperationAccess, object_refs};
+use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
     PersonRequestRepository, TaskRepository,
@@ -137,7 +139,7 @@ async fn prepare_host_withdrawal(
             .await?;
     }
     let row = lock_request_in_tenant(write, tenant, &observed.id.to_string()).await?;
-    open_request_spaces(write, &row, SpaceEntry::Other).await?;
+    open_request_spaces(write, &row, SpaceEntry::Other, None).await?;
     Ok((words, row))
 }
 
@@ -521,7 +523,7 @@ async fn withdrawal_parent(
     }
     .ok_or(PersonRequestError::NotFound)?;
     check_withdrawal_access(write.access(), caller, &observed).await?;
-    let locked_spaces = lock_attached_join_spaces(write, &observed, &BTreeSet::new()).await?;
+    let locked_spaces = lock_attached_join_spaces(write, &observed).await?;
     if let Some(task) = observed.from_task_id {
         TaskRepository::builder()
             .connection(write.transaction())
@@ -538,13 +540,11 @@ async fn withdrawal_parent(
         }
     }
     .ok_or(PersonRequestError::NotFound)?;
-    if space.is_none() {
-        lock_attached_join_spaces(write, &parent, &locked_spaces).await?;
-    }
+    recheck_attached_join_spaces(write, &parent, &locked_spaces).await?;
     if let Some(space) = parent.space_id {
         write.check_planned_space(space)?;
     }
-    open_request_spaces(write, &parent, SpaceEntry::Other).await?;
+    open_request_spaces(write, &parent, SpaceEntry::Other, Some(caller)).await?;
     Ok(parent)
 }
 
@@ -722,6 +722,9 @@ async fn withdraw_request_approvals(
             }
         }
     }
+    if !attached_members.is_empty() {
+        sync_request_attachments(write.transaction(), &[request_id], fixed_now).await?;
+    }
     Ok(attached_members)
 }
 
@@ -736,27 +739,37 @@ pub(super) async fn withdraw_member_host_approvals(
         .build()
         .for_members(&[member_id])
         .await?;
-    let mut check_requests = BTreeSet::new();
-    for row in rows {
-        if row.origin == "host" && row.state == "pending" {
-            let request_id = row.request_id;
-            let mut active = row.into_active_model();
-            active.state = Set("withdrawn".into());
-            active.decided_by = Set(actor);
-            active.decided_at = Set(Some(now));
-            active.updated_at = Set(now);
-            AgentApprovalRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .update(active)
-                .await?;
-            check_requests.insert(request_id);
-        }
-    }
-    if check_requests.is_empty() {
+    let pending: Vec<_> = rows
+        .into_iter()
+        .filter(|row| row.origin == "host" && row.state == "pending")
+        .collect();
+    if pending.is_empty() {
         return Ok(());
     }
-    let request_ids: Vec<Uuid> = check_requests.into_iter().collect();
+    let request_ids: Vec<_> = pending
+        .iter()
+        .map(|row| row.request_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked_ids(&request_ids)
+        .await?;
+    for row in pending {
+        let mut active = row.into_active_model();
+        active.state = Set("withdrawn".into());
+        active.decided_by = Set(actor);
+        active.decided_at = Set(Some(now));
+        active.updated_at = Set(now);
+        AgentApprovalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(active)
+            .await?;
+    }
+    sync_request_attachments(write.transaction(), &request_ids, now).await?;
     close_empty_host_requests(write, tenant, &request_ids, (actor, cause, now)).await
 }
 

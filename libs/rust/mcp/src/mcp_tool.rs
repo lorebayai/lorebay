@@ -60,6 +60,8 @@ pub struct McpToolFailure {
     pub errors: Vec<lorebay_problem::InvalidField>,
     #[builder(default = None)]
     pub notice: Option<String>,
+    #[builder(default = None)]
+    pub reason: Option<String>,
 }
 
 impl From<lorebay_problem::Problem> for McpToolFailure {
@@ -69,6 +71,7 @@ impl From<lorebay_problem::Problem> for McpToolFailure {
             detail: problem.detail,
             errors: problem.errors,
             notice: None,
+            reason: problem.reason.map(Into::into),
         }
     }
 }

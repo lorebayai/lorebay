@@ -1462,7 +1462,7 @@ pub(super) fn named_task(
         .transpose()?;
     let parent = related_task(task.parent_id, parents, "parent task")?;
     let cancel_of = related_task(task.cancel_of, parents, "duplicate target")?;
-    let claim = task_claim(&task, now, episodes, (timers.claim_lease, timers.lapse))?;
+    let claim = task_claim(&task, now, episodes, timers.lapse)?;
     let task_flags = super::task_leases::flags(&task, now, episodes, claim);
     let quiet = task.quiet && task.state == "working";
     let mut result = Task::try_from((task, name, parent, cancel_of))?;

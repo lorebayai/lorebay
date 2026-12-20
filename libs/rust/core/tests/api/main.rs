@@ -70,6 +70,11 @@ mod person_requests;
 mod personal_context;
 #[expect(clippy::unwrap_used, reason = "pin assertions fail the API scenario")]
 mod pins;
+#[expect(
+    clippy::unwrap_used,
+    reason = "assertion failures fail the hold scenarios"
+)]
+mod space_hold;
 mod task_claims;
 mod task_passages;
 #[expect(

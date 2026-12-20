@@ -1,3 +1,4 @@
+use crate::space_hold::hold_for_review;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -158,9 +159,23 @@ async fn records_once(fixture: &Fixture) -> anyhow::Result<()> {
     run_reminders_cursor(&state).await?;
     assert!(reminder_events(&fixture.database).await?.is_empty());
 
+    let scope = lorebay_core::SpaceHoldScope::Tenant;
+    hold_for_review(&state, &fixture.person.tenant_id, scope).await?;
     clock.advance(40);
     run_reminders_cursor(&custom_floor).await?;
     assert!(reminder_events(&fixture.database).await?.is_empty());
+    run_reminders_cursor(&state).await?;
+    let host_at = DateTime::<Utc>::from_timestamp_millis(unix_millis(clock.now())?).unwrap();
+    let events = wait_for_reminder_events(&fixture.database, 1).await?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].refs.record.as_ref().unwrap().id.to_string(),
+        host_req.request.details.id
+    );
+    lorebay_core::change_space_hold(&state, &fixture.person.tenant_id, scope, None).await?;
+    run_reminders_cursor(&state).await?;
+    assert_eq!(reminder_events(&fixture.database).await?.len(), 1);
+    clock.advance(40);
 
     let jobs = lorebay_core::jobs();
     let job = jobs
@@ -264,7 +279,7 @@ async fn records_once(fixture: &Fixture) -> anyhow::Result<()> {
             asker_person: Some(fixture.person.person_id.clone()),
             asker_agent: None,
             asker_sponsor: None,
-            occurred_at: expected_at,
+            occurred_at: host_at,
         },
         &["alice", "Team"],
     )
@@ -582,7 +597,7 @@ fn clock_state(
     })
 }
 
-async fn run_reminders_cursor(state: &LibraryState) -> anyhow::Result<()> {
+pub(super) async fn run_reminders_cursor(state: &LibraryState) -> anyhow::Result<()> {
     let mut after = None;
     loop {
         after = state

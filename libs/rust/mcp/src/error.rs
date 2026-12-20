@@ -4,8 +4,8 @@ use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, AgentMembershipError, CheckpointStepsError, DeliveryError,
     KnowledgeError, KnowledgeInputError, PersonError, PersonRequestError, PersonalContextError,
-    RemovedTextItem, SpaceAccessError, SpaceError, SpaceMemberError, TaskChangeError, TaskError,
-    TaskTextError, TenantError,
+    RemovedTextItem, SpaceAccessError, SpaceError, SpaceMemberError, TaskAccessError,
+    TaskChangeError, TaskError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -20,21 +20,27 @@ use serde_json::{Value, json};
 
 #[derive(Debug)]
 pub(super) struct ToolError {
-    code: String,
-    detail: String,
-    errors: Vec<InvalidField>,
+    code: Box<str>,
+    detail: Box<str>,
+    errors: Box<[InvalidField]>,
     removed: Box<[RemovedTextItem]>,
     suggestion: Option<Box<str>>,
     notice: Option<Box<str>>,
+    reason: Option<Box<str>>,
+    stale_plan: bool,
 }
 
 impl ToolError {
+    pub(super) fn is_stale_plan(&self) -> bool {
+        self.stale_plan
+    }
+
     pub fn is_timeout(&self) -> bool {
-        self.code == SERVER_TIMEOUT.code
+        self.code.as_ref() == SERVER_TIMEOUT.code
     }
 
     pub fn repeats_notice(&self, notice: &str) -> bool {
-        notice.is_empty() || self.detail == notice || self.detail.starts_with(notice)
+        notice.is_empty() || self.detail.as_ref() == notice || self.detail.starts_with(notice)
     }
 
     pub fn with_notice(mut self, notice: String) -> Self {
@@ -62,12 +68,14 @@ impl ToolError {
     pub fn from_host(tool: &str, error: &anyhow::Error) -> Self {
         if let Some(error) = error.downcast_ref::<crate::McpToolFailure>() {
             return Self {
-                code: error.code.clone(),
-                detail: error.detail.clone(),
-                errors: error.errors.clone(),
+                code: error.code.clone().into_boxed_str(),
+                detail: error.detail.clone().into_boxed_str(),
+                errors: error.errors.clone().into_boxed_slice(),
                 removed: Box::default(),
                 suggestion: None,
                 notice: error.notice.clone().map(String::into_boxed_str),
+                reason: error.reason.clone().map(String::into_boxed_str),
+                stale_plan: false,
             };
         }
         if let Some(error) = error.downcast_ref::<SpaceError>() {
@@ -114,11 +122,13 @@ impl ToolError {
         }
         Self {
             code: problem.code.code.into(),
-            detail: problem.detail,
-            errors: problem.errors,
+            detail: problem.detail.into_boxed_str(),
+            errors: problem.errors.into_boxed_slice(),
             removed: Box::default(),
             suggestion: None,
             notice: None,
+            reason: None,
+            stale_plan: false,
         }
     }
 
@@ -155,29 +165,39 @@ impl ToolError {
         if let Some(suggestion) = self.suggestion {
             value["suggestion"] = json!(suggestion);
         }
+        if let Some(reason) = self.reason {
+            value["reason"] = json!(reason);
+        }
         CallToolResult::structured_error(value)
     }
 
-    fn operation(code: impl Into<String>, detail: String) -> Self {
+    fn operation(code: impl Into<Box<str>>, detail: String) -> Self {
         Self {
             code: code.into(),
-            detail,
-            errors: Vec::new(),
+            detail: detail.into_boxed_str(),
+            errors: Box::default(),
             removed: Box::default(),
             suggestion: None,
             notice: None,
+            reason: None,
+            stale_plan: false,
         }
     }
 
     fn from_caller(error: &lorebay_core::CallerError) -> Self {
-        let problem = error.problem();
+        Self::from_problem(error.problem())
+    }
+
+    fn from_problem(problem: Problem) -> Self {
         Self {
             code: problem.code.code.into(),
-            detail: problem.detail,
-            errors: problem.errors,
+            detail: problem.detail.into_boxed_str(),
+            errors: problem.errors.into_boxed_slice(),
             removed: Box::default(),
             suggestion: None,
             notice: None,
+            reason: problem.reason,
+            stale_plan: false,
         }
     }
 
@@ -195,6 +215,9 @@ impl ToolError {
     fn from_space_access(error: &SpaceAccessError) -> Self {
         match error {
             SpaceAccessError::Caller(error) => Self::from_caller(error),
+            SpaceAccessError::Held { .. } => error
+                .problem()
+                .map_or_else(Self::internal, Self::from_problem),
             SpaceAccessError::Tenant(error) => Self::from_tenant(error),
             error => Self::from_operation(error.code(), error),
         }
@@ -286,6 +309,9 @@ impl From<AgentFileError> for ToolError {
             );
         }
         match error {
+            AgentFileError::Access(TaskAccessError::Space(
+                error @ SpaceAccessError::Held { .. },
+            )) => Self::from_space_access(&error),
             AgentFileError::InvalidCursor => Self::invalid_cursor(),
             AgentFileError::Text { field, error } => Self::agent_file_text(field, error),
             AgentFileError::PartChanged { received }
@@ -312,6 +338,9 @@ impl From<KnowledgeInputError> for ToolError {
 impl From<KnowledgeError> for ToolError {
     fn from(error: KnowledgeError) -> Self {
         match error {
+            KnowledgeError::Access(error @ SpaceAccessError::Held { .. }) => {
+                Self::from_space_access(&error)
+            }
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::InvalidFilter => {
                 Self::validation_field("keyword", "invalid", &error.to_string())
@@ -326,6 +355,16 @@ impl From<KnowledgeError> for ToolError {
 impl From<PersonRequestError> for ToolError {
     fn from(error: PersonRequestError) -> Self {
         match error {
+            PersonRequestError::Access(error @ SpaceAccessError::Held { .. }) => {
+                Self::from_space_access(&error)
+            }
+            PersonRequestError::StalePlan => Self {
+                stale_plan: true,
+                ..Self::from_problem(server_timeout())
+            },
+            PersonRequestError::Task(TaskAccessError::Space(
+                error @ SpaceAccessError::Held { .. },
+            )) => Self::from_space_access(&error),
             PersonRequestError::InvalidHash => {
                 Self::validation_field("hash", "invalid", &error.to_string())
             }
@@ -391,6 +430,9 @@ impl From<TaskError> for ToolError {
             }
             TaskError::Filter(error) => {
                 Self::validation_field(error.field(), "invalid", &error.to_string())
+            }
+            TaskError::Access(TaskAccessError::Space(error @ SpaceAccessError::Held { .. })) => {
+                Self::from_space_access(&error)
             }
             TaskError::InvalidCursor => Self::invalid_cursor(),
             TaskError::InvalidPageSize(_) => Self::invalid_limit(),
@@ -493,7 +535,7 @@ impl From<DeliveryError> for ToolError {
 impl ToolError {
     fn from_membership(error: AgentMembershipError) -> Self {
         if let Some(problem) = error.problem() {
-            return Self::operation(problem.code.code, problem.detail);
+            return Self::from_problem(problem);
         }
         match error {
             AgentMembershipError::Space(error) => Self::from_space_access(&error),
@@ -504,6 +546,9 @@ impl ToolError {
     fn from_personal_context(error: PersonalContextError) -> Self {
         match error {
             PersonalContextError::Access(error) => Self::from_space_access(&error),
+            PersonalContextError::Held { .. } => error
+                .problem()
+                .map_or_else(Self::internal, Self::from_problem),
             PersonalContextError::Caller(error) => Self::from_caller(&error),
             PersonalContextError::Database(error) => Self::unexpected(&error),
             PersonalContextError::Internal(error) => Self::unexpected(error.as_ref()),
@@ -526,11 +571,13 @@ impl From<PersonalContextError> for ToolError {
     fn from(error: PersonalContextError) -> Self {
         match error {
             PersonalContextError::Access(error) => Self::from_space_access(&error),
+            PersonalContextError::Held { .. } => error
+                .problem()
+                .map_or_else(Self::internal, Self::from_problem),
             PersonalContextError::Caller(error) => Self::from_caller(&error),
             PersonalContextError::Database(error) => Self::unexpected(&error),
             PersonalContextError::Internal(error) => Self::unexpected(error.as_ref()),
             PersonalContextError::Archived(_)
-            | PersonalContextError::Held { .. }
             | PersonalContextError::NotFound
             | PersonalContextError::ProposalNotFound
             | PersonalContextError::ProposalPending { .. }

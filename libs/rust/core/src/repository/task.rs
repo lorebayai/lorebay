@@ -213,7 +213,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     pub async fn lapsed_candidates(
         &self,
         (now, db_now): (DateTimeWithTimeZone, DateTime<Utc>),
-        (lease, grace): (Duration, Duration),
+        grace: Duration,
         after: Option<LapseCursor>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
@@ -222,12 +222,8 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .clone()
             .and_where(hold::Column::EndedAt.is_null())
             .to_owned();
-        let working = working_lapse_due(
-            coverage,
-            now,
-            (lease, grace),
-            self.connection.get_database_backend(),
-        )?;
+        let working =
+            working_lapse_due(coverage, now, grace, self.connection.get_database_backend())?;
         let mut query = Entity::find()
             .filter(Column::SpaceId.in_subquery(super::space::active_space_ids()))
             .filter(Expr::exists(held).not())
@@ -832,17 +828,16 @@ fn task_hold_coverage() -> SelectStatement {
 fn working_lapse_due(
     coverage: SelectStatement,
     now: DateTimeWithTimeZone,
-    (lease, grace): (Duration, Duration),
+    grace: Duration,
     backend: DbBackend,
 ) -> Result<Expr, DbErr> {
-    let lease = chrono::Duration::from_std(lease).map_err(|e| DbErr::Type(e.to_string()))?;
     let grace = chrono::Duration::from_std(grace).map_err(|e| DbErr::Type(e.to_string()))?;
     let lapse = Expr::col((Entity, Column::ClaimLapsesAt));
     let start = Expr::col((hold::Entity, hold::Column::StartedAt));
     let end = Expr::col((hold::Entity, hold::Column::EndedAt));
     let restarted = coverage
         .clone()
-        .and_where(end.clone().gt(now - lease))
+        .and_where(hold::Column::EndedAt.lte(now))
         .and_where(
             end.clone()
                 .gt(Expr::col((Entity, Column::ClaimLeaseStartedAt))),
@@ -860,15 +855,13 @@ fn working_lapse_due(
         .and_where(hold::Column::EndedAt.lte(now))
         .and_where(elapsed.lt(grace.as_seconds_f64() - 0.0005))
         .to_owned();
-    Ok(Column::State
-        .eq("working")
-        .and(Column::ClaimLapsesAt.lte(now))
-        .and(
+    Ok(Column::State.eq("working").and(
+        Expr::exists(restarted).or(Column::ClaimLapsesAt.lte(now).and(
             Column::ClaimLapsedAt.is_null().or(Column::ClaimLapsedAt
                 .lte(now - grace)
                 .and(Expr::exists(paused).not())),
-        )
-        .and(Expr::exists(restarted).not()))
+        )),
+    ))
 }
 
 fn elapsed_seconds(backend: DbBackend, to: Expr, from: Expr) -> Expr {

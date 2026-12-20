@@ -609,17 +609,25 @@ async fn perform<S: WebApiState>(
     } else {
         StatusCode::OK
     };
-    let written = write_once(state.library(), call, async |write| {
-        let result = action
-            .write(write, caller, space.as_deref(), &request)
-            .await?;
-        let outcome = RecordedOutcome {
-            status: status.as_u16(),
-            result_ids: vec![Uuid::parse_str(&result.0.details.id).map_err(anyhow::Error::from)?],
-            erasure_entry_id: None,
-        };
-        Ok::<_, ApproveExit>((result, outcome))
-    })
+    let written = lorebay_core::run_retrying_write(
+        || {
+            let action = action.clone();
+            let space = space.as_deref();
+            let request = &request;
+            write_once(state.library(), call.clone(), async move |write| {
+                let result = action.write(write, caller, space, request).await?;
+                let outcome = RecordedOutcome {
+                    status: status.as_u16(),
+                    result_ids: vec![
+                        Uuid::parse_str(&result.0.details.id).map_err(anyhow::Error::from)?,
+                    ],
+                    erasure_entry_id: None,
+                };
+                Ok::<_, ApproveExit>((result, outcome))
+            })
+        },
+        |error| matches!(error, ApproveExit::Problem(problem) if problem.is_stale_plan()),
+    )
     .await;
     finish_action(state, caller, status, written).await
 }

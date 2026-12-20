@@ -464,9 +464,25 @@ pub async fn provision(
     owner: &PersonHandle,
     namespace: &OrgHandle,
 ) -> Result<Target> {
-    let space = provision_space(server, owner, namespace).await?;
-    let (agent, join_code, _) =
-        provision_agent(server, owner, namespace, &space, "sweep-agent").await?;
+    provision_named(
+        server,
+        owner,
+        namespace,
+        ("Private sweep space", "sweep-agent"),
+    )
+    .await
+}
+
+pub(super) async fn provision_named(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    namespace: &OrgHandle,
+    (name, agent_name): (&str, &str),
+) -> Result<Target> {
+    let space = create_sweep_space(server, owner, namespace, name).await?;
+    let (agent, join_code, joined) = provision_agent(server, owner, namespace, &space, agent_name)
+        .await
+        .with_context(|| format!("join fixture agent in {name}"))?;
     let task = tool(
         server,
         namespace,
@@ -492,7 +508,8 @@ pub async fn provision(
     )
     .await?;
     let (file, store) = provision_files(server, namespace, &agent, &task).await?;
-    let (person_id, agent_id, sign_in_id) = identifiers(server, owner, namespace).await?;
+    let agent_id = text(&joined["agent"], "id")?;
+    let (person_id, sign_in_id) = identifiers(server, owner, namespace, agent_id).await?;
     let target = Target::builder()
         .namespace(namespace.clone())
         .owner(owner.clone())
@@ -692,16 +709,17 @@ pub async fn problem(response: Response, expected: StatusCode, code: &str) -> Re
     Ok(body)
 }
 
-pub(super) async fn provision_space(
+async fn create_sweep_space(
     server: &RunningServer,
     owner: &PersonHandle,
     namespace: &OrgHandle,
+    name: &str,
 ) -> Result<Value> {
     let path = format!("/v1/namespaces/{}/spaces", namespace.slug);
     let space = created(
         server
             .request(Method::POST, &path, Some(&owner.browser))
-            .json(&json!({"name":"Private sweep space"}))
+            .json(&json!({"name":name}))
             .send()
             .await?,
     )
@@ -735,7 +753,8 @@ async fn identifiers(
     server: &RunningServer,
     owner: &PersonHandle,
     namespace: &OrgHandle,
-) -> Result<(String, String, String)> {
+    agent_id: &str,
+) -> Result<(String, String)> {
     let people = read(
         server,
         &format!("/v1/namespaces/{}/people", namespace.slug),
@@ -754,10 +773,15 @@ async fn identifiers(
         &owner.browser,
     )
     .await?;
+    let agent = agents["items"]
+        .as_array()
+        .context("agents")?
+        .iter()
+        .find(|agent| agent["id"] == agent_id)
+        .context("fixture agent")?;
     Ok((
         text(person, "id")?.to_owned(),
-        text(&agents["items"][0], "id")?.to_owned(),
-        text(&agents["items"][0]["sign_ins"][0], "id")?.to_owned(),
+        text(&agent["sign_ins"][0], "id")?.to_owned(),
     ))
 }
 

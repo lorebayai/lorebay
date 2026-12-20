@@ -40,6 +40,7 @@ use super::tenants::lock_live_job_tenant;
 use super::time::now_millis;
 use crate::entity::{space_agent_file as file, space_task};
 use crate::operation::OperationAccess;
+use crate::repository::active_space_holds;
 use crate::repository::{AgentFileRepository, TenantRepository};
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, FileStreams, INLINE_STORE_LIMIT,
@@ -1085,7 +1086,21 @@ async fn checked_store(
         .await?
         .ok_or(AgentFileError::NotFound)?;
     check_scopes(handle.transaction(), caller, &row).await?;
+    if let OperationAccess::Read(_) = access {
+        preflight_store_hold(handle.transaction(), &row).await?;
+    }
     Ok((task, row))
+}
+
+async fn preflight_store_hold(
+    tx: &DatabaseTransaction,
+    row: &file::Model,
+) -> Result<(), AgentFileError> {
+    let holds = active_space_holds(tx, [(row.tenant_id, row.space_id)]).await?;
+    match holds.get(&row.space_id) {
+        Some(hold) => Err(hold.refusal().into()),
+        None => Ok(()),
+    }
 }
 
 async fn read_content_row(
