@@ -36,6 +36,7 @@ use crate::me::{self, namespaces};
         accounts::create,
         sessions::refresh,
         setup_links::read,
+        setup_links::create_confirm_link,
         username::accept,
         person_sign_in::log_out,
         me::read,

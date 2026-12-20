@@ -2,14 +2,19 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use anyhow::Context;
-use lorebay_http::{AttemptLimit, Decision, DoublingWait, RateLimitStore};
+use lorebay_http::{
+    AttemptLimit, Decision, DoublingWait, RateLimitReservation, RateLimitStore, TransactionHit,
+};
 use lorebay_types::{HashKey, LimiterKey};
+use sea_orm::DatabaseTransaction;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::Config;
 
 pub(crate) const AGENT_SIGN_IN_START_PREFIX: &str = "agent-sign-in-start";
+pub(crate) const CONFIRM_LINK_ACCOUNT_PREFIX: &str = "confirm-link-account";
+pub(crate) const CONFIRM_LINK_TARGET_PREFIX: &str = "confirm-link-target";
 pub(crate) const DEVICE_SIGN_IN_PREFIX: &str = "device-sign-in";
 pub(crate) const DEVICE_VERIFICATION_PREFIX: &str = "device-verification";
 pub(crate) const REGISTRATION_PREFIX: &str = "registration";
@@ -55,6 +60,27 @@ impl FixedRateLimit {
                     .build(),
             )
             .build()
+    }
+
+    pub(crate) async fn reserve(
+        &self,
+        store: &dyn RateLimitStore,
+        tx: &DatabaseTransaction,
+        key: &LimiterKey,
+        reservations: &mut Vec<RateLimitReservation>,
+    ) -> Result<(), RateLimitError> {
+        let Some(hit) = store.hit_in_transaction(tx, key.as_str(), self.window, &self.limit) else {
+            return check_rate_limit(store, key, self).await;
+        };
+        let TransactionHit {
+            decision,
+            reservation,
+        } = hit.await.map_err(RateLimitError::Unavailable)?;
+        reservations.extend(reservation);
+        match decision {
+            Decision::Allowed => Ok(()),
+            Decision::Limited { retry_after } => Err(RateLimitError::Exceeded { retry_after }),
+        }
     }
 }
 

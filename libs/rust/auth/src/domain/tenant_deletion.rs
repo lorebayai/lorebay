@@ -16,6 +16,7 @@ use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 use crate::repository::setup_link::SetupLinkRepository;
+use crate::repository::setup_link_confirm::SetupLinkConfirmRepository;
 
 #[derive(Debug, Error)]
 pub enum TenantDeletionError {
@@ -199,13 +200,25 @@ pub(super) async fn end_tenant_credentials(
         .delete_in_tenant(tenant_id, account_id)
         .await?;
     if account_id.is_none() {
-        SetupLinkRepository::builder()
-            .connection(transaction)
-            .build()
-            .delete_in_tenant(tenant_id)
-            .await?;
+        delete_setup_links(transaction, tenant_id).await?;
     }
     Ok(())
+}
+
+async fn delete_setup_links(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+) -> Result<(), DbErr> {
+    SetupLinkConfirmRepository {
+        connection: transaction,
+    }
+    .delete_in_tenant(tenant_id)
+    .await?;
+    SetupLinkRepository {
+        connection: transaction,
+    }
+    .delete_in_tenant(tenant_id)
+    .await
 }
 
 async fn end_scoped_agent_connections(

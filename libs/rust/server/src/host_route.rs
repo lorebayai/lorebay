@@ -1,8 +1,15 @@
+use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::sync::Arc;
+
+use anyhow::Result;
 use axum::Router;
 use axum::http::Method;
+use futures_util::future::BoxFuture;
 use lorebay_http::RouteLimits;
 use lorebay_types::Surface;
+use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::{AppState, SignatureCheck};
 
@@ -34,6 +41,16 @@ pub struct MethodSurface {
     pub surface: Surface,
 }
 
+/// Resolves the web page an emailed confirm link opens for a setup link.
+pub trait ConfirmLinkPage: Send + Sync {
+    /// Returns an absolute path on the web base, or `None` if this route has no page for the link.
+    fn confirm_link_page<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        setup_link_id: Uuid,
+    ) -> BoxFuture<'a, Result<Option<String>>>;
+}
+
 /// Public logical `/v1/...` paths mount beneath `bases.api` (`/api/v1` by default).
 /// Only unsigned Public `/v1/...` routes also mount at their direct Internal paths.
 /// Use `internal_only` with `Listener::Internal` and no whole-route or method surfaces.
@@ -41,7 +58,7 @@ pub struct MethodSurface {
 /// For unsigned routes a closed gate verifies any sent bearer before refusing the request,
 /// ahead of route limits. Signed routes read within body limits and verify the signature
 /// before either release gate, with no bearer verification by the gates.
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct HostRoute {
     pub listener: Listener,
@@ -64,4 +81,24 @@ pub struct HostRoute {
     /// Checks external callbacks after a bounded body read, before release gates, method and media type.
     #[builder(default = None)]
     pub signature: Option<SignatureCheck>,
+    /// Overrides the shared setup page for links this route owns.
+    #[builder(default = None)]
+    pub confirm_link_page: Option<Arc<dyn ConfirmLinkPage>>,
+}
+
+impl Debug for HostRoute {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter
+            .debug_struct("HostRoute")
+            .field("listener", &self.listener)
+            .field("path", &self.path)
+            .field("router", &self.router)
+            .field("limits", &self.limits)
+            .field("surface", &self.surface)
+            .field("method_surfaces", &self.method_surfaces)
+            .field("provides", &self.provides)
+            .field("signature", &self.signature)
+            .field("confirm_link_page", &self.confirm_link_page.is_some())
+            .finish()
+    }
 }

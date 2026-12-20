@@ -11,9 +11,9 @@ stores keyed address hashes. `state(&Parts)` needs `TokenVerifier` and
 `openapi()` documents contract routes. `routes()` serves `GET /namespaces` for
 people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
-(`setup_link`+`revision`; email/code). `session_routes()` exports Internal
-username acceptance, refresh and setup-link reads under `sign_in`; code reads
-need no caller. `create_session_route()` serves Internal `POST /me/sessions` for `password`/`hosted`.
+(`setup_link`+`revision`; verified email or code). `session_routes()` serves Internal username acceptance and refresh.
+`setup_link_routes(state)` serves Internal reads and confirm requests under `sign_in`. Original codes read signed out.
+Confirm codes work once for that account within 24h while the setup link lives. `create_session_route()` serves Internal `POST /me/sessions` for `password`/`hosted`.
 `create_account_route()` serves Internal `POST /me/account`, which creates a database account and session from a live setup link.
 Hosted sign-in reuses a live session or records an outside bearer. First use needs timed `amr` or `auth_time` within 24h past or 60s ahead.
 Session verification exposes the immutable `Verified.qualifying_sign_in` recorded at password sign-in or mapped from the issuer's first-use claims. Session list/end method routers mount on both listeners.
@@ -28,7 +28,7 @@ problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 `change_org_person_in` shares PATCH authorization and changes name/role in a Host write, retaining its caller channel; `change_org_person_checked_in` also runs the Host's check under its locks and returns the facts before the change.
 `create_setup_link` gives/renews 72h org links with codes only on creation; `setup_link_address` builds their URL.
 `create_setup_link_in_transaction` and `accept_setup_link_in_transaction` run one Core entry on the Host's bounded transaction. Each use calls the Host's `SetupLinkUsedCallback`.
-`read_setup_link_in` borrows that transaction; `normalized_address` and `keyed_hash` share the server's address keys.
+`read_setup_link_in` and `read_setup_link_by_confirm_code_in` read in that transaction. `normalized_address` and `keyed_hash` share the server's address keys.
 `create_org` owns the org/admin/optional-space write; `create_org_in_write` takes a Host's `Write`. Commit joint rows through `finish_write`, or roll back on error.
 `add_org_person` adds/restores as admin. `invite_org_person` checks admin/policy
 under lock, adds existing accounts in all modes, and provisions new ones without
@@ -82,7 +82,7 @@ disconnects answer 404, unexpired tokens 401, and lists omit rows.
 
 `retention_rules(&Config, sign_in_retention)` deletes ended `agent_sign_in`
 rows with dependents, sessions unused 430d or ended 30d with history, devices
-400d, and setup links 30d past expiry (`setup_link.ended` on replaced codes).
+400d, and setup links and their confirms 30d past expiry. Replaced setup codes answer `setup_link.ended`.
 `remove_expired_credentials` / `SignInCleanupJob` end idle/expired CLI sign-ins
 and delete expired codes, handoffs, device requests, history and unused clients
 via `finish_write` using `Clock` and `LibraryState`, skipping deleted tenants.

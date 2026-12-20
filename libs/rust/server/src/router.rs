@@ -529,23 +529,20 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
                 None,
             )),
         ))
-        .merge(Router::new().nest(
-            "/v1",
-            without_exit_codes(gate(
-                lorebay_auth::cli_sign_in_routes(),
-                state,
-                Surface("cli_sign_in"),
-                Some(WEB_API_SURFACE),
-            )),
+        .merge(verified_internal_routes(
+            state,
+            Surface("sign_in"),
+            lorebay_auth::setup_link_routes(state),
         ))
-        .merge(Router::new().nest(
-            "/v1",
-            without_exit_codes(gate(
-                lorebay_auth::consent_request_routes(),
-                state,
-                Surface("oauth"),
-                Some(WEB_API_SURFACE),
-            )),
+        .merge(verified_internal_routes(
+            state,
+            Surface("cli_sign_in"),
+            lorebay_auth::cli_sign_in_routes(),
+        ))
+        .merge(verified_internal_routes(
+            state,
+            Surface("oauth"),
+            lorebay_auth::consent_request_routes(),
         ))
         .route(
             "/v1/namespaces/{namespace}/sign-ins",
@@ -557,6 +554,17 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
             )
             .layer(map_response(omit_exit_codes)),
         )
+}
+
+fn verified_internal_routes(
+    state: &AppState,
+    surface: Surface,
+    routes: Router<AppState>,
+) -> Router<AppState> {
+    Router::new().nest(
+        "/v1",
+        without_exit_codes(gate(routes, state, surface, Some(WEB_API_SURFACE))),
+    )
 }
 
 fn browser_session_routes(state: &AppState, listener: Listener) -> Router<AppState> {

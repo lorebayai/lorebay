@@ -62,6 +62,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::CreateKnowledgeEntry
         | WriteOperation::CreateSession
         | WriteOperation::CreateSetupLink
+        | WriteOperation::CreateConfirmLink
         | WriteOperation::CreateTenant
         | WriteOperation::JoinSpaceAsOwner
         | WriteOperation::AcceptTask

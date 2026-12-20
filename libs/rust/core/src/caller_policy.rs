@@ -253,6 +253,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::CreateKnowledgeEntry
             | WriteOperation::CreateSession
             | WriteOperation::CreateSetupLink
+            | WriteOperation::CreateConfirmLink
             | WriteOperation::CreateSpace
             | WriteOperation::CreateTask
             | WriteOperation::CreateTenant

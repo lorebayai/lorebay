@@ -58,6 +58,7 @@ pub async fn accounts(
     );
     record(ledger, "POST", "/v1/me/sessions");
     signed_out_routes(server, ledger).await?;
+    confirm_link_boundary(server, &alice_cli, ledger).await?;
     device(server, fixture, ledger).await?;
     cli_step_boundaries(server, &fixture.alice.browser, &alice_cli, ledger).await?;
     notification_settings(server, fixture, &alice_cli, ledger).await?;
@@ -80,6 +81,24 @@ async fn signed_out_routes(server: &RunningServer, ledger: &mut Ledger) -> Resul
     let (status, code) = server.host.setup_links().refusal();
     problem(response, status, code).await?;
     record(ledger, "GET", "/v1/me/setup-links/by-code");
+    Ok(())
+}
+
+async fn confirm_link_boundary(
+    server: &RunningServer,
+    cli: &TokenHandle,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let response = server
+        .request(
+            Method::POST,
+            "/v1/me/setup-links/00000000-0000-7000-8000-000000000001/confirm-links",
+            Some(cli),
+        )
+        .send()
+        .await?;
+    problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await?;
+    record(ledger, "POST", "/v1/me/setup-links/{link}/confirm-links");
     Ok(())
 }
 

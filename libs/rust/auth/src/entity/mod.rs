@@ -20,5 +20,6 @@ pub mod person_sign_in;
 pub mod refresh_token_history;
 pub mod session;
 pub mod setup_link;
+pub mod setup_link_confirm;
 pub mod sign_up_allowlist;
 pub mod token_signing_key;

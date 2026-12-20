@@ -42,6 +42,11 @@ const SESSION_HISTORY: &[RetentionChild] = &[RetentionChild {
     foreign_key: "session_id",
     parent_key: "id",
 }];
+const SETUP_LINK_CONFIRMS: &[RetentionChild] = &[RetentionChild {
+    table: "setup_link_confirm",
+    foreign_key: "setup_link_id",
+    parent_key: "id",
+}];
 
 pub fn retention_rules(_config: &Config, sign_in_retention: Duration) -> Vec<RetentionRule> {
     vec![
@@ -70,6 +75,12 @@ pub fn retention_rules(_config: &Config, sign_in_retention: Duration) -> Vec<Ret
             .build(),
         RetentionRule::builder()
             .table("setup_link")
+            .age_column("expires_at")
+            .window(30 * DAY)
+            .children(SETUP_LINK_CONFIRMS)
+            .build(),
+        RetentionRule::builder()
+            .table("setup_link_confirm")
             .age_column("expires_at")
             .window(30 * DAY)
             .build(),

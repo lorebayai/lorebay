@@ -39,6 +39,10 @@ pub enum PeopleSource {
     UsersFile,
 }
 
+/// Whether the configured notifier can deliver setup-link confirms.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConfirmLinkEmail(pub bool);
+
 const DEFAULT_SIGN_IN_RETENTION: Duration = Duration::from_secs(30 * 86_400);
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -85,6 +89,8 @@ pub struct AuthState {
     pub bases: Bases,
     #[builder(default = PeopleSource::Accounts)]
     pub people_source: PeopleSource,
+    #[builder(default = ConfirmLinkEmail::default())]
+    pub confirm_link_email: ConfirmLinkEmail,
 }
 
 impl AuthState {
@@ -150,6 +156,7 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
         )
         .bases(parts.get::<Bases>().context("missing Bases")?)
         .people_source(parts.get::<PeopleSource>().unwrap_or_default())
+        .confirm_link_email(parts.get::<ConfirmLinkEmail>().unwrap_or_default())
         .config(config)
         .build())
 }

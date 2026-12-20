@@ -103,6 +103,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | CreateExport
         | CreateSession
         | CreateSetupLink
+        | CreateConfirmLink
         | CreateTenant
         | DeleteAccount
         | DeleteExpiredAuthorizationCodes

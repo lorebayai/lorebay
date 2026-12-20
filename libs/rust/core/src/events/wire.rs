@@ -411,6 +411,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::CreateKnowledgeEntry => "CreateKnowledgeEntry",
         WriteOperation::CreateSession => "CreateSession",
         WriteOperation::CreateSetupLink => "CreateSetupLink",
+        WriteOperation::CreateConfirmLink => "CreateConfirmLink",
         WriteOperation::CreateSpace => "CreateSpace",
         WriteOperation::CreateTask => "CreateTask",
         WriteOperation::CreateTenant => "CreateTenant",
@@ -507,7 +508,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::CreateAgentSignIn => None,
         WriteOperation::CreateCliSignIn => None,
         WriteOperation::CreateKnowledgeEntry => Some(KNOWLEDGE_WRITTEN),
-        WriteOperation::CreateSession | WriteOperation::CreateSetupLink => None,
+        WriteOperation::CreateSession
+        | WriteOperation::CreateSetupLink
+        | WriteOperation::CreateConfirmLink => None,
         WriteOperation::CreateSpace => Some(SPACE_CREATED),
         WriteOperation::CreateTask => Some(TASK_PLANNED),
         WriteOperation::CreateTenant => Some(TENANT_CREATED),
@@ -669,6 +672,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::CreateKnowledgeEntry
         | WriteOperation::CreateSession
         | WriteOperation::CreateSetupLink
+        | WriteOperation::CreateConfirmLink
         | WriteOperation::CreateSpace
         | WriteOperation::CreateTask
         | WriteOperation::CreateTenant

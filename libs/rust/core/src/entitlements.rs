@@ -445,6 +445,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::CreateKnowledgeEntry
         | WriteOperation::CreateSession
         | WriteOperation::CreateSetupLink
+        | WriteOperation::CreateConfirmLink
         | WriteOperation::CreateTask
         | WriteOperation::CreateTenant
         | WriteOperation::DeclinePersonalContextProposal

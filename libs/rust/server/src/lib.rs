@@ -18,6 +18,7 @@ mod builder;
 mod capabilities;
 mod command;
 mod config;
+mod confirm_link;
 mod consumers;
 mod data_directory;
 mod delivery;

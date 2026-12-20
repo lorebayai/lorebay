@@ -1378,6 +1378,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
         routes()
             .merge(oauth_routes())
             .merge(session_routes())
+            .merge(lorebay_auth::setup_link_routes(state))
             .route(
                 "/me/sessions",
                 lorebay_auth::create_session_route().merge(lorebay_auth::list_sessions_route()),

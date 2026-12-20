@@ -18,5 +18,6 @@ person_sign_in
 refresh_token_history
 session
 setup_link
+setup_link_confirm
 sign_up_allowlist
 token_signing_key

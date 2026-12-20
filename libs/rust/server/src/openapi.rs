@@ -282,6 +282,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/me/sessions"
         | "/v1/me/sessions/refresh"
         | "/v1/me/setup-links/by-code"
+        | "/v1/me/setup-links/{link}/confirm-links"
         | "/v1/me/username/accept" => &["sign_in"],
         "/v1/me/device-requests/{user_code}" => &["cli_sign_in"],
         "/v1/me/cli-steps" | "/v1/me/cli-steps/{id}" => &["web_api", "cli_sign_in"],

@@ -1,11 +1,14 @@
 use axum::Router;
 use axum::extract::FromRef;
+use axum::handler::Handler;
+use axum::middleware::from_fn_with_state;
 use axum::routing::{MethodRouter, delete, get, patch, post};
 use lorebay_http::idempotency_layer;
 use serde::{Deserialize, Deserializer};
 
 use crate::AuthState;
 use crate::me::namespaces;
+use crate::setup_links::CONFIRM_LINK_ROUTE;
 
 pub use agents::{
     NamedStartResponse, SpaceContextResponse, session_start_response, space_context_response,
@@ -114,9 +117,29 @@ where
 {
     Router::new()
         .route("/me/sessions/refresh", post(sessions::refresh))
-        .route("/me/setup-links/by-code", get(setup_links::read))
         .route("/me/username/accept", post(username::accept))
         .layer(idempotency_layer())
+}
+
+/// Browser setup-link routes, mounted on the Internal listener behind the sign-in gate.
+pub fn setup_link_routes<S>(state: &S) -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    let confirm = Router::new()
+        .route(
+            CONFIRM_LINK_ROUTE,
+            post(setup_links::create_confirm_link.layer(idempotency_layer())),
+        )
+        .method_not_allowed_fallback(setup_links::method_not_allowed)
+        .layer(from_fn_with_state(
+            AuthState::from_ref(state),
+            setup_links::confirm_link_gate,
+        ));
+    Router::new()
+        .route("/me/setup-links/by-code", get(setup_links::read))
+        .merge(confirm)
 }
 
 /// Internal-only CLI sign-in device approval routes, mounted behind the `cli_sign_in` release gate.

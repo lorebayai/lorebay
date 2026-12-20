@@ -277,6 +277,20 @@ pub(super) enum SetupLink {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SetupLinkConfirm {
+    AccountId,
+    CodeHash,
+    CreatedAt,
+    ExpiresAt,
+    Id,
+    SetupLinkId,
+    Table,
+    TenantId,
+    UpdatedAt,
+    UsedAt,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum Agent {
     AccountId,
     CreatedAt,

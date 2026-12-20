@@ -21,6 +21,10 @@ pub(crate) struct SetupLinkRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
+    pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub async fn by_id_for_account(
         &self,
         tenant: Uuid,

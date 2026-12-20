@@ -1340,11 +1340,36 @@ async fn assert_release_documents() {
         );
         assert_config_documents(public.unwrap(), internal, &overrides, &discovery, "").await;
         assert_documented_routes(public.unwrap(), internal, &discovery, DOCUMENTED_ROUTES).await;
+        if overrides["sign_in"] == false {
+            assert_closed_setup_link_routes(internal).await;
+        }
         assert_current_session_surface(internal, &discovery).await;
         assert_settings_basic_auth(internal, &overrides).await;
         serving.abort();
         let _ = serving.await;
         fixture.close().await;
+    }
+}
+
+async fn assert_closed_setup_link_routes(internal: SocketAddr) {
+    for (method, path) in [
+        ("GET", "/v1/me/setup-links/by-code?code=unknown"),
+        (
+            "POST",
+            "/v1/me/setup-links/00000000-0000-7000-8000-000000000001/confirm-links",
+        ),
+    ] {
+        let absent = mounted_request(internal, (method, path, None, "", "")).await;
+        let body = mounted_body(&absent, 501);
+        assert_eq!(
+            body["detail"],
+            "This Lorebay server doesn't support sign-in."
+        );
+        assert!(body.get("exit_code").is_none());
+        let bad = mounted_request(internal, (method, path, Some("bad"), "", "")).await;
+        let body = mounted_body(&bad, 401);
+        assert_eq!(body["code"], "auth.unauthorized");
+        assert!(body.get("exit_code").is_none());
     }
 }
 
@@ -1628,6 +1653,7 @@ delete /v1/me/sessions/{session} web_api,sign_in,sign_in_security public
 post /v1/me/sessions sign_in internal
 post /v1/me/sessions/refresh sign_in internal
 get /v1/me/setup-links/by-code sign_in internal-only
+post /v1/me/setup-links/{link}/confirm-links sign_in internal-only email
 get /v1/me/sign-in-requests/authorize oauth internal-only
 get /v1/me/sign-in-requests/{request} oauth internal-only
 post /v1/me/username/accept sign_in internal-only

@@ -12,12 +12,13 @@ use lorebay_http::{
     FreshRun, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
     RouteCall,
 };
-use lorebay_types::Secret;
+use lorebay_types::{Secret, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::confirm::confirm_is_live;
 use super::{SetupLinkAcceptance, SetupLinkError, SetupLinkUsed};
 use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account::{OrgJoin, add_linked_person};
@@ -27,11 +28,12 @@ use crate::domain::people_admin::{ClaimedWrite, PeopleError, begin_and_claim, ro
 use crate::domain::primary_key;
 use crate::domain::stored::require_stored_id;
 use crate::domain::write::{PreparedWrite, finish_write};
-use crate::entity::{account, account_person, setup_link};
+use crate::entity::{account, account_person, setup_link, setup_link_confirm};
 use crate::repository::{
     account::AccountRepository,
     account_person::AccountPersonRepository,
     setup_link::{CODE_LABEL, SetupLinkRepository},
+    setup_link_confirm::SetupLinkConfirmRepository,
 };
 use crate::{AccountFeature, AuthState, OrgRole};
 
@@ -269,10 +271,21 @@ async fn apply_acceptance(
         .await
         .map_err(tenant_error)?;
     let link = lock_setup_link(write.transaction(), context.tenant_id, acceptance.link).await?;
+    let confirm = acceptance_proof(write.transaction(), state, &link, acceptance, &account).await?;
     let now = DateTime::<Utc>::from(state.clock.now());
-    check_offer(state, &link, acceptance, &account, now)?;
+    check_offer(&link, acceptance, confirm.as_ref(), now)?;
     let (joined, role) = join_person(write, context, account, &link).await?;
     use_link(write.transaction(), link, now).await?;
+    if let Some(confirm) = confirm {
+        let mut confirm = confirm.into_active_model();
+        confirm.used_at = Set(Some(now.fixed_offset()));
+        confirm.updated_at = Set(now.fixed_offset());
+        SetupLinkConfirmRepository {
+            connection: write.transaction(),
+        }
+        .update(confirm)
+        .await?;
+    }
     if let Some(callback) = &state.identity.setup_link_used {
         let used = SetupLinkUsed::builder()
             .tenant_id(context.tenant_id)
@@ -303,7 +316,7 @@ async fn authorize(
     Ok(())
 }
 
-async fn lock_account(
+pub(super) async fn lock_account(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
 ) -> Result<account::Model, SetupLinkError> {
@@ -341,17 +354,54 @@ async fn lock_setup_link(
     .ok_or(SetupLinkError::NotFound)
 }
 
-fn check_offer(
+async fn acceptance_proof(
+    tx: &DatabaseTransaction,
     state: &AuthState,
     link: &setup_link::Model,
     acceptance: &Acceptance,
     account: &account::Model,
-    now: DateTime<Utc>,
-) -> Result<(), SetupLinkError> {
+) -> Result<Option<setup_link_confirm::Model>, SetupLinkError> {
     if link.signed_up_account_id.is_some_and(|id| id != account.id) {
         return Err(SetupLinkError::NotFound);
     }
-    if link.used_at.is_some() || link.expires_at <= now {
+    let original_code = acceptance.code.as_ref().is_some_and(|code| {
+        let hash = state
+            .identity
+            .hash_key
+            .keyed_hash(CODE_LABEL, code.expose());
+        verify_slices_are_equal(hash.as_bytes(), link.code_hash.as_bytes()).is_ok()
+    });
+    let original_offer = if link.email_key.is_some() {
+        (acceptance.code.is_none() || original_code)
+            && super::read::matches_address(state, link, account)
+    } else {
+        original_code
+    };
+    if original_offer {
+        return Ok(None);
+    }
+    let code = acceptance.code.as_ref().ok_or(SetupLinkError::NotFound)?;
+    let hash = sha256_hex(code.expose());
+    let confirms = SetupLinkConfirmRepository { connection: tx };
+    let confirm = confirms
+        .lock_for_acceptance(link.tenant_id, link.id, account.id, &hash)
+        .await?
+        .filter(|row| verify_slices_are_equal(hash.as_bytes(), row.code_hash.as_bytes()).is_ok())
+        .ok_or(SetupLinkError::NotFound)?;
+    Ok(Some(confirm))
+}
+
+fn check_offer(
+    link: &setup_link::Model,
+    acceptance: &Acceptance,
+    confirm: Option<&setup_link_confirm::Model>,
+    now: DateTime<Utc>,
+) -> Result<(), SetupLinkError> {
+    if let Some(confirm) = confirm {
+        if !confirm_is_live(confirm, link, now) {
+            return Err(SetupLinkError::NotFound);
+        }
+    } else if link.used_at.is_some() || link.expires_at <= now {
         return Err(SetupLinkError::Ended);
     }
     if acceptance.revision < link.revision {
@@ -360,22 +410,7 @@ fn check_offer(
     if acceptance.revision > link.revision {
         return Err(SetupLinkError::NotFound);
     }
-    let eligible = if link.email_key.is_some() {
-        super::read::matches_address(state, link, account)
-    } else {
-        acceptance.code.as_ref().is_some_and(|code| {
-            let hash = state
-                .identity
-                .hash_key
-                .keyed_hash(CODE_LABEL, code.expose());
-            verify_slices_are_equal(hash.as_bytes(), link.code_hash.as_bytes()).is_ok()
-        })
-    };
-    if eligible {
-        Ok(())
-    } else {
-        Err(SetupLinkError::NotFound)
-    }
+    Ok(())
 }
 
 async fn account_link(
