@@ -682,6 +682,7 @@ async fn assert_request_schema(server: &Server) {
         }
     }
     assert_request_schema_fields(&document["components"]["schemas"]);
+    assert_file_detail_variants(&document["components"]["schemas"]);
     assert_waiting_schema_fields(&document["components"]["schemas"]);
     assert_join_and_proposal_schemas(&document);
 }
@@ -782,7 +783,7 @@ fn assert_request_schema_fields(schemas: &Value) {
         ("KnowledgeEntryResponse", &["state", "path", "name"][..]),
         ("ResolvedWaitingResponse", &["decided_by", "decided_at"][..]),
         (
-            "FileDetailResponse",
+            "LiveFileDetailResponse",
             &[
                 "id",
                 "key",
@@ -794,12 +795,23 @@ fn assert_request_schema_fields(schemas: &Value) {
                 "attached_to",
             ][..],
         ),
+        ("ErasedVersionResponse", &["number", "tombstone"][..]),
     ] {
         let required = required_schema_fields(schemas, schema);
         for field in fields {
             assert!(required.contains(&(*field).to_owned()), "{schema}.{field}");
         }
     }
+}
+
+fn assert_file_detail_variants(schemas: &Value) {
+    assert_eq!(
+        schemas["FileDetailResponse"]["oneOf"],
+        json!([
+            { "$ref": "#/components/schemas/ErasedVersionResponse" },
+            { "$ref": "#/components/schemas/LiveFileDetailResponse" }
+        ])
+    );
 }
 
 fn required_schema_fields(schemas: &Value, schema: &str) -> Vec<String> {

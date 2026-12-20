@@ -19,8 +19,8 @@ use lorebay_core::{
     create_space_as_owner, create_task, delete_agent_file, delete_task, delete_tenant, finish_task,
     link_agent_file, list_comments, list_space_files, list_task_files, parse_link_status_at,
     put_agent_file_part, read_agent_file, read_agent_file_content, read_linked_agent_file,
-    read_space_file, read_started_agent_file, read_task, report_agent_file, start_agent_file_store,
-    tenants_by_id,
+    read_space, read_space_file, read_started_agent_file, read_task, report_agent_file,
+    start_agent_file_store, tenants_by_id,
 };
 use lorebay_http::MemoryRateLimitStore;
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
@@ -506,6 +506,26 @@ async fn abandoned_stores_end_and_release_their_reservation() {
             .collect();
         assert_eq!(ended.len(), 1);
         assert!(ended[0].caller.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn abandoned_store_sweep_releases_live_reservation_after_covered_store() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Abandoned covered store").await;
+        let entitlements = Arc::new(StoresRecorded::default());
+        let state = fixture.state_with(Gates {
+            entitlements: Some(entitlements.clone()),
+            ..Default::default()
+        });
+        let covered = start(store, &state, &task, 100).await.unwrap();
+        let (_, live) = other_tenant_store(store, &state).await;
+        assert!(covered.id < live.id);
+        erase_fixture_tenant(fixture).await;
+        expire_store(store, &state, &live, &entitlements).await;
     })
     .await;
 }
@@ -1370,7 +1390,9 @@ async fn version_purge_scrubs_payload_and_releases_quota_once() {
             ErasureCause::Removal,
         ] {
             let task = fixture.task("Version cleanup").await;
-            let file = uploaded_named(store, &task, "release.txt", input).await;
+            let file =
+                store_supporting_file(fixture, &store.streams, &task, "release.txt", input).await;
+            finish_with_deliverables(fixture, &task).await;
             let scope = Scope {
                 kind: ScopeKind::Version,
                 id: file.id.parse().unwrap(),
@@ -1384,8 +1406,10 @@ async fn version_purge_scrubs_payload_and_releases_quota_once() {
             assert_eq!(refusal.code(), "file.version_deleted");
             assert_eq!(refusal.to_string(), stub["tombstone"].as_str().unwrap());
             assert!(fixture.read(&task).await.files.is_empty());
+            assert_supporting_tombstone(fixture, &task, &file, &stub).await;
             purge_file_scope(store, &entitlements, &scope, cause).await;
             assert_eq!(erased_detail(store, &file).await, stub);
+            assert_supporting_tombstone(fixture, &task, &file, &stub).await;
             assert_scrubbed_version(store, scope.id).await;
             let parent = Scope {
                 kind: ScopeKind::File,
@@ -1406,6 +1430,22 @@ async fn version_purge_scrubs_payload_and_releases_quota_once() {
         }
     })
     .await;
+}
+
+async fn assert_supporting_tombstone(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    file: &AgentFileStore,
+    stub: &serde_json::Value,
+) {
+    let deliverables = fixture.read(task).await.task.result.unwrap().deliverables;
+    assert!(matches!(
+        deliverables.as_slice(),
+        [ResultDeliverable::Tombstone(tombstone)]
+            if tombstone.key == file.key
+                && tombstone.role == TombstoneDeliverableRole::Supporting
+                && tombstone.tombstone == stub["tombstone"].as_str().unwrap()
+    ));
 }
 
 async fn erased_detail(store: &StoreFixture, file: &AgentFileStore) -> serde_json::Value {
@@ -1542,10 +1582,9 @@ async fn refused_store_purge_replaces_pending_bytes_without_resettling() {
             .unwrap()
             .unwrap();
         let key = row.try_get_by_index::<String>(0).unwrap();
-        let before = pending_bytes_due(store, &key).await;
         erase_with_cause(store, scope, ErasureCause::Removal).await;
         purge_file_scope(store, &entitlements, &scope, ErasureCause::Removal).await;
-        assert!(pending_bytes_due(store, &key).await + chrono::Duration::hours(1) < before);
+        assert!(pending_bytes_delay(store, &key).await <= chrono::Duration::zero());
         assert_eq!(*entitlements.settled.lock().unwrap(), [(scope.id, None)]);
         assert!(entitlements.freed.lock().unwrap().is_empty());
         assert_eq!(
@@ -1559,16 +1598,14 @@ async fn refused_store_purge_replaces_pending_bytes_without_resettling() {
     .await;
 }
 
-async fn pending_bytes_due(
-    store: &StoreFixture,
-    key: &str,
-) -> chrono::DateTime<chrono::FixedOffset> {
+async fn pending_bytes_delay(store: &StoreFixture, key: &str) -> chrono::Duration {
     let row = store
         .fixture
         .database
         .query_one(
             &Query::select()
                 .columns([Alias::new("due_at"), Alias::new("class")])
+                .expr(Expr::current_timestamp())
                 .from(Alias::new("purge_rows"))
                 .and_where(Expr::col(Alias::new("location")).eq(key))
                 .to_owned(),
@@ -1577,7 +1614,95 @@ async fn pending_bytes_due(
         .unwrap()
         .unwrap();
     assert_eq!(row.try_get_by_index::<String>(1).unwrap(), "hour");
-    row.try_get_by_index(0).unwrap()
+    let due = row
+        .try_get_by_index::<chrono::DateTime<chrono::Utc>>(0)
+        .unwrap();
+    let now = row
+        .try_get_by_index::<chrono::DateTime<chrono::Utc>>(2)
+        .unwrap();
+    due - now
+}
+
+#[tokio::test]
+async fn unpublished_text_is_due_within_erasure_window() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Interrupted text report").await;
+        let state = fixture.state_with(Gates {
+            entitlements: Some(Arc::new(StoresRecorded {
+                fail_settle: true,
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        let text = b"Release notes";
+        let file = start_named(store, &state, &task, "release.txt", text.len() as u64)
+            .await
+            .unwrap();
+        put(store, &task, &file, 0, text.to_vec()).await.unwrap();
+        let error = report(store, &state, &task, &file, text.len() as u64)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "server.internal");
+        let scope = Scope {
+            kind: ScopeKind::Version,
+            id: file.id.parse().unwrap(),
+        };
+        erase_scope(store, scope).await;
+        let locations = listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await;
+        assert_eq!(locations.len(), 1);
+        assert!(pending_bytes_delay(store, &locations[0]).await <= chrono::Duration::minutes(30));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn file_lists_page_and_count_only_visible_files() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let a = fixture.task("First task").await;
+        let b = fixture.task("Second task").await;
+        let visible = uploaded(store, &a, b"First file").await;
+        super::helpers::wait_until_after(fixture.read(&a).await.files[0].completed_at).await;
+        uploaded(store, &b, b"Second file").await;
+        super::helpers::wait_until_after(fixture.read(&b).await.files[0].completed_at).await;
+        let covered = uploaded_named(store, &a, "covered.bin", b"Third file").await;
+        let scope = Scope {
+            kind: ScopeKind::Version,
+            id: covered.id.parse().unwrap(),
+        };
+        erase_scope(store, scope).await;
+        let options = PageOptions::new(Some(1), None).unwrap();
+        let task_page = list_task_files(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            a.task_id.expose(),
+            options.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(task_page.items[0].file.id, visible.file_id);
+        assert!(task_page.next_cursor.is_none());
+        let page = list_space_files(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            options,
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.items[0].task.key, b.key);
+        assert!(page.next_cursor.is_some());
+        let space = read_space(&fixture.state, &fixture.person, SPACE)
+            .await
+            .unwrap();
+        assert_eq!(space.counts.files, 2);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -2111,9 +2236,35 @@ async fn link_agent_file_records_updates_reads_and_purges() {
                 .count(),
             2
         );
+        assert_covered_link_update_refused(store, &state, &task, &replaced.file.id).await;
         assert_link_deletes_and_purge(store, &state, fixture, &task, &replaced.file).await;
     })
     .await;
+}
+
+async fn assert_covered_link_update_refused(
+    store: &StoreFixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    file_id: &str,
+) {
+    erase_scope(
+        store,
+        Scope {
+            kind: ScopeKind::File,
+            id: file_id.parse().unwrap(),
+        },
+    )
+    .await;
+    let fixture = &store.fixture;
+    let input = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from("https://example.com/pr/42".to_owned()).unwrap())
+        .build();
+    let error = state
+        .run_write(async |write| link_agent_file(write, &fixture.agent, target(task), input).await)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "file.version_deleted");
 }
 
 fn assert_link_address_refusals() {
@@ -2351,14 +2502,14 @@ async fn assert_link_deletes_and_purge(
 
 async fn store_supporting_file(
     fixture: &Fixture,
+    streams: &FileStreams,
     task: &CreatedTask,
     name: &str,
-    summary: &str,
     contents: &[u8],
-) -> String {
+) -> AgentFileStore {
     let file = NewAgentFile::builder()
         .file_name(AgentFileName::try_from(name.to_owned()).unwrap())
-        .summary(AgentFileSummary::try_from(summary.to_owned()).unwrap())
+        .summary(AgentFileSummary::try_from("Supporting file".to_owned()).unwrap())
         .role(AgentFileRole::Supporting)
         .build();
     let started = fixture
@@ -2366,7 +2517,7 @@ async fn store_supporting_file(
         .run_write(async |write| {
             start_agent_file_store(
                 write,
-                &fixture.streams,
+                streams,
                 &fixture.agent,
                 target(task),
                 NewAgentFileStore {
@@ -2380,7 +2531,7 @@ async fn store_supporting_file(
         .unwrap();
     put_agent_file_part(
         &fixture.state,
-        &fixture.streams,
+        streams,
         &fixture.agent,
         StorePart {
             at: FileAt {
@@ -2396,7 +2547,7 @@ async fn store_supporting_file(
     .unwrap();
     report_agent_file(
         &fixture.state,
-        &fixture.streams,
+        streams,
         &fixture.agent,
         StoreReport {
             at: Some(FileAt {
@@ -2409,7 +2560,7 @@ async fn store_supporting_file(
     )
     .await
     .unwrap();
-    started.key
+    started
 }
 
 async fn finish_and_delete_keys(
@@ -2417,11 +2568,17 @@ async fn finish_and_delete_keys(
     task: &CreatedTask,
     keys: &[&str],
 ) -> Vec<ResultDeliverable> {
+    finish_with_deliverables(fixture, task).await;
+    delete_files_with_threads(fixture, task, keys).await;
+    fixture.read(task).await.task.result.unwrap().deliverables
+}
+
+async fn finish_with_deliverables(fixture: &Fixture, task: &CreatedTask) {
     let finish = TaskFinishInput::builder()
         .result(
             TaskResultInput::try_new(
                 TaskResultDraft::builder()
-                    .headline(Some("Done with supporting sheet and link".to_owned()))
+                    .headline(Some("Files ready for review".to_owned()))
                     .build(),
             )
             .unwrap(),
@@ -2433,14 +2590,6 @@ async fn finish_and_delete_keys(
         .run_write(async |write| finish_task(write, &fixture.agent, target(task), finish).await)
         .await
         .unwrap();
-    delete_files_with_threads(fixture, task, keys).await;
-    read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
-        .await
-        .unwrap()
-        .task
-        .result
-        .unwrap()
-        .deliverables
 }
 
 async fn delete_files_with_threads(fixture: &Fixture, task: &CreatedTask, keys: &[&str]) {
@@ -2485,12 +2634,13 @@ async fn deleted_deliverable_tombstones_preserve_name_and_role() {
         let task = fixture.task("Supporting and link tombstones").await;
         let supporting_key = store_supporting_file(
             fixture,
+            &fixture.streams,
             &task,
             "partner-rollout-matrix.csv",
-            "Partner rollout matrix",
             b"region,status\nnorth,ready\n",
         )
-        .await;
+        .await
+        .key;
         let linked = fixture
             .state
             .run_write(async |write| {
@@ -2581,7 +2731,7 @@ async fn archived_store(store: &StoreFixture) {
     hold_for_review(&state, TENANT_ID, lorebay_core::SpaceHoldScope::Tenant)
         .await
         .unwrap();
-    expire_archived_store(store, &state, &file, &entitlements).await;
+    expire_store(store, &state, &file, &entitlements).await;
 }
 
 async fn held_file_checks(
@@ -2605,7 +2755,7 @@ async fn held_file_checks(
         StorePart {
             at: FileAt {
                 space: SPACE,
-                file: &unsent.id,
+                file: &unsent.file_id,
             },
             store: &unsent.id,
             offset: 0,
@@ -2730,7 +2880,7 @@ async fn store_state_during_scan(
     (streams, counter)
 }
 
-async fn expire_archived_store(
+async fn expire_store(
     store: &StoreFixture,
     state: &LibraryState,
     file: &AgentFileStore,

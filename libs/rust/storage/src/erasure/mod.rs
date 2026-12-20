@@ -12,7 +12,9 @@ pub use journal::{journal_entry, reapply_journal, unjournaled_entries_for_tenant
 pub use orphans::*;
 pub use purge_rows::{record_bytes, record_bytes_many, take_bytes};
 pub use registry::*;
-pub use tombstones::{covering_tombstones, erase, lock_scope_for_publish, non_removal_tombstones};
+pub use tombstones::{
+    covering_tombstones, erase, lock_scope_for_publish, non_removal_tombstones, scope_has_tombstone,
+};
 pub(crate) use tombstones::{key_tombstones, refuse_tombstones};
 
 use crate::{Scope, ScopeKind, StorageError};

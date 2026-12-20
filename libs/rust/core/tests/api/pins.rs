@@ -10,7 +10,7 @@ use lorebay_core::{
     PinError, PinPage, PinTargetKind, Position, Refusal, RefusalKind, RemovalConfirmation,
     SpaceHoldScope, SpaceRole, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written,
     add_pin, add_space_member, archive_space, change_space_hold, change_space_member_role,
-    create_knowledge_entry, delete_agent_file, delete_knowledge_entry, delete_task,
+    create_knowledge_entry, delete_agent_file, delete_knowledge_entry, delete_task, file_purge_functions,
     link_agent_file, list_pins, move_pin, pin_purge_functions, prepare_pin_add, prepare_pin_record,
     read_events, read_space, remove_pin, remove_space_member, replay_pin, replay_pin_remove,
     resolve_space, write_once,
@@ -23,7 +23,7 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, PurgeClass, PurgeRequest, PurgeStep, Scope, ScopeKind,
     erase,
 };
-use sea_orm::sea_query::{Alias, Asterisk, Expr, Func, Order, Query};
+use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, Order, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -147,6 +147,84 @@ fn page_targets(items: &[Pin]) -> Vec<(i64, Uuid)> {
 }
 
 #[tokio::test]
+async fn version_purge_removes_pin_and_compacts_survivors() {
+    with_postgres(assert_version_purge_removes_pin).await;
+    with_sqlite(async |fixture, _| assert_version_purge_removes_pin(fixture).await).await;
+}
+
+async fn assert_version_purge_removes_pin(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Pinned file").await;
+    let store = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
+    let file = finish_registration(fixture, &task, store).await;
+    let space = space_id(fixture).await;
+    let entry = uid(&create_entry(fixture, "runbooks/restore").await.id);
+    let parent = uid(&file.file_id);
+    let version = uid(&file.id);
+    let outer = file_outer_id(fixture, parent).await;
+    seed_locks(fixture, &[space]).await;
+    seed_pins(
+        fixture,
+        space,
+        [
+            (1, "file", parent, outer, Some(version)),
+            (2, "entry", entry, entry, None),
+        ],
+    )
+    .await;
+    let list = || list_pins(&fixture.state, &fixture.person, SPACE, None, page());
+    let pins = list().await.unwrap();
+    assert_eq!(pins.count, 2);
+    assert_eq!(page_targets(&pins.items), [(1, parent), (2, entry)]);
+    let pinned = pins.items[0].version.as_ref().unwrap();
+    assert_eq!((pinned.id, pinned.number), (version, 1));
+
+    let scope = Scope {
+        kind: ScopeKind::Version,
+        id: version,
+    };
+    tombstone(fixture, space, scope).await;
+    assert_eq!(page_targets(&list().await.unwrap().items), [(1, entry)]);
+
+    let function = file_purge_functions(Arc::new(AllowAll))
+        .into_iter()
+        .find(|f| f.scope_kind() == scope.kind && f.cause() == ErasureCause::Erasure)
+        .unwrap();
+    let request = PurgeRequest {
+        scope: &scope,
+        from: None,
+        to: None,
+        class: PurgeClass::Hour,
+        part: None,
+    };
+    let tx = fixture.database.begin().await.unwrap();
+    assert!(function.purge(&tx, &request).await.unwrap().done);
+    tx.rollback().await.unwrap();
+    assert_eq!(pin_targets(fixture).await, [(1, parent), (2, entry)]);
+
+    let tx = fixture.database.begin().await.unwrap();
+    assert!(function.purge(&tx, &request).await.unwrap().done);
+    tx.commit().await.unwrap();
+    assert_eq!(pin_targets(fixture).await, [(1, entry)]);
+}
+
+async fn file_outer_id(fixture: &Fixture, file: Uuid) -> Uuid {
+    fixture
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new("task_id"))
+                .from(Alias::new("space_agent_file"))
+                .and_where(Expr::col(Alias::new("id")).eq(file)),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
+}
+
+#[tokio::test]
 async fn pins_purge_bounds_steps_and_compacts_live_spaces() {
     with_postgres(assert_purge_steps).await;
     with_sqlite(async |fixture, _| assert_purge_steps(fixture).await).await;
@@ -165,7 +243,14 @@ async fn assert_purge_steps(fixture: &Fixture) {
             (place, "link", id, outer)
         })
         .collect();
-    seed_pins(fixture, space, seeded.iter().copied()).await;
+    seed_pins(
+        fixture,
+        space,
+        seeded
+            .iter()
+            .map(|&(place, kind, id, outer)| (place, kind, id, outer, None)),
+    )
+    .await;
     let record = Scope {
         kind: ScopeKind::Record,
         id: removed,
@@ -381,7 +466,7 @@ async fn seed_locks(fixture: &Fixture, spaces: &[Uuid]) {
 async fn seed_pins(
     fixture: &Fixture,
     space: Uuid,
-    pins: impl IntoIterator<Item = (i64, &'static str, Uuid, Uuid)>,
+    pins: impl IntoIterator<Item = (i64, &'static str, Uuid, Uuid, Option<Uuid>)>,
 ) {
     let mut insert = Query::insert();
     insert.into_table(Alias::new("space_pin")).columns(
@@ -392,6 +477,7 @@ async fn seed_pins(
             "target_kind",
             "target_id",
             "outer_id",
+            "version_id",
             "place",
             "pinned_by",
             "pinned_at",
@@ -403,7 +489,7 @@ async fn seed_pins(
     let tenant = uid(&fixture.person.tenant_id);
     let person = uid(&fixture.person.person_id);
     let at = Utc::now();
-    for (place, kind, id, outer) in pins {
+    for (place, kind, id, outer, version) in pins {
         insert
             .values([
                 Uuid::now_v7().into(),
@@ -412,6 +498,7 @@ async fn seed_pins(
                 kind.into(),
                 id.into(),
                 outer.into(),
+                version.into(),
                 place.into(),
                 person.into(),
                 at.into(),
@@ -465,7 +552,7 @@ async fn assert_list_hydrates_entry(fixture: &Fixture, reader: &Caller) {
     let space = space_id(fixture).await;
     seed_locks(fixture, &[space]).await;
     let id = uid(&entry.id);
-    seed_pins(fixture, space, [(1, "entry", id, id)]).await;
+    seed_pins(fixture, space, [(1, "entry", id, id, None)]).await;
     let result = list_pins(&fixture.state, reader, SPACE, None, page())
         .await
         .unwrap();

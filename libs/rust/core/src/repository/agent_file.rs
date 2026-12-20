@@ -1,8 +1,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, FixedOffset};
-use lorebay_storage::{Scope, ScopeKind};
-use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, JoinType, LockType, Order, SimpleExpr};
+use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
+use sea_orm::sea_query::{
+    CaseStatement, Expr, ExprTrait, JoinType, LockType, Order, Query, SimpleExpr,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select,
@@ -14,7 +16,7 @@ use crate::domain::id::decode_task_id;
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::space_task;
+use crate::entity::{space_agent_file_version as version, space_task};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -26,7 +28,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     pub async fn count_by_spaces(&self, spaces: &[Uuid]) -> Result<HashMap<Uuid, u64>, DbErr> {
         super::count_by_space(
             self.connection,
-            Entity::find().filter(Column::CompletedAt.is_not_null()),
+            visible_files_query(),
             Column::SpaceId,
             Column::Id,
             spaces,
@@ -39,10 +41,9 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         space: &str,
         filters: &crate::SpaceFileFilters,
     ) -> sea_orm::Select<Entity> {
-        let mut query = Entity::find()
+        let mut query = visible_files_query()
             .join(JoinType::InnerJoin, Relation::SpaceTask.def())
-            .filter(Column::SpaceId.eq(stored_id(space)))
-            .filter(Column::CompletedAt.is_not_null());
+            .filter(Column::SpaceId.eq(stored_id(space)));
         if let Some(task) = &filters.task {
             query = query.filter(match ItemRef::parse(KeyKind::Task, task) {
                 ItemRef::Key(number) => space_task::Column::Number.eq(number),
@@ -160,7 +161,9 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             return Ok(Vec::new());
         };
         let rank_expr = task_file_rank_expr();
-        let mut query = completed_for_task_query(space_id, task_id);
+        let mut query = visible_files_query()
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::TaskId.eq(task_id));
         if let Some(after) = after {
             query = query.filter(
                 Condition::any().add(rank_expr.clone().gt(after.rank)).add(
@@ -447,6 +450,42 @@ fn completed_files_query(space_id: Uuid) -> Select<Entity> {
     Entity::find()
         .filter(Column::SpaceId.eq(space_id))
         .filter(Column::CompletedAt.is_not_null())
+}
+
+fn visible_files_query() -> Select<Entity> {
+    let live_version = Query::select()
+        .expr(Expr::val(1))
+        .from(version::Entity)
+        .and_where(
+            version::Column::FileId
+                .into_expr()
+                .equals((Entity, Column::Id)),
+        )
+        .and_where(
+            version::Column::VersionNumber
+                .into_expr()
+                .equals((Entity, Column::LatestVersion)),
+        )
+        .and_where(version::Column::CompletedAt.is_not_null())
+        .and_where(version::Column::ErasedAt.is_null())
+        .and_where(scope_has_tombstone(ScopeKind::Version, version::Column::Id.into_expr()).not())
+        .to_owned();
+    let mut query = Entity::find()
+        .filter(Column::CompletedAt.is_not_null())
+        .filter(
+            Column::LinkAddress
+                .is_not_null()
+                .or(Expr::exists(live_version)),
+        );
+    for (kind, column) in [
+        (ScopeKind::Tenant, Column::TenantId),
+        (ScopeKind::Space, Column::SpaceId),
+        (ScopeKind::Record, Column::TaskId),
+        (ScopeKind::File, Column::Id),
+    ] {
+        query = query.filter(scope_has_tombstone(kind, column.into_expr()).not());
+    }
+    query
 }
 
 fn task_file_rank_expr() -> SimpleExpr {

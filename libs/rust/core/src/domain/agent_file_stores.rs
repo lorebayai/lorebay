@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 use std::ops::Range;
+use std::slice::from_ref;
 use std::str;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -54,6 +55,9 @@ use crate::{
 
 // A multipart write must finish before the one-day lifecycle and local orphan cleanup.
 pub(crate) const STORE_LIFETIME: Duration = Duration::from_secs(24 * 3600);
+
+// Until publication, version erasure relies on the prepared text's bytes row.
+const PREPARED_TEXT_LIFETIME: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Debug)]
 pub enum ByteRange {
@@ -226,16 +230,17 @@ impl Job for EndAbandonedStoresJob {
                 .parts()
                 .get::<LibraryState>()
                 .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+            let mut after = None;
             while !context.is_stopping() {
-                let more = context
-                    .step(
-                        state
-                            .run_write(async |write| end_abandoned_store(write, clock.now()).await),
-                    )
+                let next = context
+                    .step(state.run_write(async |write| {
+                        end_abandoned_store(write, clock.now(), after).await
+                    }))
                     .await?;
-                if !more {
+                let Some(id) = next else {
                     break;
-                }
+                };
+                after = Some(id);
             }
             Ok(())
         }))
@@ -929,6 +934,7 @@ pub(super) fn unknown_file(error: AgentFileError) -> AgentFileError {
 
 const STORE_SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
 const STEP_ROWS: u64 = 250;
+const DELIVERABLE_STEP_ROWS: u64 = 1_000 - STEP_ROWS;
 
 #[derive(Clone, Debug, Serialize, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -1084,9 +1090,19 @@ impl PurgeFunction for FilePurge {
                 .iter()
                 .take_while(|key| matches!(key, PurgeKey::Version(..)))
                 .count();
+            if versions > 0
+                && request.scope.kind == ScopeKind::Version
+                && self.cause != ErasureCause::Removal
+                && !purge_file_version_pins(tx, request.scope.id).await?
+            {
+                return Ok(PurgeStep {
+                    done: false,
+                    last_key: None,
+                });
+            }
             // Never take a second set of parent locks after claiming version rows.
             let processed = if versions > 0 {
-                if purge_versions(
+                purge_versions(
                     tx,
                     request,
                     &keys[..versions],
@@ -1094,11 +1110,6 @@ impl PurgeFunction for FilePurge {
                     self.entitlements.as_ref(),
                 )
                 .await?
-                {
-                    versions
-                } else {
-                    0
-                }
             } else {
                 purge_file_parents(tx, request.scope, &keys, self.cause).await?
             };
@@ -1173,17 +1184,7 @@ async fn purge_versions(
     keys: &[PurgeKey],
     cause: ErasureCause,
     entitlements: &dyn Entitlements,
-) -> Result<bool, StorageError> {
-    let versions = AgentFileVersionRepository::builder().connection(tx).build();
-    if request.scope.kind == ScopeKind::Version
-        && let Some(row) = versions
-            .by_id(request.scope.id, false)
-            .await
-            .map_err(storage_db)?
-        && !purge_file_version_pins(tx, &row).await?
-    {
-        return Ok(false);
-    }
+) -> Result<usize, StorageError> {
     let mut ids = Vec::new();
     let mut parents = BTreeSet::new();
     for key in keys {
@@ -1197,7 +1198,17 @@ async fn purge_versions(
         .lock_by_ids_asc(&parents.into_iter().collect::<Vec<_>>())
         .await
         .map_err(storage_db)?;
+    let versions = AgentFileVersionRepository::builder().connection(tx).build();
     let rows = versions.lock_ids(ids).await.map_err(storage_db)?;
+    if request.scope.kind == ScopeKind::Version
+        && let (Some(row), Some(parent)) = (rows.first(), parents.into_iter().next())
+        && row.completed_at.is_some()
+        && row.erased_at.is_none()
+        && parent.latest_version == row.version_number
+        && !prepare_version_scrub(tx, &files, parent, cause).await?
+    {
+        return Ok(0);
+    }
     let now = purge_time(tx).await?;
     cleanup_file_versions(tx, entitlements, &rows, request.class, now.into())
         .await
@@ -1207,38 +1218,52 @@ async fn purge_versions(
             .delete_ids(rows.iter().map(|row| row.id).collect())
             .await
             .map_err(storage_db)?;
-        return Ok(true);
+        return Ok(keys.len());
     }
     let Some(row) = rows
         .into_iter()
         .next()
         .filter(|row| row.erased_at.is_none())
     else {
-        return Ok(true);
+        return Ok(keys.len());
     };
     if row.completed_at.is_none() {
         versions
             .delete_ids(vec![row.id])
             .await
             .map_err(storage_db)?;
-        return Ok(true);
+    } else {
+        versions
+            .scrub_erased(row, now, version_tombstone(cause).to_owned())
+            .await
+            .map_err(storage_db)?;
     }
-    if let Some(parent) = parents
-        .into_iter()
-        .next()
-        .filter(|parent| parent.latest_version == row.version_number)
-    {
-        let mut active = parent.into_active_model();
-        active.agent_id = Set(None);
-        active.summary = Set(None);
-        active.role = Set(None);
-        active.completed_at = Set(None);
-        files.update(active).await.map_err(storage_db)?;
+    Ok(keys.len())
+}
+
+async fn prepare_version_scrub(
+    tx: &DatabaseTransaction,
+    files: &AgentFileRepository<'_, DatabaseTransaction>,
+    parent: file::Model,
+    cause: ErasureCause,
+) -> Result<bool, StorageError> {
+    let remaining = purge_deliverable_references(
+        tx,
+        from_ref(&parent),
+        &[parent.id],
+        ScopeKind::Version,
+        cause,
+    )
+    .await?;
+    if remaining.is_some() {
+        return Ok(false);
     }
-    versions
-        .scrub_erased(row, now, version_tombstone(cause).to_owned())
-        .await
-        .map_err(storage_db)?;
+    let mut active = parent.into_active_model();
+    active.agent_id = Set(None);
+    active.summary = Set(None);
+    active.role = Set(None);
+    active.completed_at = Set(None);
+    files.update(active).await.map_err(storage_db)?;
     Ok(true)
 }
 
@@ -1271,36 +1296,55 @@ async fn purge_file_parents(
         .iter()
         .position(|id| held.contains(id))
         .unwrap_or(ids.len());
-    let deliverables = TaskResultDeliverableRepository::builder()
-        .connection(tx)
-        .build();
-    if scope.kind == ScopeKind::Tenant {
-        deliverables
-            .delete_for_files(&ids[..ready])
-            .await
-            .map_err(storage_db)?;
-    } else {
-        let mut by_role = HashMap::<_, Vec<_>>::new();
-        for row in rows
-            .iter()
-            .filter(|row| ids[..ready].binary_search(&row.id).is_ok())
-        {
-            let role = super::agent_files::deleted_deliverable_role(row)
-                .map_err(|error| StorageError::Other(error.into()))?;
-            by_role.entry(role).or_default().push(row.id);
-        }
-        for (role, ids) in by_role {
-            deliverables
-                .tombstone_for_files(&ids, version_tombstone(cause), "File", role)
-                .await
-                .map_err(storage_db)?;
-        }
-    }
+    let ids = &ids[..ready];
+    let remaining = purge_deliverable_references(tx, &rows, ids, scope.kind, cause).await?;
+    let ready = remaining.map_or(ids.len(), |file| ids.partition_point(|id| *id < file));
     files
         .delete_ids(ids[..ready].to_vec())
         .await
         .map_err(storage_db)?;
     Ok(ready)
+}
+
+async fn purge_deliverable_references(
+    tx: &DatabaseTransaction,
+    files: &[file::Model],
+    file_ids: &[Uuid],
+    kind: ScopeKind,
+    cause: ErasureCause,
+) -> Result<Option<Uuid>, StorageError> {
+    let deliverables = TaskResultDeliverableRepository::builder()
+        .connection(tx)
+        .build();
+    let mut references = deliverables
+        .references_to_files(file_ids, DELIVERABLE_STEP_ROWS + 1)
+        .await
+        .map_err(storage_db)?;
+    let remaining = references
+        .get(DELIVERABLE_STEP_ROWS as usize)
+        .map(|(file, _)| *file);
+    references.truncate(DELIVERABLE_STEP_ROWS as usize);
+    if kind == ScopeKind::Tenant {
+        let ids = references.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
+        deliverables.delete_ids(&ids).await.map_err(storage_db)?;
+    } else {
+        let mut by_role = HashMap::<_, Vec<_>>::new();
+        for (file_id, id) in references {
+            let index = files
+                .binary_search_by_key(&file_id, |file| file.id)
+                .map_err(|_| StorageError::Corrupt)?;
+            let role = super::agent_files::deleted_deliverable_role(&files[index])
+                .map_err(|error| StorageError::Other(error.into()))?;
+            by_role.entry(role).or_default().push(id);
+        }
+        for (role, ids) in by_role {
+            deliverables
+                .tombstone_ids(&ids, version_tombstone(cause), role)
+                .await
+                .map_err(storage_db)?;
+        }
+    }
+    Ok(remaining)
 }
 
 fn storage_db(error: DbErr) -> StorageError {
@@ -2132,14 +2176,15 @@ async fn end_store(
 async fn end_abandoned_store(
     write: &mut Write<'_>,
     now: SystemTime,
-) -> Result<bool, AgentFileError> {
+    after: Option<Uuid>,
+) -> Result<Option<Uuid>, AgentFileError> {
     write.begin_server_operation_as(WriteOperation::EndAbandonedStores)?;
     let before = DateTime::<Utc>::from(now).fixed_offset();
     let tx = write.transaction();
     let repo = AgentFileVersionRepository::builder().connection(tx).build();
-    let Some((id, tenant, parent)) = repo.expired_store(before, None).await? else {
+    let Some((id, tenant, parent)) = repo.expired_store(before, after).await? else {
         write.finish_without_record();
-        return Ok(false);
+        return Ok(None);
     };
     let row = if lock_live_job_tenant(tx, tenant)
         .await
@@ -2157,7 +2202,7 @@ async fn end_abandoned_store(
     };
     let Some(row) = row else {
         write.finish_without_record();
-        return Ok(true);
+        return Ok(Some(id));
     };
     open_space(write, row.space_id, SpaceEntry::Other).await?;
     end_store(
@@ -2168,7 +2213,7 @@ async fn end_abandoned_store(
         WriteOperation::EndAbandonedStores,
     )
     .await?;
-    Ok(true)
+    Ok(Some(id))
 }
 
 #[derive(Clone, Debug)]
@@ -2330,11 +2375,8 @@ async fn write_texts_object(
         ObjectKind::Texts,
         Uuid::now_v7(),
     )?;
-    let expires = SystemTime::now() + STORE_LIFETIME;
     let reserved = state
-        .run_write(async |write| {
-            reserve_extracted_text(write, caller, row, &location, expires).await
-        })
+        .run_write(async |write| reserve_extracted_text(write, caller, row, &location).await)
         .await?;
     if !reserved {
         return Ok(None);
@@ -2365,7 +2407,6 @@ async fn reserve_extracted_text(
     caller: &Caller,
     candidate: &version::Model,
     location: &Location,
-    expires: SystemTime,
 ) -> Result<bool, AgentFileError> {
     write.begin_server_operation_as(WriteOperation::CompleteAgentFile)?;
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
@@ -2382,7 +2423,16 @@ async fn reserve_extracted_text(
     open_space(write, row.space_id, SpaceEntry::Other).await?;
     let live = part_open(&row, received(&row)?)?;
     if live {
-        record_bytes(write.transaction(), location, PurgeClass::Hour, expires).await?;
+        let now = purge_time(write.transaction()).await?;
+        let expires = SystemTime::from(now) + PREPARED_TEXT_LIFETIME;
+        record_bytes_many(
+            write.transaction(),
+            from_ref(location),
+            PurgeClass::Hour,
+            expires,
+            now,
+        )
+        .await?;
     }
     write.finish_without_record();
     Ok(live)
