@@ -216,6 +216,10 @@ pub struct Space {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "hosts construct and match the full Space record by value"
+)]
 pub enum ListedSpace {
     Found(FoundSpace),
     Member(Space),

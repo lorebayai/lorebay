@@ -159,6 +159,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | EditComment
         | FinishTask
         | JoinSpace
+        | JoinSpaceAsOwner
         | LinkFile
         | OkAgent
         | PassPersonRequest

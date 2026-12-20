@@ -12,8 +12,8 @@ use crate::entity::{member, space, space_person};
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::{
-    CallTarget, Caller, MEMBER_CHANGED, MEMBER_JOINED, SpaceAccessError, SpaceRole, Write,
-    WriteOperation, lock_tenant_for_write,
+    CallTarget, Caller, MEMBER_CHANGED, MEMBER_JOINED, SpaceAccessError, SpaceEntry, SpaceRole,
+    Write, WriteOperation, lock_tenant_for_write, open_space,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -49,6 +49,7 @@ pub async fn join_space_as_owner_in(
         }
         .into());
     }
+    let space = open_space(write, space.id, SpaceEntry::Other).await?;
     if let Some(owner) = active.filter(|row| row.own_role == SpaceRole::Owner.as_str()) {
         let through_reach = owner.through_reach;
         write.finish_without_record();

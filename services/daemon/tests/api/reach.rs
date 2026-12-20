@@ -21,6 +21,20 @@ async fn list_spaces_lists_every_space_when_caller_has_reach() {
     assert!(response.status().is_success());
     let outside = create_space(&server, &owner, "Field research").await;
     let member = create_space(&server, &bob, "Writing room").await;
+    let archived = create_space(&server, &owner, "Archived research").await;
+    let archive_path = format!(
+        "{}/archive",
+        namespace_space_path(archived["slug"].as_str().unwrap())
+    );
+    let response = request(
+        &server,
+        &owner,
+        Method::POST,
+        &archive_path,
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
 
     let path = namespace_path("/spaces");
     assert_eq!(list(&server, &bob, &path).await, json!([member]));

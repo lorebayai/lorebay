@@ -131,7 +131,7 @@ impl FixtureHost for ReferenceHost {
             if role.as_deref() == Some("contributor") {
                 let (org, owner) = self.org.get().context("owner must create org first")?;
                 let cli = self.cli_token(owner, org).await?;
-                body(
+                let added = body(
                     self.client
                         .post(format!(
                             "{}/api/v1/ref/orgs/{}/people",
@@ -144,6 +144,9 @@ impl FixtureHost for ReferenceHost {
                     StatusCode::CREATED,
                 )
                 .await?;
+                self.process
+                    .grant_reach(Uuid::parse_str(text(&added["person"], "id")?)?)
+                    .await?;
             }
             let (browser, _) = self.session(&username).await?;
             let profile = body(

@@ -69,6 +69,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .column(space_slug::Column::Slug)
             .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
             .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::State.eq("active"))
             .filter(space_slug::Column::RetainedAt.is_null())
             .filter(Column::Id.not_in_subquery(reader_active_spaces(person)));
         space_page_query(

@@ -2,6 +2,7 @@ use anyhow::{Context, Result, ensure};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
+use uuid::Uuid;
 
 use crate::{RunningServer, TwoTenants};
 
@@ -95,6 +96,7 @@ pub async fn run(
     state_change(server, target, "archive", "archived").await?;
     unchanged(server, target, &before, "archive repeat").await?;
     ledger.insert("case archived_ArchiveSpace".into());
+    refused_reach_join(server, fixture, target, &before, ledger).await?;
     refused_person_writes(server, fixture, target, &before, ledger).await?;
     refused_decisions(
         server,
@@ -109,6 +111,29 @@ pub async fn run(
     private_writes(server, target, &before, &proposal, ledger).await?;
     state_change(server, target, "restore", "active").await?;
     ledger.insert("case archived_RestoreSpace".into());
+    Ok(())
+}
+
+async fn refused_reach_join(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    target: &Target,
+    before: &[Value],
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let path = target.path(&format!("{SPACE}/join-as-owner"))?;
+    for confirm in [false, true] {
+        let mut request = server.request(Method::POST, &path, Some(&fixture.bob.browser));
+        if confirm {
+            request = request.header("Idempotency-Key", Uuid::now_v7().to_string());
+        }
+        let response = request.json(&json!({"confirm":confirm})).send().await?;
+        problem(response, StatusCode::CONFLICT, "space.archived")
+            .await
+            .with_context(|| format!("{path} with confirm={confirm}"))?;
+        unchanged(server, target, before, "JoinSpaceAsOwner").await?;
+    }
+    ledger.insert("case archived_JoinSpaceAsOwner".into());
     Ok(())
 }
 
@@ -640,6 +665,7 @@ macro_rules! __archived_write_cases {
             EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
             FinishTask => Refused(Case("archived_finish_task")),
             JoinSpace => Refused(Library("named_agents archive scenario")),
+            JoinSpaceAsOwner => Refused(Case("archived_JoinSpaceAsOwner")),
             LinkFile => Refused(Case("archived_link_file")),
             MarkInboxRead => Unscoped("operates outside a single space"),
             MarkUnusedAgentSignIn => Unscoped("operates outside a single space"),
