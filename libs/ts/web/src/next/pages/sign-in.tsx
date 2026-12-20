@@ -26,13 +26,14 @@ export default withAuthPageRetry(async function SignInPage() {
   const discovery = await readAccountDiscovery();
   const supplied = singleQuery(url.searchParams, "next");
   const next = supplied === undefined ? undefined : returnPath(supplied);
+  const fresh = singleQuery(url.searchParams, "fresh") === "1";
   const { methods, providers } = entryMethods(discovery);
   const released = releasedSurfaces(discovery);
   const { bot_check: config } = discovery.capabilities;
   const botCheck = await documentBotCheck(methods.password ? config : null);
   return (
     <SignInClient
-      action={signInAction.bind(null, next)}
+      action={signInAction.bind(null, next, fresh)}
       entry={{ returnTo: next }}
       methods={methods}
       providers={providers}

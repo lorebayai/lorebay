@@ -141,7 +141,8 @@ impl RequestDigest {
         Self::hash::<()>(call, None)
     }
 
-    pub(super) fn as_bytes(&self) -> &[u8] {
+    /// Returns the canonical digest bytes.
+    pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 

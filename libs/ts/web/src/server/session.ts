@@ -76,8 +76,12 @@ export function sessionRefusalAddress(
   switch (error.code) {
     case "session.ended":
     case "caller.account_stopped":
-    case "session.fresh_sign_in_required":
       return signInAddress(bases, path, "sign_in");
+    case "session.fresh_sign_in_required": {
+      const address = signInAddress(bases, path, "sign_in");
+      address.searchParams.set("fresh", "1");
+      return address;
+    }
     case "caller.account_deleted":
       return webAddress(bases, routePath("account_deleted"));
     case "session.second_step_required":

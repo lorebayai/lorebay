@@ -39,7 +39,7 @@ A host re-exports the account pages and their `generateMetadata` from
 `@lorebay/web/next/pages/*`. These pages draw outside the app shell and do
 not subscribe to its live stream.
 
-Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation.
+Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation. Fresh sign-in refusals redirect with `fresh=1`. The BFF carries a zero-window challenge in the 10-minute HttpOnly `__Host-lorebay-fresh` cookie and clears it after sign-in or sign-out. Host adapters forward it and use `reauthenticate` to ask the issuer for the credential again.
 
 | Address | Page export |
 | --- | --- |

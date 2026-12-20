@@ -114,6 +114,7 @@ export const createSession = {
       login: z.string(),
       password: z.string(),
       bot_check: z.string().optional(),
+      fresh_challenge: z.string().optional(),
     }),
     z.object({
       method: z.literal("oidc"),
@@ -121,10 +122,15 @@ export const createSession = {
       code: z.string(),
       state: z.string(),
       code_verifier: z.string(),
+      reauthenticate: z.boolean().optional(),
+      fresh_challenge: z.string().optional(),
     }),
     z.object({ method: z.literal("email_link"), code: z.string() }),
     z.object({ method: z.literal("recovery"), code: z.string() }),
-    z.object({ method: z.literal("hosted") }),
+    z.object({
+      method: z.literal("hosted"),
+      fresh_challenge: z.string().optional(),
+    }),
   ]),
   answer: z.object({
     outcome: done,
@@ -267,7 +273,11 @@ export const resendConfirmation = {
 export const startOidc = {
   method: "POST",
   path: "/v1/me/oidc-authorizations",
-  input: z.object({ provider: z.string(), next: z.string() }),
+  input: z.object({
+    provider: z.string(),
+    next: z.string(),
+    reauthenticate: z.boolean().optional(),
+  }),
   answer: z.object({
     redirect_to: z.string(),
     state: z.string(),

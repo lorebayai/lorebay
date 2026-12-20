@@ -91,7 +91,10 @@ pub use waiting_requests::*;
 use crate::AGENT_WRITE_LIMIT;
 use chrono::SecondsFormat;
 use lorebay_http::ApiTime;
-use lorebay_types::{CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE};
+use lorebay_types::{
+    CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE,
+    SESSION_FRESH_SIGN_IN_REQUIRED_CODE, Secret,
+};
 use std::time::Duration;
 use thiserror::Error;
 
@@ -140,6 +143,8 @@ pub enum CallerError {
         reason: CliSignInEndReason,
         host: String,
     },
+    #[error("Sign in again to do this.")]
+    FreshSignInRequired { challenge: Option<Secret<String>> },
     #[error("A session key must be at most 256 UTF-8 bytes.")]
     InvalidSession,
     #[error("A person is required")]
@@ -178,6 +183,7 @@ impl CallerError {
             Self::AgentSponsorDeparted(_) => "agent_sign_in.ended",
             Self::AgentSignInEnded { .. } => "agent_sign_in.ended",
             Self::CliSignInEnded { .. } => CLI_SIGN_IN_ENDED_CODE,
+            Self::FreshSignInRequired { .. } => SESSION_FRESH_SIGN_IN_REQUIRED_CODE,
             Self::PersonRequired => "caller.person_only",
             Self::InvalidSession => "validation.failed",
             Self::Refused(refusal) => refusal.code,

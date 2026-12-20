@@ -29,6 +29,7 @@ use super::token::{TokenKind, TokenSubject};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
 use crate::entity::{account, session};
+use crate::fresh_sign_in::{FreshProof, bind_challenge};
 use crate::inbound::{AccountEvent, AccountEventKind, InboundError, append_account_event};
 use crate::rate_limit::{RateLimitError, reset_rate_limit};
 use crate::repository::account::AccountRepository;
@@ -98,6 +99,7 @@ pub(crate) struct PasswordSessionInput<'a> {
     pub device_id: &'a str,
     pub login: String,
     pub password: Secret<String>,
+    pub fresh_challenge: Option<Secret<&'a str>>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -232,7 +234,22 @@ async fn write_session_and_device(
         .build();
     let (device_hash, new_device) = record_device(transaction, &device).await?;
     let created = build_session_created(state, session_id, account.id, new_device, now)?;
-    insert_password_session(transaction, account.id, device_hash, &created).await?;
+    let fresh_challenge = bind_challenge(
+        transaction,
+        &state.identity.hash_key,
+        account.id,
+        input.fresh_challenge.as_ref(),
+        FreshProof::Password(signed_in_at.timestamp()),
+    )
+    .await?;
+    insert_password_session(
+        transaction,
+        account.id,
+        device_hash,
+        &created,
+        fresh_challenge,
+    )
+    .await?;
 
     let event = AccountEvent::builder()
         .account_id(account.id)
@@ -251,6 +268,7 @@ async fn insert_password_session(
     account_id: Uuid,
     device_hash: String,
     created: &SessionCreated,
+    fresh_challenge: Option<String>,
 ) -> Result<(), DbErr> {
     let signed_in_at = created.signed_in_at.0.fixed_offset();
     let last_used_at = stored_time(truncate_hour(signed_in_at.timestamp_millis()))?;
@@ -271,6 +289,7 @@ async fn insert_password_session(
             outside_session: Set(None),
             qualifying_signed_in_at: Set(Some(signed_in_at)),
             qualifying_method: Set(Some("password".to_owned())),
+            fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),
         })
         .await?;

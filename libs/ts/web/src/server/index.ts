@@ -17,6 +17,7 @@ export { call, stream, newIdempotencyKey, WebApiError } from "./caller";
 export { getConfig, type Config } from "./config";
 export { deviceId, startDevice } from "./device";
 export { readDiscovery } from "./discovery";
+export { freshChallengeCookie } from "./fresh-challenge";
 export { readFrame, type FrameData } from "./frame";
 export { gate, type GateAnswer } from "./gate";
 export { DrawnNamespace } from "../next/layouts/current-namespace";
@@ -33,6 +34,7 @@ export {
   getAccessToken,
   getViewer,
   requireViewer,
+  sessionRefusalAddress,
   type Viewer,
 } from "./session";
 export {

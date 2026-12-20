@@ -10,6 +10,7 @@ import { requestAddress, webAddress } from "../../server/address";
 import type { AuthAnswer } from "../../server/auth";
 import { WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
+import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { gate } from "../../server/gate";
 import { safeNext } from "../../server/safe-next";
 import type { SessionCookies } from "../../server/session-cookie";
@@ -268,6 +269,8 @@ export async function localAuthAction(
       for (const cookie of result.changes?.cookies ?? []) store.set(cookie);
       if (change) store.set(change);
     }
+    if (result.kind === "signed_in" && !options.keepSession)
+      store.set(clearFreshChallenge());
     answer = result;
   } catch (error) {
     return refused(error);

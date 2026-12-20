@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
+use lorebay_http::SESSION_FRESH_SIGN_IN_REQUIRED;
+use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::json;
 
 use crate::{
@@ -24,6 +25,17 @@ impl CallerError {
             }
             Self::AgentTooManyWrites { .. } => (429, "Too many writes", 1),
             Self::CliSignInEnded { .. } | Self::SessionEnded => (401, "Sign-in ended", 3),
+            Self::FreshSignInRequired { challenge } => {
+                return Problem::builder()
+                    .code(SESSION_FRESH_SIGN_IN_REQUIRED)
+                    .detail(self.to_string())
+                    .challenge(
+                        challenge
+                            .as_ref()
+                            .map(|value| Redacted::from(value.expose().clone())),
+                    )
+                    .build();
+            }
             Self::InvalidSession => (422, "Validation failed", 2),
             Self::PersonRequired => (403, "People only", 1),
             Self::Refused(refusal) => {

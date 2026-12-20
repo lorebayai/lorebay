@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use lorebay_types::{Clock, sha256_hex};
+use lorebay_types::sha256_hex;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
@@ -35,6 +35,7 @@ pub(crate) struct OutsideToken {
     pub(crate) method: Option<String>,
     /// The primary entry's time, else `auth_time`.
     pub(crate) signed_in_at: Option<DateTime<Utc>>,
+    pub(crate) auth_time: Option<i64>,
     pub(crate) qualifying: Option<(String, DateTime<Utc>)>,
     pub(crate) email: Option<String>,
     pub(crate) email_verified: bool,
@@ -43,11 +44,7 @@ pub(crate) struct OutsideToken {
 }
 
 impl OutsideToken {
-    pub(super) fn from_claims(
-        config: &IssuerConfig,
-        claims: &Map<String, Value>,
-        clock: &dyn Clock,
-    ) -> Option<Self> {
+    pub(super) fn from_claims(config: &IssuerConfig, claims: &Map<String, Value>) -> Option<Self> {
         let issuer = config.issuer.as_str();
         let names = &config.claims;
         let string = |name| claims.get(name).and_then(Value::as_str);
@@ -75,8 +72,7 @@ impl OutsideToken {
         let signed_in_at = primary_time
             .or(auth_time)
             .and_then(DateTime::from_timestamp_secs);
-        let qualifying = qualifying_amr(&entries, names, auth_time)
-            .filter(|(_, at)| *at <= DateTime::<Utc>::from(clock.now()));
+        let qualifying = qualifying_amr(&entries, names, auth_time);
         let email_verified = claims
             .get("email_verified")
             .map_or(config.emails_verified, |claim| claim == &Value::Bool(true));
@@ -88,6 +84,7 @@ impl OutsideToken {
                 .session_key(session_key)
                 .method(method)
                 .signed_in_at(signed_in_at)
+                .auth_time(auth_time)
                 .qualifying(qualifying)
                 .email(string("email").map(str::to_owned))
                 .email_verified(email_verified)

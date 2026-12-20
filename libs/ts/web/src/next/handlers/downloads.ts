@@ -9,6 +9,7 @@ import { routePath } from "../../routes";
 import { addressHeader, webAddress } from "../../server/address";
 import { stream, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
+import { freshChallengeCookie } from "../../server/fresh-challenge";
 import {
   getViewer,
   sessionRefusalAddress,
@@ -94,10 +95,13 @@ export async function GET(
   } catch (error) {
     const refusal = sessionRefusalAddress(host.bases, error, address);
     if (refusal) {
-      return NextResponse.redirect(refusal, {
+      const response = NextResponse.redirect(refusal, {
         status: 303,
         headers: privateHeaders,
       });
+      const challenge = freshChallengeCookie(error);
+      if (challenge) response.cookies.set(challenge);
+      return response;
     }
 
     if (

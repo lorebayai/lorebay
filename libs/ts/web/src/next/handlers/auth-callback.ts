@@ -6,6 +6,10 @@ import { routePath } from "../../routes";
 import { webAddress } from "../../server/address";
 import { startDevice } from "../../server/device";
 import {
+  clearFreshChallenge,
+  takeFreshChallenge,
+} from "../../server/fresh-challenge";
+import {
   documentAddress,
   endReplacedSession,
   localAuthDestination,
@@ -25,11 +29,14 @@ export async function GET(request: Request): Promise<Response> {
         code: params.get("code") ?? "",
         state: params.get("state") ?? "",
         cookies: snapshot,
+        freshChallenge: takeFreshChallenge(snapshot),
       }),
     );
 
     if (result.kind === "refused") {
       const signIn = webAddress(host.bases, routePath("sign_in"));
+      if (result.code === "session.fresh_sign_in_required")
+        signIn.searchParams.set("fresh", "1");
       signIn.searchParams.set("notice", result.code);
       return NextResponse.redirect(signIn, {
         status: 303,
@@ -54,6 +61,8 @@ export async function GET(request: Request): Promise<Response> {
     for (const cookie of result.changes?.cookies ?? [])
       response.cookies.set(cookie);
     if (change) response.cookies.set(change);
+    if (result.kind === "signed_in")
+      response.cookies.set(clearFreshChallenge());
     response.headers.set("Location", target.href);
     response.headers.set("Cache-Control", privateHeaders["Cache-Control"]);
     return response;

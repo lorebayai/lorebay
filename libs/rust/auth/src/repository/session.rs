@@ -52,6 +52,14 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub async fn holds_fresh_challenge(&self, text: &str) -> Result<bool, DbErr> {
+        let matches = Entity::find()
+            .filter(Column::FreshChallenge.eq(text))
+            .count(self.connection)
+            .await?;
+        Ok(matches != 0)
+    }
+
     pub async fn lock_for_no_key_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find_by_id(id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
