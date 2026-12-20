@@ -42,6 +42,23 @@ pub trait CallerPolicy: Send + Sync {
         transaction: &'a DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>>;
+
+    /// Answers in call order. Before enabling comments, Hosts with per-call database reads must
+    /// override this to batch roles and permissions in chunks on this transaction without extra locks or pool calls.
+    fn allow_batch<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        calls: &'a [CallContext<'a>],
+    ) -> BoxFuture<'a, Result<Vec<Allowance>>> {
+        async move {
+            let mut answers = Vec::with_capacity(calls.len());
+            for call in calls {
+                answers.push(self.allow(transaction, call).await?);
+            }
+            Ok(answers)
+        }
+        .boxed()
+    }
 }
 
 /// A person's account write, with no org or space scope.
@@ -116,6 +133,14 @@ pub struct TargetSpace {
 }
 
 impl CallerPolicy for AllowAll {
+    fn allow_batch<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        calls: &'a [CallContext<'a>],
+    ) -> BoxFuture<'a, Result<Vec<Allowance>>> {
+        ready(Ok(vec![Allowance::Allowed; calls.len()])).boxed()
+    }
+
     fn permissions<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,

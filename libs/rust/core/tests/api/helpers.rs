@@ -564,6 +564,52 @@ impl CallerPolicy for RefuseRead {
     }
 }
 
+pub struct RefuseReadForPerson {
+    pub person: String,
+    pub refuse: RefuseRead,
+    pub batch_sizes: Mutex<Vec<usize>>,
+}
+
+impl CallerPolicy for RefuseReadForPerson {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        self.refuse.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        if call.caller.person_id() == self.person {
+            self.refuse.allow(tx, call)
+        } else {
+            CallerPolicy::allow(&AllowAll, tx, call)
+        }
+    }
+
+    fn allow_batch<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        calls: &'a [CallContext<'a>],
+    ) -> BoxFuture<'a, Result<Vec<Allowance>>> {
+        async move {
+            self.batch_sizes.lock().unwrap().push(calls.len());
+            let mut answers = Vec::new();
+            for call in calls {
+                assert!(matches!(call.target, lorebay_core::CallTarget::Space(space) if Uuid::parse_str(space).is_ok()));
+                assert!(call.space.is_none());
+                assert!(call.caller.account_id.is_some());
+                answers.push(self.allow(tx, call).await?);
+            }
+            Ok(answers)
+        }.boxed()
+    }
+}
+
 pub fn assert_read_refusal(error: CallerError) {
     let actual = match error {
         CallerError::Refused(refusal) => Some(refusal),

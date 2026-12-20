@@ -313,19 +313,7 @@ pub async fn delete_agent_file(
         .await?
         .ok_or(AgentFileError::NotFound)?;
     open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
-    let tombstone = deleted_deliverable_tombstone(write, caller).await?;
-    let deleted_name = file_display_name(&existing);
-    let deleted_role = deleted_deliverable_role(&existing)?;
-    crate::repository::TaskResultDeliverableRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .tombstone_for_files(
-            from_ref(&existing.id),
-            &tombstone,
-            &deleted_name,
-            deleted_role,
-        )
-        .await?;
+    tombstone_deleted_deliverable(write, caller, &existing).await?;
     let file = file_repo
         .delete_completed(&task.id.to_string(), item)
         .await?
@@ -340,6 +328,9 @@ pub async fn delete_agent_file(
     )
     .await?;
     free_stored_bytes(write, &file).await?;
+    write
+        .record_scope_deletion(ScopeKind::File, file.id, (task.tenant_id, task.space_id))
+        .await?;
     let fact_names = deleted_file_names(&file, &task);
     write.record_with_names(
         WriteOperation::DeleteAgentFile,
@@ -347,6 +338,27 @@ pub async fn delete_agent_file(
         vec![refs],
         fact_names,
     );
+    Ok(())
+}
+
+async fn tombstone_deleted_deliverable(
+    write: &Write<'_>,
+    caller: &Caller,
+    existing: &agent_file::Model,
+) -> Result<(), AgentFileError> {
+    let tombstone = deleted_deliverable_tombstone(write, caller).await?;
+    let deleted_name = file_display_name(existing);
+    let deleted_role = deleted_deliverable_role(existing)?;
+    crate::repository::TaskResultDeliverableRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .tombstone_for_files(
+            from_ref(&existing.id),
+            &tombstone,
+            &deleted_name,
+            deleted_role,
+        )
+        .await?;
     Ok(())
 }
 

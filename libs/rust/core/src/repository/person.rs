@@ -138,14 +138,18 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
 
     pub async fn by_ids(&self, tenant: &str, ids: &[String]) -> Result<Vec<Model>, DbErr> {
         let parsed: HashSet<Uuid> = ids.iter().filter_map(|id| stored_id(id)).collect();
-        if parsed.is_empty() {
-            return Ok(Vec::new());
+        let parsed: Vec<_> = parsed.into_iter().collect();
+        let mut people = Vec::new();
+        for batch in parsed.chunks(500) {
+            people.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(stored_id(tenant)))
+                    .filter(Column::Id.is_in(batch.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
         }
-        Entity::find()
-            .filter(Column::TenantId.eq(stored_id(tenant)))
-            .filter(Column::Id.is_in(parsed))
-            .all(self.connection)
-            .await
+        Ok(people)
     }
 
     pub async fn query_page(&self, request: PeopleQuery<'_>) -> Result<PersonQueryPage, DbErr> {

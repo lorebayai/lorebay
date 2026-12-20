@@ -330,6 +330,7 @@ async fn clear_thread_starters(
     let now = Utc::now().fixed_offset();
     Entity::update_many()
         .col_expr(Col::Body, Expr::value(Option::<String>::None))
+        .col_expr(Col::Mentions, Expr::value(Option::<Value>::None))
         .col_expr(Col::State, Expr::value("deleted"))
         .col_expr(Col::DeletedAt, Expr::value(now))
         .col_expr(Col::UpdatedAt, Expr::value(now))

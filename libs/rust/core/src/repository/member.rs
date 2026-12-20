@@ -17,7 +17,7 @@ use super::knowledge::{collated, keyword_condition};
 use super::space::space_page_query;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::space;
+use crate::entity::{space, space_person};
 use crate::members::PersonMemberRoles;
 use crate::{
     MembershipPage, MembershipPosition, SpaceMemberFilters, SpaceMemberKind, SpaceRoleCounts,
@@ -622,6 +622,45 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
                 .await?;
         }
         Ok(())
+    }
+
+    pub async fn active_space_people_matching(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        usernames_lower: &[String],
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
+        use space_person::Column as Person;
+
+        let base = Entity::find()
+            .join(JoinType::InnerJoin, Relation::SpacePerson.def())
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"))
+            .filter(Person::RemovedAt.is_null())
+            .select_only()
+            .columns([Person::Id, Person::Username])
+            .column(Column::Role);
+        let names = usernames_lower.chunks(500).map(|batch| {
+            Func::lower(Expr::col((space_person::Entity, Person::Username)))
+                .is_in(batch.iter().cloned())
+        });
+        let ids = ids
+            .chunks(500)
+            .map(|batch| Person::Id.is_in(batch.iter().copied()));
+        let mut people = Vec::new();
+        for filter in names.chain(ids) {
+            people.extend(
+                base.clone()
+                    .filter(filter)
+                    .into_tuple()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(people)
     }
 
     pub async fn by_space_and_account(

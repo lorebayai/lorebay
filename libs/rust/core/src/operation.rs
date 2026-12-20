@@ -17,7 +17,9 @@ use lorebay_http::{
     RateLimitStore, RouteCall, TransactionHit,
 };
 pub use lorebay_storage::ErasureRecord;
-use lorebay_storage::ErasureRegistry;
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
+};
 use lorebay_types::{Clock, HashKey, Released, Surface, SystemClock};
 
 use sea_orm::sea_query::SelectStatement;
@@ -193,10 +195,23 @@ impl Caller {
     }
 }
 
+/// Active person IDs mapped to account IDs and their namespace roles.
+pub type PersonIdentities = HashMap<Uuid, (Uuid, Option<OrgRole>)>;
+
 pub trait CallerResolver: Send + Sync {
     /// Supplies directory roles; without an override roles are null and role filters match no one.
     fn tenant_roles_select(&self, _tenant_id: Uuid) -> Option<SelectStatement> {
         None
+    }
+
+    /// Reads active account links and org roles in the supplied transaction. Missing links are ineligible.
+    fn person_identities_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _person_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, InterfaceResult<PersonIdentities>> {
+        Box::pin(async { Ok(HashMap::new()) })
     }
 
     /// Counts live sponsored agents in the read transaction; without an override counts are zero.
@@ -790,6 +805,17 @@ impl LibraryState {
         self.caller.tenant_roles_select(tenant_id)
     }
 
+    pub(crate) async fn person_identities_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        person_ids: &[Uuid],
+    ) -> InterfaceResult<PersonIdentities> {
+        self.caller
+            .person_identities_in_transaction(transaction, tenant_id, person_ids)
+            .await
+    }
+
     pub(crate) async fn sponsored_agent_counts(
         &self,
         transaction: &DatabaseTransaction,
@@ -1002,6 +1028,19 @@ impl LibraryState {
         call: &CallContext<'_>,
     ) -> InterfaceResult<Result<(), CallerError>> {
         Ok(allowed(self.caller_policy.allow(transaction, call).await?))
+    }
+
+    pub(crate) async fn allow_caller_policy_batch(
+        &self,
+        transaction: &DatabaseTransaction,
+        calls: &[CallContext<'_>],
+    ) -> InterfaceResult<Vec<Allowance>> {
+        let answers = self.caller_policy.allow_batch(transaction, calls).await?;
+        anyhow::ensure!(
+            answers.len() == calls.len(),
+            "Unexpected caller policy batch size"
+        );
+        Ok(answers)
     }
 
     /// The event log, for a server layer's own events in a write it commits through `finish_write`.
@@ -2180,6 +2219,32 @@ impl Write<'_> {
         self.state
             .personal_context_erasure()
             .context("personal context erasure journal is not configured")
+    }
+
+    pub(crate) async fn record_scope_deletion(
+        &mut self,
+        kind: ScopeKind,
+        id: Uuid,
+        (tenant_id, space_id): (Uuid, Uuid),
+    ) -> InterfaceResult<()> {
+        if let Some(journal) = self.state().personal_context_erasure() {
+            let erasure = Erasure::builder()
+                .scope(Scope { kind, id })
+                .tenant_id(Some(tenant_id))
+                .space_id(Some(space_id))
+                .cause(ErasureCause::Deletion)
+                .class(PurgeClass::Hour)
+                .build();
+            let record = erase(
+                self.transaction(),
+                journal.registry(),
+                from_ref(&erasure),
+                &ErasureParts::new(),
+            )
+            .await?;
+            self.record_erasure(record);
+        }
+        Ok(())
     }
 
     pub(crate) fn record_erasure(&mut self, record: ErasureRecord) {

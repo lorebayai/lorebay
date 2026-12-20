@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
+use lorebay_core::{OrgRole, PersonIdentities};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
@@ -134,6 +135,23 @@ pub async fn notification_accounts_in(
         }
     }
     Ok(accounts)
+}
+
+pub(crate) async fn person_identities_in(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    ids: &[Uuid],
+) -> Result<PersonIdentities, DbErr> {
+    let links = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build();
+    let mut identities = HashMap::new();
+    for batch in ids.chunks(READ_BATCH) {
+        for (person, account, role) in links.person_identities(tenant_id, batch).await? {
+            identities.insert(person, (account, role.as_deref().and_then(OrgRole::parse)));
+        }
+    }
+    Ok(identities)
 }
 
 /// Reads each account's `(tenant_id, person_id)` links sorted by `(tenant_id, person_id)`.

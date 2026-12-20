@@ -25,6 +25,8 @@ pub struct Model {
     pub author_id: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     pub body: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub mentions: Option<Json>,
     #[sea_orm(column_type = "Text")]
     pub state: String,
     pub created_at: DateTimeWithTimeZone,

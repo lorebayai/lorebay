@@ -72,7 +72,14 @@ async fn comment_write_replays_require_current_access_and_keep_live_fields() {
     let (path, _) = records(&server, &agent).await;
     let bob = login(&server, "bob").await;
     space_member(&server, &owner, Method::POST, "contributor").await;
-    let first = add(&server, &owner, &path, json!({"body":"Review the totals."})).await;
+    let first = add(
+        &server,
+        &owner,
+        &path,
+        json!({"body":format!("@bob {}", "x".repeat(4995))}),
+    )
+    .await;
+    assert_eq!(first["mentions"][0]["username"], "bob");
     let input = json!({"body":"Check password=secret12", "reply_to":first["number"]});
     let key = Uuid::now_v7().to_string();
     let posted = send(&server, &bob, (Method::POST, &path, &key), input.clone()).await;
@@ -96,27 +103,9 @@ async fn comment_write_replays_require_current_access_and_keep_live_fields() {
     rename_person(&server, &owner, author_id, "Robert").await;
     let listed = list_page(&server, &bob, &path, &[]).await;
     assert_eq!(listed["items"][1]["author"]["name"], "Robert");
+    assert_eq!(listed["items"][0]["mentions"][0]["name"], "Robert");
     space_member(&server, &owner, Method::PATCH, "viewer").await;
-    assert_problem(
-        send(&server, &bob, (Method::POST, &path, &key), input).await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
-    assert_problem(
-        request(
-            &server,
-            &bob,
-            Method::POST,
-            &path,
-            json!({"body":"Still reviewing."}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
-    assert_eq!(list_page(&server, &bob, &path, &[]).await["count"], 2);
+    assert_viewer_write_refusal(&server, &bob, &path, &key, input).await;
     assert_problem(
         request(&server, &owner, Method::DELETE, &item, Value::Null).await,
         StatusCode::FORBIDDEN,
@@ -125,7 +114,38 @@ async fn comment_write_replays_require_current_access_and_keep_live_fields() {
     .await;
     space_member(&server, &owner, Method::PATCH, "contributor").await;
     assert_delete_and_replay(&server, &bob, &item).await;
+    space_member(&server, &owner, Method::DELETE, "").await;
+    assert_former_mention_length(&server, &owner, &path, &first).await;
     server.stop().await;
+}
+
+async fn assert_viewer_write_refusal(
+    server: &Server,
+    bob: &Value,
+    path: &str,
+    key: &str,
+    input: Value,
+) {
+    assert_problem(
+        send(server, bob, (Method::POST, path, key), input).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::POST,
+            path,
+            json!({"body":"Still reviewing."}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    assert_eq!(list_page(server, bob, path, &[]).await["count"], 2);
 }
 
 #[tokio::test]
@@ -287,17 +307,53 @@ async fn assert_edit_and_replay(
     before: &Value,
 ) -> Value {
     let key = Uuid::now_v7().to_string();
-    let edit = json!({"body":"The reconciliation is complete."});
+    let edit = json!({"body":"Check with @alice and @bob. Keep @nobody and a@alice.com."});
     let response = send(server, caller, (Method::PATCH, item, &key), edit.clone()).await;
     assert_eq!(response.status(), StatusCode::OK);
     let changed: Value = response.json().await.unwrap();
     for field in ["id", "number", "thread", "version"] {
         assert_eq!(changed["comment"][field], before[field]);
     }
-    let replay = send(server, caller, (Method::PATCH, item, &key), edit).await;
-    assert_eq!(replay.status(), StatusCode::OK);
-    assert_eq!(replay.json::<Value>().await.unwrap(), changed);
-    changed["comment"].clone()
+    let comment = &changed["comment"];
+    assert_eq!(comment["mentions"][0]["username"], "alice");
+    assert_eq!(comment["mentions"][1]["id"], before["author"]["id"]);
+    assert_eq!(comment["mentions"].as_array().unwrap().len(), 2);
+    let canonical = format!(
+        "Check with @{{person:{}}} and @{{person:{}}}. Keep @nobody and a@alice.com.",
+        comment["mentions"][0]["id"].as_str().unwrap(),
+        before["author"]["id"].as_str().unwrap(),
+    );
+    assert_eq!(comment["body"], canonical);
+    for (request_key, input) in [
+        (key, edit.clone()),
+        (Uuid::now_v7().to_string(), edit),
+        (Uuid::now_v7().to_string(), json!({"body": canonical})),
+    ] {
+        let response = send(server, caller, (Method::PATCH, item, &request_key), input).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json::<Value>().await.unwrap(), changed);
+    }
+    comment.clone()
+}
+
+async fn assert_former_mention_length(server: &Server, owner: &Value, path: &str, first: &Value) {
+    let path = format!("{path}/{}", first["number"]);
+    let mut body = first["body"].as_str().unwrap().to_owned();
+    assert!(body.starts_with("@{person:"));
+    body.pop();
+    body.push('y');
+    let response = request(server, owner, Method::PATCH, &path, json!({"body":body})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let comment = &response.json::<Value>().await.unwrap()["comment"];
+    assert_eq!(comment["body"], body);
+    assert_eq!(comment["mentions"][0]["name"], "Robert");
+    body.push('z');
+    assert_problem(
+        request(server, owner, Method::PATCH, &path, json!({"body":body})).await,
+        StatusCode::FORBIDDEN,
+        "comment.too_long",
+    )
+    .await;
 }
 
 async fn assert_delete_and_replay(server: &Server, caller: &Value, item: &str) {

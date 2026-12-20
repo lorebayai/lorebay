@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
-use lorebay_storage::PurgeClass;
+use lorebay_storage::{PurgeClass, ScopeKind};
 use lorebay_types::{CursorBinding, Secret, SortKey, sha256_hex};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::ser::SerializeMap;
@@ -876,6 +876,9 @@ pub async fn delete_task(
         .await?;
     let result_requests = delete_task_records(write.transaction(), tenant_id, task.id).await?;
     write.clear_pending_arrivals_for_task(tenant_id, task.id, &result_requests);
+    write
+        .record_scope_deletion(ScopeKind::Record, task.id, (tenant_id, task.space_id))
+        .await?;
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);

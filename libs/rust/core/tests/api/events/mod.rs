@@ -1,21 +1,29 @@
 use std::slice::from_ref;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use futures_util::future::BoxFuture;
+use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, COMMENT_ADDED, COMMENT_DELETED, COMMENT_EDITED, Comment,
-    CommentCall, CommentEdit, CommentError, CommentRecordRef, CommentReplay, CommentTarget, Event,
-    EventError, EventLog, EventRetentionJob, EventScopes, EventWake, HandlerVersion, NewComment,
-    Position, RecordRef, Refs, States, WriteOperation, add_comment, applied_position,
-    delete_comment, edit_comment, event_scopes, finish_task, head_position, list_comments,
-    parked_events, prepare_comment_call, read_events, remove_position, replay_comment,
-    retire_position, unapplied_parks,
+    Actor, ActorChannel, ActorKind, AgentFile, COMMENT_ADDED, COMMENT_DELETED, COMMENT_EDITED,
+    Caller, CallerResolver, Comment, CommentCall, CommentEdit, CommentError, CommentRecordRef,
+    CommentReplay, CommentTarget, CreatedTask, Event, EventError, EventLog, EventRetentionJob,
+    EventScopes, EventWake, HandlerVersion, LibraryState, LinkAddress, NewAgentFileLink,
+    NewComment, OrgRole, PersonIdentities, Position, RecordRef, Refs, States, WriteOperation,
+    add_comment, applied_position, delete_agent_file, delete_comment, delete_task, edit_comment,
+    event_scopes, finish_task, head_position, link_agent_file, list_comments, parked_events,
+    prepare_comment_call, read_events, remove_position, replay_comment, retire_position,
+    unapplied_parks,
 };
 use lorebay_database::{Backend, WriteError};
 use lorebay_jobs::{InProcessLeases, LeaseKey, ProcessRole, RunMode};
+use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::SystemClock;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend};
 use serde_json::Value;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::timeout;
@@ -28,8 +36,8 @@ use self::harness::{
 };
 
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, add_test_comment, page, target, wait_for_events,
-    with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, RefuseReadForPerson, SPACE, TestCallerResolver, org_member, page,
+    target, wait_for_events, with_postgres, with_sqlite,
 };
 
 pub(crate) use self::harness::{WAIT, eventually};
@@ -56,6 +64,24 @@ async fn comment_record_read_policy_and_events_postgres() {
 async fn assert_comment_policy_and_events(fixture: &Fixture) {
     fixture.space().await;
     let task = fixture.task("Review reconciliation").await;
+    let file = fixture
+        .state
+        .run_write(async |write| {
+            link_agent_file(
+                write,
+                &fixture.agent,
+                target(&task),
+                NewAgentFileLink::builder()
+                    .address(
+                        LinkAddress::try_from("https://example.com/report".to_owned()).unwrap(),
+                    )
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .file;
     fixture
         .state
         .run_write(async |write| {
@@ -68,8 +94,7 @@ async fn assert_comment_policy_and_events(fixture: &Fixture) {
         record: CommentRecordRef::Result(&task.key),
     };
     assert_refused_read(fixture, thread).await;
-    let row = add_test_comment(fixture, thread).await;
-    edit_and_replay(fixture, thread, &row).await;
+    let (row, recipients) = assert_mention_writes(fixture, thread).await;
     let ids = prepare_comment_call(
         &fixture.state,
         &fixture.person,
@@ -86,22 +111,266 @@ async fn assert_comment_policy_and_events(fixture: &Fixture) {
         .run_write(async |write| delete_comment(write, &fixture.person, thread, &ids).await)
         .await
         .unwrap();
+    assert_comment_events(fixture, &row, recipients).await;
+    assert_deletion_tombstones(fixture, &task, &file, ids.record_id).await;
+}
+
+async fn assert_comment_events(fixture: &Fixture, row: &Comment, [added, edited]: [Uuid; 2]) {
     let kinds = [
         COMMENT_ADDED.name,
         COMMENT_EDITED.name,
         COMMENT_DELETED.name,
     ];
-    let is_comment = |event: &lorebay_core::Event| kinds.contains(&event.kind.as_str());
+    let is_comment = |event: &Event| kinds.contains(&event.kind.as_str());
     let events = wait_for_events(&fixture.database, 3, is_comment)
         .await
         .unwrap();
-    let mut names = Vec::new();
-    for event in events.iter().filter(|event| is_comment(event)) {
-        names.push(event.kind.as_str());
+    let events: Vec<_> = events.iter().filter(|event| is_comment(event)).collect();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.kind.as_str())
+            .collect::<Vec<_>>(),
+        kinds
+    );
+    for (event, recipients) in events
+        .into_iter()
+        .zip([from_ref(&added), from_ref(&edited), &[]])
+    {
         assert_eq!(event.refs.record.as_ref().unwrap().id, row.id);
+        assert_eq!(event.recipients, recipients);
         assert!(event.metadata.get("body").is_none());
+        assert!(event.metadata.get("recipients").is_none());
     }
-    assert_eq!(names, kinds);
+}
+
+async fn assert_deletion_tombstones(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    file: &AgentFile,
+    task_id: Uuid,
+) {
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_agent_file(write, &fixture.person, target(task), &file.key).await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
+        .await
+        .unwrap();
+    let scopes = [
+        Scope {
+            kind: ScopeKind::File,
+            id: file.id.parse().unwrap(),
+        },
+        Scope {
+            kind: ScopeKind::Record,
+            id: task_id,
+        },
+    ];
+    let tombstones = covering_tombstones(&fixture.database, &scopes)
+        .await
+        .unwrap();
+    let journal = fixture.personal_context_erasure.entries();
+    assert_eq!(tombstones.len(), scopes.len());
+    for tombstone in tombstones {
+        assert_eq!(tombstone.cause, ErasureCause::Deletion);
+        assert_eq!(tombstone.class, PurgeClass::Hour);
+        assert!(
+            journal
+                .iter()
+                .any(|entry| entry.tombstone_ids.contains(&tombstone.id))
+        );
+    }
+}
+
+struct MentionIdentities {
+    people: PersonIdentities,
+    reads: AtomicUsize,
+}
+
+impl CallerResolver for MentionIdentities {
+    fn resolve<'a>(
+        &'a self,
+        _: &'a HeaderMap,
+        _: &'a Extensions,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn person_identities_in_transaction<'a>(
+        &'a self,
+        _: &'a DatabaseTransaction,
+        _: Uuid,
+        ids: &'a [Uuid],
+    ) -> BoxFuture<'a, anyhow::Result<PersonIdentities>> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async move {
+            Ok(ids
+                .iter()
+                .filter_map(|id| Some((*id, *self.people.get(id)?)))
+                .collect())
+        })
+    }
+}
+
+async fn assert_mention_writes(
+    fixture: &Fixture,
+    target: CommentTarget<'_>,
+) -> (Comment, [Uuid; 2]) {
+    let mut ids = Vec::new();
+    let resolver = TestCallerResolver::default();
+    for username in ["bo", "Bo", "sam", "fern"] {
+        let (_, id) = org_member(
+            &fixture.state,
+            &resolver,
+            &fixture.person,
+            username,
+            &[SPACE],
+        )
+        .await;
+        ids.push(Uuid::parse_str(&id).unwrap());
+    }
+    let [allowed, refused, unlinked, added] = <[Uuid; 4]>::try_from(ids).unwrap();
+    let identities = Arc::new(MentionIdentities {
+        people: [allowed, refused, added]
+            .into_iter()
+            .map(|id| (id, (Uuid::now_v7(), Some(OrgRole::Member))))
+            .collect(),
+        reads: AtomicUsize::new(0),
+    });
+    let policy = Arc::new(RefuseReadForPerson {
+        person: refused.to_string(),
+        refuse: RefuseRead {
+            operation: "get_task",
+            space_id: None,
+        },
+        batch_sizes: Default::default(),
+    });
+    let state = fixture.state_with(Gates {
+        caller: Some(identities.clone()),
+        caller_policy: Some(policy.clone()),
+        ..Gates::default()
+    });
+    let person = &fixture.person;
+    let initial = "@BO @bo @Bo @bo @sam @bo.com @bo_x foo@bo";
+    let row = add_mention_comment(&state, person, target, initial).await;
+    assert_eq!(
+        row.mentions
+            .iter()
+            .map(|person| person.id)
+            .collect::<Vec<_>>(),
+        [allowed, refused, unlinked]
+    );
+    assert_eq!(
+        row.body.as_deref().unwrap(),
+        format!(
+            "@BO @{{person:{allowed}}} @{{person:{refused}}} @{{person:{allowed}}} @{{person:{unlinked}}} @bo.com @bo_x foo@bo"
+        )
+    );
+    assert_eq!(*policy.batch_sizes.lock().unwrap(), [2, 2]);
+    edit_and_replay(&state, person, target, &row, format!("{initial} @FERN")).await;
+    assert_eq!(*policy.batch_sizes.lock().unwrap(), [2, 2, 1, 1]);
+    assert_eq!(identities.reads.load(Ordering::Relaxed), 2);
+    (row, [allowed, added])
+}
+
+async fn add_mention_comment(
+    state: &LibraryState,
+    person: &Caller,
+    target: CommentTarget<'_>,
+    initial: &str,
+) -> Comment {
+    let expected = prepare_comment_call(
+        state,
+        person,
+        CommentCall {
+            target,
+            operation: WriteOperation::AddComment,
+            number: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_pre_scan(state, person, target, &expected).await;
+    state
+        .run_write(async |write| {
+            add_comment(
+                write,
+                person,
+                target,
+                NewComment::builder().body(initial).build(),
+                &expected,
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .comment
+}
+
+async fn assert_pre_scan(
+    state: &LibraryState,
+    person: &Caller,
+    target: CommentTarget<'_>,
+    expected: &lorebay_core::CommentCallIds,
+) {
+    let mut scans = Vec::new();
+    for body in ["word".repeat(1251), "@bo ".repeat(1251)] {
+        let rejected = state
+            .run_write(async |write| {
+                let tx = write.transaction();
+                let before = comment_lookup_scans(tx).await;
+                let result = add_comment(
+                    write,
+                    person,
+                    target,
+                    NewComment::builder().body(body).build(),
+                    expected,
+                )
+                .await;
+                if let Some(before) = before {
+                    scans.push(comment_lookup_scans(write.transaction()).await.unwrap() - before);
+                }
+                result
+            })
+            .await;
+        assert!(matches!(
+            rejected,
+            Err(CommentError::TooLong { actual: 5004 })
+        ));
+    }
+    if let [plain, handles] = scans.as_slice() {
+        assert_eq!(
+            plain, handles,
+            "mention handles require no additional scans before the length check"
+        );
+    }
+}
+
+async fn comment_lookup_scans(tx: &DatabaseTransaction) -> Option<i64> {
+    if tx.get_database_backend() != DbBackend::Postgres {
+        return None;
+    }
+    let table = Alias::new("pg_stat_xact_user_tables");
+    let scans = Func::sum(Expr::col(Alias::new("seq_scan")).add(Expr::col(Alias::new("idx_scan"))));
+    let query = Query::select()
+        .from(table)
+        .expr_as(scans.cast_as(Alias::new("int8")), Alias::new("scans"))
+        .and_where(Expr::col(Alias::new("relname")).is_in(["member", "space_person"]))
+        .to_owned();
+    Some(
+        tx.query_one(&query)
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "scans")
+            .unwrap(),
+    )
 }
 
 async fn assert_refused_read(fixture: &Fixture, thread: CommentTarget<'_>) {
@@ -147,10 +416,15 @@ async fn assert_refused_read(fixture: &Fixture, thread: CommentTarget<'_>) {
     ));
 }
 
-async fn edit_and_replay(fixture: &Fixture, thread: CommentTarget<'_>, row: &Comment) {
-    let person = &fixture.person;
+async fn edit_and_replay(
+    state: &LibraryState,
+    person: &Caller,
+    thread: CommentTarget<'_>,
+    row: &Comment,
+    body: String,
+) {
     let ids = prepare_comment_call(
-        &fixture.state,
+        state,
         person,
         CommentCall {
             target: thread,
@@ -162,23 +436,21 @@ async fn edit_and_replay(fixture: &Fixture, thread: CommentTarget<'_>, row: &Com
     .unwrap();
     let edit = CommentEdit {
         number: row.number,
-        body: "Review the revised reconciliation.".to_owned(),
+        body,
     };
-    let changed = fixture
-        .state
+    let changed = state
         .run_write(async |write| edit_comment(write, person, thread, edit.clone(), &ids).await)
         .await
         .unwrap()
         .comment;
-    let identical = fixture
-        .state
+    let identical = state
         .run_write(async |write| edit_comment(write, person, thread, edit.clone(), &ids).await)
         .await
         .unwrap()
         .comment;
     assert_eq!(identical.edited_at, changed.edited_at);
     let replayed = replay_comment(
-        &fixture.state,
+        state,
         person,
         CommentReplay {
             target: thread,
@@ -188,7 +460,8 @@ async fn edit_and_replay(fixture: &Fixture, thread: CommentTarget<'_>, row: &Com
     )
     .await
     .unwrap();
-    assert_eq!(replayed.body, Some(edit.body));
+    assert_eq!(replayed.body, changed.body);
+    assert_eq!(replayed.mentions.last().unwrap().username, "fern");
 }
 
 #[tokio::test(flavor = "multi_thread")]

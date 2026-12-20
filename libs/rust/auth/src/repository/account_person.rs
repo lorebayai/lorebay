@@ -210,6 +210,32 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
             .await
     }
 
+    pub async fn person_identities(
+        &self,
+        tenant_id: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Uuid, Option<String>)>, DbErr> {
+        let deleting = Query::select()
+            .expr(Expr::val(1))
+            .from(account_change::Entity)
+            .and_where(
+                Expr::col(account_change::Column::AccountId).equals((Entity, Column::AccountId)),
+            )
+            .and_where(
+                Expr::col(account_change::Column::Kind).eq(AccountChangeKind::Deletion.to_value()),
+            )
+            .to_owned();
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::PersonId.is_in(ids.iter().copied()))
+            .filter(Expr::exists(deleting).not())
+            .select_only()
+            .columns([Column::PersonId, Column::AccountId, Column::Role])
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn links_by_accounts(
         &self,
         account_ids: &[Uuid],

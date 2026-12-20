@@ -11,6 +11,8 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, KeyRange, PurgeClass, PurgeRequest, Scope, ScopeKind,
     erase,
 };
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -139,7 +141,8 @@ async fn assert_version_erasure(fixture: &Fixture) {
     .await
     .unwrap();
     let target = comment_target(CommentRecordRef::Entry(&entry.key));
-    let first = add_test_comment(fixture, target).await;
+    let first = add_entry_comment(fixture, target, None, 1).await;
+    assert_eq!(first.mentions.len(), 1);
     change(
         &fixture.state,
         &fixture.person,
@@ -149,8 +152,8 @@ async fn assert_version_erasure(fixture: &Fixture) {
     )
     .await
     .unwrap();
-    let old_reply = add_entry_reply(fixture, target, first.number, 1).await;
-    let surviving_reply = add_entry_reply(fixture, target, first.number, 2).await;
+    let old_reply = add_entry_comment(fixture, target, Some(first.number), 1).await;
+    let surviving_reply = add_entry_comment(fixture, target, Some(first.number), 2).await;
     assert_eq!(test_comment_count(fixture, target).await, 3);
     let scope = Scope {
         kind: ScopeKind::Version,
@@ -174,7 +177,27 @@ async fn assert_version_erasure(fixture: &Fixture) {
     let second_sweep = purge_version_comments(fixture, &scope, 1).await;
     assert_eq!(second_sweep, vec![format!("comment:{}", first.id)]);
     assert_erased_thread(fixture, target, &first, &surviving_reply).await;
+    assert_purged_mentions(fixture, first.id).await;
     assert_eq!(add_test_comment(fixture, target).await.number, 4);
+}
+
+async fn assert_purged_mentions(fixture: &Fixture, id: Uuid) {
+    let row = fixture
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new("mentions"))
+                .from(Alias::new("space_comment"))
+                .and_where(Expr::col(Alias::new("id")).eq(id)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.try_get::<Option<serde_json::Value>>("", "mentions")
+            .unwrap(),
+        None
+    );
 }
 
 fn comment_target(record: CommentRecordRef<'_>) -> CommentTarget<'_> {
@@ -198,10 +221,10 @@ async fn prepare_add(fixture: &Fixture, target: CommentTarget<'_>) -> CommentCal
     .unwrap()
 }
 
-async fn add_entry_reply(
+async fn add_entry_comment(
     fixture: &Fixture,
     target: CommentTarget<'_>,
-    first: i64,
+    first: Option<i64>,
     version: i64,
 ) -> Comment {
     let expected = prepare_add(fixture, target).await;
@@ -213,8 +236,8 @@ async fn add_entry_reply(
                 &fixture.person,
                 target,
                 NewComment {
-                    body: format!("Follow up on version {version}."),
-                    reply_to: Some(first),
+                    body: format!("Follow up on version {version}, @alice."),
+                    reply_to: first,
                     version: Some(version),
                 },
                 &expected,
