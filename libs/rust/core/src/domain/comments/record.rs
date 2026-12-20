@@ -163,6 +163,13 @@ pub(super) async fn open_record(
     if !read_allowed(tx, state, caller, target.space, operation).await? {
         return Err(CommentError::NotFound);
     }
+    let locked_outer = if matches!(access, OperationAccess::Write(_)) {
+        let id = outer_id(tx, caller, &space.space, target.record).await?;
+        lock_comments(tx, space.space.tenant_id, id).await?;
+        Some(id)
+    } else {
+        None
+    };
     let record = match target.record {
         CommentRecordRef::Entry(key) => {
             open_entry(tx, state, caller, &space, (target.space, key)).await?
@@ -173,6 +180,9 @@ pub(super) async fn open_record(
         }
         CommentRecordRef::Result(key) => open_result(tx, caller, &space.space, key).await?,
     };
+    if locked_outer.is_some_and(|id| id != record.outer_id) {
+        return Err(CommentError::NotFound);
+    }
     let versions = visible_versions(tx, &space.space, &record).await?;
     Ok(OpenRecord {
         key: CommentRecordKey {
@@ -190,19 +200,19 @@ pub(super) async fn open_record(
     })
 }
 
-pub(super) async fn outer_id(
+async fn outer_id(
     tx: &DatabaseTransaction,
     caller: &Caller,
-    target: CommentTarget<'_>,
+    space: &space::Model,
+    record: CommentRecordRef<'_>,
 ) -> Result<Uuid, CommentError> {
-    let (space, _) = tenant_space(tx, caller, target.space).await?;
-    match target.record {
+    match record {
         CommentRecordRef::Entry(key) => Ok(entry_in_space(tx, space.id, key).await?.id),
-        CommentRecordRef::File(key) => Ok(file_in_space(tx, &space, key).await?.task_id),
+        CommentRecordRef::File(key) => Ok(file_in_space(tx, space, key).await?.task_id),
         CommentRecordRef::Proposal(id) => {
             Ok(proposal_in_space(tx, space.id, id).await?.knowledge_id)
         }
-        CommentRecordRef::Result(key) => Ok(result_task(tx, caller, &space, key).await?.id),
+        CommentRecordRef::Result(key) => Ok(result_task(tx, caller, space, key).await?.id),
     }
 }
 

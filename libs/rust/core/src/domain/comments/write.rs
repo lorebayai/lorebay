@@ -10,14 +10,14 @@ use super::super::id::primary_key;
 use super::super::people::people_names;
 use super::super::stored::{require_stored_id, stored_time};
 use super::read::{live_visible, render_one};
-use super::record::{OpenRecord, open_record, outer_id};
+use super::record::{OpenRecord, open_record};
 use super::{
     COMMENT_BODY_LIMIT, Comment, CommentCallIds, CommentEdit, CommentError, CommentTarget,
     CommentWrite, NewComment, SpaceAccessError, check_comment_caller,
 };
 use crate::entity::{space_comment, space_comment_target};
 use crate::operation::{object_ref, object_refs};
-use crate::repository::{CommentRepository, CommentTargetRepository, lock_comments};
+use crate::repository::{CommentRepository, CommentTargetRepository};
 use crate::{CallTarget, Caller, TextSanitizer, Write, WriteOperation, lock_tenant_for_write};
 
 pub async fn add_comment(
@@ -239,14 +239,8 @@ async fn open_for_write(
     lock_tenant_for_write(tx, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    let tenant = require_stored_id(&caller.tenant_id)?;
-    let outer = outer_id(tx, caller, target).await?;
-    lock_comments(tx, tenant, outer).await?;
     let open = open_record(write.access(), write.state(), caller, target).await?;
-    if open.outer_id != outer
-        || open.key.record_id != expected.record_id
-        || open.space.space.id != expected.space_id
-    {
+    if open.key.record_id != expected.record_id || open.space.space.id != expected.space_id {
         return Err(CommentError::NotFound);
     }
     Ok(open)
