@@ -21,6 +21,7 @@ mod personal_context;
 mod personal_context_propose;
 mod pool_timeout;
 mod postgres_writes;
+mod request_emails;
 mod space_members;
 mod spaces;
 mod sweep;

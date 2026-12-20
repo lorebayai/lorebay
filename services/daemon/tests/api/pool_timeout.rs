@@ -13,8 +13,8 @@ use tokio::time::timeout;
 use crate::agent_files::helpers::{complete, register};
 use crate::helpers::{
     ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, Server, TEST_USERNAME, VERSION_HEADER, assert_problem,
-    file_url, mcp_path, namespace_path, oauth, read_headers, request, request_body, upload_ok,
-    wait_for_postgres_locks,
+    file_url, mcp_path, namespace_path, oauth, pause_postgres_event_log, read_headers, request,
+    request_body, upload_ok, wait_for_postgres_locks,
 };
 use crate::tasks::helpers::{SPACE, create, setup, tasks_path};
 
@@ -34,6 +34,7 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     let task = create(&server, &agent, SPACE, "Contended task").await;
     let download = prepare_download(&server, &person, &agent, &task).await;
     let operations = authenticated_operations(&server, &agent, &task).await;
+    let _event_log_visibility = pause_postgres_event_log().await;
     let lock = database.begin().await.unwrap();
     lock.execute_raw(Statement::from_string(
         DbBackend::Postgres,
@@ -51,6 +52,7 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     );
     let (responses, ()) = tokio::join!(probes, refuse_operations(operations));
     lock.rollback().await.unwrap();
+    drop(_event_log_visibility);
     while let Some(response) = blockers.join_next().await {
         assert_eq!(response.unwrap().status(), StatusCode::OK);
     }

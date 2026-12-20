@@ -599,8 +599,14 @@ impl ServerBuilder {
             .parts
             .get::<ErasureRegistry>()
             .context("missing ErasureRegistry")?;
+        let web_base = self
+            .parts
+            .get::<Bases>()
+            .context("missing Bases")?
+            .web
+            .clone();
         let directory: Arc<dyn RecipientDirectory> =
-            Arc::new(ServerNotificationDirectory::new(database.clone()));
+            Arc::new(ServerNotificationDirectory::new(database.clone(), web_base));
         self.parts.insert(directory.clone());
         let consumer_jobs = self.register_consumers(&bus, database, &directory).await?;
         self.jobs.extend(consumer_jobs);
