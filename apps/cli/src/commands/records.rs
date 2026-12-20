@@ -4,7 +4,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::addressing::{Space, resolve_sign_in};
+use crate::addressing::{Space, qualified_space, resolve_sign_in};
 use crate::constants::{
     CLI_USAGE, FILE_GROUP, KNOWLEDGE_GROUP, NAMESPACES, OPEN_COMMAND, REQUEST_GROUP, TASK_GROUP,
 };
@@ -97,7 +97,9 @@ pub(super) async fn named(
     kind: RecordKind,
 ) -> Result<Named> {
     let given = if !input.contains("://")
-        && ((kind == RecordKind::Entry && supplied.is_some()) || !input.contains('/'))
+        && ((kind == RecordKind::Entry && supplied.is_some())
+            || !input.contains('/')
+            || is_qualified_reference(input))
     {
         Given::Reference(input)
     } else {
@@ -134,6 +136,13 @@ pub(super) async fn named(
         }
     };
     named_address(store, &address, &api, kind).await
+}
+
+// A namespace can be named `localhost`, so `namespace/space#key` is checked before host detection.
+fn is_qualified_reference(input: &str) -> bool {
+    input
+        .split_once('#')
+        .is_some_and(|(prefix, _)| qualified_space(prefix).is_ok())
 }
 
 pub(super) fn address_parts<'a>(parts: &'a [&str]) -> Result<(&'a str, &'a str, &'a [&'a str])> {

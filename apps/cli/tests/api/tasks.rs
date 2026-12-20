@@ -160,6 +160,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
 }
 
 async fn assert_failed_task_show(server: &Server, space: &str, agent: &Value) {
+    assert_qualified_localhost_is_a_reference(server, space).await;
     let failed = create_task(server, space, agent, "Failed work").await;
     let id = failed["task_id"].as_str().unwrap_or_default();
     let ended = server
@@ -1504,4 +1505,12 @@ async fn assert_cli_next_attempt_show(server: &Server, space: &str, agent: &Valu
         .await;
     assert_success(&shown);
     assert!(String::from_utf8_lossy(&shown.stdout).contains("Attempt: 2"));
+}
+
+async fn assert_qualified_localhost_is_a_reference(server: &Server, space: &str) {
+    let shown = server
+        .run(&["task", "show", &format!("localhost/{space}#T-1")])
+        .await;
+    let stderr = String::from_utf8_lossy(&shown.stderr);
+    assert!(!stderr.contains("link"), "{stderr}");
 }
