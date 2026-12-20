@@ -51,7 +51,7 @@
   position: absolute;
   width: var(--space-target-min);
   height: var(--space-target-min);
-  inset-inline-start: 50%;
+  left: 50%;
   inset-block-start: 50%;
   transform: translate(-50%, -50%);
 }

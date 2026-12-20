@@ -104,7 +104,7 @@
   .textAction::before {
     position: absolute;
     inset-block-start: 50%;
-    inset-inline-start: 50%;
+    left: 50%;
     inline-size: max(var(--space-target-touch), 100%);
     block-size: var(--space-target-touch);
     translate: -50% -50%;
