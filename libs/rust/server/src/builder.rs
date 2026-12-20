@@ -13,7 +13,8 @@ use lorebay_auth::{
     AccountStore, AllowlistChange, AllowlistError, AuthState, DatabaseAccounts, Identity,
     OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod, SignUpPolicy,
     UsersFileAccountMap, UsersFileAccounts, account_purge_functions, change_allowlist_in,
-    default_bot_check, default_sign_in_methods, default_sign_up_policy, token_verifier,
+    default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
+    token_verifier,
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
@@ -794,12 +795,14 @@ impl ServerBuilder {
 
     async fn load_account_store(&mut self) -> Result<()> {
         let Some(path) = &self.config.users_file else {
-            if !self.custom_account_store {
-                let accounts = Arc::new(DatabaseAccounts::default());
-                let store: Arc<dyn AccountStore> = accounts.clone();
-                self.parts.insert(store);
+            let store = self
+                .parts
+                .get::<Arc<dyn AccountStore>>()
+                .unwrap_or_else(|| default_account_store(&self.config.identity));
+            if let Some(accounts) = store.clone().database_accounts() {
                 self.parts.insert(accounts);
             }
+            self.parts.insert(store);
             return Ok(());
         };
         let map = self

@@ -210,6 +210,10 @@ impl AccountStore for DatabaseAccounts {
         self.create_account(account).boxed()
     }
 
+    fn database_accounts(self: Arc<Self>) -> Option<Arc<Self>> {
+        Some(self)
+    }
+
     fn delete<'a>(
         &'a self,
         _credential: Option<&'a Secret<String>>,

@@ -43,6 +43,11 @@ pub trait AccountStore: Send + Sync {
         account: NewAccount,
     ) -> BoxFuture<'a, Result<String>>;
 
+    /// Returns the database account store whose adapters the server needs to bind.
+    fn database_accounts(self: Arc<Self>) -> Option<Arc<DatabaseAccounts>> {
+        None
+    }
+
     /// Deletes the identity at its platform; the job may call it again for one already gone, which must succeed.
     fn delete<'a>(
         &'a self,

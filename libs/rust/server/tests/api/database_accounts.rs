@@ -4,10 +4,10 @@ use std::sync::{Arc, OnceLock};
 use axum::extract::FromRef;
 use chrono::{DateTime, Utc};
 use lorebay_auth::{
-    AccountInbound, AuthState, NewAccount, PasswordSet, PreparedPassword, delete_account,
-    prepare_password, set_password_in,
+    AccountInbound, AuthState, NewAccount, PasswordSet, PreparedPassword, default_account_store,
+    delete_account, prepare_password, set_password_in,
 };
-use lorebay_server::Server;
+use lorebay_server::{Server, ServerBuilder, ServerConfig};
 use lorebay_types::Secret;
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ const REPLACEMENT: &str = "the replacement password";
 
 #[tokio::test]
 async fn password_sign_in_checks_the_stored_hash() {
-    let (fixture, serving, internal, auth) = start().await;
+    let (fixture, serving, internal, auth) = start(|builder, _| builder).await;
     let account = create_account(&auth).await;
     let client = Client::builder().no_proxy().build().unwrap();
     let attempt = async |login: &str, password: &str, address: u8| {
@@ -79,7 +79,7 @@ async fn password_sign_in_checks_the_stored_hash() {
 
 #[tokio::test]
 async fn deleted_account_has_no_password() {
-    let (fixture, serving, internal, auth) = start().await;
+    let (fixture, serving, internal, auth) = start(|builder, _| builder).await;
     let account = create_account(&auth).await;
     let client = Client::builder().no_proxy().build().unwrap();
     assert_signed_in(sign_in(&client, internal, "alice", PASSWORD, 1).await);
@@ -88,7 +88,24 @@ async fn deleted_account_has_no_password() {
     stop(fixture, serving).await;
 }
 
-async fn start() -> (
+#[tokio::test]
+async fn password_sign_in_succeeds_when_host_supplies_default_account_store() {
+    let (fixture, serving, internal, auth) =
+        start(|builder, config| builder.account_store(default_account_store(&config.identity)))
+            .await;
+    create_account(&auth).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let response = sign_in(&client, internal, "alice", PASSWORD, 1).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let session = response.json::<Value>().await.unwrap();
+    assert_eq!(session["outcome"], "done");
+    assert_eq!(session["session"]["method"], "password");
+    stop(fixture, serving).await;
+}
+
+async fn start(
+    build_host: impl FnOnce(ServerBuilder, &ServerConfig) -> ServerBuilder,
+) -> (
     Fixture,
     JoinHandle<anyhow::Result<()>>,
     SocketAddr,
@@ -98,12 +115,11 @@ async fn start() -> (
     configure(&mut fixture.config);
     let auth = Arc::new(OnceLock::new());
     let captured = Arc::clone(&auth);
-    let (serving, (_, internal, _)) = serve(Server::builder(fixture.config.clone()).initialize(
-        move |state| {
-            captured.set(AuthState::from_ref(state)).unwrap();
-            Ok(())
-        },
-    ))
+    let builder = build_host(Server::builder(fixture.config.clone()), &fixture.config);
+    let (serving, (_, internal, _)) = serve(builder.initialize(move |state| {
+        captured.set(AuthState::from_ref(state)).unwrap();
+        Ok(())
+    }))
     .await;
     (fixture, serving, internal, auth.get().unwrap().clone())
 }
