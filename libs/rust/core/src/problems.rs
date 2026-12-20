@@ -5,7 +5,8 @@ use serde_json::json;
 
 use crate::{
     AgentMembershipError, CallerError, KnowledgeError, PersonalContextError,
-    PersonalContextSharePreview, RefusalKind, SpaceAccessError,
+    PersonalContextSharePreview, RefusalKind, SpaceAccessError, SpaceRoleCapError,
+    SpaceRoleCapPreview, TenantError,
 };
 
 impl CallerError {
@@ -72,6 +73,31 @@ impl SpaceAccessError {
             _ => return None,
         };
         Some(refusal(code, status, title, exit_code, self.to_string()))
+    }
+}
+
+impl SpaceRoleCapError {
+    /// Maps the cap's preview and refusals for a Host's transport.
+    pub fn problem(&self) -> Option<Problem> {
+        match self {
+            Self::Caller(error) | Self::Tenant(TenantError::Caller(error)) => Some(error.problem()),
+            Self::Invalid { field, detail } => {
+                Some(join_validation(field, "invalid", (*detail).to_owned()))
+            }
+            Self::NotFound | Self::Tenant(TenantError::NotFound) => Some(refusal(
+                "not_found.generic",
+                404,
+                "Not found",
+                4,
+                self.to_string(),
+            )),
+            Self::Preview(preview) => {
+                let mut problem = join_validation("confirm", "required", self.to_string());
+                problem.preview = Some(render_space_role_cap_preview(preview));
+                Some(problem)
+            }
+            Self::Database(_) | Self::Internal(_) | Self::Tenant(_) => None,
+        }
     }
 }
 
@@ -210,6 +236,58 @@ fn share_confirm_preview_problem(preview: &PersonalContextSharePreview, detail: 
         ("removed".to_owned(), json!(preview.removed)),
     ]))]);
     problem
+}
+
+fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewItem> {
+    let mut items = Vec::new();
+    for space in &preview.spaces {
+        let new_owners: Vec<_> = space
+            .new_owners
+            .iter()
+            .map(
+                |person| json!({"id": person.id, "username": person.username, "name": person.name}),
+            )
+            .collect();
+        items.push(PreviewItem::Record(BTreeMap::from([
+            ("kind".into(), json!("space")),
+            ("space_id".into(), json!(space.space_id)),
+            ("space_name".into(), json!(space.space_name)),
+            ("from".into(), json!(space.from)),
+            ("to".into(), json!(space.to)),
+            ("new_owners".into(), json!(new_owners)),
+        ])));
+        items.extend(space.agents.iter().map(|agent| {
+            PreviewItem::Record(BTreeMap::from([
+                ("kind".into(), json!("agent")),
+                ("space_id".into(), json!(space.space_id)),
+                ("agent_id".into(), json!(agent.agent_id)),
+                ("agent_name".into(), json!(agent.agent_name)),
+                ("tasks_canceled".into(), json!(agent.tasks_canceled)),
+                (
+                    "planned_tasks_returned".into(),
+                    json!(agent.planned_tasks_returned),
+                ),
+                ("requests_withdrawn".into(), json!(agent.requests_withdrawn)),
+            ]))
+        }));
+        items.extend(space.requests.iter().map(|group| PreviewItem::Record(BTreeMap::from([
+            ("kind".into(), json!("requests")),
+            ("space_id".into(), json!(space.space_id)),
+            ("count".into(), json!(group.count)),
+            ("recipient".into(), json!({
+                "id": group.recipient.id, "username": group.recipient.username, "name": group.recipient.name,
+            })),
+        ]))));
+    }
+    items.extend(preview.lines.iter().cloned().map(PreviewItem::Line));
+    if let Some(refusal) = &preview.refusal {
+        items.push(PreviewItem::Record(BTreeMap::from([
+            ("kind".into(), json!("refusal")),
+            ("code".into(), json!(refusal.code)),
+            ("sentence".into(), json!(refusal.sentence)),
+        ])));
+    }
+    items
 }
 
 fn join_validation(field: &'static str, code: &'static str, detail: String) -> Problem {

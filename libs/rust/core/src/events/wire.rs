@@ -154,6 +154,11 @@ pub const PERSON_GRANTS_CHANGED: EventKind = EventKind {
     name: "person.grants_changed",
     version: 1,
 };
+/// `ChangeSpaceRoleCap`: metadata `before` and `after` each hold `space_role_cap`, with its role and setter or null.
+pub const PERSON_SPACE_ROLE_CAP_CHANGED: EventKind = EventKind {
+    name: "person.space_role_cap_changed",
+    version: 1,
+};
 /// Automatic membership or person departure passes an open request on, with its actual before and after assignees.
 pub const REQUEST_PASSED_ON: EventKind = EventKind {
     name: "request.passed_on",
@@ -293,6 +298,7 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_ADDED,
     PERSON_CHANGED,
     PERSON_GRANTS_CHANGED,
+    PERSON_SPACE_ROLE_CAP_CHANGED,
     PERSON_REMOVED,
     REQUEST_CREATED,
     REQUEST_PASSED_ON,
@@ -360,6 +366,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeProfile => "ChangeProfile",
         WriteOperation::ChangeNotificationSettings => "ChangeNotificationSettings",
         WriteOperation::ChangeSpace => "ChangeSpace",
+        WriteOperation::ChangeSpaceRoleCap => "ChangeSpaceRoleCap",
         WriteOperation::ChangeTask => "ChangeTask",
         WriteOperation::ChangeTenant => "ChangeTenant",
         WriteOperation::ClaimTask => "ClaimTask",
@@ -450,6 +457,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeProfile => None,
         WriteOperation::ChangeNotificationSettings => None,
         WriteOperation::ChangeSpace => Some(SPACE_CHANGED),
+        WriteOperation::ChangeSpaceRoleCap => Some(PERSON_SPACE_ROLE_CAP_CHANGED),
         WriteOperation::ChangeTask => Some(TASK_CHANGED),
         WriteOperation::ChangeTenant => Some(TENANT_CHANGED),
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
@@ -600,6 +608,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeProfile
         | WriteOperation::ChangeQuietFlags
         | WriteOperation::ChangeSpace
+        | WriteOperation::ChangeSpaceRoleCap
         | WriteOperation::ChangeTask
         | WriteOperation::ChangeTenant
         | WriteOperation::ClaimTask

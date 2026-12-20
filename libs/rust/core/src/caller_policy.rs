@@ -234,6 +234,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeProfile
             | WriteOperation::ChangeNotificationSettings
             | WriteOperation::ChangeSpace
+            | WriteOperation::ChangeSpaceRoleCap
             | WriteOperation::ChangeTask
             | WriteOperation::ChangeTenant
             | WriteOperation::ClaimTask

@@ -115,7 +115,9 @@ fn member() -> TableCreateStatement {
         .col(uuid_null(Member::AgentAdmission))
         .col(boolean(Member::SessionStartDue).default(false))
         .col(text(Member::State))
+        // Core authorizes with the capped role.
         .col(text(Member::Role))
+        .col(text(Member::OwnRole))
         .col(timestamp_with_time_zone_null(Member::AdmittedAt))
         .col(timestamp_with_time_zone_null(Member::RemovedAt))
         .col(text_null(Member::RemovedCause))
@@ -170,7 +172,13 @@ fn member_checks_and_keys(table: &mut TableCreateStatement) {
                     .is_not_null()
                     .and(Expr::col(Member::ContextRevision).is_null())),
         ))
-        .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]));
+        .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]))
+        .check(Expr::col(Member::OwnRole).is_in(["owner", "admin", "contributor", "viewer"]))
+        .check(
+            Expr::col(Member::AgentId)
+                .is_null()
+                .or(Expr::col(Member::OwnRole).equals(Member::Role)),
+        );
     member_keys(table);
 }
 

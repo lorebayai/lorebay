@@ -30,6 +30,9 @@ pub(crate) struct PersonListRow {
     pub removed_at: Option<DateTimeWithTimeZone>,
     pub left: bool,
     pub takes_ownerless: Option<String>,
+    pub reach: bool,
+    pub space_role_cap: Option<String>,
+    pub space_role_cap_set_by: Option<String>,
     pub role: Option<String>,
 }
 
@@ -305,7 +308,10 @@ fn build_page_query(
         .column((Entity, Column::CreatedAt))
         .column((Entity, Column::RemovedAt))
         .column((Entity, Column::Left))
-        .column((Entity, Column::TakesOwnerless));
+        .column((Entity, Column::TakesOwnerless))
+        .column((Entity, Column::Reach))
+        .column((Entity, Column::SpaceRoleCap))
+        .column((Entity, Column::SpaceRoleCapSetBy));
     let has_roles = request.role_source.is_some();
     if has_roles {
         query.column((Roles::Table, Roles::Role));

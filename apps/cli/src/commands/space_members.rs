@@ -221,6 +221,16 @@ fn member_field(item: &Value, field: &str) -> String {
             })
             .collect::<Vec<_>>()
             .join(", "),
+        "role" if cap_lowers_role(item) => super::spaces::cap_label(&item["space_role_cap"])
+            .unwrap_or_else(|| super::display_field(item, field)),
         _ => item[field].as_str().unwrap_or_default().to_owned(),
     }
+}
+
+fn cap_lowers_role(item: &Value) -> bool {
+    let order = ["viewer", "contributor", "admin", "owner"];
+    let rank = |role: &Value| order.iter().position(|name| role.as_str() == Some(*name));
+    rank(&item["space_role_cap"]["role"])
+        .zip(rank(&item["role"]))
+        .is_some_and(|(cap, own)| cap < own)
 }

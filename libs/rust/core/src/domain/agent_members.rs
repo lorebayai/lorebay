@@ -2327,6 +2327,7 @@ async fn save_agent_membership(
         session_start_due: Set(false),
         context_revision: Set(None),
         role: Set(role.as_str().into()),
+        own_role: Set(role.as_str().into()),
         state: Set(state.into()),
         created_at: Set(existing.as_ref().map_or(now, |member| member.created_at)),
         updated_at: Set(now),

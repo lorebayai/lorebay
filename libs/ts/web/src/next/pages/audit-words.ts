@@ -61,6 +61,7 @@ const auditWordPairs = [
   ["tenant.changed", "Changed the org"],
   ["tenant.deleted", "Deleted the org"],
   ["audit_log.exported", "Exported the audit log"],
+  ["person.space_role_cap_changed", "Changed a person’s Space-role cap"],
 ] as const;
 
 const auditWords = new Map<string, string>(auditWordPairs);

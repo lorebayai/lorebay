@@ -2,7 +2,7 @@ use sea_orm::{ConnectionTrait, DbErr};
 
 use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, random_link_token};
 use super::space_access::{READ_ROLES, check_space};
-use super::spaces::{build_space, name_for};
+use super::spaces::{build_space, person_for};
 use super::stored::stored_id;
 use crate::operation::OperationAccess;
 use crate::repository::{ShortLinkRepository, SpaceRepository};
@@ -103,7 +103,7 @@ pub async fn read_space_link(
                     READ_ROLES,
                 )
                 .await?;
-                let caller_person = name_for(handle, caller).await?;
+                let caller_person = person_for(handle, caller).await?;
                 build_space(
                     handle.transaction(),
                     state.settings(),

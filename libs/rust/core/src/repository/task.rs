@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -547,28 +547,26 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         model.insert(self.connection).await
     }
 
-    pub async fn update_ids(&self, ids: &[Uuid], model: ActiveModel) -> Result<(), DbErr> {
-        if ids.is_empty() {
+    pub async fn end_departed_tasks(
+        &self,
+        reasons: &BTreeMap<&str, Vec<Uuid>>,
+        model: ActiveModel,
+        return_to_planner: bool,
+    ) -> Result<(), DbErr> {
+        if reasons.is_empty() {
             return Ok(());
         }
-        Entity::update_many()
+        let mut query = Entity::update_many()
             .set(model)
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .exec(self.connection)
-            .await?;
-        Ok(())
-    }
-
-    pub async fn return_to_planners(&self, ids: &[Uuid], model: ActiveModel) -> Result<(), DbErr> {
-        if ids.is_empty() {
-            return Ok(());
+            .col_expr(
+                Column::StateReason,
+                super::grouped_reason(Column::Id, Column::StateReason, reasons),
+            )
+            .filter(Column::Id.is_in(reasons.values().flatten().copied()));
+        if return_to_planner {
+            query = query.col_expr(Column::PersonId, Expr::col(Column::PlannerPersonId));
         }
-        Entity::update_many()
-            .set(model)
-            .col_expr(Column::PersonId, Expr::col(Column::PlannerPersonId))
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .exec(self.connection)
-            .await?;
+        query.exec(self.connection).await?;
         Ok(())
     }
 

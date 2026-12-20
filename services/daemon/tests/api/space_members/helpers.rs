@@ -56,7 +56,7 @@ pub async fn add(server: &Server, tokens: &Value, username: &str, role: &str) {
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"outcome":"done","type":"human", "username":username, "name":username, "role":role})
+        json!({"outcome":"done","type":"human", "username":username, "name":username, "role":role, "space_role_cap":null})
     );
 }
 
@@ -65,7 +65,7 @@ pub async fn change(server: &Server, tokens: &Value, username: &str, role: &str)
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"outcome":"done","type":"human", "username":username, "name":username, "role":role})
+        json!({"outcome":"done","type":"human", "username":username, "name":username, "role":role, "space_role_cap":null})
     );
 }
 

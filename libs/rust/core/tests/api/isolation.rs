@@ -2,10 +2,11 @@ use std::env;
 
 use lorebay_core::{
     Caller, CreatedTask, NewCheckpoint, NewTenant, PersonDetails, PersonGrantChanges,
-    PersonalContextAccess, RemovalConfirmation, SpaceRole, TaskInclude, TaskRead, TenantDetails,
-    TenantKind, add_checkpoint, add_person, add_space_member, change_person_grants,
-    change_space_member_role, create_tenant, delete_agent_file, delete_task, delete_tenant,
-    get_personal_context, list_namespace_tasks, person_by_id, read_task, tenants_by_id,
+    PersonalContextAccess, RemovalConfirmation, SpaceRole, SpaceRoleCapInput, TaskInclude,
+    TaskRead, TenantDetails, TenantKind, add_checkpoint, add_person, add_space_member,
+    change_person_grants, change_space_member_role, change_space_role_cap, create_tenant,
+    delete_agent_file, delete_task, delete_tenant, get_personal_context, list_namespace_tasks,
+    person_by_id, read_task, tenants_by_id,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
@@ -223,12 +224,29 @@ async fn assert_foreign_grants(fixture: &Fixture, other: &Caller) {
         .await
         .unwrap_err();
     assert_eq!(error.code(), "person.not_found");
+    let error = fixture
+        .state
+        .run_write(async |write| {
+            change_space_role_cap(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &other.person_id,
+                SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policies")?,
+                true,
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.problem().unwrap().code.code, "not_found.generic");
     let tx = fixture.database.begin().await.unwrap();
     let after = person_by_id(&tx, &other.tenant_id, &other.person_id)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(after.grants, before.grants);
+    assert_eq!(after.space_role_cap, before.space_role_cap);
     assert_eq!(after.name, before.name);
     assert_eq!(after.username, before.username);
     tx.commit().await.unwrap();

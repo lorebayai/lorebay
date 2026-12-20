@@ -99,6 +99,19 @@ impl TryFrom<&str> for SpaceRole {
 }
 
 impl SpaceRole {
+    pub const fn rank(self) -> u8 {
+        match self {
+            Self::Viewer => 0,
+            Self::Contributor => 1,
+            Self::Admin => 2,
+            Self::Owner => 3,
+        }
+    }
+
+    pub fn capped(self, cap: Option<Self>) -> Self {
+        cap.filter(|cap| cap.rank() < self.rank()).unwrap_or(self)
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Admin => "admin",

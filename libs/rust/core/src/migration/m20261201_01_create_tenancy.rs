@@ -92,6 +92,21 @@ fn person() -> TableCreateStatement {
                 .is_in(["first", "fallback"])
                 .or(Expr::col(SpacePerson::TakesOwnerless).is_null()),
         )
+        .col(text_null(SpacePerson::SpaceRoleCap))
+        .col(text_null(SpacePerson::SpaceRoleCapSetBy))
+        .col(boolean(SpacePerson::Reach).default(false))
+        .check(Expr::col(SpacePerson::SpaceRoleCap).is_in([
+            "owner",
+            "admin",
+            "contributor",
+            "viewer",
+        ]))
+        .check(length(SpacePerson::SpaceRoleCapSetBy).between(1, 100))
+        .check(
+            Expr::col(SpacePerson::SpaceRoleCap)
+                .is_null()
+                .eq(Expr::col(SpacePerson::SpaceRoleCapSetBy).is_null()),
+        )
         .index(
             Index::create()
                 .name("space_person_tenant_id_id_key")

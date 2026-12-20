@@ -50,6 +50,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ChangeProfile
         | WriteOperation::ChangeNotificationSettings
         | WriteOperation::ChangeSpace
+        | WriteOperation::ChangeSpaceRoleCap
         | WriteOperation::ChangeTenant
         | WriteOperation::CompleteAgentFile
         | WriteOperation::CreateAccount

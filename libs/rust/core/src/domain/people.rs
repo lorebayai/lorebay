@@ -28,6 +28,7 @@ use super::personal_context_erasure::{
     PersonalContextScope, erase_personal_context, has_owner_private_rows,
     unjournaled_person_personal_context_erasures,
 };
+use super::space_role_cap::{SpaceRoleCap, record_space_role_cap};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
 
@@ -94,10 +95,13 @@ pub struct Person {
     pub removed_at: Option<i64>,
     pub left: bool,
     pub grants: super::PersonGrants,
+    pub space_role_cap: Option<SpaceRoleCap>,
 }
 
 impl From<space_person::Model> for Person {
     fn from(model: space_person::Model) -> Self {
+        let space_role_cap = SpaceRoleCap::of(&model);
+        let grants = super::PersonGrants::from(&model);
         Self {
             id: model.id.to_string(),
             tenant_id: model.tenant_id.to_string(),
@@ -106,9 +110,8 @@ impl From<space_person::Model> for Person {
             created_at: wire_time(model.created_at),
             removed_at: model.removed_at.map(wire_time),
             left: model.left,
-            grants: super::PersonGrants {
-                takes_ownerless: model.takes_ownerless,
-            },
+            grants,
+            space_role_cap,
         }
     }
 }
@@ -202,7 +205,12 @@ impl From<PersonListRow> for ListedPerson {
                 left: row.left,
                 grants: super::PersonGrants {
                     takes_ownerless: row.takes_ownerless,
+                    reach: row.reach,
                 },
+                space_role_cap: SpaceRoleCap::from_stored(
+                    row.space_role_cap.as_deref(),
+                    row.space_role_cap_set_by.as_deref(),
+                ),
             })
             .role(row.role)
             .build()
@@ -816,6 +824,9 @@ async fn add_person_in_tenant(
         left: false,
         context_owner: Uuid::now_v7(),
         takes_ownerless: None,
+        reach: false,
+        space_role_cap: None,
+        space_role_cap_set_by: None,
     };
     if repository.insert(model.clone().into_active_model()).await? == 0 {
         return Err(
@@ -866,7 +877,7 @@ async fn restore_person<C: ConnectionTrait>(
     model.created_at = Set(stored_time(now_millis()?)?);
     model.removed_at = Set(None);
     model.left = Set(false);
-    model.takes_ownerless = Set(None);
+    clear_person_access(&mut model);
     model.username = Set(username);
     model.context_owner = Set(Uuid::now_v7());
     repository.update(model).await.map_err(person_update_error)
@@ -955,16 +966,7 @@ async fn remove_person_in_tenant(
     }
     let retired_owner = person.context_owner;
     let registry = prepare_owner_erasure(write, tenant_id, retired_owner).await?;
-    let before_grants = person.takes_ownerless.clone();
-    let mut model = person.into_active_model();
-    model.takes_ownerless = Set(None);
-    model.removed_at = Set(Some(stored_time(now_millis()?)?));
-    model.left = Set(matches!(departure, Departure::Left));
-    model.context_owner = Set(Uuid::now_v7());
-    let model = repository.update(model).await?;
-    if before_grants.is_some() {
-        super::person_grants::record_grants(write, &model, before_grants, None);
-    }
+    let model = mark_person_removed(write, person, departure).await?;
     if let Some(registry) = registry {
         record_owner_erasure(write, &registry, (tenant_id, model.id, retired_owner)).await?;
     }
@@ -987,6 +989,40 @@ async fn remove_person_in_tenant(
     );
     write.record_departure(&effects)?;
     Ok(model.into())
+}
+
+async fn mark_person_removed(
+    write: &mut Write<'_>,
+    person: space_person::Model,
+    departure: Departure,
+) -> Result<space_person::Model, PersonError> {
+    let before_grants = super::PersonGrants::from(&person);
+    let before_cap = SpaceRoleCap::of(&person);
+    let mut model = person.into_active_model();
+    clear_person_access(&mut model);
+    model.removed_at = Set(Some(stored_time(now_millis()?)?));
+    model.left = Set(matches!(departure, Departure::Left));
+    model.context_owner = Set(Uuid::now_v7());
+    let model = PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(model)
+        .await?;
+    let cleared = super::PersonGrants::default();
+    if before_grants != cleared {
+        super::person_grants::record_grants(write, &model, before_grants, cleared);
+    }
+    if let Some(cap) = &before_cap {
+        record_space_role_cap(write, &model, Some(cap), None);
+    }
+    Ok(model)
+}
+
+fn clear_person_access(model: &mut space_person::ActiveModel) {
+    model.takes_ownerless = Set(None);
+    model.reach = Set(false);
+    model.space_role_cap = Set(None);
+    model.space_role_cap_set_by = Set(None);
 }
 
 async fn prepare_owner_erasure(

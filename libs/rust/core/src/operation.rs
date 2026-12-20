@@ -43,8 +43,8 @@ use crate::{RequestKinds, ServerWords};
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
     CallerPolicy, Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole,
-    PersonAddVia, RecordRef, Refs, SpaceRole, StoreAsk, TaskKeyword, TenantError, TenantKind,
-    VendorStrength, WriteAsk, WriteOutcome, WriteSubject, append_write_events,
+    PersonAddVia, Preview, RecordRef, Refs, SpaceRole, StoreAsk, TaskKeyword, TenantError,
+    TenantKind, VendorStrength, WriteAsk, WriteOutcome, WriteSubject, append_write_events,
     lock_tenant_for_write, require_live_tenant, space_of_target,
 };
 
@@ -1559,6 +1559,31 @@ impl Write<'_> {
         Ok(allowed(entitlements.allow(self.transaction, &ask).await?))
     }
 
+    pub(crate) async fn preview_server_write(
+        &self,
+        ask: &WriteAsk<'_>,
+    ) -> InterfaceResult<Preview> {
+        self.state
+            .entitlements
+            .preview(&self.transaction.into(), ask)
+            .await
+    }
+
+    pub(crate) async fn allow_server_write(
+        &self,
+        ask: &WriteAsk<'_>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        let entitlements = &self.state.entitlements;
+        if !entitlements
+            .capabilities()
+            .operations
+            .contains(&ask.operation)
+        {
+            return Ok(Ok(()));
+        }
+        Ok(allowed(entitlements.allow(self.transaction, ask).await?))
+    }
+
     /// Begins a write no caller makes, such as the users file's or a cleanup's; it asks nothing.
     pub(crate) fn begin_server_operation(&mut self) -> InterfaceResult<()> {
         self.begin(None)
@@ -1723,6 +1748,35 @@ impl Write<'_> {
         Ok(())
     }
 
+    pub(crate) fn record_member_departures(
+        &mut self,
+        person: Uuid,
+        mut departures: BTreeMap<Uuid, Vec<crate::WorkTransition>>,
+    ) -> InterfaceResult<()> {
+        for record in self.records.iter_mut().rev() {
+            if departures.is_empty() {
+                return Ok(());
+            }
+            if record.operation == WriteOperation::ChangeMember {
+                let transitions = record
+                    .refs
+                    .iter()
+                    .filter(|refs| {
+                        refs.record
+                            .as_ref()
+                            .is_some_and(|target| target.kind == "person" && target.id == person)
+                    })
+                    .filter_map(|refs| departures.remove(&refs.space_id?))
+                    .flatten();
+                record.work_transitions.extend(transitions);
+            }
+        }
+        departures
+            .is_empty()
+            .then_some(())
+            .context("a sponsored departure must have a member change record")
+    }
+
     pub fn record_metadata(
         &mut self,
         operation: WriteOperation,
@@ -1847,7 +1901,7 @@ impl Write<'_> {
         }
     }
 
-    pub(crate) fn begin_person_grants(
+    pub(crate) fn begin_person_host_change(
         &mut self,
         tenant: &str,
         person: &str,
@@ -1862,6 +1916,7 @@ impl Write<'_> {
                 WriteOperation::AddPerson
                     | WriteOperation::ChangePerson
                     | WriteOperation::ChangePersonGrants
+                    | WriteOperation::ChangeSpaceRoleCap
             ) && record.scope == WriteScope::Tenant(tenant.to_owned())
                 && record.refs.iter().any(|refs| {
                     refs.record.as_ref().is_some_and(|record| {
@@ -2085,6 +2140,7 @@ pub enum WriteOperation {
     ChangeProfile,
     ChangeQuietFlags,
     ChangeSpace,
+    ChangeSpaceRoleCap,
     ChangeTask,
     ChangeTenant,
     ClaimTask,

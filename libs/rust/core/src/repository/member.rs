@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
@@ -17,6 +17,7 @@ use super::knowledge::{collated, keyword_condition};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::space;
+use crate::members::PersonMemberRoles;
 use crate::{
     MembershipPage, MembershipPosition, SpaceMemberFilters, SpaceMemberKind, SpaceRoleCounts,
     TaskKeyword, person_name_search_key,
@@ -33,7 +34,7 @@ pub struct SpaceMemberCounts {
 #[derive(Debug, FromQueryResult)]
 struct SpaceMemberCountRow {
     space_id: Uuid,
-    role: String,
+    own_role: String,
     kind: String,
     total: i64,
 }
@@ -44,7 +45,9 @@ pub(crate) struct GroupedPersonRecord {
     pub id: Uuid,
     pub username: String,
     pub name: String,
-    pub role: String,
+    pub own_role: String,
+    pub space_role_cap: Option<String>,
+    pub space_role_cap_set_by: Option<String>,
     pub state: String,
     pub created_at: DateTimeWithTimeZone,
     pub removed_at: Option<DateTimeWithTimeZone>,
@@ -488,20 +491,27 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn promote_owners(
+    pub async fn update_person_roles(
         &self,
-        ids: &[Uuid],
+        members: &[(Uuid, PersonMemberRoles)],
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        if ids.is_empty() {
-            return Ok(());
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for &(id, roles) in members {
+            groups
+                .entry((roles.authorized().as_str(), roles.own().as_str()))
+                .or_default()
+                .push(id);
         }
-        Entity::update_many()
-            .col_expr(Column::Role, Expr::value("owner"))
-            .col_expr(Column::UpdatedAt, Expr::value(now))
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .exec(self.connection)
-            .await?;
+        for ((authorized, own), ids) in groups {
+            Entity::update_many()
+                .col_expr(Column::OwnRole, Expr::value(own))
+                .col_expr(Column::Role, Expr::value(authorized))
+                .col_expr(Column::UpdatedAt, Expr::value(now))
+                .filter(Column::Id.is_in(ids))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 
@@ -550,21 +560,37 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
-    pub async fn reactivate_owners(&self, ids: &[Uuid], now: i64) -> Result<(), DbErr> {
-        if ids.is_empty() {
-            return Ok(());
-        }
+    pub async fn reactivate_owners(
+        &self,
+        members: &[(Uuid, PersonMemberRoles)],
+        now: i64,
+    ) -> Result<(), DbErr> {
         let time = stored_time(now)?;
-        // Each reactivated owner row receives its own distinct revision to isolate retired history.
-        for &id in ids {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for &(id, roles) in members {
+            groups
+                .entry((roles.authorized().as_str(), roles.own().as_str()))
+                .or_default()
+                .push(id);
+        }
+        for ((authorized, own), ids) in groups {
+            // Each reactivated owner needs a fresh revision to isolate retired history.
+            let mut revisions = CaseStatement::new();
+            for &id in &ids {
+                revisions = revisions.case(Expr::col(Column::Id).eq(id), Uuid::now_v7());
+            }
             Entity::update_many()
                 .col_expr(Column::State, Expr::value("active"))
-                .col_expr(Column::Role, Expr::value("owner"))
+                .col_expr(Column::OwnRole, Expr::value(own))
+                .col_expr(Column::Role, Expr::value(authorized))
                 .col_expr(Column::CreatedAt, Expr::value(time))
                 .col_expr(Column::UpdatedAt, Expr::value(time))
                 .col_expr(Column::RemovedAt, Expr::value(None::<DateTimeWithTimeZone>))
-                .col_expr(Column::ContextRevision, Expr::value(Uuid::now_v7()))
-                .filter(Column::Id.eq(id))
+                .col_expr(
+                    Column::ContextRevision,
+                    revisions.finally(Expr::col(Column::ContextRevision)).into(),
+                )
+                .filter(Column::Id.is_in(ids))
                 .exec(self.connection)
                 .await?;
         }
@@ -667,7 +693,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let mut query = active_roster_base(tenant);
         query
             .column((Entity, Column::SpaceId))
-            .column((Entity, Column::Role))
+            .column((Entity, Column::OwnRole))
             .expr_as(
                 CaseStatement::new()
                     .case(
@@ -679,7 +705,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             )
             .expr_as(Expr::col((Entity, Column::Id)).count(), Roster::Total)
             .and_where(Expr::col((Entity, Column::SpaceId)).is_in(spaces.iter().copied()))
-            .group_by_columns([(Entity, Column::SpaceId), (Entity, Column::Role)])
+            .group_by_columns([(Entity, Column::SpaceId), (Entity, Column::OwnRole)])
             .group_by_col(Roster::Kind);
         let rows = SpaceMemberCountRow::find_by_statement(
             self.connection.get_database_backend().build(&query),
@@ -692,7 +718,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             let entry = counts.entry(row.space_id).or_default();
             if row.kind == "human" {
                 entry.people += total;
-                match row.role.as_str() {
+                match row.own_role.as_str() {
                     "owner" => entry.by_role.owner += total,
                     "admin" => entry.by_role.admin += total,
                     "contributor" => entry.by_role.contributor += total,
@@ -828,9 +854,11 @@ fn grouped_people_query(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> 
         .column((SpacePerson::Table, SpacePerson::Id))
         .column((SpacePerson::Table, SpacePerson::Username))
         .column((SpacePerson::Table, SpacePerson::Name))
+        .column((SpacePerson::Table, SpacePerson::SpaceRoleCap))
+        .column((SpacePerson::Table, SpacePerson::SpaceRoleCapSetBy))
         .columns(
             [
-                Column::Role,
+                Column::OwnRole,
                 Column::State,
                 Column::CreatedAt,
                 Column::RemovedAt,
@@ -865,7 +893,7 @@ fn grouped_match(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> Conditi
         person = person.add(Expr::col((Entity, Column::State)).eq("removed"));
     }
     if let Some(role) = filters.role {
-        person = person.add(Expr::col((Entity, Column::Role)).eq(role.as_str()));
+        person = person.add(Expr::col((Entity, Column::OwnRole)).eq(role.as_str()));
     }
     let agents = agent_match_query(backend, roster, names);
     let matches = match filters.kind {
@@ -982,6 +1010,8 @@ enum SpacePerson {
     Name,
     NameFolded,
     RemovedAt,
+    SpaceRoleCap,
+    SpaceRoleCapSetBy,
     Table,
     TenantId,
     Username,

@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::domain::stored::require_stored_id;
 use crate::entity::space;
 use crate::repository::TenantRepository;
-use crate::{Caller, OrgRole, RoleChange, WriteOperation};
+use crate::{Caller, OrgRole, RoleChange, SpaceRole, WriteOperation};
 
 /// Allows or refuses each write in its transaction, after the caller policy and before Core's first lock.
 pub trait Entitlements: Send + Sync {
@@ -200,7 +200,7 @@ pub struct Unlimited {
 #[builder(field_defaults(setter(into)))]
 pub struct WriteAsk<'a> {
     pub operation: WriteOperation,
-    /// `None` for an account write, which belongs to no tenant and names its account in `subject`.
+    /// `None` for account writes and host-only server writes on a person. The `subject` identifies the target.
     pub caller: Option<&'a Caller>,
     /// The ID of the space the write acts in, when its caller is in that space.
     pub space_id: Option<&'a str>,
@@ -220,6 +220,12 @@ pub enum WriteSubject<'a> {
     PersonChange {
         person_id: &'a str,
         role: RoleChange,
+    },
+    /// The tenant and person whose cap is being set or lifted.
+    SpaceRoleCap {
+        tenant_id: &'a str,
+        person_id: &'a str,
+        cap: Option<SpaceRole>,
     },
     /// The tenant `DeleteTenant` deletes, by its ID.
     Tenant(&'a str),
@@ -423,6 +429,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeProfile
         | WriteOperation::ChangeNotificationSettings
         | WriteOperation::ChangeSpace
+        | WriteOperation::ChangeSpaceRoleCap
         | WriteOperation::ChangeTask
         | WriteOperation::ChangeTenant
         | WriteOperation::ClaimTask

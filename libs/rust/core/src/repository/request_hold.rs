@@ -31,6 +31,20 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
             .one(self.connection)
             .await
     }
+
+    pub async fn active_for_requests(&self, ids: &[Uuid]) -> Result<BTreeMap<Uuid, Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        Ok(Entity::find()
+            .filter(Column::RequestId.is_in(ids.iter().copied()))
+            .filter(Column::State.eq("held"))
+            .all(self.connection)
+            .await?
+            .into_iter()
+            .map(|row| (row.request_id, row))
+            .collect())
+    }
     pub async fn due(&self, now: DateTime<Utc>) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::State.eq("held"))
@@ -68,3 +82,4 @@ pub(super) fn effective_request_status(now: DateTime<Utc>) -> SimpleExpr {
     .finally(Expr::col((request::Entity, request::Column::Status)))
     .into()
 }
+use std::collections::BTreeMap;

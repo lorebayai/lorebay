@@ -15,7 +15,6 @@ use super::id::primary_key;
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
-use super::people::people_names;
 use super::short_links::{LinkKind, reserve_link_token, short_link_address};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
@@ -28,7 +27,8 @@ use super::tenant_input::TENANT_SLUG_MAX_BYTES;
 use super::tenants::{TenantError, tenants_by_id};
 use super::time::now_millis;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use crate::entity::{member, space};
+use crate::entity::{member, space, space_person};
+use crate::members::PersonMemberRoles;
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
@@ -37,7 +37,8 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
-    MembershipPosition, OperationHandle, Write, WriteOperation, read_memberships, space_of_target,
+    MembershipPosition, OperationHandle, SpaceRoleCap, Write, WriteOperation, read_memberships,
+    space_of_target,
 };
 
 pub const SPACE_NAME_MAX_CHARS: usize = 100;
@@ -195,6 +196,7 @@ pub struct Space {
     pub about: Option<String>,
     pub short_link: Option<String>,
     pub role: SpaceRole,
+    pub space_role_cap: Option<SpaceRoleCap>,
     pub caller_person: String,
     pub agent_ok: bool,
     pub agent_role: String,
@@ -207,7 +209,7 @@ pub(crate) async fn build_space(
     settings: &LibrarySettings,
     tenant_id: &str,
     authorized: AuthorizedSpace,
-    caller_person: String,
+    caller_person: space_person::Model,
 ) -> Result<Space, SpaceError> {
     let mut spaces = build_spaces(
         transaction,
@@ -227,7 +229,7 @@ async fn build_spaces(
     settings: &LibrarySettings,
     tenant_id: &str,
     items: Vec<AuthorizedSpace>,
-    caller_person: &str,
+    caller_person: &space_person::Model,
 ) -> Result<Vec<Space>, SpaceError> {
     if items.is_empty() {
         return Ok(Vec::new());
@@ -242,6 +244,7 @@ async fn build_spaces(
     };
     let space_ids: Vec<Uuid> = items.iter().map(|item| item.space.id).collect();
     let counts = space_counts_by_id(transaction, tenant_id, &space_ids).await?;
+    let space_role_cap = SpaceRoleCap::of(caller_person);
     Ok(items
         .into_iter()
         .map(|authorized| {
@@ -260,7 +263,8 @@ async fn build_spaces(
                     )
                 }),
                 role: authorized.role,
-                caller_person: caller_person.to_owned(),
+                space_role_cap: space_role_cap.clone(),
+                caller_person: caller_person.name.clone(),
                 agent_ok: authorized.space.agent_ok,
                 agent_role: authorized.space.agent_role,
                 counts: counts.get(&space_id).cloned().unwrap_or_default(),
@@ -407,7 +411,7 @@ pub(crate) async fn create_begun_space(
     write: &mut Write<'_>,
     caller: &Caller,
     input: NewSpace,
-) -> Result<(AuthorizedSpace, String, SpaceReference), SpaceError> {
+) -> Result<(AuthorizedSpace, space_person::Model, SpaceReference), SpaceError> {
     write.check_tenant(&caller.tenant_id)?;
     TenantRepository::builder()
         .connection(write.transaction())
@@ -421,8 +425,7 @@ pub(crate) async fn create_begun_space(
         .build()
         .lock_active_by_id(&caller.tenant_id, caller.person_id())
         .await?
-        .ok_or(TenantError::NotFound)?
-        .name;
+        .ok_or(TenantError::NotFound)?;
     let now = now_millis()?;
     let space = insert_space(write, caller, &input, now).await?;
     let reference = SpaceReference {
@@ -436,7 +439,7 @@ pub(crate) async fn create_begun_space(
         now,
     )
     .await?;
-    insert_owner(write, caller, space.id, now).await?;
+    let roles = insert_owner(write, &caller_person, space.id, now).await?;
     write.record(
         WriteOperation::CreateSpace,
         &space.tenant_id.to_string(),
@@ -446,7 +449,7 @@ pub(crate) async fn create_begun_space(
         AuthorizedSpace {
             space,
             slug: input.slug,
-            role: SpaceRole::Owner.for_caller(caller),
+            role: roles.authorized().for_caller(caller),
         },
         caller_person,
         reference,
@@ -545,7 +548,7 @@ async fn space_page_in(
     (binding, position): (&CursorBinding, Option<(String, String)>),
 ) -> Result<Page<Space>, SpaceError> {
     handle.check_live_tenant(&caller.tenant_id).await?;
-    let caller_person = name_for(handle, caller).await?;
+    let caller_person = person_for(handle, caller).await?;
     let request = MembershipPage {
         person_id: caller.person_id(),
         tenant_id: &caller.tenant_id,
@@ -684,7 +687,7 @@ pub async fn read_space(
             async |handle| {
                 let access = OperationAccess::Read(handle);
                 let authorized = check_space(access, caller, slug, READ_ROLES).await?;
-                let caller_person = name_for(handle, caller).await?;
+                let caller_person = person_for(handle, caller).await?;
                 build_space(
                     handle.transaction(),
                     state.settings(),
@@ -709,7 +712,7 @@ pub async fn change_space(
         .await??;
     caller.person()?;
     let authorized = check_space(write.access(), caller, slug, CHANGE_ROLES).await?;
-    let caller_person = name_for(write.handle(), caller).await?;
+    let caller_person = person_for(write.handle(), caller).await?;
     // The row lock makes concurrent changes of one space read and rename its slug one at a time.
     let locked = lock_space(write.transaction(), authorized).await?;
     let new_slug = changes.slug.filter(|slug| *slug != locked.slug);
@@ -933,19 +936,16 @@ async fn lock_space(
 const CURSOR_VERSION: u16 = 2;
 const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
-pub(super) async fn name_for(
+pub(super) async fn person_for(
     handle: OperationHandle<'_>,
     caller: &Caller,
-) -> Result<String, SpaceError> {
-    let person_id = caller.person_id().to_owned();
-    people_names(
-        handle.transaction(),
-        &caller.tenant_id,
-        from_ref(&person_id),
-    )
-    .await?
-    .remove(&person_id)
-    .ok_or_else(|| DbErr::Type("Missing caller person name".into()).into())
+) -> Result<space_person::Model, SpaceError> {
+    PersonRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .ok_or_else(|| DbErr::Type("Missing caller person".into()).into())
 }
 
 async fn insert_space(
@@ -979,29 +979,32 @@ async fn insert_space(
 
 async fn insert_owner(
     write: &Write<'_>,
-    caller: &Caller,
+    person: &space_person::Model,
     space_id: Uuid,
     now: i64,
-) -> Result<(), SpaceError> {
+) -> Result<PersonMemberRoles, SpaceError> {
+    let roles = PersonMemberRoles::of(person, SpaceRole::Owner)?;
+    let now = stored_time(now)?;
+    let mut model = member::ActiveModel {
+        agent_id: Set(None),
+        agent_name: Set(None),
+        state: Set("active".to_owned()),
+        id: Set(primary_key()),
+        tenant_id: Set(person.tenant_id),
+        space_id: Set(space_id),
+        account_id: Set(person.id),
+        context_revision: Set(Some(Uuid::now_v7())),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    };
+    roles.set_on(&mut model);
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .insert(member::ActiveModel {
-            agent_id: Set(None),
-            agent_name: Set(None),
-            state: Set("active".to_owned()),
-            id: Set(primary_key()),
-            tenant_id: Set(require_stored_id(&caller.tenant_id)?),
-            space_id: Set(space_id),
-            account_id: Set(require_stored_id(caller.person_id())?),
-            role: Set(SpaceRole::Owner.as_str().to_owned()),
-            context_revision: Set(Some(Uuid::now_v7())),
-            created_at: Set(stored_time(now)?),
-            updated_at: Set(stored_time(now)?),
-            ..Default::default()
-        })
+        .insert(model)
         .await?;
-    Ok(())
+    Ok(roles)
 }
 
 async fn membership_spaces(
@@ -1163,9 +1166,9 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, AskApproval,
         AskQuestion, BindAgentSession, CancelTask, ChangeKnowledgeEntry, ChangeLapsedClaims,
         ChangeMember, ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
-        ChangeQuietFlags, ChangeSpace, ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile,
-        CreateAccount, CreateAgentSignIn, CreateCliSignIn, CreateKnowledgeEntry, CreateSession,
-        CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
+        ChangeQuietFlags, ChangeSpace, ChangeSpaceRoleCap, ChangeTask, ChangeTenant, ClaimTask,
+        CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn, CreateKnowledgeEntry,
+        CreateSession, CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
         DeleteAgentFile, DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
         DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
@@ -1234,6 +1237,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | ChangePersonGrants
         | ChangeProfile
         | ChangeQuietFlags
+        | ChangeSpaceRoleCap
         | ChangeTask
         | ChangeTenant
         | CreateAccount
