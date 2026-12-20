@@ -42,29 +42,48 @@ pub(crate) enum EmailFooter<'a> {
     Notification {
         class: NotificationClass,
         rule: &'a EmailRule,
+        reason: Option<&'a str>,
     },
     RelayCopy,
 }
 
-/// The always-sent line first, where its class always sends, then why the person gets the email.
-pub(crate) fn footer(class: &NotificationClass, email: &EmailRule) -> Vec<String> {
-    match (class, email) {
-        (NotificationClass::Security, _) => vec![
+/// Explains why the reader gets the email and any always-sent policy.
+pub(crate) fn footer(
+    class: &NotificationClass,
+    email: &EmailRule,
+    reason: Option<&str>,
+) -> Vec<String> {
+    match (class, email, reason) {
+        (NotificationClass::Security, _, _) => vec![
             "Lorebay always sends security emails. You can't turn them off.".into(),
             ACCOUNT_WHY.into(),
         ],
-        (NotificationClass::Transactional, EmailRule::Always { phrase, .. }) => vec![
+        (NotificationClass::Transactional, EmailRule::Always { phrase, .. }, _) => vec![
             format!("Lorebay always sends {phrase}. You can't turn them off."),
             ACCOUNT_WHY.into(),
         ],
-        (NotificationClass::Activity { category: None }, EmailRule::Always { phrase, .. }) => vec![
-            format!("Lorebay always sends {phrase}."),
-            "You're receiving this email because this address was entered on Lorebay.".into(),
-        ],
+        (
+            NotificationClass::Activity { category: None },
+            EmailRule::Always { .. },
+            Some(reason),
+        ) => {
+            vec![reason.into()]
+        }
+        (
+            NotificationClass::Activity { category: None },
+            EmailRule::Always { phrase, .. },
+            None,
+        ) => {
+            vec![
+                format!("Lorebay always sends {phrase}."),
+                "You're receiving this email because this address was entered on Lorebay.".into(),
+            ]
+        }
         (
             NotificationClass::Activity {
                 category: Some(category),
             },
+            _,
             _,
         ) => vec![format!(
             "You're receiving this email because of your {} setting.",
@@ -96,14 +115,14 @@ pub(crate) fn render_email(
     context: &EmailContext<'_>,
 ) -> Result<(String, String), Error> {
     let (category, footer) = match kind {
-        EmailFooter::Notification { class, rule } => {
+        EmailFooter::Notification { class, rule, reason } => {
             let category = match class {
                 NotificationClass::Activity { category } => category.map(category_label),
                 NotificationClass::Security | NotificationClass::Transactional => None,
             };
             let lines = match &context.request {
                 Some(why) => request_footer(why),
-                None => footer(&class, rule),
+                None => footer(&class, rule, reason),
             };
             (category, lines)
         }

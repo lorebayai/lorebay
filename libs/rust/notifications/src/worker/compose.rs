@@ -211,13 +211,19 @@ impl DeliveryWorker {
         }
         let fields =
             serde_json::from_value::<Fields>(row.fields.clone()).map_err(|_| unrenderable())?;
-        let action = if row.recipient_kind == RECORD_RECIPIENT {
-            addressed_action(row, notice, context).await?
+        let addressed_context;
+        let (action, context) = if row.recipient_kind == RECORD_RECIPIENT {
+            let (action, names) = addressed_action(row, notice, context).await?;
+            addressed_context = RenderContext {
+                names,
+                ..context.clone()
+            };
+            (action, &addressed_context)
         } else {
             if notice.address.is_some() {
                 return Err(unrenderable());
             }
-            None
+            (None, context)
         };
         let mut text = self
             .registry
@@ -364,13 +370,15 @@ impl<'a> Policy<'a> {
         };
         let class = self.class();
         match self {
-            Self::Declared(_, policy) => EmailFooter::Notification {
+            Self::Declared(notice, policy) => EmailFooter::Notification {
                 class,
                 rule: &policy.email,
+                reason: notice.address.as_ref().and_then(|address| address.reason()),
             },
             Self::Digest => EmailFooter::Notification {
                 class,
                 rule: &DIGEST_RULE,
+                reason: None,
             },
             Self::Relay => EmailFooter::RelayCopy,
         }
@@ -486,7 +494,7 @@ async fn addressed_action(
     row: &Model,
     notice: &NotificationType,
     context: &RenderContext,
-) -> Result<Option<Action>, Resolution> {
+) -> Result<(Option<Action>, BTreeMap<Uuid, String>), Resolution> {
     let address_read = notice.address.as_ref().ok_or_else(unrenderable)?;
     let record = row
         .object_refs
@@ -502,7 +510,7 @@ async fn addressed_action(
         .map_err(|_| Resolution::unavailable())?
     {
         AddressedSend::Ended => Err(Resolution::Skipped(Reason::Ended)),
-        AddressedSend::Owed { action } => Ok(action),
+        AddressedSend::Owed { action, names } => Ok((action, names)),
     }
 }
 

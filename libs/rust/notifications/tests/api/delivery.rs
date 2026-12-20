@@ -447,6 +447,7 @@ async fn assert_confirmation_action(address: &dyn AddressRead, record_id: Uuid) 
     let send = address.send(record_id, &render_context()?).await?;
     let AddressedSend::Owed {
         action: Some(action),
+        ..
     } = &send
     else {
         anyhow::bail!("missing send-time action");
@@ -505,6 +506,7 @@ impl AddressRead for Confirmation {
                 .join("confirm")?;
             url.set_query(Some(TOKEN));
             Ok(AddressedSend::Owed {
+                names: BTreeMap::new(),
                 action: Some(
                     Action::builder()
                         .sentence("Confirm access.")
