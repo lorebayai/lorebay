@@ -54,7 +54,7 @@ cargo run -p lorebay-cli -- request delete K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'
 cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team --hash <hash>
 cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team --reason not_needed --text 'Superseded' --hash <hash>
-cargo run -p lorebay-cli -- request decline R-2 --space acme/team --reason 'Not now'
+cargo run -p lorebay-cli -- request approve lorebay.example.com/r/7hq2xk4p
 cargo run -p lorebay-cli -- request answer R-3 'Ship the stable release' --space acme/team
 cargo run -p lorebay-cli -- request answer '<request-id>' --option '<option-id>'
 cargo run -p lorebay-cli -- context show --space acme/team
@@ -68,12 +68,12 @@ Sign-in uses a device code (`--device` has no effect), one per server and
 namespace (`--namespace`). `--json` prints JSON lines, `count` (`task history`)
 and `next`; multiple task continuations go to stderr. `member list` nests agents
 in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
-`request approve`/`decline` take Approval or single Knowledge proposal keys/IDs;
+`request approve`/`decline` decide Approvals or single Knowledge proposals;
 `approve` also opens browser for join Approvals (`--no-wait` exits 5).
 `request answer` takes text or `--option <id>`, reads Question, binds version,
 prints receipt; revision names parent and `--proposal-id`. Task, Knowledge,
-request and file targets take `acme/team#T-1`; keys, IDs and `#T-1` need
-`--space` unless answering/approving/withdrawing by UUID in the namespace.
+request and file targets take `acme/team#T-1`, an address or a short link. Keys
+and IDs need `--space` unless answering, approving or withdrawing by request ID.
 `open` reads targets (requests first), refusing other servers; `remove` prompts.
 Agent IDs survive renames/connections; `agent show` keeps history. `agent ok`
 `[--space] [--no-wait]` opens browser for a lead OK. Removal prompts unless
@@ -84,7 +84,7 @@ only the text to paste. Nothing is remembered. Agents join through HTTP/MCP,
 consent and approvals. `space rotate-join-code` leaves members connected;
 `space change --agent-ok` and `--agent-role` set future joins.
 Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash.
-Knowledge targets take path/key/ID/ref; `--name` sets name; `move --to` sets
+Knowledge targets also take paths; `--name` sets name; `move --to` sets
 path; move/restore read current; Edit/remove/Rule use `--version`; restore
 takes prior; `--rule false` unmarks. Contributors propose; leads write;
 `proposals` lists open proposals; Rule approvals step up. `context` takes

@@ -1,0 +1,348 @@
+use lorebay_types::is_reserved;
+use reqwest::Method;
+use serde_json::Value;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::addressing::{Space, resolve_sign_in};
+use crate::constants::{
+    CLI_USAGE, FILE_GROUP, KNOWLEDGE_GROUP, NAMESPACES, OPEN_COMMAND, REQUEST_GROUP, TASK_GROUP,
+};
+use crate::credentials::Store;
+use crate::error::{Failure, Result};
+use crate::http::Http;
+use crate::links::{self, Address, Given, Link, ShortLink};
+
+use super::{agent_files, api_path, unsupported};
+
+pub(super) const LINK_WITH_SPACE: &str =
+    "--space names the space of a #key reference; an address or a short link names its own.";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RecordKind {
+    Entry,
+    File,
+    Request,
+    Task,
+}
+
+impl RecordKind {
+    fn letter(self) -> &'static str {
+        match self {
+            Self::Entry => "k",
+            Self::File => "f",
+            Self::Request => "r",
+            Self::Task => "t",
+        }
+    }
+
+    fn link_kind(self) -> &'static str {
+        match self {
+            Self::Entry => "knowledge",
+            Self::File => "file",
+            Self::Request => "request",
+            Self::Task => "task",
+        }
+    }
+
+    fn group(self) -> &'static str {
+        match self {
+            Self::Entry => KNOWLEDGE_GROUP,
+            Self::File => FILE_GROUP,
+            Self::Request => REQUEST_GROUP,
+            Self::Task => TASK_GROUP,
+        }
+    }
+
+    fn wrong_kind(self) -> Failure {
+        let noun = match self {
+            Self::Entry => "a Knowledge entry",
+            Self::File => "a file",
+            Self::Request => "a request",
+            Self::Task => "a task",
+        };
+        Failure::local(
+            CLI_USAGE,
+            format!("This command takes {noun}. Give its key, ID, address or short link."),
+        )
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct Named {
+    /// The qualified space from the link, or `--space` as given.
+    pub space: Option<String>,
+    /// The key, ID or Knowledge path from the link, or the argument as given.
+    pub item: String,
+    /// The Knowledge revision a link names with `?r=`.
+    pub revision: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Target {
+    File(String),
+    Goal,
+    Knowledge(String),
+    Request(String),
+    Space,
+    Task(String),
+    TaskFile { task: String, name: String },
+}
+
+pub(super) async fn named(
+    store: &Store,
+    supplied: Option<&str>,
+    input: &str,
+    kind: RecordKind,
+) -> Result<Named> {
+    let given = if !input.contains("://")
+        && ((kind == RecordKind::Entry && supplied.is_some()) || !input.contains('/'))
+    {
+        Given::Reference(input)
+    } else {
+        links::given(input)?
+    };
+    let Given::Link { raw, url } = given else {
+        return Ok(Named {
+            space: supplied.map(str::to_owned),
+            item: input.to_owned(),
+            revision: None,
+        });
+    };
+    if supplied.is_some() {
+        return Err(Failure::local(CLI_USAGE, LINK_WITH_SPACE));
+    }
+    let (api, link) = links::on_server(store, raw, &url, None)?;
+    let address = match link {
+        Link::Address(address) => address,
+        Link::Short(short) => {
+            if short.kind != kind.letter() {
+                return Err(kind.wrong_kind());
+            }
+            let link = read_short(store, &short, kind.link_kind(), &api).await?;
+            if kind == RecordKind::Request && link.get("space").is_some_and(Value::is_null) {
+                let item = link["id"].as_str().ok_or_else(Failure::not_found)?;
+                Uuid::parse_str(item).map_err(|_| Failure::not_found())?;
+                return Ok(Named {
+                    space: None,
+                    item: item.to_owned(),
+                    revision: None,
+                });
+            }
+            canonical_address(store, &link, &api)?
+        }
+    };
+    named_address(store, &address, &api, kind).await
+}
+
+pub(super) fn address_parts<'a>(parts: &'a [&str]) -> Result<(&'a str, &'a str, &'a [&'a str])> {
+    let [namespace, slug, rest @ ..] = parts else {
+        return Err(Failure::not_found());
+    };
+    if is_reserved(namespace) || *slug == SETTINGS {
+        return Err(Failure::not_found());
+    }
+    Ok((namespace, slug, rest))
+}
+
+pub(super) fn link_space(
+    store: &Store,
+    namespace: &str,
+    slug: &str,
+    api: &str,
+    group: &str,
+) -> Result<Space> {
+    let space = Space::named(store, namespace, slug, group)?;
+    if space.session.sign_in.bases.api != api {
+        return Err(Failure::login_required());
+    }
+    Ok(space)
+}
+
+pub(super) async fn read_short(
+    store: &Store,
+    short: &ShortLink,
+    kind: &str,
+    api: &str,
+) -> Result<Value> {
+    refuse_versions(&short.query)?;
+    let revision = revision(&short.query)?;
+    let session = resolve_sign_in(store, OPEN_COMMAND)?;
+    if session.sign_in.bases.api != api {
+        return Err(Failure::login_required());
+    }
+    let mut path = api_path(&[NAMESPACES, &session.sign_in.namespace, LINKS, &short.token])?;
+    if let Some(revision) = revision {
+        path.push_str(&format!("?{REVISION_QUERY}={revision}"));
+    }
+    let link = Http::new()?
+        .authorized(&session, Method::GET, &path, None)
+        .await?;
+    if link["kind"] != kind {
+        return Err(Failure::not_found());
+    }
+    Ok(link)
+}
+
+pub(super) fn canonical_address(store: &Store, link: &Value, api: &str) -> Result<Address> {
+    let address = link["address"].as_str().ok_or_else(Failure::not_found)?;
+    let Given::Link {
+        raw: canonical,
+        url,
+    } = links::given(address).map_err(|_| Failure::not_found())?
+    else {
+        return Err(Failure::not_found());
+    };
+    let (_, Link::Address(address)) = links::on_server(store, canonical, &url, Some(api))? else {
+        return Err(Failure::not_found());
+    };
+    Ok(address)
+}
+
+async fn named_address(
+    store: &Store,
+    address: &Address,
+    api: &str,
+    kind: RecordKind,
+) -> Result<Named> {
+    refuse_versions(&address.query)?;
+    let revision = revision(&address.query)?;
+    let parts: Vec<_> = address.segments.iter().map(String::as_str).collect();
+    let (namespace, slug, rest) = address_parts(&parts)?;
+    let target = if kind == RecordKind::Request {
+        match request_key(&address.query)? {
+            Some(key) => Target::Request(key),
+            None => target(rest)?,
+        }
+    } else {
+        target(rest)?
+    };
+    let item = match (kind, target) {
+        (RecordKind::Task, Target::Task(item))
+        | (RecordKind::Request, Target::Request(item))
+        | (RecordKind::Entry, Target::Knowledge(item))
+        | (RecordKind::File, Target::File(item)) => {
+            link_space(store, namespace, slug, api, kind.group())?;
+            item
+        }
+        (RecordKind::File, Target::TaskFile { task, name }) => {
+            let space = link_space(store, namespace, slug, api, kind.group())?;
+            agent_files::file_id_on_task(&space, &task, &name).await?
+        }
+        _ => return Err(kind.wrong_kind()),
+    };
+    Ok(Named {
+        space: Some(format!("{namespace}/{slug}")),
+        item,
+        revision: revision.filter(|_| kind == RecordKind::Entry),
+    })
+}
+
+const COMPARE: &str = "compare";
+const FILES: &str = "files";
+const FILE_VERSIONS: &str = "file versions";
+const GOALS: &str = "goals";
+const KNOWLEDGE: &str = "knowledge";
+const LINKS: &str = "links";
+const LIVE: &str = "live";
+const REQUEST_QUERY: &str = "request";
+const REQUESTS: &str = "requests";
+const REVISION_QUERY: &str = "r";
+const SETTINGS: &str = "settings";
+const SPACE_SECTIONS: [&str; 7] = [
+    "feed",
+    "files",
+    "goals",
+    "knowledge",
+    "members",
+    "settings",
+    "tasks",
+];
+const TASK_ID_ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
+const TASK_ID_CHARS: usize = 26;
+const TASKS: &str = "tasks";
+const VERSION_QUERY: &str = "v";
+
+fn canonical_key(text: &str, letter: char) -> Option<String> {
+    let (prefix, number) = text.split_once('-')?;
+    let matches = prefix.len() == 1 && prefix.eq_ignore_ascii_case(&letter.to_string());
+    positive(number)
+        .filter(|_| matches)
+        .map(|number| format!("{letter}-{number}"))
+}
+
+fn key_or_uuid(text: &str, letter: char) -> Result<String> {
+    canonical_key(text, letter)
+        .or_else(|| Uuid::parse_str(text).ok().map(|_| text.to_owned()))
+        .ok_or_else(Failure::not_found)
+}
+
+pub(super) fn positive(text: &str) -> Option<i64> {
+    let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits || text.starts_with('0') {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn query_value<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    query
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+pub(super) fn refuse_versions(query: &[(String, String)]) -> Result<()> {
+    if query_value(query, VERSION_QUERY).is_some() {
+        return Err(unsupported(&[FILE_VERSIONS.to_owned()]));
+    }
+    if query_value(query, COMPARE).is_some() {
+        return Err(unsupported(&[COMPARE.to_owned()]));
+    }
+    Ok(())
+}
+
+pub(super) fn request_key(query: &[(String, String)]) -> Result<Option<String>> {
+    query_value(query, REQUEST_QUERY)
+        .map(|text| key_or_uuid(text, 'R'))
+        .transpose()
+}
+
+pub(super) fn revision(query: &[(String, String)]) -> Result<Option<i64>> {
+    query_value(query, REVISION_QUERY)
+        .map(|text| positive(text).ok_or_else(Failure::not_found))
+        .transpose()
+}
+
+pub(super) fn target(rest: &[&str]) -> Result<Target> {
+    Ok(match rest {
+        [] => Target::Space,
+        [section] if SPACE_SECTIONS.contains(section) => Target::Space,
+        [GOALS, ..] => Target::Goal,
+        [TASKS, key] | [TASKS, key, LIVE] => Target::Task(task_key_or_id(key)?),
+        [KNOWLEDGE, segment] => {
+            Target::Knowledge(canonical_key(segment, 'K').unwrap_or_else(|| (*segment).to_owned()))
+        }
+        [KNOWLEDGE, path @ ..] => Target::Knowledge(path.join("/")),
+        [FILES, file] => Target::File(key_or_uuid(file, 'F')?),
+        [FILES, task, name @ ..] => Target::TaskFile {
+            task: canonical_key(task, 'T').ok_or_else(Failure::not_found)?,
+            name: name.join("/"),
+        },
+        [REQUESTS, key] => Target::Request(key_or_uuid(key, 'R')?),
+        _ => return Err(Failure::not_found()),
+    })
+}
+
+fn task_key_or_id(text: &str) -> Result<String> {
+    if let Some(key) = canonical_key(text, 'T') {
+        return Ok(key);
+    }
+    let valid_id = text.len() == TASK_ID_CHARS
+        && matches!(text.as_bytes().first(), Some(b'0'..=b'7'))
+        && text.bytes().all(|byte| TASK_ID_ALPHABET.contains(&byte));
+    valid_id
+        .then(|| text.to_owned())
+        .ok_or_else(Failure::not_found)
+}

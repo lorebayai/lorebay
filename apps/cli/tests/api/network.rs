@@ -1239,16 +1239,40 @@ async fn assert_link_refusals(proxy: &Proxy, space: &str) {
             "other.example:8443",
         ),
     ] {
-        let refused = proxy.server.run(&["open", &link, "--json"]).await;
-        assert_eq!(refused.status.code(), Some(3));
-        assert!(refused.stdout.is_empty());
-        let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
-        assert_eq!(error["code"], "cli.login_required");
+        for mut command in [
+            vec!["open"],
+            vec!["request", "approve"],
+            vec!["task", "show"],
+        ] {
+            command.extend([link.as_str(), "--json"]);
+            let refused = proxy.server.run(&command).await;
+            assert_eq!(refused.status.code(), Some(3));
+            assert!(refused.stdout.is_empty());
+            let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
+            assert_eq!(error["code"], "cli.login_required");
+            assert_eq!(
+                error["detail"],
+                format!(
+                    "This link is for {host}, and this CLI is signed in to {signed_in}. Run lorebay login --server {host} first."
+                )
+            );
+        }
+    }
+    let base = format!("{}/team/{space}", proxy.url);
+    for (group, verb, link, noun) in [
+        (
+            "request",
+            "approve",
+            format!("{}/t/9kd3mx2q", proxy.url),
+            "a request",
+        ),
+        ("task", "show", format!("{base}/requests/R-1"), "a task"),
+    ] {
+        let refused = proxy.server.run(&[group, verb, &link, "--json"]).await;
+        assert_usage(&refused);
         assert_eq!(
-            error["detail"],
-            format!(
-                "This link is for {host}, and this CLI is signed in to {signed_in}. Run lorebay login --server {host} first."
-            )
+            serde_json::from_slice::<Value>(&refused.stderr).unwrap()["detail"],
+            format!("This command takes {noun}. Give its key, ID, address or short link.")
         );
     }
     assert_local_link_answers(proxy, space).await;
@@ -1257,6 +1281,18 @@ async fn assert_link_refusals(proxy: &Proxy, space: &str) {
 #[expect(clippy::unwrap_used, reason = "The scenario reads the refusals' JSON.")]
 async fn assert_local_link_answers(proxy: &Proxy, space: &str) {
     let base = format!("{}/team/{space}", proxy.url);
+    let conflict = proxy
+        .server
+        .run(&[
+            "task",
+            "show",
+            &format!("{base}/tasks/T-1"),
+            "--space",
+            space,
+            "--json",
+        ])
+        .await;
+    assert_usage(&conflict);
     for link in [
         format!("{base}/tasks/T-1#x"),
         "not a link".to_owned(),

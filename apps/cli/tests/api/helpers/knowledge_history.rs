@@ -1,5 +1,6 @@
 use crate::helpers::done_body;
 use crate::helpers::{list_items, next_command, output_args};
+use reqwest::Url;
 use serde_json::{Value, json};
 
 use super::{
@@ -371,6 +372,22 @@ pub async fn assert_prior_knowledge_version(
         .await;
     assert_success(&prior);
     assert!(prior.stderr.is_empty());
+    let mut address = Url::parse(&format!("{}/team/{space}/knowledge", server.url)).unwrap();
+    let path = original["path"].as_str().unwrap();
+    address.path_segments_mut().unwrap().extend(path.split('/'));
+    address.set_query(Some("r=1"));
+    let args = ["knowledge", "show", address.as_str()];
+    let linked = server.run(&args).await;
+    assert_success(&linked);
+    assert_eq!(linked.stdout, prior.stdout);
+    let mut conflict = args.to_vec();
+    conflict.extend(["--version", "2", "--json"]);
+    let refused = server.run(&conflict).await;
+    assert_usage(&refused);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&refused.stderr).unwrap()["detail"],
+        "The link names version 1, and --version names 2."
+    );
     let text = String::from_utf8(prior.stdout).unwrap();
     assert!(text.contains("Summary: Old\\n\\t\\u{1b}[31m\n"));
     assert!(text.contains("Content: # Old\n\t**raw**\\r\\u{1b}[31m\n"));

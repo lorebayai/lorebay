@@ -109,7 +109,9 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(body(&shown), expected);
     assert_eq!(body(&shown)["files"].as_array().unwrap().len(), 3);
     let id = expected["task_id"].as_str().unwrap();
+    let address = format!("{}/team/{space}/tasks/T-1", server.url);
     for args in [
+        vec!["task", "show", &address],
         vec!["task", "show", id, "--space", &space],
         vec!["task", "show", "#T-1", "--space", &space],
         vec![
@@ -122,7 +124,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     ] {
         let read = server.run(&output_args("json", &args)).await;
         assert_success(&read);
-        assert_eq!(body(&read), expected);
+        assert_eq!(read.stdout, shown.stdout);
     }
     let another = create(&server, "Another").await;
     assert_task_error(
@@ -137,7 +139,6 @@ async fn task_show_prints_result_task_id_and_agent_files() {
         .await;
     assert_success(&human);
     assert!(human.stderr.is_empty());
-    let id = expected["task_id"].as_str().unwrap();
     let started = human_time(&expected["started_at"]);
     let last_activity = human_time(&expected["last_activity_at"]);
     let agent_files = &expected["files"];
@@ -707,6 +708,8 @@ async fn assert_hidden_tasks(server: &Server, space: &str, key: &str, mode: &str
         vec!["task", "outline", key, "--space", space],
         vec!["task", "history", key, "--space", space],
         vec!["open", &address],
+        vec!["task", "show", &address],
+        vec!["task", "show", &format!("{}/t/9kd3mx2q", server.url)],
     ] {
         arguments.extend(output_args(mode, &[]));
         assert_task_error(

@@ -16,6 +16,7 @@ use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::output::{Field, Fields, Outcome};
 
+use super::records::{self, RecordKind};
 use super::{display_field, display_value};
 
 pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outcome> {
@@ -25,7 +26,8 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
         to,
         replace,
     } = command;
-    let (space, file) = Space::item(store, space.as_deref(), &file, FILE_GROUP)?;
+    let named = records::named(store, space.as_deref(), &file, RecordKind::File).await?;
+    let (space, file) = Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP)?;
     if !to.is_dir() {
         return Err(Failure::local(
             CLI_USAGE,
@@ -58,6 +60,11 @@ pub(super) async fn read(space: &Space, file: &str) -> Result<Outcome> {
 }
 
 pub(super) async fn read_on_task(space: &Space, task: &str, name: &str) -> Result<Outcome> {
+    let id = file_id_on_task(space, task, name).await?;
+    read(space, &id).await
+}
+
+pub(super) async fn file_id_on_task(space: &Space, task: &str, name: &str) -> Result<String> {
     let filter = form_urlencoded::Serializer::new(String::new())
         .append_pair("name", &format!("{task}/{name}"))
         .finish();
@@ -65,14 +72,13 @@ pub(super) async fn read_on_task(space: &Space, task: &str, name: &str) -> Resul
     let page = Http::new()?
         .authorized(&space.session, Method::GET, &path, None)
         .await?;
-    let id = page["items"]
+    page["items"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|group| group["task"]["key"] == task)
         .find_map(|group| group["files"][0]["id"].as_str().map(str::to_owned))
-        .ok_or_else(Failure::not_found)?;
-    read(space, &id).await
+        .ok_or_else(Failure::not_found)
 }
 
 const FILES: &str = "files";

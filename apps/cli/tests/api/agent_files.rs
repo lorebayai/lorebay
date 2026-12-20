@@ -105,10 +105,14 @@ async fn assert_download_refusals(server: &Server, space: &str, key: &str, direc
 async fn assert_download_targets(server: &Server, space: &str, file: &Value, directory: &Path) {
     let key = file["key"].as_str().unwrap();
     let name = file["file_name"].as_str().unwrap();
+    let credentials = server.credentials();
+    let web = credentials["bases"]["web"].as_str().unwrap();
     for (index, target) in [
         key,
         file["id"].as_str().unwrap(),
         &format!("team/{space}#{key}"),
+        &format!("{web}/team/{space}/files/{key}"),
+        &format!("{web}/team/{space}/files/T-1/{name}"),
     ]
     .into_iter()
     .enumerate()
@@ -123,7 +127,7 @@ async fn assert_download_targets(server: &Server, space: &str, file: &Value, dir
             destination.to_str().unwrap(),
             "--json",
         ];
-        if index != 2 {
+        if index < 2 {
             arguments.extend(["--space", space]);
         }
         let output = server.run(&arguments).await;
