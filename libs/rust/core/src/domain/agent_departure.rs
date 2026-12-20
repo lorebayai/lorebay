@@ -966,7 +966,8 @@ impl SpaceDeparture {
             .build()
             .open_for_agents(&agents, &[space])
             .await?;
-        let (tasks, cascaded) = cascade_departure_tasks(transaction, tasks, &agents).await?;
+        let (tasks, cascaded) =
+            cascade_departure_tasks(transaction, tasks, &agents, |id, _| id == space).await?;
         let (requests, host_joins): (Vec<_>, Vec<_>) = PersonRequestRepository::builder()
             .connection(transaction)
             .build()
@@ -978,12 +979,8 @@ impl SpaceDeparture {
         let holds = RequestHoldRepository::builder()
             .connection(transaction)
             .build()
-            .for_requests(&ids)
-            .await?
-            .into_iter()
-            .filter(|hold| hold.state == "held")
-            .map(|hold| (hold.request_id, hold))
-            .collect();
+            .active_for_requests(&ids)
+            .await?;
         Ok(Self {
             space,
             rows: DepartureRows {

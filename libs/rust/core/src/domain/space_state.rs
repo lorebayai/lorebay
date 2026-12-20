@@ -7,6 +7,7 @@ use crate::{SpaceAccessError, SpaceRole, Write, WriteOperation, lock_tenant_for_
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum ArchiveRule {
+    Allowed,
     OwnerOnly,
     Private,
     Refuse,
@@ -41,20 +42,32 @@ pub async fn open_space(
             .to_string(),
     };
     lock_tenant_for_write(write.transaction(), &tenant).await?;
-    let space = spaces
-        .by_id(&id)
-        .await?
-        .filter(|space| Some(space.tenant_id) == stored_id(&tenant))
-        .ok_or(SpaceAccessError::NotFound)?;
-    write.check_space(&id)?;
+    let space = spaces.by_id(&id).await?.ok_or(SpaceAccessError::NotFound)?;
+    open_locked_space(write, &tenant, &space, entry)?;
+    Ok(space)
+}
+
+/// Checks a space loaded under a tenant lock that excludes archive and restore.
+pub(super) fn open_locked_space(
+    write: &Write<'_>,
+    tenant: &str,
+    space: &space::Model,
+    entry: SpaceEntry,
+) -> Result<(), SpaceAccessError> {
+    if Some(space.tenant_id) != stored_id(tenant) {
+        return Err(SpaceAccessError::NotFound);
+    }
+    write.check_space(&space.id.to_string())?;
     if matches!(entry, SpaceEntry::Target(_) | SpaceEntry::Private(_)) {
-        write.check_planned_space(space_id)?;
+        write.check_planned_space(space.id)?;
     }
     if space.state == "archived" && !allows_archived(write.current_operation(), entry) {
-        return Err(SpaceAccessError::Archived { space: space.name });
+        return Err(SpaceAccessError::Archived {
+            space: space.name.clone(),
+        });
     }
-    write.mark_space_open(space_id)?;
-    Ok(space)
+    write.mark_space_open(space.id)?;
+    Ok(())
 }
 
 pub(super) async fn open_job_space(
@@ -105,6 +118,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | MarkUnusedAgentSignIn
         | RemovePerson
         | RestoreSpace => ArchiveRule::Through,
+        // The tenant cap governs archived memberships because the effective Owner can restore.
+        ChangeSpaceRoleCap => ArchiveRule::Allowed,
         DeleteAgentFile => ArchiveRule::OwnerOnly,
         ApprovePersonalContextProposal
         | DeclinePersonalContextProposal
@@ -182,6 +197,6 @@ const fn allows_archived(operation: Option<WriteOperation>, entry: SpaceEntry) -
                 )
         }
         ArchiveRule::Refuse => false,
-        ArchiveRule::Through => true,
+        ArchiveRule::Allowed | ArchiveRule::Through => true,
     }
 }

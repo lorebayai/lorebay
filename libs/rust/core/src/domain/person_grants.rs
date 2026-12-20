@@ -60,7 +60,7 @@ pub async fn change_person_grants(
     id: &str,
     changes: PersonGrantChanges,
 ) -> Result<Person, PersonError> {
-    write.begin_person_host_change(tenant, id)?;
+    write.begin_person_host_change(WriteOperation::ChangePersonGrants, tenant, id)?;
     if kind == TenantKind::Personal {
         return Err(PersonError::InvalidGrants);
     }

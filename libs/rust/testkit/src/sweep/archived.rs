@@ -586,6 +586,7 @@ macro_rules! __archived_write_cases {
             ChangeProfile => Unscoped("operates outside a single space"),
             ChangeQuietFlags => Refused(Library("tenants archive scenario")),
             ChangeSpace => Refused(Case("archived_ChangeSpace")),
+            ChangeSpaceRoleCap => Allowed(Library("change_space_role_cap_updates_archived_memberships")),
             ChangeTask => Refused(Case("archived_change_task")),
             ChangeTenant => Unscoped("operates outside a single space"),
             ClaimTask => Refused(Case("archived_claim_task")),

@@ -1991,6 +1991,7 @@ impl Write<'_> {
 
     pub(crate) fn begin_person_host_change(
         &mut self,
+        operation: WriteOperation,
         tenant: &str,
         person: &str,
     ) -> InterfaceResult<()> {
@@ -2013,9 +2014,10 @@ impl Write<'_> {
                 })
         });
         if joint || unchanged {
+            self.current_operation = Some(operation);
             Ok(())
         } else {
-            self.begin_server_operation_as(WriteOperation::ChangePersonGrants)?;
+            self.begin_server_operation_as(operation)?;
             self.check_tenant(tenant)
         }
     }

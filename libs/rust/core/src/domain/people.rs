@@ -377,7 +377,7 @@ pub async fn remove_person(
     tenant: &str,
     id: &str,
 ) -> Result<Person, PersonError> {
-    write.begin_server_operation()?;
+    write.begin_server_operation_as(WriteOperation::RemovePerson)?;
     remove_person_in_tenant(write, tenant, id, Departure::Removed).await
 }
 

@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::agent_departure::SpaceDeparture;
 use super::space_access::{AuthorizedSpace, SpaceRole, check_space};
-use super::spaces::{Space, SpaceError, build_space, name_for};
+use super::spaces::{Space, SpaceError, build_space, person_for};
 use super::stored::{require_stored_id, stored_time};
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, SpaceRepository};
@@ -144,7 +144,7 @@ async fn read_result(
     caller: &Caller,
     space: AuthorizedSpace,
 ) -> Result<Space, SpaceError> {
-    let person = name_for(write.handle(), caller).await?;
+    let person = person_for(write.handle(), caller).await?;
     build_space(
         write.transaction(),
         write.state().settings(),
