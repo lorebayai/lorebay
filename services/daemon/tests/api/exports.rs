@@ -1,6 +1,6 @@
 use std::io::{Cursor, Read};
 
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{Method, RequestBuilder, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -31,6 +31,7 @@ async fn create_export_saves_space_zip_for_owner() {
         .collect::<Vec<_>>();
     let (knowledge, task, file) = seed_export(&server, &owner, &agent, &data).await;
     let requests = seed_requests(&server, &owner, (&agent, &task)).await;
+    archive_export_space(&server, &owner).await;
 
     let exports = namespace_path("/exports");
     let body = json!({"space":SPACE});
@@ -87,6 +88,19 @@ async fn create_export_saves_space_zip_for_owner() {
     );
     assert_namespace_request_in_zip(&server, &owner, &browser, &requests.0).await;
     server.stop().await;
+}
+
+async fn archive_export_space(server: &Server, owner: &Value) {
+    let path = format!("{}/archive", namespace_space_path(SPACE));
+    let space = record(
+        server,
+        owner,
+        (Method::POST, &path),
+        json!({"confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(space["state"], "archived");
 }
 
 async fn assert_namespace_request_in_zip(
@@ -317,6 +331,11 @@ fn assert_zip(
     assert_eq!(manifest["scope"], "space");
     let space = &manifest["spaces"][0];
     assert_eq!(space["slug"], SPACE);
+    assert!(
+        ["state", "archived_by", "archived_at"]
+            .iter()
+            .all(|field| space.get(field).is_none())
+    );
     let entries = space["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["id"], knowledge["id"]);
@@ -355,12 +374,16 @@ fn assert_zip(
         format!("files/{}/v1/report.bin", task["key"].as_str().unwrap())
     );
     assert_eq!(entry(&mut zip, file_item["path"].as_str().unwrap()), data);
+    assert_private_text_excluded(&mut zip);
+}
+
+fn assert_private_text_excluded(zip: &mut ZipArchive<Cursor<&[u8]>>) {
     let paths = zip
         .file_names()
         .map(|path| path.unwrap().into_owned())
         .collect::<Vec<_>>();
     for path in paths {
-        let bytes = entry(&mut zip, &path);
+        let bytes = entry(zip, &path);
         for private in [CONTEXT, PROPOSAL] {
             assert!(
                 !bytes
@@ -374,11 +397,17 @@ fn assert_zip(
 
 fn assert_approval(zip: &mut ZipArchive<Cursor<&[u8]>>, space: &Value, approval: &Value) {
     let (data, markdown) = exported_request(zip, space, approval);
+    assert_eq!(data["status"], "withdrawn");
     assert_eq!(
-        (data["values"].clone(), markdown.as_str()),
-        (
-            json!([{"name": "Version", "value": "1.2.3"}]),
-            "# Ship the release\n\nStatus: pending\n\n- Version: 1.2.3\n\n"
+        data["values"],
+        json!([{"name": "Version", "value": "1.2.3"}])
+    );
+    let by = data["decided_by"].as_str().unwrap();
+    let at = DateTime::parse_from_rfc3339(data["decided_at"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        markdown,
+        format!(
+            "# Ship the release\n\nStatus: withdrawn\n\n- Version: 1.2.3\n\nDecided by {by} at {at}.\n"
         )
     );
 }
