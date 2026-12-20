@@ -4,8 +4,9 @@ use std::sync::{Arc, OnceLock};
 use axum::extract::FromRef;
 use chrono::{DateTime, Utc};
 use lorebay_auth::{
-    AccountInbound, AuthState, NewAccount, PasswordSet, PreparedPassword, default_account_store,
-    delete_account, prepare_password, set_password_in,
+    AccountInbound, AuthState, NewAccount, NewSetupLink, OrgRole, PasswordSet, PreparedPassword,
+    SetupLinkGiven, SignUpMode, create_setup_link, default_account_store, delete_account,
+    prepare_password, set_password_in,
 };
 use lorebay_server::{Server, ServerBuilder, ServerConfig};
 use lorebay_types::Secret;
@@ -101,6 +102,158 @@ async fn password_sign_in_succeeds_when_host_supplies_default_account_store() {
     assert_eq!(session["outcome"], "done");
     assert_eq!(session["session"]["method"], "password");
     stop(fixture, serving).await;
+}
+
+#[tokio::test]
+async fn setup_link_creates_a_database_account() {
+    let (fixture, serving, internal, auth) = start(|builder, config| {
+        assert_eq!(config.identity.sign_up, SignUpMode::InviteOnly);
+        builder
+    })
+    .await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    let link = give_link(&auth, None).await;
+    let invited =
+        signed_up(sign_up(&client, internal, &link, "ren", "réne@example.com").await).await;
+    let repeated = sign_up(&client, internal, &link, "ren-again", "new@example.com").await;
+    assert_problem(repeated, StatusCode::CONFLICT, "setup_link.ended").await;
+
+    create_account(&auth).await;
+    let other = sign_in(&client, internal, "alice", PASSWORD, 1)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let refused = accept_link(&client, internal, &other, &link).await;
+    assert_problem(refused, StatusCode::NOT_FOUND, "not_found.generic").await;
+    assert_joined(accept_link(&client, internal, &invited, &link).await, "ren").await;
+    assert_signed_in(sign_in(&client, internal, "ren", PASSWORD, 1).await);
+    failed(sign_in(&client, internal, "réne@example.com", PASSWORD, 1).await).await;
+
+    check_addressed_sign_up(&auth, &client, internal).await;
+    stop(fixture, serving).await;
+}
+
+async fn check_addressed_sign_up(auth: &AuthState, client: &Client, internal: SocketAddr) {
+    let named = give_link(auth, Some("Réne@example.com".into())).await;
+    let wrong = sign_up(client, internal, &named, "rene", "other@example.com").await;
+    assert_problem(wrong, StatusCode::FORBIDDEN, "sign_up.not_allowed").await;
+    let invited = signed_up(
+        sign_up(
+            client,
+            internal,
+            &named,
+            "rene",
+            " Re\u{301}NE@EXAMPLE.COM ",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(invited["email"], "réne@example.com");
+    assert_signed_in(sign_in(client, internal, "RE\u{301}NE@example.com", PASSWORD, 1).await);
+    assert_joined(
+        accept_link(client, internal, &invited, &named).await,
+        "rene",
+    )
+    .await;
+
+    let duplicate = give_link(auth, None).await;
+    let response = sign_up(client, internal, &duplicate, "ren-next", "réne@example.com").await;
+    let body = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(body["errors"][0]["field"], "email");
+    assert_eq!(
+        body["errors"][0]["detail"],
+        "An account already uses this address."
+    );
+}
+
+async fn give_link(auth: &AuthState, email: Option<String>) -> SetupLinkGiven {
+    create_setup_link(
+        auth,
+        NewSetupLink::builder()
+            .tenant_id(Uuid::parse_str(auth.org_tenant.get().unwrap()).unwrap())
+            .role(OrgRole::Member)
+            .email(email)
+            .build(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn sign_up(
+    client: &Client,
+    internal: SocketAddr,
+    link: &SetupLinkGiven,
+    username: &str,
+    email: &str,
+) -> Response {
+    client
+        .post(format!("http://{internal}/v1/me/account"))
+        .header("Lorebay-Client-Address", "192.0.2.1")
+        .header("Lorebay-Device", SESSION_DEVICE)
+        .json(&json!({
+            "code": link.code,
+            "email": email,
+            "name": "Ren Park",
+            "password": Secret::from(PASSWORD),
+            "time_zone": "Asia/Seoul",
+            "username": username
+        }))
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn signed_up(response: Response) -> Value {
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(body["outcome"], "done");
+    assert_eq!(body["email_confirmation"], "not_needed");
+    assert_eq!(body["session"]["method"], "password");
+    assert_eq!(body["sign_up"].as_str().unwrap().len(), 43);
+    for field in ["access_token", "refresh_token", "expires_at"] {
+        assert!(
+            body[field].as_str().is_some_and(|value| !value.is_empty()),
+            "{field}"
+        );
+    }
+    body
+}
+
+async fn accept_link(
+    client: &Client,
+    internal: SocketAddr,
+    session: &Value,
+    link: &SetupLinkGiven,
+) -> Response {
+    client
+        .post(format!("http://{internal}/v1/namespaces/team/people"))
+        .bearer_auth(session["access_token"].as_str().unwrap())
+        .json(&json!({"setup_link":link.id, "revision":link.revision, "code":link.code}))
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn assert_joined(response: Response, username: &str) {
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["person"]["username"],
+        username
+    );
+}
+
+async fn assert_problem(response: Response, status: StatusCode, code: &str) -> Value {
+    assert_eq!(response.status(), status);
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(body["code"], code);
+    body
 }
 
 async fn start(

@@ -64,6 +64,7 @@ fn setup_link() -> TableCreateStatement {
         .col(integer(SetupLink::Revision))
         .col(timestamp_with_time_zone(SetupLink::ExpiresAt))
         .col(timestamp_with_time_zone_null(SetupLink::UsedAt))
+        .col(uuid_null(SetupLink::SignedUpAccountId))
         .col(timestamp_with_time_zone(SetupLink::CreatedAt))
         .col(timestamp_with_time_zone(SetupLink::UpdatedAt))
         .index(

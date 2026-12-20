@@ -13,9 +13,9 @@ people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
 (`setup_link`+`revision`; email/code). `session_routes()` exports Internal
 username acceptance, refresh and setup-link reads under `sign_in`; code reads
-need no caller. `create_session_route()` supplies Internal `POST /me/sessions`
-for `password`/`hosted`. Hosted sign-in reuses a live session or records an
-outside bearer. First use needs timed `amr` or `auth_time` within 24h past or 60s ahead.
+need no caller. `create_session_route()` serves Internal `POST /me/sessions` for `password`/`hosted`.
+`create_account_route()` serves Internal `POST /me/account`, which creates a database account and session from a live setup link.
+Hosted sign-in reuses a live session or records an outside bearer. First use needs timed `amr` or `auth_time` within 24h past or 60s ahead.
 Session verification exposes the immutable `Verified.qualifying_sign_in` recorded at password sign-in or mapped from the issuer's first-use claims. Session list/end method routers mount on both listeners.
 `consent_request_routes()` exports Internal-only consent reads. Hosts mount `link_routes()` on both Web API listeners under `short_links`.
 `consent_decision_route()` supplies the consent POST at

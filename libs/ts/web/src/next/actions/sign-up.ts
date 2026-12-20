@@ -279,6 +279,7 @@ export async function signUpAction(
           password: input.password,
           username: input.username,
           timeZone: input.time_zone,
+          next: nextPath,
           ...(botCheck && { botCheck }),
           ...(input.replaces && { replaces: input.replaces }),
         },

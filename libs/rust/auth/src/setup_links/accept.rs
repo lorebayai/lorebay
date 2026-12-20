@@ -348,6 +348,9 @@ fn check_offer(
     account: &account::Model,
     now: DateTime<Utc>,
 ) -> Result<(), SetupLinkError> {
+    if link.signed_up_account_id.is_some_and(|id| id != account.id) {
+        return Err(SetupLinkError::NotFound);
+    }
     if link.used_at.is_some() || link.expires_at <= now {
         return Err(SetupLinkError::Ended);
     }

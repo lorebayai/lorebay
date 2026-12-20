@@ -30,6 +30,7 @@ use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
 use crate::entity::{account, session};
 use crate::fresh_sign_in::{FreshProof, bind_challenge};
+use crate::hosted::DeviceHeaders;
 use crate::inbound::{AccountEvent, AccountEventKind, InboundError, append_account_event};
 use crate::rate_limit::{RateLimitError, reset_rate_limit};
 use crate::repository::account::AccountRepository;
@@ -181,17 +182,27 @@ pub(crate) async fn create_password_session(
             .map_err(|error| map_attempt_error(state, error))?;
 
     let transaction = state.database.begin_write().await?;
-    let outcome = write_session_and_device(state, &transaction, account_id, &input)
-        .await
-        .map(|created| {
-            let record = account_scoped_record(
-                WriteOperation::CreateSession,
-                account_id,
-                "session",
-                created.session_id,
-            );
-            PreparedWrite::records(created, vec![record])
-        });
+    let device = DeviceHeaders::builder()
+        .device_id(input.device_id)
+        .client_agent(input.client_agent)
+        .build();
+    let outcome = write_session_and_device(
+        state,
+        &transaction,
+        account_id,
+        &device,
+        input.fresh_challenge.as_ref(),
+    )
+    .await
+    .map(|created| {
+        let record = account_scoped_record(
+            WriteOperation::CreateSession,
+            account_id,
+            "session",
+            created.session_id,
+        );
+        PreparedWrite::records(created, vec![record])
+    });
     let created = finish_write(&state.library, transaction, outcome, "session creation").await?;
     reset_rate_limit(state.identity.rate_limits.as_ref(), &address_key)
         .await
@@ -211,11 +222,12 @@ fn map_attempt_error(state: &AuthState, error: PasswordAttemptError) -> SessionE
     }
 }
 
-async fn write_session_and_device(
+pub(crate) async fn write_session_and_device(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,
-    input: &PasswordSessionInput<'_>,
+    headers: &DeviceHeaders<'_>,
+    challenge: Option<&Secret<&str>>,
 ) -> Result<SessionCreated, SessionError> {
     let accounts = AccountRepository::builder().connection(transaction).build();
     let account = accounts
@@ -228,8 +240,8 @@ async fn write_session_and_device(
     let session_id = primary_key();
     let device = DeviceSignIn::builder()
         .account_id(account.id)
-        .device_id(input.device_id)
-        .client_agent(input.client_agent)
+        .device_id(headers.device_id)
+        .client_agent(headers.client_agent)
         .signed_in_at(signed_in_at)
         .build();
     let (device_hash, new_device) = record_device(transaction, &device).await?;
@@ -238,7 +250,7 @@ async fn write_session_and_device(
         transaction,
         &state.identity.hash_key,
         account.id,
-        input.fresh_challenge.as_ref(),
+        challenge,
         FreshProof::Password(signed_in_at.timestamp()),
     )
     .await?;
@@ -255,7 +267,7 @@ async fn write_session_and_device(
         .account_id(account.id)
         .operation("CreateSession")
         .kind(AccountEventKind::SignedIn)
-        .metadata(sign_in_metadata(&account, new_device, input.client_agent))
+        .metadata(sign_in_metadata(&account, new_device, headers.client_agent))
         .occurred_at(created.signed_in_at.0)
         .build();
     append_account_event(&state.library, transaction, event).await?;

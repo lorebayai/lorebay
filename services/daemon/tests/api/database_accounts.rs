@@ -1,7 +1,15 @@
-use reqwest::{Method, StatusCode};
-use serde_json::{Value, json};
+use std::time::Duration;
 
-use crate::helpers::{Server, assert_problem};
+use chrono::{TimeDelta, Utc};
+use lorebay_types::{HashKey, Secret};
+use reqwest::{Method, Response, StatusCode};
+use sea_orm::sea_query::{Alias, Expr, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
+use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
+
+use crate::helpers::{DEVICE_A, Server, assert_problem};
 
 #[tokio::test]
 async fn database_accounts_are_the_store_without_a_users_file() {
@@ -61,11 +69,237 @@ async fn recovery_needs_an_email_notifier() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn sign_up_follows_the_sign_up_policy() {
+    let open = start("open").await;
+    for code in [None, Some(&Secret::from("unknown-setup-code".to_owned()))] {
+        assert_problem(
+            create_account(&open, code).await,
+            StatusCode::FORBIDDEN,
+            "sign_up.not_allowed",
+        )
+        .await;
+    }
+    open.stop().await;
+
+    let closed = start("closed").await;
+    let link = seed_link(&closed, "team").await;
+    assert_problem(
+        create_account(&closed, Some(&link.code)).await,
+        StatusCode::FORBIDDEN,
+        "sign_up.not_allowed",
+    )
+    .await;
+    closed.stop().await;
+}
+
+#[tokio::test]
+async fn profile_change_renames_username_on_database_accounts() {
+    let server = start("invite_only").await;
+    let team = seed_link(&server, "team").await;
+    let session = create_account(&server, Some(&team.code)).await;
+    assert_eq!(session.status(), StatusCode::CREATED);
+    let session: Value = session.json().await.unwrap();
+    let token = session["access_token"].as_str().unwrap();
+    seed_org(&server).await;
+    let studio = seed_link(&server, "studio").await;
+    for (org, link) in [("team", team), ("studio", studio)] {
+        let response = server
+            .internal(
+                Method::POST,
+                &format!("/v1/namespaces/{org}/people"),
+                "127.0.0.1",
+            )
+            .bearer_auth(token)
+            .json(&json!({"setup_link":link.id, "revision":1, "code":link.code}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+    let before = read_account(&server, token, "/v1/namespaces").await;
+    let personal = before["items"][0]["id"].clone();
+    assert_eq!(before["items"][0]["slug"], "ren");
+
+    let change = json!({"name":"Ren Park", "username":"ren-park", "time_zone":"Asia/Seoul"});
+    let changed = change_profile(&server, token, &change).await;
+    assert_eq!(changed["outcome"], "done");
+    let profile = read_account(&server, token, "/v1/me/profile").await;
+    for field in ["name", "username", "time_zone"] {
+        assert_eq!(profile[field], change[field]);
+    }
+    let namespaces = read_account(&server, token, "/v1/namespaces").await;
+    assert_eq!(namespaces["items"][0]["id"], personal);
+    assert_eq!(namespaces["items"][0]["slug"], "ren-park");
+    for org in ["team", "studio"] {
+        assert_renamed_person(&server, token, org).await;
+    }
+    assert_eq!(change_profile(&server, token, &change).await, changed);
+    assert_eq!(
+        read_account(&server, token, "/v1/me/profile").await,
+        profile
+    );
+    server.stop().await;
+}
+
+async fn create_account(server: &Server, code: Option<&Secret<String>>) -> Response {
+    let mut body = json!({
+        "name":"Ren",
+        "username":"ren",
+        "email":"ren@example.com",
+        "password":Secret::from("password for the fixture"),
+        "time_zone":"UTC"
+    });
+    if let Some(code) = code {
+        body["code"] = json!(code);
+    }
+    server
+        .internal(Method::POST, "/v1/me/account", "127.0.0.1")
+        .header("Lorebay-Device", DEVICE_A)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+struct TestLink {
+    id: Uuid,
+    code: Secret<String>,
+}
+
+// The daemon exposes acceptance but has no endpoint for issuing an org's link.
+async fn seed_link(server: &Server, org: &str) -> TestLink {
+    use sea_orm::ExprTrait as _;
+
+    let database = server.open_database().await;
+    let id = Uuid::now_v7();
+    let code = Secret::from(Uuid::now_v7().to_string());
+    let key = HashKey::from_hex(Server::TEST_HASH_KEY).unwrap();
+    let now = Utc::now().fixed_offset();
+    let values = Query::select()
+        .expr(Expr::val(id))
+        .column(Alias::new("id"))
+        .expr(Expr::val("member"))
+        .expr(Expr::val(key.keyed_hash("setup-link", code.expose())))
+        .expr(Expr::val(1))
+        .expr(Expr::val(now + TimeDelta::hours(1)))
+        .expr(Expr::val(now))
+        .expr(Expr::val(now))
+        .from(Alias::new("space_tenant"))
+        .and_where(Expr::col(Alias::new("slug")).eq(org))
+        .to_owned();
+    let insert = Query::insert()
+        .into_table(Alias::new("setup_link"))
+        .columns(
+            [
+                "id",
+                "tenant_id",
+                "role",
+                "code_hash",
+                "revision",
+                "expires_at",
+                "created_at",
+                "updated_at",
+            ]
+            .map(Alias::new),
+        )
+        .select_from(values)
+        .unwrap()
+        .to_owned();
+    assert_eq!(database.execute(&insert).await.unwrap().rows_affected(), 1);
+    database.close().await.unwrap();
+    TestLink { id, code }
+}
+
+// The standalone server bootstraps one org. A second fixture org exercises propagation.
+async fn seed_org(server: &Server) {
+    let database = server.open_database().await;
+    let transaction = database.begin().await.unwrap();
+    let id = Uuid::now_v7();
+    transaction
+        .execute(
+            &Query::insert()
+                .into_table(Alias::new("space_tenant"))
+                .columns(["id", "name", "slug", "created_at"].map(Alias::new))
+                .values_panic([
+                    id.into(),
+                    "Studio".into(),
+                    "studio".into(),
+                    Utc::now().fixed_offset().into(),
+                ])
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    transaction
+        .execute(
+            &Query::insert()
+                .into_table(Alias::new("space_tenant_slug"))
+                .columns(["slug", "tenant_id"].map(Alias::new))
+                .values_panic(["studio".into(), id.into()])
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    database.close().await.unwrap();
+}
+
+async fn change_profile(server: &Server, token: &str, change: &Value) -> Value {
+    server
+        .internal(Method::PATCH, "/v1/me/profile", "127.0.0.1")
+        .bearer_auth(token)
+        .json(change)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+async fn read_account(server: &Server, token: &str, path: &str) -> Value {
+    server
+        .internal(Method::GET, path, "127.0.0.1")
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+async fn assert_renamed_person(server: &Server, token: &str, org: &str) {
+    let path = format!("/v1/namespaces/{org}/people");
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let people = read_account(server, token, &path).await;
+            if people["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|person| person["username"] == "ren-park" && person["name"] == "Ren Park")
+            {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
 async fn start(policy: &str) -> Server {
     Server::configured(|config| {
         config.as_object_mut().unwrap().remove("users_file");
         config["server_admins"] = json!([]);
         config["identity"]["sign_up"] = json!(policy);
+        config["release"]["sign_up"] = json!(true);
     })
     .await
 }

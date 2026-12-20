@@ -211,6 +211,7 @@ fn new_link(
         revision: Set(1),
         expires_at: Set(expires_at.fixed_offset()),
         used_at: Set(None),
+        signed_up_account_id: Set(None),
         created_at: Set(now.fixed_offset()),
         updated_at: Set(now.fixed_offset()),
     }

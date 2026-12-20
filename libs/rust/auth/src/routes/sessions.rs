@@ -180,14 +180,7 @@ pub(crate) async fn create(
     headers: HeaderMap,
     request: Request,
 ) -> Result<Response, AuthProblem> {
-    let device = DeviceHeaders::builder()
-        .device_id(device_header(&headers)?)
-        .client_agent(
-            headers
-                .get(CLIENT_AGENT_HEADER)
-                .and_then(|value| value.to_str().ok()),
-        )
-        .build();
+    let device = device_headers(&headers)?;
     let request: CreateSessionRequest = read_json(request, &state).await?;
     let fresh_challenge = request
         .fresh_challenge
@@ -339,6 +332,17 @@ fn parse_fresh_challenge(value: &Secret<Value>) -> Result<Secret<&str>, AuthProb
 
 fn unaccepted_field(field: &str) -> AuthProblem {
     field_problem(field, "invalid", format!("`{field}` is not accepted.")).into()
+}
+
+pub(super) fn device_headers(headers: &HeaderMap) -> Result<DeviceHeaders<'_>, AuthProblem> {
+    Ok(DeviceHeaders::builder()
+        .device_id(device_header(headers)?)
+        .client_agent(
+            headers
+                .get(CLIENT_AGENT_HEADER)
+                .and_then(|value| value.to_str().ok()),
+        )
+        .build())
 }
 
 fn device_header(headers: &HeaderMap) -> Result<&str, AuthProblem> {

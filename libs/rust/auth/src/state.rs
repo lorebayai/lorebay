@@ -12,7 +12,7 @@ use lorebay_types::{Bases, Clock, Parts, retention_cutoff_millis};
 use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
-use crate::{AccountStore, Config, Identity, SignUpPolicy, TokenVerifier};
+use crate::{AccountStore, BotCheck, Config, Identity, NoBotCheck, SignUpPolicy, TokenVerifier};
 
 /// Holds the bootstrap org's ID once startup has made or found it.
 #[derive(Clone, Debug, Default)]
@@ -76,6 +76,8 @@ pub struct AuthState {
     pub identity: Arc<Identity>,
     pub token_verifier: Arc<dyn TokenVerifier>,
     pub sign_up_policy: Arc<dyn SignUpPolicy>,
+    #[builder(default = Arc::new(NoBotCheck))]
+    pub(crate) bot_check: Arc<dyn BotCheck>,
     pub clock: Arc<dyn Clock>,
     pub agent_timers: AgentSignInTimers,
     pub config: Config,
@@ -134,6 +136,11 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
             parts
                 .get::<Arc<dyn SignUpPolicy>>()
                 .context("missing SignUpPolicy")?,
+        )
+        .bot_check(
+            parts
+                .get::<Arc<dyn BotCheck>>()
+                .unwrap_or_else(|| Arc::new(NoBotCheck)),
         )
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
         .agent_timers(
