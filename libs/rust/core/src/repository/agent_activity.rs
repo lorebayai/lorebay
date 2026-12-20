@@ -1,7 +1,11 @@
+use std::collections::{BTreeSet, HashMap};
+
 use crate::entity::agent_activity::{ActiveModel, Column, Entity};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, LockType, OnConflict};
-use sea_orm::{ConnectionTrait, DbBackend, EntityTrait, QuerySelect, Set};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter, QuerySelect, Set,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -41,6 +45,25 @@ impl<C: ConnectionTrait> AgentActivityRepository<'_, C> {
         agent: Uuid,
     ) -> anyhow::Result<Option<DateTimeWithTimeZone>> {
         self.read_last_call(tenant, agent, None).await
+    }
+
+    pub async fn last_calls(
+        &self,
+        tenant: Uuid,
+        agents: BTreeSet<Uuid>,
+    ) -> Result<HashMap<Uuid, DateTimeWithTimeZone>, DbErr> {
+        if agents.is_empty() {
+            return Ok(HashMap::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::AgentId, Column::LastCalledAt])
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AgentId.is_in(agents))
+            .into_tuple()
+            .all(self.connection)
+            .await
+            .map(|rows| rows.into_iter().collect())
     }
 
     pub async fn lock_last_call(

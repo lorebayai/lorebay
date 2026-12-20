@@ -1,0 +1,328 @@
+use std::collections::HashMap;
+
+use anyhow::{Context, Result};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
+use uuid::Uuid;
+
+use super::agent_names::agent_names;
+use super::people::people_names;
+use super::spaces::space_identity;
+use super::stored::stored_time;
+use super::task_leases::agent_silent_flag;
+use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
+use super::task_review::{TaskReviewContext, apply_task_review};
+use super::task_verdicts::build_verdicts_by_result;
+use super::tasks::{
+    apply_returned_task_reason, current_result_versions, name_task_state_changer, named_checkpoint,
+    named_task, parents_for,
+};
+use crate::entity::{
+    space_checkpoint as checkpoint, space_person_request as request, space_task as task,
+    space_task_result as result, space_task_verdict as verdict,
+};
+use crate::repository::{
+    AgentActivityRepository, PersonRequestRepository, TaskRepository, TaskVerdictRepository,
+};
+use crate::{
+    Checkpoint, LibraryState, OperationHandle, ParentTask, Task, TaskResult, TaskResultVersion,
+    TaskState, TaskVerdict,
+};
+
+pub(super) struct ExportTask {
+    pub id: Uuid,
+    pub task: Task,
+    pub checkpoints: Vec<Checkpoint>,
+    pub results: Vec<TaskResultVersion>,
+}
+
+pub(super) async fn read_tasks(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    space: Uuid,
+    after: Option<Uuid>,
+    limit: u64,
+) -> Result<(Vec<ExportTask>, Option<Uuid>)> {
+    let tx = handle.transaction();
+    let now = state.now_millis()?;
+    let rows = TaskRepository::builder()
+        .connection(tx)
+        .snapshot(Some((
+            stored_time(now)?,
+            state.settings().task_timers.claim_lease,
+        )))
+        .build()
+        .page_by_space_id(space, after, limit)
+        .await?;
+    let Some(last) = rows.last() else {
+        return Ok((Vec::new(), None));
+    };
+    let next = last.id;
+    let tenant = last.tenant_id;
+    let agents = agent_names(tx, &[space]).await?;
+    let mut results = TaskResults::load(tx, (tenant, space), &rows, &agents).await?;
+    let people = load_people(tx, tenant, &rows, &results).await?;
+    let mut names = people.clone();
+    names.extend(
+        agents
+            .iter()
+            .map(|(id, name)| (id.to_string(), name.clone())),
+    );
+    let parents = parents_for(handle, &rows).await?;
+    let space_name = space_identity(tx, &space.to_string()).await?.name;
+    let context = TaskContext {
+        names,
+        parents,
+        space_name,
+        now,
+    };
+    let last_calls = load_holder_activity(tx, tenant, &rows).await?;
+    let mut checkpoints = load_checkpoints(tx, &rows, &agents).await?;
+    let entries = rows
+        .into_iter()
+        .map(|row| {
+            let history = checkpoints.remove(&row.id).unwrap_or_default();
+            let last_call = row.holder.and_then(|id| last_calls.get(&id).copied());
+            results.project(row, history, last_call, (&context, &people, &agents))
+        })
+        .collect::<Result<_>>()?;
+    Ok((entries, Some(next)))
+}
+
+async fn load_people(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    tasks: &[task::Model],
+    results: &TaskResults,
+) -> Result<HashMap<String, String>> {
+    let ids = tasks
+        .iter()
+        .flat_map(|row| {
+            [
+                Some(row.person_id),
+                row.planner_person_id,
+                row.state_changed_by,
+            ]
+        })
+        .flatten()
+        .chain(results.requests.values().filter_map(|row| row.waits_on))
+        .chain(results.rows.values().flatten().map(|row| row.person_id))
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>();
+    Ok(people_names(tx, &tenant.to_string(), &ids).await?)
+}
+
+async fn load_holder_activity(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    tasks: &[task::Model],
+) -> Result<HashMap<Uuid, DateTimeWithTimeZone>> {
+    let holders = tasks
+        .iter()
+        .filter(|row| row.state == "waiting")
+        .filter_map(|row| row.holder);
+    Ok(AgentActivityRepository::builder()
+        .connection(tx)
+        .build()
+        .last_calls(tenant, holders.collect())
+        .await?)
+}
+
+async fn load_checkpoints(
+    tx: &DatabaseTransaction,
+    tasks: &[task::Model],
+    agents: &HashMap<Uuid, String>,
+) -> Result<HashMap<Uuid, Vec<Checkpoint>>> {
+    let rows = checkpoint::Entity::find()
+        .filter(checkpoint::Column::TaskId.is_in(tasks.iter().map(|row| row.id)))
+        .order_by_asc(checkpoint::Column::CreatedAt)
+        .order_by_asc(checkpoint::Column::Id)
+        .all(tx)
+        .await?;
+    let mut grouped = HashMap::<_, Vec<_>>::new();
+    for row in rows {
+        grouped
+            .entry(row.task_id)
+            .or_default()
+            .push(named_checkpoint(agents, row)?);
+    }
+    Ok(grouped)
+}
+
+struct TaskContext {
+    names: HashMap<String, String>,
+    parents: HashMap<Uuid, ParentTask>,
+    space_name: String,
+    now: i64,
+}
+
+struct TaskResults {
+    rows: HashMap<Uuid, Vec<result::Model>>,
+    hydrated: HashMap<Uuid, TaskResult>,
+    verdicts: HashMap<Uuid, Vec<TaskVerdict>>,
+    latest_verdicts: HashMap<Uuid, verdict::Model>,
+    requests: HashMap<Uuid, request::Model>,
+}
+
+impl TaskResults {
+    async fn load(
+        tx: &DatabaseTransaction,
+        (tenant, space): (Uuid, Uuid),
+        tasks: &[task::Model],
+        agents: &HashMap<Uuid, String>,
+    ) -> Result<Self> {
+        let task_numbers: HashMap<_, _> = tasks.iter().map(|row| (row.id, row.number)).collect();
+        let rows = result::Entity::find()
+            .filter(result::Column::TaskId.is_in(tasks.iter().map(|row| row.id)))
+            .order_by_asc(result::Column::Version)
+            .all(tx)
+            .await?;
+        let tenant = tenant.to_string();
+        let hydrated =
+            hydrate_results_for_tasks(tx, (&tenant, space), (&task_numbers, agents), &rows).await?;
+        let result_versions: HashMap<_, _> = rows.iter().map(|row| (row.id, row.version)).collect();
+        let verdict_rows = TaskVerdictRepository::builder()
+            .connection(tx)
+            .build()
+            .for_results(&result_versions.keys().copied().collect::<Vec<_>>())
+            .await?;
+        let latest_verdicts = verdict_rows
+            .iter()
+            .map(|row| (row.task_result_id, row.clone()))
+            .collect();
+        let verdicts =
+            build_verdicts_by_result(tx, &tenant, &result_versions, verdict_rows).await?;
+        let mut grouped = HashMap::<_, Vec<_>>::new();
+        for row in rows {
+            grouped.entry(row.task_id).or_default().push(row);
+        }
+        let done_ids = tasks
+            .iter()
+            .filter(|row| row.state == "done")
+            .map(|row| row.id)
+            .collect::<Vec<_>>();
+        let requests = PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .open_results_for_tasks(&done_ids)
+            .await?
+            .into_iter()
+            .filter_map(|row| row.from_task_id.map(|task_id| (task_id, row)))
+            .collect();
+        Ok(Self {
+            rows: grouped,
+            hydrated,
+            verdicts,
+            latest_verdicts,
+            requests,
+        })
+    }
+
+    fn project(
+        &mut self,
+        row: task::Model,
+        checkpoints: Vec<Checkpoint>,
+        last_call: Option<DateTimeWithTimeZone>,
+        (context, people, agents): (
+            &TaskContext,
+            &HashMap<String, String>,
+            &HashMap<Uuid, String>,
+        ),
+    ) -> Result<ExportTask> {
+        let rows = self.rows.remove(&row.id).unwrap_or_default();
+        let open_result = self.requests.remove(&row.id);
+        let last_accepted = rows
+            .iter()
+            .rev()
+            .find(|row| row.review_state == "accepted")
+            .map(|row| row.version);
+        let id = row.random_id;
+        let mut task = named_task(
+            row.clone(),
+            &context.names,
+            context.now,
+            true,
+            &context.parents,
+        )?;
+        task.result = current_result_versions(&row)
+            .find_map(|version| rows.iter().find(|result| result.version == version))
+            .and_then(|row| self.hydrated.get(&row.id).cloned());
+        if task.state == TaskState::Waiting
+            && let Some(flag) = agent_silent_flag(last_call, context.now)
+        {
+            task.flags.push(flag);
+        }
+        self.apply_review(
+            &mut task,
+            &rows,
+            context,
+            (open_result.as_ref(), last_accepted),
+        )?;
+        name_task_state_changer(&mut task, &context.names)?;
+        let version_context = ResultVersionContext {
+            names: people,
+            agents,
+            open_result: open_result.as_ref(),
+            last_accepted,
+        };
+        let results = rows
+            .into_iter()
+            .map(|result_row| {
+                let hydrated = self
+                    .hydrated
+                    .remove(&result_row.id)
+                    .context("Missing hydrated task result")?;
+                let verdicts = self.verdicts.remove(&result_row.id).unwrap_or_default();
+                Ok(result_version(
+                    &row,
+                    result_row,
+                    hydrated,
+                    verdicts,
+                    &version_context,
+                )?)
+            })
+            .collect::<Result<_>>()?;
+        Ok(ExportTask {
+            id,
+            task,
+            checkpoints,
+            results,
+        })
+    }
+
+    fn apply_review(
+        &self,
+        task: &mut Task,
+        rows: &[result::Model],
+        context: &TaskContext,
+        (open_result, last_accepted): (Option<&request::Model>, Option<i64>),
+    ) -> Result<()> {
+        let Some(row) = rows
+            .iter()
+            .find(|row| row.version > 0 && row.version == task.result_version)
+        else {
+            return Ok(());
+        };
+        let latest = self.latest_verdicts.get(&row.id);
+        if task.state == TaskState::Done {
+            task.verdicts = self.verdicts.get(&row.id).cloned().unwrap_or_default();
+            apply_task_review(
+                task,
+                TaskReviewContext {
+                    result_row: Some(row),
+                    open_result: open_result.cloned(),
+                    latest_verdict: latest,
+                    last_accepted_version: last_accepted,
+                    space_name: Some(&context.space_name),
+                },
+                &context.names,
+                true,
+            )?;
+        } else if matches!(task.state, TaskState::Working | TaskState::Waiting)
+            && row.review_state == "changes_requested"
+        {
+            apply_returned_task_reason(task, latest)?;
+        }
+        Ok(())
+    }
+}

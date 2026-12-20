@@ -28,6 +28,8 @@ use crate::helpers::{
     Fixture as ServerFixture, TEST_HASH_KEY, users_file_builder, write_users_file,
 };
 
+const OSS_MIGRATION_COUNT: usize = 19;
+
 #[tokio::test]
 async fn postgres_schema_uses_uuid_and_timestamptz() {
     if env::var("LOREBAY_TEST_DATABASE").is_ok_and(|backend| backend != "postgres") {
@@ -126,7 +128,7 @@ async fn one_migration_lock_one_ordered_run() {
         }
         assert_eq!(
             versions(&fixture.database, "lorebay_migration").await.len(),
-            18
+            OSS_MIGRATION_COUNT
         );
         assert_eq!(
             versions(&fixture.database, "ref_migration").await,
@@ -200,40 +202,37 @@ async fn one_migration_lock_one_ordered_run_rolls_back_host_failure() {
 
 #[tokio::test]
 async fn builder_applies_host_migrations_before_serving() {
-    let directory = TempDir::new().unwrap();
-    let config = ServerConfig::builder()
-        .identity(
-            IdentityConfig::builder()
-                .hash_key(Some(Secret::from(TEST_HASH_KEY.to_owned())))
-                .build(),
-        )
-        .data_directory(directory.path())
-        .database_url(Some(Secret::from(format!(
-            "sqlite:{}",
-            directory.path().join("lorebay.sqlite3").display()
-        ))))
-        .org(
-            OrgConfig::builder()
-                .name(Some("Team".to_owned()))
-                .slug(Some("team".to_owned()))
-                .build(),
-        )
-        .build();
-    let router = Server::builder(config)
-        .migrations(HostMigrations::of::<Host>())
-        .build()
-        .await
-        .unwrap();
-    let database = Database::connect(format!(
-        "sqlite://{}",
-        directory.path().join("lorebay.sqlite3").display()
-    ))
-    .await
-    .unwrap();
-    assert_eq!(versions(&database, "ref_migration").await.len(), 2);
-    assert_eq!(versions(&database, "lorebay_migration").await.len(), 18);
-    database.close().await.unwrap();
-    drop(router);
+    for backend in selected_backends() {
+        let fixture = Fixture::open(backend).await;
+        let directory = TempDir::new().unwrap();
+        let config = ServerConfig::builder()
+            .identity(
+                IdentityConfig::builder()
+                    .hash_key(Some(Secret::from(TEST_HASH_KEY.to_owned())))
+                    .build(),
+            )
+            .data_directory(directory.path())
+            .database_url(Some(Secret::from(fixture.url.clone())))
+            .org(
+                OrgConfig::builder()
+                    .name(Some("Team".to_owned()))
+                    .slug(Some("team".to_owned()))
+                    .build(),
+            )
+            .build();
+        let router = Server::builder(config)
+            .migrations(HostMigrations::of::<Host>())
+            .build()
+            .await
+            .unwrap();
+        assert_eq!(versions(&fixture.database, "ref_migration").await.len(), 2);
+        assert_eq!(
+            versions(&fixture.database, "lorebay_migration").await.len(),
+            OSS_MIGRATION_COUNT
+        );
+        drop(router);
+        fixture.close().await;
+    }
 }
 
 #[tokio::test]
@@ -473,11 +472,15 @@ impl MigrationTrait for First {
             "person_sign_in",
             "space_knowledge_version",
             "scope_keys",
+            "export",
         ] {
             assert!(manager.has_table(table).await?);
         }
         let connection = manager.get_connection();
-        assert_eq!(versions_on_transaction(connection).await?.len(), 18);
+        assert_eq!(
+            versions_on_transaction(connection).await?.len(),
+            OSS_MIGRATION_COUNT
+        );
         manager
             .create_table(
                 Table::create()

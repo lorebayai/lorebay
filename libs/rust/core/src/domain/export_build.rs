@@ -28,16 +28,14 @@ use zip::write::{SimpleFileOptions, StreamWriter};
 use zip::{CompressionMethod, ZipWriter};
 
 use super::agent_file_stores::{content_bytes, file_scopes, version_location};
-use super::agent_names::agent_names;
 use super::export_storage::lapse_exports;
+use super::export_tasks::{ExportTask, read_tasks};
 use super::exports::{READY_LIFETIME, READY_RETENTION, export_scopes, tenant_scope};
 use super::key::{KeyKind, format_key};
 use super::request_decide::database_now;
-use super::task_results::build_result_versions;
-use super::tasks::{full_task, named_checkpoint};
 use crate::entity::{
-    export, space_agent_file as file, space_checkpoint as checkpoint, space_knowledge as knowledge,
-    space_person_request as request, space_task as task, space_task_result as result,
+    export, space_agent_file as file, space_knowledge as knowledge,
+    space_person_request as request, space_task as task,
 };
 use crate::operation::object_refs;
 use crate::repository::{
@@ -774,15 +772,8 @@ async fn read_batch(
     match contents {
         Contents::Knowledge => read_knowledge(tx, space, after).await,
         Contents::Tasks => {
-            let rows = page(task_rows(space), task::Column::Id, after)
-                .all(tx)
-                .await?;
-            let next = rows.last().map(|row| row.id);
-            let agents = agent_names(tx, &[space]).await?;
-            let mut entries = Vec::new();
-            for row in rows {
-                entries.push(task_entry(handle, state, row, &agents).await?);
-            }
+            let (rows, next) = read_tasks(handle, state, space, after, BATCH).await?;
+            let entries = rows.into_iter().map(task_entry).collect::<Result<_>>()?;
             Ok((entries, next))
         }
         Contents::Requests => {
@@ -851,7 +842,9 @@ async fn read_files(
         .all(tx)
         .await?;
     let next = rows.last().map(|row| row.id);
-    let ids = rows.iter().map(|row| row.task_id).collect::<Vec<_>>();
+    let mut ids = rows.iter().map(|row| row.task_id).collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
     let tasks = TaskRepository::builder()
         .connection(tx)
         .snapshot(None)
@@ -904,46 +897,18 @@ fn page<E: EntityTrait>(query: Select<E>, id: E::Column, after: Option<Uuid>) ->
     }
 }
 
-async fn task_entry(
-    handle: OperationHandle<'_>,
-    state: &LibraryState,
-    row: task::Model,
-    agents: &HashMap<Uuid, String>,
+fn task_entry(
+    ExportTask {
+        id,
+        task,
+        checkpoints,
+        results,
+    }: ExportTask,
 ) -> Result<Entry> {
-    let tx = handle.transaction();
-    let history = checkpoint::Entity::find()
-        .filter(checkpoint::Column::TaskId.eq(row.id))
-        .order_by_asc(checkpoint::Column::CreatedAt)
-        .order_by_asc(checkpoint::Column::Id)
-        .all(tx)
-        .await?
-        .into_iter()
-        .map(|row| named_checkpoint(agents, row))
-        .collect::<Result<Vec<_>, _>>()?;
-    let result_rows = result::Entity::find()
-        .filter(result::Column::TaskId.eq(row.id))
-        .order_by_asc(result::Column::Version)
-        .all(tx)
-        .await?;
-    let tenant = row.tenant_id.to_string();
-    let results = build_result_versions(handle, &tenant, &row, result_rows).await?;
-    let id = row.random_id;
-    let read = full_task(
-        &tenant,
-        handle,
-        row,
-        None,
-        (
-            state.now_millis()?,
-            state.settings().task_timers.claim_lease,
-        ),
-    )
-    .await?;
-    let task = read.task;
-    let markdown = task_markdown(&task, &history, &results)?;
+    let markdown = task_markdown(&task, &checkpoints, &results)?;
     let data = serde_json::to_vec_pretty(&json!({
         "task": task,
-        "checkpoints": history,
+        "checkpoints": checkpoints,
         "results": results,
     }))?;
     let parts = vec!["tasks".to_owned(), task.key.clone()];
@@ -1140,6 +1105,7 @@ async fn open_file(
     file: &file::Model,
 ) -> Result<Option<(u64, ByteStream<'static>)>> {
     let scopes = file_scopes(file.tenant_id, file);
+    // Earlier files can take several uploads, so check the live version just before opening it.
     let live = state
         .run_server_read(async |handle| {
             let tx = handle.transaction();

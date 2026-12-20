@@ -265,12 +265,19 @@ pub(super) async fn waiting_silent_flag<C: ConnectionTrait>(
         .build()
         .last_call(require_stored_id(tenant)?, holder)
         .await?;
-    Ok(last_call
+    Ok(agent_silent_flag(last_call, now))
+}
+
+pub(super) fn agent_silent_flag(
+    last_call: Option<DateTimeWithTimeZone>,
+    now: i64,
+) -> Option<TaskFlag> {
+    last_call
         .and_then(|at| silent_elapsed(at, now))
         .map(|elapsed| TaskFlag {
             kind: TaskFlagKind::AgentSilent,
             words: format!("agent silent for {}", age(elapsed)),
-        }))
+        })
 }
 
 fn require_live_claim(

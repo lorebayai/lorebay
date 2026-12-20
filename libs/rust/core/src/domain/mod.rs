@@ -18,6 +18,7 @@ pub use comments::*;
 mod comments;
 mod export_build;
 mod export_storage;
+mod export_tasks;
 mod exports;
 pub use export_build::BuildExportsJob;
 pub use export_storage::{export_location_owners, export_purge_functions};
