@@ -133,6 +133,9 @@ pub(super) async fn check_task_party(
         return Err(TaskAccessError::NotFound);
     }
     if let Some(task) = task.as_ref() {
+        if let OperationAccess::Write(write) = access {
+            write.check_space(&task.space_id.to_string())?;
+        }
         share_agent_membership(handle, caller, task.space_id).await?;
     }
     let path_role = match path.as_ref() {

@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use lorebay_database::cursor_timestamp;
 use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockType, Order, Query, SelectStatement,
-    WindowStatement,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
+    SelectStatement, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -23,7 +23,6 @@ use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
     space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_tenant,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -427,6 +426,16 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         self.lock_ids_with(ids, LockType::NoKeyUpdate).await
     }
 
+    pub async fn try_lock_reminder(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find_by_id(id);
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked)
+        } else {
+            query
+        };
+        query.one(self.connection).await
+    }
+
     pub async fn share_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
         self.lock_ids_with(ids, LockType::KeyShare).await?;
         Ok(())
@@ -693,7 +702,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::RemindedAt.is_null())
             .filter(Column::WaitsOn.is_not_null())
             .filter(Column::CreatedAt.lte(cutoff))
-            .filter(Column::TenantId.in_subquery(live_tenants()))
+            .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
             .filter(
                 Column::SpaceId
                     .is_null()
@@ -766,14 +775,6 @@ fn resolved_agent_requests_query(tenant: Uuid) -> sea_orm::Select<Entity> {
                     .add(Column::HostTargetKind.eq("agent")),
             ),
         )
-}
-
-fn live_tenants() -> SelectStatement {
-    Query::select()
-        .column(space_tenant::Column::Id)
-        .from(space_tenant::Entity)
-        .and_where(space_tenant::Column::DeletedAt.is_null())
-        .to_owned()
 }
 
 fn resolved_waits(

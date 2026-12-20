@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::person_request_list::request_wire_kind;
 use super::request_decide::event_parts;
 use super::stored::{stored_time, wire_time};
+use super::tenants::lock_live_job_tenant;
 use crate::entity::space_person_request;
 use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
 use crate::{FactName, LibraryState, Write};
@@ -62,22 +63,21 @@ pub async fn add_request_reminders(
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let Some(candidate) = repo.next_reminder_candidate(after, now, cutoff).await? else {
-        write.finish_without_record();
-        return Ok(None);
+    let mut after = after;
+    let row = loop {
+        let Some(candidate) = repo.next_reminder_candidate(after, now, cutoff).await? else {
+            write.finish_without_record();
+            return Ok(None);
+        };
+        after = Some(candidate.id);
+        if lock_live_job_tenant(write.transaction(), candidate.tenant_id).await?
+            && let Some(row) = repo.try_lock_reminder(candidate.id).await?
+            && row.space_id == candidate.space_id
+        {
+            break row;
+        }
     };
-    let id = candidate.id;
-    crate::lock_tenant_for_write(write.transaction(), &candidate.tenant_id.to_string()).await?;
-    let Some(row) = repo
-        .locked_ids(&[id])
-        .await?
-        .into_iter()
-        .next()
-        .filter(|row| row.space_id == candidate.space_id)
-    else {
-        write.finish_without_record();
-        return Ok(Some(id));
-    };
+    let id = row.id;
     if let Some(space) = row.space_id
         && !super::space_state::open_job_space(write, space).await?
     {

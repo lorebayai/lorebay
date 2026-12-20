@@ -92,7 +92,14 @@ pub fn assert_knowledge_error(output: &Output, mode: &str, code: &str) {
     }
 }
 
-pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str) {
+pub async fn active_knowledge_space(server: &Server, slug: &str) -> Value {
+    let output = server.run(&["space", "show", slug, "--json"]).await;
+    assert_success(&output);
+    let space = body(&output);
+    json!({"id":space["id"], "name":"Team", "slug":slug, "state":"active", "archived_at":null, "archived_by":null})
+}
+
+pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str, identity: &Value) {
     for prefix in ["Deploy/", "deploy"] {
         for mode in ["human", "json"] {
             let first = server
@@ -120,7 +127,7 @@ pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str) {
                 assert_eq!(list_items(&first).len(), 25);
                 assert_eq!(
                     list_items(&last),
-                    vec![json!({"path":"deploy/nested/","name":"Nested"})]
+                    vec![json!({"path":"deploy/nested/","name":"Nested","space":identity})]
                 );
             } else {
                 assert!(

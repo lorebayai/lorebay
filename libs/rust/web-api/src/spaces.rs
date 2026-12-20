@@ -78,6 +78,7 @@ pub(crate) struct ListSpacesQuery {
     /// Nonblank, NUL-free words (1 to 200 characters) to find spaces by name.
     #[param(min_length = 1, max_length = 200)]
     q: Option<String>,
+    #[param(inline)]
     #[serde(default)]
     view: SpaceView,
 }

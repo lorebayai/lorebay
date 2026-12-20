@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::time::{Duration, sleep, timeout};
 
 use crate::{RunningServer, TwoTenants};
 
@@ -513,9 +514,26 @@ async fn snapshot(server: &RunningServer, target: &Target) -> Result<Vec<Value>>
         .is_some_and(|surfaces| surfaces.iter().any(|name| name == "audit_log"))
     {
         let path = target.path("/v1/namespaces/{namespace}/audit-events")?;
-        values.push(read(server, &path, &target.owner.browser).await?);
+        values.push(archived_audit_page(server, target, &path).await?);
     }
     Ok(values)
+}
+
+async fn archived_audit_page(server: &RunningServer, target: &Target, path: &str) -> Result<Value> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let page = read(server, path, &target.owner.browser).await?;
+            // The archive event follows its cascade in the log consumed by the audit projection.
+            if page["items"].as_array().into_iter().flatten().any(|item| {
+                item["kind"] == "space.archived" && item["target"]["id"] == target.space["id"]
+            }) {
+                return Ok(page);
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .context("audit projection did not reach the archive")?
 }
 
 async fn unchanged(

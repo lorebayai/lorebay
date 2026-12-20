@@ -1098,6 +1098,10 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
         let prefix = format!("lorebay/tenants/{TENANT_ID}/");
         assert_eq!(listing(store, &format!("{prefix}texts/")).await.len(), 1);
         assert_eq!(listing(store, &prefix).await.len(), 3);
+        let unfinished_task = fixture.task("Unfinished upload").await;
+        let unfinished = start(store, &fixture.state, &unfinished_task, 100)
+            .await
+            .unwrap();
         fixture
             .state
             .run_write(async |write| {
@@ -1109,6 +1113,7 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
             download(store, &file, None).await.unwrap_err().code(),
             "not_found.generic"
         );
+        assert_deleted_tenant_store_skipped(store, &unfinished).await;
         let jobs = lorebay_storage::jobs(
             store.blobs.clone(),
             registry(),
@@ -1122,6 +1127,32 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
         runner.stop().await;
     })
     .await;
+}
+
+async fn assert_deleted_tenant_store_skipped(store: &StoreFixture, deleted: &AgentFileStore) {
+    let state = &store.fixture.state;
+    let (other_agent, live) = other_tenant_store(store, state).await;
+    assert!(deleted.id < live.id);
+    let clock = Arc::new(FixedClock(
+        SystemTime::UNIX_EPOCH + Duration::from_millis(live.expires_at as u64 + 1),
+    ));
+    let runner = run_jobs(
+        store,
+        state,
+        vec![Arc::new(lorebay_core::EndAbandonedStoresJob::new(clock))],
+    )
+    .await;
+    let ended = timeout(Duration::from_secs(20), async {
+        loop {
+            if let Err(error) = read_started_agent_file(state, &other_agent, &live.id).await {
+                break error.code();
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    runner.stop().await;
+    assert_eq!(ended.unwrap(), "file.store_ended");
 }
 
 #[tokio::test]

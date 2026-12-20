@@ -14,6 +14,7 @@ use super::request_arrivals::NewArrival;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
+use super::tenants::lock_live_job_tenant;
 use crate::entity::{space, space_person_request as request, space_task as task};
 use crate::operation::object_refs;
 use crate::repository::{AgentActivityRepository, CheckpointRepository, TaskRepository};
@@ -454,26 +455,9 @@ pub(super) async fn reconcile_request(
 
 pub async fn change_lapsed_claims(write: &mut Write<'_>) -> anyhow::Result<bool> {
     write.begin_task_time(WriteOperation::ChangeLapsedClaims)?;
-    let repository = TaskRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let Some(observed) = repository
-        .next_lapsed(
-            stored_time(write.clock_millis()?)?,
-            write.task_timers().lapse,
-        )
-        .await?
-    else {
+    let Some(mut row) = lock_next_lapsed_claim(write).await? else {
         write.finish_without_record();
         return Ok(false);
-    };
-    let Some(mut row) = lock_worker_task(write, &observed).await?.filter(|row| {
-        row.state == "working"
-            && row.claim_lapses_at == observed.claim_lapses_at
-            && row.claim_lapsed_at == observed.claim_lapsed_at
-    }) else {
-        write.finish_without_record();
-        return Ok(true);
     };
     let now = write.now_millis()?;
     reconcile_wait(write, &mut row, now).await?;
@@ -509,6 +493,31 @@ pub async fn change_lapsed_claims(write: &mut Write<'_>) -> anyhow::Result<bool>
             .await?;
     }
     Ok(true)
+}
+
+async fn lock_next_lapsed_claim(write: &Write<'_>) -> anyhow::Result<Option<task::Model>> {
+    let repository = TaskRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let cutoff = stored_time(write.clock_millis()?)?;
+    let mut after = None;
+    while let Some(observed) = repository
+        .next_lapsed(cutoff, write.task_timers().lapse, after)
+        .await?
+    {
+        if let Some(row) = lock_worker_task(write, &observed).await?
+            && row.state == "working"
+            && row.claim_lapses_at == observed.claim_lapses_at
+            && row.claim_lapsed_at == observed.claim_lapsed_at
+        {
+            return Ok(Some(row));
+        }
+        after = Some((
+            observed.claim_lapses_at.context("Missing claim deadline")?,
+            observed.id,
+        ));
+    }
+    Ok(None)
 }
 
 pub async fn change_quiet_flags(
@@ -562,12 +571,13 @@ async fn lock_worker_task(
     write: &Write<'_>,
     observed: &task::Model,
 ) -> anyhow::Result<Option<task::Model>> {
-    let tenant = task_tenant(write, observed).await?;
-    crate::lock_tenant_for_write(write.transaction(), &tenant).await?;
+    if !lock_live_job_tenant(write.transaction(), observed.tenant_id).await? {
+        return Ok(None);
+    }
     let row = TaskRepository::builder()
         .connection(write.transaction())
         .build()
-        .lock_by_id(&observed.id.to_string())
+        .try_lock_worker_task(observed.id)
         .await?;
     let Some(row) = row.filter(|row| row.space_id == observed.space_id) else {
         return Ok(None);

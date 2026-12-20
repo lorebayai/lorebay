@@ -45,19 +45,30 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
             .map(|row| (row.request_id, row))
             .collect())
     }
-    pub async fn due(&self, now: DateTime<Utc>) -> Result<Option<Model>, DbErr> {
-        Entity::find()
+    pub async fn due(
+        &self,
+        now: DateTime<Utc>,
+        after: Option<(DateTime<Utc>, Uuid)>,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find()
             .filter(Column::State.eq("held"))
             .filter(Column::DeadlineAt.lte(now))
+            .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
             .filter(
                 Column::SpaceId
                     .is_null()
                     .or(Column::SpaceId.in_subquery(super::space::active_space_ids())),
             )
             .order_by_asc(Column::DeadlineAt)
-            .order_by_asc(Column::Id)
-            .one(self.connection)
-            .await
+            .order_by_asc(Column::Id);
+        if let Some((deadline, id)) = after {
+            query = query.filter(
+                Column::DeadlineAt
+                    .gt(deadline)
+                    .or(Column::DeadlineAt.eq(deadline).and(Column::Id.gt(id))),
+            );
+        }
+        query.one(self.connection).await
     }
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await

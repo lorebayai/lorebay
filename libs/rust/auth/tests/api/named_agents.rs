@@ -7840,7 +7840,21 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
             delivery_records[0].operation,
             WriteOperation::RecordSpaceContextDelivery
         );
-        assert!(delivery_records[0].refs.is_empty());
+        let space_id = Uuid::parse_str(&prompt.space.id)?;
+        assert_eq!(
+            delivery_records[0].refs,
+            vec![
+                lorebay_core::Refs::builder()
+                    .space_id(Some(space_id))
+                    .record(Some(
+                        lorebay_core::RecordRef::builder()
+                            .kind("space")
+                            .id(space_id)
+                            .build()
+                    ))
+                    .build()
+            ]
+        );
         assert!(delivery_records[0].metadata.is_empty());
         assert!(delivery_records[0].event_kind.is_none());
         assert_eq!(count_delivery_events(&auth.database, org).await?, 0);

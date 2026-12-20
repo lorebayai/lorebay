@@ -27,7 +27,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::FactName;
-use crate::caller_policy::{target_space_row, visible_target_space};
+use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
 use crate::domain::stored::require_stored_id;
@@ -810,16 +810,23 @@ impl LibraryState {
         target: CallTarget<'_>,
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        let call = CallContext {
-            caller,
-            operation: operation.into(),
-            target,
-            space: None,
-            person_add: None,
-            new_agent: false,
-        };
+        let operation = operation.into();
         let result = self
             .run_server_read(async |handle| {
+                let space = match operation {
+                    CallOperation::Write(_) => {
+                        space_of_target(handle.transaction(), caller, target).await?
+                    }
+                    CallOperation::Read(_) => None,
+                };
+                let call = CallContext {
+                    caller,
+                    operation,
+                    target,
+                    space: space.as_ref(),
+                    person_add: None,
+                    new_agent: false,
+                };
                 self.allow_call(handle.transaction(), &call)
                     .await?
                     .map_err(ReadFailure::Caller)?;
@@ -827,7 +834,7 @@ impl LibraryState {
             })
             .await;
         if caller.agent.is_some()
-            && !no_space_exempt(call.operation)
+            && !no_space_exempt(operation)
             && matches!(
                 &result,
                 Ok(_)
@@ -1346,26 +1353,6 @@ impl Write<'_> {
     ) -> InterfaceResult<Result<(), CallerError>> {
         self.begin_operation_on(caller, operation, target, None)
             .await
-    }
-
-    pub(crate) async fn begin_file_report_preflight(
-        &mut self,
-        caller: &Caller,
-        target: CallTarget<'_>,
-    ) -> InterfaceResult<Result<(), CallerError>> {
-        self.begin(Some(caller))?;
-        let operation = WriteOperation::CompleteAgentFile;
-        self.current_operation = Some(operation);
-        let space = self.plan_space(caller, target).await?;
-        let call = CallContext {
-            caller,
-            operation: operation.into(),
-            target,
-            space: space.as_ref(),
-            person_add: None,
-            new_agent: false,
-        };
-        self.state.allow_call(self.transaction, &call).await
     }
 
     /// As `begin_operation`, and gives Entitlements what the operation acts on.

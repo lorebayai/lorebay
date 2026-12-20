@@ -1,4 +1,4 @@
-use sea_orm::sea_query::{LockType, OnConflict};
+use sea_orm::sea_query::{LockType, OnConflict, Query, SelectStatement};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -7,6 +7,14 @@ use typed_builder::TypedBuilder;
 
 use crate::domain::stored::stored_id;
 use crate::entity::space_tenant::{ActiveModel, Column, Entity, Model};
+
+pub(super) fn live_tenant_ids() -> SelectStatement {
+    Query::select()
+        .column(Column::Id)
+        .from(Entity)
+        .and_where(Column::DeletedAt.is_null())
+        .to_owned()
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

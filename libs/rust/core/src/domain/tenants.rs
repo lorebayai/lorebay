@@ -652,6 +652,17 @@ pub async fn lock_tenant_for_write(
     Ok(())
 }
 
+pub(super) async fn lock_live_job_tenant(
+    transaction: &DatabaseTransaction,
+    tenant: Uuid,
+) -> Result<bool, TenantError> {
+    match lock_tenant_for_write(transaction, &tenant.to_string()).await {
+        Ok(()) => Ok(true),
+        Err(TenantError::NotFound) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn creation_metadata(account: Option<Uuid>, kind: TenantKind) -> BTreeMap<String, Value> {
     let kind = match kind {
         TenantKind::Org => "org",

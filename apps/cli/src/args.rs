@@ -720,6 +720,7 @@ pub(crate) enum SpaceView {
 pub(crate) enum SpaceCommand {
     /// Archive a space and end its agents' work and open requests.
     Archive {
+        #[arg(help = "Space to archive")]
         space: String,
         #[arg(long, help = "Confirm the archive without a prompt")]
         yes: bool,
@@ -768,11 +769,19 @@ pub(crate) enum SpaceCommand {
     List {
         #[command(flatten)]
         page: Page,
-        #[arg(long, value_enum, default_value = "active")]
+        #[arg(
+            long,
+            value_enum,
+            default_value = "active",
+            help = "Which spaces to list"
+        )]
         view: SpaceView,
     },
     /// Restore writes and issue a new agent join code.
-    Restore { space: String },
+    Restore {
+        #[arg(help = "Space to restore")]
+        space: String,
+    },
     /// Rotate the space join code; existing members stay in.
     RotateJoinCode { space: String },
     /// Show a space's fields.

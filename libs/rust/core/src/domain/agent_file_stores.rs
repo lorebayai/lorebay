@@ -36,6 +36,7 @@ use super::space_files::{AgentFileDetail, file_detail};
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_file_report, check_task};
+use super::tenants::lock_live_job_tenant;
 use super::time::now_millis;
 use crate::entity::{space_agent_file as file, space_task};
 use crate::operation::OperationAccess;
@@ -986,14 +987,24 @@ async fn read_report_store(
     report: &StoreReport<'_>,
 ) -> Result<file::Model, AgentFileError> {
     state
-        .run_write(async |write| {
-            let (task, row) =
-                preflight_store(write, caller, report.at.as_ref(), report.store).await?;
-            if row.completed_at.is_none() && row.refused_at.is_none() {
-                check_file_report(write.transaction(), &task, caller).await?;
-            }
-            Ok(row)
-        })
+        .run_read(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            store_target(report.at.as_ref(), report.store),
+            async |handle| {
+                let (task, row) = checked_store(
+                    OperationAccess::Read(handle),
+                    caller,
+                    report.at.as_ref(),
+                    report.store,
+                )
+                .await?;
+                if row.completed_at.is_none() && row.refused_at.is_none() {
+                    check_file_report(handle.transaction(), &task, caller).await?;
+                }
+                Ok::<_, AgentFileError>(row)
+            },
+        )
         .await
 }
 
@@ -1004,22 +1015,15 @@ async fn read_store(
     store: &str,
 ) -> Result<(space_task::Model, file::Model), AgentFileError> {
     state
-        .run_write(async |write| preflight_store(write, caller, at.as_ref(), store).await)
+        .run_read(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            store_target(at.as_ref(), store),
+            async |handle| {
+                checked_store(OperationAccess::Read(handle), caller, at.as_ref(), store).await
+            },
+        )
         .await
-}
-
-async fn preflight_store(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    at: Option<&FileAt<'_>>,
-    store: &str,
-) -> Result<(space_task::Model, file::Model), AgentFileError> {
-    write
-        .begin_file_report_preflight(caller, store_target(at, store))
-        .await??;
-    let result = checked_store(write.access(), caller, at, store).await?;
-    write.finish_without_record();
-    Ok(result)
 }
 
 async fn checked_store(
@@ -1556,31 +1560,26 @@ async fn end_abandoned_store(
     let repo = AgentFileRepository::builder()
         .connection(write.transaction())
         .build();
-    let Some((id, tenant)) = repo.expired_store(before).await? else {
-        write.finish_without_record();
-        return Ok(false);
-    };
-    let tenant = tenant.to_string();
-    lock_tenant_for_write(write.transaction(), &tenant)
-        .await
-        .map_err(SpaceAccessError::from)?;
-    let Some((row, _)) = repo
-        .by_id(&tenant, &id.to_string(), true)
-        .await?
-        .filter(|(row, _)| {
-            row.completed_at.is_none()
-                && row.refused_at.is_none()
-                && row.expires_at.is_some_and(|at| at < before)
-        })
-    else {
-        write.finish_without_record();
-        return Ok(false);
+    let mut after = None;
+    let row = loop {
+        let Some((id, tenant)) = repo.expired_store(before, after).await? else {
+            write.finish_without_record();
+            return Ok(false);
+        };
+        after = Some(id);
+        if lock_live_job_tenant(write.transaction(), tenant)
+            .await
+            .map_err(SpaceAccessError::from)?
+            && let Some(row) = repo.try_lock_expired_store(id, before).await?
+        {
+            break row;
+        }
     };
     open_space(write, row.space_id, SpaceEntry::Other).await?;
     end_store(
         write,
         &row,
-        &tenant,
+        &row.tenant_id.to_string(),
         (AgentFileError::StoreEnded.code(), None),
         WriteOperation::EndAbandonedStores,
     )
