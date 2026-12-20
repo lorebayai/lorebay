@@ -88,7 +88,7 @@ pub(crate) async fn accept(
         keyed.as_ref(),
         Some(AccountCall {
             account_id: caller.account_id,
-            operation: WriteOperation::ChangeProfile,
+            operation: WriteOperation::ChangeProfile.into(),
             channel: ActorChannel::Web,
         }),
     )

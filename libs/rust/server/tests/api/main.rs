@@ -20,6 +20,7 @@ mod auth_boundary;
 mod bases;
 mod blob_store;
 mod commands;
+mod confirm_links;
 mod discovery;
 mod helpers;
 mod host_accounts;

@@ -670,6 +670,7 @@ macro_rules! __archived_write_cases {
             CreateKnowledgeEntry => Refused(Case("archived_CreateKnowledgeEntry")),
             CreateSession => Unscoped("operates outside a single space"),
             CreateSetupLink => Unscoped("operates outside a single space"),
+            CreateConfirmLink => Unscoped("operates outside a single space"),
             CreateSpace => Unscoped("creates a new space"),
             CreateTask => Refused(Case("archived_create_task")),
             CreateTenant => Unscoped("operates outside a single space"),

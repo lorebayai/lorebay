@@ -1,30 +1,39 @@
 use axum::Json;
+use axum::body::{Body, Bytes};
 use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{Path, Query, Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::extract::{FromRequest, FromRequestParts, OriginalUri, Path, Query, Request, State};
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use lorebay_core::Tenant;
+use lorebay_core::{Tenant, tenants_by_id};
+use lorebay_database::begin_read;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
     ApiTime, CALLER_ACCOUNT_DELETED, IdempotencyError, IdempotencyKey, ProblemResponse,
+    RouteLimits, feature_unsupported, malformed, method_not_allowed as method_problem,
+    with_request_limits,
 };
 use lorebay_problem::{Problem, ProblemDocument};
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::people::{PersonResponse, TENANT_PERSONAL_NAMESPACE, person_response};
 use crate::caller::SignedInAccount;
+use crate::domain::session::retry_at;
 use crate::problem::{
     AuthProblem, PERSON_SETUP_LINK_CHANGED, SETUP_LINK_ENDED, field_problem, internal, not_found,
     person_problem, read_json,
 };
+use crate::rate_limit::RateLimitError;
 use crate::setup_links::{
-    Acceptance, Joined, SetupLinkError, SetupLinkView, accept_setup_link, read_by_code,
+    Acceptance, ConfirmLinkError, Joined, SetupLinkError, SetupLinkView, accept_setup_link,
+    create_confirm_link as issue_confirm, read_by_code,
 };
-use crate::{AccountStoreError, AuthState, OrgRole, no_store_headers};
+use crate::{AccountFeature, AccountStoreError, AuthState, OrgRole, no_store_headers};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -43,7 +52,7 @@ pub(super) struct CodeQuery {
     ),
     request_body(
         content = AcceptRequest,
-        description = "Send the setup link ID and the revision returned by the by-code read. An addressed link requires the account's verified address to match. For an addressless link, send its code. If sign-up used the link, only the account it created may accept. Additional fields are rejected.",
+        description = "Send the setup link ID and the revision returned by the by-code read. An addressed link accepts a matching verified address without a code, or a confirm code issued to this account. For an addressless link, send its code. If sign-up used the link, only the account it created may accept. Additional fields are rejected.",
     ),
     responses(
         (status = 200, description = "The account was already an active member", body = AcceptResponse,
@@ -58,8 +67,8 @@ pub(super) struct CodeQuery {
         ),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only, or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic, including a link outside the namespace, a revision ahead of the stored revision, or a missing or mismatched code or verified address", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "person.setup_link_changed for a stale revision or a concurrent membership change. setup_link.ended for a used or expired link. Also returns person.username_taken, setup_link.not_offered, or tenant.personal_namespace.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic, including a link outside the namespace, a revision ahead of the stored revision, or a missing or mismatched code or verified address. An unknown, expired, used or unbound confirm code, or one for an ended setup link, also returns this answer.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "person.setup_link_changed for a stale revision or a concurrent membership change. setup_link.ended for a used or expired link accepted by its own code or by ID. Also returns person.username_taken, setup_link.not_offered, or tenant.personal_namespace.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed for missing or null setup_link or revision, or malformed idempotency headers. Also returns idempotency.key_expired or idempotency.key_reused.", body = ProblemDocument, content_type = "application/problem+json"),
@@ -101,15 +110,19 @@ pub(super) async fn accept(
     get,
     path = "/v1/me/setup-links/by-code",
     operation_id = "get_setup_link_by_code",
-    description = "Read a setup link before signing in. The response indicates whether the link names an address without revealing that address.",
-    security(()),
-    params(("code" = String, Query, min_length = 1, description = "The setup link's code")),
+    description = "Read a setup link by its original code or by a confirm code issued to the signed-in account. The response indicates whether the link names an address without revealing that address.",
+    security((), ("bearer" = [])),
+    params(("code" = String, Query, min_length = 1, description = "The setup link's own code or an emailed confirm code")),
     responses(
         (status = 200, body = SetupLinkResponse,
             headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
         ),
-        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "setup_link.ended for a used or expired link, or setup_link.not_offered", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "A supplied browser credential could not be verified.", body = Object, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A Host refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only, a refusal of the supplied browser credential, or a Host refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic, including any confirm code unavailable to the signed-in account", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "setup_link.ended for a used or expired link, setup_link.not_offered, or a Host refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed on field code when the query cannot be decoded or code is missing or empty", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -120,16 +133,183 @@ pub(super) async fn accept(
 pub(super) async fn read(
     State(state): State<AuthState>,
     query: Result<Query<CodeQuery>, QueryRejection>,
-) -> Result<Response, ProblemResponse> {
+    request: Request,
+) -> Result<Response, Response> {
+    let (mut parts, _) = request.into_parts();
+    let account = if parts.headers.contains_key(header::AUTHORIZATION) {
+        Some(
+            SignedInAccount::from_request_parts(&mut parts, &state)
+                .await
+                .map_err(IntoResponse::into_response)?
+                .account_id,
+        )
+    } else {
+        None
+    };
     let code = query
         .ok()
         .and_then(|Query(query)| query.code)
         .filter(|code| !code.is_empty())
-        .ok_or_else(|| field_problem("code", "required", "Give the setup link's code."))?;
-    let view = read_by_code(&state, &Secret::from(code))
+        .ok_or_else(|| {
+            ProblemResponse::from(field_problem(
+                "code",
+                "required",
+                "Give the setup link's code.",
+            ))
+            .into_response()
+        })?;
+    let view = read_by_code(&state, &Secret::from(code), account)
         .await
-        .map_err(setup_link_problem)?;
+        .map_err(acceptance_problem)?;
     Ok((no_store_headers(), Json(SetupLinkResponse::from(view))).into_response())
+}
+
+pub(super) async fn confirm_link_gate(
+    State(state): State<AuthState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if state.confirm_link_email.0 {
+        return next.run(request).await;
+    }
+    let (mut parts, _) = request.into_parts();
+    if parts.headers.contains_key(header::AUTHORIZATION)
+        && let Err(error) = SignedInAccount::from_request_parts(&mut parts, &state).await
+    {
+        return error.into_response();
+    }
+    ProblemResponse::from(feature_unsupported("email")).into_response()
+}
+
+pub(super) async fn method_not_allowed(
+    method: Method,
+    OriginalUri(uri): OriginalUri,
+) -> ProblemResponse {
+    method_problem(uri.path(), &method).into()
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/me/setup-links/{link}/confirm-links",
+    operation_id = "create_confirm_link",
+    description = "Request a link by email that the signed-in account can use once, within 24 hours and while the addressed setup link lives. The answer is the same when no email is due.",
+    params(
+        ("link" = String, Path, description = "The setup link's ID"),
+        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same request"),
+    ),
+    request_body(content = Option<ConfirmLinkRequest>, description = "Omit the body or send an empty JSON object."),
+    responses(
+        (status = 200, body = ConfirmLinkResponse,
+            headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "The browser credential is missing or could not be verified.", body = Object, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A Host refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only, or a refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic for an invalid link ID", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 408, description = "request.timeout when the body stalls or takes too long to arrive", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "setup_link.not_offered or a Host refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed for malformed idempotency headers, or idempotency.key_expired or idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "sign_in.locked", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = String, description = "Seconds to wait"))),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported when sign-in or activity email is unavailable", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout or idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json"),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
+pub(super) async fn create_confirm_link(
+    State(state): State<AuthState>,
+    caller: SignedInAccount,
+    key: Option<IdempotencyKey>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Result<Response, Response> {
+    let link = path
+        .ok()
+        .and_then(|Path(id)| Uuid::parse_str(&id).ok())
+        .ok_or_else(|| not_found().into_response())?;
+    if !state
+        .account_store()
+        .capabilities()
+        .features
+        .contains(&AccountFeature::SetupLinks)
+    {
+        return Err(setup_link_problem(SetupLinkError::NotOffered {
+            org: setup_link_org(&state).await.map_err(acceptance_problem)?,
+        })
+        .into_response());
+    }
+    let response = with_request_limits(&RouteLimits::builder().build(), request, async |request| {
+        if let Err(error) = read_confirm_request(request, &state).await {
+            return error.into_response();
+        }
+        if let Err(error) = issue_confirm(&state, caller.account_id, link, key).await {
+            return confirm_problem(&state, error);
+        }
+        let body = ConfirmLinkResponse::builder()
+            .outcome(WriteOutcome::Done)
+            .build();
+        (no_store_headers(), Json(body)).into_response()
+    })
+    .await;
+    Ok(response)
+}
+
+async fn setup_link_org(state: &AuthState) -> Result<String, SetupLinkError> {
+    let Some(org) = state.org_tenant.get() else {
+        return Ok("This server".into());
+    };
+    let tx = begin_read(state.database.connection()).await?;
+    let tenants = tenants_by_id(&tx, &[org.to_owned()])
+        .await
+        .map_err(anyhow::Error::from)?;
+    tx.commit().await?;
+    Ok(tenants
+        .get(org)
+        .map_or_else(|| "This server".into(), |tenant| tenant.name.clone()))
+}
+
+async fn read_confirm_request(request: Request, state: &AuthState) -> Result<(), AuthProblem> {
+    let (parts, body) = request.into_parts();
+    let bytes = Bytes::from_request(Request::new(body), state)
+        .await
+        .map_err(|_| AuthProblem::from(malformed()))?;
+    if !bytes.is_empty() {
+        let body: Map<String, Value> =
+            read_json(Request::from_parts(parts, Body::from(bytes)), state).await?;
+        if !body.is_empty() {
+            return Err(malformed().into());
+        }
+    }
+    Ok(())
+}
+
+fn confirm_problem(state: &AuthState, error: ConfirmLinkError) -> Response {
+    match error {
+        ConfirmLinkError::Setup(error) => acceptance_problem(error),
+        ConfirmLinkError::RateLimit(RateLimitError::Exceeded { retry_after }) => {
+            match retry_at(state.clock.as_ref(), retry_after) {
+                Ok(at) => AuthProblem::locked(retry_after, at).into_response(),
+                Err(error) => internal(error.as_ref(), "confirm link retry").into_response(),
+            }
+        }
+        ConfirmLinkError::RateLimit(RateLimitError::Unavailable(error)) => {
+            internal(error.as_ref(), "confirm link rate limit").into_response()
+        }
+    }
+}
+
+#[derive(Clone, Debug, ToSchema)]
+struct ConfirmLinkRequest {}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ConfirmLinkResponse {
+    /// Always `done`.
+    outcome: WriteOutcome,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]

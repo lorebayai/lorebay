@@ -11,7 +11,8 @@ use crate::delivery::{
     RECORD_RECIPIENT, RELAY_COPY_TYPE_KEY, RELAY_PURPOSE, REMINDER_PURPOSE, REQUEST_PURPOSE,
 };
 use crate::email::{
-    DigestRow, EmailContext, EmailFooter, RequestWhy, action_url, render_email, valid_web_base,
+    DigestRow, EmailContext, EmailFooter, RequestWhy, action_url, render_email,
+    valid_email_url_base,
 };
 use crate::entity::notification_delivery::Model;
 use crate::repository::notification_relay_item::{RelayItemRows, RelayPartition};
@@ -72,7 +73,7 @@ impl DeliveryWorker {
             .settings
             .web_base
             .as_ref()
-            .filter(|base| valid_web_base(base))
+            .filter(|base| valid_email_url_base(base))
             .ok_or_else(|| unconfigured("web_base"))?;
         let identical = facts.identical_open_requests;
         let slugs = if row.recipient_kind == ACCOUNT_RECIPIENT && row.tenant_id.is_some() {

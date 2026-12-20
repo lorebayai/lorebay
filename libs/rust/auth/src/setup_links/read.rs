@@ -1,14 +1,17 @@
 use chrono::{DateTime, Utc};
-use lorebay_core::{Tenant, tenants_by_id};
+use lorebay_core::{AccountCall, ActorChannel, Tenant, tenants_by_id};
 use lorebay_database::begin_read;
-use lorebay_types::Secret;
+use lorebay_types::{Secret, sha256_hex};
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::SetupLinkError;
+use super::confirm::confirm_is_live;
+use crate::domain::account_deletion::account_is_live_in;
 use crate::entity::{account, setup_link};
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
+use crate::repository::setup_link_confirm::SetupLinkConfirmRepository;
 use crate::{AccountFeature, AuthState, OrgRole};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -29,6 +32,7 @@ pub struct SetupLinkView {
 pub(crate) async fn read_by_code(
     state: &AuthState,
     code: &Secret<String>,
+    account: Option<Uuid>,
 ) -> Result<SetupLinkView, SetupLinkError> {
     let offered = state
         .identity
@@ -46,6 +50,17 @@ pub(crate) async fn read_by_code(
     let transaction = begin_read(state.database.connection())
         .await
         .map_err(anyhow::Error::from)?;
+    if let Some(account_id) = account {
+        let call = AccountCall::builder()
+            .account_id(account_id)
+            .operation("get_setup_link_by_code")
+            .channel(ActorChannel::Web)
+            .build();
+        state
+            .library
+            .allow_account_call(&transaction, &call)
+            .await??;
+    }
     if let Some(org) = bootstrap_org {
         let tenant = live_tenant(&transaction, org).await?;
         return Err(SetupLinkError::NotOffered { org: tenant.name });
@@ -55,29 +70,23 @@ pub(crate) async fn read_by_code(
         .identity
         .hash_key
         .keyed_hash(CODE_LABEL, code.expose());
-    let link = SetupLinkRepository::builder()
+    let original = SetupLinkRepository::builder()
         .connection(&transaction)
         .build()
         .by_code_hash(&hash)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or(SetupLinkError::NotFound)?;
-    if link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now()) {
-        return Err(SetupLinkError::Ended);
-    }
-
+        .await?;
+    let link = if let Some(link) = original {
+        if link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now()) {
+            return Err(SetupLinkError::Ended);
+        }
+        link
+    } else {
+        let account = account.ok_or(SetupLinkError::NotFound)?;
+        live_confirm_link(&transaction, state, account, code).await?
+    };
     let tenant = live_tenant(&transaction, &link.tenant_id.to_string()).await?;
-    let role =
-        OrgRole::parse(&link.role).ok_or_else(|| anyhow::anyhow!("invalid setup-link role"))?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
-    Ok(SetupLinkView::builder()
-        .id(link.id)
-        .revision(link.revision)
-        .expires_at(link.expires_at.to_utc())
-        .names_address(link.email.is_some())
-        .tenant(tenant)
-        .role(role)
-        .build())
+    view(link, tenant)
 }
 
 pub(super) async fn live_tenant(
@@ -125,6 +134,51 @@ pub async fn read_setup_link_in(
             .capabilities()
             .features
             .contains(&AccountFeature::EmailVerified);
+    let mut view = view(link, org)?;
+    view.ended = ended;
+    view.can_accept_without_code = can_accept_without_code;
+    Ok(view)
+}
+
+/// Reads a live confirm for this tenant and account; a Host authorizes disclosure.
+pub async fn read_setup_link_by_confirm_code_in(
+    transaction: &DatabaseTransaction,
+    state: &AuthState,
+    tenant: Uuid,
+    account: Uuid,
+    code: &Secret<String>,
+) -> Result<SetupLinkView, SetupLinkError> {
+    let link = live_confirm_link(transaction, state, account, code).await?;
+    if link.tenant_id != tenant {
+        return Err(SetupLinkError::NotFound);
+    }
+    let view = read_setup_link_in(transaction, state, tenant, link.id, Some(account)).await?;
+    if view.ended {
+        return Err(SetupLinkError::NotFound);
+    }
+    Ok(view)
+}
+
+async fn live_confirm_link(
+    tx: &DatabaseTransaction,
+    state: &AuthState,
+    account: Uuid,
+    code: &Secret<String>,
+) -> Result<setup_link::Model, SetupLinkError> {
+    let hash = sha256_hex(code.expose());
+    let (confirm, link) = SetupLinkConfirmRepository { connection: tx }
+        .by_code_hash(account, &hash)
+        .await?
+        .ok_or(SetupLinkError::NotFound)?;
+    if !confirm_is_live(&confirm, &link, DateTime::<Utc>::from(state.clock.now()))
+        || !account_is_live_in(tx, account).await?
+    {
+        return Err(SetupLinkError::NotFound);
+    }
+    Ok(link)
+}
+
+fn view(link: setup_link::Model, org: Tenant) -> Result<SetupLinkView, SetupLinkError> {
     Ok(SetupLinkView::builder()
         .id(link.id)
         .revision(link.revision)
@@ -132,8 +186,6 @@ pub async fn read_setup_link_in(
         .names_address(link.email.is_some())
         .tenant(org)
         .role(OrgRole::parse(&link.role).ok_or_else(|| anyhow::anyhow!("invalid setup-link role"))?)
-        .ended(ended)
-        .can_accept_without_code(can_accept_without_code)
         .build())
 }
 

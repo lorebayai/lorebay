@@ -149,7 +149,7 @@ pub(crate) async fn change(
         .map_err(|error| internal_problem(error.as_ref(), "profile claim"))?;
     let call = AccountCall {
         account_id: caller.account_id,
-        operation: WriteOperation::ChangeProfile,
+        operation: WriteOperation::ChangeProfile.into(),
         channel: if caller.cli_tenant_id.is_some() {
             ActorChannel::Cli
         } else {

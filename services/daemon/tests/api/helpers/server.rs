@@ -342,19 +342,6 @@ impl Server {
         self.task.finish_shutdown(TEST_TIMEOUT).await;
     }
 
-    pub async fn wait_for_listener_to_close(&mut self) {
-        timeout(TEST_TIMEOUT, async {
-            for address in self.listener_addresses {
-                while TcpStream::connect(address).await.is_ok() {
-                    sleep(POLL_INTERVAL).await;
-                }
-            }
-        })
-        .await
-        .unwrap();
-        self.task.assert_running();
-    }
-
     pub async fn stop(mut self) -> Directory {
         self.begin_shutdown();
         self.finish_shutdown().await;

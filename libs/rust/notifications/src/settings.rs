@@ -205,7 +205,7 @@ pub(crate) async fn change_settings_keyed(
     };
     let call = AccountCall {
         account_id: caller.account_id,
-        operation: WriteOperation::ChangeNotificationSettings,
+        operation: WriteOperation::ChangeNotificationSettings.into(),
         channel,
     };
     let tx = state.database.begin_write().await?;

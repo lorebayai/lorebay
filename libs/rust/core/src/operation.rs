@@ -2375,6 +2375,7 @@ pub enum WriteOperation {
     CreateAccount,
     CreateAgentSignIn,
     CreateCliSignIn,
+    CreateConfirmLink,
     CreateExport,
     CreateKnowledgeEntry,
     CreateSession,

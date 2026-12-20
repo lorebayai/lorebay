@@ -145,14 +145,27 @@ async fn account_inbound_email_changes_send_each_replaced_address_once() -> Resu
     fixture.config.bases.web = Some("http://localhost:8080".parse()?);
     fixture.config.identity.sign_up = SignUpMode::Open;
     let (account, saved_previous) = seed_email_changes_before_intake(&fixture).await?;
-
     let mut cfg = fixture.config.clone();
     cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    configure_security_email(&mut cfg, &stub)?;
+    verify_email_changes(fixture, stub, cfg, account, saved_previous).await
+}
+
+pub(super) fn configure_security_email(cfg: &mut ServerConfig, stub: &MailStub) -> Result<()> {
     cfg.notifier.adapter = NotifierAdapter::Mailgun;
     cfg.notifier.security_from = Some("security@sec.example.com".into());
     cfg.notifier.security_key = Some(Secret::from("sec-key".to_owned()));
     cfg.notifier.mailgun_api_url = Some(stub.base_url()?);
+    Ok(())
+}
 
+async fn verify_email_changes(
+    fixture: Fixture,
+    stub: MailStub,
+    cfg: ServerConfig,
+    account: Uuid,
+    saved_previous: Vec<PrevEmail>,
+) -> Result<()> {
     let (serving, _, auth) = serve_auth(Server::builder(cfg.clone())).await?;
     let mails = stub.wait_for_messages(2, BUDGET).await?;
     let recips: BTreeSet<_> = mails.iter().filter_map(|m| m.to.as_deref()).collect();

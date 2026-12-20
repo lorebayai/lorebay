@@ -10,11 +10,11 @@ use anyhow::{Context, Error, Result, anyhow};
 use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
-    AccountStore, AllowlistChange, AllowlistError, AuthState, BotCheck, DatabaseAccounts, Identity,
-    OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod, SignUpPolicy,
-    UsersFileAccountMap, UsersFileAccounts, account_purge_functions, change_allowlist_in,
-    default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
-    token_verifier,
+    AccountStore, AllowlistChange, AllowlistError, AuthState, BotCheck, ConfirmLinkEmail,
+    DatabaseAccounts, Identity, OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod,
+    SignUpPolicy, UsersFileAccountMap, UsersFileAccounts, account_purge_functions,
+    change_allowlist_in, default_account_store, default_bot_check, default_sign_in_methods,
+    default_sign_up_policy, token_verifier,
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
@@ -35,8 +35,8 @@ use lorebay_jobs::{
 use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
 use lorebay_mcp::McpTool;
 use lorebay_notifications::{
-    NotificationType, RecipientDirectory, TypeRegistry, UnsubscribeKeys, core_types,
-    default_notifier, notification_instances,
+    EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry, UnsubscribeKeys,
+    confirm_link_type, core_types, default_notifier, notification_instances,
 };
 use lorebay_problem::ErrorCode;
 use lorebay_renderer::default_preview_renderer;
@@ -45,7 +45,7 @@ use lorebay_storage::{
     default_blob_store, default_key_provider, purge_functions, reapply_journal,
 };
 use lorebay_telemetry::LogFormat;
-use lorebay_types::{Bases, Clock, Parts, Surface, SystemClock};
+use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Surface, SystemClock};
 use sea_orm::{DatabaseConnection, DbBackend};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
@@ -58,6 +58,7 @@ use utoipa::openapi::OpenApi;
 
 use crate::agent_tools;
 use crate::bases::resolve as resolve_bases;
+use crate::confirm_link::ServerConfirmLinkReader;
 use crate::consumers::{notification_consumers, oss_consumers};
 use crate::data_directory::create_data_directory;
 use crate::jobs::{notification_jobs, oss_jobs};
@@ -453,11 +454,9 @@ impl ServerBuilder {
         check_problem_codes(&self.problem_codes)?;
         check_request_kinds(&self.request_kinds)?;
         self.build_initial_jobs()?;
-        let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
-            .map_err(ServerError::NotificationType)?;
-        self.parts.insert(Arc::new(types));
-        self.parts.insert(take(&mut self.mcp_tools));
         let (released, surfaces) = released(&self.config, self.surfaces);
+        self.register_notification_types(&released)?;
+        self.parts.insert(take(&mut self.mcp_tools));
         self.parts.insert(Arc::new(openapi::documents(
             &released,
             &self.routes,
@@ -502,6 +501,38 @@ impl ServerBuilder {
             &self.config.roles,
         );
         Ok((routers, ready, database, hub_stop))
+    }
+
+    fn register_notification_types(&mut self, released: &Released) -> Result<()> {
+        let key = self
+            .config
+            .identity
+            .hash_key
+            .as_ref()
+            .context("missing identity.hash_key")?;
+        let key = HashKey::from_hex(key.expose())?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        let pages = self
+            .routes
+            .iter()
+            .filter(|route| {
+                route
+                    .surface
+                    .is_none_or(|surface| released.contains(surface))
+            })
+            .filter_map(|route| route.confirm_link_page.clone())
+            .collect();
+        let reader = Arc::new(ServerConfirmLinkReader::new(key, clock, pages));
+        let mut types = core_types();
+        types.push(confirm_link_type(reader.clone()));
+        types.append(&mut self.notification_types);
+        let types = TypeRegistry::new(types).map_err(ServerError::NotificationType)?;
+        self.parts.insert(reader);
+        self.parts.insert(Arc::new(types));
+        Ok(())
     }
 
     /// Registers every change consumer and the wake they share; returns the log consumers' jobs and the wake's.
@@ -594,6 +625,10 @@ impl ServerBuilder {
         root: &Root,
         hub_stop: &CancellationToken,
     ) -> Result<ErasureRegistry> {
+        self.parts
+            .get::<Arc<ServerConfirmLinkReader>>()
+            .context("missing confirm link reader")?
+            .bind(database.clone())?;
         let bus = default_live_bus(
             &self.config.live,
             database.clone(),
@@ -715,6 +750,13 @@ impl ServerBuilder {
             org_tenant.set(id)?;
         }
         self.insert_agent_tools()?;
+        let notifier = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?;
+        self.parts.insert(ConfirmLinkEmail(
+            notifier.capabilities().offers_email(EmailClass::Activity),
+        ));
         let state = AppState::new(&self.parts, &self.config)?;
         self.sync_users(&state).await?;
         if let Some(initialize) = self.initialize.take() {

@@ -4,7 +4,9 @@ use sea_orm_migration::schema::{
     uuid_null,
 };
 
-use super::identifiers::{SetupLink, SignUpAllowlist, SpacePerson, SpaceTenant};
+use super::identifiers::{
+    Account, SetupLink, SetupLinkConfirm, SignUpAllowlist, SpacePerson, SpaceTenant,
+};
 use super::{index, length};
 
 #[derive(DeriveMigrationName)]
@@ -28,7 +30,31 @@ impl MigrationTrait for Migration {
                 SetupLink::Table,
                 [SetupLink::ExpiresAt],
             ))
-            .await
+            .await?;
+        manager.create_table(setup_link_confirm()).await?;
+        for (name, column) in [
+            (
+                "setup_link_confirm_setup_link_id_idx",
+                SetupLinkConfirm::SetupLinkId,
+            ),
+            (
+                "setup_link_confirm_account_id_idx",
+                SetupLinkConfirm::AccountId,
+            ),
+            (
+                "setup_link_confirm_expires_at_idx",
+                SetupLinkConfirm::ExpiresAt,
+            ),
+            (
+                "setup_link_confirm_tenant_id_idx",
+                SetupLinkConfirm::TenantId,
+            ),
+        ] {
+            manager
+                .create_index(index(name, SetupLinkConfirm::Table, [column]))
+                .await?;
+        }
+        Ok(())
     }
 }
 
@@ -67,19 +93,6 @@ fn setup_link() -> TableCreateStatement {
         .col(uuid_null(SetupLink::SignedUpAccountId))
         .col(timestamp_with_time_zone(SetupLink::CreatedAt))
         .col(timestamp_with_time_zone(SetupLink::UpdatedAt))
-        .index(
-            Index::create()
-                .name("setup_link_code_hash_key")
-                .unique()
-                .col(SetupLink::CodeHash),
-        )
-        .index(
-            Index::create()
-                .name("setup_link_tenant_id_email_key_key")
-                .unique()
-                .col(SetupLink::TenantId)
-                .col(SetupLink::EmailKey),
-        )
         .check((
             "setup_link_role_check",
             Expr::col(SetupLink::Role).is_in(["admin", "member"]),
@@ -104,12 +117,32 @@ fn setup_link() -> TableCreateStatement {
                 .is_null()
                 .or(length(SetupLink::EmailKey).eq(64)),
         ));
-    add_setup_link_foreign_keys(&mut table);
+    add_setup_link_keys(&mut table);
     table
 }
 
-fn add_setup_link_foreign_keys(table: &mut TableCreateStatement) {
+fn add_setup_link_keys(table: &mut TableCreateStatement) {
     table
+        .index(
+            Index::create()
+                .name("setup_link_code_hash_key")
+                .unique()
+                .col(SetupLink::CodeHash),
+        )
+        .index(
+            Index::create()
+                .name("setup_link_tenant_id_id_key")
+                .unique()
+                .col(SetupLink::TenantId)
+                .col(SetupLink::Id),
+        )
+        .index(
+            Index::create()
+                .name("setup_link_tenant_id_email_key_key")
+                .unique()
+                .col(SetupLink::TenantId)
+                .col(SetupLink::EmailKey),
+        )
         .foreign_key(
             ForeignKey::create()
                 .name("setup_link_tenant_id_fkey")
@@ -123,4 +156,55 @@ fn add_setup_link_foreign_keys(table: &mut TableCreateStatement) {
                 .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
                 .on_delete(ForeignKeyAction::NoAction),
         );
+}
+
+fn setup_link_confirm() -> TableCreateStatement {
+    Table::create()
+        .table(SetupLinkConfirm::Table)
+        .col(uuid(SetupLinkConfirm::Id))
+        .primary_key(
+            Index::create()
+                .name("setup_link_confirm_pkey")
+                .col(SetupLinkConfirm::Id),
+        )
+        .col(uuid(SetupLinkConfirm::TenantId))
+        .col(uuid(SetupLinkConfirm::SetupLinkId))
+        .col(uuid(SetupLinkConfirm::AccountId))
+        .col(text(SetupLinkConfirm::CodeHash))
+        .col(timestamp_with_time_zone(SetupLinkConfirm::ExpiresAt))
+        .col(timestamp_with_time_zone_null(SetupLinkConfirm::UsedAt))
+        .col(timestamp_with_time_zone(SetupLinkConfirm::CreatedAt))
+        .col(timestamp_with_time_zone(SetupLinkConfirm::UpdatedAt))
+        .index(
+            Index::create()
+                .name("setup_link_confirm_code_hash_key")
+                .unique()
+                .col(SetupLinkConfirm::CodeHash),
+        )
+        .check((
+            "setup_link_confirm_code_hash_check",
+            length(SetupLinkConfirm::CodeHash).eq(64),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("setup_link_confirm_tenant_id_fkey")
+                .from(SetupLinkConfirm::Table, SetupLinkConfirm::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("setup_link_confirm_tenant_id_setup_link_id_fkey")
+                .from(
+                    SetupLinkConfirm::Table,
+                    (SetupLinkConfirm::TenantId, SetupLinkConfirm::SetupLinkId),
+                )
+                .to(SetupLink::Table, (SetupLink::TenantId, SetupLink::Id)),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("setup_link_confirm_account_id_fkey")
+                .from(SetupLinkConfirm::Table, SetupLinkConfirm::AccountId)
+                .to(Account::Table, Account::Id),
+        )
+        .to_owned()
 }

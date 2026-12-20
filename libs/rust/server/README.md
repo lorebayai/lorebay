@@ -96,3 +96,4 @@ method/media/body checks. Signed callbacks stay on their declared listener, read
 limits, then check the signature before either gate, returning its 401 as is. `internal_only`
 requires `apply_problems` and `Listener::Internal`, and cannot be surfaced. Health stays ungated.
 Internal sign-in, CLI sign-in and consent routes omit `exit_code`, 501 included.
+`HostRoute.confirm_link_page` can choose the web path for an emailed confirm link.

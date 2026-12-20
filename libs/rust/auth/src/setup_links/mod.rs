@@ -16,6 +16,7 @@ use crate::problem::{PERSON_SETUP_LINK_CHANGED, SETUP_LINK_ENDED};
 use crate::{OrgRole, SETUP_LINK_NOT_OFFERED};
 
 mod accept;
+mod confirm;
 mod host;
 mod issue;
 mod read;
@@ -23,10 +24,12 @@ mod used;
 
 pub(crate) use accept::{Acceptance, SetupLinkJoined as Joined, accept_setup_link};
 pub use accept::{SetupLinkAccepted, SetupLinkJoined};
+pub(crate) use confirm::{CONFIRM_LINK_ROUTE, ConfirmLinkError, create_confirm_link};
+pub use confirm::{ConfirmLinkSend, confirm_link_email_in, confirm_link_send_in};
 pub use host::accept_setup_link_in_transaction;
 pub use issue::{create_setup_link, create_setup_link_in_transaction, setup_link_address};
 pub(crate) use read::read_by_code;
-pub use read::{SetupLinkView, read_setup_link_in};
+pub use read::{SetupLinkView, read_setup_link_by_confirm_code_in, read_setup_link_in};
 pub use used::{SetupLinkUsed, SetupLinkUsedCallback};
 
 pub const SETUP_LINK_LIFETIME: Duration = Duration::from_secs(72 * 3600);
