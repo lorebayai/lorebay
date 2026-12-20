@@ -4,7 +4,7 @@ use std::mem::take;
 use std::num::NonZeroU32;
 use std::result::Result;
 use std::slice::from_ref;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
@@ -27,11 +27,12 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::FactName;
+use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
 use crate::domain::stored::require_stored_id;
 use crate::domain::validate_agent_session_key;
-use crate::domain::{NewArrival, arrival_active_model};
+use crate::domain::{ArchiveRule, NewArrival, archive_rule, arrival_active_model};
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
 use crate::repository::{
@@ -43,9 +44,9 @@ use crate::{RequestKinds, ServerWords};
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
     CallerPolicy, Entitlements, EventKind, EventLog, EventWake, FreedBytes, OperationWriteRecord,
-    OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceRole, StoreAsk, TaskKeyword, TenantError,
-    TenantKind, VendorStrength, WriteAsk, WriteOutcome, WriteSubject, append_write_events,
-    lock_tenant_for_write, require_live_tenant, space_of_target,
+    OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError, SpaceRole, SpaceView,
+    StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind, VendorStrength, WriteAsk,
+    WriteOutcome, WriteSubject, append_write_events, lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -736,11 +737,14 @@ impl LibraryState {
             transaction,
             operations: 0,
             created_spaces: HashSet::new(),
+            opened_spaces: Mutex::new(BTreeSet::new()),
             created_tenants: HashSet::new(),
             progress: WriteProgress::Empty,
             caller: None,
             caller_policy_asked: None,
             task_operation: None,
+            current_operation: None,
+            planned_space: None,
             task_time: OnceLock::new(),
             first_authorized_caller: None,
             records: Vec::new(),
@@ -765,6 +769,10 @@ impl LibraryState {
         if !matches!(context.progress, WriteProgress::Completed) {
             context.abandon_rate_limit_savepoint().await;
             return Err(anyhow::anyhow!("A write must complete every library operation").into());
+        }
+        if let Err(error) = context.validate_opened_spaces() {
+            context.abandon_rate_limit_savepoint().await;
+            return Err(error.into());
         }
         if let Err(error) = flush_pending_arrivals(&mut context).await {
             context.abandon_rate_limit_savepoint().await;
@@ -802,15 +810,23 @@ impl LibraryState {
         target: CallTarget<'_>,
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        let call = CallContext {
-            caller,
-            operation: operation.into(),
-            target,
-            person_add: None,
-            new_agent: false,
-        };
+        let operation = operation.into();
         let result = self
             .run_server_read(async |handle| {
+                let space = match operation {
+                    CallOperation::Write(_) => {
+                        space_of_target(handle.transaction(), caller, target).await?
+                    }
+                    CallOperation::Read(_) => None,
+                };
+                let call = CallContext {
+                    caller,
+                    operation,
+                    target,
+                    space: space.as_ref(),
+                    person_add: None,
+                    new_agent: false,
+                };
                 self.allow_call(handle.transaction(), &call)
                     .await?
                     .map_err(ReadFailure::Caller)?;
@@ -818,7 +834,7 @@ impl LibraryState {
             })
             .await;
         if caller.agent.is_some()
-            && !no_space_exempt(call.operation)
+            && !no_space_exempt(operation)
             && matches!(
                 &result,
                 Ok(_)
@@ -912,6 +928,7 @@ impl LibraryState {
             caller: &sponsor,
             operation: CallOperation::Write(WriteOperation::CreateSpace),
             target: CallTarget::None,
+            space: None,
             person_add: None,
             new_agent: false,
         };
@@ -1039,13 +1056,6 @@ impl<'a> OperationAccess<'a> {
     pub(crate) fn is_later_write(self) -> bool {
         matches!(self, Self::Write(write) if write.operations > 1)
     }
-
-    pub(crate) fn check_space(self, space_id: &str) -> InterfaceResult<()> {
-        if let Self::Write(write) = self {
-            write.check_space(space_id)?;
-        }
-        Ok(())
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1095,6 +1105,8 @@ pub struct MembershipPage<'a> {
     pub limit: u64,
     #[builder(default = None)]
     pub q: Option<&'a TaskKeyword>,
+    #[builder(default = SpaceView::Active)]
+    pub view: SpaceView,
 }
 
 pub struct Write<'a> {
@@ -1106,6 +1118,7 @@ pub struct Write<'a> {
     transaction: &'a DatabaseTransaction,
     operations: usize,
     created_spaces: HashSet<String>,
+    opened_spaces: Mutex<BTreeSet<Uuid>>,
     created_tenants: HashSet<String>,
     progress: WriteProgress,
     erasure_records: Vec<ErasureRecord>,
@@ -1113,6 +1126,8 @@ pub struct Write<'a> {
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
     task_operation: Option<WriteOperation>,
+    current_operation: Option<WriteOperation>,
+    planned_space: Option<Option<Uuid>>,
     task_time: OnceLock<i64>,
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
@@ -1270,7 +1285,7 @@ impl Write<'_> {
             .context("Missing task operation")
     }
     pub(crate) fn begin_task_time(&mut self, operation: WriteOperation) -> InterfaceResult<()> {
-        self.begin_server_operation()?;
+        self.begin_server_operation_as(operation)?;
         self.task_operation = Some(operation);
         Ok(())
     }
@@ -1313,6 +1328,7 @@ impl Write<'_> {
             caller,
             operation: CallOperation::Write(operation),
             target: CallTarget::None,
+            space: None,
             person_add,
             new_agent: false,
         };
@@ -1354,7 +1370,9 @@ impl Write<'_> {
         let asked = self.caller_policy_asked.take();
         self.begin(Some(caller))?;
         self.task_operation = Some(operation);
+        self.current_operation = Some(operation);
         self.task_time = OnceLock::new();
+        let space = self.plan_space(caller, target).await?;
         let matches_asked = target == CallTarget::None
             && asked.is_some_and(|asked| {
                 asked.caller == *caller
@@ -1368,6 +1386,7 @@ impl Write<'_> {
                 caller,
                 operation: CallOperation::Write(operation),
                 target,
+                space: space.as_ref(),
                 person_add,
                 new_agent: false,
             };
@@ -1375,29 +1394,22 @@ impl Write<'_> {
                 return Ok(Err(refused));
             }
         }
-        let entitled = self.allow_write(caller, operation, target, subject).await?;
+        let entitled = if operation == WriteOperation::RestoreSpace {
+            // Restore asks after the Owner check and only when it would change the space.
+            Ok(())
+        } else {
+            self.allow_write(
+                caller,
+                operation,
+                space.as_ref().map(|space| space.id.as_str()),
+                subject,
+            )
+            .await?
+        };
         if entitled.is_ok()
-            && counts_toward_agent_write_limit(operation)
-            && let Some(agent) = &caller.agent
+            && let Err(refused) = self.charge_operation(caller, operation).await?
         {
-            let charged = if operation == WriteOperation::SetPersonalContext {
-                match self
-                    .charge_agent_write_in_savepoint(&agent.id, &agent.name)
-                    .await?
-                {
-                    Ok(()) => Ok(()),
-                    Err(refused) => {
-                        // Defer quota refusal until the locked document is known to change.
-                        self.deferred_agent_write_limit = Some(refused);
-                        Ok(())
-                    }
-                }
-            } else {
-                self.charge_agent_write(&agent.id, &agent.name).await?
-            };
-            if let Err(refused) = charged {
-                return Ok(Err(refused));
-            }
+            return Ok(Err(refused));
         }
         if self.operations == 1 && entitled.is_ok() {
             self.first_authorized_caller = Some(caller.clone());
@@ -1425,6 +1437,31 @@ impl Write<'_> {
             return self.charge_agent_write(&agent.id, &agent.name).await;
         }
         Ok(result)
+    }
+
+    async fn charge_operation(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        let Some(agent) = caller
+            .agent
+            .as_ref()
+            .filter(|_| counts_toward_agent_write_limit(operation))
+        else {
+            return Ok(Ok(()));
+        };
+        if operation != WriteOperation::SetPersonalContext {
+            return self.charge_agent_write(&agent.id, &agent.name).await;
+        }
+        if let Err(refused) = self
+            .charge_agent_write_in_savepoint(&agent.id, &agent.name)
+            .await?
+        {
+            // Defer quota refusal until the locked document is known to change.
+            self.deferred_agent_write_limit = Some(refused);
+        }
+        Ok(Ok(()))
     }
 
     /// Charges one named-agent write, after authorization and before domain mutations.
@@ -1551,22 +1588,30 @@ impl Write<'_> {
         }
     }
 
+    pub(crate) async fn allow_space_restore(
+        &self,
+        caller: &Caller,
+        space_id: &str,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        self.allow_write(caller, WriteOperation::RestoreSpace, Some(space_id), None)
+            .await
+    }
+
     async fn allow_write(
         &self,
         caller: &Caller,
         operation: WriteOperation,
-        target: CallTarget<'_>,
+        space_id: Option<&str>,
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
         let entitlements = &self.state.entitlements;
         if !entitlements.capabilities().operations.contains(&operation) {
             return Ok(Ok(()));
         }
-        let space = space_of_target(self.transaction, caller, target).await?;
         let ask = WriteAsk {
             operation,
             caller: Some(caller),
-            space_id: space.as_ref().map(|space| space.id.as_str()),
+            space_id,
             subject,
         };
         Ok(allowed(entitlements.allow(self.transaction, &ask).await?))
@@ -1602,11 +1647,22 @@ impl Write<'_> {
         self.begin(None)
     }
 
+    pub(crate) fn begin_server_operation_as(
+        &mut self,
+        operation: WriteOperation,
+    ) -> InterfaceResult<()> {
+        self.begin(None)?;
+        self.current_operation = Some(operation);
+        Ok(())
+    }
+
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         self.caller_policy_asked = None;
         self.deferred_agent_write_limit = None;
         self.unchanged_person = None;
         self.join_new_agent = false;
+        self.current_operation = None;
+        self.planned_space = None;
         let can_begin = !matches!(self.progress, WriteProgress::Pending);
         self.progress = WriteProgress::Pending;
         anyhow::ensure!(can_begin, "A write cannot start another library operation");
@@ -1639,7 +1695,9 @@ impl Write<'_> {
 
     /// Begins a hand-off cancellation with caller attribution and no policy or entitlement check.
     pub fn begin_agent_join_cancel(&mut self, caller: &Caller) -> InterfaceResult<()> {
-        self.begin(Some(caller))
+        self.begin(Some(caller))?;
+        self.current_operation = Some(WriteOperation::JoinSpace);
+        Ok(())
     }
 
     async fn begin_named_join(
@@ -1650,11 +1708,15 @@ impl Write<'_> {
         pass: JoinPass,
     ) -> InterfaceResult<Allowance> {
         self.begin(Some(caller))?;
+        self.current_operation = Some(WriteOperation::JoinSpace);
         self.join_new_agent = new_agent;
+        let target = CallTarget::AgentJoin { space, name };
+        let space = self.plan_space(caller, target).await?;
         let call = CallContext {
             caller,
             operation: CallOperation::Write(WriteOperation::JoinSpace),
-            target: CallTarget::AgentJoin { space, name },
+            target,
+            space: space.as_ref(),
             person_add: None,
             new_agent,
         };
@@ -1669,7 +1731,7 @@ impl Write<'_> {
                 .allow_write(
                     caller,
                     WriteOperation::JoinSpace,
-                    CallTarget::Space(space),
+                    space.as_ref().map(|space| space.id.as_str()),
                     None,
                 )
                 .await?
@@ -1916,6 +1978,7 @@ impl Write<'_> {
 
     pub(crate) fn begin_person_host_change(
         &mut self,
+        operation: WriteOperation,
         tenant: &str,
         person: &str,
     ) -> InterfaceResult<()> {
@@ -1938,9 +2001,10 @@ impl Write<'_> {
                 })
         });
         if joint || unchanged {
+            self.current_operation = Some(operation);
             Ok(())
         } else {
-            self.begin_server_operation()?;
+            self.begin_server_operation_as(operation)?;
             self.check_tenant(tenant)
         }
     }
@@ -2122,7 +2186,72 @@ impl Write<'_> {
         self.erasure_records.push(record);
     }
 
-    fn check_space(&self, space_id: &str) -> InterfaceResult<()> {
+    async fn plan_space(
+        &mut self,
+        caller: &Caller,
+        target: CallTarget<'_>,
+    ) -> InterfaceResult<Option<TargetSpace>> {
+        if target == CallTarget::None {
+            return Ok(None);
+        }
+        let row = target_space_row(self.transaction, caller, target).await?;
+        self.planned_space = Some(row.as_ref().map(|space| space.id));
+        visible_target_space(self.transaction, caller, row.as_ref()).await
+    }
+
+    pub(crate) fn current_operation(&self) -> Option<WriteOperation> {
+        self.current_operation
+    }
+
+    pub(crate) fn check_planned_space(&self, space: Uuid) -> Result<(), SpaceAccessError> {
+        if self
+            .planned_space
+            .is_some_and(|planned| planned != Some(space))
+        {
+            return Err(SpaceAccessError::StalePlan);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn mark_space_open(&self, space: Uuid) -> InterfaceResult<()> {
+        self.opened_spaces
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Space access tracking failed"))?
+            .insert(space);
+        Ok(())
+    }
+
+    fn validate_opened_spaces(&mut self) -> InterfaceResult<()> {
+        let opened = self
+            .opened_spaces
+            .get_mut()
+            .map_err(|_| anyhow::anyhow!("Space access tracking failed"))?;
+        for record in &self.records {
+            if archive_rule(record.operation) == ArchiveRule::Through {
+                continue;
+            }
+            for id in record
+                .refs
+                .iter()
+                .chain(
+                    record
+                        .work_transitions
+                        .iter()
+                        .map(|transition| &transition.refs),
+                )
+                .filter_map(|refs| refs.space_id)
+            {
+                anyhow::ensure!(
+                    opened.contains(&id) || self.created_spaces.contains(&id.to_string()),
+                    "{:?} did not open space {id}",
+                    record.operation
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_space(&self, space_id: &str) -> InterfaceResult<()> {
         anyhow::ensure!(
             self.operations <= 1
                 || self.created_spaces.contains(space_id)
@@ -2148,6 +2277,7 @@ pub enum WriteOperation {
     ApprovePersonRequest,
     ApprovePersonalContextProposal,
     ApproveRequest,
+    ArchiveSpace,
     AskApproval,
     AskQuestion,
     BindAgentSession,
@@ -2214,6 +2344,7 @@ pub enum WriteOperation {
     RemoveAgent,
     RemoveMember,
     RemovePerson,
+    RestoreSpace,
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,

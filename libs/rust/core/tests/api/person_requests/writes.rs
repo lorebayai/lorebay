@@ -4751,3 +4751,70 @@ async fn assert_cleared_task_requests_and_decide(
     assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
     Ok(())
 }
+
+#[tokio::test]
+async fn archived_space_refuses_knowledge_rule_changes() {
+    with_postgres(async |fixture| archived_rule_writes(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| archived_rule_writes(fixture).await.unwrap()).await;
+}
+
+async fn archived_rule_writes(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{PersonRequestFilters, archive_space, list_person_requests};
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let entry = direct_entry(
+        fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(write, &fixture.person, SPACE, new_entry("guide.md")?).await
+            })
+            .await?,
+    )?;
+    let state = &fixture.state;
+    archive_space(state, &fixture.person, SPACE, true).await?;
+    let before = list_person_requests(
+        state,
+        &fixture.person,
+        SPACE,
+        page(),
+        PersonRequestFilters::new(None, None)?,
+    )
+    .await?;
+    for caller in [&fixture.person, &bob] {
+        for rule in [true, false] {
+            let err = state
+                .run_write(async |write| {
+                    rule_knowledge(
+                        write,
+                        caller,
+                        SPACE,
+                        versioned_target(&entry.entry.key, 1)?,
+                        rule,
+                    )
+                    .await
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), "space.archived");
+        }
+    }
+    let after = list_person_requests(
+        state,
+        &fixture.person,
+        SPACE,
+        page(),
+        PersonRequestFilters::new(None, None)?,
+    )
+    .await?;
+    let entry = read_knowledge_entry(
+        state,
+        &fixture.person,
+        SPACE,
+        KnowledgeTarget::new(None, Some(entry.entry.key))?,
+    )
+    .await?;
+    assert_eq!(entry.version, Some(1));
+    assert_eq!(before.items.len(), after.items.len());
+    Ok(())
+}

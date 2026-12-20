@@ -235,6 +235,7 @@ async fn open_for_write(
         .begin_operation(caller, operation, CallTarget::Space(target.space))
         .await??;
     let tx = write.transaction();
+    // Archive and restore lock the tenant before any child lock.
     lock_tenant_for_write(tx, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;

@@ -10,6 +10,8 @@ use anyhow::{Context, Result, ensure};
 use lorebay_testkit::DbBackend;
 use lorebay_testkit::database::{PostgresDatabase, postgres};
 use reqwest::Client;
+use sea_orm::sea_query::{Alias, Expr, Query};
+use sea_orm::{ConnectionTrait, Database, ExprTrait};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines, copy_bidirectional};
@@ -18,6 +20,7 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
 use super::super::TEST_HASH_KEY;
 use crate::STARTUP_TIMEOUT;
@@ -48,15 +51,7 @@ impl Process {
             DbBackend::Postgres => Some(postgres().await?),
             DbBackend::Sqlite => None,
         };
-        let database_url = postgres
-            .as_ref()
-            .map(PostgresDatabase::url)
-            .unwrap_or_else(|| {
-                format!(
-                    "sqlite:{}",
-                    directory.path().join("database.sqlite3").display()
-                )
-            });
+        let database_url = database_url(postgres.as_ref(), directory.path());
         let config = directory.path().join("server.json");
         fs::write(
             &config,
@@ -86,6 +81,23 @@ impl Process {
         };
         process.ready().await?;
         Ok(process)
+    }
+
+    pub async fn grant_reach(&self, person: Uuid) -> Result<()> {
+        let database =
+            Database::connect(database_url(self.postgres.as_ref(), self.directory.path())).await?;
+        let change = database
+            .execute(
+                &Query::update()
+                    .table(Alias::new("space_person"))
+                    .value(Alias::new("reach"), true)
+                    .and_where(Expr::col(Alias::new("id")).eq(person))
+                    .to_owned(),
+            )
+            .await?;
+        ensure!(change.rows_affected() == 1, "person to grant reach");
+        database.close().await?;
+        Ok(())
     }
 
     pub async fn finish(mut self) -> Result<()> {
@@ -156,6 +168,12 @@ impl Process {
         .await?;
         Ok(())
     }
+}
+
+fn database_url(postgres: Option<&PostgresDatabase>, directory: &Path) -> String {
+    postgres
+        .map(PostgresDatabase::url)
+        .unwrap_or_else(|| format!("sqlite:{}", directory.join("database.sqlite3").display()))
 }
 
 impl Drop for Process {

@@ -13,6 +13,7 @@ use crate::tasks::helpers::{self as tasks, SPACE};
 #[tokio::test]
 async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     let (server, person, agent) = tasks::setup().await;
+    let space = knowledge::active_team_identity(&server);
     let guide = knowledge::create(&server, &person, "Guide", "Overview", "Start here").await;
     knowledge::create(&server, &person, "Team/Build", "Build", "Commands").await;
     knowledge::create(&server, &person, "Team/Deploy", "Deploy", "Steps").await;
@@ -26,13 +27,13 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     );
     assert_eq!(
         first["items"],
-        json!([{"id":guide["id"], "path":"Guide","name":"Guide", "key":knowledge_key(1), "summary":"Overview"}])
+        json!([{"id":guide["id"], "path":"Guide","name":"Guide", "key":knowledge_key(1), "summary":"Overview", "space":space}])
     );
     arguments["cursor"] = first["next_cursor"].clone();
     let second = call(&server, &agent, "list_knowledge", arguments).await;
     assert_eq!(
         second,
-        json!({"items":[{"path":"Team/","name":"Team"}], "next_cursor":null})
+        json!({"items":[{"path":"Team/","name":"Team","space":space}], "next_cursor":null})
     );
     let nested = call(
         &server,

@@ -1337,3 +1337,128 @@ async fn keyed_set(
     })
     .await
 }
+
+#[tokio::test]
+async fn archived_space_keeps_personal_context_private_controls_available() {
+    with_postgres(async |fixture| archived_context(fixture).await).await;
+    with_sqlite(async |fixture, _| archived_context(fixture).await).await;
+}
+
+async fn archived_context(fixture: &Fixture) {
+    use lorebay_core::{NewSpace, archive_space, change_space_member_role, create_space_as_owner};
+    let h = Harness::from(fixture, false);
+    fixture.space().await;
+
+    let (viewer, _) = org_member(&h.state, &h.resolver, &h.person, "observer", &[SPACE]).await;
+    change_space_member_role(&h.state, &h.person, SPACE, "observer", SpaceRole::Viewer)
+        .await
+        .unwrap();
+    let empty_space = create_space_as_owner(
+        &h.state,
+        &h.person,
+        NewSpace::new("Other".into(), None).unwrap(),
+    )
+    .await
+    .unwrap();
+    fixture.join_agent(&fixture.agent, &empty_space.id).await;
+    let empty = Pc(&h.state, &empty_space.id);
+    let draft = empty
+        .prop(
+            &h.agent,
+            &empty.get(&h.person).await.revision,
+            "Add context",
+        )
+        .await
+        .unwrap();
+    archive_space(&h.state, &fixture.person, &empty_space.id, true)
+        .await
+        .unwrap();
+    empty
+        .no(&h.person, &draft.revision, &draft.proposal.id)
+        .await
+        .unwrap();
+    let cleared = empty.get(&h.person).await;
+    assert!(cleared.text.is_none() && cleared.proposals == Some(vec![]));
+    check_archived_context(&h, &fixture.person, &viewer).await;
+}
+
+async fn check_archived_context(h: &Harness, owner: &Caller, viewer: &Caller) {
+    use lorebay_core::archive_space;
+    let context = Pc(&h.state, SPACE);
+    let revision = context.get(&h.person).await.revision;
+    let saved = context
+        .set(&h.person, &revision, "Keep private")
+        .await
+        .unwrap();
+    let draft = context
+        .prop(&h.agent, &saved.revision, "Keep comments private")
+        .await
+        .unwrap();
+    archive_space(&h.state, owner, SPACE, true).await.unwrap();
+    pc_err(
+        context.set(&h.person, &saved.revision, "Changed"),
+        "space.archived",
+    )
+    .await;
+    pc_err(
+        context.ok(&h.person, &draft.revision, &draft.proposal.id),
+        "space.archived",
+    )
+    .await;
+    pc_err(
+        context.prop(&h.agent, &saved.revision, "Changed"),
+        "space.archived",
+    )
+    .await;
+    let share = lorebay_core::ProposeKnowledgeFromPersonalContextInput::builder()
+        .first_line(Some(1))
+        .last_line(Some(1))
+        .path(Some("guide.md".to_owned()))
+        .summary(Some("A guide".to_owned()))
+        .revision(Some(saved.revision.clone()))
+        .confirm(true)
+        .build();
+    pc_err(
+        h.state.run_write(async |write| {
+            lorebay_core::propose_knowledge_from_personal_context(write, &h.person, SPACE, share)
+                .await
+        }),
+        "space.archived",
+    )
+    .await;
+    let viewer_revision = context.get(viewer).await.revision;
+    pc_err(
+        context.set(viewer, &viewer_revision, "Viewer text"),
+        "access.role_not_allowed",
+    )
+    .await;
+    delete_archived_context(h, &saved.revision).await;
+}
+
+async fn delete_archived_context(h: &Harness, revision: &str) {
+    let context = Pc(&h.state, SPACE);
+    let preview = h
+        .state
+        .run_write(async |write| {
+            delete_personal_context(
+                write,
+                &h.person,
+                SPACE,
+                DeletePersonalContextInput::builder()
+                    .confirm(false)
+                    .revision(revision.to_owned())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(preview.code(), "validation.failed");
+    assert_eq!(
+        context.get(&h.person).await.text.as_deref(),
+        Some("Keep private")
+    );
+    context.del(&h.person, revision).await.unwrap();
+    let deleted = context.get(&h.person).await;
+    assert!(deleted.text.is_none() && deleted.proposals == Some(vec![]));
+}

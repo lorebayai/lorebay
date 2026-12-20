@@ -4,7 +4,9 @@ mod space_role_caps;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+
+use chrono::{DateTime, Utc};
 
 use anyhow::Context;
 use futures_util::FutureExt;
@@ -25,19 +27,23 @@ use lorebay_core::{
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
-use sea_orm::sea_query::{Alias, ColumnDef, Query, Table};
-use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
+use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Query, Table};
+use sea_orm::{
+    ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DbBackend, TransactionTrait,
+};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use uuid::Uuid;
 
+use super::agent_file_stores::support::FixedClock;
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
-    SPACE, TENANT_ID, TIMEOUT, new_space, next_pid, now_millis, page, spawn_tenant, title,
-    wait_until_after, with_postgres, with_sqlite,
+    SPACE, TENANT_ID, TIMEOUT, new_space, next_pid, now_millis, org_member, page, spawn_tenant,
+    title, wait_for_events, wait_until_after, with_postgres, with_sqlite,
 };
+use super::person_requests::archive_requests;
 
 #[tokio::test]
 async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
@@ -2854,4 +2860,374 @@ async fn namespace_policy(fixture: &Fixture) -> anyhow::Result<()> {
     };
     assert_eq!(refused.code(), "test.namespace_refused");
     Ok(())
+}
+
+#[tokio::test]
+async fn archive_space_ends_work_and_restores() {
+    with_postgres(async |fixture| archive_lifecycle(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| archive_lifecycle(fixture).await.unwrap()).await;
+}
+
+async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{
+        TaskState, archive_space, get_space_join_prompt, read_space, restore_space,
+    };
+
+    fixture.space().await;
+    let owner = &fixture.person;
+    let working = fixture.task("Work to end").await;
+    let planned = agent_controls::returned_assignment(fixture).await?;
+    let requests = archive_requests(fixture).await?;
+    let state = &requests.state;
+    let original = get_space_join_prompt(state, owner, SPACE).await?;
+    let error = archive_space(state, owner, SPACE, false)
+        .await
+        .err()
+        .context("expected refusal")?;
+    let SpaceError::ArchiveConfirm(preview) = error else {
+        anyhow::bail!("expected an archive preview, got {error}");
+    };
+    assert_eq!(preview.agents_disconnected, 1);
+    assert_eq!(preview.planned_tasks_returned, 1);
+    assert_eq!(preview.requests_withdrawn, 2);
+    assert!(preview.tasks_canceled >= 1);
+    assert_eq!(
+        requests.host_effects(),
+        0,
+        "preview must leave the held choice unapplied"
+    );
+    assert_eq!(fixture.read(&working).await.task.state, TaskState::Working);
+    let archived = archive_space(state, owner, SPACE, true).await?;
+    assert_eq!(archived.state, "archived");
+    assert_eq!(archived.counts.agents, 0);
+    assert_eq!(
+        archived.archived_by.as_deref(),
+        Some(archived.caller_person.as_str())
+    );
+    assert!(archived.archived_at.is_some());
+    let read = read_space(state, owner, SPACE).await?;
+    assert_eq!(read.archived_at, archived.archived_at);
+    assert_eq!(fixture.read(&working).await.task.state, TaskState::Canceled);
+    assert_eq!(fixture.read(&planned).await.task.state, TaskState::Planned);
+    requests.check(fixture).await?;
+    let events =
+        wait_for_events(&fixture.database, 1, |event| event.kind == "space.archived").await?;
+    assert_archive_moments(fixture, &requests.withdrawn, &events)?;
+    check_archived_listing(fixture).await?;
+    check_archive_codes(fixture, &original.join_code).await?;
+    let restored = restore_space(state, owner, SPACE).await?;
+    assert_eq!(restored.state, "active");
+    assert!(restored.archived_by.is_none() && restored.archived_at.is_none());
+    assert_eq!(restored.counts.agents, 0);
+    requests.check(fixture).await?;
+    let fresh = get_space_join_prompt(state, owner, SPACE).await?;
+    assert_ne!(fresh.join_code, original.join_code);
+    fixture.join_agent(&fixture.agent, SPACE).await;
+    assert_eq!(read_space(state, owner, SPACE).await?.counts.agents, 1);
+    Ok(())
+}
+
+fn assert_archive_moments(
+    fixture: &Fixture,
+    withdrawn: &[String; 2],
+    events: &[lorebay_core::Event],
+) -> anyhow::Result<()> {
+    let owner = Uuid::parse_str(fixture.person.person_id())?;
+    let moment = events
+        .iter()
+        .find(|event| event.kind == "space.archived")
+        .context("archive moment")?;
+    assert!(moment.recipients.contains(&owner));
+    for id in withdrawn {
+        let id = Uuid::parse_str(id)?;
+        let moment = events
+            .iter()
+            .find(|event| {
+                event.kind == "request.withdrawn"
+                    && event
+                        .refs
+                        .record
+                        .as_ref()
+                        .is_some_and(|record| record.id == id)
+            })
+            .context("withdrawal moment")?;
+        assert!(moment.recipients.contains(&owner));
+    }
+    Ok(())
+}
+
+async fn check_archived_listing(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{SpaceView, archive_space, list_spaces_in};
+    let (state, caller) = (&fixture.state, &fixture.person);
+    let second = create_space_as_owner(state, caller, NewSpace::new("Other".into(), None)?).await?;
+    archive_space(state, caller, &second.id, true).await?;
+    let options = PageOptions::new(Some(1), None)?;
+    assert!(
+        list_spaces(state, caller, options.clone(), None)
+            .await?
+            .items
+            .is_empty()
+    );
+    let first = list_spaces_in(state, caller, options, None, SpaceView::Archived).await?;
+    let after = PageOptions::new(Some(1), first.next_cursor)?;
+    let next = list_spaces_in(state, caller, after.clone(), None, SpaceView::Archived).await?;
+    assert_eq!(next.items.len(), 1);
+    assert_ne!(first.items[0].id, next.items[0].id);
+    assert_eq!(
+        list_spaces(state, caller, after, None)
+            .await
+            .err()
+            .context("expected refusal")?
+            .code(),
+        "request.invalid_query"
+    );
+    Ok(())
+}
+
+async fn check_archive_codes(fixture: &Fixture, original: &str) -> anyhow::Result<()> {
+    use lorebay_core::{
+        AgentMembershipError, SpaceAccessError, agent_join_code, check_join_target,
+        get_space_join_prompt,
+    };
+    let (state, owner) = (&fixture.state, &fixture.person);
+    assert!(matches!(
+        get_space_join_prompt(state, owner, SPACE).await,
+        Err(AgentMembershipError::Space(
+            SpaceAccessError::Archived { .. }
+        ))
+    ));
+    let tx = fixture.database.begin().await?;
+    let id = resolve_space(&tx, owner, SPACE).await?.id;
+    let archived = agent_join_code(&tx, &owner.tenant_id, &id).await?;
+    tx.commit().await?;
+    assert_ne!(archived, original);
+    let caller = &fixture.agent;
+    let run = async |code: &str| {
+        state
+            .run_write(async |write| {
+                write
+                    .begin_agent_join(caller, &id, "Archive join", false)
+                    .await?;
+                check_join_target(write, caller, code, Some(&id)).await
+            })
+            .await
+    };
+    assert!(matches!(
+        run(original).await,
+        Err(AgentMembershipError::InvalidCode)
+    ));
+    assert!(matches!(
+        run(&archived).await,
+        Err(AgentMembershipError::Space(
+            SpaceAccessError::Archived { .. }
+        ))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn archive_space_cannot_switch_targets_or_restore_without_allowance() {
+    with_postgres(async |fixture| check_archive_allowance(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_archive_allowance(fixture).await.unwrap()).await;
+}
+
+async fn check_archive_allowance(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{archive_space, head_position};
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let first = read_space(state, owner, SPACE).await?;
+    let second = create_space_as_owner(state, owner, NewSpace::new("Other".into(), None)?).await?;
+    state
+        .run_write(async |write| {
+            change_space(
+                write,
+                owner,
+                SPACE,
+                SpaceChanges::new(None, None, Some("renamed".into()), None, None)?,
+            )
+            .await
+        })
+        .await?;
+    let custom = fixture.state_with(Gates {
+        entitlements: Some(Arc::new(SpaceAllowance {
+            original: Uuid::parse_str(&first.id)?,
+            replacement: Uuid::parse_str(&second.id)?,
+        })),
+        ..Gates::default()
+    });
+    wait_for_events(&fixture.database, 1, |event| {
+        event.operation == "ChangeSpace"
+    })
+    .await?;
+    let cursor = head_position(&fixture.database).await?;
+    assert_eq!(
+        archive_space(&custom, owner, SPACE, true)
+            .await
+            .err()
+            .context("expected refusal")?
+            .code(),
+        "server.timeout"
+    );
+    assert_eq!(read_space(state, owner, SPACE).await?.id, first.id);
+    for id in [&first.id, &second.id] {
+        assert_eq!(read_space(state, owner, id).await?.state, "active");
+    }
+    assert_eq!(head_position(&fixture.database).await?, cursor);
+    check_restore_allowance(fixture, &custom).await
+}
+
+async fn check_restore_allowance(fixture: &Fixture, custom: &LibraryState) -> anyhow::Result<()> {
+    use lorebay_core::{archive_space, head_position, restore_space};
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let admin = org_member(state, &Default::default(), owner, "operator", &[SPACE])
+        .await
+        .0;
+    lorebay_core::change_space_member_role(state, owner, SPACE, "operator", SpaceRole::Admin)
+        .await?;
+    assert_eq!(
+        archive_space(state, &admin, SPACE, true)
+            .await
+            .err()
+            .context("expected refusal")?
+            .code(),
+        "access.role_not_allowed"
+    );
+    archive_space(state, owner, SPACE, true).await?;
+    wait_for_events(&fixture.database, 1, |event| event.kind == "space.archived").await?;
+    let cursor = head_position(&fixture.database).await?;
+    assert_eq!(
+        restore_space(state, &admin, SPACE)
+            .await
+            .err()
+            .context("expected refusal")?
+            .code(),
+        "access.role_not_allowed"
+    );
+    let refusal = restore_space(custom, owner, SPACE)
+        .await
+        .err()
+        .context("expected refusal")?;
+    assert_eq!(refusal.code(), "space.capacity");
+    assert_eq!(read_space(state, owner, SPACE).await?.state, "archived");
+    assert_eq!(head_position(&fixture.database).await?, cursor);
+    Ok(())
+}
+
+#[tokio::test]
+async fn archive_space_does_not_reuse_departure_markers_at_the_same_time() {
+    with_postgres(async |fixture| archive_twice(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| archive_twice(fixture).await.unwrap()).await;
+}
+
+async fn archive_twice(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{archive_space, restore_space};
+    fixture.space().await;
+    let state = fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock(SystemTime::now()))),
+        ..Default::default()
+    });
+    let owner = &fixture.person;
+    archive_space(&state, owner, SPACE, true).await?;
+    restore_space(&state, owner, SPACE).await?;
+    archive_space(&state, owner, SPACE, true).await?;
+    let rejected = state
+        .run_write(async |write| {
+            create_task(write, &fixture.agent, SPACE, title("Old admission")).await
+        })
+        .await
+        .err()
+        .context("expected refusal")?;
+    assert_eq!(rejected.code(), "agent.disconnected");
+    Ok(())
+}
+
+struct SpaceAllowance {
+    original: Uuid,
+    replacement: Uuid,
+}
+
+impl lorebay_core::Entitlements for SpaceAllowance {
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        ask: &'a lorebay_core::WriteAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        async move {
+            if ask.operation == WriteOperation::RestoreSpace {
+                return Ok(Allowance::Refused(Refusal {
+                    kind: RefusalKind::Limit,
+                    code: "space.capacity",
+                    sentence: "There is no room to restore the space.".into(),
+                }));
+            }
+            assert_eq!(ask.space_id, Some(self.original.to_string().as_str()));
+            tx.execute(
+                &Query::update()
+                    .table(Alias::new("space_slug"))
+                    .value(Alias::new("space_id"), self.replacement)
+                    .and_where(Expr::col(Alias::new("slug")).eq(SPACE))
+                    .to_owned(),
+            )
+            .await?;
+            Ok(Allowance::Allowed)
+        }
+        .boxed()
+    }
+
+    fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
+        lorebay_core::EntitlementsCapabilities {
+            operations: &[WriteOperation::ArchiveSpace, WriteOperation::RestoreSpace],
+            ..lorebay_core::AllowAll.capabilities()
+        }
+    }
+
+    fn audit_enabled<'a>(
+        &'a self,
+        db: &'a DatabaseExecutor<'a>,
+        tenant: Uuid,
+        at: DateTime<Utc>,
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        lorebay_core::AllowAll.audit_enabled(db, tenant, at)
+    }
+
+    fn limits<'a>(
+        &'a self,
+        db: &'a DatabaseExecutor<'a>,
+        subject: lorebay_core::LimitSubject<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<lorebay_core::Limit>>> {
+        lorebay_core::AllowAll.limits(db, subject)
+    }
+
+    fn preview<'a>(
+        &'a self,
+        db: &'a DatabaseExecutor<'a>,
+        ask: &'a lorebay_core::WriteAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<lorebay_core::Preview>> {
+        lorebay_core::AllowAll.preview(db, ask)
+    }
+
+    fn check_store<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        ask: &'a lorebay_core::StoreAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        lorebay_core::AllowAll.check_store(tx, ask)
+    }
+
+    fn settle_store<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        id: Uuid,
+        size: Option<u64>,
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        lorebay_core::AllowAll.settle_store(tx, id, size)
+    }
+
+    fn free_bytes<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        freed: &'a [lorebay_core::FreedBytes],
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        lorebay_core::AllowAll.free_bytes(tx, freed)
+    }
 }

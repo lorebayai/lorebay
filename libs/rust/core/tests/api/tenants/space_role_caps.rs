@@ -2,8 +2,9 @@ use anyhow::Context;
 use lorebay_core::{
     Caller, CreatedTask, NewSpace, PersonDetails, Position, SpaceChanges, SpaceMemberFilters,
     SpaceRole, SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult, TaskState, TenantKind,
-    add_person, add_space_member, change_space, change_space_role_cap, create_space, create_task,
-    list_space_members, read_events, read_space,
+    add_person, add_space_member, archive_space, change_person, change_space,
+    change_space_role_cap, create_space, create_task, list_space_members, read_events, read_space,
+    restore_space,
 };
 use lorebay_problem::PreviewItem;
 use serde_json::{Value, json};
@@ -22,6 +23,117 @@ async fn change_space_role_cap_lowers_authorization_and_lifting_restores_it() {
 async fn change_space_role_cap_answers_preview_when_confirm_is_missing() {
     with_postgres(async |fixture| previews_without_writing(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| previews_without_writing(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn change_space_role_cap_updates_archived_memberships() {
+    with_postgres(async |fixture| caps_archived_memberships(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| caps_archived_memberships(fixture).await.unwrap()).await;
+}
+
+async fn caps_archived_memberships(fixture: &Fixture) -> anyhow::Result<()> {
+    let admin = space_with_admin(fixture).await?;
+    let state = &fixture.state;
+    let owner = &fixture.person;
+    let task = fixture.task("Collect field notes").await;
+    let review_task = working_in_review(fixture, &admin).await?;
+    let archived = archive_space(state, owner, SPACE, true).await?;
+    let ended = fixture.read_in_space(SPACE, &task).await.task;
+
+    assert_archived_cap_preview(fixture, &archived.id, &admin.person_id).await?;
+
+    let capped = set_cap(fixture, Some(SpaceRole::Viewer), true).await?;
+    assert_capped_roles(
+        &capped,
+        [
+            (&archived.name, SpaceRole::Owner),
+            ("Review", SpaceRole::Admin),
+        ],
+    )?;
+    let capped_space = read_space(state, owner, SPACE).await?;
+    assert_eq!(capped_space.role, SpaceRole::Viewer);
+    assert_eq!(capped_space.state, "archived");
+    assert_eq!(capped_space.archived_at, archived.archived_at);
+    assert_eq!(
+        read_space(state, &admin, SPACE).await?.role,
+        SpaceRole::Owner
+    );
+    let Err(denied) = restore_space(state, owner, SPACE).await else {
+        anyhow::bail!("Only an Owner can restore the space");
+    };
+    assert_eq!(denied.code(), "access.role_not_allowed");
+    assert_eq!(
+        fixture
+            .read_in_space("review", &review_task)
+            .await
+            .task
+            .state,
+        TaskState::Canceled
+    );
+
+    lift_cap_in_person_change(fixture).await?;
+    let lifted = read_space(state, owner, SPACE).await?;
+    assert_eq!(lifted.role, SpaceRole::Owner);
+    assert!(lifted.space_role_cap.is_none());
+    assert_eq!(lifted.state, "archived");
+    assert_eq!(lifted.archived_at, archived.archived_at);
+    assert_eq!(restore_space(state, &admin, SPACE).await?.state, "active");
+    let after = fixture.read_in_space(SPACE, &task).await.task;
+    assert_eq!(
+        (after.state, after.state_reason),
+        (ended.state, ended.state_reason)
+    );
+    assert_cap_events(fixture).await
+}
+
+async fn assert_archived_cap_preview(
+    fixture: &Fixture,
+    space_id: &str,
+    successor: &str,
+) -> anyhow::Result<()> {
+    let Err(SpaceRoleCapError::Preview(preview)) =
+        set_cap(fixture, Some(SpaceRole::Viewer), false).await
+    else {
+        anyhow::bail!("A cap requires confirmation");
+    };
+    let previewed = preview
+        .spaces
+        .iter()
+        .find(|space| space.space_id == space_id)
+        .context("Missing archived space from cap preview")?;
+    assert_eq!(
+        (previewed.from, previewed.to),
+        (SpaceRole::Owner, SpaceRole::Viewer)
+    );
+    assert_eq!(previewed.new_owners[0].id, successor);
+    assert!(previewed.agents.is_empty() && previewed.requests.is_empty());
+    Ok(())
+}
+
+async fn lift_cap_in_person_change(fixture: &Fixture) -> anyhow::Result<()> {
+    let owner = &fixture.person;
+    fixture
+        .state
+        .run_write(async |write| {
+            change_person(
+                write,
+                &owner.tenant_id,
+                &owner.person_id,
+                PersonDetails::new("alice".into(), "Alice Fields".into())?,
+            )
+            .await?;
+            change_space_role_cap(
+                write,
+                &owner.tenant_id,
+                TenantKind::Org,
+                &owner.person_id,
+                SpaceRoleCapInput::new(None, "Team policies")?,
+                true,
+            )
+            .await?;
+            Ok(())
+        })
+        .await
 }
 
 async fn lowers_and_restores(fixture: &Fixture) -> anyhow::Result<()> {

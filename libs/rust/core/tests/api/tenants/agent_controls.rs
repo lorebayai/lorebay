@@ -1522,7 +1522,7 @@ async fn assert_viewer_cancellation(
     Ok(())
 }
 
-async fn returned_assignment(fixture: &Fixture) -> Result<CreatedTask> {
+pub(super) async fn returned_assignment(fixture: &Fixture) -> Result<CreatedTask> {
     let parent = fixture.task("Surviving parent").await;
     let planned = planned_assignment(fixture, &parent, Some(&fixture.agent)).await?;
     fixture
@@ -1706,5 +1706,88 @@ async fn assert_departure_read_policies(fixture: &Fixture, effects: &AgentDepart
         );
     }
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn archived_space_checks_agent_targets_without_exposing_hidden_ids() {
+    super::with_postgres(async |fixture| archived_agent_targets(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| archived_agent_targets(fixture).await.unwrap()).await;
+}
+
+async fn archived_agent_targets(fixture: &Fixture) -> Result<()> {
+    use crate::helpers::{org_member, rm_person};
+    use lorebay_core::{archive_space, read_space};
+
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let refuge = create_space_as_owner(state, owner, NewSpace::new("Refuge".into(), None)?).await?;
+    let (sponsor, _) = org_member(
+        state,
+        &Default::default(),
+        owner,
+        "partner",
+        &[SPACE, &refuge.id],
+    )
+    .await;
+    let agent = fixture.agent_named(&sponsor, "Partner tool").await;
+    fixture.join_agent(&agent, &refuge.id).await;
+    let opened = state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &sponsor,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "draft.md".into(),
+                        None,
+                        "A draft".into(),
+                        "Draft text".into(),
+                    )?,
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await?;
+    let hidden = opened.person_request.details.proposals[0].target.id.clone();
+    archive_space(state, owner, SPACE, true).await?;
+    assert_eq!(
+        read_space(state, &agent, SPACE)
+            .await
+            .err()
+            .context("expected refusal")?
+            .code(),
+        "space.archived"
+    );
+    check_hidden_knowledge_target(state, &agent, &hidden).await?;
+    rm_person(state, &sponsor.tenant_id, sponsor.person_id()).await?;
+    let space = read_space(state, &agent, SPACE)
+        .await
+        .err()
+        .context("expected refusal")?;
+    assert_eq!(space.code(), "not_found.generic");
+    assert!(!space.to_string().contains("Team"));
+    Ok(())
+}
+
+async fn check_hidden_knowledge_target(
+    state: &lorebay_core::LibraryState,
+    agent: &Caller,
+    hidden: &str,
+) -> Result<()> {
+    use lorebay_core::read_knowledge_entry_by_id;
+    let unknown = Uuid::now_v7().to_string();
+    let expected = read_knowledge_entry_by_id(state, agent, &unknown)
+        .await
+        .err()
+        .context("expected refusal")?;
+    let hidden = read_knowledge_entry_by_id(state, agent, hidden)
+        .await
+        .err()
+        .context("expected refusal")?;
+    assert_eq!(hidden.code(), expected.code());
+    assert_eq!(hidden.to_string(), expected.to_string());
     Ok(())
 }

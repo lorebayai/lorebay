@@ -7,8 +7,10 @@ use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use super::request_decide::{
     HoldAction, lock_request, lock_request_in_tenant, settle_or_take_back,
 };
+use super::tenants::lock_live_job_tenant;
+use crate::entity::space_request_hold;
 use crate::repository::{MemberRepository, PersonRequestRepository, RequestHoldRepository};
-use crate::{LibraryState, Write, lock_tenant_for_write};
+use crate::{LibraryState, Write};
 
 pub const SETTLE_HELD_DECISIONS_LEASE: LeaseKey = LeaseKey::new(13);
 const HOLD_SETTLE_STEP_BUDGET: Duration = Duration::from_secs(20);
@@ -47,18 +49,26 @@ impl Job for SettleHeldDecisionsJob {
 }
 
 async fn settle_next(write: &mut Write<'_>) -> anyhow::Result<bool> {
-    write.begin_server_operation()?;
+    write.begin_server_operation_as(crate::WriteOperation::AnswerRequest)?;
     let due_at = stored_time(write.clock_millis()?)?.with_timezone(&chrono::Utc);
-    let Some(hold) = RequestHoldRepository::builder()
+    let holds = RequestHoldRepository::builder()
         .connection(write.transaction())
-        .build()
-        .due(due_at)
-        .await?
-    else {
-        write.finish_without_record();
-        return Ok(false);
-    };
-    lock_tenant_for_write(write.transaction(), &hold.tenant_id.to_string()).await?;
+        .build();
+    let mut after = None;
+    while let Some(hold) = holds.due(due_at, after).await? {
+        if lock_live_job_tenant(write.transaction(), hold.tenant_id).await? {
+            return settle_hold(write, hold).await;
+        }
+        after = Some((hold.deadline_at.with_timezone(&chrono::Utc), hold.id));
+    }
+    write.finish_without_record();
+    Ok(false)
+}
+
+async fn settle_hold(
+    write: &mut Write<'_>,
+    hold: space_request_hold::Model,
+) -> anyhow::Result<bool> {
     if PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -91,6 +101,12 @@ async fn settle_next(write: &mut Write<'_>) -> anyhow::Result<bool> {
         return Ok(false);
     }
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
+    if let Some(space) = hold.space_id
+        && !super::space_state::open_job_space(write, space).await?
+    {
+        write.finish_without_record();
+        return Ok(false);
+    }
     let settled = settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
     super::task_leases::reconcile_request(write, &row).await?;
     if settled.is_none_or(|hold| hold.state != "settled") {

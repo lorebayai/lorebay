@@ -10,7 +10,7 @@ use crate::entity::space;
 use crate::entity::space_task::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{PersonRequestRepository, SpaceRepository, TaskRepository};
-use crate::{Caller, OperationHandle};
+use crate::{Caller, OperationHandle, SpaceEntry, open_space};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -101,6 +101,21 @@ pub(super) async fn check_task(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<Model, TaskAccessError> {
+    let (task, role) = check_task_party(access, caller, check).await?;
+    if let OperationAccess::Write(write) = access {
+        open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
+    }
+    if let Err(error) = check_task_state(&task, caller, check.action) {
+        return Err(display_error(access.handle().transaction(), &task, error).await?);
+    }
+    Ok(task)
+}
+
+pub(super) async fn check_task_party(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+) -> Result<(Model, SpaceRole), TaskAccessError> {
     let handle = access.handle();
     handle
         .check_live_tenant(&caller.tenant_id)
@@ -118,7 +133,9 @@ pub(super) async fn check_task(
         return Err(TaskAccessError::NotFound);
     }
     if let Some(task) = task.as_ref() {
-        access.check_space(&task.space_id.to_string())?;
+        if let OperationAccess::Write(write) = access {
+            write.check_space(&task.space_id.to_string())?;
+        }
         share_agent_membership(handle, caller, task.space_id).await?;
     }
     let path_role = match path.as_ref() {
@@ -145,10 +162,7 @@ pub(super) async fn check_task(
     if check.action == TaskAction::Change && !caller.is_agent() {
         return Err(TaskAccessError::PermissionRequired);
     }
-    if let Err(error) = check_task_state(&task, caller, check.action) {
-        return Err(display_error(connection, &task, error).await?);
-    }
-    Ok(task)
+    Ok((task, role))
 }
 
 async fn check_named_party(

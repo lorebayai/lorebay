@@ -14,7 +14,7 @@ pub use task_time::*;
 
 #[doc(hidden)]
 pub use sweep::{
-    Ledger as IsolationLedger, WriteDriver as IsolationWriteDriver,
+    ArchivedWriteCase, Ledger as IsolationLedger, WriteDriver as IsolationWriteDriver,
     WriteEvidence as IsolationWriteEvidence, WriteResult as IsolationWriteResult,
     run as run_isolation_sweep,
 };

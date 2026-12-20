@@ -809,6 +809,7 @@ async fn submission_space(
     match source {
         PersonRequestSource::Space(key) => {
             let space = lock_request_space(write, caller, key, WRITE_ROLES).await?;
+            crate::open_space(write, space.space.id, crate::SpaceEntry::Target(space.role)).await?;
             Ok((space.space.id.to_string(), None))
         }
         PersonRequestSource::Task(target) => {
@@ -1064,7 +1065,7 @@ async fn request_in_space(
         item,
     )
     .await?;
-    Ok((request, space.into()))
+    Ok((request, space.identity(handle.transaction()).await?))
 }
 
 // A call by request ID names no space, so a space the caller can't see answers as an unknown request.

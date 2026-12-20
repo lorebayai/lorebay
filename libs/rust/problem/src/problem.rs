@@ -87,6 +87,8 @@ pub struct Problem {
     pub removed: Option<Vec<Value>>,
     #[builder(default = None)]
     pub challenge: Option<Redacted>,
+    #[builder(default = None)]
+    pub reason: Option<Box<str>>,
 }
 
 /// The JSON body of a problem response.
@@ -132,6 +134,10 @@ pub struct ProblemDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, nullable = false)]
     pub challenge: Option<Redacted>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reason: Option<Box<str>>,
 }
 
 /// The JSON members for one invalid input field.
@@ -158,6 +164,7 @@ impl Problem {
             proposal: self.proposal.clone(),
             removed: self.removed.clone(),
             challenge: self.challenge.clone(),
+            reason: self.reason.clone(),
             errors: self
                 .errors
                 .iter()

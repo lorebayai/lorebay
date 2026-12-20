@@ -62,8 +62,11 @@ pub struct AllowAll;
 pub struct CallContext<'a> {
     pub caller: &'a Caller,
     pub operation: CallOperation,
-    /// Find its space with `space_of_target`.
+    /// The original call target. Reads can find its space with `space_of_target`.
     pub target: CallTarget<'a>,
+    /// The space planned for a write, when the caller can see it.
+    #[builder(default = None)]
+    pub space: Option<&'a TargetSpace>,
     #[builder(default = None)]
     pub person_add: Option<PersonAddVia>,
     #[builder(default = false)]
@@ -219,6 +222,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::MarkUnusedAgentSignIn
             | WriteOperation::OkAgent
             | WriteOperation::RemoveAgent
+            | WriteOperation::ArchiveSpace
+            | WriteOperation::RestoreSpace
             | WriteOperation::RotateJoinCode
             | WriteOperation::RuleKnowledge
             | WriteOperation::WithdrawPersonRequest
@@ -345,7 +350,16 @@ pub async fn space_of_target(
     if tenants.by_id(&caller.tenant_id).await?.is_none() {
         return Ok(None);
     }
-    let Some(space) = target_space_row(transaction, caller, target).await? else {
+    let space = target_space_row(transaction, caller, target).await?;
+    visible_target_space(transaction, caller, space.as_ref()).await
+}
+
+pub(crate) async fn visible_target_space(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space: Option<&space::Model>,
+) -> Result<Option<TargetSpace>> {
+    let Some(space) = space else {
         return Ok(None);
     };
     let id = space.id.to_string();
@@ -357,7 +371,7 @@ pub async fn space_of_target(
         .await?;
     Ok(member.map(|_| TargetSpace {
         id,
-        name: space.name,
+        name: space.name.clone(),
     }))
 }
 
@@ -392,7 +406,7 @@ pub(crate) async fn target_space_row(
             };
         }
         CallTarget::Object(kind, id) => {
-            target_object_space_id(transaction, tenant, kind, id).await?
+            target_object_space_id(transaction, tenant, (kind, id), caller.is_agent()).await?
         }
     };
     let Some(space_id) = space_id else {
@@ -409,8 +423,8 @@ pub(crate) async fn target_space_row(
 async fn target_object_space_id(
     transaction: &DatabaseTransaction,
     tenant: &str,
-    kind: TargetKind,
-    id: &str,
+    (kind, id): (TargetKind, &str),
+    agent: bool,
 ) -> Result<Option<Uuid>> {
     Ok(match kind {
         TargetKind::File => {
@@ -424,7 +438,7 @@ async fn target_object_space_id(
             KnowledgeRepository::builder()
                 .connection(transaction)
                 .build()
-                .space_of(tenant, id)
+                .space_of(tenant, id, agent)
                 .await?
         }
         TargetKind::KnowledgeProposal => {

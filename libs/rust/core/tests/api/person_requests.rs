@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+use anyhow::Context;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, try_join_all};
 use lorebay_core::{
@@ -960,3 +962,75 @@ mod reminders;
     reason = "integration scenario assertions fail on unexpected responses"
 )]
 mod knowledge_proposals;
+
+pub(super) struct ArchiveRequests {
+    pub state: LibraryState,
+    pub withdrawn: [String; 2],
+    due: [String; 2],
+    effects: Arc<host_kinds::Counts>,
+}
+
+pub(super) async fn archive_requests(fixture: &Fixture) -> anyhow::Result<ArchiveRequests> {
+    use lorebay_core::{ActorChannel, RequestForm};
+    use questions::{answer, backdate, hold_question};
+
+    let person = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let (state, effects) = host_kinds::registered(fixture, RequestForm::Question);
+    let host = host_kinds::hold(&state, fixture, &person, None).await?;
+    let plain = hold_question(fixture, &person).await?;
+    let live = hold_question(fixture, &person).await?;
+    for request in [&plain, &live] {
+        let words = serde_json::to_value(&request.request.details.words)?;
+        answer(
+            fixture,
+            &person,
+            &request.request.details.id,
+            serde_json::json!({"option":words["options"][0]["id"],"hold":true}),
+        )
+        .await?;
+    }
+    let plain = plain.request.details.id;
+    backdate(fixture, &plain).await?;
+    backdate(fixture, &host).await?;
+    let independent = submit(&state, &person, "independent.md").await?;
+    Ok(ArchiveRequests {
+        state,
+        effects,
+        due: [plain, host],
+        withdrawn: [
+            independent.person_request.details.id,
+            live.request.details.id,
+        ],
+    })
+}
+
+impl ArchiveRequests {
+    pub(super) fn host_effects(&self) -> usize {
+        self.effects.effect.load(Ordering::SeqCst)
+    }
+
+    pub(super) async fn check(&self, fixture: &Fixture) -> anyhow::Result<()> {
+        use lorebay_core::PersonRequestStatus::{Resolved, Withdrawn};
+        for id in &self.due {
+            let item = read_person_request(&self.state, &fixture.person, SPACE, id).await?;
+            assert_eq!(item.details.status, Resolved);
+            assert_eq!(item.details.hold.context("settled hold")?.state, "settled");
+        }
+        let [person, agent] = &self.withdrawn;
+        for id in [person, agent] {
+            let item = read_person_request(&self.state, &fixture.person, SPACE, id).await?;
+            assert_eq!(item.details.status, Withdrawn);
+            if id == agent {
+                assert_eq!(
+                    item.details.hold.context("returned hold")?.state,
+                    "taken_back"
+                );
+            }
+        }
+        assert_eq!(self.host_effects(), 1);
+        Ok(())
+    }
+}

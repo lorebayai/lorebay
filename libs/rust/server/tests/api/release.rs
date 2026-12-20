@@ -1586,7 +1586,7 @@ fn assert_document_schemas(document: &Value) {
                     let pointer = reference.strip_prefix('#').unwrap();
                     let target = document
                         .pointer(pointer)
-                        .expect("clients need resolved references");
+                        .unwrap_or_else(|| panic!("clients need the schema at {reference}"));
                     if seen.insert(pointer) {
                         pending.push(target);
                     }
@@ -1665,6 +1665,7 @@ post /v1/namespaces/{namespace}/spaces web_api public
 get /v1/namespaces/{namespace}/spaces/{space} web_api public
 patch /v1/namespaces/{namespace}/spaces/{space} web_api public
 delete /v1/namespaces/{namespace}/spaces/{space}/agents/{agent} web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/archive web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/files web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/files/{file} web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/files/{file}/content web_api public
@@ -1706,6 +1707,7 @@ post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve web_ap
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/restore web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/rotate-join-code web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/tasks web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks web_api public

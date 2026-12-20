@@ -167,7 +167,7 @@ pub async fn complete(
     Ok(())
 }
 
-fn arguments(name: &str, target: &Target) -> Value {
+pub(super) fn arguments(name: &str, target: &Target) -> Value {
     match name {
         "ask_question" => {
             json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"question":"Which route?","wait":true})

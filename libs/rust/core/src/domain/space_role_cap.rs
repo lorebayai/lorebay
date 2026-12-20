@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::agent_departure::end_sponsored_work_in_spaces;
 use super::request_routing::{PlannedRoster, pass_ineligible_requests, preview_passing_requests};
+use super::space_state::{SpaceEntry, open_locked_space};
 use super::stored::stored_time;
 use crate::entity::{member, space_person};
 use crate::members::{PersonMemberRoles, assign_owners, parse_role, successor_people};
@@ -131,7 +132,7 @@ pub async fn change_space_role_cap(
     input: SpaceRoleCapInput,
     confirm: bool,
 ) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
-    write.begin_person_host_change(tenant, person)?;
+    write.begin_person_host_change(WriteOperation::ChangeSpaceRoleCap, tenant, person)?;
     if kind == TenantKind::Personal {
         return Err(SpaceRoleCapError::Invalid {
             field: "person",
@@ -157,7 +158,7 @@ pub async fn change_space_role_cap(
     person.space_role_cap = after.as_ref().map(|cap| cap.role.as_str().to_owned());
     person.space_role_cap_set_by = after.as_ref().map(|cap| cap.set_by.clone());
 
-    let change = plan_cap_change(transaction, tenant, &person).await?;
+    let change = plan_cap_change(write, tenant, &person).await?;
     if let Some(host_preview) = host_preview {
         return Err(SpaceRoleCapError::Preview(
             preview_change(transaction, tenant, &person, &change, host_preview).await?,
@@ -213,6 +214,7 @@ struct CapChange {
 struct ChangedSpace {
     member: member::Model,
     name: String,
+    archived: bool,
     from: SpaceRole,
     roles: PersonMemberRoles,
     successors: Vec<Uuid>,
@@ -261,10 +263,11 @@ async fn ask_entitlements(
 }
 
 async fn plan_cap_change(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     tenant: &str,
     person: &space_person::Model,
 ) -> Result<CapChange, SpaceRoleCapError> {
+    let transaction = write.transaction();
     let repository = MemberRepository::builder().connection(transaction).build();
     let mut ids: Vec<_> = repository
         .memberships(&person.id.to_string())
@@ -280,13 +283,13 @@ async fn plan_cap_change(
         .build()
         .all(tenant)
         .await?;
-    let mut names: BTreeMap<_, _> = SpaceRepository::builder()
+    let mut space_rows: BTreeMap<_, _> = SpaceRepository::builder()
         .connection(transaction)
         .build()
         .by_ids(ids.iter().map(ToString::to_string).collect())
         .await?
         .into_iter()
-        .map(|space| (space.id, space.name))
+        .map(|space| (space.id, space))
         .collect();
     let mut spaces = Vec::new();
     for (id, members) in roster
@@ -296,6 +299,10 @@ async fn plan_cap_change(
         let Some(member) = members.iter().find(|member| member.account_id == person.id) else {
             continue;
         };
+        let space = space_rows
+            .remove(&id)
+            .ok_or_else(|| DbErr::Type("Missing space for membership".into()))?;
+        open_locked_space(write, tenant, &space, SpaceEntry::Other).map_err(anyhow::Error::from)?;
         let from = parse_role(&member.role)?;
         let roles = roles_under_cap(person, member)?;
         let successors = if from == SpaceRole::Owner && roles.authorized() != SpaceRole::Owner {
@@ -304,12 +311,10 @@ async fn plan_cap_change(
         } else {
             Vec::new()
         };
-        let name = names
-            .remove(&id)
-            .ok_or_else(|| DbErr::Type("Missing space name".into()))?;
         spaces.push(ChangedSpace {
             member: member.clone(),
-            name,
+            name: space.name,
+            archived: space.state == "archived",
             from,
             roles,
             successors,
@@ -345,7 +350,7 @@ async fn preview_change(
     for space in change.spaces.iter().filter(|space| space.lowered()) {
         let space_id = space.member.space_id;
         let to = space.roles.authorized();
-        let (agents, withdrawn) = if to == SpaceRole::Viewer {
+        let (agents, withdrawn) = if !space.archived && to == SpaceRole::Viewer {
             preview_sponsored_agent_departures(
                 transaction,
                 tenant,
@@ -358,20 +363,24 @@ async fn preview_change(
             Default::default()
         };
         let (promotions, new_owners) = preview_owners(&space.successors, &change.people)?;
-        let requests = preview_passing_requests(
-            transaction,
-            tenant,
-            space_id,
-            (person.id, None),
-            (
-                &withdrawn,
-                PlannedRoster::Lowered {
-                    to,
-                    new_owners: &promotions,
-                },
-            ),
-        )
-        .await?;
+        let requests = if space.archived {
+            Vec::new()
+        } else {
+            preview_passing_requests(
+                transaction,
+                tenant,
+                space_id,
+                (person.id, None),
+                (
+                    &withdrawn,
+                    PlannedRoster::Lowered {
+                        to,
+                        new_owners: &promotions,
+                    },
+                ),
+            )
+            .await?
+        };
         spaces.push(CappedSpacePreview {
             space_id: space_id.to_string(),
             space_name: space.name.clone(),
@@ -432,7 +441,7 @@ async fn apply_change(
             changed_spaces.push(space_id);
         }
         promotions.extend(space.successors.iter().map(|&id| (space_id, id)));
-        if space.lowered() {
+        if !space.archived && space.lowered() {
             lowered.push(space_id);
             if space.roles.authorized() == SpaceRole::Viewer {
                 viewer_spaces.insert(space_id, space.name.as_str());

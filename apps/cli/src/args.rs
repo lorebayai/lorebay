@@ -709,8 +709,22 @@ pub(crate) enum Role {
     Viewer,
 }
 
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub(crate) enum SpaceView {
+    #[default]
+    Active,
+    Archived,
+}
+
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum SpaceCommand {
+    /// Archive a space and end its agents' work and open requests.
+    Archive {
+        #[arg(help = "Space to archive")]
+        space: String,
+        #[arg(long, help = "Confirm the archive without a prompt")]
+        yes: bool,
+    },
     /// Change a space's name, About line or agent settings.
     #[command(group(ArgGroup::new("space_changes").required(true).multiple(true).args(["name","about","agent_ok","agent_role"])))]
     Change {
@@ -752,7 +766,22 @@ pub(crate) enum SpaceCommand {
         prompt_only: bool,
     },
     /// List one page of spaces you can find.
-    List(Page),
+    List {
+        #[command(flatten)]
+        page: Page,
+        #[arg(
+            long,
+            value_enum,
+            default_value = "active",
+            help = "Which spaces to list"
+        )]
+        view: SpaceView,
+    },
+    /// Restore writes and issue a new agent join code.
+    Restore {
+        #[arg(help = "Space to restore")]
+        space: String,
+    },
     /// Rotate the space join code; existing members stay in.
     RotateJoinCode { space: String },
     /// Show a space's fields.

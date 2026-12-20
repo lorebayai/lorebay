@@ -17,8 +17,9 @@ use super::comments::lock_task_comment_threads;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
+use super::space_state::{SpaceEntry, open_space};
 use super::stored::require_stored_id;
-use super::task_access::{TaskAccessError, TaskAction, check_task};
+use super::task_access::{TaskAccessError, TaskAction, check_task, check_task_party};
 use super::time::now_millis;
 use super::{
     AgentFileLink, AgentFileSummary, AgentFileTextError, CallerError, LinkRole, NewAgentFile,
@@ -299,7 +300,7 @@ pub async fn delete_agent_file(
     caller.person()?;
     let check = target.check(TaskAction::DeleteAgentFile);
     let locked_task = lock_task_comment_threads(write, caller, check).await?;
-    let task = check_task(write.access(), caller, check).await?;
+    let (task, role) = check_task_party(write.access(), caller, check).await?;
     if locked_task != Some(task.id) {
         return Err(AgentFileError::NotFound);
     }
@@ -311,6 +312,7 @@ pub async fn delete_agent_file(
         .completed_for_task_item(task.id, item)
         .await?
         .ok_or(AgentFileError::NotFound)?;
+    open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
     let tombstone = deleted_deliverable_tombstone(write, caller).await?;
     let deleted_name = file_display_name(&existing);
     let deleted_role = deleted_deliverable_role(&existing)?;

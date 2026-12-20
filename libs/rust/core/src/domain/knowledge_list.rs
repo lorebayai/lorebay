@@ -42,6 +42,8 @@ impl KnowledgeFilters {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeListItem {
+    #[builder(default = None)]
+    pub space: Option<super::SpaceIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     pub path: String,
@@ -106,10 +108,11 @@ pub async fn list_knowledge(
                     .prefix
                     .as_ref()
                     .map_or(0, |prefix| prefix.split('/').count());
+                let identity = space.identity(handle.transaction()).await?;
                 Ok(Page {
                     items: rows
                         .into_iter()
-                        .map(|row| listed_item(row, level, filters.keyword.is_some()))
+                        .map(|row| listed_item(row, level, filters.keyword.is_some(), &identity))
                         .collect(),
                     next_cursor,
                 })
@@ -118,10 +121,16 @@ pub async fn list_knowledge(
         .await
 }
 
-fn listed_item(row: KnowledgeListRow, level: usize, search: bool) -> KnowledgeListItem {
+fn listed_item(
+    row: KnowledgeListRow,
+    level: usize,
+    search: bool,
+    space: &super::SpaceIdentity,
+) -> KnowledgeListItem {
     let levels: Vec<_> = row.path.split('/').collect();
     if !search && levels.len() > level + 1 {
         KnowledgeListItem {
+            space: Some(space.clone()),
             id: None,
             path: format!("{}/", levels[..=level].join("/")),
             name: super::knowledge_input::derive_knowledge_display_name(levels[level]),
@@ -130,6 +139,7 @@ fn listed_item(row: KnowledgeListRow, level: usize, search: bool) -> KnowledgeLi
         }
     } else {
         KnowledgeListItem {
+            space: Some(space.clone()),
             id: Some(row.id.to_string()),
             name: super::knowledge::display_name_or_derived(&row.path, row.display_name.as_deref()),
             path: row.path,

@@ -86,7 +86,7 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
     })
 }
 
-const ORG_PERSON_COLS: [&str; 8] = [
+const ORG_PERSON_COLS: [&str; 9] = [
     "id",
     "tenant_id",
     "username",
@@ -95,6 +95,7 @@ const ORG_PERSON_COLS: [&str; 8] = [
     "created_at",
     "left",
     "context_owner",
+    "reach",
 ];
 
 // The daemon has no setup-link issuer; this fixture links hosted accounts into its org.
@@ -116,6 +117,7 @@ pub async fn link_org(server: &Server, account: &str, username: &str, role: &str
         .expr(Expr::value(Utc::now().fixed_offset()))
         .expr(Expr::value(false))
         .expr(Expr::value(Uuid::now_v7()))
+        .expr(Expr::value(role == "contributor"))
         .from(Alias::new("space_tenant"))
         .and_where(Expr::col(Alias::new("slug")).eq("team"))
         .to_owned();

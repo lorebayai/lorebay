@@ -9,9 +9,8 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::{
-    SpaceWriteLock, append_version, check_version, display_name_or_derived,
-    knowledge_write_space_with_lock, latest, locked_entry, locked_target, named_entry,
-    next_version,
+    SpaceWriteLock, append_version, check_version, display_name_or_derived, knowledge_write_entry,
+    latest, locked_target, named_entry, next_version,
 };
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::space_access::{READ_ROLES, SpaceRole, check_space};
@@ -144,8 +143,8 @@ pub async fn rule_knowledge(
     } else {
         SpaceWriteLock::Share
     };
-    let (space, role) = knowledge_write_space_with_lock(write, caller, space, lock).await?;
-    let entry = locked_entry(write.transaction(), &space, &target.target).await?;
+    let (space, role, entry) =
+        knowledge_write_entry(write, caller, space, &target.target, lock).await?;
     if role == SpaceRole::Contributor {
         let changes =
             KnowledgeChanges::new(None, super::DisplayNameChange::Keep, None, None, Some(rule))?;

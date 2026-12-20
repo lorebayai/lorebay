@@ -45,7 +45,10 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
         assert_eq!(read["proposals"].as_array().unwrap().len(), index + 1);
         read["proposal_ids"] = json!([read["proposals"][index]["id"]]);
         read["task_title"] = json!("Improve guide");
-        read["space"] = json!({"id":server.space_id(), "slug":SPACE, "name":"Team"});
+        read["space"] = json!({
+            "id": server.space_id(), "slug": SPACE, "name": "Team",
+            "state": "active", "archived_by": null, "archived_at": null,
+        });
         read["from_task_id"] = task["task_id"].clone();
         assert_eq!(result, with_millis(read));
     }
@@ -466,7 +469,10 @@ async fn call_get_person_request_returns_rejection_reason() {
         json!({"action":"change","version":1, "target_key":knowledge_key(1), "content":"Proposed content"}),
     )
     .await;
-    let space = json!({"id":server.space_id(), "slug":SPACE, "name":"Team"});
+    let space = json!({
+        "id": server.space_id(), "slug": SPACE, "name": "Team",
+        "state": "active", "archived_by": null, "archived_at": null,
+    });
     let arguments = json!({"request_id":submitted["id"]});
     let pending = call(&server, &agent, "get_request", arguments.clone()).await;
     assert_eq!(pending["proposals"][0]["outdated"], false);

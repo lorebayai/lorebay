@@ -30,6 +30,8 @@ use crate::{
     spaces::join_as_owner,
     spaces::join_prompt,
     spaces::rotate_join_code,
+    spaces::archive,
+    spaces::restore,
     spaces::remove_agent,
     space_members::list,
     space_members::add,

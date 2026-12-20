@@ -5,16 +5,16 @@ use std::process::Output;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_cancelled, assert_changed_history, assert_content_file_limits,
-    assert_foreign_knowledge_id, assert_history_pages, assert_json_error, assert_key_deletion,
-    assert_key_history, assert_knowledge_error, assert_knowledge_prefix_pages,
-    assert_other_content_sources, assert_prior_knowledge_version, assert_rollback_content,
-    assert_rollback_refusals, assert_single_knowledge_entry, assert_success, assert_usage,
-    assert_version_usage, assert_viewer_reads_history, assert_viewer_reads_knowledge, body,
-    confirm_deletion, content_input, create, create_entry, knowledge_context, knowledge_json,
-    knowledge_key, list_items, next_command, output_args, pages, piped_yes, read_entry_version,
-    request_key, rollback_second_version, run_in_home, run_list_hint, save_agent_credentials,
-    show_entry, space_path,
+    SECOND_USERNAME, Server, active_knowledge_space, assert_cancelled, assert_changed_history,
+    assert_content_file_limits, assert_foreign_knowledge_id, assert_history_pages,
+    assert_json_error, assert_key_deletion, assert_key_history, assert_knowledge_error,
+    assert_knowledge_prefix_pages, assert_other_content_sources, assert_prior_knowledge_version,
+    assert_rollback_content, assert_rollback_refusals, assert_single_knowledge_entry,
+    assert_success, assert_usage, assert_version_usage, assert_viewer_reads_history,
+    assert_viewer_reads_knowledge, body, confirm_deletion, content_input, create, create_entry,
+    knowledge_context, knowledge_json, knowledge_key, list_items, next_command, output_args, pages,
+    piped_yes, read_entry_version, request_key, rollback_second_version, run_in_home,
+    run_list_hint, save_agent_credentials, show_entry, space_path,
 };
 use crate::network::{Proxy, assert_rule_continuation};
 use reqwest::Method;
@@ -389,11 +389,15 @@ async fn knowledge_list_prints_entries_and_prefixes() {
     .await;
     assert_eq!(items.len(), 27);
     let prefix = items.iter().find(|item| item["path"] == "Deploy/").unwrap();
-    assert_eq!(*prefix, json!({"path":"Deploy/","name":"Deploy"}));
+    let identity = active_knowledge_space(server, &space).await;
+    assert_eq!(
+        *prefix,
+        json!({"path":"Deploy/","name":"Deploy","space":identity})
+    );
     let entry = items.iter().find(|item| item["path"] == "a.md").unwrap();
     assert_eq!(entry["key"], knowledge_key(1));
     assert_eq!(entry["summary"], "Summary\n\t\u{1b}[31m");
-    assert_knowledge_prefix_pages(server, &space).await;
+    assert_knowledge_prefix_pages(server, &space, &identity).await;
     assert_rule_continuation(&proxy, &space, &[knowledge_key(1), knowledge_key(4)]).await;
 }
 
@@ -897,9 +901,10 @@ async fn knowledge_restore_restores_prior_content() {
     let latest = show_entry(&server, &space, &knowledge_key(1)).await;
     assert_rollback_content(&latest, &changed, name, 5);
     let found = knowledge_json(&server, &["list", "--space", &space]).await;
+    let identity = active_knowledge_space(&server, &space).await;
     assert_eq!(
         found,
-        json!([{"id":original["id"],"path":"guide.md", "name": name, "key": knowledge_key(1), "summary": "Second summary"}])
+        json!([{"id":original["id"],"path":"guide.md", "name": name, "key": knowledge_key(1), "summary": "Second summary", "space":identity}])
     );
     assert_history_pages(
         &server,

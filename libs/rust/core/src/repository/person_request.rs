@@ -23,7 +23,6 @@ use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
     space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_tenant,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -336,6 +335,29 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn pending_for_archive(
+        &self,
+        space: Uuid,
+        members: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let attached = Query::select()
+            .column(space_agent_approval::Column::RequestId)
+            .from(space_agent_approval::Entity)
+            .and_where(space_agent_approval::Column::MemberId.is_in(members.iter().copied()))
+            .and_where(space_agent_approval::Column::State.eq("pending"))
+            .to_owned();
+        Entity::find()
+            .filter(Column::Status.eq("pending"))
+            .filter(
+                Column::SpaceId.eq(space).or(Column::SpaceId
+                    .is_null()
+                    .and(Column::Id.in_subquery(attached))),
+            )
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn pending_ids_at(
         &self,
         ids: &[Uuid],
@@ -402,6 +424,16 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
 
     pub async fn locked_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         self.lock_ids_with(ids, LockType::NoKeyUpdate).await
+    }
+
+    pub async fn try_lock_reminder(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find_by_id(id);
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked)
+        } else {
+            query
+        };
+        query.one(self.connection).await
     }
 
     pub async fn share_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
@@ -670,14 +702,16 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::RemindedAt.is_null())
             .filter(Column::WaitsOn.is_not_null())
             .filter(Column::CreatedAt.lte(cutoff))
-            .filter(Column::TenantId.in_subquery(live_tenants()))
+            .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
+            .filter(
+                Column::SpaceId
+                    .is_null()
+                    .or(Column::SpaceId.in_subquery(super::space::active_space_ids())),
+            )
             .filter(Expr::expr(effective_request_status(now)).eq("pending"))
             .order_by_asc(Column::Id);
         if let Some(after) = after {
             query = query.filter(Column::Id.gt(after));
-        }
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked);
         }
         query.one(self.connection).await
     }
@@ -741,14 +775,6 @@ fn resolved_agent_requests_query(tenant: Uuid) -> sea_orm::Select<Entity> {
                     .add(Column::HostTargetKind.eq("agent")),
             ),
         )
-}
-
-fn live_tenants() -> SelectStatement {
-    Query::select()
-        .column(space_tenant::Column::Id)
-        .from(space_tenant::Entity)
-        .and_where(space_tenant::Column::DeletedAt.is_null())
-        .to_owned()
 }
 
 fn resolved_waits(

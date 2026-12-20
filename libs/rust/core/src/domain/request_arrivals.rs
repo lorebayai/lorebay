@@ -398,6 +398,7 @@ async fn allow_arrivals_call(
                 caller,
                 operation: CallOperation::Read("list_arrivals"),
                 target: CallTarget::None,
+                space: None,
                 person_add: None,
                 new_agent: false,
             },

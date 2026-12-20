@@ -30,6 +30,10 @@ pub struct Model {
     pub next_person_request_number: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text")]
+    pub state: String,
+    pub archived_by: Option<Uuid>,
+    pub archived_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -52,6 +56,14 @@ pub enum Relation {
     SpaceKnowledge,
     #[sea_orm(has_many = "super::space_knowledge_proposal::Entity")]
     SpaceKnowledgeProposal,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::ArchivedBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson,
     #[sea_orm(has_many = "super::space_person_request::Entity")]
     SpacePersonRequest,
     #[sea_orm(has_many = "super::space_personal_context::Entity")]
@@ -129,6 +141,12 @@ impl Related<super::space_knowledge::Entity> for Entity {
 impl Related<super::space_knowledge_proposal::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledgeProposal.def()
+    }
+}
+
+impl Related<super::space_person::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpacePerson.def()
     }
 }
 

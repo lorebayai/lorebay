@@ -71,7 +71,8 @@ async fn create_task_returns_task_id_and_key() {
     let renamed = renamed.json::<Value>().await.unwrap();
     assert_eq!(renamed["id"], task["space"]["id"]);
     let mut expected = task;
-    expected["space"] = json!({"id":renamed["id"], "slug":"research", "name":"Research space"});
+    expected["space"]["slug"] = json!("research");
+    expected["space"]["name"] = json!("Research space");
     assert_task_paths(&server, &[&person, &agent], &expected).await;
     assert_task_schema(&server).await;
     assert_keyed_task_writes(&server, &person, &agent, "research", &expected).await;
@@ -797,7 +798,7 @@ async fn namespace_task_items(server: &Server, person: &Value) -> Vec<Value> {
             let summary = item.as_object_mut().unwrap();
             summary.remove("group");
             summary.remove("state_changed_at");
-            item["space"] = json!({"id":space["id"],"slug":space["slug"],"name":space["name"]});
+            item["space"] = active_task_space(&space);
             expected.push(item);
         }
     }

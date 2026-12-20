@@ -219,12 +219,20 @@ pub async fn assert_checkpoint_cursors(
 
 pub async fn assert_task_space(server: &Server, tokens: &Value, task: &Value) {
     let space = list_page(server, tokens, &namespace_space_path(SPACE), &[]).await;
-    assert_eq!(
-        task["space"],
-        json!({"id":space["id"], "slug":space["slug"], "name":space["name"]})
-    );
+    assert_eq!(task["space"], active_task_space(&space));
     assert!(task["task_id"].is_string());
     assert!(task.get("id").is_none());
+}
+
+pub fn active_task_space(space: &Value) -> Value {
+    json!({
+        "id": space["id"],
+        "slug": space["slug"],
+        "name": space["name"],
+        "state": "active",
+        "archived_by": null,
+        "archived_at": null,
+    })
 }
 
 pub async fn assert_task_schema(server: &Server) {
@@ -268,13 +276,20 @@ pub async fn assert_task_schema(server: &Server) {
     }
     assert_checkpoint_schema(&document, summary, &space_summary["allOf"][1]);
     assert_task_flag_schema(&document, summary);
-    let space_ref = task["properties"]["space"]["$ref"].as_str().unwrap();
-    assert_eq!(task["properties"]["space"], json!({"$ref":space_ref}));
+    let space = &task["properties"]["space"];
+    assert_task_space_schema(&document, space);
+    assert_namespace_task_schema(&document, summary_ref, space);
+}
+
+fn assert_task_space_schema(document: &Value, schema: &Value) {
+    let space_ref = schema["$ref"].as_str().unwrap();
+    assert_eq!(*schema, json!({"$ref":space_ref}));
     let space = document
         .pointer(space_ref.strip_prefix('#').unwrap())
         .unwrap();
-    assert_eq!(space["properties"].as_object().unwrap().len(), 3);
-    for field in ["id", "slug", "name"] {
+    let properties = space["properties"].as_object().unwrap();
+    assert_eq!(properties.len(), 6);
+    for field in ["id", "slug", "name", "state"] {
         assert!(
             space["required"]
                 .as_array()
@@ -283,7 +298,9 @@ pub async fn assert_task_schema(server: &Server) {
         );
         assert_eq!(space["properties"][field]["type"], "string");
     }
-    assert_namespace_task_schema(&document, summary_ref, &task["properties"]["space"]);
+    for field in ["archived_by", "archived_at"] {
+        assert!(properties.contains_key(field));
+    }
 }
 
 fn unwrap_delivery_schema<'a>(document: &'a Value, schema: &Value) -> &'a Value {

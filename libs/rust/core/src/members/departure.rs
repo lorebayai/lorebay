@@ -9,7 +9,7 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{member, space_person};
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
-use crate::{SpaceRole, Write, WriteOperation, end_sponsored_agent_work};
+use crate::{SpaceEntry, SpaceRole, Write, WriteOperation, end_sponsored_agent_work, open_space};
 
 use super::PersonMemberRoles;
 
@@ -26,6 +26,9 @@ pub(crate) async fn depart_memberships(
     memberships.sort_by_key(|member| member.space_id);
     let spaces = departure_spaces(write.transaction(), tenant, person, &memberships).await?;
     repository.lock_spaces(&spaces).await?;
+    for &space in &spaces {
+        open_space(write, space, SpaceEntry::Other).await?;
+    }
     // Discovery supplies lock IDs only; promotion uses the membership state after those locks.
     memberships = repository.memberships(person).await?;
     let people = PersonRepository::builder()

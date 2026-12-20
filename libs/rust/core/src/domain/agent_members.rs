@@ -152,6 +152,32 @@ pub async fn space_for_join(
     Ok(found.id.to_string())
 }
 
+/// Checks the original code and authorized target after taking the tenant lock.
+pub async fn check_join_target(
+    write: &Write<'_>,
+    caller: &Caller,
+    code: &str,
+    target: Option<&str>,
+) -> Result<(), AgentMembershipError> {
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let found = space_for_join(write.transaction(), caller, code).await?;
+    if target.is_some_and(|target| target != found) {
+        return Err(AgentMembershipError::NotFound);
+    }
+    let role = read_role(write.transaction(), caller.person_id(), &found)
+        .await?
+        .ok_or(AgentMembershipError::SponsorNotMember)?;
+    crate::open_space(
+        write,
+        require_stored_id(&found)?,
+        crate::SpaceEntry::Target(role),
+    )
+    .await?;
+    Ok(())
+}
+
 pub async fn get_space_join_prompt(
     state: &LibraryState,
     caller: &Caller,
@@ -170,6 +196,9 @@ pub async fn get_space_join_prompt(
                     super::space_access::READ_ROLES,
                 )
                 .await?;
+                if authorized.space.state == "archived" {
+                    return Err(SpaceAccessError::Archived { space: authorized.space.name }.into());
+                }
                 let namespace =
                     crate::tenants_by_id(handle.transaction(), from_ref(&caller.tenant_id))
                         .await
@@ -185,7 +214,7 @@ pub async fn get_space_join_prompt(
                 let code = authorized.space.join_code.clone();
                 let prompt = format!("Connect your tool to {address}. In namespace {} and space {}, call join_space with code {code} and your agent name.",namespace.slug,authorized.space.name);
                 Ok(SpaceJoinPrompt {
-                    space: authorized.into(),
+                    space: authorized.identity(handle.transaction()).await?,
                     join_code: code.clone(),
                     mcp_address: address,
                     prompt,
@@ -289,10 +318,8 @@ pub async fn admit_named_agent(
     caller: &Caller,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
+    check_join_target(write, caller, &input.code, None).await?;
     let found = space_for_join(write.transaction(), caller, &input.code).await?;
-    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
     let agent = require_stored_id(&input.agent.id)?;
     let prepared_hold =
         prepare_held_join(write, caller, &found, agent, input.held.as_ref()).await?;
@@ -469,25 +496,15 @@ pub async fn rename_agent_memberships(
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
     let transaction = write.transaction();
+    lock_tenant_for_write(transaction, &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
     let found = space_for_join(transaction, caller, &input.code).await?;
-    let spaces = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .in_tenant(&caller.tenant_id)
-        .await?;
-    let mut spaces = spaces.into_iter().map(|space| space.id).collect::<Vec<_>>();
-    spaces.sort();
-    spaces.dedup();
-    // Lock spaces in ID order before membership rows to match departures.
-    for id in &spaces {
-        SpaceRepository::builder()
-            .connection(transaction)
-            .build()
-            .lock_by_id(&id.to_string())
-            .await?;
-    }
+    let agent = require_stored_id(&input.agent.id)?;
+    let target = require_stored_id(&found)?;
+    let ids = lock_rename_memberships(write, caller, agent, target).await?;
+    write.check_planned_space(target)?;
     let members = MemberRepository::builder().connection(transaction).build();
-    members.lock_spaces(&spaces).await?;
     let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -495,7 +512,6 @@ pub async fn rename_agent_memberships(
         .await?
         .filter(|space| space.join_code == input.code)
         .ok_or(AgentMembershipError::InvalidCode)?;
-    let agent = require_stored_id(&input.agent.id)?;
     let member = require_sponsor_member(
         transaction,
         caller,
@@ -509,7 +525,7 @@ pub async fn rename_agent_memberships(
     let answer = admission_for_member(transaction, &member).await?;
     if input.graph_changed {
         members
-            .rename_agent(&spaces, agent, &input.agent.name, input.now)
+            .rename_agent(&ids, &input.agent.name, input.now)
             .await?;
         write.record_agent(
             (Some(crate::AGENT_RENAMED), None),
@@ -521,6 +537,53 @@ pub async fn rename_agent_memberships(
         write.finish_without_record();
     }
     Ok(answer)
+}
+
+async fn lock_rename_memberships(
+    write: &Write<'_>,
+    caller: &Caller,
+    agent: Uuid,
+    target: Uuid,
+) -> Result<Vec<Uuid>, AgentMembershipError> {
+    let tx = write.transaction();
+    let spaces = SpaceRepository::builder().connection(tx).build();
+    let members = MemberRepository::builder().connection(tx).build();
+    let tenant_spaces = spaces
+        .in_tenant(&caller.tenant_id)
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    let sponsor = require_stored_id(caller.person_id())?;
+    let observed = members
+        .current_agents_in_spaces(&tenant_spaces, Some(&[agent]), Some(sponsor))
+        .await?;
+    let ids = observed.iter().map(|row| row.id).collect::<BTreeSet<_>>();
+    let affected = observed
+        .iter()
+        .map(|row| row.space_id)
+        .collect::<BTreeSet<_>>();
+    let member_ids = ids.iter().copied().collect::<Vec<_>>();
+    members.lock_ids(&member_ids).await?;
+    spaces
+        .lock_by_ids(&affected.iter().copied().collect::<Vec<_>>())
+        .await?;
+    let current = members
+        .current_agents_in_spaces(&tenant_spaces, Some(&[agent]), Some(sponsor))
+        .await?;
+    if !current
+        .iter()
+        .any(|row| row.space_id == target && row.state == "active")
+    {
+        return Err(AgentMembershipError::NotJoined);
+    }
+    if ids != current.iter().map(|row| row.id).collect() {
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    for id in affected {
+        crate::open_space(write, id, crate::SpaceEntry::Other).await?;
+    }
+    Ok(member_ids)
 }
 
 pub async fn decide_agent_join(
@@ -583,6 +646,10 @@ pub(super) async fn prepare_join_decision(
         .in_request(require_stored_id(request)?)
         .await?;
     let target = join_decision_target(write, caller, &parent, &rows, approve).await?;
+    let space = parent.space_id.ok_or(AgentMembershipError::NotFound)?;
+    write.check_planned_space(space)?;
+    crate::open_space(write, space, crate::SpaceEntry::Other).await?;
+    check_withdrawn_join(write, caller, &parent).await?;
     let target_index = rows
         .iter()
         .position(|row| row.id == target.id)
@@ -769,7 +836,6 @@ async fn join_decision_target<'a>(
             if approve { lead } else { lead.or(rows.first()) }
         })
         .ok_or(AgentMembershipError::PermissionRequired)?;
-    check_withdrawn_join(write, caller, parent).await?;
     Ok(target)
 }
 
@@ -854,6 +920,7 @@ pub(super) async fn read_agent_admissions_in(
         caller,
         operation: "get_agent_admissions".into(),
         target: CallTarget::None,
+        space: None,
         person_add: None,
         new_agent: false,
     };
@@ -1326,6 +1393,17 @@ fn waiting_join_refusal(
             own_host_approval(row, person)
                 && (member.state != "pending" || requests.contains_key(&row.request_id))
         });
+    if decider
+        && member.removed_cause.as_deref() == Some("space_archived")
+        && let Some(space) = scope.spaces.get(&member.space_id)
+    {
+        return Some(
+            SpaceAccessError::Archived {
+                space: space.clone(),
+            }
+            .into(),
+        );
+    }
     if decider && named_by_id {
         let space = scope
             .named

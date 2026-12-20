@@ -1,3 +1,4 @@
+use anyhow::Context;
 use lorebay_core::{
     CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, TaskEnding, TaskFinishInput,
     TaskGroupQuery, TaskResultDraft, TaskResultInput, WriteOperation, WriteOutcome, WriteScope,
@@ -896,4 +897,88 @@ fn expected_ref(kind: &str, id: Uuid, space: Uuid) -> Refs {
         .space_id(Some(space))
         .record(Some(RecordRef::builder().kind(kind).id(id).build()))
         .build()
+}
+
+#[tokio::test]
+async fn space_state_changes_serialize_with_writes() {
+    with_postgres(async |fixture| check_space_state_serialization(fixture).await.unwrap()).await;
+}
+
+async fn check_space_state_serialization(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{archive_space_in, restore_space_in};
+
+    fixture.space().await;
+    let (state, person) = (&fixture.state, &fixture.person);
+    let writer = fixture.database.begin().await?;
+    state
+        .run_write_in_transaction(&writer, async |write| {
+            create_task(write, &fixture.agent, SPACE, title("Before archive")).await
+        })
+        .await?;
+    let timed = short_lock_transaction(fixture).await?;
+    let error = state
+        .run_write_in_transaction(&timed, async |write| {
+            archive_space_in(write, person, SPACE, true).await
+        })
+        .await
+        .err()
+        .context("archive must wait for an earlier write")?;
+    assert!(error.to_string().contains("lock timeout"), "{error}");
+    timed.rollback().await?;
+    writer.commit().await?;
+
+    let archiver = fixture.database.begin().await?;
+    state
+        .run_write_in_transaction(&archiver, async |write| {
+            archive_space_in(write, person, SPACE, true).await
+        })
+        .await?;
+    let timed = short_lock_transaction(fixture).await?;
+    let error = state
+        .run_write_in_transaction(&timed, async |write| {
+            create_task(write, &fixture.agent, SPACE, title("After archive")).await
+        })
+        .await
+        .err()
+        .context("write must wait for the archive")?;
+    assert!(error.to_string().contains("lock timeout"), "{error}");
+    timed.rollback().await?;
+    let timed = short_lock_transaction(fixture).await?;
+    let error = state
+        .run_write_in_transaction(&timed, async |write| {
+            restore_space_in(write, person, SPACE).await
+        })
+        .await
+        .err()
+        .context("restore must wait for the archive")?;
+    assert!(error.to_string().contains("lock timeout"), "{error}");
+    timed.rollback().await?;
+    archiver.commit().await?;
+
+    let result = state
+        .run_write(async |write| {
+            create_task(write, &fixture.agent, SPACE, title("After archive")).await
+        })
+        .await;
+    assert_eq!(
+        result.err().context("archived write must fail")?.code(),
+        "space.archived"
+    );
+    Ok(())
+}
+
+async fn short_lock_transaction(fixture: &Fixture) -> anyhow::Result<DatabaseTransaction> {
+    let tx = fixture.database.begin().await?;
+    use sea_orm::sea_query::Func;
+    tx.query_one(
+        &Query::select()
+            .expr(Func::cust(Alias::new("set_config")).args([
+                Expr::val("lock_timeout"),
+                Expr::val("300ms"),
+                Expr::val(true),
+            ]))
+            .to_owned(),
+    )
+    .await?;
+    Ok(tx)
 }

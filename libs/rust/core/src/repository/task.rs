@@ -139,8 +139,10 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         &self,
         now: DateTimeWithTimeZone,
         grace: Duration,
+        after: Option<(DateTimeWithTimeZone, Uuid)>,
     ) -> Result<Option<Model>, DbErr> {
-        let query = Entity::find()
+        let mut query = Entity::find()
+            .filter(Column::SpaceId.in_subquery(super::space::active_space_ids()))
             .filter(Column::State.eq("working"))
             .filter(Column::ClaimLapsesAt.lte(now))
             .filter(
@@ -153,24 +155,35 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             )
             .order_by_asc(Column::ClaimLapsesAt)
             .order_by_asc(Column::Id);
-        self.worker(query).one(self.connection).await
+        if let Some((deadline, id)) = after {
+            query = query.filter(
+                Column::ClaimLapsesAt
+                    .gt(deadline)
+                    .or(Column::ClaimLapsesAt.eq(deadline).and(Column::Id.gt(id))),
+            );
+        }
+        query.one(self.connection).await
     }
     pub async fn next_quiet(&self, after: Option<Uuid>) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find().filter(Column::State.is_in(["working", "waiting"]));
+        let mut query = Entity::find()
+            .filter(Column::SpaceId.in_subquery(super::space::active_space_ids()))
+            .filter(Column::State.is_in(["working", "waiting"]));
         if let Some(after) = after {
             query = query.filter(Column::Id.gt(after));
         }
-        self.worker(query.order_by_asc(Column::Id))
-            .one(self.connection)
-            .await
+        query.order_by_asc(Column::Id).one(self.connection).await
     }
-    fn worker(&self, query: Select<Entity>) -> Select<Entity> {
-        if self.connection.get_database_backend() == DbBackend::Postgres {
+
+    pub async fn try_lock_worker_task(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find_by_id(id);
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked)
         } else {
             query
-        }
+        };
+        query.one(self.connection).await
     }
+
     pub async fn count_by_spaces(&self, spaces: &[Uuid]) -> Result<HashMap<Uuid, u64>, DbErr> {
         super::count_by_space(
             self.connection,

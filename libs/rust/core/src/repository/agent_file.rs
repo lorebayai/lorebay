@@ -121,12 +121,35 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     pub async fn expired_store(
         &self,
         before: DateTime<FixedOffset>,
-    ) -> Result<Option<Model>, DbErr> {
-        let query = Entity::find()
+        after: Option<Uuid>,
+    ) -> Result<Option<(Uuid, Uuid)>, DbErr> {
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .column(Column::TenantId)
+            .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
             .filter(Column::CompletedAt.is_null())
             .filter(Column::RefusedAt.is_null())
-            .filter(Column::ExpiresAt.lt(before))
-            .order_by_asc(Column::Id);
+            .filter(Column::ExpiresAt.lt(before));
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        query
+            .order_by_asc(Column::Id)
+            .into_tuple()
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn try_lock_expired_store(
+        &self,
+        id: Uuid,
+        before: DateTime<FixedOffset>,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find_by_id(id)
+            .filter(Column::CompletedAt.is_null())
+            .filter(Column::RefusedAt.is_null())
+            .filter(Column::ExpiresAt.lt(before));
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
         } else {

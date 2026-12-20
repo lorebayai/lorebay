@@ -21,6 +21,10 @@ pub async fn setup() -> (Server, Value) {
     (server, owner)
 }
 
+pub fn active_team_identity(server: &Server) -> Value {
+    json!({"id":server.space_id(), "name":"Team", "slug":"team", "state":"active", "archived_at":null, "archived_by":null})
+}
+
 pub async fn body(response: Response, status: StatusCode) -> Value {
     let observed = response.status();
     let body = response.json::<Value>().await.unwrap();
@@ -208,7 +212,7 @@ pub async fn unicode_level(server: &Server, owner: &Value, prefix: &str) {
     let page = list_page(server, owner, &knowledge_path(), &[("prefix", prefix)]).await;
     assert_eq!(
         page["items"],
-        json!([{"path":format!("{prefix}/Next/"),"name":"Next"} ])
+        json!([{"path":format!("{prefix}/Next/"),"name":"Next","space":active_team_identity(server)}])
     );
     let next = page["items"][0]["path"].as_str().unwrap();
     let page = list_page(server, owner, &knowledge_path(), &[("prefix", next)]).await;

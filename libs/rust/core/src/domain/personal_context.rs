@@ -20,7 +20,7 @@ use super::personal_context_erasure::{
     PersonalContextScope, delete_proposal_row, erase_personal_context,
 };
 use super::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space_unlocked,
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space_membership,
     refuse_membership,
 };
 use super::stored::{stored_id, stored_time};
@@ -1617,10 +1617,20 @@ async fn check_personal_context_access(
     action: PersonalContextAction,
 ) -> Result<AuthorizedSpace, PersonalContextError> {
     let tx = access.handle().transaction();
-    let authorized = check_space_unlocked(access, caller, space_ref, READ_ROLES).await?;
+    let mut authorized =
+        check_space_membership(access, caller, space_ref, READ_ROLES, false).await?;
     verify_personal_context_access(state, tx, caller).await?;
     check_caller_kind(tx, caller, action).await?;
     check_personal_context_role(authorized.role, &authorized.space.name, action)?;
+    if let OperationAccess::Write(write) = access {
+        check_personal_context_space_state(&authorized.space, caller, action)?;
+        authorized.space = crate::open_space(
+            write,
+            authorized.space.id,
+            crate::SpaceEntry::Private(authorized.role),
+        )
+        .await?;
+    }
     Ok(authorized)
 }
 
@@ -1699,12 +1709,27 @@ const fn effective_role_for_personal_context(base_role: SpaceRole) -> SpaceRole 
     base_role
 }
 
-const fn check_personal_context_space_state(
-    _space: &space::Model,
-    _caller: &Caller,
-    _action: PersonalContextAction,
+fn check_personal_context_space_state(
+    space: &space::Model,
+    caller: &Caller,
+    action: PersonalContextAction,
 ) -> Result<(), PersonalContextError> {
-    // TODO(#671): Refuse archived/held spaces (allowing person read/delete/decline, and refusing agents on archived with "<Space> is archived. You can't do that here.").
+    if space.state == "archived"
+        && (caller.is_agent()
+            || !matches!(
+                action,
+                PersonalContextAction::Read
+                    | PersonalContextAction::Delete
+                    | PersonalContextAction::DeclineProposal
+            ))
+    {
+        return Err(PersonalContextError::Archived(
+            SpaceAccessError::Archived {
+                space: space.name.clone(),
+            }
+            .to_string(),
+        ));
+    }
     Ok(())
 }
 

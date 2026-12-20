@@ -854,6 +854,7 @@ async fn assert_part_retry(store: &StoreFixture, _task: &CreatedTask, file: &Age
         calls: AtomicUsize::new(0),
         aborts: AtomicUsize::new(0),
         erase_on_create: None,
+        before_read: None,
     });
     let streams = FileStreams::new(
         wrapper.clone(),
@@ -986,6 +987,7 @@ async fn assert_claim_abort(store: &StoreFixture, task: &CreatedTask) {
         fail: AtomicBool::new(false),
         calls: AtomicUsize::new(0),
         aborts: AtomicUsize::new(0),
+        before_read: None,
         erase_on_create: Some((
             store.fixture.database.clone(),
             Scope {
@@ -1096,6 +1098,10 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
         let prefix = format!("lorebay/tenants/{TENANT_ID}/");
         assert_eq!(listing(store, &format!("{prefix}texts/")).await.len(), 1);
         assert_eq!(listing(store, &prefix).await.len(), 3);
+        let unfinished_task = fixture.task("Unfinished upload").await;
+        let unfinished = start(store, &fixture.state, &unfinished_task, 100)
+            .await
+            .unwrap();
         fixture
             .state
             .run_write(async |write| {
@@ -1107,6 +1113,7 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
             download(store, &file, None).await.unwrap_err().code(),
             "not_found.generic"
         );
+        assert_deleted_tenant_store_skipped(store, &unfinished).await;
         let jobs = lorebay_storage::jobs(
             store.blobs.clone(),
             registry(),
@@ -1120,6 +1127,32 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
         runner.stop().await;
     })
     .await;
+}
+
+async fn assert_deleted_tenant_store_skipped(store: &StoreFixture, deleted: &AgentFileStore) {
+    let state = &store.fixture.state;
+    let (other_agent, live) = other_tenant_store(store, state).await;
+    assert!(deleted.id < live.id);
+    let clock = Arc::new(FixedClock(
+        SystemTime::UNIX_EPOCH + Duration::from_millis(live.expires_at as u64 + 1),
+    ));
+    let runner = run_jobs(
+        store,
+        state,
+        vec![Arc::new(lorebay_core::EndAbandonedStoresJob::new(clock))],
+    )
+    .await;
+    let ended = timeout(Duration::from_secs(20), async {
+        loop {
+            if let Err(error) = read_started_agent_file(state, &other_agent, &live.id).await {
+                break error.code();
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    runner.stop().await;
+    assert_eq!(ended.unwrap(), "file.store_ended");
 }
 
 #[tokio::test]
@@ -2176,4 +2209,177 @@ async fn deleted_deliverable_tombstones_preserve_name_and_role() {
         ));
     })
     .await;
+}
+
+#[tokio::test]
+async fn archived_space_stops_reports_and_releases_abandoned_file_stores() {
+    with_blob_stores(async |store| archived_store(store).await).await;
+}
+
+async fn archived_store(store: &StoreFixture) {
+    let fixture = &store.fixture;
+    fixture.space().await;
+    let (admin, _) = super::helpers::org_member(
+        &fixture.state,
+        &Default::default(),
+        &fixture.person,
+        "operator",
+        &[SPACE],
+    )
+    .await;
+    lorebay_core::change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "operator",
+        lorebay_core::SpaceRole::Admin,
+    )
+    .await
+    .unwrap();
+    let task = fixture.task("Upload notes").await;
+    let entitlements = Arc::new(StoresRecorded::default());
+    let state = fixture.state_with(Gates {
+        entitlements: Some(entitlements.clone()),
+        ..Default::default()
+    });
+    let published = uploaded_named(store, &task, "reading.txt", b"Keep this accessible").await;
+    let before = listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await;
+    let text = b"These notes can be read.";
+    let file = start_named(store, &state, &task, "notes.txt", text.len() as u64)
+        .await
+        .unwrap();
+    put(store, &task, &file, 0, text.to_vec()).await.unwrap();
+    archive_during_scan(store, &state, &file).await;
+    assert_eq!(
+        listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await,
+        before
+    );
+    assert_eq!(fixture.read(&task).await.files.len(), 1);
+    assert_archive_file_removal(store, &admin, &task, &published).await;
+    expire_archived_store(store, &state, &file, &entitlements).await;
+}
+
+async fn archive_during_scan(store: &StoreFixture, state: &LibraryState, file: &AgentFileStore) {
+    use super::helpers::Pause;
+    use lorebay_core::archive_space;
+    let fixture = &store.fixture;
+    let pause = Pause::default();
+    let streams = FileStreams::new(
+        Arc::new(LostPart {
+            inner: store.blobs.clone(),
+            fail: AtomicBool::new(false),
+            calls: AtomicUsize::new(0),
+            aborts: AtomicUsize::new(0),
+            erase_on_create: None,
+            before_read: Some(pause.gate()),
+        }),
+        store.streams.keys.clone(),
+        store.streams.root.clone(),
+    );
+    let report = report_agent_file(
+        state,
+        &streams,
+        &fixture.agent,
+        StoreReport {
+            at: Some(FileAt {
+                space: SPACE,
+                file: &file.id,
+            }),
+            store: &file.id,
+            sent: file.declared_size,
+        },
+    );
+    let archive = async {
+        pause.reached().await;
+        archive_space(state, &fixture.person, SPACE, true)
+            .await
+            .unwrap();
+        pause.release();
+    };
+    let (result, ()) = tokio::join!(report, archive);
+    assert_eq!(result.unwrap_err().code(), "space.archived");
+}
+
+async fn expire_archived_store(
+    store: &StoreFixture,
+    state: &LibraryState,
+    file: &AgentFileStore,
+    entitlements: &StoresRecorded,
+) {
+    use lorebay_core::EndAbandonedStoresJob;
+    assert!(entitlements.settled.lock().unwrap().is_empty());
+    let clock = Arc::new(FixedClock(
+        SystemTime::UNIX_EPOCH + Duration::from_millis(file.expires_at as u64 + 1),
+    ));
+    let runner = run_jobs(
+        store,
+        state,
+        vec![Arc::new(EndAbandonedStoresJob::new(clock))],
+    )
+    .await;
+    timeout(Duration::from_secs(20), async {
+        while entitlements.settled.lock().unwrap().is_empty() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    runner.stop().await;
+    assert_eq!(
+        *entitlements.settled.lock().unwrap(),
+        [(file.id.parse().unwrap(), None)]
+    );
+}
+
+async fn assert_archive_file_removal(
+    store: &StoreFixture,
+    admin: &Caller,
+    task: &CreatedTask,
+    file: &AgentFileStore,
+) {
+    use lorebay_core::{CommentCall, NewComment, add_comment, prepare_comment_call};
+
+    let fixture = &store.fixture;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    assert_eq!(
+        read_space_file(state, owner, SPACE, &file.key)
+            .await
+            .unwrap()
+            .space
+            .state,
+        "archived"
+    );
+    let thread = CommentTarget {
+        space: SPACE,
+        record: CommentRecordRef::File(&file.key),
+    };
+    let ids = prepare_comment_call(
+        state,
+        owner,
+        CommentCall {
+            target: thread,
+            operation: WriteOperation::AddComment,
+            number: None,
+        },
+    )
+    .await
+    .unwrap();
+    let input = NewComment::builder()
+        .body("Review the uploaded notes.")
+        .build();
+    let comment_error = state
+        .run_write(async |write| add_comment(write, owner, thread, input, &ids).await)
+        .await
+        .unwrap_err();
+    assert_eq!(comment_error.problem().unwrap().code.code, "space.archived");
+    let denied = state
+        .run_write(async |write| delete_agent_file(write, admin, target(task), &file.key).await)
+        .await
+        .unwrap_err();
+    assert_eq!(denied.code(), "space.archived");
+    state
+        .run_write(async |write| delete_agent_file(write, owner, target(task), &file.key).await)
+        .await
+        .unwrap();
+    assert!(fixture.read(task).await.files.is_empty());
 }

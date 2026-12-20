@@ -1961,6 +1961,7 @@ async fn read_knowledge_entry_fails_when_caller_is_not_in_space() {
 #[tokio::test]
 async fn list_knowledge_returns_entries_and_next_level_prefixes() {
     let (server, owner) = setup().await;
+    let space = active_team_identity(&server);
     let mut ids = Vec::new();
     for name in [
         "a.md",
@@ -1974,13 +1975,21 @@ async fn list_knowledge_returns_entries_and_next_level_prefixes() {
     let root = list(&server, &owner, &knowledge_path()).await;
     assert_eq!(
         root,
-        json!([{"id":ids[0],"path":"a.md","name":"A.md","key":knowledge_key(1),"summary":"Summary"},{"path":"deploy-old/","name":"Deploy old"},{"path":"deploy/","name":"Deploy"},{"id":ids[4],"path":"z.md","name":"Z.md","key":knowledge_key(5),"summary":"Summary"}])
+        json!([
+            {"id":ids[0],"path":"a.md","name":"A.md","key":knowledge_key(1),"summary":"Summary","space":space},
+            {"path":"deploy-old/","name":"Deploy old","space":space},
+            {"path":"deploy/","name":"Deploy","space":space},
+            {"id":ids[4],"path":"z.md","name":"Z.md","key":knowledge_key(5),"summary":"Summary","space":space}
+        ])
     );
     let prefix = root[2]["path"].as_str().unwrap();
     let level = list_page(&server, &owner, &knowledge_path(), &[("prefix", prefix)]).await;
     assert_eq!(
         level["items"],
-        json!([{"path":"deploy/deep/","name":"Deep"},{"id":ids[1],"path":"deploy/one.md","name":"One.md","key":knowledge_key(2),"summary":"Summary"}])
+        json!([
+            {"path":"deploy/deep/","name":"Deep","space":space},
+            {"id":ids[1],"path":"deploy/one.md","name":"One.md","key":knowledge_key(2),"summary":"Summary","space":space}
+        ])
     );
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[("prefix", "DEPLOY")]).await,
@@ -2010,21 +2019,22 @@ async fn list_knowledge_returns_entries_and_next_level_prefixes() {
 #[tokio::test]
 async fn list_knowledge_merges_levels_that_differ_only_in_case() {
     let (server, owner) = setup().await;
+    let space = active_team_identity(&server);
     for name in ["Deploy/Sub/one", "deploy/sub/two", "DEPLOY/Other/three"] {
         seed(&server, &owner, name).await;
     }
     assert_eq!(
         list(&server, &owner, &knowledge_path()).await,
-        json!([{"path":"Deploy/","name":"Deploy"}])
+        json!([{"path":"Deploy/","name":"Deploy","space":space}])
     );
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[("prefix", "deploy/")]).await["items"],
-        json!([{"path":"DEPLOY/Other/","name":"Other"},{"path":"Deploy/Sub/","name":"Sub"}])
+        json!([{"path":"DEPLOY/Other/","name":"Other","space":space},{"path":"Deploy/Sub/","name":"Sub","space":space}])
     );
     delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     assert_eq!(
         list(&server, &owner, &knowledge_path()).await,
-        json!([{"path":"deploy/","name":"Deploy"}])
+        json!([{"path":"deploy/","name":"Deploy","space":space}])
     );
 }
 
@@ -2183,7 +2193,7 @@ async fn list_knowledge_fails_when_prefix_and_keyword_are_both_given() {
     }
     assert_eq!(
         list(&server, &owner, &knowledge_path()).await,
-        json!([{"path":"deploy/","name":"Deploy"}])
+        json!([{"path":"deploy/","name":"Deploy","space":active_team_identity(&server)}])
     );
 }
 

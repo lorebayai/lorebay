@@ -4168,7 +4168,7 @@ async fn rename_serializes_membership(
 
 #[expect(
     clippy::too_many_lines,
-    reason = "one person-lock barrier proving rename locks spaces and members without acquiring person locks"
+    reason = "rename waits for the member before taking space locks and needs no person lock"
 )]
 async fn rename_avoids_person_locks(
     db: &super::helpers::TestDatabase,
@@ -4221,11 +4221,13 @@ async fn rename_avoids_person_locks(
             async move { lorebay_auth::join_space(&worker_auth, &caller, input, None).await },
         );
     super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
-        q[0].contains("member") && q[0].contains("FOR UPDATE") && !q[0].contains("space_person")
+        q[0].contains("member")
+            && q[0].contains("FOR NO KEY UPDATE")
+            && !q[0].contains("space_person")
     })
     .await?;
     assert!(
-        !super::helpers::probe_nowait(
+        super::helpers::probe_nowait(
             observer,
             "space",
             ("id", uuid::Uuid::parse_str(&prompt.space.id)?),
@@ -4295,19 +4297,28 @@ async fn removed_membership_refuses_rename(
         session: None,
     };
     let result = if let Some(observer) = &db.observer {
-        let held = super::helpers::hold_row(
-            observer,
-            "space",
-            ("id", uuid::Uuid::parse_str(&prompt.space.id)?),
-            LockType::NoKeyUpdate,
-        )
-        .await?;
+        let member = observer
+            .query_one(
+                Query::select()
+                    .column(Alias::new("id"))
+                    .from(Alias::new("member"))
+                    .and_where(
+                        Expr::col(Alias::new("space_id")).eq(Uuid::parse_str(&prompt.space.id)?),
+                    )
+                    .and_where(Expr::col(Alias::new("agent_id")).eq(Uuid::parse_str(agent)?)),
+            )
+            .await?
+            .context("missing agent membership")?
+            .try_get("", "id")?;
+        let held =
+            super::helpers::hold_row(observer, "member", ("id", member), LockType::NoKeyUpdate)
+                .await?;
         let worker_auth = auth.clone();
         let worker = tokio::spawn(async move {
             lorebay_auth::join_space(&worker_auth, &caller, input, None).await
         });
         super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
-            q[0].contains("space") && q[0].contains("FOR NO KEY UPDATE")
+            q[0].contains("member") && q[0].contains("FOR NO KEY UPDATE")
         })
         .await?;
         let outcome = auth
@@ -7829,7 +7840,21 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
             delivery_records[0].operation,
             WriteOperation::RecordSpaceContextDelivery
         );
-        assert!(delivery_records[0].refs.is_empty());
+        let space_id = Uuid::parse_str(&prompt.space.id)?;
+        assert_eq!(
+            delivery_records[0].refs,
+            vec![
+                lorebay_core::Refs::builder()
+                    .space_id(Some(space_id))
+                    .record(Some(
+                        lorebay_core::RecordRef::builder()
+                            .kind("space")
+                            .id(space_id)
+                            .build()
+                    ))
+                    .build()
+            ]
+        );
         assert!(delivery_records[0].metadata.is_empty());
         assert!(delivery_records[0].event_kind.is_none());
         assert_eq!(count_delivery_events(&auth.database, org).await?, 0);
@@ -9567,4 +9592,56 @@ async fn check_session_start_refuses_unknown_agent_or_non_member_space() -> Resu
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn archived_space_ends_consent_join_codes() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        let space =
+            create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?)
+                .await?;
+        assert_stale_archive_consent(&auth, (&person, &browser), &owner, &space.id).await
+    })
+    .await
+}
+
+async fn assert_stale_archive_consent(
+    auth: &lorebay_auth::AuthState,
+    (person, browser): (&Value, &Value),
+    owner: &Caller,
+    space: &str,
+) -> Result<()> {
+    use lorebay_core::{archive_space, restore_space};
+    let prompt = get_space_join_prompt(&auth.library, owner, space).await?;
+    let first = connection(auth, token(person)?, "Workbench").await?;
+    let other = connection(auth, token(person)?, "Workbench").await?;
+    let old = (space, prompt.join_code.as_str());
+    join(auth, token(&first)?, old, "Alpha", StatusCode::OK).await?;
+    join(auth, token(&other)?, old, "Alpha", StatusCode::CONFLICT).await?;
+    let waiting = join(auth, token(&other)?, old, "Alpha", StatusCode::ACCEPTED).await?;
+    let (_, request, details) = read_hand_off(auth, token(browser)?, &waiting).await?;
+    archive_space(&auth.library, owner, space, true).await?;
+    restore_space(&auth.library, owner, space).await?;
+    let stale = auth_request(auth, Method::POST, "/namespaces/org-a/sign-ins", json!({
+        "request":request,"decision":"connect","agent":details["agent"]["id"],"name":details["name"],"posts":false
+    }), Some(token(browser)?)).await?;
+    let stale = response_json(stale, StatusCode::CONFLICT).await?;
+    assert_eq!(stale["code"], "space.join_code_invalid");
+    let prompt = get_space_join_prompt(&auth.library, owner, space).await?;
+    join(
+        auth,
+        token(&first)?,
+        (space, &prompt.join_code),
+        "Alpha",
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
 }

@@ -211,6 +211,16 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn clear_archive_cause(&self, space: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::RemovedCause, Expr::value("agent_removed"))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::RemovedCause.eq("space_archived"))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn end_agents_with_cause(
         &self,
         ids: &[Uuid],
@@ -249,18 +259,23 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
-    pub async fn rename_agent(
-        &self,
-        spaces: &[Uuid],
-        agent: Uuid,
-        name: &str,
-        now: i64,
-    ) -> Result<(), DbErr> {
+    pub async fn lock_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        if self.connection.get_database_backend() == DbBackend::Postgres && !ids.is_empty() {
+            Entity::find()
+                .filter(Column::Id.is_in(ids.iter().copied()))
+                .order_by_asc(Column::Id)
+                .lock(LockType::NoKeyUpdate)
+                .all(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn rename_agent(&self, members: &[Uuid], name: &str, now: i64) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::AgentName, Expr::value(name))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
-            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(Column::AgentId.eq(agent))
+            .filter(Column::Id.is_in(members.iter().copied()))
             .exec(self.connection)
             .await?;
         Ok(())
@@ -648,6 +663,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let query = Entity::find()
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(stored_id(request.tenant_id)))
+            .filter(space::Column::State.eq(request.view.as_str()))
             .filter(Column::AccountId.eq(stored_id(request.person_id)))
             .filter(Column::AgentId.eq(stored_id(agent)))
             .filter(Column::State.eq("active"))
@@ -669,6 +685,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let query = Entity::find()
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(stored_id(request.tenant_id)))
+            .filter(space::Column::State.eq(request.view.as_str()))
             .filter(Column::AccountId.eq(stored_id(request.person_id)))
             .filter(Column::AgentId.is_null())
             .filter(Column::State.eq("active"));

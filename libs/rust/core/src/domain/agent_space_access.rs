@@ -1,5 +1,6 @@
 use sea_orm::DatabaseTransaction;
 
+use crate::caller_policy::target_space_row;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{member, space};
 use crate::repository::{
@@ -7,7 +8,8 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, Refusal,
-    RefusalKind, ServerWordPlace, ServerWordsInput, WriteOperation, space_of_target,
+    RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, WriteOperation, read_role,
+    space_of_target,
 };
 
 /// Reports whether an agent has a host-declined join and no active membership in `tenant_id`.
@@ -23,6 +25,56 @@ pub async fn is_host_declined_agent(
     Ok(declined_host_space(transaction, &memberships)
         .await?
         .is_some())
+}
+
+/// Checks a named agent's explicit space access before admission fallbacks run.
+pub async fn archived_agent_refusal(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> anyhow::Result<Option<CallerError>> {
+    let Some(agent) = caller.agent_id() else {
+        return Ok(None);
+    };
+    let Some(space) = target_space_row(transaction, caller, target)
+        .await?
+        .filter(|space| space.state == "archived")
+    else {
+        return Ok(None);
+    };
+    let Some(member) = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_agent(space.id, agent)
+        .await?
+        .filter(|member| {
+            member.account_id.to_string() == caller.person_id() && member.state == "removed"
+        })
+    else {
+        return Ok(None);
+    };
+    if read_role(transaction, caller.person_id(), &space.id.to_string())
+        .await?
+        .is_none()
+    {
+        return Ok(Some(CallerError::AgentNotFound));
+    }
+    let error = if member.removed_cause.as_deref() == Some("space_archived") {
+        CallerError::Refused(Refusal {
+            kind: RefusalKind::Conflict,
+            code: "space.archived",
+            sentence: SpaceAccessError::Archived { space: space.name }.to_string(),
+        })
+    } else {
+        CallerError::AgentDisconnected(
+            SpaceAccessError::AgentDisconnected {
+                agent: member.agent_name.unwrap_or_default(),
+                space: space.name,
+            }
+            .to_string(),
+        )
+    };
+    Ok(Some(error))
 }
 
 pub(crate) fn no_space_exempt(operation: CallOperation) -> bool {
@@ -85,6 +137,18 @@ pub(crate) async fn check_agent_in_space(
 ) -> anyhow::Result<Result<(), CallerError>> {
     if call.caller.agent.is_none() {
         return Ok(Ok(()));
+    }
+    if !matches!(
+        call.operation,
+        CallOperation::Write(WriteOperation::JoinSpace)
+            | CallOperation::Read("resolve_caller_namespace")
+    ) {
+        let target = call
+            .space
+            .map_or(call.target, |space| CallTarget::Space(&space.id));
+        if let Some(refusal) = archived_agent_refusal(transaction, call.caller, target).await? {
+            return Ok(Err(refusal));
+        }
     }
     if !matches!(
         call.operation,

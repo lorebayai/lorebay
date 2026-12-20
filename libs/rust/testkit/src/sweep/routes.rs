@@ -179,6 +179,8 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
     ),
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/archive"),
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/restore"),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/join"),
     (
         "POST",
@@ -374,6 +376,12 @@ impl Target {
             let path = format!("/v1/namespaces/{}/{suffix}", self.namespace.slug);
             values.push(read(server, &path, &self.owner.browser).await?);
         }
+        values.extend(self.space_snapshot(server).await?);
+        Ok(values)
+    }
+
+    pub(super) async fn space_snapshot(&self, server: &RunningServer) -> Result<Vec<Value>> {
+        let mut values = Vec::new();
         for suffix in [
             "",
             "/tasks",
@@ -459,9 +467,14 @@ async fn seed_comments(
     agent: &TokenHandle,
     (base, task, file): (&str, &Value, &Value),
 ) -> Result<()> {
-    tool(server, namespace, agent, "finish_task",
-        json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Complete the private review"}}),
-    ).await?;
+    tool(
+        server,
+        namespace,
+        agent,
+        "change_task",
+        json!({"task_id":task["task_id"],"result":{"headline":"Draft the private review"}}),
+    )
+    .await?;
     for (records, row) in [("tasks", task), ("files", file)] {
         let path = format!("{base}/{records}/{}/comments", text(row, "key")?);
         created(

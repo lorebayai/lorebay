@@ -97,6 +97,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::RemovePerson
         | WriteOperation::ReturnTask
         | WriteOperation::RollBackKnowledgeEntry
+        | WriteOperation::ArchiveSpace
+        | WriteOperation::RestoreSpace
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge
         | WriteOperation::WithdrawPersonRequest => false,

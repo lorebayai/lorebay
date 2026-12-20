@@ -81,6 +81,7 @@ impl TestConfig {
 pub trait FixtureHost: Send + Sync {
     fn setup_links(&self) -> SetupLinks;
 
+    /// The isolation sweep provisions its org contributor with reach.
     fn make_person(
         &self,
         name: &str,

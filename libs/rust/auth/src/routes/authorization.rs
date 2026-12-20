@@ -675,7 +675,14 @@ async fn space_link(
             "short_link": short_link_address(web, LinkKind::Space, token),
             "address": space_address(web, &space.namespace.slug, &space.slug),
             "namespace": space.namespace,
-            "space": {"id": space.id, "slug": space.slug, "name": space.name},
+            "space": {
+                "id": space.id,
+                "slug": space.slug,
+                "name": space.name,
+                "state": space.state,
+                "archived_by": space.archived_by,
+                "archived_at": space.archived_at,
+            },
             "notice": null,
         })),
     )

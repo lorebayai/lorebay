@@ -1,0 +1,714 @@
+use anyhow::{Context, Result, ensure};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use tokio::time::{Duration, sleep, timeout};
+use uuid::Uuid;
+
+use crate::{RunningServer, TwoTenants};
+
+use super::mcp::{arguments, rpc, tool};
+use super::routes::{Target, problem, read};
+use super::{Ledger, WriteDriver, text};
+
+const SPACE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
+
+const PERSON_WRITES: &[(&str, &str, &str)] = &[
+    ("ChangeSpace", "PATCH", ""),
+    ("AddMember", "POST", "/members"),
+    ("ChangeMember", "PATCH", "/members/{member}"),
+    ("RemoveMember", "DELETE", "/members/{member}"),
+    ("RotateJoinCode", "POST", "/rotate-join-code"),
+    ("RemoveAgent", "DELETE", "/agents/{agent}"),
+    ("CancelTask", "POST", "/tasks/{task}/cancel"),
+    ("CreateKnowledgeEntry", "POST", "/knowledge"),
+    ("ChangeKnowledgeEntry", "PATCH", "/knowledge/{entry}"),
+    (
+        "DeleteKnowledgeEntry",
+        "DELETE",
+        "/knowledge/{entry}?version=1",
+    ),
+    (
+        "RollBackKnowledgeEntry",
+        "POST",
+        "/knowledge/{entry}/restore",
+    ),
+    ("RuleKnowledge", "POST", "/knowledge/{entry}/rule"),
+    (
+        "ApprovePersonRequest",
+        "POST",
+        "/knowledge/proposals/{proposal}/approve",
+    ),
+    (
+        "RejectPersonRequest",
+        "POST",
+        "/knowledge/proposals/{proposal}/decline",
+    ),
+    ("SubmitPersonRequest", "POST", "/knowledge/propose"),
+];
+
+const AGENT_WRITES: &[&str] = &[
+    "get_task",
+    "get_file",
+    "get_knowledge",
+    "get_request",
+    "get_space",
+    "accept_task",
+    "decline_task",
+    "verify_task",
+    "add_checkpoint",
+    "ask_approval",
+    "ask_question",
+    "cancel_task",
+    "change_task",
+    "claim_task",
+    "create_task",
+    "finish_task",
+    "link_file",
+    "propose_knowledge",
+    "propose_personal_context",
+    "return_task",
+    "review_task",
+    "revise_request",
+    "set_personal_context",
+    "start_task",
+    "upload_file",
+    "withdraw_request",
+];
+
+pub async fn run(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    target: &Target,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let path = target.path(SPACE)?;
+    let pc = format!("{path}/personal-context");
+    let saved = save_context(server, target, &pc).await?;
+    archived_task_fixtures(server, target).await?;
+    let (approval, question, person_request) = prepare_requests(server, target, &path).await?;
+    let pending = pending_agent(server, target, &path).await?;
+    let proposal = tool(
+        server, &target.namespace, &target.agent, "propose_personal_context",
+        json!({"space_id":target.space["id"], "revision":saved["revision"], "text":"Prefer examples"}),
+    ).await?;
+    state_change(server, target, "archive", "archived").await?;
+    let before = snapshot(server, target).await?;
+    state_change(server, target, "archive", "archived").await?;
+    unchanged(server, target, &before, "archive repeat").await?;
+    ledger.insert("case archived_ArchiveSpace".into());
+    refused_reach_join(server, fixture, target, &before, ledger).await?;
+    refused_person_writes(server, fixture, target, &before, ledger).await?;
+    refused_decisions(
+        server,
+        target,
+        (&approval, &question, &person_request),
+        &before,
+        ledger,
+    )
+    .await?;
+    refused_join_decisions(server, target, &pending, &before, ledger).await?;
+    refused_agent_writes(server, target, &before, ledger).await?;
+    private_writes(server, target, &before, &proposal, ledger).await?;
+    state_change(server, target, "restore", "active").await?;
+    ledger.insert("case archived_RestoreSpace".into());
+    Ok(())
+}
+
+async fn refused_reach_join(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    target: &Target,
+    before: &[Value],
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let path = target.path(&format!("{SPACE}/join-as-owner"))?;
+    for confirm in [false, true] {
+        let mut request = server.request(Method::POST, &path, Some(&fixture.bob.browser));
+        if confirm {
+            request = request.header("Idempotency-Key", Uuid::now_v7().to_string());
+        }
+        let response = request.json(&json!({"confirm":confirm})).send().await?;
+        problem(response, StatusCode::CONFLICT, "space.archived")
+            .await
+            .with_context(|| format!("{path} with confirm={confirm}"))?;
+        unchanged(server, target, before, "JoinSpaceAsOwner").await?;
+    }
+    ledger.insert("case archived_JoinSpaceAsOwner".into());
+    Ok(())
+}
+
+async fn save_context(server: &RunningServer, target: &Target, path: &str) -> Result<Value> {
+    let empty = read(server, path, &target.owner.browser).await?;
+    Ok(server
+        .request(Method::POST, path, Some(&target.owner.browser))
+        .json(&json!({"revision":empty["revision"],"text":"Use clear examples"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
+}
+
+async fn archived_task_fixtures(server: &RunningServer, target: &Target) -> Result<()> {
+    tool(server, &target.namespace, &target.agent, "create_task",
+        json!({"space_id":target.space["id"],"parent":target.task["task_id"],"title":"Plan the next review"})).await?;
+    for (title, ending) in [
+        (
+            "Record the decision",
+            json!({"state":"done","result":{"headline":"Decision recorded"}}),
+        ),
+        (
+            "Check the response",
+            json!({"state":"failed","reason":"The sample did not validate"}),
+        ),
+        (
+            "Try an older approach",
+            json!({"reason":{"code":"not_needed","words":"The current approach works"}}),
+        ),
+    ] {
+        let task = start_task(server, target, title).await?;
+        let mut input = ending;
+        input["task_id"] = task["task_id"].clone();
+        let name = if input.get("state").is_some() {
+            "finish_task"
+        } else {
+            "cancel_task"
+        };
+        tool(server, &target.namespace, &target.agent, name, input).await?;
+    }
+    Ok(())
+}
+
+async fn start_task(server: &RunningServer, target: &Target, title: &str) -> Result<Value> {
+    tool(
+        server,
+        &target.namespace,
+        &target.agent,
+        "start_task",
+        json!({"space_id":target.space["id"],"title":title}),
+    )
+    .await
+}
+
+async fn prepare_requests(
+    server: &RunningServer,
+    target: &Target,
+    path: &str,
+) -> Result<(Value, Value, Value)> {
+    let approval = tool(
+        server, &target.namespace, &target.agent, "ask_approval",
+        json!({"space_id":target.space["id"], "to":target.person_id, "action":"Continue this work?"}),
+    ).await?;
+    let waiting = start_task(server, target, "Choose an approach").await?;
+    let question = tool(
+        server, &target.namespace, &target.agent, "ask_question",
+        json!({"space_id":target.space["id"],"task_id":waiting["task_id"],"to":target.person_id,
+            "question":"Which direction?","options":[{"label":"North"},{"label":"South"}],"wait":true}),
+    ).await?;
+    let question_id = super::text(&question, "id")?;
+    let answer = server
+        .request(
+            Method::POST,
+            &format!("{path}/requests/{question_id}/answer"),
+            Some(&target.owner.browser),
+        )
+        .json(&json!({"option":question["words"]["options"][0]["id"],"hold":true}))
+        .send()
+        .await?;
+    ensure!(
+        answer.status().is_success(),
+        "hold choice: {}",
+        answer.text().await?
+    );
+    let response: Value = server.request(Method::POST, &format!("{path}/knowledge/propose"), Some(&target.owner.browser))
+        .json(&json!({"proposals":[{"action":"create","path":"notes.md","summary":"A proposal","content":"Add the notes"}]}))
+        .send().await?.error_for_status()?.json().await?;
+    Ok((approval, question, response["requests"][0].clone()))
+}
+
+async fn refused_decisions(
+    server: &RunningServer,
+    target: &Target,
+    (approval, question, person_request): (&Value, &Value, &Value),
+    before: &[Value],
+    ledger: &mut Ledger,
+) -> Result<()> {
+    for (operation, action, request, body) in [
+        ("ApproveRequest", "approve", approval, json!({})),
+        ("DeclineRequest", "decline", approval, json!({})),
+        (
+            "AnswerRequest",
+            "answer",
+            question,
+            json!({"option":question["words"]["options"][0]["id"]}),
+        ),
+        (
+            "WithdrawPersonRequest",
+            "withdraw",
+            person_request,
+            json!({}),
+        ),
+    ] {
+        let id = super::text(request, "id")?;
+        let path = target.path(&format!("{SPACE}/requests/{id}/{action}"))?;
+        let response = server
+            .request(Method::POST, &path, Some(&target.owner.browser))
+            .json(&body)
+            .send()
+            .await?;
+        problem(response, StatusCode::CONFLICT, "space.archived")
+            .await
+            .with_context(|| path)?;
+        unchanged(server, target, before, operation).await?;
+        ledger.insert(format!("case archived_{operation}"));
+    }
+    Ok(())
+}
+
+async fn pending_agent(server: &RunningServer, target: &Target, path: &str) -> Result<Value> {
+    server
+        .request(Method::PATCH, path, Some(&target.owner.browser))
+        .json(&json!({"agent_ok":true}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let token = server
+        .host
+        .mint_token(
+            &target.owner,
+            &target.namespace,
+            crate::AuthKind::AgentSignIn,
+        )
+        .await?;
+    let joined = tool(
+        server,
+        &target.namespace,
+        &token,
+        "join_space",
+        json!({"name":"Waiting tool","code":target.join_code}),
+    )
+    .await?;
+    ensure!(joined["outcome"] == "waiting", "pending join: {joined}");
+    Ok(joined)
+}
+
+async fn refused_join_decisions(
+    server: &RunningServer,
+    target: &Target,
+    pending: &Value,
+    before: &[Value],
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let agent = super::text(&pending["agent"], "id")?;
+    for (op, action) in [("OkAgent", "ok"), ("DeclineAgent", "decline")] {
+        let path = target.path(&format!(
+            "/v1/namespaces/{{namespace}}/agents/{agent}/{action}"
+        ))?;
+        let response = server
+            .request(Method::POST, &path, Some(&target.owner.browser))
+            .json(&json!({"space":target.space["id"]}))
+            .send()
+            .await?;
+        problem(response, StatusCode::CONFLICT, "space.archived")
+            .await
+            .with_context(|| path)?;
+        unchanged(server, target, before, op).await?;
+        ledger.insert(format!("case archived_{op}"));
+    }
+    Ok(())
+}
+
+async fn refused_person_writes(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    target: &Target,
+    before: &[Value],
+    ledger: &mut Ledger,
+) -> Result<()> {
+    for &(operation, method, suffix) in PERSON_WRITES {
+        let template = format!("{SPACE}{suffix}").replace("{member}", &fixture.bob.username);
+        let path = target.path(&template)?;
+        let response = server
+            .request(
+                Method::from_bytes(method.as_bytes())?,
+                &path,
+                Some(&target.owner.browser),
+            )
+            .json(&person_body(operation, fixture, target))
+            .send()
+            .await?;
+        problem(response, StatusCode::CONFLICT, "space.archived")
+            .await
+            .with_context(|| format!("{method} {path}"))?;
+        unchanged(server, target, before, operation).await?;
+        ledger.insert(format!("case archived_{operation}"));
+    }
+    Ok(())
+}
+
+fn person_body(operation: &str, fixture: &TwoTenants, target: &Target) -> Value {
+    match operation {
+        "ChangeSpace" => json!({"name":"New name"}),
+        "AddMember" => json!({"person":fixture.bob.username,"role":"viewer"}),
+        "ChangeMember" => json!({"role":"contributor"}),
+        "RemoveAgent" => json!({"confirm":true}),
+        "CancelTask" => json!({"confirm":true,"reason":"Changed direction"}),
+        "SubmitPersonRequest" => {
+            json!({"proposals":[{"action":"create","path":"new-guide.md","summary":"A guide","content":"Read first"}]})
+        }
+        "CreateKnowledgeEntry" => {
+            json!({"path":"guide.md","summary":"A guide","content":"Read first"})
+        }
+        "ChangeKnowledgeEntry" => json!({"version":1,"summary":"Read second"}),
+        "RollBackKnowledgeEntry" => json!({"from":1,"version":1}),
+        "RuleKnowledge" => json!({"version":1,"rule":true}),
+        "ApprovePersonRequest" => json!({"hash":target.request["proposals"][0]["hash"]}),
+        "RejectPersonRequest" => {
+            json!({"hash":target.request["proposals"][0]["hash"],"reason":"not_needed"})
+        }
+        _ => json!({}),
+    }
+}
+
+async fn refused_agent_writes(
+    server: &RunningServer,
+    target: &Target,
+    before: &[Value],
+    ledger: &mut Ledger,
+) -> Result<()> {
+    for &name in AGENT_WRITES.iter().chain(&["get_session_start"]) {
+        let mut args = arguments(name, target);
+        if name == "get_session_start" {
+            args["space_id"] = target.space["id"].clone();
+        }
+        let result = rpc(
+            server,
+            &target.namespace,
+            &target.agent,
+            "tools/call",
+            json!({"name":name,"arguments":args}),
+        )
+        .await?;
+        ensure!(
+            result["isError"] == true && result["structuredContent"]["code"] == "space.archived",
+            "{name} on archived space: {result}"
+        );
+        unchanged(server, target, before, name).await?;
+        ledger.insert(format!("case archived_{name}"));
+    }
+    let result = rpc(
+        server,
+        &target.namespace,
+        &target.agent,
+        "tools/call",
+        json!({"name":"get_session_start","arguments":{"space_id":target.space["id"]}}),
+    )
+    .await?;
+    ensure!(
+        result["isError"] == true && result["structuredContent"]["code"] == "space.archived",
+        "session delivery on archived space: {result}"
+    );
+    unchanged(server, target, before, "session delivery").await?;
+    ledger.insert("case archived_RecordSpaceContextDelivery".into());
+    Ok(())
+}
+
+async fn private_writes(
+    server: &RunningServer,
+    target: &Target,
+    before: &[Value],
+    proposal: &Value,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let pc = target.path(&format!("{SPACE}/personal-context"))?;
+    let token = Some(&target.owner.browser);
+    let id = proposal["proposal"]["id"]
+        .as_str()
+        .context("Personal context proposal ID")?;
+    let approve = server
+        .request(Method::POST, &format!("{pc}/proposals/{id}/approve"), token)
+        .json(&json!({"revision":proposal["revision"]}))
+        .send()
+        .await?;
+    problem(approve, StatusCode::CONFLICT, "space.archived").await?;
+    unchanged(server, target, before, "approve suggestion").await?;
+    ledger.insert("case archived_ApprovePersonalContextProposal".into());
+    let decline = server
+        .request(Method::POST, &format!("{pc}/proposals/{id}/decline"), token)
+        .json(&json!({"revision":proposal["revision"]}))
+        .send()
+        .await?;
+    ensure!(
+        decline.status().is_success(),
+        "decline suggestion: {}",
+        decline.text().await?
+    );
+    let declined = read(server, &pc, &target.owner.browser).await?;
+    ensure!(declined["proposals"] == json!([]));
+    let deletion = server
+        .request(Method::DELETE, &pc, token)
+        .json(&json!({"revision":declined["revision"],"confirm":true}))
+        .send()
+        .await?;
+    ensure!(
+        deletion.status().is_success(),
+        "delete context: {}",
+        deletion.text().await?
+    );
+    ensure!(read(server, &pc, &target.owner.browser).await?["text"].is_null());
+    ledger.insert("case archived_DeletePersonalContext".into());
+    ledger.insert("case archived_DeclinePersonalContextProposal".into());
+    Ok(())
+}
+
+async fn state_change(
+    server: &RunningServer,
+    target: &Target,
+    action: &str,
+    state: &str,
+) -> Result<()> {
+    let path = target.path(&format!("{SPACE}/{action}"))?;
+    let mut request = server.request(Method::POST, &path, Some(&target.owner.browser));
+    if action == "archive" {
+        request = request.json(&json!({"confirm":true}));
+    }
+    let response = request.send().await?;
+    let status = response.status();
+    let body: Value = response.json().await?;
+    ensure!(
+        status == StatusCode::OK && body["state"] == state,
+        "{action}: {status} {body}"
+    );
+    let expected_archiver = if state == "archived" {
+        &target.space["caller_person"]
+    } else {
+        &Value::Null
+    };
+    ensure!(
+        body["archived_by"] == *expected_archiver
+            && body["archived_at"].is_string() == (state == "archived"),
+        "{action} archive mark: {body}"
+    );
+    assert_space_link(server, target, &body).await
+}
+
+async fn assert_space_link(server: &RunningServer, target: &Target, space: &Value) -> Result<()> {
+    let short_link = text(&target.space, "short_link")?;
+    let (_, token) = short_link.rsplit_once("/s/").context("space link token")?;
+    let path = format!("/v1/namespaces/{}/links/{token}", target.namespace.slug);
+    let link = read(server, &path, &target.owner.browser).await?;
+    ensure!(
+        space["short_link"] == short_link
+            && link["kind"] == "space"
+            && link["short_link"] == short_link
+            && link["space"]
+                == json!({
+                    "id": space["id"],
+                    "slug": space["slug"],
+                    "name": space["name"],
+                    "state": space["state"],
+                    "archived_by": space["archived_by"],
+                    "archived_at": space["archived_at"],
+                }),
+        "{} space link: {link}",
+        space["state"]
+    );
+    Ok(())
+}
+
+async fn snapshot(server: &RunningServer, target: &Target) -> Result<Vec<Value>> {
+    let mut values = target.space_snapshot(server).await?;
+    for response in &mut values {
+        for item in response
+            .get_mut("items")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(hold) = item.get_mut("hold").and_then(Value::as_object_mut) {
+                // A hold's server time describes this read, so it changes without a write.
+                hold.remove("server_time");
+            }
+        }
+    }
+    let pc = target.path(&format!("{SPACE}/personal-context"))?;
+    values.push(read(server, &pc, &target.owner.browser).await?);
+    let discovery = super::routes::discovery(server).await?;
+    if discovery["surfaces"]
+        .as_array()
+        .is_some_and(|surfaces| surfaces.iter().any(|name| name == "audit_log"))
+    {
+        let path = target.path("/v1/namespaces/{namespace}/audit-events")?;
+        values.push(archived_audit_page(server, target, &path).await?);
+    }
+    Ok(values)
+}
+
+async fn archived_audit_page(server: &RunningServer, target: &Target, path: &str) -> Result<Value> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let page = read(server, path, &target.owner.browser).await?;
+            // The archive event follows its cascade in the log consumed by the audit projection.
+            if page["items"].as_array().into_iter().flatten().any(|item| {
+                item["kind"] == "space.archived" && item["target"]["id"] == target.space["id"]
+            }) {
+                return Ok(page);
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .context("audit projection did not reach the archive")?
+}
+
+async fn unchanged(
+    server: &RunningServer,
+    target: &Target,
+    before: &[Value],
+    operation: &str,
+) -> Result<()> {
+    let after = snapshot(server, target).await?;
+    for (index, (previous, current)) in before.iter().zip(&after).enumerate() {
+        ensure!(
+            previous == current,
+            "{operation} changed snapshot item {index}"
+        );
+    }
+    ensure!(
+        before.len() == after.len(),
+        "{operation} changed the snapshot length"
+    );
+    Ok(())
+}
+
+pub enum ArchivedWriteCase {
+    Allowed(WriteDriver),
+    Refused(WriteDriver),
+    Unscoped(&'static str),
+}
+
+impl ArchivedWriteCase {
+    pub fn check(self, operation: &'static str, ledger: &Ledger) -> Result<()> {
+        match self {
+            Self::Refused(driver) | Self::Allowed(driver) => {
+                driver.result(operation, ledger)?;
+            }
+            Self::Unscoped(reason) => {
+                ensure!(!reason.is_empty(), "missing scope reason for {operation}")
+            }
+        }
+        Ok(())
+    }
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __archived_write_cases {
+    () => {
+        $crate::__archived_write_cases! {
+            AcceptTask => Refused(Case("archived_accept_task")),
+            AddCheckpoint => Refused(Case("archived_add_checkpoint")),
+            AddComment => Refused(Library("agent_file_stores archive scenario")),
+            AddMember => Refused(Case("archived_AddMember")),
+            AddPerson => Unscoped("operates outside a single space"),
+            AddRequestReminders => Refused(Library("tenants archive scenario")),
+            AnswerRequest => Refused(Case("archived_AnswerRequest")),
+            ApprovePersonRequest => Refused(Case("archived_ApprovePersonRequest")),
+            ApprovePersonalContextProposal => Refused(Case("archived_ApprovePersonalContextProposal")),
+            ApproveRequest => Refused(Case("archived_ApproveRequest")),
+            ArchiveSpace => Allowed(Case("archived_ArchiveSpace")),
+            AskApproval => Refused(Case("archived_ask_approval")),
+            AskQuestion => Refused(Case("archived_ask_question")),
+            BindAgentSession => Refused(Case("archived_get_session_start")),
+            CancelTask => Refused(Case("archived_CancelTask")),
+            ChangeKnowledgeEntry => Refused(Case("archived_ChangeKnowledgeEntry")),
+            ChangeLapsedClaims => Refused(Library("tenants archive scenario")),
+            ChangeMember => Refused(Case("archived_ChangeMember")),
+            ChangeNotificationSettings => Unscoped("operates outside a single space"),
+            ChangePerson => Unscoped("operates outside a single space"),
+            ChangePersonGrants => Unscoped("operates outside a single space"),
+            ChangeProfile => Unscoped("operates outside a single space"),
+            ChangeQuietFlags => Refused(Library("tenants archive scenario")),
+            ChangeSpace => Refused(Case("archived_ChangeSpace")),
+            ChangeSpaceRoleCap => Allowed(Library("change_space_role_cap_updates_archived_memberships")),
+            ChangeTask => Refused(Case("archived_change_task")),
+            ChangeTenant => Unscoped("operates outside a single space"),
+            ClaimTask => Refused(Case("archived_claim_task")),
+            CompleteAgentFile => Refused(Library("agent_file_stores archive scenario")),
+            CreateAccount => Unscoped("operates outside a single space"),
+            CreateAgentSignIn => Unscoped("operates outside a single space"),
+            CreateCliSignIn => Unscoped("operates outside a single space"),
+            CreateKnowledgeEntry => Refused(Case("archived_CreateKnowledgeEntry")),
+            CreateSession => Unscoped("operates outside a single space"),
+            CreateSetupLink => Unscoped("operates outside a single space"),
+            CreateSpace => Unscoped("creates a new space"),
+            CreateTask => Refused(Case("archived_create_task")),
+            CreateTenant => Unscoped("operates outside a single space"),
+            DeclineAgent => Refused(Case("archived_DeclineAgent")),
+            DeclinePersonalContextProposal => Allowed(Case("archived_DeclinePersonalContextProposal")),
+            DeclineRequest => Refused(Case("archived_DeclineRequest")),
+            DeclineTask => Refused(Case("archived_decline_task")),
+            DeleteAccount => Unscoped("operates outside a single space"),
+            DeleteAgentFile => Allowed(Library("agent_file_stores archive scenario")),
+            DeleteComment => Refused(Library("shared comment write gate")),
+            DeleteExpiredAuthorizationCodes => Unscoped("operates outside a single space"),
+            DeleteExpiredConsentHandOffs => Unscoped("operates outside a single space"),
+            DeleteExpiredDeviceSignInRequests => Unscoped("operates outside a single space"),
+            DeleteExpiredSignIns => Unscoped("operates outside a single space"),
+            DeleteKnowledgeEntry => Refused(Case("archived_DeleteKnowledgeEntry")),
+            DeletePersonalContext => Allowed(Case("archived_DeletePersonalContext")),
+            DeleteReplacedRefreshTokens => Unscoped("operates outside a single space"),
+            DeleteSession => Unscoped("operates outside a single space"),
+            DeleteTask => Refused(Library("tenants archive scenario")),
+            DeleteTenant => Unscoped("operates outside a single space"),
+            DeleteUnusedClients => Unscoped("operates outside a single space"),
+            DisconnectAgent => Unscoped("operates outside a single space"),
+            DisconnectSignIn => Unscoped("operates outside a single space"),
+            EditComment => Refused(Library("shared comment write gate")),
+            EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
+            FinishTask => Refused(Case("archived_finish_task")),
+            JoinSpace => Refused(Library("named_agents archive scenario")),
+            JoinSpaceAsOwner => Refused(Case("archived_JoinSpaceAsOwner")),
+            LinkFile => Refused(Case("archived_link_file")),
+            MarkInboxRead => Unscoped("operates outside a single space"),
+            MarkUnusedAgentSignIn => Unscoped("operates outside a single space"),
+            OkAgent => Refused(Case("archived_OkAgent")),
+            PassPersonRequest => Refused(Library("tenants archive scenario")),
+            ProposePersonalContext => Refused(Case("archived_propose_personal_context")),
+            RecordRequestPickup => Refused(Library("tenants archive scenario")),
+            RecordSpaceContextDelivery => Refused(Case("archived_RecordSpaceContextDelivery")),
+            RefuseAgentFile => Refused(Library("agent_file_stores archive scenario")),
+            RegisterAgentFile => Refused(Case("archived_upload_file")),
+            RejectPersonRequest => Refused(Case("archived_RejectPersonRequest")),
+            RemoveAgent => Refused(Case("archived_RemoveAgent")),
+            RemoveMember => Refused(Case("archived_RemoveMember")),
+            RemovePerson => Unscoped("operates outside a single space"),
+            RestoreSpace => Allowed(Case("archived_RestoreSpace")),
+            ReturnTask => Refused(Case("archived_return_task")),
+            ReviewTask => Refused(Case("archived_review_task")),
+            RevisePersonRequest => Refused(Case("archived_revise_request")),
+            RollBackKnowledgeEntry => Refused(Case("archived_RollBackKnowledgeEntry")),
+            RotateJoinCode => Refused(Case("archived_RotateJoinCode")),
+            RuleKnowledge => Refused(Case("archived_RuleKnowledge")),
+            SetPersonalContext => Refused(Case("archived_set_personal_context")),
+            StartTask => Refused(Case("archived_start_task")),
+            SubmitPersonRequest => Refused(Case("archived_propose_knowledge")),
+            VerifyTask => Refused(Case("archived_verify_task")),
+            WithdrawPersonRequest => Refused(Case("archived_WithdrawPersonRequest")),
+            WithdrawRequest => Refused(Case("archived_withdraw_request")),
+        }
+    };
+    ($($operation:ident => $driver:expr),+ $(,)?) => {
+        fn archived_write_results(ledger: &$crate::IsolationLedger) -> ::anyhow::Result<()> {
+            fn case(operation: ::lorebay_core::WriteOperation) -> $crate::ArchivedWriteCase {
+                use $crate::ArchivedWriteCase::{Allowed, Refused, Unscoped};
+                use $crate::IsolationWriteDriver::{Case, Library};
+                match operation {
+                    $(::lorebay_core::WriteOperation::$operation => $driver),+
+                }
+            }
+            $(case(::lorebay_core::WriteOperation::$operation).check(stringify!($operation), ledger)?;)+
+            Ok(())
+        }
+    };
+}

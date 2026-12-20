@@ -14,12 +14,12 @@ use crate::repository::{
     PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
     RequestRotationRepository, TaskRepository,
 };
-use crate::{Caller, Refs, Write, WriteOperation};
+use crate::{Caller, Refs, SpaceEntry, Write, WriteOperation, open_space};
 
 use super::id::primary_key;
 use super::request_arrivals::NewArrival;
 use super::space_access::{
-    AuthorizedSpace, SpaceAccessError, SpaceRole, check_space, tenant_space,
+    AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
 };
 use super::stored::require_stored_id;
 use super::time::now_millis;
@@ -31,18 +31,24 @@ pub(super) async fn lock_request_space(
     space: &str,
     allowed: &[SpaceRole],
 ) -> Result<AuthorizedSpace, PersonRequestError> {
-    let (observed, _) = tenant_space(write.transaction(), caller, space).await?;
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
+    let (observed, _) = tenant_space(write.transaction(), caller, space).await?;
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
         .share_space(&observed.id.to_string())
         .await?;
-    check_space(write.access(), caller, &observed.id.to_string(), allowed)
-        .await
-        .map_err(Into::into)
+    check_space_membership(
+        write.access(),
+        caller,
+        &observed.id.to_string(),
+        allowed,
+        true,
+    )
+    .await
+    .map_err(Into::into)
 }
 
 pub(super) async fn next_leads(
@@ -143,6 +149,13 @@ pub(crate) async fn pass_ineligible_requests(
     let (mut changes, mut assignments) = (Vec::new(), Vec::new());
     let (pending, rosters, rule_requests) =
         pending_rosters(write.transaction(), tenant, spaces, person).await?;
+    let affected_spaces = pending
+        .iter()
+        .filter_map(|row| row.space_id)
+        .collect::<BTreeSet<_>>();
+    for space in affected_spaces {
+        open_space(write, space, SpaceEntry::Other).await?;
+    }
     let approvals = join_approvals(write.transaction(), pending.iter()).await?;
     let mut holds = RequestHoldRepository::builder()
         .connection(write.transaction())

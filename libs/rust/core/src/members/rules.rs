@@ -24,9 +24,9 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, PageOptions, PageSizeError, SpaceAccessError,
-    SpaceReference, SpaceRole, SpaceRoleCap, TaskKeyword, Write, WriteOperation,
-    end_sponsored_agent_work, lock_tenant_for_write, person_name_search_key, require_live_tenant,
-    resolve_space,
+    SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap, TaskKeyword, Write, WriteOperation,
+    end_sponsored_agent_work, lock_tenant_for_write, open_space, person_name_search_key,
+    require_live_tenant, resolve_space,
 };
 
 /// Whether a member removal has been confirmed after its preview.
@@ -304,6 +304,8 @@ pub async fn add_space_member_in(
     let (authorized, _) = check_locked_space(write.transaction(), caller, slug).await?;
     check_space_member_add_role(authorized.role, role)?;
     let account = target.ok_or(SpaceMemberError::UserNotFound)?;
+    let space_id = require_stored_id(&authorized.space.id)?;
+    open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
     let person_id = account.id;
     let existing = MemberRepository::builder()
         .connection(write.transaction())
@@ -314,7 +316,6 @@ pub async fn add_space_member_in(
         write.finish_without_record();
         return existing_member(account, existing).map(|addition| (addition, person_id));
     }
-    let space_id = require_stored_id(&authorized.space.id)?;
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let roles = PersonMemberRoles::of(&account, role)?;
     save_person_member(
@@ -364,8 +365,7 @@ pub async fn change_space_member_role_in(
         )
         .await??;
     caller.person()?;
-    let (target, account, _) =
-        mutation_target(write.transaction(), caller, slug, person, Some(role)).await?;
+    let (target, account, _) = mutation_target(write, caller, slug, person, Some(role)).await?;
     let affected_space = target.space_id;
     let changed_person = target.account_id;
     let refs = object_refs("person", target.account_id, Some(target.space_id));
@@ -432,8 +432,7 @@ pub async fn remove_space_member_in(
         )
         .await??;
     caller.person()?;
-    let (target, account, space_name) =
-        mutation_target(write.transaction(), caller, slug, person, None).await?;
+    let (target, account, space_name) = mutation_target(write, caller, slug, person, None).await?;
     let removing_lead = (target.account_id.to_string() != caller.person_id)
         .then(|| require_stored_id(&caller.person_id))
         .transpose()?;
@@ -801,12 +800,13 @@ fn roster_after(
 }
 
 async fn mutation_target(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     caller: &Caller,
     slug: &str,
     person: (&str, Option<Uuid>),
     role: Option<SpaceRole>,
 ) -> Result<(member::Model, space_person::Model, String), SpaceMemberError> {
+    let transaction = write.transaction();
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
@@ -824,6 +824,7 @@ async fn mutation_target(
     if authorized.role != SpaceRole::Owner && owner_change {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
+    open_space(write, target.space_id, SpaceEntry::Target(authorized.role)).await?;
     if target.role == "owner" && role != Some(SpaceRole::Owner) {
         let owners = MemberRepository::builder()
             .connection(transaction)
