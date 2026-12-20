@@ -27,6 +27,7 @@ use uuid::Uuid;
 use zip::write::{SimpleFileOptions, StreamWriter};
 use zip::{CompressionMethod, ZipWriter};
 
+use super::ApprovalValue;
 use super::agent_file_stores::{content_bytes, file_scopes, version_location};
 use super::export_storage::lapse_exports;
 use super::export_tasks::{ExportTask, read_tasks};
@@ -803,7 +804,11 @@ async fn read_batch(
             let query = request::Entity::find().filter(request::Column::SpaceId.eq(space));
             let rows = page(query, request::Column::Id, after).all(tx).await?;
             let next = rows.last().map(|row| row.id);
-            let entries = rows.into_iter().map(request_entry).collect::<Result<_>>()?;
+            let task_keys = task_keys(tx, rows.iter().filter_map(|row| row.from_task_id)).await?;
+            let entries = rows
+                .into_iter()
+                .map(|row| request_entry(row, &task_keys))
+                .collect::<Result<_>>()?;
             Ok((entries, next))
         }
         Contents::Files => read_files(tx, space, after).await,
@@ -862,18 +867,7 @@ async fn read_files(
     let query = file_rows().filter(file::Column::SpaceId.eq(space));
     let rows = page(query, file::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
-    let mut ids = rows.iter().map(|row| row.task_id).collect::<Vec<_>>();
-    ids.sort_unstable();
-    ids.dedup();
-    let tasks = TaskRepository::builder()
-        .connection(tx)
-        .snapshot(None)
-        .build()
-        .by_ids(&ids)
-        .await?
-        .into_iter()
-        .map(|task| (task.id, format_key(KeyKind::Task, task.number)))
-        .collect::<HashMap<_, _>>();
+    let tasks = task_keys(tx, rows.iter().map(|row| row.task_id)).await?;
     let entries = rows
         .into_iter()
         .filter_map(|row| {
@@ -885,6 +879,24 @@ async fn read_files(
         })
         .collect();
     Ok((entries, next))
+}
+
+async fn task_keys(
+    tx: &DatabaseTransaction,
+    ids: impl Iterator<Item = Uuid>,
+) -> Result<HashMap<Uuid, String>> {
+    let mut ids = ids.collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(TaskRepository::builder()
+        .connection(tx)
+        .snapshot(None)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, format_key(KeyKind::Task, task.number)))
+        .collect())
 }
 
 fn knowledge_rows() -> Select<knowledge::Entity> {
@@ -986,15 +998,25 @@ fn task_markdown(
     Ok(markdown)
 }
 
-fn request_entry(row: request::Model) -> Result<Entry> {
+fn request_entry(row: request::Model, task_keys: &HashMap<Uuid, String>) -> Result<Entry> {
     let values = (row.kind == "approval")
         .then(|| approval_values(&row))
         .transpose()?;
-    let title = row.prompt.unwrap_or_else(|| row.kind.clone());
+    let title = row.prompt.clone().unwrap_or_else(|| row.kind.clone());
     let key = row
         .number
         .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
+    let reviewed = (row.kind == "result")
+        .then(|| row.from_task_id.and_then(|task| task_keys.get(&task)))
+        .flatten();
     let mut markdown = format!("# {title}\n\nStatus: {}\n\n", row.status);
+    if let Some(task_key) = reviewed {
+        writeln!(
+            markdown,
+            "Reviews: {task_key}, result version {}\n",
+            row.target_version
+        )?;
+    }
     if let Some(values) = &values
         && !values.is_empty()
     {
@@ -1012,6 +1034,27 @@ fn request_entry(row: request::Model) -> Result<Entry> {
             .map_or_else(|| "the server".to_owned(), |id| id.to_string());
         writeln!(markdown, "Decided by {by} at {at}.")?;
     }
+    let data = request_data(
+        &row,
+        (&key, &title),
+        values.as_deref(),
+        reviewed.map(|key| (key, row.target_version)),
+    );
+    let parts = vec!["requests".to_owned(), row.id.to_string()];
+    Ok(Entry::Text(TextEntry {
+        parts,
+        item: manifest_item(row.id, key, title),
+        data: serde_json::to_vec_pretty(&data)?,
+        markdown: Some(markdown),
+    }))
+}
+
+fn request_data(
+    row: &request::Model,
+    (key, title): (&str, &str),
+    values: Option<&[ApprovalValue]>,
+    reviewed: Option<(&String, i64)>,
+) -> serde_json::Value {
     let mut data = json!({
         "id": row.id,
         "key": key,
@@ -1035,13 +1078,11 @@ fn request_entry(row: request::Model) -> Result<Entry> {
     if let Some(values) = values {
         data["values"] = json!(values);
     }
-    let parts = vec!["requests".to_owned(), row.id.to_string()];
-    Ok(Entry::Text(TextEntry {
-        parts,
-        item: manifest_item(row.id, key, title),
-        data: serde_json::to_vec_pretty(&data)?,
-        markdown: Some(markdown),
-    }))
+    if let Some((task_key, version)) = reviewed {
+        data["from_task_key"] = json!(task_key);
+        data["target_version"] = json!(version);
+    }
+    data
 }
 
 fn manifest_item(id: Uuid, key: String, title: String) -> ManifestItem {

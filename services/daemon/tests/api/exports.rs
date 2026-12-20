@@ -26,7 +26,7 @@ async fn create_export_saves_space_zip_for_owner() {
         .map(|index| (index % 251) as u8)
         .collect::<Vec<_>>();
     let (knowledge, task, file) = seed_export(&server, &owner, &agent, &data).await;
-    let approval = seed_approval(&server, &owner, &agent).await;
+    let requests = seed_requests(&server, &owner, (&agent, &task)).await;
 
     let exports = namespace_path("/exports");
     let body = json!({"space":SPACE});
@@ -65,7 +65,7 @@ async fn create_export_saves_space_zip_for_owner() {
     );
     let bytes = response.bytes().await.unwrap();
     assert_eq!(ready["size"], bytes.len());
-    assert_zip(&bytes, &data, (&knowledge, &task, &file), &approval);
+    assert_zip(&bytes, &data, (&knowledge, &task, &file), &requests);
 
     let ranged = server
         .internal(Method::GET, &content, "127.0.0.1")
@@ -163,6 +163,33 @@ async fn seed_approval(server: &Server, owner: &Value, agent: &Value) -> Value {
     )
 }
 
+async fn seed_requests(
+    server: &Server,
+    owner: &Value,
+    (agent, task): (&Value, &Value),
+) -> (Value, Value) {
+    let approval = seed_approval(server, owner, agent).await;
+    (approval, seed_result_request(server, owner, task).await)
+}
+
+async fn seed_result_request(server: &Server, owner: &Value, task: &Value) -> Value {
+    space_member(server, owner, Method::POST, "admin").await;
+    let path = format!(
+        "{}/tasks/{}/review",
+        namespace_space_path(SPACE),
+        task["key"].as_str().unwrap()
+    );
+    let asked = record(
+        server,
+        owner,
+        (Method::POST, &path),
+        json!({"reviewer":"bob"}),
+        StatusCode::OK,
+    )
+    .await;
+    asked["request"].clone()
+}
+
 async fn upload_file(server: &Server, agent: &Value, task: &Value, bytes: &[u8]) -> Value {
     let store: Value = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(),
         json!({"name":"report.bin","size":bytes.len(),"description":"Release report","role":"requested"}))
@@ -193,7 +220,7 @@ fn assert_zip(
     bytes: &[u8],
     data: &[u8],
     (knowledge, task, file): (&Value, &Value, &Value),
-    approval: &Value,
+    (approval, review): &(Value, Value),
 ) {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
     let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
@@ -224,6 +251,7 @@ fn assert_zip(
     .unwrap();
     assert!(markdown.contains("Release verified"));
     assert_approval(&mut zip, space, approval);
+    assert_result_request(&mut zip, space, review, task);
 
     let file_item = &space["files"][0];
     assert_eq!(file_item["id"], file["id"]);
@@ -265,6 +293,31 @@ fn assert_approval(zip: &mut ZipArchive<Cursor<&[u8]>>, space: &Value, approval:
             "# Ship the release\n\nStatus: pending\n\n- Version: 1.2.3\n\n"
         )
     );
+}
+
+fn assert_result_request(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    space: &Value,
+    review: &Value,
+    task: &Value,
+) {
+    let item = space["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|request| request["id"] == review["id"])
+        .unwrap();
+    let data: Value = serde_json::from_slice(&entry(zip, item["path"].as_str().unwrap())).unwrap();
+    let markdown = String::from_utf8(entry(zip, item["markdown_path"].as_str().unwrap())).unwrap();
+    let key = task["key"].as_str().unwrap();
+    assert_eq!(
+        (
+            data["from_task_key"].clone(),
+            data["target_version"].clone()
+        ),
+        (json!(key), json!(1))
+    );
+    assert!(markdown.contains(&format!("Reviews: {key}, result version 1")));
 }
 
 fn entry(zip: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Vec<u8> {
