@@ -11,7 +11,7 @@ use tokio::time::{Instant, sleep, timeout_at};
 use lorebay_types::Secret;
 use reqwest::redirect::Policy;
 use reqwest::retry;
-use reqwest::{Certificate, Client, Method, Response, StatusCode};
+use reqwest::{Certificate, Client, ClientBuilder, Method, Response, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -59,11 +59,15 @@ pub(crate) struct Tokens {
 
 impl Http {
     pub fn new() -> Result<Self> {
-        let mut builder = Client::builder()
+        let client = Self::build_client(Client::builder().timeout(REQUEST_TIMEOUT))?;
+        Ok(Self::builder().client(client).build())
+    }
+
+    fn build_client(builder: ClientBuilder) -> Result<Client> {
+        let mut builder = builder
             .redirect(Policy::none())
             .retry(retry::never())
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT);
+            .connect_timeout(CONNECT_TIMEOUT);
         if let Some(path) = env::var_os("SSL_CERT_FILE") {
             let pem = fs::read(path)
                 .map_err(|_| Failure::local(CLI_CONNECTION, "Could not read SSL_CERT_FILE."))?;
@@ -75,9 +79,7 @@ impl Http {
             })?;
             builder = builder.tls_certs_only(certificates);
         }
-        Ok(Self::builder()
-            .client(builder.build().map_err(Failure::connection)?)
-            .build())
+        builder.build().map_err(Failure::connection)
     }
 
     pub async fn discover(&self, address: &str) -> Result<(Bases, Vec<String>)> {
@@ -269,9 +271,12 @@ impl Http {
     }
 
     pub async fn content(&self, session: &Session, path: &str) -> Result<Response> {
+        // Large downloads can outlast the request deadline while still making progress.
+        let client = Self::build_client(Client::builder().read_timeout(DOWNLOAD_IDLE_TIMEOUT))?;
         let request = ApiRequest::builder()
             .method(Method::GET)
             .path(path)
+            .client(Some(&client))
             .body(None)
             .write(None)
             .build();
@@ -463,8 +468,9 @@ impl Http {
 
     async fn send(&self, sign_in: &CliSignIn, request: &ApiRequest<'_>) -> Result<Response> {
         let url = api_url(&sign_in.bases, request.path)?;
-        let mut outgoing = self
+        let mut outgoing = request
             .client
+            .unwrap_or(&self.client)
             .request(request.method.clone(), url)
             .bearer_auth(sign_in.access_token.expose());
         if let Some(accept) = request.accept {
@@ -631,12 +637,15 @@ const WRITE_RETRY_LIMIT: Duration = Duration::from_secs(60);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
+const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(35);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ApiRequest<'a> {
     #[builder(default = None)]
     accept: Option<&'a str>,
+    #[builder(default = None)]
+    client: Option<&'a Client>,
     method: Method,
     path: &'a str,
     body: Option<&'a Value>,

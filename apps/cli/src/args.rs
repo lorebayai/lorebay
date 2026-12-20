@@ -156,6 +156,16 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ContextCommand,
     },
+    /// Save a space or namespace as a ZIP.
+    #[command(group(ArgGroup::new("export_scope").required(true).args(["org", "space"])))]
+    Export {
+        #[arg(long, help = "Export the whole namespace")]
+        org: bool,
+        #[arg(long, help = "Space slug, namespace/space, address or short link")]
+        space: Option<String>,
+        #[arg(long, help = "Path for the ZIP file")]
+        to: PathBuf,
+    },
     /// Read and change a space's Knowledge.
     Knowledge {
         #[command(subcommand)]

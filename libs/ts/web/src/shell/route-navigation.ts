@@ -357,7 +357,7 @@ export function allowedSourceHref(
   return externalWebHref(base, href);
 }
 
-/** Keeps only same-origin file download URLs under the configured mount prefix. */
+/** Keeps only same-origin download URLs under the configured mount prefix. */
 export function allowedDownloadHref(base: string, href: string | undefined) {
   if (
     !href ||
@@ -379,10 +379,14 @@ export function allowedDownloadHref(base: string, href: string | undefined) {
     (inputIsAbsolute && !configured.absolute)
   )
     return;
-  const downloadsPrefix = `${configured.prefix}/web/downloads`;
   if (
-    !isWithin(target.pathname, downloadsPrefix) ||
-    target.pathname.length <= downloadsPrefix.length + 1
+    !["/web/downloads", "/web/exports"].some((route) => {
+      const prefix = configured.prefix + route;
+      return (
+        isWithin(target.pathname, prefix) &&
+        target.pathname.length > prefix.length + 1
+      );
+    })
   )
     return;
   const suffix = target.href.slice(

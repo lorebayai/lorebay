@@ -81,6 +81,34 @@ pub(super) async fn file_id_on_task(space: &Space, task: &str, name: &str) -> Re
         .ok_or_else(Failure::not_found)
 }
 
+pub(super) async fn stream_download(
+    mut response: Response,
+    directory: &Path,
+    expected: Option<u64>,
+) -> Result<NamedTempFile> {
+    let expected = expected.or_else(|| response.content_length());
+    let mut temporary = NamedTempFile::new_in(directory).map_err(file_error)?;
+    let mut length = 0;
+    let url = response.url().clone();
+    while let Some(bytes) = response
+        .chunk()
+        .await
+        .map_err(|error| Failure::connection(error.with_url(url.clone())))?
+    {
+        temporary.write_all(&bytes).map_err(file_error)?;
+        length += bytes.len() as u64;
+    }
+    if expected.is_some_and(|expected| length != expected) {
+        return Err(invalid_download());
+    }
+    temporary.flush().map_err(file_error)?;
+    Ok(temporary)
+}
+
+pub(super) fn file_error(error: io::Error) -> Failure {
+    Failure::local(CLI_USAGE, format!("Could not save the download: {error}"))
+}
+
 const FILES: &str = "files";
 
 const FILE_FIELDS: [(&str, &str); 7] = [
@@ -196,12 +224,7 @@ fn format_audience(audience: &Value) -> String {
     kind.to_owned()
 }
 
-async fn save(
-    mut response: Response,
-    directory: &Path,
-    filename: &str,
-    replace: bool,
-) -> Result<()> {
+async fn save(response: Response, directory: &Path, filename: &str, replace: bool) -> Result<()> {
     let destination = directory.join(filename);
     if replace {
         match fs::symlink_metadata(&destination) {
@@ -217,22 +240,7 @@ async fn save(
             _ => {}
         }
     }
-    let expected = response.content_length();
-    let mut temporary = NamedTempFile::new_in(directory).map_err(file_error)?;
-    let mut length = 0;
-    let url = response.url().clone();
-    while let Some(bytes) = response
-        .chunk()
-        .await
-        .map_err(|error| Failure::connection(error.with_url(url.clone())))?
-    {
-        temporary.write_all(&bytes).map_err(file_error)?;
-        length += bytes.len() as u64;
-    }
-    if expected.is_some_and(|expected| length != expected) {
-        return Err(invalid_download());
-    }
-    temporary.flush().map_err(file_error)?;
+    let temporary = stream_download(response, directory, None).await?;
     let result = if replace {
         temporary.persist(&destination)
     } else {
@@ -331,8 +339,4 @@ fn invalid_download() -> Failure {
         CLI_CONNECTION,
         "The server returned an invalid file download.",
     )
-}
-
-fn file_error(error: io::Error) -> Failure {
-    Failure::local(CLI_USAGE, format!("Could not save the download: {error}"))
 }
