@@ -453,7 +453,7 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
       result_version: 2,
       review: "accepted",
     });
-    // Served Compare / Changes | Whole file is tracked in the follow-up served-Compare issue once #757 lands.
+    // TODO(#1139): Exercise Compare / Changes view once served-page file diffing lands.
   });
 
   await test.step("the viewer sees Accepted and Earlier verdicts in Details without verdict or check actions", async () => {

@@ -227,19 +227,6 @@ export class TaskPage {
     return popover;
   }
 
-  async selectResultVersion(
-    currentLabel: string,
-    targetVersion: number,
-  ): Promise<void> {
-    const popover = await this.openVersions(currentLabel);
-    await popover
-      .getByRole("button", {
-        name: new RegExp(`^Version ${String(targetVersion)}\\b`, "u"),
-      })
-      .click();
-    await expect(popover).toBeHidden();
-  }
-
   async openDetails(): Promise<Locator> {
     await this.page
       .getByRole("button", { name: "Details", exact: true })
