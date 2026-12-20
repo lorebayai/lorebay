@@ -1,12 +1,11 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, FixedOffset};
-use sea_orm::sea_query::{
-    CaseStatement, Expr, ExprTrait, JoinType, LockBehavior, LockType, Order, SimpleExpr,
-};
+use lorebay_storage::{Scope, ScopeKind};
+use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, JoinType, LockType, Order, SimpleExpr};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityName,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -15,7 +14,7 @@ use crate::domain::id::decode_task_id;
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::{space, space_task};
+use crate::entity::space_task;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -27,9 +26,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     pub async fn count_by_spaces(&self, spaces: &[Uuid]) -> Result<HashMap<Uuid, u64>, DbErr> {
         super::count_by_space(
             self.connection,
-            Entity::find()
-                .filter(Column::CompletedAt.is_not_null())
-                .filter(Column::RefusedAt.is_null()),
+            Entity::find().filter(Column::CompletedAt.is_not_null()),
             Column::SpaceId,
             Column::Id,
             spaces,
@@ -45,8 +42,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         let mut query = Entity::find()
             .join(JoinType::InnerJoin, Relation::SpaceTask.def())
             .filter(Column::SpaceId.eq(stored_id(space)))
-            .filter(Column::CompletedAt.is_not_null())
-            .filter(Column::RefusedAt.is_null());
+            .filter(Column::CompletedAt.is_not_null());
         if let Some(task) = &filters.task {
             query = query.filter(match ItemRef::parse(KeyKind::Task, task) {
                 ItemRef::Key(number) => space_task::Column::Number.eq(number),
@@ -118,64 +114,29 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
-    pub async fn expired_store(
+    pub async fn ranged_files(
         &self,
-        before: DateTime<FixedOffset>,
-        after: Option<Uuid>,
-    ) -> Result<Option<(Uuid, Uuid)>, DbErr> {
-        let mut query = Entity::find()
+        scope: &Scope,
+        from: Option<Uuid>,
+        to: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let column = match scope.kind {
+            ScopeKind::Tenant => Column::TenantId,
+            ScopeKind::Space => Column::SpaceId,
+            ScopeKind::Record => Column::TaskId,
+            ScopeKind::File => Column::Id,
+            _ => return Ok(Vec::new()),
+        };
+        Entity::find()
             .select_only()
             .column(Column::Id)
-            .column(Column::TenantId)
-            .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
-            .filter(Column::CompletedAt.is_null())
-            .filter(Column::RefusedAt.is_null())
-            .filter(Column::ExpiresAt.lt(before));
-        if let Some(after) = after {
-            query = query.filter(Column::Id.gt(after));
-        }
-        query
-            .order_by_asc(Column::Id)
-            .into_tuple()
-            .one(self.connection)
-            .await
-    }
-
-    pub async fn try_lock_expired_store(
-        &self,
-        id: Uuid,
-        before: DateTime<FixedOffset>,
-    ) -> Result<Option<Model>, DbErr> {
-        let query = Entity::find_by_id(id)
-            .filter(Column::CompletedAt.is_null())
-            .filter(Column::RefusedAt.is_null())
-            .filter(Column::ExpiresAt.lt(before));
-        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
-        } else {
-            query
-        };
-        query.one(self.connection).await
-    }
-
-    pub async fn tenant_files(
-        &self,
-        tenant: Uuid,
-        from: Option<&str>,
-        to: Option<&str>,
-        limit: u64,
-    ) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(tenant))
-            .apply_if(from, |query, key| {
-                query.filter(Column::Id.gt(stored_id(key)))
-            })
-            .apply_if(to, |query, key| {
-                query.filter(Column::Id.lte(stored_id(key)))
-            })
+            .filter(column.eq(scope.id))
+            .apply_if(from, |query, id| query.filter(Column::Id.gt(id)))
+            .apply_if(to, |query, id| query.filter(Column::Id.lte(id)))
             .order_by_asc(Column::Id)
             .limit(limit)
+            .into_tuple()
             .all(self.connection)
             .await
     }
@@ -186,40 +147,6 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .exec(self.connection)
             .await?;
         Ok(())
-    }
-
-    pub async fn referenced_locations(&self, locations: Vec<String>) -> Result<Vec<String>, DbErr> {
-        if locations.is_empty() {
-            return Ok(Vec::new());
-        }
-        let rows: Vec<(Option<String>, Option<String>)> = Entity::find()
-            .select_only()
-            .column(Column::StorageKey)
-            .column(Column::TextStorageKey)
-            .filter(
-                Condition::any()
-                    .add(Column::StorageKey.is_in(locations.iter().cloned()))
-                    .add(Column::TextStorageKey.is_in(locations.iter().cloned())),
-            )
-            .filter(Column::RefusedAt.is_null())
-            .into_tuple()
-            .all(self.connection)
-            .await?;
-        let wanted: HashSet<&str> = locations.iter().map(String::as_str).collect();
-        let mut matched = Vec::with_capacity(rows.len());
-        for (storage_key, text_storage_key) in rows {
-            if let Some(storage_key) = storage_key
-                && wanted.contains(storage_key.as_str())
-            {
-                matched.push(storage_key);
-            }
-            if let Some(text_key) = text_storage_key
-                && wanted.contains(text_key.as_str())
-            {
-                matched.push(text_key);
-            }
-        }
-        Ok(matched)
     }
 
     pub async fn completed_page_for_task(
@@ -292,18 +219,15 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         task_id: Uuid,
         lock: Option<LockType>,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = QueryOrder::order_by(
-            completed_for_task_query(space_id, task_id),
-            task_file_rank_expr(),
-            Order::Asc,
-        )
-        .order_by_asc(Column::Number);
+        let mut query = completed_for_task_query(space_id, task_id).order_by_asc(Column::Id);
         if let Some(lock) = lock
             && self.connection.get_database_backend() == DbBackend::Postgres
         {
             query = query.lock(lock);
         }
-        query.all(self.connection).await
+        let mut files = query.all(self.connection).await?;
+        files.sort_by_key(|file| (task_file_rank(file), file.number));
+        Ok(files)
     }
 
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
@@ -330,7 +254,11 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         let mut query = Entity::find()
             .filter(Column::TaskId.eq(task_id))
             .filter(condition)
-            .filter(Column::CompletedAt.is_not_null());
+            .filter(
+                Column::CompletedAt
+                    .is_not_null()
+                    .or(Column::LatestVersion.is_not_null()),
+            );
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::Update);
         }
@@ -361,23 +289,23 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
-    pub async fn by_id(
+    pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
+    pub async fn with_task(
         &self,
         tenant: &str,
         id: &str,
-        lock: bool,
     ) -> Result<Option<(Model, space_task::Model)>, DbErr> {
         let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
             return Ok(None);
         };
-        let mut query = Entity::find_by_id(id)
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(tenant))
-            .find_both_related(space_task::Entity);
-        if lock && self.connection.get_database_backend() == DbBackend::Postgres {
-            QueryTrait::query(&mut query).lock_with_tables(LockType::Update, [Entity.table_ref()]);
-        }
-        query.one(self.connection).await
+        Entity::find_by_id(id)
+            .filter(Column::TenantId.eq(tenant))
+            .find_both_related(space_task::Entity)
+            .one(self.connection)
+            .await
     }
 
     pub async fn completed_by_task_and_file_name(
@@ -391,7 +319,6 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .filter(Column::FileName.eq(name))
             .filter(Column::LinkAddress.is_null())
             .filter(Column::CompletedAt.is_not_null())
-            .filter(Column::RefusedAt.is_null())
             .filter(Column::Number.gt(after))
             .order_by_asc(Column::Number)
             .limit(50)
@@ -399,7 +326,21 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
-    pub async fn completed_in_space(
+    pub async fn lock_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        self.lock_by_ids_asc(&[id]).await.map(|mut rows| rows.pop())
+    }
+
+    pub async fn lock_by_ids_asc(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.all(self.connection).await
+    }
+
+    pub async fn in_space(
         &self,
         space_id: &str,
         item: ItemRef<'_>,
@@ -410,8 +351,6 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         Entity::find()
             .filter(Column::SpaceId.eq(stored_id(space_id)))
             .filter(condition)
-            .filter(Column::RefusedAt.is_null())
-            .filter(Column::CompletedAt.is_not_null())
             .one(self.connection)
             .await
     }
@@ -448,14 +387,23 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
             return Ok(None);
         };
-        Entity::find_by_id(id)
+        let space = Entity::find_by_id(id)
             .select_only()
             .column(Column::SpaceId)
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(tenant))
+            .filter(Column::TenantId.eq(tenant))
             .into_tuple::<Uuid>()
             .one(self.connection)
-            .await
+            .await?;
+        if space.is_some() {
+            return Ok(space);
+        }
+        Ok(super::AgentFileVersionRepository::builder()
+            .connection(self.connection)
+            .build()
+            .by_id(id, false)
+            .await?
+            .filter(|version| version.tenant_id == tenant)
+            .map(|version| version.space_id))
     }
 
     async fn delete_returning(&self, condition: Expr) -> Result<Vec<Model>, DbErr> {
@@ -499,7 +447,6 @@ fn completed_files_query(space_id: Uuid) -> Select<Entity> {
     Entity::find()
         .filter(Column::SpaceId.eq(space_id))
         .filter(Column::CompletedAt.is_not_null())
-        .filter(Column::RefusedAt.is_null())
 }
 
 fn task_file_rank_expr() -> SimpleExpr {
@@ -513,4 +460,14 @@ fn task_file_rank_expr() -> SimpleExpr {
         .case(Expr::col(Column::LinkAddress).is_null(), 1)
         .finally(2)
         .into()
+}
+
+pub(crate) fn task_file_rank(file: &Model) -> i32 {
+    if file.link_address.is_some() {
+        2
+    } else if file.role.as_deref() == Some("requested") {
+        0
+    } else {
+        1
+    }
 }

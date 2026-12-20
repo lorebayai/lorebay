@@ -1,13 +1,17 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
+use lorebay_storage::{Scope, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_files::link_person_names;
+use super::agent_file_stores::{
+    erased_version, file_scopes, resolve_file_version, version_scopes, version_tombstone,
+};
+use super::agent_files::{file_agent, link_person_names, path_file};
 use super::agent_names::{agent_name, agent_names};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
@@ -16,10 +20,11 @@ use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
 use crate::domain::stored::{valid_wire_time, wire_time};
-use crate::entity::{space_agent_file, space_task};
+use crate::entity::{space_agent_file, space_agent_file_version, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter, TaskRepository,
+    AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, SpaceFileAfter,
+    SpaceFileListRequest, TaskFileAfter, TaskRepository, task_file_rank,
 };
 use crate::{
     AgentFile, AgentFileError, CallTarget, Caller, LibraryState, OperationHandle, Page,
@@ -81,6 +86,20 @@ pub struct AgentFileDetail {
     pub space: SpaceIdentity,
     pub task: Option<FileTaskIdentity>,
     pub attached_to: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum FileDetailBody {
+    Erased(ErasedFileVersion),
+    Live(Box<AgentFileDetail>),
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ErasedFileVersion {
+    pub number: u64,
+    pub tombstone: String,
 }
 
 pub async fn list_space_files(
@@ -178,21 +197,22 @@ pub async fn read_space_file(
     caller: &Caller,
     space: &str,
     file: &str,
-) -> Result<AgentFileDetail, AgentFileError> {
+) -> Result<FileDetailBody, AgentFileError> {
     state
         .run_read(
             caller,
             "get_file",
             CallTarget::Space(space),
             async |handle| {
-                let file = super::agent_files::completed_file(
-                    handle,
-                    caller,
-                    space,
-                    ItemRef::parse(KeyKind::File, file),
-                )
-                .await?;
-                file_detail(handle.transaction(), &caller.tenant_id, file).await
+                let file =
+                    path_file(handle, caller, space, ItemRef::parse(KeyKind::File, file)).await?;
+                let tx = handle.transaction();
+                let version = resolve_file_version(tx, &file, None).await?;
+                if let Some(erased) = erased_version(tx, version.as_ref()).await? {
+                    return Ok(FileDetailBody::Erased(erased));
+                }
+                let detail = file_detail(tx, &caller.tenant_id, file, version.as_ref()).await?;
+                Ok(FileDetailBody::Live(Box::new(detail)))
             },
         )
         .await
@@ -202,6 +222,7 @@ pub(super) async fn file_detail(
     tx: &DatabaseTransaction,
     tenant_id: &str,
     file: space_agent_file::Model,
+    version: Option<&space_agent_file_version::Model>,
 ) -> Result<AgentFileDetail, AgentFileError> {
     let identity = space_identity(tx, &file.space_id.to_string()).await?;
     let task = TaskRepository::builder()
@@ -214,6 +235,7 @@ pub(super) async fn file_detail(
     Ok(AgentFileDetail {
         file: file_summary(
             file,
+            version,
             task.number,
             &agent_names(tx, &[task.space_id]).await?,
             &people,
@@ -224,10 +246,9 @@ pub(super) async fn file_detail(
     })
 }
 
-pub(super) const CURRENT_FILE_VERSION: u64 = 1;
-
 pub(super) fn file_summary(
     file: space_agent_file::Model,
+    stored: Option<&space_agent_file_version::Model>,
     task_number: i64,
     names: &HashMap<Uuid, String>,
     people: &HashMap<String, String>,
@@ -244,18 +265,23 @@ pub(super) fn file_summary(
         (
             file_name.to_owned(),
             classify_file_kind(file_name).to_owned(),
-            Some(CURRENT_FILE_VERSION),
+            stored
+                .and_then(|row| row.version_number)
+                .map(|number| number as u64),
         )
     };
     let name = format!("{task_key}/{title}");
-    let agent = agent_name(names, file.agent_id)?;
+    let agent = agent_name(
+        names,
+        file_agent(stored.map_or(file.agent_id, |row| row.agent_id))?,
+    )?;
     Ok(SpaceFileSummary {
         space: None,
         name,
         title,
         kind,
         version,
-        file: AgentFile::from_row(file, agent, people)?,
+        file: AgentFile::from_row(file, stored, agent, people)?,
     })
 }
 
@@ -288,16 +314,6 @@ fn task_file_after(
         return Err(AgentFileError::InvalidCursor);
     }
     Ok(Some(TaskFileAfter { rank, number }))
-}
-
-fn task_file_rank(file: &space_agent_file::Model) -> i32 {
-    if file.link_address.is_some() {
-        2
-    } else if file.role.as_deref() == Some("requested") {
-        0
-    } else {
-        1
-    }
 }
 
 async fn list_task_file_page(
@@ -336,10 +352,13 @@ async fn list_task_file_page(
     });
     let names = agent_names(handle.transaction(), &[authorized.space.id]).await?;
     let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
+    let versions = FileVisibility::load(handle.transaction(), &files).await?;
     let items = files
         .into_iter()
+        .filter(|file| versions.visible(file))
         .map(|file| {
-            file_summary(file, task.number, &names, &people).map(|mut summary| {
+            let version = versions.version(file.id);
+            file_summary(file, version, task.number, &names, &people).map(|mut summary| {
                 summary.space = Some(identity.clone());
                 summary
             })
@@ -415,22 +434,102 @@ async fn list_file_page(
         .collect();
     let names = agent_names(handle.transaction(), &[authorized.space.id]).await?;
     let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
+    let versions = FileVisibility::load(handle.transaction(), &files).await?;
     let mut items = Vec::with_capacity(tasks.len());
     for (id, _) in tasks {
         let task = task_rows.get(&id).ok_or(AgentFileError::NotFound)?;
-        items.push(TaskFileGroup {
-            task: task.clone().into(),
-            files: files
-                .iter()
-                .filter(|file| file.task_id == id)
-                .map(|file| {
-                    file_summary(file.clone(), task.number, &names, &people).map(|mut summary| {
-                        summary.space = Some(identity.clone());
-                        summary
-                    })
-                })
-                .collect::<Result<_, _>>()?,
-        });
+        let group = task_file_group(task, &files, &versions, (&names, &people), &identity)?;
+        if !group.files.is_empty() {
+            items.push(group);
+        }
     }
     Ok(Page { items, next_cursor })
+}
+
+fn task_file_group(
+    task: &space_task::Model,
+    files: &[space_agent_file::Model],
+    versions: &FileVisibility,
+    (names, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+    identity: &SpaceIdentity,
+) -> Result<TaskFileGroup, AgentFileError> {
+    let files = files
+        .iter()
+        .filter(|file| file.task_id == task.id && versions.visible(file))
+        .map(|file| {
+            let mut summary = file_summary(
+                file.clone(),
+                versions.version(file.id),
+                task.number,
+                names,
+                people,
+            )?;
+            summary.space = Some(identity.clone());
+            Ok(summary)
+        })
+        .collect::<Result<Vec<_>, AgentFileError>>()?;
+    Ok(TaskFileGroup {
+        task: task.clone().into(),
+        files,
+    })
+}
+
+pub(super) struct FileVisibility {
+    versions: HashMap<Uuid, space_agent_file_version::Model>,
+    covered: HashMap<Scope, &'static str>,
+}
+
+impl FileVisibility {
+    pub(super) async fn load(
+        tx: &impl ConnectionTrait,
+        files: &[space_agent_file::Model],
+    ) -> Result<Self, DbErr> {
+        let versions = AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .latest_for_files(files)
+            .await?;
+        let mut covered = HashMap::new();
+        for group in files.chunks(RESULT_BATCH) {
+            let scopes = group
+                .iter()
+                .flat_map(|file| {
+                    versions
+                        .get(&file.id)
+                        .map_or_else(|| file_scopes(file.tenant_id, file), version_scopes)
+                })
+                .collect::<Vec<_>>();
+            for tombstone in covering_tombstones(tx, &scopes)
+                .await
+                .map_err(|error| DbErr::Custom(error.to_string()))?
+            {
+                covered.insert(tombstone.scope, version_tombstone(tombstone.cause));
+            }
+        }
+        Ok(Self { versions, covered })
+    }
+
+    pub(super) fn version(&self, file: Uuid) -> Option<&space_agent_file_version::Model> {
+        self.versions.get(&file)
+    }
+
+    pub(super) fn tombstone(&self, file: &space_agent_file::Model) -> Option<&str> {
+        let version = self.version(file.id);
+        let scopes = version.map_or_else(|| file_scopes(file.tenant_id, file), version_scopes);
+        version
+            .and_then(|row| row.tombstone.as_deref())
+            .or_else(|| {
+                scopes
+                    .iter()
+                    .find_map(|scope| self.covered.get(scope).copied())
+            })
+    }
+
+    pub(super) fn visible(&self, file: &space_agent_file::Model) -> bool {
+        (file.link_address.is_some()
+            || self
+                .version(file.id)
+                .is_some_and(|version| version.completed_at.is_some()))
+            && self.tombstone(file).is_none()
+    }
 }

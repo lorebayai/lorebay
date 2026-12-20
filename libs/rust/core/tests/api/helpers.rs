@@ -1117,7 +1117,7 @@ pub async fn put(fixture: &Fixture, file: &AgentFileStore, bytes: &[u8]) {
         StorePart {
             at: FileAt {
                 space: SPACE,
-                file: &file.id,
+                file: &file.file_id,
             },
             store: &file.id,
             offset: 0,
@@ -1159,7 +1159,7 @@ pub async fn complete_registered_file(
         StorePart {
             at: FileAt {
                 space: SPACE,
-                file: &file.id,
+                file: &file.file_id,
             },
             store: &file.id,
             offset: 0,
@@ -1363,7 +1363,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             purge_functions(),
             comment_purge_functions(),
             pin_purge_functions(),
-            record_deletion_purge_functions(),
+            record_deletion_purge_functions(Arc::new(AllowAll)),
         ]
         .concat(),
         Vec::new(),

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::file_scan::{classify_file_kind, is_own_text};
 use super::key::{ItemRef, KeyKind, format_key};
-use super::space_files::CURRENT_FILE_VERSION;
+use super::space_files::FileVisibility;
 use super::stored::stored_id;
 use super::{NotePassageInput, OpenNoteInput, TaskError};
 use crate::entity::{space_agent_file, space_task};
@@ -69,6 +69,7 @@ pub(super) async fn check_passages(
         .build()
         .completed_for_task(task.space_id, task.id)
         .await?;
+    let versions = FileVisibility::load(transaction, &files).await?;
     let task_key = format_key(KeyKind::Task, task.number);
     let mut file_ids = Vec::with_capacity(notes.len());
     for (index, note) in notes.iter().enumerate() {
@@ -78,6 +79,7 @@ pub(super) async fn check_passages(
         };
         file_ids.push(Some(check_note_passage(
             &files,
+            &versions,
             (&task_key, index + 1),
             passage,
         )?));
@@ -87,6 +89,7 @@ pub(super) async fn check_passages(
 
 fn check_note_passage(
     files: &[space_agent_file::Model],
+    versions: &FileVisibility,
     (task_key, note_number): (&str, usize),
     passage: &NotePassageInput,
 ) -> Result<Uuid, TaskError> {
@@ -94,6 +97,7 @@ fn check_note_passage(
         ItemRef::Key(number) => files.iter().find(|file| file.number == number),
         ItemRef::Id(id) => stored_id(id).and_then(|id| files.iter().find(|file| file.id == id)),
     }
+    .filter(|file| versions.visible(file))
     .ok_or_else(|| TaskPassageError::NotDeliverable {
         note: note_number,
         task: task_key.to_owned(),
@@ -117,24 +121,40 @@ fn check_note_passage(
         }
         .into());
     }
-    if passage.version != CURRENT_FILE_VERSION as i64 {
+    check_passage_lines(versions, file, (task_key, note_number), passage)
+}
+
+fn check_passage_lines(
+    versions: &FileVisibility,
+    file: &space_agent_file::Model,
+    (task_key, note_number): (&str, usize),
+    passage: &NotePassageInput,
+) -> Result<Uuid, TaskError> {
+    let file_key = format_key(KeyKind::File, file.number);
+    let version = versions
+        .version(file.id)
+        .ok_or_else(|| anyhow::anyhow!("Missing deliverable version"))?;
+    let number = version
+        .version_number
+        .ok_or_else(|| anyhow::anyhow!("Missing deliverable number"))?;
+    if passage.version != number {
         return Err(TaskPassageError::VersionMismatch {
             note: note_number,
             task: task_key.to_owned(),
             file: file_key,
-            holds: CURRENT_FILE_VERSION,
+            holds: number as u64,
             given: passage.version,
         }
         .into());
     }
-    let lines = file
+    let lines = version
         .text_lines
         .ok_or_else(|| anyhow::anyhow!("Missing line count for {}", file.id))?;
     if passage.end > lines {
         return Err(TaskPassageError::OutOfRange {
             note: note_number,
             file: file_key,
-            version: CURRENT_FILE_VERSION,
+            version: number as u64,
             lines,
             start: passage.start,
             end: passage.end,

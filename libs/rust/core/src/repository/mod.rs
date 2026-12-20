@@ -43,8 +43,9 @@ pub(crate) use agent_activity::AgentActivityRepository;
 pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_arrival::{AckSessionKey, AgentArrivalRepository};
 pub(crate) use agent_file::{
-    AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter,
+    AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter, task_file_rank,
 };
+pub(crate) use agent_file_version::{AgentFileVersionRepository, live_versions};
 pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize};
 pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
@@ -87,6 +88,7 @@ mod agent_arrival;
 mod agent_departure_notice;
 pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
 mod agent_file;
+mod agent_file_version;
 mod checkpoint;
 mod comment;
 mod comment_target;

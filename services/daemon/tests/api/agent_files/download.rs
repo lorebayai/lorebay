@@ -58,7 +58,10 @@ async fn download_content_streams_requested_range() {
         json!({"name":"report.pdf","size":pdf_bytes.len(),"description":"PDF","content":BASE64_STANDARD.encode(pdf_bytes),"encoding":"base64"})).await;
     assert_eq!(pdf.status(), StatusCode::CREATED);
     let pdf = pdf.json::<Value>().await.unwrap();
-    let url = url.replace(store["id"].as_str().unwrap(), pdf["id"].as_str().unwrap());
+    let url = url.replace(
+        store["file"]["id"].as_str().unwrap(),
+        pdf["id"].as_str().unwrap(),
+    );
     let response = server
         .client
         .get(url)

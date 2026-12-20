@@ -8,7 +8,8 @@ use std::{env, fs};
 use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, StreamExt, TryStream, TryStreamExt, future::BoxFuture, stream};
 use lorebay_core::{
-    AgentFileCompleted, ByteRange, CreatedTask, FileAt, file_location_owners, file_purge_functions,
+    AgentFileCompleted, AgentFileDetail, ByteRange, CreatedTask, FileAt, FileDetailBody,
+    comment_purge_functions, file_location_owners, file_purge_functions,
 };
 use lorebay_core::{
     AgentFileContent, AgentFileError, AgentFileStore, AllowAll, Allowance, Caller, Entitlements,
@@ -207,7 +208,7 @@ impl BlobStore for LostPart {
         async move {
             let upload = self.inner.create_multipart(location).await?;
             if let Some((database, scope)) = &self.erase_on_create {
-                erase_on(database, *scope).await?;
+                erase_on(database, *scope, ErasureCause::Deletion).await?;
             }
             Ok(upload)
         }
@@ -324,7 +325,7 @@ pub async fn put(
         StorePart {
             at: FileAt {
                 space: SPACE,
-                file: &file.id,
+                file: &file.file_id,
             },
             store: &file.id,
             offset,
@@ -347,7 +348,7 @@ pub async fn report(
         StoreReport {
             at: Some(FileAt {
                 space: SPACE,
-                file: &file.id,
+                file: &file.file_id,
             }),
             store: &file.id,
             sent,
@@ -388,14 +389,37 @@ pub async fn listing(store: &StoreFixture, prefix: &str) -> Vec<String> {
     result
 }
 pub fn registry() -> ErasureRegistry {
+    store_registry(Arc::new(AllowAll))
+}
+
+pub fn store_registry(entitlements: Arc<dyn Entitlements>) -> ErasureRegistry {
     ErasureRegistry::new(
-        [purge_functions(), file_purge_functions()].concat(),
+        [
+            purge_functions(),
+            comment_purge_functions(),
+            file_purge_functions(entitlements),
+        ]
+        .concat(),
         file_location_owners(),
     )
     .unwrap()
 }
 pub async fn erase_scope(store: &StoreFixture, scope: Scope) {
-    erase_on(&store.fixture.database, scope).await.unwrap();
+    erase_with_cause(store, scope, ErasureCause::Deletion).await;
+}
+
+pub async fn erase_with_cause(store: &StoreFixture, scope: Scope, cause: ErasureCause) {
+    erase_on(&store.fixture.database, scope, cause)
+        .await
+        .unwrap();
+}
+
+pub fn live(body: FileDetailBody) -> Box<AgentFileDetail> {
+    let detail = match body {
+        FileDetailBody::Live(detail) => Some(detail),
+        FileDetailBody::Erased(_) => None,
+    };
+    detail.unwrap()
 }
 
 pub async fn blob_streams(
@@ -431,7 +455,11 @@ pub async fn blob_streams(
 // The stream's item type keeps the BlobStore wrapper on the existing public port.
 type BlobBytes = <ByteStream<'static> as TryStream>::Ok;
 
-async fn erase_on(database: &DatabaseConnection, scope: Scope) -> Result<(), StorageError> {
+async fn erase_on(
+    database: &DatabaseConnection,
+    scope: Scope,
+    cause: ErasureCause,
+) -> Result<(), StorageError> {
     let tx = database.begin().await.map_err(anyhow::Error::from)?;
     erase(
         &tx,
@@ -440,7 +468,7 @@ async fn erase_on(database: &DatabaseConnection, scope: Scope) -> Result<(), Sto
             scope,
             tenant_id: Some(TENANT_ID.parse().unwrap()),
             space_id: None,
-            cause: ErasureCause::Deletion,
+            cause,
             class: PurgeClass::Hour,
         }],
         &ErasureParts::new(),

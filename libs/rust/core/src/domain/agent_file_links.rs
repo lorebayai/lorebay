@@ -295,7 +295,7 @@ pub async fn read_linked_agent_file(
                 let (row, task) = AgentFileRepository::builder()
                     .connection(handle.transaction())
                     .build()
-                    .by_id(&caller.tenant_id, file_id, false)
+                    .with_task(&caller.tenant_id, file_id)
                     .await?
                     .filter(|(row, _)| row.link_address.is_some())
                     .ok_or(AgentFileError::NotFound)?;
@@ -307,6 +307,8 @@ pub async fn read_linked_agent_file(
                 )
                 .await
                 .map_err(|error| unknown_file(error.into()))?;
+                super::agent_file_stores::resolve_file_version(handle.transaction(), &row, None)
+                    .await?;
                 build_link_outcome(
                     handle.transaction(),
                     &caller.tenant_id,
@@ -470,7 +472,7 @@ async fn persist_link(
     let fields = persist.fields;
     if let Some(row) = existing {
         let mut active = row.into_active_model();
-        active.agent_id = Set(persist.agent_id);
+        active.agent_id = Set(Some(persist.agent_id));
         active.recorded_for_person_id = Set(Some(persist.sponsor_id));
         active.completed_at = Set(Some(persist.now));
         active.summary = Set(fields.summary);
@@ -490,29 +492,15 @@ async fn persist_link(
         tenant_id: Set(persist.tenant_id),
         space_id: Set(persist.space_id),
         task_id: Set(persist.task_id),
-        agent_id: Set(persist.agent_id),
+        agent_id: Set(Some(persist.agent_id)),
         recorded_for_person_id: Set(Some(persist.sponsor_id)),
         number: Set(persist.number),
         file_name: Set(None),
         summary: Set(fields.summary),
         role: Set(fields.role),
-        text: Set(None),
-        storage_key: Set(None),
-        size: Set(None),
         created_at: Set(persist.now),
         completed_at: Set(Some(persist.now)),
-        refused_at: Set(None),
-        scanned: Set(false),
-        text_storage_key: Set(None),
-        text_size: Set(None),
-        text_lines: Set(None),
-        hidden_runs: Set(None),
-        declared_size: Set(None),
-        received: Set(0),
-        multipart: Set(None),
-        expires_at: Set(None),
-        end_code: Set(None),
-        end_detail: Set(None),
+        latest_version: Set(None),
         link_address: Set(Some(fields.address)),
         link_source: Set(fields.source),
         link_source_kind: Set(fields.source_kind),
@@ -554,11 +542,11 @@ async fn build_link_outcome(
     context: LinkOutcomeContext,
 ) -> Result<AgentFileLinkOutcome, AgentFileError> {
     let names = agent_names(transaction, &[row.space_id]).await?;
-    let agent = agent_name(&names, row.agent_id)?;
+    let agent = agent_name(&names, super::agent_files::file_agent(row.agent_id)?)?;
     let people = link_person_names(transaction, tenant_id, from_ref(&row)).await?;
     let omitted = omitted_fields(&row);
     let version_prompt = row.link_version.is_none().then_some(VERSION_PROMPT);
-    let file = AgentFile::from_row(row, agent, &people)?;
+    let file = AgentFile::from_row(row, None, agent, &people)?;
     Ok(AgentFileLinkOutcome {
         file,
         task_title: context.task_title,

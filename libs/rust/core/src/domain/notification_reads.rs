@@ -937,7 +937,7 @@ async fn load_objects(
             removed_records.insert(id);
         }
     }
-    let ff = saf::Column::RefusedAt.is_null();
+    let ff = saf::Column::CompletedAt.is_not_null();
     let fr = fetch!(
         c,
         saf,

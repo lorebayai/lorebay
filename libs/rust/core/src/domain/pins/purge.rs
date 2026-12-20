@@ -9,7 +9,11 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrai
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::entity::{space, space_pin as pin, space_pin_lock as lock, space_tenant as tenant};
+use crate::domain::tenants::lock_live_job_tenant;
+use crate::entity::{
+    space, space_agent_file_version as version, space_pin as pin, space_pin_lock as lock,
+    space_tenant as tenant,
+};
 use crate::repository::{PinLockRepository, PinRepository};
 
 /// Registers pin and pin-lock purges for deletion and erasure.
@@ -30,6 +34,40 @@ pub fn pin_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
 }
 
 const STEP_ROWS: usize = 250;
+
+pub(in crate::domain) async fn purge_file_version_pins(
+    tx: &DatabaseTransaction,
+    version: &version::Model,
+) -> Result<bool, StorageError> {
+    let tenant = version.tenant_id;
+    let space = version.space_id;
+    lock_live_job_tenant(tx, tenant)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let locks = PinLockRepository(tx);
+    if locks.scope_gone(tenant, space).await? {
+        locks
+            .lock_existing(tenant, space)
+            .await
+            .map_err(anyhow::Error::from)?;
+    } else {
+        // Taking a new lock also waits for a concurrent first pin write.
+        locks
+            .lock(tenant, space)
+            .await
+            .map_err(anyhow::Error::from)?;
+    }
+    let pins = PinRepository(tx);
+    let ids = pins
+        .ids_at_version(space, version.id, STEP_ROWS as u64 + 1)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let processed = pins
+        .purge_matching(space, &ids[..ids.len().min(STEP_ROWS)])
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(processed == ids.len())
+}
 
 #[derive(Clone, Copy)]
 enum Table {

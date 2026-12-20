@@ -45,10 +45,10 @@ use crate::{RequestKinds, ServerWords};
 
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
-    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, FreedBytes, OperationWriteRecord,
-    OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError, SpaceRole, SpaceView,
-    StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind, VendorStrength, WriteAsk,
-    WriteOutcome, WriteSubject, append_write_events, lock_tenant_for_write, require_live_tenant,
+    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole,
+    PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError, SpaceRole, SpaceView, StoreAsk,
+    TargetSpace, TaskKeyword, TenantError, TenantKind, VendorStrength, WriteAsk, WriteOutcome,
+    WriteSubject, append_write_events, lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2205,11 +2205,8 @@ impl Write<'_> {
             .await
     }
 
-    pub(crate) async fn free_bytes(&self, freed: &[FreedBytes]) -> InterfaceResult<()> {
-        self.state
-            .entitlements
-            .free_bytes(self.transaction, freed)
-            .await
+    pub(crate) fn entitlements(&self) -> &dyn Entitlements {
+        self.state.entitlements.as_ref()
     }
 
     pub(crate) fn access(&self) -> OperationAccess<'_> {

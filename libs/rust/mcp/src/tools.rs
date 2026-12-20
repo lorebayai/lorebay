@@ -61,9 +61,9 @@ pub(super) async fn call(
         }
         ToolName::ListFiles => files::list(state, caller, &arguments).await,
         ToolName::GetFile => files::read(state, streams, caller, &arguments).await,
-        ToolName::GetAgentFileUrl => {
-            value(get_agent_file_download(state, caller, &arguments.string("file_id")?).await?)
-        }
+        ToolName::GetAgentFileUrl => value(
+            get_agent_file_download(state, caller, &arguments.string("file_id")?, None).await?,
+        ),
         ToolName::ListKnowledge => knowledge::list(state, caller, &arguments).await,
         ToolName::GetKnowledge => knowledge::read(state, caller, &arguments).await,
         ToolName::ProposeKnowledge => {

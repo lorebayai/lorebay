@@ -40,7 +40,8 @@ async function readFileRoute({ namespace, space, path }: FileRouteParams) {
       call(getSpaceFile, { namespace, space, file: rawPath }),
       readFrameTimeZone(),
     ]);
-    if (file.space.id !== page.space.id || !file.task) notFound();
+    if ("tombstone" in file || file.space.id !== page.space.id || !file.task)
+      notFound();
     const taskFiles = await call(listSpaceFiles, {
       namespace,
       space,
@@ -75,6 +76,7 @@ async function readFileRoute({ namespace, space, path }: FileRouteParams) {
     file: summary.id,
   });
   if (
+    "tombstone" in file ||
     file.space.id !== page.space.id ||
     !file.task ||
     file.link ||

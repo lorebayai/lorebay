@@ -1,7 +1,7 @@
 use axum::{Json, extract::State};
 use lorebay_core::{
-    AgentFileDetail, FileTaskIdentity, SpaceFileFilters, SpaceFileSummary, TaskFileGroup,
-    list_space_files, read_space_file,
+    AgentFileDetail, FileDetailBody, FileTaskIdentity, SpaceFileFilters, SpaceFileSummary,
+    TaskFileGroup, list_space_files, read_space_file,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -123,7 +123,7 @@ impl TryFrom<TaskFileGroup> for FileGroupResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct FileDetailResponse {
+pub(crate) struct LiveFileDetailResponse {
     #[serde(flatten)]
     file: SpaceFileResponse,
     space: TaskSpaceResponse,
@@ -133,7 +133,7 @@ pub(crate) struct FileDetailResponse {
     attached_to: Option<serde_json::Value>,
 }
 
-impl TryFrom<AgentFileDetail> for FileDetailResponse {
+impl TryFrom<AgentFileDetail> for LiveFileDetailResponse {
     type Error = ApiProblem;
     fn try_from(file: AgentFileDetail) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -142,6 +142,34 @@ impl TryFrom<AgentFileDetail> for FileDetailResponse {
             task: file.task.map(Into::into),
             attached_to: file.attached_to,
         })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ErasedVersionResponse {
+    number: u64,
+    tombstone: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum FileDetailResponse {
+    Erased(ErasedVersionResponse),
+    Live(Box<LiveFileDetailResponse>),
+}
+
+impl TryFrom<FileDetailBody> for FileDetailResponse {
+    type Error = ApiProblem;
+
+    fn try_from(body: FileDetailBody) -> Result<Self, Self::Error> {
+        match body {
+            FileDetailBody::Erased(version) => Ok(Self::Erased(ErasedVersionResponse {
+                number: version.number,
+                tombstone: version.tombstone,
+            })),
+            FileDetailBody::Live(detail) => Ok(Self::Live(Box::new((*detail).try_into()?))),
+        }
     }
 }
 
@@ -207,6 +235,7 @@ pub(crate) async fn list<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "A refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "file.version_deleted", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),

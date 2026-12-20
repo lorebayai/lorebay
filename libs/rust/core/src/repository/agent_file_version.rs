@@ -1,0 +1,286 @@
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, FixedOffset};
+use lorebay_storage::{Scope, ScopeKind};
+use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select,
+};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::entity::{
+    space_agent_file as file,
+    space_agent_file_version::{ActiveModel, Column, Entity, Model},
+};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentFileVersionRepository<'a, C> {
+    pub connection: &'a C,
+}
+
+impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
+    pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
+        model.insert(self.connection).await
+    }
+
+    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+        model.update(self.connection).await
+    }
+
+    pub async fn by_id(&self, id: Uuid, lock: bool) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(id);
+        if lock && self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn by_file_and_number(
+        &self,
+        file: Uuid,
+        number: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::FileId.eq(file))
+            .filter(Column::VersionNumber.eq(number))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn latest_for_files(
+        &self,
+        files: &[file::Model],
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        let latest: HashMap<_, _> = files
+            .iter()
+            .filter_map(|file| Some((file.id, file.latest_version?)))
+            .collect();
+        let ids: Vec<_> = latest.keys().copied().collect();
+        let mut result = HashMap::new();
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            let conditions = chunk.iter().fold(Condition::any(), |conditions, id| {
+                conditions.add(
+                    Column::FileId
+                        .eq(*id)
+                        .and(Column::VersionNumber.eq(latest[id])),
+                )
+            });
+            for row in Entity::find()
+                .filter(conditions)
+                .all(self.connection)
+                .await?
+            {
+                result.insert(row.file_id, row);
+            }
+        }
+        Ok(result)
+    }
+
+    pub async fn delete_for_file(&self, file: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.delete_matching(Column::FileId.eq(file)).await
+    }
+
+    pub async fn delete_for_task(&self, task: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.delete_matching(Column::TaskId.eq(task)).await
+    }
+
+    async fn delete_matching(&self, condition: Expr) -> Result<Vec<Model>, DbErr> {
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            Entity::find()
+                .select_only()
+                .column(Column::Id)
+                .filter(condition.clone())
+                .order_by_asc(Column::Id)
+                .lock_exclusive()
+                .into_tuple::<Uuid>()
+                .all(self.connection)
+                .await?;
+        }
+        Entity::delete_many()
+            .filter(condition)
+            .exec_with_returning(self.connection)
+            .await
+    }
+
+    pub async fn delete_ids(&self, ids: Vec<Uuid>) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::Id.is_in(ids))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn lock_ids(&self, ids: Vec<Uuid>) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.all(self.connection).await
+    }
+
+    pub async fn ranged_versions(
+        &self,
+        scope: &Scope,
+        from: Option<Uuid>,
+        to: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        let column = match scope.kind {
+            ScopeKind::Tenant => Column::TenantId,
+            ScopeKind::Space => Column::SpaceId,
+            ScopeKind::Record => Column::TaskId,
+            ScopeKind::File => Column::FileId,
+            ScopeKind::Version => Column::Id,
+            _ => return Ok(Vec::new()),
+        };
+        let mut query = Entity::find()
+            .filter(column.eq(scope.id))
+            .apply_if(from, |query, id| query.filter(Column::Id.gt(id)))
+            .apply_if(to, |query, id| query.filter(Column::Id.lte(id)));
+        if scope.kind == ScopeKind::Version {
+            query = query.filter(Column::ErasedAt.is_null());
+        }
+        query
+            .select_only()
+            .columns([Column::Id, Column::FileId])
+            .order_by_asc(Column::Id)
+            .limit(limit)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn has_children_for_files(&self, files: &[Uuid]) -> Result<HashSet<Uuid>, DbErr> {
+        Ok(Entity::find()
+            .select_only()
+            .column(Column::FileId)
+            .distinct()
+            .filter(Column::FileId.is_in(files.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
+    pub async fn scrub_erased(
+        &self,
+        row: Model,
+        at: DateTime<FixedOffset>,
+        tombstone: String,
+    ) -> Result<(), DbErr> {
+        let mut row = row.into_active_model();
+        row.erased_at = sea_orm::Set(Some(at));
+        row.tombstone = sea_orm::Set(Some(tombstone));
+        row.agent_id = sea_orm::Set(None);
+        row.person_id = sea_orm::Set(None);
+        row.summary = sea_orm::Set(None);
+        row.role = sea_orm::Set(None);
+        row.text = sea_orm::Set(None);
+        row.storage_key = sea_orm::Set(None);
+        row.size = sea_orm::Set(None);
+        row.content_hash = sea_orm::Set(None);
+        row.scanned = sea_orm::Set(None);
+        row.text_storage_key = sea_orm::Set(None);
+        row.text_size = sea_orm::Set(None);
+        row.text_lines = sea_orm::Set(None);
+        row.hidden_runs = sea_orm::Set(None);
+        row.declared_size = sea_orm::Set(None);
+        row.received = sea_orm::Set(None);
+        row.multipart = sea_orm::Set(None);
+        row.expires_at = sea_orm::Set(None);
+        row.created_at = sea_orm::Set(None);
+        row.completed_at = sea_orm::Set(None);
+        row.refused_at = sea_orm::Set(None);
+        row.end_code = sea_orm::Set(None);
+        row.end_detail = sea_orm::Set(None);
+        self.update(row).await?;
+        Ok(())
+    }
+
+    pub async fn expired_store(
+        &self,
+        before: DateTime<FixedOffset>,
+        after: Option<Uuid>,
+    ) -> Result<Option<(Uuid, Uuid, Uuid)>, DbErr> {
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .column(Column::TenantId)
+            .column(Column::FileId)
+            .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
+            .filter(Column::CompletedAt.is_null())
+            .filter(Column::RefusedAt.is_null())
+            .filter(Column::ExpiresAt.lt(before));
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        query
+            .order_by_asc(Column::Id)
+            .into_tuple()
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn try_lock_expired_store(
+        &self,
+        id: Uuid,
+        before: DateTime<FixedOffset>,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find_by_id(id)
+            .filter(Column::CompletedAt.is_null())
+            .filter(Column::RefusedAt.is_null())
+            .filter(Column::ExpiresAt.lt(before));
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
+        } else {
+            query
+        };
+        query.one(self.connection).await
+    }
+
+    pub async fn referenced_locations(&self, locations: Vec<String>) -> Result<Vec<String>, DbErr> {
+        if locations.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<(Option<String>, Option<String>)> = Entity::find()
+            .select_only()
+            .column(Column::StorageKey)
+            .column(Column::TextStorageKey)
+            .filter(
+                Condition::any()
+                    .add(Column::StorageKey.is_in(locations.iter().cloned()))
+                    .add(Column::TextStorageKey.is_in(locations.iter().cloned())),
+            )
+            .filter(Column::RefusedAt.is_null())
+            .into_tuple()
+            .all(self.connection)
+            .await?;
+        let wanted: HashSet<&str> = locations.iter().map(String::as_str).collect();
+        let mut matched = Vec::with_capacity(rows.len());
+        for (storage_key, text_storage_key) in rows {
+            if let Some(storage_key) = storage_key
+                && wanted.contains(storage_key.as_str())
+            {
+                matched.push(storage_key);
+            }
+            if let Some(text_key) = text_storage_key
+                && wanted.contains(text_key.as_str())
+            {
+                matched.push(text_key);
+            }
+        }
+        Ok(matched)
+    }
+}
+
+pub(crate) fn live_versions() -> Select<Entity> {
+    Entity::find()
+        .filter(Column::ErasedAt.is_null())
+        .filter(Column::CompletedAt.is_not_null())
+}

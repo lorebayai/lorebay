@@ -285,7 +285,18 @@ async fn open_file(
         .filter(|task| task.space_id == space.id)
         .ok_or(CommentError::NotFound)?;
     let link = file.link_address.is_some();
-    let versions = if link { Vec::new() } else { vec![(file.id, 1)] };
+    let versions = if link {
+        Vec::new()
+    } else {
+        let row = crate::repository::AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .by_file_and_number(file.id, file.latest_version.ok_or(CommentError::NotFound)?)
+            .await?
+            .filter(|row| row.erased_at.is_none())
+            .ok_or(CommentError::NotFound)?;
+        vec![(row.id, row.version_number.ok_or(CommentError::NotFound)?)]
+    };
     Ok(Record {
         outer_id: task.id,
         id: file.id,
@@ -571,7 +582,9 @@ async fn visible_versions(
         .await
         .map_err(anyhow::Error::from)?
     {
-        if tombstone.cause == ErasureCause::Removal {
+        if tombstone.cause == ErasureCause::Removal
+            && !matches!(record.wire.kind, CommentRecordKind::File)
+        {
             continue;
         }
         if tombstone.scope.kind != ScopeKind::Version {

@@ -45,7 +45,9 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
                 format!("{error}. The server holds {received} bytes."),
             );
         }
-        AgentFileError::StoreEnded | AgentFileError::VersionDeleted => (409, 1, error.to_string()),
+        AgentFileError::StoreEnded | AgentFileError::VersionDeleted { .. } => {
+            (409, 1, error.to_string())
+        }
         AgentFileError::Storage(StorageError::KeysUnavailable { retry_after, .. }) => {
             return Problem::builder()
                 .code(ErrorCode {

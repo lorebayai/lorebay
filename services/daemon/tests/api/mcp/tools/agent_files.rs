@@ -383,7 +383,7 @@ async fn call_get_agent_file_url_returns_address_that_serves_file() {
             &server,
             &reader,
             "get_file_url",
-            json!({"file_id":store["id"]}),
+            json!({"file_id":store["file_id"]}),
             version,
         )
         .await;
@@ -414,7 +414,7 @@ async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
     let task = tasks::create(&server, &agent, SPACE, "Pending file").await;
     let store = register(&server, &agent, &task, 1).await;
     for file_id in [
-        store["id"].clone(),
+        store["file_id"].clone(),
         json!("unknown"),
         json!(file_key(1)),
         json!(task_key(1)),

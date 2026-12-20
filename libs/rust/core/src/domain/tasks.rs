@@ -16,7 +16,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_files::{agent_file_refs, link_person_names};
+use super::agent_file_stores::cleanup_file_versions;
+use super::agent_files::{agent_file_refs, file_agent, link_person_names};
 use super::agent_names::{agent_name, agent_names};
 use super::comments::lock_task_pins_and_comments;
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
@@ -29,6 +30,7 @@ use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
 };
+use super::space_files::FileVisibility;
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
 use super::task_endings::{apply_result, apply_title, clean_task_text};
@@ -54,14 +56,14 @@ use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::PinRepository;
 use crate::repository::{
-    AgentArrivalRepository, AgentFileRepository, CheckpointRepository, CommentRepository,
-    CommentTargetRepository, NamespaceTaskAfter, NamespaceTaskQuery, PersonRequestRepository,
-    RequestAssignmentRepository, SpaceRepository, TaskListFilter, TaskRepository,
-    TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
+    AgentArrivalRepository, AgentFileRepository, AgentFileVersionRepository, CheckpointRepository,
+    CommentRepository, CommentTargetRepository, NamespaceTaskAfter, NamespaceTaskQuery,
+    PersonRequestRepository, RequestAssignmentRepository, SpaceRepository, TaskListFilter,
+    TaskRepository, TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
 };
 use crate::{
-    AgentIdentity, CallContext, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
-    TextSanitizer, Write, WriteOperation,
+    AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibraryState, OperationHandle,
+    TargetKind, TextSanitizer, Write, WriteOperation,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -880,28 +882,25 @@ pub async fn delete_task(
         .at_millis(write.now_millis()?)
         .target(DeletedRecord::Task)
         .build();
-    let deleted = delete_task_source(write.transaction(), &deletion).await?;
+    let deleted = delete_task_source(write.transaction(), write.entitlements(), &deletion).await?;
     write.clear_pending_arrivals_for_task(task.tenant_id, task.id, &deleted.result_requests);
     deletion.record(write).await?;
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);
     for file in deleted.files {
-        if file.completed_at.is_none() && file.refused_at.is_none() {
-            write.settle_store(file.id, None).await?;
-        }
         write.record(
             WriteOperation::DeleteTask,
             &caller.tenant_id,
             vec![agent_file_refs(&file)],
         );
-        schedule_task_file_purge(write.transaction(), &file).await?;
     }
     Ok(())
 }
 
 pub(super) async fn replay_task_deletion(
     tx: &DatabaseTransaction,
+    entitlements: &dyn Entitlements,
     deletion: &RecordDeletion,
 ) -> Result<(), TaskError> {
     let task = TaskRepository::builder()
@@ -912,9 +911,7 @@ pub(super) async fn replay_task_deletion(
     if task.is_some_and(|task| {
         task.tenant_id == deletion.tenant_id && task.space_id == deletion.space_id
     }) {
-        for file in delete_task_source(tx, deletion).await?.files {
-            schedule_task_file_purge(tx, &file).await?;
-        }
+        delete_task_source(tx, entitlements, deletion).await?;
     }
     Ok(())
 }
@@ -928,6 +925,7 @@ struct DeletedTaskSource {
 
 async fn delete_task_source(
     tx: &DatabaseTransaction,
+    entitlements: &dyn Entitlements,
     deletion: &RecordDeletion,
 ) -> Result<DeletedTaskSource, TaskError> {
     let task_id = deletion.id;
@@ -937,29 +935,28 @@ async fn delete_task_source(
     let files_repo = AgentFileRepository::builder().connection(tx).build();
     files_repo.lock_for_task(task_id).await?;
     delete_results_for_task(tx, task_id, stored_time(deletion.at_millis)?).await?;
+    let versions = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .delete_for_task(task_id)
+        .await?;
     let files = files_repo
         .delete_task_agent_files(&task_id.to_string())
         .await?;
     let result_requests = delete_task_records(tx, deletion.tenant_id, task_id).await?;
-    Ok(DeletedTaskSource::builder()
-        .files(files)
-        .result_requests(result_requests)
-        .build())
-}
-
-async fn schedule_task_file_purge(
-    tx: &DatabaseTransaction,
-    file: &agent_file::Model,
-) -> Result<(), TaskError> {
-    super::agent_file_stores::schedule_deleted_file_purge(
+    cleanup_file_versions(
         tx,
-        file,
+        entitlements,
+        &versions,
         PurgeClass::Hour,
         SystemTime::now(),
     )
     .await
     .map_err(anyhow::Error::from)?;
-    Ok(())
+    Ok(DeletedTaskSource::builder()
+        .files(files)
+        .result_requests(result_requests)
+        .build())
 }
 
 async fn delete_task_records(
@@ -1865,10 +1862,16 @@ async fn completed_agent_files(
     }
     let names = agent_names(transaction, from_ref(&task.space_id)).await?;
     let people = link_person_names(transaction, tenant, &rows).await?;
+    let versions = FileVisibility::load(transaction, &rows).await?;
     rows.into_iter()
+        .filter(|row| versions.visible(row))
         .map(|row| {
-            let name = agent_name(&names, row.agent_id)?;
-            AgentFile::from_row(row, name, &people)
+            let version = versions.version(row.id);
+            let name = agent_name(
+                &names,
+                file_agent(version.map_or(row.agent_id, |row| row.agent_id))?,
+            )?;
+            AgentFile::from_row(row, version, name, &people)
         })
         .collect()
 }

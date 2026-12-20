@@ -61,8 +61,8 @@ async fn isolation(fixture: &Fixture) {
         .unwrap();
     let file = register(&fixture.state, &fixture.streams, &agent, &task).await;
     let completed = complete_registered_file(&fixture.state, &fixture.streams, &agent, &file).await;
-    assert_eq!(completed.agent_file.id, file.id);
-    assert_foreign_pins(fixture, &other, &file.id).await;
+    assert_eq!(completed.agent_file.id, file.file_id);
+    assert_foreign_pins(fixture, &other, &file.file_id).await;
     assert_foreign_deletes(fixture, &task, &file.key).await;
     let before = read_task(
         &fixture.state,

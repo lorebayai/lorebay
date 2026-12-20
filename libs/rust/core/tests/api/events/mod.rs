@@ -10,13 +10,13 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, AgentFile, AgentFileError, AllowAll, Allowance, COMMENT_ADDED,
-    COMMENT_DELETED, COMMENT_EDITED, CallContext, Caller, CallerPolicy, CallerResolver, Comment,
-    CommentCall, CommentEdit, CommentError, CommentRecordRef, CommentReplay, CommentTarget,
-    CreatedTask, Event, EventError, EventLog, EventRetentionJob, EventScopes, EventWake,
-    HandlerVersion, LibraryState, LinkAddress, NewAgentFileLink, NewComment,
-    NotificationObjectKind, NotificationReadCandidate, OrgRole, PersonIdentities, Position,
-    RecordRef, Refs, States, TaskError, WriteOperation, add_comment, applied_position,
+    Actor, ActorChannel, ActorKind, AgentFile, AgentFileError, AgentFileStore, AllowAll, Allowance,
+    COMMENT_ADDED, COMMENT_DELETED, COMMENT_EDITED, CallContext, Caller, CallerPolicy,
+    CallerResolver, Comment, CommentCall, CommentEdit, CommentError, CommentRecordRef,
+    CommentReplay, CommentTarget, CreatedTask, Event, EventError, EventLog, EventRetentionJob,
+    EventScopes, EventWake, HandlerVersion, LibraryState, LinkAddress, NewAgentFileLink,
+    NewComment, NotificationObjectKind, NotificationReadCandidate, OrgRole, PersonIdentities,
+    Position, RecordRef, Refs, States, TaskError, WriteOperation, add_comment, applied_position,
     delete_agent_file, delete_comment, delete_task, edit_comment, event_scopes, finish_task,
     head_position, link_agent_file, list_comments, parked_events, prepare_comment_call,
     read_comment_notifications_in, read_events, read_space_file, read_task,
@@ -42,9 +42,11 @@ use self::harness::{
     start_observed, start_observed_with, wait_effects,
 };
 
+use super::agent_file_stores::support::StoresRecorded;
 use super::helpers::{
     Fixture, Gates, RefuseRead, RefuseReadForPerson, SPACE, TestCallerResolver, add_test_comment,
-    org_member, page, state, target, wait_for_events, with_postgres, with_sqlite,
+    complete_registered_file, org_member, page, put, state, target, wait_for_events, with_postgres,
+    with_sqlite,
 };
 
 pub(crate) use self::harness::{WAIT, eventually};
@@ -225,7 +227,9 @@ async fn link_test_file(fixture: &Fixture, task: &CreatedTask) -> AgentFile {
 
 async fn assert_deletion_replay(fixture: &Fixture) {
     let task = fixture.task("Replay deletions").await;
-    let file = link_test_file(fixture, &task).await;
+    let file = store_replay_file(fixture, &task).await;
+    let deliverable = store_replay_file(fixture, &task).await;
+    let entitlements = Arc::new(StoresRecorded::default());
     let state = &fixture.state;
     let person = &fixture.person;
     let tenant = person.tenant_id.parse().unwrap();
@@ -253,7 +257,7 @@ async fn assert_deletion_replay(fixture: &Fixture) {
         .await
         .unwrap();
     let before = head_position(&fixture.database).await.unwrap();
-    replay_deletion_parts(fixture, ScopeKind::File, &file_parts).await;
+    replay_deletion_parts(fixture, ScopeKind::File, &file_parts, entitlements.clone()).await;
     assert!(matches!(
         read_space_file(state, person, SPACE, &file.key).await,
         Err(AgentFileError::NotFound)
@@ -261,12 +265,34 @@ async fn assert_deletion_replay(fixture: &Fixture) {
     read_task(state, person, SPACE, &task.key, None)
         .await
         .unwrap();
-    replay_deletion_parts(fixture, ScopeKind::Record, &task_parts).await;
+    replay_deletion_parts(
+        fixture,
+        ScopeKind::Record,
+        &task_parts,
+        entitlements.clone(),
+    )
+    .await;
     assert!(matches!(
         read_task(state, person, SPACE, &task.key, None).await,
         Err(TaskError::NotFound)
     ));
+    let released: Vec<_> = entitlements
+        .freed
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|row| row.id.to_string())
+        .collect();
+    assert_eq!(released, [file.id, deliverable.id]);
     assert_eq!(head_position(&fixture.database).await.unwrap(), before);
+}
+
+async fn store_replay_file(fixture: &Fixture, task: &CreatedTask) -> AgentFileStore {
+    let store =
+        super::helpers::register(&fixture.state, &fixture.streams, &fixture.agent, task).await;
+    put(fixture, &store, b"result").await;
+    complete_registered_file(&fixture.state, &fixture.streams, &fixture.agent, &store).await;
+    store
 }
 
 async fn deletion_replay_parts(
@@ -284,8 +310,13 @@ async fn deletion_replay_parts(
     parts
 }
 
-async fn replay_deletion_parts(fixture: &Fixture, kind: ScopeKind, parts: &ErasureParts) {
-    let function = record_deletion_purge_functions()
+async fn replay_deletion_parts(
+    fixture: &Fixture,
+    kind: ScopeKind,
+    parts: &ErasureParts,
+    entitlements: Arc<StoresRecorded>,
+) {
+    let function = record_deletion_purge_functions(entitlements)
         .into_iter()
         .find(|f| f.scope_kind() == kind && f.cause() == ErasureCause::Deletion)
         .unwrap();

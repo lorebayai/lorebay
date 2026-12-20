@@ -236,7 +236,7 @@ async fn upload_file_keeps_one_file_when_call_is_resent() {
         json!({"store_id":store["id"], "sent":8}),
     )
     .await;
-    assert_eq!(reported["id"], store["id"]);
+    assert_eq!(reported["id"], store["file_id"]);
 
     let inline = resend(
         &server,

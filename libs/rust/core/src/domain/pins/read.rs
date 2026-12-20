@@ -20,7 +20,8 @@ use super::super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::super::space_access::{READ_ROLES, check_space, read_operation_allowed};
 use super::{PersonRef, Pin, PinError, PinPage, PinTarget, PinTargetKind, PinVersion};
 use crate::entity::{
-    space_agent_file as file, space_knowledge as entry, space_pin as pin, space_task as task,
+    space_agent_file as file, space_agent_file_version as version, space_knowledge as entry,
+    space_pin as pin, space_task as task,
 };
 use crate::repository::PinLockRepository;
 use crate::{
@@ -198,13 +199,12 @@ fn existing_target() -> Expr {
         .and_where(Expr::col((file::Entity, F::Id)).eq(Expr::col((Pins, P::TargetId))))
         .and_where(Expr::col((file::Entity, F::SpaceId)).eq(Expr::col((Pins, P::SpaceId))))
         .and_where(Expr::col((file::Entity, F::TaskId)).eq(Expr::col((Pins, P::OuterId))))
-        .and_where(F::CompletedAt.is_not_null())
-        .and_where(F::RefusedAt.is_null())
         .and_where(F::LinkAddress.is_null().eq(P::TargetKind.eq("file")))
         .and_where(
             F::LinkAddress
                 .is_not_null()
-                .or(Expr::col((file::Entity, F::Id)).eq(Expr::col((Pins, P::VersionId)))),
+                .and(F::CompletedAt.is_not_null())
+                .or(live_pinned_version()),
         )
         .to_owned();
     P::TargetKind
@@ -213,6 +213,25 @@ fn existing_target() -> Expr {
         .or(P::TargetKind
             .is_in(["file", "link"])
             .and(Expr::exists(file_exists)))
+}
+
+fn live_pinned_version() -> Expr {
+    use version::{Column as V, Entity as Versions};
+
+    Expr::exists(
+        Query::select()
+            .column(V::Id)
+            .from(Versions)
+            .and_where(
+                Expr::col((Versions, V::Id)).eq(Expr::col((pin::Entity, pin::Column::VersionId))),
+            )
+            .and_where(
+                Expr::col((Versions, V::FileId)).eq(Expr::col((file::Entity, file::Column::Id))),
+            )
+            .and_where(V::CompletedAt.is_not_null())
+            .and_where(V::ErasedAt.is_null())
+            .to_owned(),
+    )
 }
 
 type PagePin = (i64, pin::Model);
