@@ -28,7 +28,6 @@ use super::person_sign_in::{
 };
 use super::primary_key;
 use super::write::{PreparedWrite, finish_write};
-use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
 use crate::rate_limit::{
@@ -37,6 +36,7 @@ use crate::rate_limit::{
 };
 use crate::repository::account::AccountRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
+use crate::{AuthState, FreshCaller, PersonAccount};
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +57,8 @@ pub(crate) enum DeviceError {
     Database(#[from] DbErr),
     #[error("The request has expired")]
     ExpiredToken,
+    #[error("Sign in again to do this.")]
+    FreshSignInRequired,
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
@@ -231,18 +233,22 @@ pub(crate) async fn read_device_request(
 
 pub(crate) async fn decide_device_request(
     state: &AuthState,
-    account_id: Uuid,
+    person: &PersonAccount,
     input: DeviceVerification,
     decision: DeviceDecision,
     idempotency_key: Option<IdempotencyKey>,
 ) -> Result<(), DeviceError> {
+    if person.cli_tenant_id.is_some() {
+        return Err(DeviceError::FreshSignInRequired);
+    }
+    let account_id = person.account_id;
     let caller = device_decision_caller(state, account_id, &input, decision).await?;
     let (row_id, keyed) =
         device_decision_claim(state, account_id, &input, (decision, idempotency_key)).await?;
     let result = run_device_decision(
         state,
         &caller,
-        (account_id, row_id),
+        (account_id, row_id, FreshCaller::from(person)),
         (&input, decision, keyed.as_ref()),
     )
     .await;
@@ -353,7 +359,7 @@ async fn device_decision_claim(
 async fn run_device_decision(
     state: &AuthState,
     caller: &Caller,
-    (account_id, row_id): (Uuid, Option<Uuid>),
+    (account_id, row_id, browser): (Uuid, Option<Uuid>, FreshCaller),
     (input, decision, keyed): (&DeviceVerification, DeviceDecision, Option<&KeyedWrite>),
 ) -> Result<(), DeviceError> {
     let transaction = state.database.begin_write().await?;
@@ -376,6 +382,12 @@ async fn run_device_decision(
                 Some(Claim::Fresh(run)) => Some(run),
                 _ => None,
             };
+            if !browser
+                .is_fresh_for_cli_code(state, Some(&transaction))
+                .await?
+            {
+                return Err(DeviceError::FreshSignInRequired);
+            }
             precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
             let id =
                 write_device_decision(write, caller, (account_id, row_id), input, decision).await?;

@@ -15,14 +15,13 @@ time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
 username acceptance, refresh and setup-link reads under `sign_in`; code reads
 need no caller. `create_session_route()` supplies Internal `POST /me/sessions`
 for `password`/`hosted`. Hosted sign-in reuses a live session or records an
-outside bearer. First use needs timed `amr` or `auth_time` within 24h past or
-60s ahead. Session list/end method routers mount on both listeners.
-`consent_request_routes()` exports Internal-only consent reads. Hosts mount
-`link_routes()` on both Web API listeners under `short_links`.
+outside bearer. First use needs timed `amr` or `auth_time` within 24h past or 60s ahead.
+Session verification exposes the immutable `Verified.qualifying_sign_in` recorded at password sign-in or mapped from the issuer's first-use claims. Session list/end method routers mount on both listeners.
+`consent_request_routes()` exports Internal-only consent reads. Hosts mount `link_routes()` on both Web API listeners under `short_links`.
 `consent_decision_route()` supplies the consent POST at
 `/namespaces/{namespace}/sign-ins`, separately gated from connection reads.
 `cli_sign_in_routes()` serves Internal `GET`/`POST` device approval at
-`/me/device-requests/{user_code}` behind `cli_sign_in`. `oauth_routes()` serves
+`/me/device-requests/{user_code}` behind `cli_sign_in` for fresh browser sessions. `oauth_routes()` serves
 root OAuth/metadata. Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 `org_role_in`, `active_org_admins_in` and `org_members_in` read the supplied connection: active roles/admins and members' verified addresses/deletion state, tenant-scoped.
@@ -70,10 +69,10 @@ route ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins record
 `last_used_at` hourly and retain `ended_at` and `end_reason` (erasures delete
 them); device decisions write via `CreateCliSignIn`.
 
-OAuth exchange creates an unnamed connection with live per-account/tenant and
-hourly cross-tenant caps (`agent_sign_in_limit`: 25, `agent_sign_in_rate_limit`:
-20). Verified-caller writes claim and replay `Idempotency-Key`; sign-in and
-refresh check only its format. Joins name agents per tenant/sponsor; more agents
+OAuth exchange creates an unnamed connection with live per-account/tenant and hourly cross-tenant caps (`agent_sign_in_limit`: 25, `agent_sign_in_rate_limit`: 20).
+Verified-caller writes claim and replay `Idempotency-Key`. Sign-in and refresh check only its format.
+`claim_fresh_write` takes IDs from the authenticated caller and claims the account's key first. Return a committed receipt after route authorization, without one-time secrets.
+A first execution holds the matching live browser session's row lock through the write. A stale refusal rolls back. Joins name agents per tenant/sponsor; more agents
 or connections need sponsor consent. Link and session bindings are independent
 of Core membership. Connections keep first/last use; `AgentSignInTimers`
 defaults unused, disconnect and retention to 45/90/30 days. Activity resets

@@ -25,6 +25,8 @@ async fn make_hosted(scenario: impl AsyncFnOnce(&IdentityDriver) -> Result<()>) 
             ClaimsConfig::builder()
                 .session("platform_session")
                 .amr("authentication")
+                .fresh_methods(vec!["social".to_owned()])
+                .fresh_auth_time(true)
                 .build(),
             None,
         )

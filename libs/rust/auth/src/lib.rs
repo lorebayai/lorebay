@@ -31,6 +31,7 @@ pub use domain::{
     users::{UsersFileAccountMap, UsersFileAccounts},
 };
 
+pub use fresh_sign_in::{FreshCaller, FreshClaim, FreshWrite};
 pub use hosted::{
     AddOrgPersonError, CreateOrgError, CreatedOrg, InviteOrgPersonError, NewOrg,
     OrgPersonInvitation, OrgPersonJoin, add_org_person, create_org, create_org_in_write,
@@ -74,6 +75,7 @@ mod domain;
     reason = "sea-orm-cli emits column enums in database column order"
 )]
 mod entity;
+mod fresh_sign_in;
 mod hosted;
 mod inbound;
 mod jobs;

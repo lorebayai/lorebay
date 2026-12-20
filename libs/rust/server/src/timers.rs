@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use lorebay_config::{ConfigDiagnostic, DiagnosticLevel, FieldPresence, SectionsError};
+use lorebay_config::{
+    ConfigDiagnostic, DiagnosticLevel, FieldPresence, SectionsError, parse_whole_duration,
+};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -190,21 +192,8 @@ fn invalid_retention_diagnostic(reason: &str) -> ConfigDiagnostic {
 }
 
 fn parse_duration(value: &str) -> Result<Duration, &'static str> {
-    let parsed = value
-        .get(..value.len().saturating_sub(1))
-        .filter(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
-        .and_then(|number| number.parse::<u64>().ok());
-    let unit = match value.as_bytes().last() {
-        Some(b's') => 1,
-        Some(b'm') => 60,
-        Some(b'h') => 3600,
-        Some(b'd') => 86400,
-        _ => 0,
-    };
-    parsed
-        .and_then(|number| number.checked_mul(unit))
-        .filter(|seconds| (1..=MAX_SECONDS).contains(seconds))
-        .map(Duration::from_secs)
+    parse_whole_duration(value)
+        .filter(|duration| (1..=MAX_SECONDS).contains(&duration.as_secs()))
         .ok_or("expected a whole duration from 1s to 3650d")
 }
 

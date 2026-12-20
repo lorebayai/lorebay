@@ -15,6 +15,7 @@ use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
 use crate::domain::stored::{stored_id, stored_time, truncate_hour, wire_time};
 use crate::domain::token::{Claims, TokenKind};
+use crate::entity::session;
 use crate::oidc_verifier::OutsideToken;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::session::SessionRepository;
@@ -43,10 +44,25 @@ pub struct Verified {
     pub session: String,
     /// How the session was signed in.
     pub method: String,
+    /// The session's immutable qualifying sign-in, when recorded.
+    #[builder(default = None)]
+    pub qualifying_sign_in: Option<QualifyingSignIn>,
     /// The bases the token is good for: a local token's `aud`; for an outside token, the API base once its own audience matched config.
     pub audiences: Vec<String>,
     /// The tenant the sign-in is bound to; none for a browser session.
     pub tenant: Option<String>,
+}
+
+/// When the session's qualifying first-factor sign-in occurred.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+pub struct QualifyingSignIn {
+    pub at: DateTime<Utc>,
+}
+
+fn qualifying_sign_in(session: &session::Model) -> Option<QualifyingSignIn> {
+    session
+        .qualifying_signed_in_at
+        .map(|at| QualifyingSignIn { at: at.to_utc() })
 }
 
 /// Requires `Database`, `DatabaseConnection`, `Arc<Identity>` and `Arc<dyn Clock>` in `Parts`.
@@ -156,6 +172,7 @@ async fn verify_outside_session(
             .expires_at(Some(token.expires_at))
             .account(account.to_string())
             .session(session.id.to_string())
+            .qualifying_sign_in(qualifying_sign_in(&session))
             .method(session.method)
             .audiences(vec![parts.identity.tokens.issuer().to_owned()])
             .tenant(None)
@@ -269,6 +286,7 @@ async fn verify_browser_session(
         )
         .account(session.account_id.to_string())
         .session(session.id.to_string())
+        .qualifying_sign_in(qualifying_sign_in(&session))
         .method(session.method)
         .audiences(claims.aud)
         .tenant(None)

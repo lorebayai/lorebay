@@ -269,8 +269,8 @@ async fn insert_password_session(
             end_reason: Set(None),
             second_step_passed_at: Set(None),
             outside_session: Set(None),
-            qualifying_signed_in_at: Set(signed_in_at),
-            qualifying_method: Set("password".to_owned()),
+            qualifying_signed_in_at: Set(Some(signed_in_at)),
+            qualifying_method: Set(Some("password".to_owned())),
             refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),
         })
         .await?;

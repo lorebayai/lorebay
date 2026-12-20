@@ -55,12 +55,12 @@ use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
     PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, UNVERIFIED, agent_sign_in, aligned_now,
     approved_device_code, assert_agent_ended, assert_agent_ended_detail, assert_cli_ended,
-    assert_cli_ended_http, assert_personal_access, auth_json, auth_request,
-    auth_request_with_headers, cli_sign_in, create_browser_session, decode_claims_payload,
-    default_bases, future_org_id, hold_row, join_agent_setup, load_users_into, past_org_id,
-    person_id_in, read_sign_in_request, register_and_authorize, resolve_agent, response_json,
-    timers_with_retention, token, token_sid, token_sub, until, verify_token,
-    wait_for_database_lock_waiters, with_database,
+    assert_cli_ended_http, assert_device_code_requires_fresh_sign_in, assert_personal_access,
+    auth_json, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
+    decode_claims_payload, default_bases, future_org_id, hold_row, join_agent_setup,
+    load_users_into, past_org_id, pending_device_code, person_id_in, read_sign_in_request,
+    register_and_authorize, resolve_agent, response_json, timers_with_retention, token, token_sid,
+    token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -78,7 +78,10 @@ async fn org_free_person_reaches_me_routes_and_gets_not_found_on_foreign_namespa
         let store = Arc::new(identity_fixture::FakeHostedStore::new(issuer.url.clone()));
         harness.configure(lorebay_auth::Config::builder()
             .hash_key(lorebay_types::Secret::from("0".repeat(64))).sign_up(lorebay_auth::SignUpMode::Open)
-            .issuers(vec![issuer.config(lorebay_auth::ClaimsConfig::default())]).build(), store.clone(), vec![]).await?;
+            .issuers(vec![issuer.config(lorebay_auth::ClaimsConfig::builder()
+                .fresh_methods(vec!["password".to_owned()])
+                .fresh_auth_time(true)
+                .build())]).build(), store.clone(), vec![]).await?;
         store.bind(AccountInbound::new(harness.state.clone()))?;
         let created = store.request("create", json!({"username":"carol","email":"carol@example.com","password":"test-password"})).await?;
         for bootstrap in [true, false] {
@@ -1150,6 +1153,51 @@ async fn assert_bound_org_token(state: &AuthState, jwt: &str, org_a: Uuid) -> Re
 }
 
 #[tokio::test]
+async fn cli_code_page_takes_only_a_recent_browser_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (mut auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        auth.config.cli_code_sign_in_within = Duration::from_secs(300);
+
+        let session = create_browser_session(&auth, "alice").await?;
+        harness
+            .clock
+            .set(harness.clock.now() + Duration::from_secs(301));
+        let (path, _) = pending_device_code(&auth).await?;
+        assert_device_code_requires_fresh_sign_in(&auth, &path, token(&session)?, "org-a").await?;
+
+        let refresh = session["refresh_token"]
+            .as_str()
+            .context("missing refresh token")?;
+        let renewed =
+            response_json(refresh_web_response(&auth, refresh).await?, StatusCode::OK).await?;
+        assert_device_code_requires_fresh_sign_in(&auth, &path, token(&renewed)?, "org-a").await?;
+
+        let fresh = create_browser_session(&auth, "alice").await?;
+        auth_json(
+            &auth,
+            (Method::GET, &path),
+            Value::Null,
+            Some(token(&fresh)?),
+            StatusCode::OK,
+        )
+        .await?;
+        auth_json(
+            &auth,
+            (Method::POST, &path),
+            json!({"decision":"confirm","namespace":"org-a"}),
+            Some(token(&fresh)?),
+            StatusCode::OK,
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn cli_and_device_sign_ins_preserve_bound_org() -> Result<()> {
     with_database(async |db| {
         let org_a = past_org_id(1);
@@ -1164,7 +1212,8 @@ async fn cli_and_device_sign_ins_preserve_bound_org() -> Result<()> {
         let cli_refresh = cli["refresh_token"]
             .as_str()
             .context("missing cli refresh_token")?;
-        let device_code = approved_device_code(&_auth_a, cli_token).await?;
+        let browser = create_browser_session(&_auth_a, "alice").await?;
+        let device_code = approved_device_code(&_auth_a, token(&browser)?, Some(cli_token)).await?;
 
         assert_bound_org_token(&auth_b, cli_token, org_a).await?;
         let verified = verify_token(&parts_b, cli_token)

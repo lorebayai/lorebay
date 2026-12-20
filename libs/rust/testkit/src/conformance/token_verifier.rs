@@ -326,7 +326,8 @@ macro_rules! __token_shared_scenarios {
             let mut claims = driver.claims("bob", "password").await?;
             claims[driver.amr_claim()] = json!([
                 {"method": "otp", "timestamp": driver.now().timestamp() - 5},
-                {"method": "social", "timestamp": driver.now().timestamp() - 10}
+                {"method": "social", "timestamp": driver.now().timestamp() - 10},
+                {"method": "social", "timestamp": driver.now().timestamp() - 30}
             ]);
             let bearer = driver.sign_outside(&claims)?;
             let (first, repeat) = ::tokio::join!(
@@ -344,13 +345,28 @@ macro_rules! __token_shared_scenarios {
             assert_eq!(first["session"]["new_device"], true);
             assert_eq!(
                 first["session"]["signed_in_at"],
-                driver.time_json(driver.now().timestamp() - 10)?
+                driver.time_json(driver.now().timestamp() - 30)?
             );
-            let account =
-                Uuid::parse_str(&driver.verify(&bearer).await?.context("recorded")?.account)?;
+            let verified = driver.verify(&bearer).await?.context("recorded")?;
+            assert_eq!(
+                verified.qualifying_sign_in.context("qualifying sign-in")?.at.timestamp(),
+                driver.now().timestamp() - 10
+            );
+            let account = Uuid::parse_str(&verified.account)?;
             driver.assert_account_event("account.signed_in", "CreateSession", account,
                 json!({"first_sign_in": true, "new_browser": false, "browser": "chrome", "system": "linux"}));
-            check_hosted_devices(driver, &bearer, account).await
+            check_hosted_devices(driver, &bearer, account).await?;
+            for amr in [
+                json!(["social", "recovery"]),
+                json!([{"method": "social", "timestamp": driver.now().timestamp() + 30}]),
+            ] {
+                let mut claims = driver.claims("bob", "password").await?;
+                claims[driver.amr_claim()] = amr;
+                let bearer = driver.sign_outside(&claims)?;
+                driver.record(&bearer, driver.device()).await?;
+                assert!(driver.verify(&bearer).await?.context("recorded")?.qualifying_sign_in.is_none());
+            }
+            Ok(())
         }
 
         async fn check_hosted_devices(

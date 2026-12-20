@@ -68,7 +68,8 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `org.bootstrap` | `true` | Off refuses a users file |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `identity.hash_key` | Required | 64 lowercase hex characters; generate once, share across processes, refused if missing |
-| `identity.issuers` | `[]` | Outside issuers: `issuer`, `jwks_uri`, `audience`, `claims.session` (`sid`), `claims.amr` (`amr`), `emails_verified` (`false`); HTTPS, or HTTP on loopback. `emails_verified` counts `email` as verified in a token with no `email_verified` claim. Turn it on only when every token the server accepts from that issuer without the claim carries an address confirmed at that moment: after a sign-in, a refresh or a change of address, and for every way of signing in the issuer has on. A vouched address also opens the account that already holds it, before the sign-up policy runs |
+| `identity.issuers` | `[]` | Outside issuers use `issuer`, `jwks_uri`, `audience`, `claims.session` (`sid`), `claims.amr` (`amr`), and `emails_verified` (`false`), over HTTPS or loopback HTTP. Enable `emails_verified` only if every accepted token without the claim carries an address confirmed at that moment, including after refresh or a change of address and across every supported sign-in method. A vouched address can open an existing account before sign-up policy runs. Set `claims.fresh_methods` (default `[]`) to issuer-documented first-factor names. Enable `claims.fresh_auth_time` (default `false`) only if the issuer documents `auth_time` as the sign-in time for string methods. The server rejects empty names, names longer than 64 bytes, and any case of `agent_sign_in`, `anonymous`, `cli_sign_in`, `email_change`, `email_link`, `email_otp`, `invite`, `magiclink`, `mca`, `mfa`, `otp`, `recovery`, `refresh`, `sms`, `token_refresh`, and `totp`. It also rejects `fresh_auth_time` without any methods. |
+| `identity.fresh_sign_in_for`, `identity.cli_code_sign_in_within` | `0s`, `12h` | Whole durations with `s`, `m`, `h` or `d`. The write window accepts `0s` through `3650d` and the CLI code window accepts `1s` through `3650d`. The boundary age counts and future times are refused. At zero, a write that asks for freshness refuses first executions. |
 | `identity.sign_up` | `invite_only` | `open`, `invite_only`, `allowlist` or `closed`; a users file offers no sign-up |
 | `identity.access_token_lifetime_seconds`, `identity.refresh_token_lifetime_seconds` | `900`, `2592000` | 1..315360000 seconds each |
 | `identity.registration_rate_limit`, `identity.registration_rate_window_seconds` | `10`, `3600` | Positive attempts and window seconds |
@@ -96,5 +97,4 @@ Rate limits group IPv4 peers and IPv6 /64s; untrusted proxies share a budget.
 Logs omit config and credentials. Startup creates the data directory as
 `0700`; default-path local storage adds `blobs/` as `0700`. New SQLite files
 use `0600`; existing modes don't change. `keys` unwraps the DB token-signing
-key (loss refuses start until that key's row is deleted). Keys are `0600`;
-readers can forge. Stop and back up the data directory.
+key (loss refuses start until that key's row is deleted). Keys are `0600`; readers can forge. Stop and back up the data directory.

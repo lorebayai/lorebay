@@ -39,7 +39,7 @@ pub struct Process {
 }
 
 impl Process {
-    pub async fn start(backend: DbBackend, issuer: Value) -> Result<Self> {
+    pub async fn start(backend: DbBackend, issuer: Value, fresh_sign_in_for: &str) -> Result<Self> {
         let executable = ensure_example_built()?;
         let directory = TempDir::new()?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -66,6 +66,7 @@ impl Process {
             "bases":{"web":public}, "data_directory":directory.path().join("data"),
             "database_url":database_url, "org":{"bootstrap":false},
             "identity":{"hash_key":TEST_HASH_KEY, "sign_up":"open", "issuers":[issuer],
+                "fresh_sign_in_for":fresh_sign_in_for,
                 "registration_rate_limit":AUTH_REQUESTS_PER_WINDOW,
                 "device_rate_limit":AUTH_REQUESTS_PER_WINDOW,
                 "device_verification_rate_limit":AUTH_REQUESTS_PER_WINDOW}}))?,

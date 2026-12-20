@@ -1,3 +1,5 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use anyhow::{Context as _, Result, ensure};
 use lorebay_testkit::two_tenants;
 use lorebay_testkit::{
@@ -13,11 +15,15 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::reference_host::{
-    DEVICE, body, caller_token, foreign_person, namespace, start, start_with_provider,
-    start_with_sign_up,
+    DEVICE, body, caller_token, foreign_person, namespace, start, start_with_fresh_sign_in,
+    start_with_provider, start_with_sign_up,
 };
 
-const EXPECTED_HOST_ROUTES: &[&str] = &["POST /v1/ref/orgs", "POST /v1/ref/orgs/{org}/people"];
+const EXPECTED_HOST_ROUTES: &[&str] = &[
+    "POST /v1/ref/orgs",
+    "POST /v1/ref/orgs/{org}/people",
+    "POST /v1/ref/vendor-keys",
+];
 
 lorebay_testkit::isolation_sweep!(start, assert_host_cases_complete);
 
@@ -26,6 +32,93 @@ fn assert_host_cases_complete(ledger: &Ledger) -> Result<()> {
         ensure!(ledger.contains(*key), "missing host route: {key}");
     }
     Ok(())
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sign-in sequence exercises first writes and replays under the same key"
+)]
+async fn operation_needing_a_fresh_sign_in_refuses_an_old_one() -> Result<()> {
+    let config = TestConfig::from_environment(NamespaceMode::PersonalOnly);
+    let (server, sign) = start_with_fresh_sign_in(config).await?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let subject = Uuid::now_v7();
+    let original_sid = Uuid::now_v7();
+    let old = sign((subject, original_sid), now - 3600)?;
+    let register = |token: &TokenHandle| {
+        server
+            .request(Method::POST, "/v1/me/sessions", Some(token))
+            .header("Lorebay-Device", DEVICE)
+            .json(&json!({"method":"hosted"}))
+            .send()
+    };
+    let write = |token: &TokenHandle, key: &str, label: &str| {
+        server
+            .request(Method::POST, "/v1/ref/vendor-keys", Some(token))
+            .header("Idempotency-Key", key)
+            .json(&json!({"label":label}))
+            .send()
+    };
+
+    body(register(&old).await?, StatusCode::CREATED).await?;
+    let key = Uuid::now_v7().to_string();
+    let refusal = body(write(&old, &key, "Reports").await?, StatusCode::FORBIDDEN).await?;
+    assert_eq!(refusal["code"], "session.fresh_sign_in_required");
+    assert_eq!(refusal["exit_code"], 5);
+    let renewed = sign((subject, original_sid), now)?;
+    body(register(&renewed).await?, StatusCode::OK).await?;
+    problem(
+        write(&renewed, &key, "Reports").await?,
+        StatusCode::FORBIDDEN,
+        "session.fresh_sign_in_required",
+    )
+    .await?;
+
+    let fresh = sign((subject, Uuid::now_v7()), now)?;
+    body(register(&fresh).await?, StatusCode::CREATED).await?;
+    let (first, repeat) = tokio::try_join!(
+        write(&fresh, &key, "Reports"),
+        write(&fresh, &key, "Reports"),
+    )?;
+    let first = body(first, StatusCode::OK).await?;
+    assert_eq!(first["outcome"], "done");
+    assert_eq!(body(repeat, StatusCode::OK).await?, first);
+    problem(
+        write(&fresh, &key, "Exports").await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency.key_reused",
+    )
+    .await?;
+    assert_eq!(
+        body(write(&old, &key, "Reports").await?, StatusCode::OK).await?,
+        first
+    );
+
+    body(
+        server
+            .request(Method::DELETE, "/v1/sign-in", Some(&fresh))
+            .send()
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let next_key = Uuid::now_v7().to_string();
+    problem(
+        write(&fresh, &next_key, "Reports").await?,
+        StatusCode::UNAUTHORIZED,
+        "session.ended",
+    )
+    .await?;
+    let replacement = sign((subject, Uuid::now_v7()), now)?;
+    body(register(&replacement).await?, StatusCode::CREATED).await?;
+    let second = body(
+        write(&replacement, &next_key, "Reports").await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_ne!(text(&second, "id")?, text(&first, "id")?);
+    server.finish().await
 }
 
 #[tokio::test]

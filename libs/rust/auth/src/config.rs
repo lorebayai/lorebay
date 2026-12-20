@@ -1,7 +1,10 @@
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::time::Duration;
 
-use lorebay_config::{ConfigDiagnostic, DiagnosticLevel, FieldPresence, SectionsError};
+use lorebay_config::{
+    ConfigDiagnostic, DiagnosticLevel, FieldPresence, SectionsError, parse_whole_duration,
+};
 use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
 use serde_json::Value;
@@ -13,7 +16,7 @@ use crate::SignUpMode;
 /// The server config's `identity` section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(from = "RawConfig")]
+#[serde(try_from = "RawConfig")]
 pub struct Config {
     /// Required shared HMAC key: 64 lowercase hexadecimal characters.
     #[builder(default = None)]
@@ -60,6 +63,12 @@ pub struct Config {
     /// Device verification rate window in seconds.
     #[builder(default = DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS)]
     pub device_verification_rate_window_seconds: u64,
+    /// Maximum age of a qualifying sign-in for a write that asks for one. Zero disables the time window.
+    #[builder(default = Duration::ZERO)]
+    pub fresh_sign_in_for: Duration,
+    /// Maximum age of a qualifying browser sign-in that can read or decide a CLI device request.
+    #[builder(default = DEFAULT_CLI_CODE_SIGN_IN_WITHIN)]
+    pub cli_code_sign_in_within: Duration,
     /// Who may make an account: `open`, `invite_only`, `allowlist` or `closed`.
     #[builder(default = SignUpMode::InviteOnly)]
     pub sign_up: SignUpMode,
@@ -110,6 +119,12 @@ pub struct ClaimsConfig {
     /// The claim holding `amr`: strings, or objects with `method` and `timestamp`.
     #[builder(default = "amr".to_owned())]
     pub amr: String,
+    /// The issuer's documented first-factor method names.
+    #[builder(default = Vec::new())]
+    pub fresh_methods: Vec<String>,
+    /// Whether the issuer documents `auth_time` as the sign-in time for string methods.
+    #[builder(default = false)]
+    pub fresh_auth_time: bool,
 }
 
 impl Config {
@@ -122,6 +137,8 @@ impl Config {
                 reason: "a shared key of 64 lowercase hexadecimal characters is required".into(),
             });
         }
+        FRESH_SIGN_IN_FOR.check(Some(self.fresh_sign_in_for))?;
+        CLI_CODE_SIGN_IN_WITHIN.check(Some(self.cli_code_sign_in_within))?;
 
         let mut issuers = HashSet::new();
         for (index, issuer) in self.issuers.iter().enumerate() {
@@ -144,6 +161,10 @@ impl Config {
                     return Err(invalid(field, "must be nonempty"));
                 }
             }
+            issuer
+                .claims
+                .validate_fresh_methods()
+                .map_err(|reason| invalid("claims.fresh_methods", reason))?;
             if !issuers.insert(issuer.issuer.as_str()) {
                 return Err(invalid("issuer", "must be unique among outside issuers"));
             }
@@ -190,6 +211,24 @@ impl Default for ClaimsConfig {
     }
 }
 
+impl ClaimsConfig {
+    fn validate_fresh_methods(&self) -> Result<(), &'static str> {
+        if self.fresh_auth_time && self.fresh_methods.is_empty() {
+            return Err("must list methods when fresh_auth_time is enabled");
+        }
+        if self.fresh_methods.iter().any(|name| {
+            name.is_empty()
+                || name.len() > 64
+                || NONQUALIFYING_METHODS
+                    .iter()
+                    .any(|excluded| name.eq_ignore_ascii_case(excluded))
+        }) {
+            return Err("must name only qualifying first-factor methods of 1 to 64 bytes");
+        }
+        Ok(())
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self::builder().build()
@@ -212,6 +251,67 @@ const DEFAULT_DEVICE_RATE_LIMIT: u32 = 10;
 const DEFAULT_DEVICE_RATE_WINDOW_SECONDS: u64 = 60;
 const DEFAULT_DEVICE_VERIFICATION_RATE_LIMIT: u32 = 10;
 const DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS: u64 = 60;
+const DEFAULT_CLI_CODE_SIGN_IN_WITHIN: Duration = Duration::from_secs(12 * 3600);
+const MAX_SIGN_IN_WINDOW: Duration = Duration::from_secs(3650 * 86400);
+const NONQUALIFYING_METHODS: &[&str] = &[
+    "agent_sign_in",
+    "anonymous",
+    "cli_sign_in",
+    "email_change",
+    "email_link",
+    "email_otp",
+    "invite",
+    "magiclink",
+    "mca",
+    "mfa",
+    "otp",
+    "recovery",
+    "refresh",
+    "sms",
+    "token_refresh",
+    "totp",
+];
+const FRESH_SIGN_IN_FOR: SignInWindow = SignInWindow {
+    key: "identity.fresh_sign_in_for",
+    minimum: Duration::ZERO,
+    default: Duration::ZERO,
+};
+const CLI_CODE_SIGN_IN_WITHIN: SignInWindow = SignInWindow {
+    key: "identity.cli_code_sign_in_within",
+    minimum: Duration::from_secs(1),
+    default: DEFAULT_CLI_CODE_SIGN_IN_WITHIN,
+};
+
+struct SignInWindow {
+    key: &'static str,
+    minimum: Duration,
+    default: Duration,
+}
+
+impl SignInWindow {
+    fn parse(&self, raw: FieldPresence) -> Result<Duration, SectionsError> {
+        match raw {
+            FieldPresence::Absent => Ok(self.default),
+            FieldPresence::Present(value) => {
+                self.check(value.as_str().and_then(parse_whole_duration))
+            }
+        }
+    }
+
+    fn check(&self, duration: Option<Duration>) -> Result<Duration, SectionsError> {
+        duration
+            .filter(|value| {
+                value.subsec_nanos() == 0 && (self.minimum..=MAX_SIGN_IN_WINDOW).contains(value)
+            })
+            .ok_or_else(|| SectionsError::Invalid {
+                key: self.key.into(),
+                reason: format!(
+                    "expected a whole duration from {}s to 3650d",
+                    self.minimum.as_secs()
+                ),
+            })
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -232,6 +332,8 @@ struct RawConfig {
     device_rate_window_seconds: u64,
     device_verification_rate_limit: u32,
     device_verification_rate_window_seconds: u64,
+    fresh_sign_in_for: FieldPresence,
+    cli_code_sign_in_within: FieldPresence,
     sign_up: SignUpMode,
     issuers: Vec<IssuerConfig>,
     agent_sign_in_limit: FieldPresence,
@@ -257,6 +359,8 @@ impl Default for RawConfig {
             device_rate_window_seconds: base.device_rate_window_seconds,
             device_verification_rate_limit: base.device_verification_rate_limit,
             device_verification_rate_window_seconds: base.device_verification_rate_window_seconds,
+            fresh_sign_in_for: FieldPresence::Absent,
+            cli_code_sign_in_within: FieldPresence::Absent,
             sign_up: base.sign_up,
             issuers: base.issuers,
             agent_sign_in_limit: FieldPresence::Absent,
@@ -265,8 +369,10 @@ impl Default for RawConfig {
     }
 }
 
-impl From<RawConfig> for Config {
-    fn from(raw: RawConfig) -> Self {
+impl TryFrom<RawConfig> for Config {
+    type Error = SectionsError;
+
+    fn try_from(raw: RawConfig) -> Result<Self, Self::Error> {
         let mut diagnostics = Vec::new();
         let agent_sign_in_limit = parse_positive_u32(
             "identity.agent_sign_in_limit",
@@ -280,7 +386,7 @@ impl From<RawConfig> for Config {
             DEFAULT_AGENT_SIGN_IN_RATE_LIMIT,
             &mut diagnostics,
         );
-        Self {
+        Ok(Self {
             hash_key: raw.hash_key,
             registration_rate_limit: raw.registration_rate_limit,
             registration_rate_window_seconds: raw.registration_rate_window_seconds,
@@ -296,13 +402,15 @@ impl From<RawConfig> for Config {
             device_rate_window_seconds: raw.device_rate_window_seconds,
             device_verification_rate_limit: raw.device_verification_rate_limit,
             device_verification_rate_window_seconds: raw.device_verification_rate_window_seconds,
+            fresh_sign_in_for: FRESH_SIGN_IN_FOR.parse(raw.fresh_sign_in_for)?,
+            cli_code_sign_in_within: CLI_CODE_SIGN_IN_WITHIN.parse(raw.cli_code_sign_in_within)?,
             sign_up: raw.sign_up,
             issuers: raw.issuers,
             agent_sign_in_limit,
             agent_sign_in_rate_limit,
             diagnostics,
             loaded_from_serde: true,
-        }
+        })
     }
 }
 

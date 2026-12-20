@@ -11,8 +11,9 @@ use tokio::time::sleep;
 use url::Url;
 
 use api_helpers::{
-    SECOND_LOOPBACK, Server, TEST_PASSWORD, api, assert_problem, create_space, namespace_path,
-    namespace_space_path, oauth, request, wait_for_postgres_locks,
+    DEVICE_A, SECOND_LOOPBACK, Server, TEST_PASSWORD, api, assert_problem,
+    create_password_session_ok, create_space, namespace_path, namespace_space_path, oauth, request,
+    wait_for_postgres_locks,
 };
 
 const CLI_CLIENT: &str = "lorebay-cli";
@@ -58,7 +59,7 @@ async fn request_device_code_returns_user_code_and_verification_address() {
             .all(|byte| b"BCDFGHJKLMNPQRSTVWXZ".contains(&byte))
     );
     assert!(body["device_code"].as_str().unwrap().len() >= 43);
-    let person = server.tokens().await;
+    let person = create_password_session_ok(&server, DEVICE_A).await;
     let response = read(&server, &code.replace('-', "").to_lowercase(), &person).await;
     assert_eq!(response.status(), StatusCode::OK);
     let details = response.json::<Value>().await.unwrap();
@@ -96,7 +97,7 @@ async fn request_device_code_fails_when_client_is_not_cli() {
         "unauthorized_client",
     )
     .await;
-    let person = server.tokens().await;
+    let person = create_password_session_ok(&server, DEVICE_A).await;
     assert_decision(
         decide(&server, &codes, &person, "confirm", Some("team")).await,
         "confirm",
@@ -186,14 +187,15 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         "authorization_pending",
     )
     .await;
-    let person = server.tokens().await;
+    let person = create_password_session_ok(&server, DEVICE_A).await;
     let user_code = codes["user_code"].as_str().unwrap();
+    let cli = server.tokens().await;
     let public_read = server
         .json(
             Method::GET,
             &api(&format!("/me/device-requests/{user_code}")),
             Value::Null,
-            Some(token(&person)),
+            Some(token(&cli)),
         )
         .await;
     assert_problem(public_read, StatusCode::NOT_FOUND, "not_found.generic").await;
@@ -278,7 +280,7 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
     )
     .await;
     assert_eq!(
-        server.log_out(Some(token(&person))).await.status(),
+        server.log_out(Some(token(&cli))).await.status(),
         StatusCode::OK
     );
     sleep(Duration::from_millis(1100)).await;
@@ -289,9 +291,9 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         (second, first)
     };
     assert_error(refused, "invalid_grant").await;
-    assert_cli_sign_in(&server, accepted, &person).await;
+    assert_cli_sign_in(&server, accepted, &cli).await;
     assert_error(exchange(&server, CLI_CLIENT, &codes).await, "invalid_grant").await;
-    assert_keyed_device_decision(&server, &server.tokens().await).await;
+    assert_keyed_device_decision(&server, &person).await;
     server.stop().await;
 }
 
@@ -299,7 +301,7 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
 async fn exchange_device_code_fails_when_person_declined() {
     let server = Server::start().await;
     let codes = codes(&server).await;
-    let person = server.tokens().await;
+    let person = create_password_session_ok(&server, DEVICE_A).await;
     assert_decision(
         decide(&server, &codes, &person, "decline", None).await,
         "decline",
@@ -323,7 +325,7 @@ async fn exchange_device_code_fails_when_request_is_expired() {
         .expire_oauth_credential("device_sign_in_request", "expires_at")
         .await;
     assert_error(exchange(&server, CLI_CLIENT, &codes).await, "expired_token").await;
-    let person = server.tokens().await;
+    let person = create_password_session_ok(&server, DEVICE_A).await;
     assert_problem(
         read(&server, codes["user_code"].as_str().unwrap(), &person).await,
         StatusCode::NOT_FOUND,
@@ -363,7 +365,7 @@ async fn read_device_request_fails_when_user_code_is_unknown() {
         config["identity"]["device_verification_rate_window_seconds"] = json!(1);
     })
     .await;
-    let person = server.tokens().await;
+    let person = create_password_session_ok(&server, DEVICE_A).await;
     assert_wrong_code_limits(&server, &person).await;
     assert_decided_and_lapsed_codes_count(&server, &person).await;
     server.stop().await;
@@ -655,7 +657,7 @@ async fn contended_exchange(server: &Server, codes: &Value) -> (Response, Respon
 #[tokio::test]
 async fn exchange_codes_fails_when_person_was_removed_from_users_file() {
     let server = Server::start().await;
-    let person = server.tokens().await;
+    let person = create_password_session_ok(&server, DEVICE_A).await;
     let agent_client = server.register_client("Pending agent").await;
     let agent_code = server.approve_code(&agent_client).await;
     let device = codes(&server).await;
@@ -715,6 +717,7 @@ async fn assert_keyed_device_decision(server: &Server, person: &Value) {
     .await;
     let response = exchange(server, CLI_CLIENT, &device).await;
     assert_eq!(response.status(), StatusCode::OK);
+    let cli: Value = response.json().await.unwrap();
     assert_error(exchange(server, CLI_CLIENT, &device).await, "invalid_grant").await;
     for _ in 0..3 {
         let repeated =
@@ -757,19 +760,16 @@ async fn assert_keyed_device_decision(server: &Server, person: &Value) {
     )
     .await;
     assert_eq!(
-        server
-            .log_out(person["access_token"].as_str())
-            .await
-            .status(),
+        server.log_out(cli["access_token"].as_str()).await.status(),
         StatusCode::OK
     );
     assert_problem(
-        idempotency::send(server, person, (Method::POST, &path, &key), body.clone()).await,
+        idempotency::send(server, &cli, (Method::POST, &path, &key), body.clone()).await,
         StatusCode::UNAUTHORIZED,
         "cli_sign_in.ended",
     )
     .await;
-    let person = server.tokens().await;
+    let person = create_password_session_ok(server, DEVICE_A).await;
     server
         .expire_oauth_credential("device_sign_in_request", "expires_at")
         .await;

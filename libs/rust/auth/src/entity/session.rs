@@ -26,9 +26,9 @@ pub struct Model {
         unique_key = "session_account_id_outside_session_key"
     )]
     pub outside_session: Option<String>,
-    pub qualifying_signed_in_at: DateTimeWithTimeZone,
-    #[sea_orm(column_type = "Text")]
-    pub qualifying_method: String,
+    pub qualifying_signed_in_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub qualifying_method: Option<String>,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub refresh_token_hash: Option<String>,
 }

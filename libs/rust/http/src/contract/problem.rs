@@ -9,7 +9,10 @@ use axum::{Json, Router};
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderValue, Method, StatusCode};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
-use lorebay_types::{CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE};
+use lorebay_types::{
+    CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE,
+    SESSION_FRESH_SIGN_IN_REQUIRED_CODE,
+};
 use typed_builder::TypedBuilder;
 
 /// The caller did not present a valid credential.
@@ -39,6 +42,13 @@ pub const SESSION_ENDED: ErrorCode = ErrorCode {
     status: 401,
     title: "Sign-in ended",
     exit_code: 3,
+};
+/// The operation requires a qualifying fresh browser sign-in.
+pub const SESSION_FRESH_SIGN_IN_REQUIRED: ErrorCode = ErrorCode {
+    code: SESSION_FRESH_SIGN_IN_REQUIRED_CODE,
+    status: 403,
+    title: "Fresh sign-in required",
+    exit_code: 5,
 };
 /// The request could not be read as a valid call.
 pub const VALIDATION_MALFORMED: ErrorCode = ErrorCode {

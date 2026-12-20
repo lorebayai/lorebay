@@ -1,4 +1,3 @@
-use lorebay_http::WriteOutcome;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
@@ -6,13 +5,16 @@ use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Extension, Json, Router};
 use lorebay_auth::{
-    AddOrgPersonError, AuthProblem, AuthState, CreateOrgError, CreatedOrg, InviteOrgPersonError,
-    NewAccount, NewOrg, OrgPersonInvitation, OrgRole, VerifiedCaller, create_org_in_write,
-    invite_org_person,
+    AddOrgPersonError, AuthProblem, AuthState, CreateOrgError, CreatedOrg, FreshCaller, FreshClaim,
+    FreshWrite, InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation, OrgRole,
+    VerifiedCaller, create_org_in_write, invite_org_person,
 };
 use lorebay_core::{PersonDetails, PersonError, TenantDetails, TenantError, TenantSlug};
-use lorebay_http::{NOT_FOUND_GENERIC, VALIDATION_FAILED, server_internal};
-use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
+use lorebay_http::{
+    IdempotencyKey, NOT_FOUND_GENERIC, RecordedOutcome, RouteCall, VALIDATION_FAILED, WriteOutcome,
+    idempotency_layer, server_internal, validation_failed,
+};
+use lorebay_problem::{ErrorCode, InvalidField, Problem, ProblemDocument};
 use lorebay_server::{Capability, HostRoute, Listener};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -36,6 +38,7 @@ pub fn ref_routes(store: Arc<FakeHostedStore>) -> HostRoute {
             Router::new()
                 .route("/orgs", post(create))
                 .route("/orgs/{org}/people", post(add))
+                .route("/vendor-keys", post(vendor_key).layer(idempotency_layer()))
                 .layer(Extension(store)),
         )
         .build()
@@ -102,7 +105,7 @@ struct InvitedPerson {
 }
 
 #[derive(OpenApi)]
-#[openapi(paths(create, add))]
+#[openapi(paths(create, add, vendor_key))]
 struct HostDocument;
 
 #[utoipa::path(post, path = "/v1/ref/orgs", operation_id = "create_org", request_body = OrgBody, responses(
@@ -247,6 +250,92 @@ async fn add(
             },
         }),
     ))
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+struct VendorKeyBody {
+    #[schema(min_length = 1, max_length = 100)]
+    label: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+struct VendorKeyResponse {
+    outcome: WriteOutcome,
+    id: String,
+}
+
+#[utoipa::path(post, path = "/v1/ref/vendor-keys", operation_id = "create_vendor_key",
+    request_body = VendorKeyBody,
+    params(("Idempotency-Key" = String, Header, description = "Required UUIDv7")),
+    responses(
+        (status = 200, description = "The outcome and recorded result ID", body = VendorKeyResponse),
+        (status = 401, description = "auth.unauthorized or an ended caller", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only or session.fresh_sign_in_required", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed for the label or key; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout or idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json")
+    )
+)]
+async fn vendor_key(
+    State(auth): State<AuthState>,
+    caller: VerifiedCaller,
+    key: Option<IdempotencyKey>,
+    Json(body): Json<VendorKeyBody>,
+) -> Result<Json<VendorKeyResponse>, AuthProblem> {
+    let caller = FreshCaller::try_from(&caller)?;
+    let key = key.ok_or_else(|| {
+        validation_failed(vec![
+            InvalidField::builder()
+                .field("Idempotency-Key")
+                .code("required")
+                .detail("Send an Idempotency-Key to do this.")
+                .build(),
+        ])
+    })?;
+    if !(1..=100).contains(&body.label.chars().count()) {
+        return Err(validation_failed(vec![
+            InvalidField::builder()
+                .field("label")
+                .code("length")
+                .detail("Enter a label of 1 to 100 characters.")
+                .build(),
+        ])
+        .into());
+    }
+    let write = FreshWrite::builder()
+        .key(key)
+        .call(
+            RouteCall::builder()
+                .method("POST")
+                .route("/v1/ref/vendor-keys")
+                .build(),
+        )
+        .request(Some(
+            serde_json::to_value(body).map_err(anyhow::Error::from)?,
+        ))
+        .build();
+    let recorded = match auth.claim_fresh_write(&caller, &write).await? {
+        FreshClaim::Recorded(outcome) => outcome,
+        FreshClaim::Run(transaction, run) => {
+            let outcome = RecordedOutcome::builder()
+                .status(200_u16)
+                .result_ids([Uuid::now_v7()])
+                .build();
+            run.record(&transaction, &outcome).await?;
+            auth.database
+                .commit_write(transaction)
+                .await
+                .map_err(anyhow::Error::from)?;
+            outcome
+        }
+    };
+    let [id] = recorded.result_ids.as_slice() else {
+        return Err(server_internal().into());
+    };
+    Ok(Json(VendorKeyResponse {
+        outcome: WriteOutcome::Done,
+        id: id.to_string(),
+    }))
 }
 
 fn problem(status: u16, code: &'static str, detail: impl Into<String>) -> AuthProblem {

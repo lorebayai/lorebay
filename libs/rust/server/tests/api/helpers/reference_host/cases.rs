@@ -5,7 +5,7 @@ use lorebay_testkit::{
     AuthKind, CaseDriver, HostCases, OrgHandle, PersonHandle, RouteCase, RunningServer,
 };
 use lorebay_testkit::{assert_isolation_problem as problem, read_isolation_json as read};
-use reqwest::StatusCode;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -24,8 +24,44 @@ pub fn host_cases() -> HostCases {
                 .path("/v1/ref/orgs/{org}/people")
                 .run(add_person_case as CaseDriver)
                 .build(),
+            RouteCase::builder()
+                .method("POST")
+                .path("/v1/ref/vendor-keys")
+                .run(vendor_key_case as CaseDriver)
+                .build(),
         ])
         .build()
+}
+
+fn vendor_key_case<'a>(
+    server: &'a RunningServer,
+    fixture: &'a TwoTenants,
+) -> LocalBoxFuture<'a, Result<()>> {
+    Box::pin(async move {
+        let write = server
+            .request(
+                Method::POST,
+                "/v1/ref/vendor-keys",
+                Some(&fixture.alice.browser),
+            )
+            .json(&json!({"label":"Reports"}));
+        problem(
+            write.try_clone().expect("JSON request").send().await?,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await?;
+        problem(
+            write
+                .header("Idempotency-Key", Uuid::now_v7().to_string())
+                .send()
+                .await?,
+            StatusCode::FORBIDDEN,
+            "session.fresh_sign_in_required",
+        )
+        .await?;
+        Ok(())
+    })
 }
 
 fn create_org_case<'a>(

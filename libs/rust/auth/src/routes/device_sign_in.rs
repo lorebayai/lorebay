@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use crate::AuthState;
 use crate::caller::PersonAccount;
 use crate::domain::device_sign_in::{
     self, DeviceDecision, DeviceDetails, DeviceError, DeviceVerification,
@@ -21,6 +20,7 @@ use crate::problem::{
     AuthProblem, internal_problem, not_found_problem, read_json, require_non_empty,
 };
 use crate::rate_limit::RateLimitError;
+use crate::{AuthState, FreshCaller};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -44,7 +44,7 @@ pub(crate) struct DeviceDecisionRequest {
         ),
         (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "session.fresh_sign_in_required, caller.person_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic for an unknown, expired or already decided request", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
@@ -61,6 +61,12 @@ pub(crate) async fn read(
     Extension(ClientIp(address)): Extension<ClientIp>,
     path: Result<Path<Secret<String>>, PathRejection>,
 ) -> Result<Response, AuthProblem> {
+    if !FreshCaller::from(&caller)
+        .is_fresh_for_cli_code(&state, None)
+        .await?
+    {
+        return Err(AuthProblem::fresh_sign_in_required());
+    }
     let Path(user_code) = path.map_err(|_| not_found_problem())?;
     let details = device_sign_in::read_device_request(
         &state,
@@ -90,7 +96,7 @@ pub(crate) async fn read(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "session.fresh_sign_in_required, caller.person_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic for an unknown, expired or already decided request or an unavailable namespace", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
@@ -128,7 +134,7 @@ pub(crate) async fn decide(
     };
     device_sign_in::decide_device_request(
         &state,
-        caller.account_id,
+        &caller,
         DeviceVerification::builder()
             .user_code(user_code)
             .address(address)

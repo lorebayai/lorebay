@@ -389,8 +389,8 @@ fn session() -> TableCreateStatement {
         .col(text_null(Session::EndReason))
         .col(timestamp_with_time_zone_null(Session::SecondStepPassedAt))
         .col(text_null(Session::OutsideSession))
-        .col(timestamp_with_time_zone(Session::QualifyingSignedInAt))
-        .col(text(Session::QualifyingMethod))
+        .col(timestamp_with_time_zone_null(Session::QualifyingSignedInAt))
+        .col(text_null(Session::QualifyingMethod))
         .col(text_null(Session::RefreshTokenHash))
         .index(
             Index::create()
@@ -417,6 +417,12 @@ fn add_session_checks(table: &mut TableCreateStatement) {
         .check((
             "session_qualifying_method_check",
             length(Session::QualifyingMethod).between(1, 64),
+        ))
+        .check((
+            "session_qualifying_pair_check",
+            Expr::col(Session::QualifyingSignedInAt)
+                .is_null()
+                .eq(Expr::col(Session::QualifyingMethod).is_null()),
         ))
         .check((
             "session_ended_at_end_reason_check",

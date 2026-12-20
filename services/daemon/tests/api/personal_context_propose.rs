@@ -4,9 +4,9 @@ use uuid::Uuid;
 
 use crate::device_sign_in::{codes, exchange};
 use crate::helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space,
-    inject_legacy_personal_context_text, knowledge_key, list_page, login, namespace_path,
-    namespace_space_path, request,
+    DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, create_password_session_ok,
+    create_space, inject_legacy_personal_context_text, knowledge_key, list_page, login,
+    namespace_path, namespace_space_path, request,
 };
 use crate::person_requests::helpers::proposal_path;
 use crate::personal_context::{assert_private, pc_path};
@@ -77,7 +77,8 @@ async fn save_pc(server: &Server, tokens: &Value, text: &str) -> String {
     saved["revision"].as_str().unwrap().to_owned()
 }
 
-async fn cli_token(server: &Server, person: &Value) -> Value {
+async fn cli_token(server: &Server) -> Value {
+    let browser = create_password_session_ok(server, DEVICE_A).await;
     let pending = codes(server).await;
     let code = pending["user_code"].as_str().unwrap();
     let ok = server
@@ -86,7 +87,7 @@ async fn cli_token(server: &Server, person: &Value) -> Value {
             &format!("/v1/me/device-requests/{code}"),
             "127.0.0.1",
         )
-        .bearer_auth(person["access_token"].as_str().unwrap())
+        .bearer_auth(browser["access_token"].as_str().unwrap())
         .json(&json!({"decision": "confirm", "namespace": "team"}))
         .send()
         .await
@@ -121,7 +122,7 @@ async fn propose_personal_context_preview_on_public_and_internal() {
     let server = Server::executable().await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
-    let cli = cli_token(&server, &owner).await;
+    let cli = cli_token(&server).await;
     let rev = save_pc(&server, &owner, "Line 1\nLine 2").await;
     let body = json!({
         "revision": rev, "first_line": 1, "last_line": 2,

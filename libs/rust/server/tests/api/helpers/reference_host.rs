@@ -31,16 +31,29 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
 }
 
 pub async fn start_with_provider(config: TestConfig) -> Result<(RunningServer, String)> {
-    let host = open_host(&config).await?;
+    let host = open_host(&config, "0s").await?;
     let provider_url = host.issuer.url.clone();
     Ok((server_handle(config, host), provider_url))
+}
+
+pub async fn start_with_fresh_sign_in(
+    config: TestConfig,
+) -> Result<(
+    RunningServer,
+    impl Fn((Uuid, Uuid), u64) -> Result<TokenHandle>,
+)> {
+    let host = open_host(&config, "10m").await?;
+    let issuer = host.issuer.url.clone();
+    let key = host.key.clone();
+    let sign = move |ids, auth_time| signed_browser(&key, &issuer, "alice", ids, auth_time);
+    Ok((server_handle(config, host), sign))
 }
 
 pub async fn start_with_sign_up(
     config: TestConfig,
     mode: Option<&str>,
 ) -> Result<(RunningServer, PersonHandle, PersonHandle, String)> {
-    let mut host = open_host(&config).await?;
+    let mut host = open_host(&config, "0s").await?;
     let owner = host.make_person("alice", Some("owner")).await?;
     let existing = if mode == Some("closed") {
         Some(host.make_person("bob", None).await?)
@@ -60,13 +73,15 @@ pub async fn start_with_sign_up(
     Ok((server_handle(config, host), owner, existing, provider_url))
 }
 
-async fn open_host(config: &TestConfig) -> Result<ReferenceHost> {
+async fn open_host(config: &TestConfig, fresh_sign_in_for: &str) -> Result<ReferenceHost> {
     let (issuer, guard) = FakeIssuer::start().await?;
     let key = TestSigningKey::new("reference")?;
     issuer.publish(&[&key]);
     let process = Process::start(
         config.backend,
-        json!({"issuer":issuer.url,"jwks_uri":format!("{}/jwks",issuer.url),"audience":"identity-conformance"}),
+        json!({"issuer":issuer.url,"jwks_uri":format!("{}/jwks",issuer.url),"audience":"identity-conformance",
+            "claims":{"fresh_methods":["pwd"],"fresh_auth_time":true}}),
+        fresh_sign_in_for,
     ).await?;
     Ok(ReferenceHost {
         process,
@@ -209,14 +224,13 @@ impl ReferenceHost {
 
     async fn session(&self, username: &str) -> Result<(TokenHandle, Value)> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        let token = self.key.sign(&json!({"iss":self.issuer.url,"aud":"identity-conformance",
-            "sub":Uuid::now_v7().to_string(),"email":format!("{username}@lorebay.example.com"),
-            "email_verified":true,"name":username,"preferred_username":username,
-            "sid":Uuid::now_v7().to_string(),"amr":["pwd"],"auth_time":now,"iat":now,"exp":now+3600}))?;
-        let browser = TokenHandle::builder()
-            .kind(AuthKind::BrowserSession)
-            .bearer(token.expose().clone())
-            .build();
+        let browser = signed_browser(
+            &self.key,
+            &self.issuer.url,
+            username,
+            (Uuid::now_v7(), Uuid::now_v7()),
+            now,
+        )?;
         let response = body(
             self.internal(Method::POST, "/v1/me/sessions", &browser)
                 .header("Lorebay-Device", DEVICE)
@@ -236,6 +250,24 @@ impl ReferenceHost {
             .send().await?,StatusCode::CREATED).await?;
         namespace(&created["tenant"])
     }
+}
+
+fn signed_browser(
+    key: &TestSigningKey,
+    issuer: &str,
+    username: &str,
+    (subject, sid): (Uuid, Uuid),
+    auth_time: u64,
+) -> Result<TokenHandle> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let token = key.sign(&json!({"iss":issuer,"aud":"identity-conformance",
+        "sub":subject,"email":format!("{username}@lorebay.example.com"),
+        "email_verified":true,"name":username,"preferred_username":username,
+        "sid":sid,"amr":["pwd"],"auth_time":auth_time,"iat":now,"exp":now+3600}))?;
+    Ok(TokenHandle::builder()
+        .kind(AuthKind::BrowserSession)
+        .bearer(token.expose().clone())
+        .build())
 }
 
 pub async fn body(response: Response, expected: StatusCode) -> Result<Value> {

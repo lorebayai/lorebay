@@ -12,6 +12,7 @@ import { WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { gate } from "../../server/gate";
 import { safeNext } from "../../server/safe-next";
+import type { SessionCookies } from "../../server/session-cookie";
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
@@ -210,16 +211,29 @@ function matchesEmailReceipt(
   return true;
 }
 
+export async function endReplacedSession(snapshot: SessionCookies) {
+  try {
+    await host.auth.signOut(snapshot);
+  } catch {
+    // The new session already exists even if the old one could not be ended.
+  }
+}
+
 export async function localAuthAction(
   run: () => Promise<AuthAnswer>,
   options: {
     device?: boolean;
+    keepSession?: boolean;
     receipt?: EmailReceipt;
     signedInNext?: string;
   } = {},
 ): Promise<AuthState<AuthFlow> & { signUp?: string }> {
   let answer: AuthAnswer;
   try {
+    const store = await cookies();
+    const snapshot = Object.fromEntries(
+      store.getAll().map(({ name, value }) => [name, value]),
+    );
     const { result, change } = options.device
       ? await startDevice(run)
       : { result: await run(), change: null };
@@ -246,8 +260,10 @@ export async function localAuthAction(
     )
       return { ok: false, code: "unavailable" };
 
+    if (result.kind === "signed_in" && !options.keepSession)
+      await endReplacedSession(snapshot);
+
     if (result.changes || change) {
-      const store = await cookies();
       // Next.js controls uncached POST action responses. Apply only cookies here, with cache headers for route handlers and the refresh proxy.
       for (const cookie of result.changes?.cookies ?? []) store.set(cookie);
       if (change) store.set(change);
