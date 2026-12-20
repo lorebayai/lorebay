@@ -8,11 +8,12 @@ use lorebay_core::{
     CallerPolicy, CreatedTask, KnowledgeEntry, KnowledgeTarget, KnowledgeWriteOutcome,
     LibraryState, LinkAddress, NewAgentFileLink, NewKnowledgeEntry, PageOptions, Pin, PinCallIds,
     PinError, PinPage, PinTargetKind, Position, Refusal, RefusalKind, RemovalConfirmation,
-    SpaceRole, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written, add_pin,
-    add_space_member, archive_space, change_space_member_role, create_knowledge_entry,
-    delete_agent_file, delete_knowledge_entry, delete_task, link_agent_file, list_pins, move_pin,
-    pin_purge_functions, prepare_pin_add, prepare_pin_record, read_events, read_space, remove_pin,
-    remove_space_member, replay_pin, replay_pin_remove, resolve_space, write_once,
+    SpaceHoldScope, SpaceRole, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written,
+    add_pin, add_space_member, archive_space, change_space_hold, change_space_member_role,
+    create_knowledge_entry, delete_agent_file, delete_knowledge_entry, delete_task,
+    link_agent_file, list_pins, move_pin, pin_purge_functions, prepare_pin_add, prepare_pin_record,
+    read_events, read_space, remove_pin, remove_space_member, replay_pin, replay_pin_remove,
+    resolve_space, write_once,
 };
 use lorebay_http::{
     IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
@@ -31,6 +32,7 @@ use super::helpers::{
     Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, finish_registration, new_space,
     next_pid, org_member, page, register, target, uid, with_postgres, with_sqlite,
 };
+use super::space_hold::{hold_for_review, review_hold};
 
 #[tokio::test]
 async fn pins_list_checks_space_membership_and_person_caller() {
@@ -966,11 +968,11 @@ async fn assert_record_deletions(
 }
 
 #[tokio::test]
-async fn pins_writes_and_keyed_replay_respect_archive() {
-    both(assert_archived_replay).await;
+async fn pins_writes_and_keyed_replay_respect_space_state() {
+    both(assert_pin_space_state).await;
 }
 
-async fn assert_archived_replay(fixture: &Fixture) {
+async fn assert_pin_space_state(fixture: &Fixture) {
     fixture.space().await;
     assert_pin_policy(fixture).await;
     let (state, owner) = (&fixture.state, &fixture.person);
@@ -999,6 +1001,7 @@ async fn assert_archived_replay(fixture: &Fixture) {
     pins.add(&other.key, None).await.unwrap();
     assert_keyed_move(state, owner, &entry.key).await;
     assert_eq!(replay_pin(state, owner, SPACE, add).await.unwrap().place, 2);
+    assert_held_pin_writes(fixture, &pins, &entry.key).await;
     assert_keyed_remove(state, owner, &other.key).await;
 
     archive_space(state, owner, SPACE, true).await.unwrap();
@@ -1007,6 +1010,50 @@ async fn assert_archived_replay(fixture: &Fixture) {
     );
     assert_eq!(replay_pin(state, owner, SPACE, add).await.unwrap().place, 1);
     assert_archived_refusals(&pins, &entry.key, &fixture.agent).await;
+}
+
+async fn assert_held_pin_writes(fixture: &Fixture, pins: &PinOps<'_>, record: &str) {
+    let (state, owner) = (pins.0, pins.1);
+    let unpinned = create_entry(fixture, "unpinned").await;
+    let (outsider, _) = org_member(
+        state,
+        &TestCallerResolver::default(),
+        owner,
+        "outsider",
+        &[],
+    )
+    .await;
+    let scope = SpaceHoldScope::Space(space_id(fixture).await);
+    hold_for_review(state, &owner.tenant_id, scope)
+        .await
+        .unwrap();
+    let before = page_targets(&pins.list().await);
+    for error in [
+        pins.add(&unpinned.key, None).await.unwrap_err(),
+        pins.move_to(record, 1).await.unwrap_err(),
+        pins.remove(record).await.unwrap_err(),
+    ] {
+        let problem = error.problem().unwrap();
+        assert_eq!(problem.code.code, "space.held");
+        assert_eq!(problem.code.status, 409);
+        assert_eq!(problem.detail, review_hold().sentence);
+        assert_eq!(problem.reason.as_deref(), Some("review_required"));
+    }
+    let hidden = PinOps(state, &outsider);
+    for error in [
+        hidden.add(&unpinned.key, None).await.unwrap_err(),
+        hidden.move_to(record, 1).await.unwrap_err(),
+        hidden.remove(record).await.unwrap_err(),
+    ] {
+        let problem = error.problem().unwrap();
+        assert_eq!(problem.code.code, "not_found.generic");
+        assert_eq!(problem.code.status, 404);
+        assert!(problem.reason.is_none());
+    }
+    assert_eq!(page_targets(&pins.list().await), before);
+    change_space_hold(state, &owner.tenant_id, scope, None)
+        .await
+        .unwrap();
 }
 
 async fn assert_archived_refusals(pins: &PinOps<'_>, record: &str, agent: &Caller) {
