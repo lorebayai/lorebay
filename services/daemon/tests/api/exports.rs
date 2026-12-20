@@ -168,7 +168,7 @@ async fn seed_export(
             server,
             owner,
             (Method::POST, &format!("{space}/knowledge")),
-            json!({"path":"handbook/release.md","summary":"Release notes","content":KNOWLEDGE}),
+            json!({"path":"handbook/.../release.md","summary":"Release notes","content":KNOWLEDGE}),
             StatusCode::CREATED,
         )
         .await,
@@ -212,38 +212,53 @@ async fn seed_private_text(server: &Server, owner: &Value, space: &str) {
         StatusCode::CREATED).await;
 }
 
-async fn seed_approval(server: &Server, owner: &Value, agent: &Value) -> Value {
+async fn seed_requests(
+    server: &Server,
+    owner: &Value,
+    (agent, task): (&Value, &Value),
+) -> (Value, Value, Value) {
     let people = list_page(server, owner, &namespace_path("/people"), &[]).await;
-    let owner = people["items"]
+    let recipient = people["items"]
         .as_array()
         .unwrap()
         .iter()
         .find(|person| person["username"] == TEST_USERNAME)
         .unwrap();
     let space = namespace_space_path(SPACE);
-    done_result(
+    let approval = done_result(
         record(
             server,
             agent,
             (Method::POST, &format!("{space}/requests/ask-approval")),
             json!({
-                "to": owner["id"],
+                "to": recipient["id"],
                 "action": "Ship the release",
                 "values": [{"name": "Version", "value": "1.2.3"}],
             }),
             StatusCode::CREATED,
         )
         .await,
+    );
+    let question = done_result(
+        record(
+            server,
+            agent,
+            (Method::POST, &format!("{space}/requests/ask")),
+            json!({
+                "to": recipient["id"],
+                "question": "Where should the report go?",
+                "task_id": task["task_id"],
+                "wait": false,
+            }),
+            StatusCode::CREATED,
+        )
+        .await,
+    );
+    (
+        approval,
+        seed_result_request(server, owner, task).await,
+        question,
     )
-}
-
-async fn seed_requests(
-    server: &Server,
-    owner: &Value,
-    (agent, task): (&Value, &Value),
-) -> (Value, Value) {
-    let approval = seed_approval(server, owner, agent).await;
-    (approval, seed_result_request(server, owner, task).await)
 }
 
 async fn seed_result_request(server: &Server, owner: &Value, task: &Value) -> Value {
@@ -294,7 +309,7 @@ fn assert_zip(
     bytes: &[u8],
     data: &[u8],
     (knowledge, task, file): (&Value, &Value, &Value),
-    (approval, review): &(Value, Value),
+    (approval, review, question): &(Value, Value, Value),
 ) {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
     let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
@@ -305,7 +320,7 @@ fn assert_zip(
     let entries = space["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["id"], knowledge["id"]);
-    assert_eq!(entries[0]["path"], "knowledge/handbook/release.md");
+    assert_eq!(entries[0]["path"], "knowledge/handbook/_/release.md");
     assert_eq!(
         entry(&mut zip, entries[0]["path"].as_str().unwrap()),
         KNOWLEDGE.as_bytes()
@@ -326,6 +341,12 @@ fn assert_zip(
     assert!(markdown.contains("Release verified"));
     assert_approval(&mut zip, space, approval);
     assert_result_request(&mut zip, space, review, task);
+    assert_question(
+        &mut zip,
+        space,
+        question,
+        task_item["key"].as_str().unwrap(),
+    );
 
     let file_item = &space["files"][0];
     assert_eq!(file_item["id"], file["id"]);
@@ -352,14 +373,7 @@ fn assert_zip(
 }
 
 fn assert_approval(zip: &mut ZipArchive<Cursor<&[u8]>>, space: &Value, approval: &Value) {
-    let item = space["requests"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|request| request["id"] == approval["id"])
-        .unwrap();
-    let data: Value = serde_json::from_slice(&entry(zip, item["path"].as_str().unwrap())).unwrap();
-    let markdown = String::from_utf8(entry(zip, item["markdown_path"].as_str().unwrap())).unwrap();
+    let (data, markdown) = exported_request(zip, space, approval);
     assert_eq!(
         (data["values"].clone(), markdown.as_str()),
         (
@@ -375,14 +389,7 @@ fn assert_result_request(
     review: &Value,
     task: &Value,
 ) {
-    let item = space["requests"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|request| request["id"] == review["id"])
-        .unwrap();
-    let data: Value = serde_json::from_slice(&entry(zip, item["path"].as_str().unwrap())).unwrap();
-    let markdown = String::from_utf8(entry(zip, item["markdown_path"].as_str().unwrap())).unwrap();
+    let (data, markdown) = exported_request(zip, space, review);
     let key = task["key"].as_str().unwrap();
     assert_eq!(
         (
@@ -392,6 +399,42 @@ fn assert_result_request(
         (json!(key), json!(1))
     );
     assert!(markdown.contains(&format!("Reviews: {key}, result version 1")));
+}
+
+fn assert_question(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    space: &Value,
+    question: &Value,
+    task_key: &str,
+) {
+    let (data, markdown) = exported_request(zip, space, question);
+    let task_line = format!("From task: {task_key}");
+    assert_eq!(
+        (
+            &data["from_task_key"],
+            data.get("target_version"),
+            markdown
+                .lines()
+                .find(|line| line.starts_with("From task: ")),
+        ),
+        (&json!(task_key), None, Some(task_line.as_str()))
+    );
+}
+
+fn exported_request(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    space: &Value,
+    request: &Value,
+) -> (Value, String) {
+    let item = space["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == request["id"])
+        .unwrap();
+    let data = serde_json::from_slice(&entry(zip, item["path"].as_str().unwrap())).unwrap();
+    let markdown = String::from_utf8(entry(zip, item["markdown_path"].as_str().unwrap())).unwrap();
+    (data, markdown)
 }
 
 fn entry(zip: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Vec<u8> {

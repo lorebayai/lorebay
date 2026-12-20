@@ -721,8 +721,7 @@ impl ExportWriter<'_> {
         (id, title, slug): (Uuid, String, String),
     ) -> Result<ManifestSpace> {
         let root = if self.row.space_id.is_none() {
-            let name = safe_segment(&slug).context("Invalid space slug for export")?;
-            self.paths.unique("", &name)
+            self.paths.unique("", &safe_segment(&slug))
         } else {
             String::new()
         };
@@ -779,7 +778,9 @@ impl ExportWriter<'_> {
         entry: Entry,
     ) -> Result<Option<ManifestItem>> {
         match entry {
-            Entry::Text(entry) => write_text(archive, &mut self.paths, root, entry).await,
+            Entry::Text(entry) => write_text(archive, &mut self.paths, root, entry)
+                .await
+                .map(Some),
             Entry::File { file, task_key } => {
                 write_file(
                     archive,
@@ -1043,16 +1044,21 @@ fn request_entry(row: request::Model, task_keys: &HashMap<Uuid, String>) -> Resu
     let key = row
         .number
         .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
-    let reviewed = (row.kind == "result")
-        .then(|| row.from_task_id.and_then(|task| task_keys.get(&task)))
-        .flatten();
+    let task_key = row
+        .from_task_id
+        .and_then(|task| task_keys.get(&task))
+        .map(String::as_str);
     let mut markdown = format!("# {title}\n\nStatus: {}\n\n", row.status);
-    if let Some(task_key) = reviewed {
-        writeln!(
-            markdown,
-            "Reviews: {task_key}, result version {}\n",
-            row.target_version
-        )?;
+    if let Some(task_key) = task_key {
+        if row.kind == "result" {
+            writeln!(
+                markdown,
+                "Reviews: {task_key}, result version {}\n",
+                row.target_version
+            )?;
+        } else {
+            writeln!(markdown, "From task: {task_key}\n")?;
+        }
     }
     if let Some(values) = &values
         && !values.is_empty()
@@ -1071,12 +1077,7 @@ fn request_entry(row: request::Model, task_keys: &HashMap<Uuid, String>) -> Resu
             .map_or_else(|| "the server".to_owned(), |id| id.to_string());
         writeln!(markdown, "Decided by {by} at {at}.")?;
     }
-    let data = request_data(
-        &row,
-        (&key, &title),
-        values.as_deref(),
-        reviewed.map(|key| (key, row.target_version)),
-    );
+    let data = request_data(&row, (&key, &title), values.as_deref(), task_key);
     let parts = vec!["requests".to_owned(), row.id.to_string()];
     Ok(Entry::Text(TextEntry {
         parts,
@@ -1090,7 +1091,7 @@ fn request_data(
     row: &request::Model,
     (key, title): (&str, &str),
     values: Option<&[ApprovalValue]>,
-    reviewed: Option<(&String, i64)>,
+    task_key: Option<&str>,
 ) -> serde_json::Value {
     let mut data = json!({
         "id": row.id,
@@ -1115,9 +1116,11 @@ fn request_data(
     if let Some(values) = values {
         data["values"] = json!(values);
     }
-    if let Some((task_key, version)) = reviewed {
+    if let Some(task_key) = task_key {
         data["from_task_key"] = json!(task_key);
-        data["target_version"] = json!(version);
+    }
+    if row.kind == "result" {
+        data["target_version"] = json!(row.target_version);
     }
     data
 }
@@ -1143,16 +1146,9 @@ async fn write_text(
         data,
         markdown,
     }: TextEntry,
-) -> Result<Option<ManifestItem>> {
-    let Some(name) = parts.pop() else {
-        return Ok(None);
-    };
-    let Some(folder) = paths.folders(root, parts.iter().map(String::as_str)) else {
-        return Ok(None);
-    };
-    let Some(name) = safe_segment(&name) else {
-        return Ok(None);
-    };
+) -> Result<ManifestItem> {
+    let name = safe_segment(&parts.pop().context("Export entry has no path")?);
+    let folder = paths.folders(root, parts.iter().map(String::as_str));
     if let Some(markdown) = markdown {
         item.path = paths.unique(&folder, &format!("{name}.json"));
         let path = paths.unique(&folder, &format!("{name}.md"));
@@ -1167,7 +1163,7 @@ async fn write_text(
         item.path = paths.unique(&folder, &name);
     }
     archive.text(&item.path, &data).await?;
-    Ok(Some(item))
+    Ok(item)
 }
 
 async fn write_file(
@@ -1177,7 +1173,7 @@ async fn write_file(
     file: &file::Model,
     task_key: String,
 ) -> Result<Option<ManifestItem>> {
-    let Some(name) = file.file_name.as_deref().and_then(safe_segment) else {
+    let Some(name) = file.file_name.as_deref().map(safe_segment) else {
         return Ok(None);
     };
     let Some((size, bytes)) = archive
@@ -1187,9 +1183,7 @@ async fn write_file(
     else {
         return Ok(None);
     };
-    let folder = paths
-        .folders(root, ["files", task_key.as_str(), "v1"])
-        .context("Invalid task file folder")?;
+    let folder = paths.folders(root, ["files", task_key.as_str(), "v1"]);
     let path = paths.unique(&folder, &name);
     archive.file(&path, size, bytes).await?;
     let mut item = manifest_item(
@@ -1256,26 +1250,22 @@ struct Paths {
 }
 
 impl Paths {
-    fn folders<'a>(
-        &mut self,
-        root: &str,
-        parts: impl IntoIterator<Item = &'a str>,
-    ) -> Option<String> {
+    fn folders<'a>(&mut self, root: &str, parts: impl IntoIterator<Item = &'a str>) -> String {
         let mut folder = root.to_owned();
         for part in parts {
-            folder = self.folder(&folder, part)?;
+            folder = self.folder(&folder, part);
         }
-        Some(folder)
+        folder
     }
 
-    fn folder(&mut self, parent: &str, name: &str) -> Option<String> {
+    fn folder(&mut self, parent: &str, name: &str) -> String {
         let key = (parent.to_owned(), name.to_owned());
         if let Some(path) = self.folders.get(&key) {
-            return Some(path.clone());
+            return path.clone();
         }
-        let path = self.unique(parent, &safe_segment(name)?);
+        let path = self.unique(parent, &safe_segment(name));
         self.folders.insert(key, path.clone());
-        Some(path)
+        path
     }
 
     fn unique(&mut self, parent: &str, name: &str) -> String {
@@ -1304,11 +1294,8 @@ impl Paths {
     }
 }
 
-fn safe_segment(segment: &str) -> Option<String> {
+fn safe_segment(segment: &str) -> String {
     let segment = segment.trim_start_matches('.');
-    if segment.is_empty() {
-        return None;
-    }
     let segment: String = segment
         .chars()
         .map(|ch| {
@@ -1319,7 +1306,11 @@ fn safe_segment(segment: &str) -> Option<String> {
             }
         })
         .collect();
-    Some(truncate_segment(&segment, 200).to_owned())
+    let segment = truncate_segment(&segment, 200);
+    if segment.is_empty() {
+        return "_".to_owned();
+    }
+    segment.to_owned()
 }
 
 fn truncate_segment(segment: &str, bytes: usize) -> &str {
