@@ -732,13 +732,35 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         space_id: &str,
         account_id: &str,
     ) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::SpaceId.eq(stored_id(space_id)))
+        self.active_person(stored_id(space_id), account_id, false)
+            .await
+    }
+
+    pub async fn share_person(
+        &self,
+        space_id: Uuid,
+        account_id: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        self.active_person(Some(space_id), account_id, true).await
+    }
+
+    async fn active_person(
+        &self,
+        space_id: Option<Uuid>,
+        account_id: &str,
+        share: bool,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::SpaceId.eq(space_id))
             .filter(Column::AccountId.eq(stored_id(account_id)))
             .filter(Column::AgentId.is_null())
-            .filter(Column::State.eq("active"))
-            .one(self.connection)
-            .await
+            .filter(Column::State.eq("active"));
+        let query = if share && self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock(LockType::Share)
+        } else {
+            query
+        };
+        query.one(self.connection).await
     }
 
     pub async fn by_spaces_and_account(

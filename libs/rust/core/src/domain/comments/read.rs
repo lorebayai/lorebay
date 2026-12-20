@@ -114,16 +114,13 @@ fn render(
         removed_by: row
             .removed_by
             .filter(|_| state == CommentState::TextRemoved)
-            .map(|id| {
-                let person = people
+            .map(|id| PersonRef {
+                id,
+                // A restored backup may predate the remover's membership in the tenant.
+                name: people
                     .get(&id)
-                    .ok_or_else(|| anyhow::anyhow!("Missing comment remover"))?;
-                Ok::<_, anyhow::Error>(PersonRef {
-                    id,
-                    name: person.name.clone(),
-                })
-            })
-            .transpose()?,
+                    .map_or_else(|| "an Owner".to_owned(), |person| person.name.clone()),
+            }),
         removed_at: row
             .removed_at
             .filter(|_| state == CommentState::TextRemoved)

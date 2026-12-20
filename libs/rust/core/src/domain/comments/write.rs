@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureRecord, PurgeClass, Scope, ScopeKind, erase,
-    unjournaled_entries_for_tenant,
+    unjournaled_entry_for_scope,
 };
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, Set};
@@ -411,7 +411,17 @@ pub async fn remove_comment(
         });
     }
     let (row, erasure) = if row.state == "text_removed" {
-        let pending = pending_removal(tx, row.tenant_id, row.id).await?;
+        let pending = unjournaled_entry_for_scope(
+            tx,
+            row.tenant_id,
+            Scope {
+                kind: ScopeKind::Record,
+                id: row.id,
+            },
+            ErasureCause::Removal,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
         write.finish_without_record();
         (row, pending)
     } else {
@@ -478,24 +488,4 @@ async fn remove_text(
         .await
         .map_err(anyhow::Error::from)?;
     Ok((row, record))
-}
-
-async fn pending_removal(
-    tx: &DatabaseTransaction,
-    tenant_id: Uuid,
-    comment_id: Uuid,
-) -> Result<Option<ErasureRecord>, CommentError> {
-    for (record, mut parts) in unjournaled_entries_for_tenant(tx, tenant_id, ScopeKind::Record)
-        .await
-        .map_err(anyhow::Error::from)?
-    {
-        if let Some(part) = parts.remove(COMMENT_TEXT_REMOVAL) {
-            let part: CommentTextRemovalPart =
-                serde_json::from_value(part).map_err(anyhow::Error::from)?;
-            if part.tenant_id == tenant_id && part.comment_id == comment_id {
-                return Ok(Some(record));
-            }
-        }
-    }
-    Ok(None)
 }

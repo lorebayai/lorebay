@@ -4,8 +4,8 @@ use uuid::Uuid;
 
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, create_password_session_ok,
-    create_space, grant_org_admin, list_page, login, namespace_space_path, password_session,
-    request,
+    create_space, grant_org_admin, list_page, login, namespace_space_path,
+    observe_postgres_event_log, password_session, request,
 };
 use crate::idempotency::send;
 use crate::inbox::{get_inbox, mark_read_ok, wait_for_inbox_update};
@@ -301,6 +301,9 @@ async fn assert_deleted_rows(server: &Server, caller: &Value, path: &str) {
     assert_eq!(listed["items"][0]["state"], "deleted");
     assert_eq!(listed["items"][0]["body"], Value::Null);
     assert_eq!(listed["items"][0]["version"], Value::Null);
+    for field in ["removed_by", "removed_at"] {
+        assert_eq!(listed["items"][0].get(field), Some(&Value::Null));
+    }
     assert_eq!(listed["items"][1]["number"], 4);
 }
 
@@ -385,20 +388,27 @@ const OTHER_DEVICE: &str = "Dw4NDAsKCQgHBgUEAwIBAAECAwQFBgcICQoLDA0ODxA";
 
 #[tokio::test]
 async fn comment_mentions_follow_current_quotes_and_record_visibility() {
+    let _events = observe_postgres_event_log().await;
     let (server, owner) = server_with_comments().await;
     let agent = authorize_for(&server, &owner, "Report agent").await;
     let (_, file) = records(&server, &agent).await;
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
-    assert_file_mention(&server, &owner, &bob, &file).await;
-    assert_removed_mention(&server, &owner, &bob, &file).await;
+    let session = bob_session(&server, DEVICE_A).await;
+    assert_file_mention(&server, &owner, &bob, &session, &file).await;
+    assert_removed_mention(&server, &owner, &bob, &session, &file).await;
     assert_rule_proposal_mention(&server, &owner, &bob).await;
     server.stop().await;
 }
 
-async fn assert_file_mention(server: &Server, owner: &Value, bob: &Value, file: &str) {
+async fn assert_file_mention(
+    server: &Server,
+    owner: &Value,
+    bob: &Value,
+    first: &Value,
+    file: &str,
+) {
     let key = file.split('/').nth_back(1).unwrap();
-    let first = bob_session(server, DEVICE_A).await;
     let second = bob_session(server, OTHER_DEVICE).await;
     let comment = add(
         server,
@@ -410,8 +420,8 @@ async fn assert_file_mention(server: &Server, owner: &Value, bob: &Value, file: 
     let update = wait_for_comment_update(server, bob, key).await;
     let update_path = format!("{INBOX}/{}", update["id"].as_str().unwrap());
     assert_eq!(update["short_link"], Value::Null);
-    assert_mention_read_state(server, &update["id"], &first, &second).await;
-    let mut hints = events(server, &first, "/v1/namespaces/team/changes")
+    assert_mention_read_state(server, &update["id"], first, &second).await;
+    let mut hints = events(server, first, "/v1/namespaces/team/changes")
         .await
         .unwrap();
     let item = format!("{file}/{}", comment["number"]);
@@ -445,7 +455,13 @@ async fn assert_file_mention(server: &Server, owner: &Value, bob: &Value, file: 
     assert_mention_hidden(server, bob, &update_path).await;
 }
 
-async fn assert_removed_mention(server: &Server, owner: &Value, bob: &Value, file: &str) {
+async fn assert_removed_mention(
+    server: &Server,
+    owner: &Value,
+    bob: &Value,
+    session: &Value,
+    file: &str,
+) {
     let key = file.split('/').nth_back(1).unwrap();
     let comment = add(
         server,
@@ -455,6 +471,9 @@ async fn assert_removed_mention(server: &Server, owner: &Value, bob: &Value, fil
     )
     .await;
     let update = wait_for_comment_update(server, bob, key).await;
+    let mut hints = events(server, session, "/v1/namespaces/team/changes")
+        .await
+        .unwrap();
     let path = format!("{file}/{}/text", comment["number"]);
     let response = request(
         server,
@@ -465,6 +484,7 @@ async fn assert_removed_mention(server: &Server, owner: &Value, bob: &Value, fil
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
+    hints.hint("person", "inbox").await.unwrap();
     let detail = list_page(
         server,
         bob,
@@ -676,13 +696,20 @@ async fn assert_active_removal(
 ) {
     let start = add(server, owner, result, json!({"body":"Review the result."})).await;
     let body = "The internal estimate is obsolete.";
-    let original = add(
+    let add_key = Uuid::now_v7().to_string();
+    let payload = json!({"body":body, "reply_to":start["number"]});
+    let added = send(
         server,
         bob,
-        result,
-        json!({"body":body, "reply_to":start["number"]}),
+        (Method::POST, result, &add_key),
+        payload.clone(),
     )
     .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let original = added.json::<Value>().await.unwrap()["comment"].clone();
+    for field in ["removed_by", "removed_at"] {
+        assert_eq!(original.get(field), Some(&Value::Null));
+    }
     let item = format!("{result}/{}", original["number"]);
     let path = format!("{item}/text");
     let key = Uuid::now_v7().to_string();
@@ -701,6 +728,9 @@ async fn assert_active_removal(
         &start["author"],
     )
     .await;
+    let replay = send(server, bob, (Method::POST, result, &add_key), payload).await;
+    assert_eq!(replay.status(), StatusCode::CREATED);
+    assert_eq!(replay.json::<Value>().await.unwrap()["comment"], removed);
     assert_removal_repeat(server, owner, &path, &key, &removed).await;
     assert_removal_audit(server, owner, body).await;
     assert_removal_preserves_reply(server, owner, bob, (result, &item), &removed).await;

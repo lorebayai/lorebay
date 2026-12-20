@@ -27,8 +27,8 @@ use crate::entity::{
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
-    CommentRecordKey, KnowledgeProposalRepository, KnowledgeVersionRepository, PinLockRepository,
-    TaskRepository, TaskResultRepository, lock_comments,
+    CommentRecordKey, KnowledgeProposalRepository, KnowledgeVersionRepository, MemberRepository,
+    PinLockRepository, TaskRepository, TaskResultRepository, lock_comments,
 };
 use crate::{
     CallTarget, Caller, CallerError, KnowledgeTarget, LibraryState, PersonRequestError, TaskError,
@@ -212,6 +212,15 @@ pub(super) async fn open_removal_record(
     let mut space = check_space_membership(access, caller, target.space, READ_ROLES, false).await?;
     require_removal_owner(&space)?;
     if let OperationAccess::Write(write) = access {
+        // Hold the effective role through commit, taking the membership lock before record locks.
+        let member = MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_person(space.space.id, caller.person_id())
+            .await?
+            .ok_or(CommentError::NotFound)?;
+        space.role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+        require_removal_owner(&space)?;
         space.space = open_space(write, space.space.id, SpaceEntry::Target(space.role)).await?;
     }
     open_record_in_space(access, state, caller, target, space).await

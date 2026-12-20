@@ -7,7 +7,7 @@ use super::{
 use crate::domain::space_access::{SpaceAccessError, check_caller_namespace};
 use crate::operation::{OperationAccess, OperationHandle};
 use crate::repository::CommentRepository;
-use crate::{Caller, LibraryState, WriteOperation};
+use crate::{CallTarget, Caller, LibraryState, WriteOperation};
 
 /// Checks the namespace before applying the person-only restriction.
 pub async fn check_comment_namespace(
@@ -32,8 +32,9 @@ pub async fn prepare_comment_call(
     call: CommentCall<'_>,
 ) -> Result<CommentCallIds, CommentError> {
     check_comment_caller(state, caller)?;
+    let target = CallTarget::Space(call.target.space);
     state
-        .run_server_read(async |handle| {
+        .run_read(caller, call.operation, target, async |handle| {
             let open = open_for_call(handle, state, caller, call).await?;
             let comment_id = match (call.operation, call.number) {
                 (WriteOperation::AddComment, None) => None,
@@ -96,7 +97,7 @@ pub async fn replay_comment(
                 .await?
                 .filter(|row| open.version_visible(row))
                 .filter(|row| match replay.operation {
-                    WriteOperation::AddComment => row.state == "live",
+                    WriteOperation::AddComment => row.state != "deleted",
                     WriteOperation::EditComment => row.state != "deleted",
                     WriteOperation::DeleteComment => row.state == "deleted",
                     WriteOperation::RemoveComment => row.state == "text_removed",

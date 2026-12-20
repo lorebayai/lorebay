@@ -153,10 +153,10 @@ pub struct Comment {
     #[schema(required = true)]
     pub edited_at: Option<ApiTime>,
     #[builder(default = None)]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(required = true)]
     pub removed_by: Option<PersonRef>,
     #[builder(default = None)]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(required = true)]
     pub removed_at: Option<ApiTime>,
 }
 

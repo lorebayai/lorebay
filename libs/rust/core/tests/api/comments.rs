@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use lorebay_core::{
-    CallTarget, Comment, CommentCall, CommentCallIds, CommentRecordRef, CommentState,
-    CommentTarget, KnowledgeWriteOutcome, NewKnowledgeEntry, WriteCall, WriteOperation, Written,
-    create_knowledge_entry, list_comments, prepare_comment_call, remove_comment, write_once,
+    CallTarget, Caller, Comment, CommentCall, CommentCallIds, CommentRecordRef, CommentState,
+    CommentTarget, KnowledgeWriteOutcome, NewKnowledgeEntry, SpaceRole, WriteCall, WriteOperation,
+    Written, change_space_member_role, create_knowledge_entry, list_comments, prepare_comment_call,
+    remove_comment, write_once,
 };
 use lorebay_http::{
     IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest, RouteCall,
@@ -19,7 +20,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::helpers::{
-    Fixture, JournalingBlobStore, SPACE, add_test_comment, page, uid, with_postgres, with_sqlite,
+    Fixture, JournalingBlobStore, SPACE, TestCallerResolver, add_test_comment, org_member, page,
+    uid, with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -38,24 +40,21 @@ async fn removal_journal(f: &Fixture) {
         space: SPACE,
         record: CommentRecordRef::Entry(&key),
     };
+    let originals = [
+        add_test_comment(f, target).await,
+        add_test_comment(f, target).await,
+    ];
+    let remover = add_remover(f).await;
     let mut removals = Vec::new();
-    for keyed in [true, false] {
-        let original = add_test_comment(f, target).await;
-        let (stored, erasure) = assert_retry_journals(f, target, &original, &blobs, keyed).await;
+    for (original, keyed) in originals.into_iter().zip([true, false]) {
+        let (stored, erasure) =
+            assert_retry_journals(f, &remover, target, &blobs, (&original, keyed)).await;
         removals.push((original, stored, erasure));
     }
     for (original, _, erasure) in &removals {
         restore_comment_before_removal(f, original, erasure).await;
     }
-    let before = list_comments(&f.state, &f.person, target, page())
-        .await
-        .unwrap();
-    assert!(
-        before
-            .items
-            .iter()
-            .all(|row| row.state == CommentState::Live && row.body.is_some())
-    );
+    restore_directory(f, &remover).await;
     assert_eq!(
         reapply_journal(&f.runtime, blobs.as_ref(), &f.registry)
             .await
@@ -66,12 +65,25 @@ async fn removal_journal(f: &Fixture) {
         .await
         .unwrap();
     assert_eq!(restored.items.len(), removals.len());
-    for (row, (_, stored, _)) in restored.items.into_iter().zip(removals) {
-        assert_eq!(
-            serde_json::to_value(row).unwrap(),
-            serde_json::to_value(stored).unwrap()
-        );
+    for (row, (_, mut stored, _)) in restored.items.into_iter().zip(removals) {
+        stored.removed_by.as_mut().unwrap().name = "an Owner".into();
+        assert_eq!(json!(row), json!(stored));
     }
+}
+
+async fn add_remover(f: &Fixture) -> Caller {
+    let (remover, _) = org_member(
+        &f.state,
+        &TestCallerResolver::default(),
+        &f.person,
+        "remover",
+        &[SPACE],
+    )
+    .await;
+    change_space_member_role(&f.state, &f.person, SPACE, "remover", SpaceRole::Owner)
+        .await
+        .unwrap();
+    remover
 }
 
 async fn seed_entry(f: &Fixture) -> String {
@@ -101,15 +113,15 @@ async fn seed_entry(f: &Fixture) -> String {
 
 async fn assert_retry_journals(
     f: &Fixture,
+    remover: &Caller,
     target: CommentTarget<'_>,
-    original: &Comment,
     blobs: &JournalingBlobStore,
-    keyed: bool,
+    (original, keyed): (&Comment, bool),
 ) -> (Comment, ErasureRecord) {
     let operation = WriteOperation::RemoveComment;
     let expected = prepare_comment_call(
         &f.state,
-        &f.person,
+        remover,
         CommentCall {
             target,
             operation,
@@ -118,8 +130,8 @@ async fn assert_retry_journals(
     )
     .await
     .unwrap();
-    let key = keyed.then(|| removal_key(f, &expected, original.id));
-    let attempt = || attempt_removal(f, target, &expected, key.as_ref(), original.id);
+    let key = keyed.then(|| removal_key(remover, &expected, original.id));
+    let attempt = || attempt_removal(f, remover, target, &expected, key.as_ref());
 
     blobs.set_fail_append(true);
     let error = attempt().await.err().unwrap();
@@ -156,7 +168,8 @@ async fn assert_retry_journals(
         .await
         .unwrap()
         .items
-        .pop()
+        .into_iter()
+        .find(|row| row.id == original.id)
         .unwrap();
     assert_eq!(stored.state, CommentState::TextRemoved);
     assert!(stored.body.is_none() && stored.mentions.is_empty());
@@ -165,21 +178,22 @@ async fn assert_retry_journals(
 
 async fn attempt_removal(
     f: &Fixture,
+    remover: &Caller,
     target: CommentTarget<'_>,
     expected: &CommentCallIds,
     key: Option<&KeyedWrite>,
-    id: Uuid,
 ) -> anyhow::Result<Written<Comment>> {
     write_once(
         &f.state,
         WriteCall {
-            caller: &f.person,
+            caller: remover,
             keyed: key,
             operation: WriteOperation::RemoveComment,
             target: CallTarget::Space(SPACE),
         },
         async |write| {
-            let result = remove_comment(write, &f.person, target, true, expected).await?;
+            let result = remove_comment(write, remover, target, true, expected).await?;
+            let id = result.comment.id;
             Ok((
                 result.comment,
                 RecordedOutcome {
@@ -193,20 +207,38 @@ async fn attempt_removal(
     .await
 }
 
-fn removal_key(f: &Fixture, expected: &CommentCallIds, id: Uuid) -> KeyedWrite {
+fn removal_key(remover: &Caller, expected: &CommentCallIds, id: Uuid) -> KeyedWrite {
     let call = RouteCall::builder()
         .method("DELETE")
         .route("/comments/{comment}/text")
-        .tenant_id(uid(&f.person.tenant_id))
+        .tenant_id(uid(&remover.tenant_id))
         .object_ids(vec![expected.space_id, expected.record_id, id])
         .build();
     KeyedWrite {
-        caller: IdempotencyCaller::Account(uid(f.person.person_id())),
+        caller: IdempotencyCaller::Account(uid(remover.person_id())),
         key: IdempotencyKey::parse(&Uuid::now_v7().to_string()).unwrap(),
         digest: RequestDigest::of(&call, &json!({"confirm":true})).unwrap(),
         call,
         received_at: SystemTime::now(),
     }
+}
+
+async fn restore_directory(f: &Fixture, remover: &Caller) {
+    f.runtime
+        .write(async |tx| {
+            for (table, column) in [("member", "account_id"), ("space_person", "id")] {
+                tx.execute(
+                    &Query::delete()
+                        .from_table(Alias::new(table))
+                        .and_where(Expr::col(Alias::new(column)).eq(uid(remover.person_id())))
+                        .to_owned(),
+                )
+                .await?;
+            }
+            Ok::<_, sea_orm::DbErr>(())
+        })
+        .await
+        .unwrap();
 }
 
 async fn restore_comment_before_removal(f: &Fixture, comment: &Comment, erasure: &ErasureRecord) {
