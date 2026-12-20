@@ -372,6 +372,7 @@ async fn seed_core_read_fixture(
             for (id, name) in [(s1, "Admitted Space"), (s2, "Hidden Space")] {
                 db_insert! { tx, "space";
                     "id" => id, "tenant_id" => org, "name" => name, "join_code" => format!("j-{id}"),
+                    "link_token" => format!("l-{id}"),
                     "agent_ok" => true, "agent_role" => "contributor", "next_task_number" => 1_i64,
                     "next_knowledge_number" => 1_i64, "next_agent_file_number" => 1_i64,
                     "next_person_request_number" => 1_i64, "created_at" => now, "updated_at" => now
