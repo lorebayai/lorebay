@@ -509,3 +509,9 @@ export {
   seedDraft as seedEntryDraft,
   type Draft as EntryDraft,
 } from "./spaces/knowledge/editor/entry-draft";
+export {
+  SetupLinkView,
+  type SetupLinkOffer,
+  type SetupLinkSpace,
+  type SetupLinkViewProps,
+} from "./account/accounts/setup-link/setup-link-view";

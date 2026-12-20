@@ -3,13 +3,16 @@ use lorebay_core::{AccountCall, ActorChannel, Tenant, tenants_by_id};
 use lorebay_database::begin_read;
 use lorebay_types::{Secret, sha256_hex};
 use sea_orm::DatabaseTransaction;
+use serde::Serialize;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::SetupLinkError;
 use super::confirm::confirm_is_live;
 use crate::domain::account_deletion::account_is_live_in;
 use crate::entity::{account, setup_link};
+use crate::repository::account::AccountRepository;
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::repository::setup_link_confirm::SetupLinkConfirmRepository;
 use crate::{AccountFeature, AuthState, OrgRole};
@@ -29,11 +32,19 @@ pub struct SetupLinkView {
     pub can_accept_without_code: bool,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SetupLinkAcceptanceMode {
+    ConfirmLinkRequired,
+    WithCode,
+    WithoutCode,
+}
+
 pub(crate) async fn read_by_code(
     state: &AuthState,
     code: &Secret<String>,
     account: Option<Uuid>,
-) -> Result<SetupLinkView, SetupLinkError> {
+) -> Result<(SetupLinkView, Option<SetupLinkAcceptanceMode>), SetupLinkError> {
     let offered = state
         .identity
         .account_store
@@ -75,18 +86,50 @@ pub(crate) async fn read_by_code(
         .build()
         .by_code_hash(&hash)
         .await?;
-    let link = if let Some(link) = original {
+    let (link, acceptance) = if let Some(link) = original {
         if link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now()) {
             return Err(SetupLinkError::Ended);
         }
-        link
+        let acceptance = match account {
+            Some(id) => Some(original_acceptance(&transaction, state, &link, id).await?),
+            None => None,
+        };
+        (link, acceptance)
     } else {
         let account = account.ok_or(SetupLinkError::NotFound)?;
-        live_confirm_link(&transaction, state, account, code).await?
+        (
+            live_confirm_link(&transaction, state, account, code).await?,
+            Some(SetupLinkAcceptanceMode::WithCode),
+        )
     };
     let tenant = live_tenant(&transaction, &link.tenant_id.to_string()).await?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
-    view(link, tenant)
+    Ok((view(link, tenant)?, acceptance))
+}
+
+async fn original_acceptance(
+    transaction: &DatabaseTransaction,
+    state: &AuthState,
+    link: &setup_link::Model,
+    account: Uuid,
+) -> Result<SetupLinkAcceptanceMode, SetupLinkError> {
+    if link.signed_up_account_id.is_some_and(|id| id != account) {
+        return Err(SetupLinkError::NotFound);
+    }
+    if link.email_key.is_none() {
+        return Ok(SetupLinkAcceptanceMode::WithCode);
+    }
+    let account = AccountRepository {
+        connection: transaction,
+    }
+    .by_id(account)
+    .await?
+    .ok_or(SetupLinkError::NotFound)?;
+    Ok(if matches_address(state, link, &account) {
+        SetupLinkAcceptanceMode::WithoutCode
+    } else {
+        SetupLinkAcceptanceMode::ConfirmLinkRequired
+    })
 }
 
 pub(super) async fn live_tenant(

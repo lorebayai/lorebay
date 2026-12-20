@@ -237,6 +237,15 @@ async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
     let (_, other) = server.browser("other", "other@example.com").await;
     let link = server.issue(INVITED).await;
     let separate = server.issue("another@example.com").await;
+    let original = link.code.as_ref().unwrap().expose();
+    assert!(
+        answer(server.read(original), StatusCode::OK)
+            .await
+            .get("acceptance")
+            .is_none()
+    );
+    let offer = answer(server.read(original).bearer_auth(&first), StatusCode::OK).await;
+    assert_eq!(offer["acceptance"], "confirm_link_required");
     problem(
         server.confirm(link.id).bearer_auth(&first).json(&json!([])),
         StatusCode::BAD_REQUEST,
@@ -295,6 +304,7 @@ async fn assert_confirm_read(
     let view = answer(server.read(confirm).bearer_auth(second), StatusCode::OK).await;
     assert_eq!(view["id"], json!(link.id));
     assert_eq!(view["revision"], link.revision);
+    assert_eq!(view["acceptance"], "with_code");
     assert!(view.get("email").is_none());
     let tx = begin_read(server.auth.database.connection()).await?;
     let host_view = read_setup_link_by_confirm_code_in(
@@ -412,13 +422,28 @@ async fn assert_sign_up_ends_confirm(
     let bound = server.issue("newcomer@example.com").await;
     done(server.confirm(bound.id).bearer_auth(token)).await;
     let bound_code = code(&mail_url(stub, 4, "newcomer@example.com").await?);
-    answer(server.request(Method::POST, "/v1/me/account")
-        .header("Lorebay-Device", SESSION_DEVICE)
-        .header("Lorebay-Client-Address", "192.0.2.2")
-        .json(&json!({
-            "email":"newcomer@example.com", "name":"Newcomer", "username":"newcomer",
-            "password":"test-password", "time_zone":"UTC", "code":bound.code.as_ref().unwrap().expose()
-        })), StatusCode::CREATED).await;
+    let original = bound.code.as_ref().unwrap().expose();
+    let signed_up = answer(
+        server
+            .request(Method::POST, "/v1/me/account")
+            .header("Lorebay-Device", SESSION_DEVICE)
+            .header("Lorebay-Client-Address", "192.0.2.2")
+            .json(&json!({
+                "email":"newcomer@example.com", "name":"Newcomer", "username":"newcomer",
+                "password":"test-password", "time_zone":"UTC", "code":original
+            })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let offer = answer(
+        server
+            .read(original)
+            .bearer_auth(signed_up["access_token"].as_str().unwrap()),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(offer["acceptance"], "without_code");
+    missing(server.read(original).bearer_auth(token)).await;
     missing(server.read(&bound_code).bearer_auth(token)).await;
     missing(server.accept(&bound, &bound_code, token)).await;
     Ok(())

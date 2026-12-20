@@ -30,8 +30,8 @@ use crate::problem::{
 };
 use crate::rate_limit::RateLimitError;
 use crate::setup_links::{
-    Acceptance, ConfirmLinkError, Joined, SetupLinkError, SetupLinkView, accept_setup_link,
-    create_confirm_link as issue_confirm, read_by_code,
+    Acceptance, ConfirmLinkError, Joined, SetupLinkAcceptanceMode, SetupLinkError, SetupLinkView,
+    accept_setup_link, create_confirm_link as issue_confirm, read_by_code,
 };
 use crate::{AccountFeature, AccountStoreError, AuthState, OrgRole, no_store_headers};
 
@@ -158,10 +158,14 @@ pub(super) async fn read(
             ))
             .into_response()
         })?;
-    let view = read_by_code(&state, &Secret::from(code), account)
+    let (view, acceptance) = read_by_code(&state, &Secret::from(code), account)
         .await
         .map_err(acceptance_problem)?;
-    Ok((no_store_headers(), Json(SetupLinkResponse::from(view))).into_response())
+    Ok((
+        no_store_headers(),
+        Json(SetupLinkResponse::new(view, acceptance)),
+    )
+        .into_response())
 }
 
 pub(super) async fn confirm_link_gate(
@@ -343,6 +347,9 @@ struct SetupLinkResponse {
     names_address: bool,
     tenant: SetupLinkTenantResponse,
     role: SetupLinkRole,
+    /// Omitted for signed-out callers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    acceptance: Option<SetupLinkAcceptanceMode>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -362,8 +369,8 @@ enum SetupLinkRole {
     Member,
 }
 
-impl From<SetupLinkView> for SetupLinkResponse {
-    fn from(view: SetupLinkView) -> Self {
+impl SetupLinkResponse {
+    fn new(view: SetupLinkView, acceptance: Option<SetupLinkAcceptanceMode>) -> Self {
         Self::builder()
             .id(view.id)
             .revision(view.revision)
@@ -371,6 +378,7 @@ impl From<SetupLinkView> for SetupLinkResponse {
             .names_address(view.names_address)
             .tenant(SetupLinkTenantResponse::from(view.tenant))
             .role(SetupLinkRole::from(view.role))
+            .acceptance(acceptance)
             .build()
     }
 }

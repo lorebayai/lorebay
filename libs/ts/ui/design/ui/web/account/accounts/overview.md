@@ -11,6 +11,7 @@ tab to [Navigation](../../shell/app-shell/wireframes.md#phone-the-me-tab).
 | --- | --- |
 | [Sign in](sign-in/overview.md) | Sign in, with the second step where the account store offers it. |
 | [Sign up](sign-up/overview.md) | Create an account, confirm the email and open emailed links. |
+| [Setup link](setup-link/overview.md) | Accept a setup link into an organization while signed in. |
 | [CLI code page](cli-code-page/overview.md) | Confirm a CLI sign-in by the code the CLI printed. |
 | [Profile](profile/overview.md) | Your name and photo, exporting your spaces, and deleting the account. |
 | [Sign-in & security](sign-in-and-security/overview.md) | Ways to sign in, two-step sign-in where the account store offers it, and signed-in browsers. |

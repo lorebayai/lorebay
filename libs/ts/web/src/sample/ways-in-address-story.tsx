@@ -26,7 +26,7 @@ import {
 } from "../views/spaces/knowledge/library/model";
 import { SampleAppFrame, useSampleCopy } from "./frame-search";
 import styles from "../shell/not-found/address-state-view.module.css";
-import { LinkNoticeView } from "../shell/link-notice/link-notice-view";
+import { SetupLinkView } from "../views/account/accounts/setup-link/setup-link-view";
 import { AddressStateView } from "../shell/not-found/address-state-view";
 import { fewerSectionsFrame, sharedFrame } from "./frame";
 import { requiredFixture } from "./required-fixture";
@@ -163,12 +163,16 @@ export function AddressHandoff({
     address.origin === new URL(sampleBases.web).origin &&
     address.pathname === routePath("setup_link")
   ) {
-    address.searchParams.delete("code");
     return (
-      <LinkNoticeView
-        address={address.href}
-        frame="standalone"
-        back={{ href: sampleBases.web + routePath("start") }}
+      <SetupLinkView
+        state="offer"
+        offer={{
+          organization: world.org.name,
+          role: "member",
+          expires: "Dec 18, 2026, 4:30 PM",
+          email: identity.email,
+        }}
+        controls={{ action: () => {} }}
       />
     );
   }

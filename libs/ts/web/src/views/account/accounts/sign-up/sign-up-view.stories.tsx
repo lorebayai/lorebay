@@ -468,13 +468,9 @@ export const OpenSetupLinkAfterSignup: Story = {
       await canvas.findByRole("button", { name: "Confirm" }),
     );
     await expect(
-      await canvas.findByRole("heading", {
-        name: "This page isn’t available here",
-      }),
+      await canvas.findByRole("heading", { name: "Join Rowanfield" }),
     ).toBeVisible();
-    await expect(
-      canvas.getByText("This server's web doesn't show this page."),
-    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Accept" })).toBeVisible();
     await expect(canvas.queryByText(/setup-7k2/u)).toBeNull();
     await expect(new URL(window.location.href).searchParams.has("code")).toBe(
       false,
