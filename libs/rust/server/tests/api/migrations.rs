@@ -72,6 +72,8 @@ async fn postgres_schema_uses_uuid_and_timestamptz() {
         }
         let expected = if table == "erasure_journal_mark" && column == "id" {
             Some("boolean")
+        } else if table == "space_person" && column == "space_role_cap_set_by" {
+            Some("text")
         } else if column == "id" || column.ends_with("_id") || column.ends_with("_by") {
             Some("uuid")
         } else if column.ends_with("_at") || column.ends_with("_until") {

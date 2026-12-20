@@ -210,6 +210,17 @@ function mayRemoveMember(
   return readerRole === "admin" && targetRole !== "owner";
 }
 
+function authorizedRole(item: SpaceMemberGroup): SpaceMemberRole {
+  const cap = item.space_role_cap?.role;
+  if (
+    cap &&
+    roles.indexOf(viewRole(cap)) > roles.indexOf(viewRole(item.role))
+  ) {
+    return cap;
+  }
+  return item.role;
+}
+
 function projectAgent(
   entry: SpaceMemberAgent,
   sponsorRole: SpaceMemberRole,
@@ -262,11 +273,12 @@ export function rosterRows(
   // The `former: true` query also returns active people who have removed agents without `item.former`.
   const formerAgentsBySponsor = new Map<string, RosterAgent[]>();
   const formerRows = former.flatMap((item): RosterPerson[] => {
+    const sponsorRole = authorizedRole(item);
     if (!item.former) {
       if (item.agents.length > 0) {
         const list = formerAgentsBySponsor.get(item.person.id) ?? [];
         for (const agent of item.agents) {
-          list.push(projectAgent(agent, item.role, timeZone, clock));
+          list.push(projectAgent(agent, sponsorRole, timeZone, clock));
         }
         formerAgentsBySponsor.set(item.person.id, list);
       }
@@ -281,7 +293,7 @@ export function rosterRows(
         joined: noticeDate(item.former.joined_at, timeZone, clock),
         left: noticeDate(item.former.left_at, timeZone, clock),
         agents: item.agents.map((agent) =>
-          projectAgent(agent, item.role, timeZone, clock),
+          projectAgent(agent, sponsorRole, timeZone, clock),
         ),
         mayRemove: false,
       },
@@ -291,6 +303,7 @@ export function rosterRows(
   const activeRows = current.map((item): RosterPerson => {
     const samePerson = reader !== undefined && item.person.id === reader;
     const formerAgents = formerAgentsBySponsor.get(item.person.id);
+    const sponsorRole = authorizedRole(item);
     return {
       id: item.person.id,
       username: item.person.username,
@@ -298,7 +311,7 @@ export function rosterRows(
       role: viewRole(item.role),
       joined: noticeDate(item.joined_at, timeZone, clock),
       agents: item.agents.map((agent) =>
-        projectAgent(agent, item.role, timeZone, clock),
+        projectAgent(agent, sponsorRole, timeZone, clock),
       ),
       ...(formerAgents?.length ? { formerAgents } : {}),
       roleChoices: roleChoicesFor(role, item.role, {

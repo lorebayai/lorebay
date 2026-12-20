@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
@@ -496,12 +496,19 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         members: &[(Uuid, PersonMemberRoles)],
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
         for &(id, roles) in members {
+            groups
+                .entry((roles.authorized().as_str(), roles.own().as_str()))
+                .or_default()
+                .push(id);
+        }
+        for ((authorized, own), ids) in groups {
             Entity::update_many()
-                .col_expr(Column::OwnRole, Expr::value(roles.own().as_str()))
-                .col_expr(Column::Role, Expr::value(roles.authorized().as_str()))
+                .col_expr(Column::OwnRole, Expr::value(own))
+                .col_expr(Column::Role, Expr::value(authorized))
                 .col_expr(Column::UpdatedAt, Expr::value(now))
-                .filter(Column::Id.eq(id))
+                .filter(Column::Id.is_in(ids))
                 .exec(self.connection)
                 .await?;
         }
