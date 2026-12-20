@@ -19,6 +19,7 @@ mod audit_events;
 mod auth_boundary;
 mod bases;
 mod blob_store;
+mod bot_checks;
 mod commands;
 mod confirm_links;
 mod discovery;

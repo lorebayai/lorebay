@@ -42,7 +42,8 @@ pub async fn accounts(
         .send()
         .await?;
     ensure!(response.status() == StatusCode::OK, "hosted session replay");
-    if discovery(server).await?["capabilities"]["sign_in_methods"]["password"] == true {
+    let advertised = discovery(server).await?;
+    if advertised["capabilities"]["sign_in_methods"]["password"] == true {
         let response = server
             .request(Method::POST, "/v1/me/sessions", None)
             .header("Lorebay-Device", DEVICE)
@@ -50,14 +51,19 @@ pub async fn accounts(
                 "login":fixture.alice.username, "password":"foreign-invalid-password"}))
             .send()
             .await?;
-        problem(response, StatusCode::UNAUTHORIZED, "sign_in.failed").await?;
+        let (status, code) = if advertised["capabilities"]["bot_check"].is_null() {
+            (StatusCode::UNAUTHORIZED, "sign_in.failed")
+        } else {
+            (StatusCode::UNPROCESSABLE_ENTITY, "bot_check.failed")
+        };
+        problem(response, status, code).await?;
     }
     ensure!(
         read(server, "/v1/me/profile", &fixture.alice.browser).await? == alice_before,
         "session probes changed Alice"
     );
     record(ledger, "POST", "/v1/me/sessions");
-    signed_out_routes(server, ledger).await?;
+    signed_out_routes(server, ledger, &advertised).await?;
     confirm_link_boundary(server, &alice_cli, ledger).await?;
     device(server, fixture, ledger).await?;
     cli_step_boundaries(server, &fixture.alice.browser, &alice_cli, ledger).await?;
@@ -65,7 +71,11 @@ pub async fn accounts(
     cli_sessions(server, fixture, alice_cli, bob_cli, ledger).await
 }
 
-async fn signed_out_routes(server: &RunningServer, ledger: &mut Ledger) -> Result<()> {
+async fn signed_out_routes(
+    server: &RunningServer,
+    ledger: &mut Ledger,
+    advertised: &Value,
+) -> Result<()> {
     let response = server
         .request(Method::POST, "/v1/me/account", None)
         .header("Content-Type", "application/json")
@@ -74,6 +84,32 @@ async fn signed_out_routes(server: &RunningServer, ledger: &mut Ledger) -> Resul
         .await?;
     problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await?;
     record(ledger, "POST", "/v1/me/account");
+    if advertised["surfaces"].as_array().is_some_and(|surfaces| {
+        ["sign_in", "sign_up", "recovery"]
+            .iter()
+            .any(|surface| surfaces.contains(&json!(surface)))
+    }) {
+        let response = server
+            .request(Method::POST, "/v1/me/bot-checks", None)
+            .json(&json!({}))
+            .send()
+            .await?;
+        if advertised["capabilities"]["bot_check"].is_null() {
+            ensure!(response.status() == StatusCode::OK, "bot checks are off");
+            ensure!(
+                response.json::<Value>().await? == json!({"outcome":"done"}),
+                "bot check completed"
+            );
+        } else {
+            problem(
+                response,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "bot_check.failed",
+            )
+            .await?;
+        }
+        record(ledger, "POST", "/v1/me/bot-checks");
+    }
     let response = server
         .request(Method::GET, "/v1/me/setup-links/by-code?code=unknown", None)
         .send()

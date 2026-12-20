@@ -46,8 +46,7 @@ Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 section paths use `__`, e.g. `LOREBAY__IDENTITY__HASH_KEY`. Unknown keys
 inside a section refuse startup; unknown top-level keys are ignored. Dotenv
 substitutions use earlier assignments and supplied environment values; loading
-changes no process environment. Relative paths use the working directory.
-The device request lifetime and poll interval each accept 1..315360000 seconds.
+changes no process environment. Relative paths use the working directory. The device request lifetime and poll interval each accept 1..315360000 seconds.
 
 | Key | Default | Values |
 | --- | --- | --- |
@@ -71,6 +70,7 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `identity.issuers` | `[]` | Outside issuers use `issuer`, `jwks_uri`, `audience`, `claims.session` (`sid`), `claims.amr` (`amr`), and `emails_verified` (`false`), over HTTPS or loopback HTTP. Enable `emails_verified` only if every accepted token without the claim carries an address confirmed at that moment, including after refresh or a change of address and across every supported sign-in method. A vouched address can open an existing account before sign-up policy runs. Set `claims.fresh_methods` (default `[]`) to issuer-documented first-factor names. Enable `claims.fresh_auth_time` (default `false`) only if the issuer documents `auth_time` as the sign-in time for string methods. The server rejects empty names, names longer than 64 bytes, and any case of `agent_sign_in`, `anonymous`, `cli_sign_in`, `email_change`, `email_link`, `email_otp`, `invite`, `magiclink`, `mca`, `mfa`, `otp`, `recovery`, `refresh`, `sms`, `token_refresh`, and `totp`. It also rejects `fresh_auth_time` without any methods. |
 | `identity.fresh_sign_in_for`, `identity.cli_code_sign_in_within` | `0s`, `12h` | Whole durations with `s`, `m`, `h` or `d`. The action window accepts `0s` through `3650d` and the CLI code window accepts `1s` through `3650d`. The boundary age counts. At zero, a sign-in given for the refused action can take that write once under its first key, within 10 minutes, or read the same content until the challenge expires. |
 | `identity.sign_up` | `invite_only` | `open`, `invite_only`, `allowlist` or `closed`; a users file offers no sign-up |
+| `bot_check.provider`, `bot_check.site_key`, `bot_check.secret_key`, `bot_check.verify_url` | `none`, unset keys and URL | [Bot check configuration](../../libs/rust/server/README.md#configuration) |
 | `identity.access_token_lifetime_seconds`, `identity.refresh_token_lifetime_seconds` | `900`, `2592000` | 1..315360000 seconds each |
 | `identity.registration_rate_limit`, `identity.registration_rate_window_seconds` | `10`, `3600` | Positive attempts and window seconds |
 | `identity.registration_client_name_max_bytes`, `identity.registration_redirect_uri_max_bytes`, `identity.registration_body_limit_bytes` | `256`, `2048`, `65536` | Positive byte limits |

@@ -1,5 +1,6 @@
 mod account_changes;
 mod account_deletion;
+mod bot_checks;
 mod conformance;
 mod fresh_sign_in;
 mod helpers;
