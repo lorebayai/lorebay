@@ -18,6 +18,7 @@ mod knowledge_rules;
 mod open;
 mod pages;
 mod person_requests;
+mod records;
 mod space_members;
 mod spaces;
 mod tasks;

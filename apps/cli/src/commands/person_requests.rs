@@ -24,6 +24,8 @@ use crate::login::launch_browser;
 use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
 
+use super::knowledge::entry_named;
+use super::records::{self, RecordKind};
 use super::{Listing, api_path, content, display_field, display_value, list_page};
 
 pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
@@ -46,8 +48,15 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             duplicate_of,
             text,
         } => {
+            let named = records::named(
+                store,
+                space.as_deref(),
+                &person_request,
+                RecordKind::Request,
+            )
+            .await?;
             let input = decline_input(reason, duplicate_of, text);
-            decide_request(store, (space, person_request), "decline", input, None).await
+            decide_request(store, (named.space, named.item), "decline", input, None).await
         }
         PersonRequestCommand::List {
             space,
@@ -172,11 +181,15 @@ async fn show_request(
     supplied: Option<&str>,
     person_request: &str,
 ) -> Result<Outcome> {
-    let (space, key) = Space::item(store, supplied, person_request, REQUEST_GROUP)?;
+    let named = records::named(store, supplied, person_request, RecordKind::Request).await?;
+    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP)?;
     show(&space, &key).await
 }
 
 async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> Result<Outcome> {
+    let named = records::named(store, space, person_request, RecordKind::Request).await?;
+    let space = named.space.as_deref();
+    let person_request = named.item.as_str();
     let (session, path) = if space.is_none() && Uuid::parse_str(person_request).is_ok() {
         let session = resolve_sign_in(store, REQUEST_GROUP)?;
         let path = api_path(&[
@@ -201,7 +214,7 @@ async fn change(
     version: i64,
     changes: KnowledgeChanges,
 ) -> Result<Outcome> {
-    let (space, key) = Space::knowledge(store, supplied.as_deref(), &entry, REQUEST_GROUP)?;
+    let (space, key, _) = entry_named(store, supplied.as_deref(), &entry, REQUEST_GROUP).await?;
     let mut body = target("change", &key, version);
     let (text, digest) = content::read(changes.content)?;
     for (field, value) in [
@@ -222,7 +235,7 @@ async fn delete(
     (supplied, entry): (Option<String>, String),
     version: i64,
 ) -> Result<Outcome> {
-    let (space, key) = Space::knowledge(store, supplied.as_deref(), &entry, REQUEST_GROUP)?;
+    let (space, key, _) = entry_named(store, supplied.as_deref(), &entry, REQUEST_GROUP).await?;
     submit(&space, &target("delete", &key, version), None).await
 }
 
@@ -232,7 +245,14 @@ async fn revise(
     proposal_id: &str,
     changes: KnowledgeChanges,
 ) -> Result<Outcome> {
-    let (space, key) = Space::item(store, supplied.as_deref(), &person_request, REQUEST_GROUP)?;
+    let named = records::named(
+        store,
+        supplied.as_deref(),
+        &person_request,
+        RecordKind::Request,
+    )
+    .await?;
+    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP)?;
     let (text, digest) = content::read(changes.content)?;
     let mut body = json!({"proposal_id": proposal_id});
     for (field, value) in [
@@ -542,9 +562,11 @@ async fn poll_approval_status(http: &Http, session: &Session, path: &str) -> Res
 
 async fn approve(
     store: &Store,
-    (mut supplied, key): (Option<String>, String),
+    (supplied, key): (Option<String>, String),
     no_wait: bool,
 ) -> Result<Outcome> {
+    let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
+    let (mut supplied, key) = (named.space, named.item);
     let (session, current) = if supplied.is_none() && Uuid::parse_str(&key).is_ok() {
         let session = resolve_sign_in(store, REQUEST_GROUP)?;
         let path = api_path(&[
@@ -804,9 +826,11 @@ fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
 
 async fn answer(
     store: &Store,
-    (mut supplied, key): (Option<String>, String),
+    (supplied, key): (Option<String>, String),
     (text, option): (Option<String>, Option<String>),
 ) -> Result<Outcome> {
+    let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
+    let (mut supplied, key) = (named.space, named.item);
     let mut prefetched = None;
     if supplied.is_none() && Uuid::parse_str(&key).is_ok() {
         let session = resolve_sign_in(store, REQUEST_GROUP)?;

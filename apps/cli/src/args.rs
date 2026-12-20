@@ -75,7 +75,7 @@ pub(crate) enum AgentFileCommand {
     Download {
         #[arg(long, help = "Space containing the file")]
         space: Option<String>,
-        #[arg(help = "File key, ID or text reference")]
+        #[arg(help = "File key, ID, text reference, address or short link")]
         file: String,
         #[arg(long, default_value = ".", help = "Existing destination directory")]
         to: PathBuf,
@@ -376,7 +376,7 @@ pub(crate) enum KnowledgeCommand {
     Edit {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, ID or text reference")]
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
         entry: String,
         #[arg(long, help = "Current version being replaced")]
         version: i64,
@@ -387,7 +387,7 @@ pub(crate) enum KnowledgeCommand {
     History {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, ID or text reference")]
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
         entry: String,
         #[command(flatten)]
         page: Page,
@@ -405,7 +405,7 @@ pub(crate) enum KnowledgeCommand {
     Move {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, ID or text reference")]
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
         entry: String,
         #[arg(long, help = "New entry path")]
         to: String,
@@ -416,7 +416,7 @@ pub(crate) enum KnowledgeCommand {
     Remove {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, ID or text reference")]
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
         entry: String,
         #[arg(long, help = "Current version being removed")]
         version: i64,
@@ -427,7 +427,7 @@ pub(crate) enum KnowledgeCommand {
     Restore {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, ID or text reference")]
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
         entry: String,
         #[arg(
             long,
@@ -440,7 +440,7 @@ pub(crate) enum KnowledgeCommand {
     Rule {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, ID or text reference")]
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
         entry: String,
         #[arg(long, help = "Current version being marked")]
         version: i64,
@@ -454,11 +454,11 @@ pub(crate) enum KnowledgeCommand {
         #[command(flatten)]
         page: Page,
     },
-    /// Show an entry's latest or chosen version by key, ID or text reference.
+    /// Show an entry's latest or chosen version.
     Show {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, ID or text reference")]
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
         entry: String,
         #[arg(long, allow_negative_numbers = true, help = "Version number to show")]
         version: Option<i64>,
@@ -562,23 +562,29 @@ pub(crate) enum AddedRole {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum PersonRequestCommand {
-    /// Answer a Question by its key, ID or text reference.
+    /// Answer a Question.
     #[command(group(ArgGroup::new("answer_input").required(true).args(["answer", "option"])))]
     Answer {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        #[arg(
+            value_name = "REQUEST",
+            help = "Request key, ID, text reference, address or short link"
+        )]
         person_request: String,
         #[arg(help = "Written answer, including when the Question has options")]
         answer: Option<String>,
         #[arg(long, value_name = "ID", help = "ID of the chosen Question option")]
         option: Option<String>,
     },
-    /// Approve an Approval, single Knowledge proposal, or agent join request by its key or ID.
+    /// Approve an Approval, single Knowledge proposal, or agent join request by its key, ID, address or short link.
     Approve {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        #[arg(
+            value_name = "REQUEST",
+            help = "Request key, ID, text reference, address or short link"
+        )]
         person_request: String,
         #[arg(
             long,
@@ -592,7 +598,7 @@ pub(crate) enum PersonRequestCommand {
     Change {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, ID, text reference or entry name")]
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
         entry: String,
         #[arg(long, help = "Entry version the proposal is based on")]
         version: i64,
@@ -614,11 +620,14 @@ pub(crate) enum PersonRequestCommand {
         #[command(flatten)]
         content: ContentOptions,
     },
-    /// Decline an Approval or single Knowledge proposal request by its key or ID.
+    /// Decline an Approval or single Knowledge proposal request by its key, ID, address or short link.
     Decline {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        #[arg(
+            value_name = "REQUEST",
+            help = "Request key, ID, text reference, address or short link"
+        )]
         person_request: String,
         #[arg(
             long,
@@ -634,7 +643,7 @@ pub(crate) enum PersonRequestCommand {
     Delete {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
-        #[arg(help = "Entry key, ID, text reference or entry name")]
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
         entry: String,
         #[arg(long, help = "Entry version the proposal is based on")]
         version: i64,
@@ -654,7 +663,10 @@ pub(crate) enum PersonRequestCommand {
     Revise {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        #[arg(
+            value_name = "REQUEST",
+            help = "Request key, ID, text reference, address or short link"
+        )]
         person_request: String,
         #[arg(long, help = "UUID of the proposal to revise")]
         proposal_id: String,
@@ -665,14 +677,20 @@ pub(crate) enum PersonRequestCommand {
     Show {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        #[arg(
+            value_name = "REQUEST",
+            help = "Request key, ID, text reference, address or short link"
+        )]
         person_request: String,
     },
     /// Withdraw your own request and its open proposals.
     Withdraw {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        #[arg(
+            value_name = "REQUEST",
+            help = "Request key, ID, text reference, address or short link"
+        )]
         person_request: String,
     },
 }
@@ -750,7 +768,7 @@ pub(crate) enum TaskCommand {
     Accept {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
-        #[arg(help = "Task key, ID or text reference")]
+        #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
         #[arg(
             long,
@@ -767,11 +785,11 @@ pub(crate) enum TaskCommand {
         )]
         after: i64,
     },
-    /// Cancel a task named by its key, ID or text reference, with a one-line reason.
+    /// Cancel a task with a one-line reason.
     Cancel {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
-        #[arg(help = "Task key, ID or text reference to cancel")]
+        #[arg(help = "Task key, ID, text reference, address or short link")]
         task_id: String,
         #[arg(long, help = "One-line reason for canceling the task")]
         reason: String,
@@ -782,7 +800,7 @@ pub(crate) enum TaskCommand {
     Decline {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
-        #[arg(help = "Task key, ID or text reference")]
+        #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
         #[arg(
             long,
@@ -811,7 +829,7 @@ pub(crate) enum TaskCommand {
     History {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
-        #[arg(help = "Task key, ID or text reference")]
+        #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
         #[command(flatten)]
         page: Page,
@@ -829,7 +847,7 @@ pub(crate) enum TaskCommand {
     Outline {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
-        #[arg(help = "Task key, ID or text reference")]
+        #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
         #[command(flatten)]
         page: Page,
@@ -838,7 +856,7 @@ pub(crate) enum TaskCommand {
     Return {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
-        #[arg(help = "Task key, ID or text reference")]
+        #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
         #[arg(
             long,
@@ -863,7 +881,7 @@ pub(crate) enum TaskCommand {
     Review {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
-        #[arg(help = "Task key, ID or text reference")]
+        #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
         #[arg(long, help = "Reviewer username or ID")]
         reviewer: String,
@@ -872,7 +890,7 @@ pub(crate) enum TaskCommand {
     Show {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
-        #[arg(help = "Task key, ID or text reference")]
+        #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
     },
     /// Record a verification pass or failure on one Verified item of a finished task.
@@ -880,7 +898,7 @@ pub(crate) enum TaskCommand {
     Verify {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
-        #[arg(help = "Task key, ID or text reference")]
+        #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
         #[arg(help = "Verified item key, such as V-1")]
         item: String,

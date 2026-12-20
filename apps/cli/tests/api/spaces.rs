@@ -818,6 +818,10 @@ async fn assert_prompt_in_terminal(server: &Server, space: &str) {
     assert_eq!(omitted.status.code(), Some(2));
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario opens the space's issued link."
+)]
 async fn assert_space_opened(server: &Server, space: &str, expected: &Value) {
     let address = format!("{}/team/{space}", server.url);
     let section = format!("{address}/tasks");
@@ -830,6 +834,11 @@ async fn assert_space_opened(server: &Server, space: &str, expected: &Value) {
     let opened = server.run(&["open", &address]).await;
     assert_success(&opened);
     assert_eq!(opened.stdout, shown.stdout);
+    let short = server
+        .run(&["open", expected["short_link"].as_str().unwrap()])
+        .await;
+    assert_success(&short);
+    assert_eq!(short.stdout, opened.stdout);
 }
 
 async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {

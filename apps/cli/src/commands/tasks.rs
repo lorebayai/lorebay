@@ -11,6 +11,7 @@ use crate::http::{self, Http};
 use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
 use super::pages::Paging;
+use super::records::{self, RecordKind};
 use super::{Listing, display_field, display_value, list_page, page_outcome, read_page};
 
 pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> {
@@ -24,11 +25,11 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             reason,
             yes,
         } => {
-            let (space, task) = Space::task(store, space.as_deref(), &task_id)?;
+            let (space, task) = task_named(store, space.as_deref(), &task_id).await?;
             cancel(&space, &task, &reason, yes).await
         }
         TaskCommand::History { space, task, page } => {
-            let (space, task) = Space::task(store, space.as_deref(), &task)?;
+            let (space, task) = task_named(store, space.as_deref(), &task).await?;
             history(&space, &task, page).await
         }
         TaskCommand::List {
@@ -40,7 +41,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             list(&space, page, filters).await
         }
         TaskCommand::Outline { space, task, page } => {
-            let (space, task) = Space::task(store, space.as_deref(), &task)?;
+            let (space, task) = task_named(store, space.as_deref(), &task).await?;
             list_page(&space.session, page, checkpoints(&space, &task, OUTLINE)?).await
         }
         TaskCommand::Review {
@@ -48,11 +49,11 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             task,
             reviewer,
         } => {
-            let (space, task) = Space::task(store, space.as_deref(), &task)?;
+            let (space, task) = task_named(store, space.as_deref(), &task).await?;
             review(&space, &task, &reviewer).await
         }
         TaskCommand::Show { space, task } => {
-            let (space, task) = Space::task(store, space.as_deref(), &task)?;
+            let (space, task) = task_named(store, space.as_deref(), &task).await?;
             read(&space, &task).await
         }
         TaskCommand::Verify {
@@ -68,6 +69,11 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
     }
 }
 
+async fn task_named(store: &Store, space: Option<&str>, task: &str) -> Result<(Space, String)> {
+    let named = records::named(store, space, task, RecordKind::Task).await?;
+    Space::task(store, named.space.as_deref(), &named.item)
+}
+
 async fn run_verify(
     space: Option<String>,
     task: String,
@@ -80,7 +86,7 @@ async fn run_verify(
     ),
     store: &Store,
 ) -> Result<Outcome> {
-    let (space, task) = Space::task(store, space.as_deref(), &task)?;
+    let (space, task) = task_named(store, space.as_deref(), &task).await?;
     verify(
         &space,
         &task,
@@ -257,7 +263,7 @@ async fn run_verdict(command: TaskCommand, store: &Store) -> Result<Outcome> {
         }
         _ => return Err(Failure::local(CLI_USAGE, "Unknown task verdict command.")),
     };
-    let (space, task) = Space::task(store, space.as_deref(), &task)?;
+    let (space, task) = task_named(store, space.as_deref(), &task).await?;
     post_verdict(&space, &task, verb, payload).await
 }
 

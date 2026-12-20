@@ -847,7 +847,7 @@ async fn refresh_prior_proposal(server: &Server, space: &str, person_request: &V
 }
 
 #[tokio::test]
-async fn request_approve_decides_approval_by_key_and_id() {
+async fn request_approve_decides_approval_by_key_id_and_address() {
     let (server, space) = knowledge_context().await;
     let agent = server.agent("Release agent").await;
     let task = create_task(&server, &space, &agent, "Release").await;
@@ -875,6 +875,27 @@ async fn request_approve_decides_approval_by_key_and_id() {
         .await;
     assert_success(&approved);
     assert_eq!(done_body(&approved)["resolution"]["version"], 1);
+
+    let task = create_task(&server, &space, &agent, "Publish release notes").await;
+    let approval = ask_approval_request(&server, &space, &agent, Some(&task)).await;
+    let key = approval["key"].as_str().unwrap();
+    let address = format!("{}/team/{space}/requests/{key}", server.url);
+    let output = server.run(&["request", "approve", &address]).await;
+    let resolved = show_person_request(&server, &space, key).await;
+    assert_decision_receipt(&output, &resolved, "approved", "");
+    assert_eq!(resolved["resolution"]["decision"], "approve_request");
+
+    let by_key = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&by_key);
+    let task_key = task["key"].as_str().unwrap();
+    let focused = format!("{}/team/{space}/tasks/{task_key}?request={key}", server.url);
+    for link in [&address, &focused] {
+        let shown = server.run(&["request", "show", link]).await;
+        assert_success(&shown);
+        assert_eq!(shown.stdout, by_key.stdout);
+    }
 }
 
 #[tokio::test]

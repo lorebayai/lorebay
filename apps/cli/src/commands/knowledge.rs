@@ -13,6 +13,7 @@ use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
 
+use super::records::{self, RecordKind};
 use super::{Listing, content, display_field, knowledge_proposals, knowledge_rules, list_page};
 
 pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
@@ -86,6 +87,21 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
     }
 }
 
+pub(super) async fn entry_named(
+    store: &Store,
+    supplied: Option<&str>,
+    entry: &str,
+    group: &str,
+) -> Result<(Space, String, Option<i64>)> {
+    let named = records::named(store, supplied, entry, RecordKind::Entry).await?;
+    // A decoded address path can contain a literal '#'.
+    let (space, entry) = match named.space.as_deref() {
+        Some(space) if named.item != entry => (Space::resolve(store, space, group)?, named.item),
+        _ => Space::knowledge(store, named.space.as_deref(), &named.item, group)?,
+    };
+    Ok((space, entry, named.revision))
+}
+
 pub(super) async fn read(space: &Space, entry: &str, version: Option<i64>) -> Result<Outcome> {
     let mut path = space.knowledge_path(entry, None)?;
     if let Some(version) = version {
@@ -101,7 +117,7 @@ async fn change(
     changes: KnowledgeEdits,
     version: i64,
 ) -> Result<Outcome> {
-    let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
     let (text, digest) = content::read(changes.content)?;
     let mut body = json!({"version":version});
     for (name, value) in [
@@ -147,7 +163,7 @@ async fn delete_entry(
     version: i64,
     yes: bool,
 ) -> Result<Outcome> {
-    let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
     if !yes {
         output::confirm(
             "Remove",
@@ -181,7 +197,7 @@ async fn versioned_request(
     entry: &str,
     (operation, mut body): (&str, Value),
 ) -> Result<Outcome> {
-    let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
     let http = Http::new()?;
     let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
     let result = async {
@@ -241,7 +257,7 @@ async fn mark_rule(
     version: i64,
     rule: bool,
 ) -> Result<Outcome> {
-    let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
     request(
         &space,
         (Method::POST, space.knowledge_path(&entry, Some("rule"))?),
@@ -257,8 +273,16 @@ async fn show(
     entry: &str,
     version: Option<i64>,
 ) -> Result<Outcome> {
-    let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
-    read(&space, &entry, version).await
+    let (space, entry, revision) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
+    if let (Some(revision), Some(version)) = (revision, version)
+        && revision != version
+    {
+        return Err(Failure::local(
+            CLI_USAGE,
+            format!("The link names version {revision}, and --version names {version}."),
+        ));
+    }
+    read(&space, &entry, version.or(revision)).await
 }
 
 async fn history(
@@ -266,7 +290,8 @@ async fn history(
     (supplied, entry): (Option<String>, String),
     page: Page,
 ) -> Result<Outcome> {
-    let (space, entry) = Space::knowledge(store, supplied.as_deref(), &entry, KNOWLEDGE_GROUP)?;
+    let (space, entry, _) =
+        entry_named(store, supplied.as_deref(), &entry, KNOWLEDGE_GROUP).await?;
     list_page(
         &space.session,
         page,
