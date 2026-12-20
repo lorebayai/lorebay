@@ -76,11 +76,11 @@ Handlers publish post-commit and rebuild scoped resyncs under lease; new holders
 recover inherited log/parked publication first. Backlog skips call
 `event_scopes` (resyncing streams on `TooMany`). `jobs()` includes
 `EventRetentionJob` (key 8), keeping 90+ days behind applied/published/parked
-floors. Keep moment names (`FactName`) via `keep_moment_facts`; register
-`moment_fact_purge_functions()`, read `moment_facts`. `read_notifications_in`,
-`notification_names_in`, `namespace_slugs_in` recheck access, resolve Core
-names and read active slugs. Server registers Personal context purge; Hosts
-never.
+floors, and the job that builds one export at a time. Use `keep_moment_facts`
+to keep moment names (`FactName`). Register `moment_fact_purge_functions()` and
+read `moment_facts`. `read_notifications_in`, `notification_names_in` and
+`namespace_slugs_in` recheck access, resolve names and read active slugs.
+Server alone registers Personal context purge.
 
 Core exports `VENDORS` and `derive_vendor_mark` for client vendor marks;
 `Caller` carries stable `AgentIdentity` independently of its connection.

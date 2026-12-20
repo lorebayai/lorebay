@@ -11,6 +11,38 @@ use crate::{
     SpaceRoleCapPreview, TenantError,
 };
 
+impl crate::ExportError {
+    /// Maps export refusals for Hosts. Storage failures remain typed.
+    pub fn problem(&self) -> Option<Problem> {
+        let code = match self {
+            Self::Caller(error) => return Some(error.problem()),
+            Self::Access(error) => return error.problem(),
+            Self::Tenant(TenantError::Caller(error)) => return Some(error.problem()),
+            Self::Running { .. } => lorebay_problem::EXPORT_RUNNING,
+            Self::NotStarter { .. } => lorebay_problem::EXPORT_NOT_STARTER,
+            Self::NotFound
+            | Self::Tenant(TenantError::NotFound)
+            | Self::Storage(
+                lorebay_storage::StorageError::NotFound
+                | lorebay_storage::StorageError::ScopeErased(_),
+            )
+            | Self::File(crate::AgentFileError::NotFound)
+            | Self::File(crate::AgentFileError::Storage(
+                lorebay_storage::StorageError::NotFound
+                | lorebay_storage::StorageError::ScopeErased(_),
+            )) => lorebay_http::NOT_FOUND_GENERIC,
+            _ => return None,
+        };
+        Some(refusal(
+            code.code,
+            code.status,
+            code.title,
+            code.exit_code,
+            self.to_string(),
+        ))
+    }
+}
+
 impl CallerError {
     /// The common refusal document used by Hosts and HTTP adapters.
     pub fn problem(&self) -> Problem {

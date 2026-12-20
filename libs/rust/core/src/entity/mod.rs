@@ -7,6 +7,7 @@ pub mod agent_arrival_counter;
 pub mod agent_departure_notice;
 pub mod consumer_position;
 pub mod event;
+pub mod export;
 pub mod member;
 pub mod moment_fact;
 pub mod moment_fact_scope;

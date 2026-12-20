@@ -1,0 +1,1259 @@
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::io::{self, Write as IoWrite};
+use std::iter::once;
+use std::mem::{replace, take};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use bytes::Bytes;
+use chrono::{TimeDelta, Utc};
+use futures_util::{StreamExt, TryStreamExt, future::BoxFuture, stream};
+use lorebay_http::ApiTime;
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
+use lorebay_storage::{
+    ByteStream, Location, ObjectHeader, ObjectKind, PART_LEN, Part, PartBounds, PurgeClass,
+    ScopeChain, ScopeKey, StorageError, Upload, covering_tombstones, lock_scope_for_publish,
+    record_bytes, seal_part, sealed_len, take_bytes,
+};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Select, Set,
+};
+use serde::Serialize;
+use serde_json::json;
+use uuid::Uuid;
+use zip::write::{SimpleFileOptions, StreamWriter};
+use zip::{CompressionMethod, ZipWriter};
+
+use super::agent_file_stores::{content_bytes, file_scopes, version_location};
+use super::agent_names::agent_names;
+use super::export_storage::lapse_exports;
+use super::exports::{READY_LIFETIME, READY_RETENTION, export_scopes, tenant_scope};
+use super::key::{KeyKind, format_key};
+use super::request_decide::database_now;
+use super::task_results::build_result_versions;
+use super::tasks::{full_task, named_checkpoint};
+use crate::entity::{
+    export, space_agent_file as file, space_checkpoint as checkpoint, space_knowledge as knowledge,
+    space_person_request as request, space_task as task, space_task_result as result,
+};
+use crate::operation::object_refs;
+use crate::repository::{
+    AgentFileRepository, ExportRepository, KnowledgeVersionRepository, SpaceRepository,
+    TaskRepository, TenantRepository,
+};
+use crate::{
+    AgentFileError, Checkpoint, FileStreams, LibraryState, OperationHandle, ResultDeliverable,
+    Task, TaskResultVersion, TenantError, Write, WriteOperation, display_name_or_derived,
+    lock_tenant_for_write, require_live_tenant,
+};
+
+const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
+const BATCH: u64 = 100;
+const RETRY_DELAY: Duration = Duration::from_secs(60);
+const EXPIRY_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// Builds export ZIPs and schedules expired bytes for deletion.
+pub struct BuildExportsJob;
+
+impl Job for BuildExportsJob {
+    fn key(&self) -> &str {
+        "core.build_exports"
+    }
+
+    fn role(&self) -> ProcessRole {
+        ProcessRole::Work
+    }
+
+    fn mode(&self) -> RunMode {
+        RunMode::Leased(BUILD_EXPORTS_LEASE)
+    }
+
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        let tick = context.clone();
+        let mut schedule = Schedule {
+            failed: HashMap::new(),
+            next_expiry: Instant::now(),
+        };
+        Box::pin(every(context, Duration::from_secs(1), async move || {
+            schedule.tick(&tick).await
+        }))
+    }
+}
+
+struct Schedule {
+    failed: HashMap<Uuid, Instant>,
+    next_expiry: Instant,
+}
+
+impl Schedule {
+    fn tick<'a>(&'a mut self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let state = context
+                .parts()
+                .get::<LibraryState>()
+                .context("Core state is missing")?;
+            let streams = context
+                .parts()
+                .get::<FileStreams>()
+                .context("File streams are missing")?;
+            if Instant::now() >= self.next_expiry
+                && !context
+                    .step(state.run_write(async |write| lapse_exports(write).await))
+                    .await?
+            {
+                self.next_expiry = Instant::now() + EXPIRY_INTERVAL;
+            }
+            self.failed.retain(|_, at| at.elapsed() < RETRY_DELAY);
+            let skipped = self.failed.keys().copied().collect();
+            let next = context
+                .step(state.run_server_read(async |handle| {
+                    let tx = handle.transaction();
+                    let now = database_now(tx).await?;
+                    Ok::<_, anyhow::Error>(
+                        ExportRepository::builder()
+                            .connection(tx)
+                            .build()
+                            .next(now, skipped)
+                            .await?,
+                    )
+                }))
+                .await?;
+            if let Some(row) = next
+                && let Err(error) = build_export(context, &state, &streams, &row).await
+            {
+                tracing::warn!(export_id = %row.id, %error, "could not build export");
+                self.failed.insert(row.id, Instant::now());
+            }
+            Ok(())
+        })
+    }
+}
+
+struct Source {
+    namespace: String,
+    spaces: Vec<(Uuid, String, String)>,
+    total: i64,
+}
+
+async fn build_export(
+    context: &JobContext,
+    state: &LibraryState,
+    streams: &FileStreams,
+    row: &export::Model,
+) -> Result<()> {
+    let source = context
+        .step(state.run_server_read(async |handle| export_source(handle, row).await))
+        .await?;
+    let Some(source) = source else {
+        return context.step(remove_missing_export(state, row)).await;
+    };
+    let location = Location::new(
+        &streams.root,
+        &tenant_scope(row),
+        ObjectKind::Exports,
+        Uuid::now_v7(),
+    )?;
+    let chain = ScopeChain::new(export_scopes(row))?;
+    let key = match context.step(streams.keys.for_write(&chain)).await {
+        Ok(key) => key,
+        Err(StorageError::ScopeErased(_)) => {
+            return context.step(remove_missing_export(state, row)).await;
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let progress = Progress {
+        done: 0,
+        total: source.total,
+        updated: Instant::now(),
+    };
+    context
+        .step(reserve_upload(state, row, &location, &progress))
+        .await?;
+    let mut archive = Archive::start(context, streams, &location, key).await?;
+    let upload = archive.parts.upload.clone();
+    let result = async {
+        populate(&mut archive, state, row, source, progress).await?;
+        archive.complete().await
+    }
+    .await;
+    let size = match result {
+        Ok(size) => size,
+        Err(error) => {
+            if let Err(cause) = context.step(streams.blobs.abort(&upload)).await {
+                tracing::warn!(%cause, "could not abort export upload");
+            }
+            return Err(error);
+        }
+    };
+    context
+        .step(
+            state.run_write(async |write| finish_export(write, row, &chain, &location, size).await),
+        )
+        .await
+}
+
+async fn reserve_upload(
+    state: &LibraryState,
+    row: &export::Model,
+    location: &Location,
+    progress: &Progress,
+) -> Result<()> {
+    state
+        .run_write(async |write| {
+            write.begin_server_operation()?;
+            let tx = write.transaction();
+            let now = database_now(tx).await?;
+            record_bytes(
+                tx,
+                location,
+                PurgeClass::Hour,
+                (now + TimeDelta::days(1)).into(),
+            )
+            .await?;
+            save_progress(write, row, progress).await
+        })
+        .await
+}
+
+async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Result<Option<Source>> {
+    let tx = handle.transaction();
+    let tenant_id = row.tenant_id.to_string();
+    match require_live_tenant(tx, &tenant_id).await {
+        Ok(()) => (),
+        Err(TenantError::NotFound) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    if !covering_tombstones(tx, &export_scopes(row))
+        .await?
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    let tenant = TenantRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(&tenant_id)
+        .await?
+        .context("Export namespace disappeared")?;
+    let space_repo = SpaceRepository::builder().connection(tx).build();
+    let spaces = match row.space_id {
+        Some(id) => match space_repo.current_identity(&id.to_string()).await? {
+            Some(space) => vec![space],
+            None => return Ok(None),
+        },
+        None => {
+            let ids = space_repo
+                .in_tenant(&tenant_id)
+                .await?
+                .into_iter()
+                .map(|space| space.id)
+                .collect::<Vec<_>>();
+            let mut spaces = Vec::new();
+            for batch in ids.chunks(500) {
+                spaces.extend(space_repo.current_identities(batch).await?);
+            }
+            spaces
+        }
+    };
+    let mut total = 0;
+    for (space, _, _) in &spaces {
+        total += knowledge_rows(*space).count(tx).await?
+            + task_rows(*space).count(tx).await?
+            + request_rows(*space).count(tx).await?
+            + file_rows(*space).count(tx).await?;
+    }
+    Ok(Some(Source {
+        namespace: tenant.slug,
+        spaces,
+        total: total.try_into()?,
+    }))
+}
+
+async fn remove_missing_export(state: &LibraryState, row: &export::Model) -> Result<()> {
+    state
+        .run_write(async |write| {
+            write.begin_server_operation()?;
+            let repo = ExportRepository::builder()
+                .connection(write.transaction())
+                .build();
+            if repo.delete_running(row.id).await? {
+                record(write, row, WriteOperation::DeleteReadyExports);
+            } else {
+                write.finish_without_record();
+            }
+            Ok(())
+        })
+        .await
+}
+
+async fn finish_export(
+    write: &mut Write<'_>,
+    row: &export::Model,
+    chain: &ScopeChain,
+    location: &Location,
+    size: u64,
+) -> Result<()> {
+    write.begin_server_operation()?;
+    let tx = write.transaction();
+    match lock_tenant_for_write(tx, &row.tenant_id.to_string()).await {
+        Ok(()) => (),
+        Err(TenantError::NotFound) => {
+            write.finish_without_record();
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    }
+    lock_scope_for_publish(tx, chain).await?;
+    let now = database_now(tx).await?;
+    let repo = ExportRepository::builder().connection(tx).build();
+    if repo
+        .finish(
+            row.id,
+            export::ActiveModel {
+                storage_key: Set(Some(location.as_str().to_owned())),
+                size: Set(Some(size.try_into()?)),
+                ready_at: Set(Some(now.fixed_offset())),
+                expires_at: Set(Some((now + READY_LIFETIME).fixed_offset())),
+                retain_until: Set((now + READY_RETENTION).fixed_offset()),
+                running_scope: Set(None),
+                progress_done: Set(None),
+                progress_total: Set(None),
+                ..Default::default()
+            },
+            now,
+        )
+        .await?
+    {
+        anyhow::ensure!(
+            take_bytes(tx, location).await?,
+            "Export upload is no longer reserved"
+        );
+        record(write, row, WriteOperation::AddExportContents);
+    } else {
+        write.finish_without_record();
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Progress {
+    done: i64,
+    total: i64,
+    updated: Instant,
+}
+
+async fn save_progress(
+    write: &mut Write<'_>,
+    row: &export::Model,
+    progress: &Progress,
+) -> Result<()> {
+    let repo = ExportRepository::builder()
+        .connection(write.transaction())
+        .build();
+    if repo
+        .progress(row.id, progress.done, progress.total.max(progress.done))
+        .await?
+    {
+        record(write, row, WriteOperation::AddExportContents);
+    } else {
+        write.finish_without_record();
+    }
+    Ok(())
+}
+
+fn record(write: &mut Write<'_>, row: &export::Model, operation: WriteOperation) {
+    write.record(
+        operation,
+        &row.tenant_id.to_string(),
+        vec![object_refs("export", row.id, row.space_id)],
+    );
+}
+
+#[derive(Default, Clone)]
+struct PartSink(Arc<Mutex<Vec<u8>>>);
+
+impl IoWrite for PartSink {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| io::Error::other("Export buffer lock failed"))?
+            .extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl PartSink {
+    fn take(&self, last: bool) -> Result<Option<Vec<u8>>> {
+        let mut bytes = self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("Export buffer lock failed"))?;
+        if last {
+            return Ok(Some(take(&mut *bytes)));
+        }
+        if bytes.len() <= PART_LEN {
+            return Ok(None);
+        }
+        let tail = bytes.split_off(PART_LEN);
+        Ok(Some(replace(&mut *bytes, tail)))
+    }
+
+    fn full(&self) -> Result<bool> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("Export buffer lock failed"))?
+            .len()
+            > PART_LEN)
+    }
+}
+
+struct Archive<'a> {
+    context: &'a JobContext,
+    streams: &'a FileStreams,
+    zip: ZipWriter<StreamWriter<PartSink>>,
+    sink: PartSink,
+    parts: PartUpload<'a>,
+}
+
+impl<'a> Archive<'a> {
+    async fn start(
+        context: &'a JobContext,
+        streams: &'a FileStreams,
+        location: &'a Location,
+        key: ScopeKey,
+    ) -> Result<Self> {
+        let header = ObjectHeader::new()?;
+        let upload = context
+            .step(streams.blobs.create_multipart(location.as_str()))
+            .await?;
+        let sink = PartSink::default();
+        Ok(Self {
+            context,
+            streams,
+            zip: ZipWriter::new_stream(sink.clone()),
+            sink,
+            parts: PartUpload {
+                location,
+                key,
+                header,
+                upload,
+                receipts: Vec::new(),
+                offset: 0,
+            },
+        })
+    }
+
+    async fn text(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        self.zip.start_file(
+            path,
+            SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .large_file(data.len() as u64 >= u64::from(u32::MAX)),
+        )?;
+        for chunk in data.chunks(64 * 1024) {
+            self.zip.write_all(chunk)?;
+            self.parts
+                .flush(self.context, self.streams, &self.sink)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn file(&mut self, path: &str, size: u64, mut bytes: ByteStream<'_>) -> Result<()> {
+        self.zip.start_file(
+            path,
+            SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Stored)
+                .large_file(size >= u64::from(u32::MAX)),
+        )?;
+        let mut remaining = size;
+        while !self
+            .context
+            .step(fill_file_part(
+                &mut self.zip,
+                &self.sink,
+                &mut bytes,
+                &mut remaining,
+            ))
+            .await?
+        {
+            self.parts
+                .flush(self.context, self.streams, &self.sink)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn complete(mut self) -> Result<u64> {
+        self.zip.finish()?;
+        self.parts
+            .flush(self.context, self.streams, &self.sink)
+            .await?;
+        let bytes = self.sink.take(true)?.context("Export has no final part")?;
+        self.parts
+            .push(self.context, self.streams, bytes, true)
+            .await?;
+        self.context
+            .step(
+                self.streams
+                    .blobs
+                    .complete(&self.parts.upload, self.parts.receipts),
+            )
+            .await?;
+        Ok(self.parts.offset)
+    }
+}
+
+async fn fill_file_part(
+    zip: &mut ZipWriter<StreamWriter<PartSink>>,
+    sink: &PartSink,
+    bytes: &mut ByteStream<'_>,
+    remaining: &mut u64,
+) -> Result<bool> {
+    while !sink.full()? {
+        let Some(chunk) = bytes.try_next().await? else {
+            anyhow::ensure!(
+                *remaining == 0,
+                "Export file ended before its declared size"
+            );
+            return Ok(true);
+        };
+        *remaining = remaining
+            .checked_sub(chunk.len() as u64)
+            .context("Export file exceeds its declared size")?;
+        zip.write_all(&chunk)?;
+    }
+    Ok(false)
+}
+
+struct PartUpload<'a> {
+    location: &'a Location,
+    key: ScopeKey,
+    header: ObjectHeader,
+    upload: Upload,
+    receipts: Vec<Part>,
+    offset: u64,
+}
+
+impl PartUpload<'_> {
+    async fn flush(
+        &mut self,
+        context: &JobContext,
+        streams: &FileStreams,
+        sink: &PartSink,
+    ) -> Result<()> {
+        while let Some(bytes) = sink.take(false)? {
+            self.push(context, streams, bytes, false).await?;
+        }
+        Ok(())
+    }
+
+    async fn push(
+        &mut self,
+        context: &JobContext,
+        streams: &FileStreams,
+        bytes: Vec<u8>,
+        last: bool,
+    ) -> Result<()> {
+        let end = self.offset + bytes.len() as u64;
+        // A nonfinal part is taken only when at least one more plaintext byte is buffered.
+        let bounds = PartBounds {
+            offset: self.offset,
+            object_len: end + u64::from(!last),
+        };
+        let number = u32::try_from(self.receipts.len() + 1)?;
+        let part = context
+            .step(async {
+                let plain = stream::once(async { Ok(Bytes::from(bytes)) }).boxed();
+                let sealed =
+                    seal_part(&self.key, self.location, &self.header, bounds, plain).await?;
+                streams
+                    .blobs
+                    .put_part(&self.upload, number, sealed.bytes)
+                    .await
+            })
+            .await?;
+        self.offset = end;
+        self.receipts.push(part);
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+struct ManifestSpace {
+    id: Uuid,
+    slug: String,
+    title: String,
+    entries: Vec<ManifestItem>,
+    tasks: Vec<ManifestItem>,
+    requests: Vec<ManifestItem>,
+    files: Vec<ManifestItem>,
+}
+
+#[derive(Serialize)]
+struct ManifestItem {
+    id: Uuid,
+    key: String,
+    token: Option<String>,
+    title: String,
+    path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    markdown_path: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Contents {
+    Files,
+    Knowledge,
+    Requests,
+    Tasks,
+}
+
+struct TextEntry {
+    parts: Vec<String>,
+    item: ManifestItem,
+    data: Vec<u8>,
+    markdown: Option<String>,
+}
+
+enum Entry {
+    File {
+        file: Box<file::Model>,
+        task_key: String,
+    },
+    Text(TextEntry),
+}
+
+async fn populate(
+    archive: &mut Archive<'_>,
+    state: &LibraryState,
+    row: &export::Model,
+    source: Source,
+    progress: Progress,
+) -> Result<()> {
+    let mut writer = ExportWriter {
+        state,
+        row,
+        progress,
+        paths: Paths::default(),
+    };
+    writer.paths.used.insert("manifest.json".to_owned());
+    let mut spaces = Vec::new();
+    for space in source.spaces {
+        spaces.push(writer.space(archive, space).await?);
+    }
+    let manifest = json!({
+        "format": 1,
+        "scope": if row.space_id.is_some() { "space" } else { "namespace" },
+        "namespace": source.namespace,
+        "started_at": ApiTime(row.started_at.with_timezone(&Utc)),
+        "spaces": spaces,
+    });
+    archive
+        .text("manifest.json", &serde_json::to_vec_pretty(&manifest)?)
+        .await
+}
+
+struct ExportWriter<'a> {
+    state: &'a LibraryState,
+    row: &'a export::Model,
+    progress: Progress,
+    paths: Paths,
+}
+
+impl ExportWriter<'_> {
+    async fn space(
+        &mut self,
+        archive: &mut Archive<'_>,
+        (id, title, slug): (Uuid, String, String),
+    ) -> Result<ManifestSpace> {
+        let root = if self.row.space_id.is_none() {
+            self.paths
+                .folder("", &slug)
+                .context("Invalid space slug for export")?
+        } else {
+            String::new()
+        };
+        let entries = self.group(archive, id, &root, Contents::Knowledge).await?;
+        let tasks = self.group(archive, id, &root, Contents::Tasks).await?;
+        let requests = self.group(archive, id, &root, Contents::Requests).await?;
+        let files = self.group(archive, id, &root, Contents::Files).await?;
+        Ok(ManifestSpace {
+            id,
+            title,
+            slug,
+            entries,
+            tasks,
+            requests,
+            files,
+        })
+    }
+
+    async fn group(
+        &mut self,
+        archive: &mut Archive<'_>,
+        id: Uuid,
+        root: &str,
+        contents: Contents,
+    ) -> Result<Vec<ManifestItem>> {
+        let mut entries = Vec::new();
+        let mut after = None;
+        loop {
+            let (batch, next) = archive
+                .context
+                .step(self.state.run_server_read(async |handle| {
+                    read_batch(handle, self.state, id, contents, after).await
+                }))
+                .await?;
+            for entry in batch {
+                let item = self.write_entry(archive, root, entry).await?;
+                if let Some(item) = item {
+                    entries.push(item);
+                    self.progress.done += 1;
+                }
+                self.save_progress(archive.context).await?;
+            }
+            if next.is_none() {
+                return Ok(entries);
+            }
+            after = next;
+        }
+    }
+
+    async fn write_entry(
+        &mut self,
+        archive: &mut Archive<'_>,
+        root: &str,
+        entry: Entry,
+    ) -> Result<Option<ManifestItem>> {
+        match entry {
+            Entry::Text(entry) => write_text(archive, &mut self.paths, root, entry).await,
+            Entry::File { file, task_key } => {
+                write_file(
+                    archive,
+                    self.state,
+                    (&mut self.paths, root),
+                    &file,
+                    task_key,
+                )
+                .await
+            }
+        }
+    }
+
+    async fn save_progress(&mut self, context: &JobContext) -> Result<()> {
+        if self.progress.updated.elapsed() >= Duration::from_secs(1) {
+            context
+                .step(self.state.run_write(async |write| {
+                    write.begin_server_operation()?;
+                    save_progress(write, self.row, &self.progress).await
+                }))
+                .await?;
+            self.progress.updated = Instant::now();
+        }
+        Ok(())
+    }
+}
+
+async fn read_batch(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    space: Uuid,
+    contents: Contents,
+    after: Option<Uuid>,
+) -> Result<(Vec<Entry>, Option<Uuid>)> {
+    let tx = handle.transaction();
+    match contents {
+        Contents::Knowledge => read_knowledge(tx, space, after).await,
+        Contents::Tasks => {
+            let rows = page(task_rows(space), task::Column::Id, after)
+                .all(tx)
+                .await?;
+            let next = rows.last().map(|row| row.id);
+            let agents = agent_names(tx, &[space]).await?;
+            let mut entries = Vec::new();
+            for row in rows {
+                entries.push(task_entry(handle, state, row, &agents).await?);
+            }
+            Ok((entries, next))
+        }
+        Contents::Requests => {
+            let rows = page(request_rows(space), request::Column::Id, after)
+                .all(tx)
+                .await?;
+            let next = rows.last().map(|row| row.id);
+            let entries = rows.into_iter().map(request_entry).collect::<Result<_>>()?;
+            Ok((entries, next))
+        }
+        Contents::Files => read_files(tx, space, after).await,
+    }
+}
+
+async fn read_knowledge(
+    tx: &DatabaseTransaction,
+    space: Uuid,
+    after: Option<Uuid>,
+) -> Result<(Vec<Entry>, Option<Uuid>)> {
+    let rows = page(knowledge_rows(space), knowledge::Column::Id, after)
+        .all(tx)
+        .await?;
+    let next = rows.last().map(|row| row.id);
+    let versions = rows
+        .iter()
+        .filter_map(|row| row.latest_version.map(|version| (row.id, version)))
+        .collect::<Vec<_>>();
+    let versions = KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_pairs(&versions)
+        .await?
+        .into_iter()
+        .filter_map(|row| row.content.map(|content| (row.knowledge_id, content)))
+        .collect::<HashMap<_, _>>();
+    let entries = rows
+        .into_iter()
+        .filter_map(|row| {
+            let content = versions.get(&row.id)?;
+            let item = manifest_item(
+                row.id,
+                format_key(KeyKind::Knowledge, row.number),
+                display_name_or_derived(&row.path, row.display_name.as_deref()),
+            );
+            let parts = once("knowledge")
+                .chain(row.path.split('/'))
+                .map(str::to_owned)
+                .collect();
+            Some(Entry::Text(TextEntry {
+                parts,
+                item,
+                data: content.as_bytes().to_vec(),
+                markdown: None,
+            }))
+        })
+        .collect();
+    Ok((entries, next))
+}
+
+async fn read_files(
+    tx: &DatabaseTransaction,
+    space: Uuid,
+    after: Option<Uuid>,
+) -> Result<(Vec<Entry>, Option<Uuid>)> {
+    let rows = page(file_rows(space), file::Column::Id, after)
+        .all(tx)
+        .await?;
+    let next = rows.last().map(|row| row.id);
+    let ids = rows.iter().map(|row| row.task_id).collect::<Vec<_>>();
+    let tasks = TaskRepository::builder()
+        .connection(tx)
+        .snapshot(None)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, format_key(KeyKind::Task, task.number)))
+        .collect::<HashMap<_, _>>();
+    let entries = rows
+        .into_iter()
+        .filter_map(|row| {
+            let task_key = tasks.get(&row.task_id)?.clone();
+            Some(Entry::File {
+                file: Box::new(row),
+                task_key,
+            })
+        })
+        .collect();
+    Ok((entries, next))
+}
+
+fn knowledge_rows(space: Uuid) -> Select<knowledge::Entity> {
+    knowledge::Entity::find()
+        .filter(knowledge::Column::SpaceId.eq(space))
+        .filter(knowledge::Column::DeletedAt.is_null())
+        .filter(knowledge::Column::LatestVersion.is_not_null())
+}
+
+fn task_rows(space: Uuid) -> Select<task::Entity> {
+    task::Entity::find().filter(task::Column::SpaceId.eq(space))
+}
+
+fn request_rows(space: Uuid) -> Select<request::Entity> {
+    request::Entity::find().filter(request::Column::SpaceId.eq(space))
+}
+
+fn file_rows(space: Uuid) -> Select<file::Entity> {
+    file::Entity::find()
+        .filter(file::Column::SpaceId.eq(space))
+        .filter(file::Column::CompletedAt.is_not_null())
+        .filter(file::Column::StorageKey.is_not_null())
+}
+
+fn page<E: EntityTrait>(query: Select<E>, id: E::Column, after: Option<Uuid>) -> Select<E> {
+    let query = query.order_by_asc(id).limit(BATCH);
+    match after {
+        Some(after) => query.filter(id.gt(after)),
+        None => query,
+    }
+}
+
+async fn task_entry(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    row: task::Model,
+    agents: &HashMap<Uuid, String>,
+) -> Result<Entry> {
+    let tx = handle.transaction();
+    let history = checkpoint::Entity::find()
+        .filter(checkpoint::Column::TaskId.eq(row.id))
+        .order_by_asc(checkpoint::Column::CreatedAt)
+        .order_by_asc(checkpoint::Column::Id)
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|row| named_checkpoint(agents, row))
+        .collect::<Result<Vec<_>, _>>()?;
+    let result_rows = result::Entity::find()
+        .filter(result::Column::TaskId.eq(row.id))
+        .order_by_asc(result::Column::Version)
+        .all(tx)
+        .await?;
+    let tenant = row.tenant_id.to_string();
+    let results = build_result_versions(handle, &tenant, &row, result_rows).await?;
+    let id = row.random_id;
+    let read = full_task(
+        &tenant,
+        handle,
+        row,
+        None,
+        (
+            state.now_millis()?,
+            state.settings().task_timers.claim_lease,
+        ),
+    )
+    .await?;
+    let task = read.task;
+    let markdown = task_markdown(&task, &history, &results)?;
+    let data = serde_json::to_vec_pretty(&json!({
+        "task": task,
+        "checkpoints": history,
+        "results": results,
+    }))?;
+    let parts = vec!["tasks".to_owned(), task.key.clone()];
+    let item = manifest_item(id, task.key, task.title);
+    Ok(Entry::Text(TextEntry {
+        parts,
+        item,
+        data,
+        markdown: Some(markdown),
+    }))
+}
+
+fn task_markdown(
+    task: &Task,
+    history: &[Checkpoint],
+    results: &[TaskResultVersion],
+) -> Result<String> {
+    let mut markdown = format!(
+        "# {} · {}\n\nState: {}\n\n",
+        task.key,
+        task.title,
+        task.state.as_str()
+    );
+    if let Some(failure) = &task.failure {
+        writeln!(markdown, "Failure: {}\n", failure.reason)?;
+    }
+    for checkpoint in history {
+        writeln!(
+            markdown,
+            "## {}\n\n{}\n",
+            checkpoint.headline,
+            checkpoint.body.as_deref().unwrap_or_default()
+        )?;
+    }
+    for result in results {
+        writeln!(
+            markdown,
+            "## Result {}\n\n{}\n",
+            result.version,
+            result.result.headline.as_deref().unwrap_or_default()
+        )?;
+        for deliverable in &result.result.deliverables {
+            let name = match deliverable {
+                ResultDeliverable::File(file) => &file.name,
+                ResultDeliverable::Tombstone(file) => &file.name,
+            };
+            writeln!(markdown, "- Deliverable: {name}")?;
+        }
+        for decision in &result.result.decisions {
+            writeln!(markdown, "- Decision: {}", decision.choice)?;
+        }
+        for item in &result.result.verified {
+            writeln!(markdown, "- Verified: {}", item.what)?;
+        }
+        for note in &result.result.open {
+            writeln!(markdown, "- Open: {}", note.text)?;
+        }
+        if let Some(next) = &result.result.next {
+            writeln!(markdown, "- Next: {next}")?;
+        }
+        for verdict in &result.verdicts {
+            writeln!(markdown, "- {}: {}", verdict.by.name, verdict.words)?;
+        }
+    }
+    Ok(markdown)
+}
+
+fn request_entry(row: request::Model) -> Result<Entry> {
+    let title = row.prompt.unwrap_or_else(|| row.kind.clone());
+    let key = row
+        .number
+        .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
+    let mut markdown = format!("# {title}\n\nStatus: {}\n\n", row.status);
+    if let Some(text) = &row.resolution_text {
+        writeln!(markdown, "{text}\n")?;
+    }
+    if let Some(at) = row.decided_at {
+        let by = row
+            .decided_by
+            .map_or_else(|| "the server".to_owned(), |id| id.to_string());
+        writeln!(markdown, "Decided by {by} at {at}.")?;
+    }
+    let data = serde_json::to_vec_pretty(&json!({
+        "id": row.id,
+        "key": key,
+        "kind": row.kind,
+        "title": title,
+        "status": row.status,
+        "requested_by": row.requested_by,
+        "requester_agent_id": row.requester_agent_id,
+        "created_at": row.created_at,
+        "reason": row.reason,
+        "options": row.options,
+        "why": row.why,
+        "meanwhile": row.meanwhile,
+        "decided_by": row.decided_by,
+        "decided_at": row.decided_at,
+        "decided_channel": row.decided_channel,
+        "decision": row.resolution_decision,
+        "resolution_option_id": row.resolution_option_id,
+        "resolution_text": row.resolution_text,
+    }))?;
+    let parts = vec!["requests".to_owned(), row.id.to_string()];
+    Ok(Entry::Text(TextEntry {
+        parts,
+        item: manifest_item(row.id, key, title),
+        data,
+        markdown: Some(markdown),
+    }))
+}
+
+fn manifest_item(id: Uuid, key: String, title: String) -> ManifestItem {
+    ManifestItem {
+        id,
+        key,
+        token: None,
+        title,
+        path: String::new(),
+        markdown_path: None,
+    }
+}
+
+async fn write_text(
+    archive: &mut Archive<'_>,
+    paths: &mut Paths,
+    root: &str,
+    TextEntry {
+        mut parts,
+        mut item,
+        data,
+        markdown,
+    }: TextEntry,
+) -> Result<Option<ManifestItem>> {
+    let Some(name) = parts.pop() else {
+        return Ok(None);
+    };
+    let Some(folder) = paths.folders(root, parts.iter().map(String::as_str)) else {
+        return Ok(None);
+    };
+    let Some(name) = safe_segment(&name) else {
+        return Ok(None);
+    };
+    if let Some(markdown) = markdown {
+        item.path = paths.unique(&folder, &format!("{name}.json"));
+        let path = paths.unique(&folder, &format!("{name}.md"));
+        archive.text(&path, markdown.as_bytes()).await?;
+        item.markdown_path = Some(path);
+    } else {
+        let name = if name.ends_with(".md") {
+            name
+        } else {
+            format!("{name}.md")
+        };
+        item.path = paths.unique(&folder, &name);
+    }
+    archive.text(&item.path, &data).await?;
+    Ok(Some(item))
+}
+
+async fn write_file(
+    archive: &mut Archive<'_>,
+    state: &LibraryState,
+    (paths, root): (&mut Paths, &str),
+    file: &file::Model,
+    task_key: String,
+) -> Result<Option<ManifestItem>> {
+    let Some(name) = file.file_name.as_deref().and_then(safe_segment) else {
+        return Ok(None);
+    };
+    let Some((size, bytes)) = archive
+        .context
+        .step(open_file(state, archive.streams, file))
+        .await?
+    else {
+        return Ok(None);
+    };
+    let folder = paths
+        .folders(root, ["files", task_key.as_str(), "v1"])
+        .context("Invalid task file folder")?;
+    let path = paths.unique(&folder, &name);
+    archive.file(&path, size, bytes).await?;
+    let mut item = manifest_item(
+        file.id,
+        format_key(KeyKind::File, file.number),
+        file.file_name.clone().unwrap_or(name),
+    );
+    item.path = path;
+    Ok(Some(item))
+}
+
+async fn open_file(
+    state: &LibraryState,
+    streams: &FileStreams,
+    file: &file::Model,
+) -> Result<Option<(u64, ByteStream<'static>)>> {
+    let scopes = file_scopes(file.tenant_id, file);
+    let live = state
+        .run_server_read(async |handle| {
+            let tx = handle.transaction();
+            let same_version = AgentFileRepository::builder()
+                .connection(tx)
+                .build()
+                .by_ids(&[file.id])
+                .await?
+                .first()
+                .is_some_and(|row| row.storage_key == file.storage_key);
+            Ok::<_, anyhow::Error>(
+                same_version && covering_tombstones(tx, &scopes).await?.is_empty(),
+            )
+        })
+        .await?;
+    if !live {
+        return Ok(None);
+    }
+    let key = match streams.keys.for_read(&ScopeChain::new(scopes)?).await {
+        Ok(key) => key,
+        Err(StorageError::ScopeErased(_) | StorageError::NotFound) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let size = u64::try_from(file.size.context("Missing export file size")?)?;
+    let location = version_location(
+        file.storage_key
+            .as_deref()
+            .context("Missing export file location")?,
+    )?
+    .context("Invalid export file location")?;
+    match content_bytes(streams, &key, &location, sealed_len(size), None).await {
+        Ok(bytes) => Ok(Some((size, bytes))),
+        Err(
+            AgentFileError::NotFound
+            | AgentFileError::VersionDeleted
+            | AgentFileError::Storage(StorageError::ScopeErased(_) | StorageError::NotFound),
+        ) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[derive(Default)]
+struct Paths {
+    used: HashSet<String>,
+    folders: HashMap<(String, String), String>,
+}
+
+impl Paths {
+    fn folders<'a>(
+        &mut self,
+        root: &str,
+        parts: impl IntoIterator<Item = &'a str>,
+    ) -> Option<String> {
+        let mut folder = root.to_owned();
+        for part in parts {
+            folder = self.folder(&folder, part)?;
+        }
+        Some(folder)
+    }
+
+    fn folder(&mut self, parent: &str, name: &str) -> Option<String> {
+        let key = (parent.to_owned(), name.to_owned());
+        if let Some(path) = self.folders.get(&key) {
+            return Some(path.clone());
+        }
+        let path = self.unique(parent, &safe_segment(name)?);
+        self.folders.insert(key, path.clone());
+        Some(path)
+    }
+
+    fn unique(&mut self, parent: &str, name: &str) -> String {
+        let prefix = if parent.is_empty() {
+            String::new()
+        } else {
+            format!("{parent}/")
+        };
+        let (stem, extension) = name.rfind('.').map_or((name, ""), |dot| name.split_at(dot));
+        let extension = truncate_segment(extension, 195);
+        let mut number = 1_u64;
+        loop {
+            let suffix = if number == 1 {
+                String::new()
+            } else {
+                format!(" ({number})")
+            };
+            let extension = truncate_segment(extension, 199 - suffix.len());
+            let stem = truncate_segment(stem, 200 - suffix.len() - extension.len());
+            let path = format!("{prefix}{stem}{suffix}{extension}");
+            if self.used.insert(path.to_lowercase()) {
+                return path;
+            }
+            number += 1;
+        }
+    }
+}
+
+fn safe_segment(segment: &str) -> Option<String> {
+    let segment = segment.trim_start_matches('.');
+    if segment.is_empty() {
+        return None;
+    }
+    let segment: String = segment
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '/' | '\\' | ':') || ch.is_control() {
+                '-'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    Some(truncate_segment(&segment, 200).to_owned())
+}
+
+fn truncate_segment(segment: &str, bytes: usize) -> &str {
+    &segment[..segment.floor_char_boundary(bytes)]
+}

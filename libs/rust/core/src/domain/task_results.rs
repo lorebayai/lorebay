@@ -263,7 +263,7 @@ pub(super) async fn result_page(
         .last()
         .filter(|_| has_more)
         .map(|row| encode_keyset(&binding, SortKey::Integer(row.version), row.id));
-    let items = build_result_versions(handle, caller, task, rows).await?;
+    let items = build_result_versions(handle, &caller.tenant_id, task, rows).await?;
     Ok(Page { items, next_cursor })
 }
 
@@ -422,9 +422,9 @@ fn confidence_columns(confidence: &Option<ResultConfidence>) -> (Option<String>,
     }
 }
 
-async fn build_result_versions(
+pub(super) async fn build_result_versions(
     handle: OperationHandle<'_>,
-    caller: &Caller,
+    tenant: &str,
     task: &space_task::Model,
     rows: Vec<space_task_result::Model>,
 ) -> Result<Vec<TaskResultVersion>, TaskError> {
@@ -436,18 +436,12 @@ async fn build_result_versions(
         .collect();
     ids.sort_unstable();
     ids.dedup();
-    let names = people_names(handle.transaction(), &caller.tenant_id, &ids).await?;
+    let names = people_names(handle.transaction(), tenant, &ids).await?;
     let agents = agent_names(handle.transaction(), &[task.space_id]).await?;
-    let mut hydrated = hydrate_task_results(
-        handle.transaction(),
-        &caller.tenant_id,
-        task,
-        &rows,
-        Some(&agents),
-    )
-    .await?;
+    let mut hydrated =
+        hydrate_task_results(handle.transaction(), tenant, task, &rows, Some(&agents)).await?;
     let (mut verdicts, open_result, last_accepted) =
-        load_result_reviews(handle.transaction(), &caller.tenant_id, task, &rows).await?;
+        load_result_reviews(handle.transaction(), tenant, task, &rows).await?;
     rows.into_iter()
         .map(|row| {
             let result_id = row.id;

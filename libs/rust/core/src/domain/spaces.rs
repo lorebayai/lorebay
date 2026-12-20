@@ -16,6 +16,7 @@ use super::id::primary_key;
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
+use super::personal_context::authorize_personal_context_repeat;
 use super::short_links::{LinkKind, reserve_link_token, short_link_address};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
@@ -1098,6 +1099,10 @@ async fn persist_space_change(
 }
 
 /// Rechecks current caller kind and access without charging or repeating state transitions.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Replays share the caller checks with the operation-specific authorization paths"
+)]
 pub async fn authorize_repeat(
     state: &LibraryState,
     caller: &Caller,
@@ -1115,8 +1120,12 @@ pub async fn authorize_repeat(
                     reach_space(handle, caller, slug).await?;
                     return Ok(());
                 }
+                RepeatAccess::Export => {
+                    return super::exports::authorize_export_repeat(state, handle, caller, target)
+                        .await;
+                }
                 RepeatAccess::PersonalContext(action) => {
-                    return super::personal_context::authorize_personal_context_repeat(
+                    return authorize_personal_context_repeat(
                         state, handle, caller, action, target,
                     )
                     .await;
@@ -1469,6 +1478,7 @@ pub async fn create_space_for_agent(
 }
 
 enum RepeatAccess {
+    Export,
     PersonalContext(super::personal_context::PersonalContextAction),
     Reach,
     Roles(&'static [SpaceRole]),
@@ -1481,18 +1491,19 @@ enum RepeatAccess {
 fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAccess, CallerError> {
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
-        AcceptTask, AddCheckpoint, AddComment, AddMember, AddPerson, AddRequestReminders,
+        AcceptTask, AddCheckpoint, AddComment, AddExportContents, AddMember, AddPerson,
+        AddRequestReminders,
         AnswerRequest, ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest,
         ArchiveSpace, AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeKnowledgeEntry,
         ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings, ChangePerson,
         ChangePersonGrants, ChangeProfile, ChangeQuietFlags, ChangeSpace, ChangeSpaceRoleCap,
         ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
-        CreateCliSignIn, CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace,
+        CreateCliSignIn, CreateExport, CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace,
         CreateTask, CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest,
         DeclineTask, DeleteAccount, DeleteAgentFile, DeleteComment,
         DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
         DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
-        DeletePersonalContext, DeleteReplacedRefreshTokens, DeleteSession, DeleteTask,
+        DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession, DeleteTask,
         DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, EditComment,
         EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile, MarkInboxRead,
         MarkUnusedAgentSignIn, OkAgent, PassPersonRequest, ProposePersonalContext,
@@ -1506,6 +1517,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ArchiveSpace | RestoreSpace => {
             caller.person()?;
             Ok(RepeatAccess::Roles(&[SpaceRole::Owner]))
+        }
+        CreateExport => {
+            caller.person()?;
+            Ok(RepeatAccess::Export)
         }
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             caller.person()?;
@@ -1592,6 +1607,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | DisconnectAgent
         | DisconnectSignIn
         | EndAbandonedStores
+        | AddExportContents
+        | DeleteReadyExports
         | JoinSpace
         | MarkUnusedAgentSignIn
         | PassPersonRequest

@@ -315,6 +315,21 @@ impl From<PersonalContextError> for ApiProblem {
     }
 }
 
+impl From<lorebay_core::ExportError> for ApiProblem {
+    fn from(error: lorebay_core::ExportError) -> Self {
+        if let Some(problem) = error.problem() {
+            return problem.into();
+        }
+        match error {
+            lorebay_core::ExportError::File(error) => error.into(),
+            lorebay_core::ExportError::Storage(error) => {
+                lorebay_core::AgentFileError::Storage(error).into()
+            }
+            error => Self::internal(&error),
+        }
+    }
+}
+
 impl From<SpaceError> for ApiProblem {
     fn from(error: SpaceError) -> Self {
         match error {

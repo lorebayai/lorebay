@@ -59,6 +59,8 @@ identity and custom display names. File lists page by task, and file details
 return metadata. Hosts supply person time zones via
 `WebApiState::caller_time_zone`.
 
+Export routes start a space or namespace ZIP and stream ready bytes to its starter.
+
 ## Usage
 
 Run from the repository root:

@@ -172,7 +172,7 @@ pub struct EndAbandonedStoresJob {
 }
 
 impl ByteRange {
-    fn resolve(self, size: u64) -> Option<Range<u64>> {
+    pub(super) fn resolve(self, size: u64) -> Option<Range<u64>> {
         let (start, end) = match self {
             Self::From(start) => (start, size),
             Self::FromTo(start, end) => (start, end.saturating_add(1).min(size)),
@@ -883,7 +883,7 @@ fn storage_db(error: sea_orm::DbErr) -> StorageError {
     StorageError::Other(error.into())
 }
 
-async fn content_bytes(
+pub(super) async fn content_bytes(
     streams: &FileStreams,
     key: &ScopeKey,
     location: &Location,
@@ -937,14 +937,17 @@ fn multipart(row: &file::Model) -> Result<Multipart, AgentFileError> {
 }
 
 fn scope_chain(caller: &Caller, row: &file::Model) -> Result<ScopeChain, AgentFileError> {
-    Ok(ScopeChain::new(file_scopes(caller, row)?)?)
+    Ok(ScopeChain::new(file_scopes(
+        require_stored_id(&caller.tenant_id)?,
+        row,
+    ))?)
 }
 
-fn file_scopes(caller: &Caller, row: &file::Model) -> Result<Vec<Scope>, AgentFileError> {
-    Ok(vec![
+pub(super) fn file_scopes(tenant: Uuid, row: &file::Model) -> Vec<Scope> {
+    vec![
         Scope {
             kind: ScopeKind::Tenant,
-            id: require_stored_id(&caller.tenant_id)?,
+            id: tenant,
         },
         Scope {
             kind: ScopeKind::Space,
@@ -958,7 +961,7 @@ fn file_scopes(caller: &Caller, row: &file::Model) -> Result<Vec<Scope>, AgentFi
             kind: ScopeKind::File,
             id: row.id,
         },
-    ])
+    ]
 }
 
 async fn check_scopes<C: ConnectionTrait>(
@@ -966,7 +969,7 @@ async fn check_scopes<C: ConnectionTrait>(
     caller: &Caller,
     row: &file::Model,
 ) -> Result<(), AgentFileError> {
-    if !covering_tombstones(db, &file_scopes(caller, row)?)
+    if !covering_tombstones(db, &file_scopes(require_stored_id(&caller.tenant_id)?, row))
         .await?
         .is_empty()
     {
@@ -1625,8 +1628,12 @@ pub(super) fn text_location(value: &str) -> Result<Option<Location>, AgentFileEr
     object_location(value, ObjectKind::Texts)
 }
 
-fn object_location(value: &str, kind: ObjectKind) -> Result<Option<Location>, AgentFileError> {
+pub(super) fn object_location(
+    value: &str,
+    kind: ObjectKind,
+) -> Result<Option<Location>, AgentFileError> {
     let expected = match kind {
+        ObjectKind::Exports => "exports",
         ObjectKind::Versions => "versions",
         ObjectKind::Texts => "texts",
         _ => return Ok(None),

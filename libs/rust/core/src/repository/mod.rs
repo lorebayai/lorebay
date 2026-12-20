@@ -71,6 +71,8 @@ mod agent_file;
 mod checkpoint;
 mod comment;
 mod comment_target;
+mod export;
+pub(crate) use export::ExportRepository;
 mod knowledge;
 mod knowledge_proposal;
 pub(crate) use knowledge_proposal::{KnowledgeProposalRepository, OpenProposalMeta};

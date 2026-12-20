@@ -1,6 +1,24 @@
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveIden)]
+pub(super) enum Export {
+    ExpiresAt,
+    Id,
+    ProgressDone,
+    ProgressTotal,
+    ReadyAt,
+    RetainUntil,
+    RunningScope,
+    Size,
+    SpaceId,
+    StartedAt,
+    StartedBy,
+    StorageKey,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpacePerson {
     ContextOwner,
     CreatedAt,

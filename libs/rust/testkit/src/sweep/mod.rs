@@ -216,6 +216,7 @@ macro_rules! isolation_sweep {
         $crate::__isolation_write_cases! {
             AcceptTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept"),
             AddComment => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments"),
+            AddExportContents => $crate::IsolationWriteDriver::Library("services/daemon/tests/api"),
             AddCheckpoint => $crate::IsolationWriteDriver::Tool("add_checkpoint"),
             AddMember => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
             AddPerson => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/people"),
@@ -241,6 +242,7 @@ macro_rules! isolation_sweep {
             CreateAccount => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
             CreateAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             CreateCliSignIn => $crate::IsolationWriteDriver::Http("POST", "/v1/me/device-requests/{user_code}"),
+            CreateExport => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/exports"),
             CreateKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
             CreateSession => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
             CreateSetupLink => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
@@ -258,6 +260,7 @@ macro_rules! isolation_sweep {
             DeleteExpiredDeviceSignInRequests => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteExpiredSignIns => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteKnowledgeEntry => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}"),
+            DeleteReadyExports => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeletePersonalContext => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"),
             DeleteReplacedRefreshTokens => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteSession => $crate::IsolationWriteDriver::Http("DELETE", "/v1/me/sessions/{session}"),

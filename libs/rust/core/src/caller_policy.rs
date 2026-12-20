@@ -273,6 +273,9 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeLapsedClaims
             | WriteOperation::ChangeQuietFlags
             | WriteOperation::EndAbandonedStores
+            | WriteOperation::AddExportContents
+            | WriteOperation::CreateExport
+            | WriteOperation::DeleteReadyExports
             | WriteOperation::FinishTask
             | WriteOperation::LinkFile
             | WriteOperation::MarkInboxRead

@@ -12,6 +12,10 @@ use super::{Ledger, record, text};
 // The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/namespaces/{namespace}/changes"),
+    ("POST", "/v1/namespaces/{namespace}/exports"),
+    ("GET", "/v1/namespaces/{namespace}/exports"),
+    ("GET", "/v1/namespaces/{namespace}/exports/{export}"),
+    ("GET", "/v1/namespaces/{namespace}/exports/{export}/content"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/changes"),
     (
         "GET",
@@ -368,6 +372,7 @@ impl Target {
             .replace("{person}", &self.person_id)
             .replace("{agent}", &self.agent_id)
             .replace("{sign_in}", &self.sign_in_id)
+            .replace("{export}", "019b0200-0000-7000-8000-000000000099")
             .replace("{update}", "up_7k2m"))
     }
 
@@ -501,7 +506,10 @@ pub async fn namespace_routes(
         .as_array()
         .is_some_and(|surfaces| surfaces.iter().any(|surface| surface == "inbox"));
     for (method, template) in NAMESPACE_ROUTES {
-        let path = target.path(template)?;
+        let mut path = target.path(template)?;
+        if *method == "GET" && template.ends_with("/exports") {
+            path.push_str(&format!("?space={}", text(&target.space, "slug")?));
+        }
         let method = Method::from_bytes(method.as_bytes())?;
         for base in [&server.internal, &server.public_api] {
             // Sign-in consent and /inbox/counts are Internal-only; list and detail follow the inbox surface flag.
@@ -541,6 +549,8 @@ fn namespace_payload(
         request
             .header("content-type", "application/octet-stream")
             .body(Vec::new())
+    } else if *method == Method::POST && template.ends_with("/exports") {
+        request.json(&json!({"space":target.space["slug"]}))
     } else if *method == Method::POST && template.ends_with("/people") {
         request.json(&json!({"setup_link":"019b0200-0000-7000-8000-000000000099", "revision":1, "code":"unknown"}))
     } else if *method == Method::POST && template.ends_with("/join") {

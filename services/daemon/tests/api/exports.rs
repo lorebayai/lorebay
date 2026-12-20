@@ -1,0 +1,314 @@
+use std::io::{Cursor, Read};
+
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use tokio::time::{Duration, sleep, timeout};
+use uuid::Uuid;
+use zip::ZipArchive;
+
+use super::agent_files::helpers::{complete, registration};
+use super::helpers::{
+    Server, TEST_TIMEOUT, assert_problem, done_result, list_page, login, namespace_path,
+    namespace_space_path, request,
+};
+use super::idempotency::send as send_keyed;
+use super::tasks::helpers::{SPACE, append, create, setup, space_member};
+
+const KNOWLEDGE: &str = "# Release notes\n\nRecord the verified choices.\n";
+const CONTEXT: &str = "Only in my context";
+const PROPOSAL: &str = "Only in the proposal";
+const PART: usize = 8 * 1024 * 1024;
+
+#[tokio::test]
+async fn create_export_saves_space_zip_for_owner() {
+    let (server, owner, agent) = setup().await;
+    let data = (0..PART + 10)
+        .map(|index| (index % 251) as u8)
+        .collect::<Vec<_>>();
+    let (knowledge, task, file) = seed_export(&server, &owner, &agent, &data).await;
+
+    let exports = namespace_path("/exports");
+    let body = json!({"space":SPACE});
+    let key = Uuid::now_v7().to_string();
+    let started = send_keyed(
+        &server,
+        &owner,
+        (Method::POST, &exports, &key),
+        body.clone(),
+    )
+    .await;
+    assert_eq!(started.status(), StatusCode::CREATED);
+    let started = done_result(started.json().await.unwrap());
+    assert_eq!(started["state"], "running");
+    let id = started["id"].as_str().unwrap();
+    let path = format!("{exports}/{id}");
+    let ready = ready_export(&server, &owner, &path).await;
+    assert_eq!(ready["progress"], Value::Null);
+    assert_eq!(
+        list_page(&server, &owner, &exports, &[("space", SPACE)]).await,
+        ready
+    );
+    let repeated = send_keyed(&server, &owner, (Method::POST, &exports, &key), body).await;
+    assert_eq!(repeated.status(), StatusCode::CREATED);
+    assert_eq!(done_result(repeated.json().await.unwrap())["id"], id);
+
+    let content = format!("{path}/content");
+    let response = request(&server, &owner, Method::GET, &content, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "application/zip");
+    assert!(
+        response.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("team-export-")
+    );
+    let bytes = response.bytes().await.unwrap();
+    assert_eq!(ready["size"], bytes.len());
+    assert_zip(&bytes, &data, (&knowledge, &task, &file));
+
+    let ranged = server
+        .internal(Method::GET, &content, "127.0.0.1")
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .header("range", format!("bytes={}-{}", PART - 2, PART + 2))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        ranged.bytes().await.unwrap().as_ref(),
+        &bytes[PART - 2..PART + 3]
+    );
+    server.stop().await;
+}
+
+async fn seed_export(
+    server: &Server,
+    owner: &Value,
+    agent: &Value,
+    data: &[u8],
+) -> (Value, Value, Value) {
+    let space = namespace_space_path(SPACE);
+    let knowledge = done_result(
+        record(
+            server,
+            owner,
+            (Method::POST, &format!("{space}/knowledge")),
+            json!({"path":"handbook/release.md","summary":"Release notes","content":KNOWLEDGE}),
+            StatusCode::CREATED,
+        )
+        .await,
+    );
+    let task = create(server, agent, SPACE, "Verify release").await;
+    append(server, agent, &task, "Check the output").await;
+    let file = upload_file(server, agent, &task, data).await;
+    let task_id = task["task_id"].as_str().unwrap();
+    record(
+        server,
+        agent,
+        (Method::POST, &format!("{space}/tasks/{task_id}/finish")),
+        json!({"state":"done","result":{"headline":"Release verified"}}),
+        StatusCode::OK,
+    )
+    .await;
+    seed_private_text(server, owner, &space).await;
+    (knowledge, task, file)
+}
+
+async fn seed_private_text(server: &Server, owner: &Value, space: &str) {
+    let context = format!("{space}/personal-context");
+    let initial = record(
+        server,
+        owner,
+        (Method::GET, &context),
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    record(
+        server,
+        owner,
+        (Method::POST, &context),
+        json!({"revision":initial["revision"],"text":CONTEXT}),
+        StatusCode::OK,
+    )
+    .await;
+    record(server, owner, (Method::POST, &format!("{space}/knowledge/propose")),
+        json!({"proposals":[{"action":"create","path":"pending.md","summary":"Pending","content":PROPOSAL}]}),
+        StatusCode::CREATED).await;
+}
+
+async fn upload_file(server: &Server, agent: &Value, task: &Value, bytes: &[u8]) -> Value {
+    let store: Value = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(),
+        json!({"name":"report.bin","size":bytes.len(),"description":"Release report","role":"requested"}))
+        .await.error_for_status().unwrap().json().await.unwrap();
+    let url = store["upload"].as_str().unwrap();
+    for (number, chunk) in bytes.chunks(PART).enumerate() {
+        let response = server
+            .client
+            .post(format!("{url}&offset={}", number * PART))
+            .bearer_auth(agent["access_token"].as_str().unwrap())
+            .header("content-type", "application/octet-stream")
+            .body(chunk.to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    complete(server, agent, &store)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+fn assert_zip(bytes: &[u8], data: &[u8], (knowledge, task, file): (&Value, &Value, &Value)) {
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
+    assert_eq!(manifest["format"], 1);
+    assert_eq!(manifest["scope"], "space");
+    let space = &manifest["spaces"][0];
+    assert_eq!(space["slug"], SPACE);
+    let entries = space["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["id"], knowledge["id"]);
+    assert_eq!(entries[0]["path"], "knowledge/handbook/release.md");
+    assert_eq!(
+        entry(&mut zip, entries[0]["path"].as_str().unwrap()),
+        KNOWLEDGE.as_bytes()
+    );
+
+    let task_item = &space["tasks"][0];
+    assert_eq!(task_item["key"], task["key"]);
+    assert_eq!(task_item["token"], Value::Null);
+    let task_json: Value =
+        serde_json::from_slice(&entry(&mut zip, task_item["path"].as_str().unwrap())).unwrap();
+    assert_eq!(task_json["checkpoints"][0]["headline"], "Check the output");
+    assert_eq!(task_json["task"]["result"]["headline"], "Release verified");
+    let markdown = String::from_utf8(entry(
+        &mut zip,
+        task_item["markdown_path"].as_str().unwrap(),
+    ))
+    .unwrap();
+    assert!(markdown.contains("Release verified"));
+
+    let file_item = &space["files"][0];
+    assert_eq!(file_item["id"], file["id"]);
+    assert_eq!(
+        file_item["path"],
+        format!("files/{}/v1/report.bin", task["key"].as_str().unwrap())
+    );
+    assert_eq!(entry(&mut zip, file_item["path"].as_str().unwrap()), data);
+    let paths = zip
+        .file_names()
+        .map(|path| path.unwrap().into_owned())
+        .collect::<Vec<_>>();
+    for path in paths {
+        let bytes = entry(&mut zip, &path);
+        for private in [CONTEXT, PROPOSAL] {
+            assert!(
+                !bytes
+                    .windows(private.len())
+                    .any(|window| window == private.as_bytes())
+            );
+        }
+        assert!(!path.contains("pending.md"));
+    }
+}
+
+fn entry(zip: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Vec<u8> {
+    let mut data = Vec::new();
+    zip.by_name(path).unwrap().read_to_end(&mut data).unwrap();
+    data
+}
+
+#[tokio::test]
+async fn create_export_refuses_callers_who_may_not_export() {
+    let (server, owner, agent) = setup().await;
+    let exports = namespace_path("/exports");
+    let body = json!({"space":SPACE});
+    let bob = login(&server, "bob").await;
+    assert_problem(
+        request(&server, &bob, Method::POST, &exports, body.clone()).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_problem(
+        request(&server, &agent, Method::POST, &exports, body.clone()).await,
+        StatusCode::FORBIDDEN,
+        "caller.person_only",
+    )
+    .await;
+    space_member(&server, &owner, Method::POST, "admin").await;
+    let refused = assert_problem(
+        request(&server, &bob, Method::POST, &exports, body.clone()).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    assert_eq!(refused["detail"], "Only an Owner of Team can export it.");
+    assert_problem(
+        request(&server, &bob, Method::POST, &exports, json!({"org":true})).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    space_member(&server, &owner, Method::PATCH, "owner").await;
+    let started = done_result(
+        record(
+            &server,
+            &owner,
+            (Method::POST, &exports),
+            body,
+            StatusCode::CREATED,
+        )
+        .await,
+    );
+    let path = format!("{exports}/{}", started["id"].as_str().unwrap());
+    for target in [&path, &format!("{path}/content")] {
+        assert_problem(
+            request(&server, &bob, Method::GET, target, Value::Null).await,
+            StatusCode::FORBIDDEN,
+            "export.not_starter",
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+async fn ready_export(server: &Server, owner: &Value, path: &str) -> Value {
+    timeout(TEST_TIMEOUT, async {
+        loop {
+            let export = record(
+                server,
+                owner,
+                (Method::GET, path),
+                Value::Null,
+                StatusCode::OK,
+            )
+            .await;
+            if export["state"] == "ready" {
+                return export;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+async fn record(
+    server: &Server,
+    caller: &Value,
+    (method, path): (Method, &str),
+    body: Value,
+    status: StatusCode,
+) -> Value {
+    let response = request(server, caller, method, path, body).await;
+    let received = response.status();
+    let value = response.json::<Value>().await.unwrap();
+    assert_eq!(received, status, "{value}");
+    value
+}

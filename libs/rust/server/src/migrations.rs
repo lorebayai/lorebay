@@ -35,6 +35,7 @@ pub const OSS_TABLES: &[&str] = &[
     "erasure_journal_mark",
     "erasure_tombstones",
     "event",
+    "export",
     "idempotency_item",
     "idempotency_run",
     "job_cursor",
