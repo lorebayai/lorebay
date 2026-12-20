@@ -18,8 +18,8 @@ use lorebay_storage::{
     record_bytes, seal_part, sealed_len, take_bytes,
 };
 use sea_orm::{
-    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    QueryTrait, Select, Set, sea_query::SelectStatement,
+    ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, QueryTrait, Select, Set, sea_query::SelectStatement,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -99,12 +99,19 @@ impl Schedule {
                 .parts()
                 .get::<FileStreams>()
                 .context("File streams are missing")?;
-            if Instant::now() >= self.next_expiry
-                && !context
+            if Instant::now() >= self.next_expiry {
+                let delay = match context
                     .step(state.run_write(async |write| lapse_exports(write).await))
-                    .await?
-            {
-                self.next_expiry = Instant::now() + EXPIRY_INTERVAL;
+                    .await
+                {
+                    Ok(true) => Duration::ZERO,
+                    Ok(false) => EXPIRY_INTERVAL,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not clean up expired exports");
+                        RETRY_DELAY
+                    }
+                };
+                self.next_expiry = Instant::now() + delay;
             }
             self.failed.retain(|_, at| at.elapsed() < RETRY_DELAY);
             let skipped = self.failed.keys().copied().collect();
@@ -247,11 +254,14 @@ async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Resu
         return Ok(None);
     }
     let ids = query.select_only().column(space::Column::Id).into_query();
-    let total = if spaces.is_empty() {
+    let mut total = if spaces.is_empty() {
         0
     } else {
         count_entries(tx, ids).await?
     };
+    if row.space_id.is_none() {
+        total += namespace_requests(row.tenant_id).count(tx).await?;
+    }
     Ok(Some(Source {
         namespace: tenant.slug,
         spaces,
@@ -635,6 +645,7 @@ struct ManifestItem {
 enum Contents {
     Files,
     Knowledge,
+    NamespaceRequests,
     Requests,
     Tasks,
 }
@@ -668,17 +679,29 @@ async fn populate(
         paths: Paths::default(),
     };
     writer.paths.used.insert("manifest.json".to_owned());
+    let requests = if row.space_id.is_none() {
+        Some(
+            writer
+                .group(archive, row.tenant_id, "", Contents::NamespaceRequests)
+                .await?,
+        )
+    } else {
+        None
+    };
     let mut spaces = Vec::new();
     for space in source.spaces {
         spaces.push(writer.space(archive, space).await?);
     }
-    let manifest = json!({
+    let mut manifest = json!({
         "format": 1,
         "scope": if row.space_id.is_some() { "space" } else { "namespace" },
         "namespace": source.namespace,
         "started_at": ApiTime(row.started_at.with_timezone(&Utc)),
         "spaces": spaces,
     });
+    if let Some(requests) = requests {
+        manifest["requests"] = json!(requests);
+    }
     archive
         .text("manifest.json", &serde_json::to_vec_pretty(&manifest)?)
         .await
@@ -698,9 +721,8 @@ impl ExportWriter<'_> {
         (id, title, slug): (Uuid, String, String),
     ) -> Result<ManifestSpace> {
         let root = if self.row.space_id.is_none() {
-            self.paths
-                .folder("", &slug)
-                .context("Invalid space slug for export")?
+            let name = safe_segment(&slug).context("Invalid space slug for export")?;
+            self.paths.unique("", &name)
         } else {
             String::new()
         };
@@ -788,31 +810,46 @@ impl ExportWriter<'_> {
 async fn read_batch(
     handle: OperationHandle<'_>,
     state: &LibraryState,
-    space: Uuid,
+    scope: Uuid,
     contents: Contents,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
     let tx = handle.transaction();
     match contents {
-        Contents::Knowledge => read_knowledge(tx, space, after).await,
+        Contents::Knowledge => read_knowledge(tx, scope, after).await,
         Contents::Tasks => {
-            let (rows, next) = read_tasks(handle, state, space, after, BATCH).await?;
+            let (rows, next) = read_tasks(handle, state, scope, after, BATCH).await?;
             let entries = rows.into_iter().map(task_entry).collect::<Result<_>>()?;
             Ok((entries, next))
         }
         Contents::Requests => {
-            let query = request::Entity::find().filter(request::Column::SpaceId.eq(space));
-            let rows = page(query, request::Column::Id, after).all(tx).await?;
-            let next = rows.last().map(|row| row.id);
-            let task_keys = task_keys(tx, rows.iter().filter_map(|row| row.from_task_id)).await?;
-            let entries = rows
-                .into_iter()
-                .map(|row| request_entry(row, &task_keys))
-                .collect::<Result<_>>()?;
-            Ok((entries, next))
+            let query = request::Entity::find().filter(request::Column::SpaceId.eq(scope));
+            read_requests(tx, query, after).await
         }
-        Contents::Files => read_files(tx, space, after).await,
+        Contents::NamespaceRequests => read_requests(tx, namespace_requests(scope), after).await,
+        Contents::Files => read_files(tx, scope, after).await,
     }
+}
+
+fn namespace_requests(tenant: Uuid) -> Select<request::Entity> {
+    request::Entity::find()
+        .filter(request::Column::TenantId.eq(tenant))
+        .filter(request::Column::SpaceId.is_null())
+}
+
+async fn read_requests(
+    tx: &DatabaseTransaction,
+    query: Select<request::Entity>,
+    after: Option<Uuid>,
+) -> Result<(Vec<Entry>, Option<Uuid>)> {
+    let rows = page(query, request::Column::Id, after).all(tx).await?;
+    let next = rows.last().map(|row| row.id);
+    let task_keys = task_keys(tx, rows.iter().filter_map(|row| row.from_task_id)).await?;
+    let entries = rows
+        .into_iter()
+        .map(|row| request_entry(row, &task_keys))
+        .collect::<Result<_>>()?;
+    Ok((entries, next))
 }
 
 async fn read_knowledge(

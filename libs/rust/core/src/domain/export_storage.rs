@@ -1,11 +1,10 @@
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
     ErasureCause, KeyRange, Location, LocationOwner, ObjectKind, PurgeClass, PurgeFunction,
-    PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, record_bytes,
+    PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, record_bytes_many,
 };
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde_json::Value;
@@ -98,11 +97,12 @@ impl PurgeFunction for ExportPurge {
                 .await
                 .map_err(storage_db)?;
             let now = database_now(tx).await.map_err(storage_db)?;
-            for row in &rows {
-                if let Some(key) = &row.storage_key {
-                    record_bytes(tx, &location(key)?, request.class, now.into()).await?;
-                }
-            }
+            let locations = rows
+                .iter()
+                .filter_map(|row| row.storage_key.as_deref())
+                .map(location)
+                .collect::<Result<Vec<_>, _>>()?;
+            record_bytes_many(tx, &locations, request.class, now.into(), now.into()).await?;
             repo.delete_ids(rows.iter().map(|row| row.id).collect())
                 .await
                 .map_err(storage_db)?;
@@ -122,11 +122,16 @@ pub(super) async fn lapse_exports(write: &mut Write<'_>) -> anyhow::Result<bool>
         let now = database_now(tx).await?;
         let repo = ExportRepository::builder().connection(tx).build();
         let rows = repo.expired(now, EXPIRY_BATCH).await?;
-        for row in &rows {
-            let key = row.storage_key.as_deref().ok_or(StorageError::Corrupt)?;
-            record_bytes(tx, &location(key)?, PurgeClass::Hour, SystemTime::from(now)).await?;
-            repo.clear_key(row.id).await?;
+        if rows.is_empty() {
+            write.finish_without_record();
+            return Ok(false);
         }
+        let locations = rows
+            .iter()
+            .map(|row| location(row.storage_key.as_deref().ok_or(StorageError::Corrupt)?))
+            .collect::<Result<Vec<_>, _>>()?;
+        record_bytes_many(tx, &locations, PurgeClass::Hour, now.into(), now.into()).await?;
+        repo.clear_keys(rows.iter().map(|row| row.id)).await?;
         rows
     };
     for row in &rows {
@@ -135,9 +140,6 @@ pub(super) async fn lapse_exports(write: &mut Write<'_>) -> anyhow::Result<bool>
             &row.tenant_id.to_string(),
             vec![object_refs("export", row.id, row.space_id)],
         );
-    }
-    if rows.is_empty() {
-        write.finish_without_record();
     }
     Ok(rows.len() == EXPIRY_BATCH as usize)
 }

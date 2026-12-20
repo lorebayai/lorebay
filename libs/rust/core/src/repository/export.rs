@@ -1,8 +1,8 @@
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::{Expr, OnConflict};
+use sea_orm::sea_query::{Expr, LockBehavior, LockType, OnConflict};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Select,
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -116,20 +116,22 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
     }
 
     pub async fn expired(&self, now: DateTime<Utc>, limit: u64) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
+        let mut query = Entity::find()
             .filter(Column::ExpiresAt.lte(now.fixed_offset()))
             .filter(Column::StorageKey.is_not_null())
             .order_by_asc(Column::ExpiresAt)
             .order_by_asc(Column::Id)
-            .limit(limit)
-            .all(self.connection)
-            .await
+            .limit(limit);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked);
+        }
+        query.all(self.connection).await
     }
 
-    pub async fn clear_key(&self, id: Uuid) -> Result<(), DbErr> {
+    pub async fn clear_keys(&self, ids: impl IntoIterator<Item = Uuid>) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::StorageKey, Expr::value(None::<String>))
-            .filter(Column::Id.eq(id))
+            .filter(Column::Id.is_in(ids))
             .exec(self.connection)
             .await?;
         Ok(())
@@ -144,6 +146,9 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
         let mut query = Entity::find().filter(Column::TenantId.eq(tenant));
         if let Some(after) = after {
             query = query.filter(Column::Id.gt(after));
+        }
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
         }
         query
             .order_by_asc(Column::Id)

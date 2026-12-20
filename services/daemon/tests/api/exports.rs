@@ -1,6 +1,9 @@
 use std::io::{Cursor, Read};
 
+use chrono::{TimeDelta, Utc};
 use reqwest::{Method, RequestBuilder, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
@@ -82,7 +85,57 @@ async fn create_export_saves_space_zip_for_owner() {
         ranged.bytes().await.unwrap().as_ref(),
         &bytes[PART - 2..PART + 3]
     );
+    assert_namespace_request_in_zip(&server, &owner, &browser, &requests.0).await;
     server.stop().await;
+}
+
+async fn assert_namespace_request_in_zip(
+    server: &Server,
+    owner: &Value,
+    browser: &Value,
+    approval: &Value,
+) {
+    let id = Uuid::parse_str(approval["id"].as_str().unwrap()).unwrap();
+    let database = server.open_database().await;
+    // Namespace-scoped requests are created through the host interface.
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_person_request"))
+                .value(Alias::new("space_id"), None::<Uuid>)
+                .value(Alias::new("number"), None::<i64>)
+                .value(Alias::new("host_kind"), "test.approval")
+                .and_where(Expr::col(Alias::new("id")).eq(id))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+
+    let path = start_keyed_export(server, browser, json!({"org":true})).await;
+    ready_export(server, owner, &path).await;
+    let bytes = browser_request(server, browser, Method::GET, &format!("{path}/content"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes.as_ref())).unwrap();
+    let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
+    let json_path = format!("requests/{id}.json");
+    let markdown_path = format!("requests/{id}.md");
+    assert_eq!(
+        manifest["requests"],
+        json!([{
+            "id": id, "key": id, "token": null, "title": "Ship the release",
+            "path": json_path, "markdown_path": markdown_path
+        }])
+    );
+    entry(&mut zip, &json_path);
+    entry(&mut zip, &markdown_path);
 }
 
 async fn setup_exports() -> (Server, Value, Value) {
@@ -394,7 +447,50 @@ async fn create_export_refuses_callers_who_may_not_export() {
         )
         .await;
     }
+    ready_export(&server, &owner, &path).await;
+    let server = restart_with_broken_expiry(server, started["id"].as_str().unwrap()).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let next = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
+    let ready = ready_export(&server, &owner, &next).await;
+    assert_eq!(next, format!("{exports}/{}", ready["id"].as_str().unwrap()));
     server.stop().await;
+}
+
+async fn restart_with_broken_expiry(server: Server, id: &str) -> Server {
+    let directory = server.stop().await;
+    let database = directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("export"))
+                .value(
+                    Alias::new("expires_at"),
+                    (Utc::now() - TimeDelta::days(1)).fixed_offset(),
+                )
+                .value(Alias::new("storage_key"), "invalid-location")
+                .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(id).unwrap()))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+    Server::restart_with_users_configured(
+        directory,
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| config["identity"]["fresh_sign_in_for"] = json!("15m"),
+    )
+    .await
+}
+
+async fn start_keyed_export(server: &Server, browser: &Value, body: Value) -> String {
+    let exports = namespace_path("/exports");
+    let key = Uuid::now_v7().to_string();
+    let started = send_keyed(server, browser, (Method::POST, &exports, &key), body)
+        .await
+        .error_for_status()
+        .unwrap();
+    let started = done_result(started.json().await.unwrap());
+    format!("{exports}/{}", started["id"].as_str().unwrap())
 }
 
 #[tokio::test]

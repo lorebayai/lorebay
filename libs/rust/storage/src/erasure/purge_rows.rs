@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::slice;
 use std::time::SystemTime;
 
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
@@ -17,7 +19,47 @@ pub async fn record_bytes<C: ConnectionTrait>(
     class: PurgeClass,
     due_at: SystemTime,
 ) -> Result<(), StorageError> {
-    record_location(tx, location.as_str(), class, due_at).await
+    let now = database_time(tx).await?;
+    record_bytes_many(tx, slice::from_ref(location), class, due_at, now).await
+}
+
+/// Queues a batch of byte locations using the write's database timestamp.
+pub async fn record_bytes_many<C: ConnectionTrait>(
+    tx: &C,
+    locations: &[Location],
+    class: PurgeClass,
+    due_at: SystemTime,
+    now: DateTimeWithTimeZone,
+) -> Result<(), StorageError> {
+    if locations.is_empty() {
+        return Ok(());
+    }
+    let mut seen = HashSet::new();
+    let due_at = DateTimeUtc::from(due_at).into();
+    let rows = locations
+        .iter()
+        .map(Location::as_str)
+        .filter(|location| seen.insert(*location))
+        .map(|location| {
+            let mut row = new_row(now);
+            row.location = Set(Some(location.to_owned()));
+            row.class = Set(class.as_str().to_owned());
+            row.due_at = Set(due_at);
+            row
+        });
+    Entity::insert_many(rows)
+        .on_conflict(
+            // SQLite matches a partial unique index only against a literal conflict predicate.
+            OnConflict::column(Column::Location)
+                .target_and_where(Expr::col(Column::Cause).eq(Expr::Constant(BYTES.into())))
+                .do_nothing()
+                .to_owned(),
+        )
+        .try_insert()
+        .exec(tx)
+        .await
+        .map_err(database_error)?;
+    Ok(())
 }
 
 /// After `lock_scope_for_publish`, takes an unclaimed bytes row in the save's write; absence returns false.
@@ -57,29 +99,4 @@ pub(super) fn new_row(now: DateTimeWithTimeZone) -> ActiveModel {
         created_at: Set(now),
         updated_at: Set(now),
     }
-}
-
-async fn record_location<C: ConnectionTrait>(
-    tx: &C,
-    location: &str,
-    class: PurgeClass,
-    due_at: SystemTime,
-) -> Result<(), StorageError> {
-    let mut row = new_row(database_time(tx).await?);
-    row.location = Set(Some(location.to_owned()));
-    row.class = Set(class.as_str().to_owned());
-    row.due_at = Set(DateTimeUtc::from(due_at).into());
-    Entity::insert(row)
-        .on_conflict(
-            // SQLite matches a partial unique index only against a literal conflict predicate.
-            OnConflict::column(Column::Location)
-                .target_and_where(Expr::col(Column::Cause).eq(Expr::Constant(BYTES.into())))
-                .do_nothing()
-                .to_owned(),
-        )
-        .try_insert()
-        .exec(tx)
-        .await
-        .map_err(database_error)?;
-    Ok(())
 }
