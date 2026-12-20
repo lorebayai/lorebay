@@ -44,7 +44,7 @@ use super::{
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
     space, space_checkpoint as checkpoint, space_person_request, space_task as task,
-    space_task_result,
+    space_task_result, space_task_verdict,
 };
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
@@ -1574,8 +1574,15 @@ async fn populate_returned_task_reason(
         .build()
         .latest_for_result(result_id)
         .await?;
+    apply_returned_task_reason(task, latest.as_ref())
+}
+
+pub(super) fn apply_returned_task_reason(
+    task: &mut Task,
+    latest: Option<&space_task_verdict::Model>,
+) -> Result<(), TaskError> {
     if let Some(latest) = latest {
-        task.return_reason = latest.reason;
+        task.return_reason = latest.reason.clone();
         task.return_tag = latest
             .return_tag
             .as_deref()
@@ -1657,28 +1664,23 @@ pub(super) async fn current_result_row(
     let result_repo = TaskResultRepository::builder()
         .connection(transaction)
         .build();
-    let row = if task.state == "done" {
-        if task.result_version > 0 {
-            result_repo
-                .by_task_version(task.id, task.result_version)
-                .await?
-        } else {
-            None
+    for version in current_result_versions(task) {
+        if let Some(row) = result_repo.by_task_version(task.id, version).await? {
+            return Ok(Some(row));
         }
-    } else if matches!(task.state.as_str(), "failed" | "canceled") {
-        match result_repo.by_task_version(task.id, 0).await? {
-            Some(row) => Some(row),
-            None if task.result_version > 0 => {
-                result_repo
-                    .by_task_version(task.id, task.result_version)
-                    .await?
-            }
-            None => None,
-        }
-    } else {
-        result_repo.by_task_version(task.id, 0).await?
-    };
-    Ok(row)
+    }
+    Ok(None)
+}
+
+pub(super) fn current_result_versions(task: &task::Model) -> impl Iterator<Item = i64> {
+    let latest = (task.result_version > 0).then_some(task.result_version);
+    match task.state.as_str() {
+        "done" => [latest, None],
+        "failed" | "canceled" => [Some(0), latest],
+        _ => [Some(0), None],
+    }
+    .into_iter()
+    .flatten()
 }
 
 fn waiting_request_records(
@@ -1697,15 +1699,7 @@ fn task_record(
     checkpoints: Option<Page<Checkpoint>>,
     files: Vec<AgentFile>,
 ) -> Result<TaskRead, TaskError> {
-    task.state_changed_by = task
-        .state_changed_by
-        .map(|id| {
-            names
-                .get(&id)
-                .cloned()
-                .ok_or_else(|| DbErr::Type("Missing state changer person name".into()))
-        })
-        .transpose()?;
+    name_task_state_changer(&mut task, names)?;
     Ok(TaskRead {
         waiting_requests: Vec::new(),
         space,
@@ -1715,6 +1709,23 @@ fn task_record(
         files,
         results: None,
     })
+}
+
+pub(super) fn name_task_state_changer(
+    task: &mut Task,
+    names: &HashMap<String, String>,
+) -> Result<(), DbErr> {
+    task.state_changed_by = task
+        .state_changed_by
+        .take()
+        .map(|id| {
+            names
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| DbErr::Type("Missing state changer person name".into()))
+        })
+        .transpose()?;
+    Ok(())
 }
 
 pub(super) async fn readable_task(

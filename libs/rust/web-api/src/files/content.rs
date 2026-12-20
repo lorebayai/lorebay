@@ -115,7 +115,7 @@ pub(super) async fn content<S: WebApiState>(
     Ok((status, headers, Body::from_stream(file.bytes)).into_response())
 }
 
-fn range(headers: &HeaderMap) -> Option<ByteRange> {
+pub(crate) fn range(headers: &HeaderMap) -> Option<ByteRange> {
     if headers.get_all(header::RANGE).iter().count() != 1 {
         return None;
     }

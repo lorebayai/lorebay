@@ -86,6 +86,9 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ChangeLapsedClaims
         | WriteOperation::ChangeQuietFlags
         | WriteOperation::EndAbandonedStores
+        | WriteOperation::AddExportContents
+        | WriteOperation::CreateExport
+        | WriteOperation::DeleteReadyExports
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::OkAgent

@@ -263,7 +263,7 @@ pub(super) async fn result_page(
         .last()
         .filter(|_| has_more)
         .map(|row| encode_keyset(&binding, SortKey::Integer(row.version), row.id));
-    let items = build_result_versions(handle, caller, task, rows).await?;
+    let items = build_result_versions(handle, &caller.tenant_id, task, rows).await?;
     Ok(Page { items, next_cursor })
 }
 
@@ -277,7 +277,6 @@ pub(super) async fn hydrate_task_results<C: ConnectionTrait>(
     if rows.is_empty() {
         return Ok(HashMap::new());
     }
-    let result_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let owned_agents;
     let agents = match preloaded_agents {
         Some(map) => map,
@@ -286,11 +285,33 @@ pub(super) async fn hydrate_task_results<C: ConnectionTrait>(
             &owned_agents
         }
     };
-    let mut deliverables =
-        load_deliverables_for_results(connection, tenant_id, task, rows, agents).await?;
+    let task_numbers = HashMap::from([(task.id, task.number)]);
+    hydrate_results_for_tasks(
+        connection,
+        (tenant_id, task.space_id),
+        (&task_numbers, agents),
+        rows,
+    )
+    .await
+}
+
+pub(super) async fn hydrate_results_for_tasks<C: ConnectionTrait>(
+    connection: &C,
+    (tenant_id, space_id): (&str, Uuid),
+    (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
+    rows: &[space_task_result::Model],
+) -> Result<HashMap<Uuid, TaskResult>, TaskError> {
+    let result_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let mut deliverables = load_deliverables_for_results(
+        connection,
+        (tenant_id, space_id),
+        (task_numbers, agents),
+        rows,
+    )
+    .await?;
     let mut decisions = load_decisions_for_results(connection, &result_ids).await?;
     let mut verified =
-        load_verified_for_results(connection, tenant_id, task.space_id, rows, Some(agents)).await?;
+        load_verified_for_results(connection, tenant_id, space_id, rows, Some(agents)).await?;
     let mut open_notes = load_open_notes_for_results(connection, &result_ids).await?;
     let mut map = HashMap::with_capacity(rows.len());
     for row in rows {
@@ -424,7 +445,7 @@ fn confidence_columns(confidence: &Option<ResultConfidence>) -> (Option<String>,
 
 async fn build_result_versions(
     handle: OperationHandle<'_>,
-    caller: &Caller,
+    tenant: &str,
     task: &space_task::Model,
     rows: Vec<space_task_result::Model>,
 ) -> Result<Vec<TaskResultVersion>, TaskError> {
@@ -436,52 +457,75 @@ async fn build_result_versions(
         .collect();
     ids.sort_unstable();
     ids.dedup();
-    let names = people_names(handle.transaction(), &caller.tenant_id, &ids).await?;
+    let names = people_names(handle.transaction(), tenant, &ids).await?;
     let agents = agent_names(handle.transaction(), &[task.space_id]).await?;
-    let mut hydrated = hydrate_task_results(
-        handle.transaction(),
-        &caller.tenant_id,
-        task,
-        &rows,
-        Some(&agents),
-    )
-    .await?;
+    let mut hydrated =
+        hydrate_task_results(handle.transaction(), tenant, task, &rows, Some(&agents)).await?;
     let (mut verdicts, open_result, last_accepted) =
-        load_result_reviews(handle.transaction(), &caller.tenant_id, task, &rows).await?;
+        load_result_reviews(handle.transaction(), tenant, task, &rows).await?;
+    let context = ResultVersionContext {
+        names: &names,
+        agents: &agents,
+        open_result: open_result.as_ref(),
+        last_accepted,
+    };
     rows.into_iter()
         .map(|row| {
             let result_id = row.id;
             let result = hydrated
                 .remove(&result_id)
                 .ok_or_else(|| anyhow::anyhow!("Missing hydrated task result {result_id}"))?;
-            let row_verdicts = verdicts.remove(&result_id).unwrap_or_default();
-            let review = TaskReviewState::try_from(row.review_state.as_str())?;
-            let review_revision = row_verdicts.last().map_or(0, |verdict| verdict.sequence);
-            let person = names
-                .get(&row.person_id.to_string())
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("Missing result person name"))?;
-            let planner = task_planner_name(task, &names, &agents);
-            let review_words = result_version_review_words(
-                &row,
-                review,
-                (open_result.as_ref(), last_accepted),
-                (&person, planner.as_deref()),
-            );
-            Ok(TaskResultVersion {
-                version: row.version,
+            result_version(
+                task,
+                row,
                 result,
-                review,
-                review_words,
-                review_revision,
-                verdicts: row_verdicts,
-                person,
-                agent_id: row.agent_id.to_string(),
-                agent_name: agent_name(&agents, row.agent_id)?,
-                created_at: wire_time(row.created_at),
-            })
+                verdicts.remove(&result_id).unwrap_or_default(),
+                &context,
+            )
         })
         .collect()
+}
+
+pub(super) struct ResultVersionContext<'a> {
+    pub names: &'a HashMap<String, String>,
+    pub agents: &'a HashMap<Uuid, String>,
+    pub open_result: Option<&'a space_person_request::Model>,
+    pub last_accepted: Option<i64>,
+}
+
+pub(super) fn result_version(
+    task: &space_task::Model,
+    row: space_task_result::Model,
+    result: TaskResult,
+    verdicts: Vec<TaskVerdict>,
+    context: &ResultVersionContext<'_>,
+) -> Result<TaskResultVersion, TaskError> {
+    let review = TaskReviewState::try_from(row.review_state.as_str())?;
+    let review_revision = verdicts.last().map_or(0, |verdict| verdict.sequence);
+    let person = context
+        .names
+        .get(&row.person_id.to_string())
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("Missing result person name"))?;
+    let planner = task_planner_name(task, context.names, context.agents);
+    let review_words = result_version_review_words(
+        &row,
+        review,
+        (context.open_result, context.last_accepted),
+        (&person, planner.as_deref()),
+    );
+    Ok(TaskResultVersion {
+        version: row.version,
+        result,
+        review,
+        review_words,
+        review_revision,
+        verdicts,
+        person,
+        agent_id: row.agent_id.to_string(),
+        agent_name: agent_name(context.agents, row.agent_id)?,
+        created_at: wire_time(row.created_at),
+    })
 }
 
 type ResultReviewExtras = (

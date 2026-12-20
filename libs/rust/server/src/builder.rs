@@ -20,8 +20,8 @@ use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
     FileStreams, HostRequestKind, LibraryState, LiveBus, RequestKinds, default_entitlements,
-    file_location_owners, file_purge_functions, log_jobs, moment_fact_purge_functions,
-    personal_context_purge_function, register_positions,
+    export_location_owners, export_purge_functions, file_location_owners, file_purge_functions,
+    log_jobs, moment_fact_purge_functions, personal_context_purge_function, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -571,12 +571,13 @@ impl ServerBuilder {
                 purge_functions(),
                 account_purge_functions(),
                 file_purge_functions(),
+                export_purge_functions(),
                 moment_fact_purge_functions(),
                 lorebay_notifications::purge_functions(bus),
                 take(&mut self.purge_functions),
             ]
             .concat(),
-            file_location_owners(),
+            [file_location_owners(), export_location_owners()].concat(),
         )
         .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
         .map_err(purge_failure)?;

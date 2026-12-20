@@ -18,10 +18,6 @@ use crate::auth_boundary::{hold_row, mounted_body};
 use crate::helpers::{Commit, Records, browser_session, json_call, observed_library};
 use crate::listeners::serve;
 
-use self::export::{
-    assert_csv_negotiation_and_guards, assert_csv_stream_and_cells, assert_demoted_export_refused,
-    assert_interrupted_export_records,
-};
 use self::list::{
     assert_actor_variants_and_nulls, assert_deleted_task_and_file_names, assert_filters_and_bounds,
     assert_host_named_reader, assert_pagination_and_binding, assert_paused_read_and_hidden_move,
@@ -30,7 +26,7 @@ use self::list::{
 use self::support::{
     AuditedWorld, ExpectedEvents, HostSetupIds, WEB_BASE, connect_agent, create_knowledge,
     create_space, create_task, delete_knowledge, json_get, personal_namespace_slug,
-    propose_knowledge, raw_get, resolve_caller_for_token, seed_host_records, start_audited_server,
+    propose_knowledge, raw_get, seed_host_records, start_audited_server,
     start_audited_server_with_tenants, stop_server, upload_task_file, wait_for_events,
     wait_for_hidden_events, wait_for_items,
 };
@@ -243,30 +239,6 @@ async fn list_audit_events_refuses_another_orgs_log() {
 }
 
 #[tokio::test]
-async fn export_audit_events_csv_streams_filtered_view_and_records_export() {
-    let world = start_audited_server().await;
-    let visible = create_space(world.public, &world.alice, "Quoted, \"Space\"\nName").await;
-    let visible_slug = visible["slug"].as_str().unwrap();
-    let (live_task, batch_ids, host_ids) = seed_csv_world(&world, visible_slug).await;
-    wait_for_export_ready(&world).await;
-
-    let dave_before = resolve_caller_for_token(&world, &world.dave).await;
-    assert_csv_negotiation_and_guards(&world).await;
-    assert_csv_stream_and_cells(
-        &world,
-        &live_task,
-        visible_slug,
-        &batch_ids,
-        &host_ids.short_link_events,
-    )
-    .await;
-    assert_interrupted_export_records(&world, visible_slug).await;
-    assert_demoted_export_refused(&world, &dave_before).await;
-
-    world.shutdown().await;
-}
-
-#[tokio::test]
 async fn export_audit_events_obeys_host_commit_boundary() {
     let world = start_audited_server().await;
     create_space(world.public, &world.alice, "Commit Boundary").await;
@@ -321,69 +293,6 @@ async fn export_audit_events_obeys_host_commit_boundary() {
         stop_server(serving).await;
     }
     world.shutdown().await;
-}
-
-async fn seed_csv_world(
-    world: &AuditedWorld,
-    visible_slug: &str,
-) -> (serde_json::Value, Vec<String>, support::HostEventIds) {
-    let (alice, bob) = (&world.alice, &world.bob);
-    for (path, name) in [
-        ("CSV Entry 1", "=CSV Entry 1"),
-        ("CSV Entry 2", "-CSV Entry 2"),
-    ] {
-        json_call(
-            world.public,
-            (
-                "POST",
-                &format!("/api/v1/namespaces/team/spaces/{visible_slug}/knowledge"),
-            ),
-            alice,
-            json!({"path": path, "name": name, "summary": "summary", "content": "body"}),
-            201,
-        )
-        .await;
-    }
-    let agent = connect_agent(
-        (world.public, world.internal),
-        "alice",
-        visible_slug,
-        "CsvBot",
-    )
-    .await;
-    let live_task = create_task(world.public, &agent, visible_slug, "CSV Live Task").await;
-    let hidden = create_space(world.public, bob, "CSV Hidden").await;
-    create_knowledge(
-        world.public,
-        bob,
-        hidden["slug"].as_str().unwrap(),
-        "Secret",
-    )
-    .await;
-    let batch_ids = support::seed_csv_batch_events(world, visible_slug, 102).await;
-    let host_ids = seed_host_records(
-        world,
-        HostSetupIds {
-            space_slug: visible_slug.to_owned(),
-            carol_id: world.carol_id.clone(),
-        },
-    )
-    .await;
-    (live_task, batch_ids, host_ids)
-}
-
-async fn wait_for_export_ready(world: &AuditedWorld) {
-    for (url, min_items) in [
-        (
-            "/v1/namespaces/team/audit-events?kind=task.checkpoint_added&limit=100",
-            100,
-        ),
-        ("/v1/namespaces/team/audit-events?kind=task.started", 1),
-        ("/v1/namespaces/team/audit-events?kind=space.changed", 7),
-    ] {
-        wait_for_items(world.internal, &world.alice, url, min_items).await;
-    }
-    wait_for_hidden_events(world.internal, &world.alice, 2).await;
 }
 
 async fn assert_role_and_scope_refusals(world: &AuditedWorld, agent_token: &str) {

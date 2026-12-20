@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
 use sea_orm::sea_query::{
@@ -259,6 +259,24 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
+    pub async fn completed_for_tasks(
+        &self,
+        space_id: Uuid,
+        task_ids: BTreeSet<Uuid>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if task_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        QueryOrder::order_by(
+            completed_files_query(space_id).filter(Column::TaskId.is_in(task_ids)),
+            task_file_rank_expr(),
+            Order::Asc,
+        )
+        .order_by_asc(Column::Number)
+        .all(self.connection)
+        .await
+    }
+
     pub async fn completed_for_task_shared(
         &self,
         space_id: Uuid,
@@ -469,9 +487,12 @@ pub(crate) struct TaskFileAfter {
 }
 
 fn completed_for_task_query(space_id: Uuid, task_id: Uuid) -> Select<Entity> {
+    completed_files_query(space_id).filter(Column::TaskId.eq(task_id))
+}
+
+fn completed_files_query(space_id: Uuid) -> Select<Entity> {
     Entity::find()
         .filter(Column::SpaceId.eq(space_id))
-        .filter(Column::TaskId.eq(task_id))
         .filter(Column::CompletedAt.is_not_null())
         .filter(Column::RefusedAt.is_null())
 }

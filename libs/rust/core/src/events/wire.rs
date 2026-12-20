@@ -29,6 +29,12 @@ use crate::{
     WriteOperation, WriteScope, read_role,
 };
 
+/// A person started an export.
+pub const EXPORT_CREATED: EventKind = EventKind {
+    name: "export.created",
+    version: 1,
+};
+
 /// A lead's decline of a pending agent join.
 pub const AGENT_DECLINED: EventKind = EventKind {
     name: "agent.declined",
@@ -376,6 +382,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddComment => "AddComment",
+        WriteOperation::AddExportContents => "AddExportContents",
         WriteOperation::AddMember => "AddMember",
         WriteOperation::AddPerson => "AddPerson",
         WriteOperation::AddRequestReminders => "AddRequestReminders",
@@ -400,6 +407,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::CreateAccount => "CreateAccount",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
         WriteOperation::CreateCliSignIn => "CreateCliSignIn",
+        WriteOperation::CreateExport => "CreateExport",
         WriteOperation::CreateKnowledgeEntry => "CreateKnowledgeEntry",
         WriteOperation::CreateSession => "CreateSession",
         WriteOperation::CreateSetupLink => "CreateSetupLink",
@@ -418,6 +426,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeleteExpiredSignIns => "DeleteExpiredSignIns",
         WriteOperation::DeleteKnowledgeEntry => "DeleteKnowledgeEntry",
         WriteOperation::DeletePersonalContext => "DeletePersonalContext",
+        WriteOperation::DeleteReadyExports => "DeleteReadyExports",
         WriteOperation::DeleteSession => "DeleteSession",
         WriteOperation::DeleteReplacedRefreshTokens => "DeleteReplacedRefreshTokens",
         WriteOperation::DeleteTask => "DeleteTask",
@@ -549,6 +558,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RestoreSpace => Some(SPACE_RESTORED),
         WriteOperation::RotateJoinCode => Some(SPACE_JOIN_CODE_ROTATED),
         WriteOperation::RuleKnowledge => Some(KNOWLEDGE_RULE_CHANGED),
+        WriteOperation::AddExportContents => None,
+        WriteOperation::CreateExport => Some(EXPORT_CREATED),
+        WriteOperation::DeleteReadyExports => None,
         WriteOperation::SetPersonalContext => None,
         WriteOperation::StartTask => Some(TASK_STARTED),
         WriteOperation::SubmitPersonRequest => Some(REQUEST_CREATED),
@@ -681,6 +693,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DisconnectSignIn
         | WriteOperation::EditComment
         | WriteOperation::EndAbandonedStores
+        | WriteOperation::AddExportContents
+        | WriteOperation::CreateExport
+        | WriteOperation::DeleteReadyExports
         | WriteOperation::FinishTask
         | WriteOperation::JoinSpace
         | WriteOperation::JoinSpaceAsOwner

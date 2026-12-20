@@ -1,7 +1,7 @@
 use axum::http::header::{self, InvalidHeaderValue};
 use axum::http::{HeaderMap, HeaderValue};
 
-pub(super) fn download_headers(
+pub(crate) fn download_headers(
     file_name: &str,
     size: u64,
 ) -> Result<HeaderMap, InvalidHeaderValue> {

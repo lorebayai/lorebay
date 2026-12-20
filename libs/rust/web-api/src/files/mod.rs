@@ -15,8 +15,8 @@ pub(crate) use start::__path_start;
 pub(crate) use upload::__path_upload;
 
 pub(crate) use records::{__path_list, __path_read, SpaceFileResponse};
-mod content;
-mod headers;
+pub(crate) mod content;
+pub(crate) mod headers;
 mod link;
 mod problems;
 mod records;

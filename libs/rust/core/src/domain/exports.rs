@@ -1,0 +1,525 @@
+use std::collections::BTreeMap;
+
+use anyhow::Context;
+use chrono::{TimeDelta, Utc};
+use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
+use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
+use sea_orm::{DatabaseTransaction, DbErr};
+use serde::Serialize;
+use serde_json::json;
+use thiserror::Error;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::agent_file_stores::{content_bytes, object_location};
+use super::request_decide::database_now;
+use super::space_access::{READ_ROLES, check_active_person, check_space};
+use super::stored::{require_stored_id, stored_id};
+use crate::entity::export::{ActiveModel, Model};
+use crate::operation::object_refs;
+use crate::repository::{ExportRepository, PersonRepository, TenantRepository};
+use crate::{
+    AgentFileContent, AgentFileError, ByteRange, CallTarget, Caller, CallerError, FileStreams,
+    FreshAction, FreshAsk, FreshNeed, LibraryState, OperationAccess, OperationHandle, Refusal,
+    RefusalKind, SpaceAccessError, SpaceRole, TenantError, TenantKind, Write, WriteOperation,
+    WriteSubject, lock_tenant_for_write,
+};
+
+pub(super) const RUNNING_LIFETIME: TimeDelta = TimeDelta::days(2);
+pub(super) const READY_LIFETIME: TimeDelta = TimeDelta::days(7);
+pub(super) const READY_RETENTION: TimeDelta = TimeDelta::days(8);
+const GET_EXPORT_CONTENT: &str = "get_export_content";
+
+/// A space named by slug or ID, or the caller's entire namespace.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExportScope<'a> {
+    Namespace,
+    Space(&'a str),
+}
+
+impl<'a> ExportScope<'a> {
+    fn space(self) -> Option<&'a str> {
+        match self {
+            Self::Space(space) => Some(space),
+            Self::Namespace => None,
+        }
+    }
+
+    fn target(self) -> CallTarget<'a> {
+        self.space().map_or(CallTarget::None, CallTarget::Space)
+    }
+}
+
+/// A read by ID or by the caller's newest export of a scope.
+#[derive(Clone, Copy, Debug)]
+pub enum ExportRead<'a> {
+    Id(&'a str),
+    Scope(ExportScope<'a>),
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportScopeKind {
+    Namespace,
+    Space,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportState {
+    Ready,
+    Running,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct ExportProgress {
+    pub done: i64,
+    pub total: i64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct Export {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub scope: ExportScopeKind,
+    pub namespace: String,
+    pub space: Option<String>,
+    pub name: String,
+    pub state: ExportState,
+    pub progress: Option<ExportProgress>,
+    #[schema(value_type = String, format = "uuid")]
+    pub started_by: Uuid,
+    pub started_at: ApiTime,
+    pub ready_at: Option<ApiTime>,
+    pub expires_at: Option<ApiTime>,
+    pub size: Option<i64>,
+}
+
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum ExportError {
+    #[error(transparent)]
+    Access(#[from] SpaceAccessError),
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error(transparent)]
+    File(#[from] AgentFileError),
+    #[error("Send an Idempotency-Key to do this.")]
+    IdempotencyKeyRequired,
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("Export not found")]
+    NotFound,
+    #[error("Only {starter}, who started this export, can save it.")]
+    NotStarter { starter: String },
+    #[error("An export of {name} is already running, started by {starter} at {time}.")]
+    Running {
+        name: String,
+        starter: String,
+        time: String,
+    },
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
+}
+
+struct ScopeAccess {
+    namespace: String,
+    name: String,
+    space: Option<(Uuid, String, SpaceRole)>,
+    personal_owner: Option<Uuid>,
+}
+
+impl ScopeAccess {
+    fn space_id(&self) -> Option<Uuid> {
+        self.space.as_ref().map(|(id, _, _)| *id)
+    }
+
+    fn answer(self, row: Model) -> Export {
+        Export {
+            id: row.id,
+            scope: if row.space_id.is_some() {
+                ExportScopeKind::Space
+            } else {
+                ExportScopeKind::Namespace
+            },
+            namespace: self.namespace,
+            space: self.space.map(|(_, slug, _)| slug),
+            name: self.name,
+            state: if row.ready_at.is_some() {
+                ExportState::Ready
+            } else {
+                ExportState::Running
+            },
+            progress: row
+                .progress_done
+                .zip(row.progress_total)
+                .map(|(done, total)| ExportProgress { done, total }),
+            started_by: row.started_by,
+            started_at: ApiTime(row.started_at.with_timezone(&Utc)),
+            ready_at: row.ready_at.map(|time| ApiTime(time.with_timezone(&Utc))),
+            expires_at: row.expires_at.map(|time| ApiTime(time.with_timezone(&Utc))),
+            size: row.size,
+        }
+    }
+}
+
+/// Starts one export after checking freshness for the claimed idempotency key.
+pub async fn create_export_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    scope: ExportScope<'_>,
+    keyed: Option<&KeyedWrite>,
+) -> Result<Export, ExportError> {
+    caller.person()?;
+    write
+        .begin_operation_on(
+            caller,
+            WriteOperation::CreateExport,
+            scope.target(),
+            (scope == ExportScope::Namespace).then_some(WriteSubject::Tenant(&caller.tenant_id)),
+        )
+        .await??;
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id).await?;
+    let access = scope_access(write.access(), caller, scope).await?;
+    require_export_permission(write.state(), write.transaction(), caller, &access).await?;
+    let keyed = keyed.ok_or(ExportError::IdempotencyKeyRequired)?;
+    write
+        .state()
+        .require_fresh_sign_in(
+            write.transaction(),
+            caller,
+            FreshAsk {
+                need: FreshNeed::Write(keyed),
+                action: FreshAction {
+                    operation: "create_export",
+                    label: "starting an export of {target}",
+                    target: &access.name,
+                },
+            },
+        )
+        .await
+        .map_err(fresh_sign_in_error)?;
+
+    insert_export(write, caller, access).await
+}
+
+async fn insert_export(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    access: ScopeAccess,
+) -> Result<Export, ExportError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let space = access.space_id();
+    let running_scope = space.map_or_else(|| "namespace".to_owned(), |id| id.to_string());
+    let now = database_now(write.transaction()).await?;
+    let row = Model {
+        id: Uuid::now_v7(),
+        tenant_id: tenant,
+        space_id: space,
+        running_scope: Some(running_scope.clone()),
+        started_by: require_stored_id(caller.person_id())?,
+        started_at: now.fixed_offset(),
+        progress_done: Some(0),
+        progress_total: Some(0),
+        ready_at: None,
+        expires_at: None,
+        size: None,
+        storage_key: None,
+        retain_until: (now + RUNNING_LIFETIME).fixed_offset(),
+    };
+    let repository = ExportRepository::builder()
+        .connection(write.transaction())
+        .build();
+    if !repository
+        .insert_if_free(ActiveModel::from(row.clone()))
+        .await?
+    {
+        let running = repository
+            .running(tenant, &running_scope)
+            .await?
+            .context("The conflicting running export is missing")?;
+        return Err(ExportError::Running {
+            starter: starter_name(write.transaction(), &running).await?,
+            time: running.started_at.format("%H:%M").to_string(),
+            name: access.name,
+        });
+    }
+    let answer = access.answer(row);
+    write.record_metadata(
+        WriteOperation::CreateExport,
+        &caller.tenant_id,
+        vec![object_refs("export", answer.id, space)],
+        BTreeMap::from([("scope".into(), json!(answer.scope))]),
+    );
+    Ok(answer)
+}
+
+pub(super) async fn authorize_export_repeat(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> Result<(), crate::SpaceError> {
+    let scope = match target {
+        CallTarget::Space(space) => ExportScope::Space(space),
+        _ => ExportScope::Namespace,
+    };
+    let access = scope_access(OperationAccess::Read(handle), caller, scope)
+        .await
+        .map_err(|error| match error {
+            ExportError::Access(error) => crate::SpaceError::Access(error),
+            ExportError::Tenant(error) => crate::SpaceError::Tenant(error),
+            error => anyhow::Error::from(error).into(),
+        })?;
+    require_export_permission(state, handle.transaction(), caller, &access)
+        .await
+        .map_err(|error| match error {
+            ExportError::Caller(error) => error.into(),
+            error => anyhow::Error::from(error).into(),
+        })
+}
+
+async fn require_export_permission(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    access: &ScopeAccess,
+) -> Result<(), ExportError> {
+    let sentence = if let Some((_, _, role)) = &access.space {
+        if *role == SpaceRole::Owner {
+            return Ok(());
+        }
+        format!("Only an Owner of {} can export it.", access.name)
+    } else {
+        let permitted = match caller.tenant_kind {
+            TenantKind::Personal => stored_id(caller.person_id()) == access.personal_owner,
+            TenantKind::Org => state
+                .permissions(tx, caller)
+                .await?
+                .iter()
+                .any(|permission| permission == "export_org"),
+        };
+        if permitted {
+            return Ok(());
+        }
+        format!(
+            "Only people with export permission for {} can export it.",
+            access.name
+        )
+    };
+    Err(CallerError::Refused(Refusal {
+        kind: RefusalKind::Rule,
+        code: "access.role_not_allowed",
+        sentence,
+    })
+    .into())
+}
+
+async fn scope_access(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    scope: ExportScope<'_>,
+) -> Result<ScopeAccess, ExportError> {
+    let handle = access.handle();
+    check_active_person(handle, caller).await?;
+    let tenant = TenantRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&caller.tenant_id)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    let mut name = tenant.name;
+    let space = if let ExportScope::Space(space) = scope {
+        let authorized = check_space(access, caller, space, READ_ROLES).await?;
+        name = authorized.space.name;
+        Some((authorized.space.id, authorized.slug, authorized.role))
+    } else {
+        None
+    };
+    Ok(ScopeAccess {
+        name,
+        namespace: tenant.slug,
+        personal_owner: tenant.creator_person_id,
+        space,
+    })
+}
+
+async fn starter_name(tx: &DatabaseTransaction, row: &Model) -> Result<String, DbErr> {
+    let person = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(&row.tenant_id.to_string(), &row.started_by.to_string())
+        .await?;
+    Ok(person.map_or_else(|| "a former member".to_owned(), |person| person.name))
+}
+
+/// Reads a live export for its starter, who must still be able to export the scope.
+pub async fn get_export(
+    state: &LibraryState,
+    caller: &Caller,
+    read: ExportRead<'_>,
+) -> Result<Export, ExportError> {
+    let (row, access) = read_export(state, caller, read, false).await?;
+    Ok(access.answer(row))
+}
+
+async fn read_export(
+    state: &LibraryState,
+    caller: &Caller,
+    read: ExportRead<'_>,
+    content: bool,
+) -> Result<(Model, ScopeAccess), ExportError> {
+    caller.person()?;
+    let target = match read {
+        ExportRead::Id(_) => CallTarget::None,
+        ExportRead::Scope(scope) => scope.target(),
+    };
+    let operation = if content {
+        GET_EXPORT_CONTENT
+    } else {
+        "get_export"
+    };
+    state
+        .run_read(caller, operation, target, async |handle| {
+            let tx = handle.transaction();
+            let connection = ExportRepository::builder().connection(tx).build();
+            let tenant = require_stored_id(&caller.tenant_id)?;
+            let person = require_stored_id(caller.person_id())?;
+            let now = database_now(tx).await?;
+            let (row, access) = match read {
+                ExportRead::Id(id) => {
+                    let row = connection
+                        .by_id(tenant, stored_id(id).ok_or(ExportError::NotFound)?)
+                        .await?
+                        .filter(|row| row.expires_at.unwrap_or(row.retain_until) > now)
+                        .ok_or(ExportError::NotFound)?;
+                    let space = row.space_id.map(|id| id.to_string());
+                    let scope = space
+                        .as_deref()
+                        .map_or(ExportScope::Namespace, ExportScope::Space);
+                    let access = scope_access(OperationAccess::Read(handle), caller, scope).await?;
+                    (row, access)
+                }
+                ExportRead::Scope(scope) => {
+                    let access = scope_access(OperationAccess::Read(handle), caller, scope).await?;
+                    let row = connection
+                        .newest(tenant, person, access.space_id(), now)
+                        .await?
+                        .ok_or(ExportError::NotFound)?;
+                    (row, access)
+                }
+            };
+            if row.started_by != person {
+                return Err(ExportError::NotStarter {
+                    starter: starter_name(tx, &row).await?,
+                });
+            }
+            match require_export_permission(state, tx, caller, &access).await {
+                Err(ExportError::Caller(CallerError::Refused(_))) => {
+                    return Err(ExportError::NotFound);
+                }
+                result => result?,
+            }
+            if content {
+                require_fresh_content(state, tx, caller, &row, &access.name).await?;
+            }
+            Ok((row, access))
+        })
+        .await
+}
+
+async fn require_fresh_content(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    row: &Model,
+    target: &str,
+) -> Result<(), ExportError> {
+    let call = RouteCall::builder()
+        .method("GET")
+        .route("/v1/namespaces/{namespace}/exports/{export}/content")
+        .tenant_id(row.tenant_id)
+        .object_ids([row.id])
+        .build();
+    state
+        .require_fresh_sign_in(
+            tx,
+            caller,
+            FreshAsk {
+                need: FreshNeed::Read(&call, ""),
+                action: FreshAction {
+                    operation: GET_EXPORT_CONTENT,
+                    label: "saving the export of {target}",
+                    target,
+                },
+            },
+        )
+        .await
+        .map_err(fresh_sign_in_error)
+}
+
+fn fresh_sign_in_error(error: anyhow::Error) -> ExportError {
+    match error.downcast::<CallerError>() {
+        Ok(error) => error.into(),
+        Err(error) => error.into(),
+    }
+}
+
+/// Checks freshness before streaming the ready ZIP or the requested byte range.
+pub async fn read_export_content(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    id: &str,
+    range: Option<ByteRange>,
+) -> Result<AgentFileContent, ExportError> {
+    let (row, access) = read_export(state, caller, ExportRead::Id(id), true).await?;
+    let stored = row.storage_key.as_deref().ok_or(ExportError::NotFound)?;
+    let location = object_location(stored, lorebay_storage::ObjectKind::Exports)?
+        .ok_or(StorageError::Corrupt)?;
+    let ready = row.ready_at.ok_or(StorageError::Corrupt)?;
+    let size =
+        u64::try_from(row.size.ok_or(StorageError::Corrupt)?).map_err(|_| StorageError::Corrupt)?;
+    let key = streams
+        .keys
+        .for_read(&ScopeChain::new(export_scopes(&row))?)
+        .await?;
+    let range = range.and_then(|range| range.resolve(size));
+    let bytes = content_bytes(streams, &key, &location, sealed_len(size), range.clone()).await?;
+    let name = match &access.space {
+        Some((_, slug, _)) => slug,
+        None => &access.namespace,
+    };
+    Ok(AgentFileContent {
+        file_name: format!("{name}-export-{}.zip", ready.format("%Y-%m-%d")),
+        size,
+        range,
+        bytes,
+    })
+}
+
+pub(super) fn export_scopes(row: &Model) -> Vec<Scope> {
+    let mut scopes = vec![tenant_scope(row)];
+    if let Some(id) = row.space_id {
+        scopes.push(Scope {
+            kind: ScopeKind::Space,
+            id,
+        });
+    }
+    scopes.push(Scope {
+        kind: ScopeKind::Export,
+        id: row.id,
+    });
+    scopes
+}
+
+pub(super) fn tenant_scope(row: &Model) -> Scope {
+    Scope {
+        kind: ScopeKind::Tenant,
+        id: row.tenant_id,
+    }
+}

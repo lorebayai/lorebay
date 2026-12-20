@@ -89,7 +89,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
     use WriteOperation::*;
 
     match operation {
-        AddPerson
+        AddExportContents
+        | AddPerson
         | ArchiveSpace
         | ChangeNotificationSettings
         | ChangePerson
@@ -99,6 +100,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | CreateAccount
         | CreateAgentSignIn
         | CreateCliSignIn
+        | CreateExport
         | CreateSession
         | CreateSetupLink
         | CreateTenant
@@ -107,6 +109,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | DeleteExpiredConsentHandOffs
         | DeleteExpiredDeviceSignInRequests
         | DeleteExpiredSignIns
+        | DeleteReadyExports
         | DeleteReplacedRefreshTokens
         | DeleteSession
         | DeleteTenant

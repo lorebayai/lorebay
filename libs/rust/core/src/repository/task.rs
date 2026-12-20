@@ -326,6 +326,23 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn page_by_space_id(
+        &self,
+        space: Uuid,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = self.query().filter(Column::SpaceId.eq(space));
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        query
+            .order_by_asc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_random_ids(&self, space: &str, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());

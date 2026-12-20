@@ -3057,6 +3057,7 @@ dependencies = [
  "url",
  "utoipa",
  "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -3094,6 +3095,7 @@ dependencies = [
  "typed-builder",
  "url",
  "uuid",
+ "zip",
 ]
 
 [[package]]

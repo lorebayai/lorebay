@@ -5,6 +5,7 @@ agent_arrival_counter
 agent_departure_notice
 consumer_position
 event
+export
 member
 moment_fact
 moment_fact_scope

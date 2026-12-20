@@ -55,6 +55,22 @@ pub struct ErrorCode {
     pub exit_code: u8,
 }
 
+/// A second export of the same scope was refused.
+pub const EXPORT_RUNNING: ErrorCode = ErrorCode {
+    code: "export.running",
+    status: 409,
+    title: "Export running",
+    exit_code: 1,
+};
+
+/// Only the starter can save this export.
+pub const EXPORT_NOT_STARTER: ErrorCode = ErrorCode {
+    code: "export.not_starter",
+    status: 403,
+    title: "Only the starter can save this export",
+    exit_code: 1,
+};
+
 /// A client-facing reason why an input field is invalid.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

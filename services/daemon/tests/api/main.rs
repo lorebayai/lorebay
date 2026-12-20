@@ -6,6 +6,7 @@ mod authorization;
 mod claim_renewals;
 mod comments;
 mod device_sign_in;
+mod exports;
 mod health;
 mod helpers;
 mod hosted_sessions;

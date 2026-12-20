@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
@@ -597,43 +597,26 @@ pub(super) fn place_passages(
 
 pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
     connection: &C,
-    tenant_id: &str,
-    task: &space_task::Model,
+    (tenant_id, space_id): (&str, Uuid),
+    (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
     results: &[space_task_result::Model],
-    agents: &HashMap<Uuid, String>,
 ) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
-    let mut map = HashMap::with_capacity(results.len());
-    let done_ids: Vec<Uuid> = results
-        .iter()
-        .filter(|row| row.version > 0)
-        .map(|row| row.id)
-        .collect();
-    let draft_ids: Vec<Uuid> = results
+    let drafts = results
         .iter()
         .filter(|row| row.version == 0)
-        .map(|row| row.id)
-        .collect();
-    if !draft_ids.is_empty() {
-        let files = AgentFileRepository::builder()
-            .connection(connection)
-            .build()
-            .completed_for_task(task.space_id, task.id)
-            .await?;
-        let deliverables =
-            build_file_deliverables(connection, tenant_id, task.number, files, agents).await?;
-        for id in draft_ids {
-            map.insert(id, deliverables.clone());
-        }
-    }
-    if !done_ids.is_empty() {
-        load_done_deliverables(
-            connection,
-            (tenant_id, task.number, agents),
-            &done_ids,
-            &mut map,
-        )
-        .await?;
-    }
+        .collect::<Vec<_>>();
+    let mut map = load_draft_deliverables(
+        connection,
+        (tenant_id, space_id),
+        (task_numbers, agents),
+        &drafts,
+    )
+    .await?;
+    let done = results
+        .iter()
+        .filter(|row| row.version > 0)
+        .collect::<Vec<_>>();
+    map.extend(load_done_deliverables(connection, tenant_id, (task_numbers, agents), &done).await?);
     Ok(map)
 }
 
@@ -847,91 +830,114 @@ fn resolve_checkpoints<I, P>(
         .collect()
 }
 
-async fn build_file_deliverables<C: ConnectionTrait>(
+async fn load_draft_deliverables<C: ConnectionTrait>(
     connection: &C,
-    tenant_id: &str,
-    task_number: i64,
-    files: Vec<space_agent_file::Model>,
-    agents: &HashMap<Uuid, String>,
-) -> Result<Vec<ResultDeliverable>, TaskError> {
+    (tenant_id, space_id): (&str, Uuid),
+    (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
+    drafts: &[&space_task_result::Model],
+) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
+    let draft_ids: HashMap<_, _> = drafts.iter().map(|row| (row.task_id, row.id)).collect();
+    let files = AgentFileRepository::builder()
+        .connection(connection)
+        .build()
+        .completed_for_tasks(space_id, draft_ids.keys().copied().collect())
+        .await?;
     let people = link_person_names(connection, tenant_id, &files).await?;
     let owned_agents;
     let agents = if files.iter().any(|row| !agents.contains_key(&row.agent_id)) {
-        let mut spaces: Vec<Uuid> = files.iter().map(|row| row.space_id).collect();
-        spaces.sort_unstable();
-        spaces.dedup();
-        owned_agents = agent_names(connection, &spaces).await?;
+        owned_agents = agent_names(connection, &[space_id]).await?;
         &owned_agents
     } else {
         agents
     };
-    files
-        .into_iter()
-        .map(|file| {
-            file_summary(file, task_number, agents, &people)
-                .map(Box::new)
-                .map(ResultDeliverable::File)
-                .map_err(deliverable_file_error)
-        })
-        .collect()
+    let mut map = HashMap::<_, Vec<_>>::new();
+    for file in files {
+        if let Some(result_id) = draft_ids.get(&file.task_id) {
+            let number = task_number(task_numbers, file.task_id)?;
+            map.entry(*result_id)
+                .or_default()
+                .push(file_deliverable(file, number, agents, &people)?);
+        }
+    }
+    Ok(map)
 }
 
 async fn load_done_deliverables<C: ConnectionTrait>(
     connection: &C,
-    (tenant_id, task_number, agents): (&str, i64, &HashMap<Uuid, String>),
-    done_ids: &[Uuid],
-    map: &mut HashMap<Uuid, Vec<ResultDeliverable>>,
-) -> Result<(), TaskError> {
+    tenant_id: &str,
+    (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
+    done: &[&space_task_result::Model],
+) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
+    let result_tasks: HashMap<_, _> = done.iter().map(|row| (row.id, row.task_id)).collect();
     let rows = TaskResultDeliverableRepository::builder()
         .connection(connection)
         .build()
-        .for_results(done_ids)
+        .for_results(&result_tasks.keys().copied().collect::<Vec<_>>())
         .await?;
-    let mut file_ids: Vec<Uuid> = rows.iter().filter_map(|row| row.file_id).collect();
-    file_ids.sort_unstable();
-    file_ids.dedup();
+    let file_ids: BTreeSet<_> = rows.iter().filter_map(|row| row.file_id).collect();
     let files = AgentFileRepository::builder()
         .connection(connection)
         .build()
-        .by_ids(&file_ids)
+        .by_ids(&file_ids.into_iter().collect::<Vec<_>>())
         .await?;
     let people = link_person_names(connection, tenant_id, &files).await?;
-    let file_map: HashMap<Uuid, space_agent_file::Model> =
-        files.into_iter().map(|file| (file.id, file)).collect();
-    let mut by_result: BTreeMap<Uuid, Vec<ResultDeliverable>> = BTreeMap::new();
+    let file_map: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
+    let mut map = HashMap::<_, Vec<_>>::new();
     for row in rows {
-        let entry = match row.file_id {
-            Some(file_id) => {
-                let file = file_map
-                    .get(&file_id)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("Missing deliverable file {file_id}"))?;
-                ResultDeliverable::File(Box::new(
-                    file_summary(file, task_number, agents, &people)
-                        .map_err(deliverable_file_error)?,
-                ))
-            }
-            None => ResultDeliverable::Tombstone(ResultDeliverableTombstone {
-                key: format_key(KeyKind::File, row.file_number),
-                tombstone: row
-                    .tombstone_line
-                    .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone line"))?,
-                name: row
-                    .deleted_name
-                    .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone name"))?,
-                role: TombstoneDeliverableRole::from_db(
-                    row.deleted_role
-                        .as_deref()
-                        .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone role"))?,
-                )?,
-            }),
+        let result_id = row.task_result_id;
+        let entry = if let Some(file_id) = row.file_id {
+            let file = file_map
+                .get(&file_id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Missing deliverable file {file_id}"))?;
+            let task_id = result_tasks.get(&result_id).ok_or_else(|| {
+                anyhow::anyhow!("Missing deliverable task for result {result_id}")
+            })?;
+            file_deliverable(file, task_number(task_numbers, *task_id)?, agents, &people)?
+        } else {
+            tombstone_deliverable(row)?
         };
-        by_result.entry(row.task_result_id).or_default().push(entry);
+        map.entry(result_id).or_default().push(entry);
     }
-    for (result_id, items) in by_result {
-        map.insert(result_id, items);
-    }
-    Ok(())
+    Ok(map)
+}
+
+fn task_number(task_numbers: &HashMap<Uuid, i64>, task_id: Uuid) -> Result<i64, TaskError> {
+    task_numbers
+        .get(&task_id)
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("Missing task number for {task_id}").into())
+}
+
+fn file_deliverable(
+    file: space_agent_file::Model,
+    number: i64,
+    agents: &HashMap<Uuid, String>,
+    people: &HashMap<String, String>,
+) -> Result<ResultDeliverable, TaskError> {
+    file_summary(file, number, agents, people)
+        .map(Box::new)
+        .map(ResultDeliverable::File)
+        .map_err(deliverable_file_error)
+}
+
+fn tombstone_deliverable(
+    row: space_task_result_deliverable::Model,
+) -> Result<ResultDeliverable, TaskError> {
+    Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
+        key: format_key(KeyKind::File, row.file_number),
+        tombstone: row
+            .tombstone_line
+            .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone line"))?,
+        name: row
+            .deleted_name
+            .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone name"))?,
+        role: TombstoneDeliverableRole::from_db(
+            row.deleted_role
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone role"))?,
+        )?,
+    }))
 }
 
 fn deliverable_file_error(error: AgentFileError) -> TaskError {

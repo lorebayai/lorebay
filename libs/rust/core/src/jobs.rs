@@ -4,12 +4,14 @@ use lorebay_jobs::Job;
 use lorebay_types::SystemClock;
 
 use crate::{
-    EndAbandonedStoresJob, EventRetentionJob, RequestRemindersJob, SettleHeldDecisionsJob,
+    BuildExportsJob, EndAbandonedStoresJob, EventRetentionJob, RequestRemindersJob,
+    SettleHeldDecisionsJob,
 };
 
 pub fn jobs() -> Vec<Arc<dyn Job>> {
     let mut jobs: Vec<Arc<dyn Job>> = vec![
         Arc::new(SettleHeldDecisionsJob),
+        Arc::new(BuildExportsJob),
         Arc::new(RequestRemindersJob),
         Arc::new(EventRetentionJob::new(Arc::new(SystemClock))),
         Arc::new(EndAbandonedStoresJob::new(Arc::new(SystemClock))),

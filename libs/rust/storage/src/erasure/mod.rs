@@ -10,7 +10,7 @@ use uuid::Uuid;
 pub use jobs::*;
 pub use journal::{journal_entry, reapply_journal, unjournaled_entries_for_tenant};
 pub use orphans::*;
-pub use purge_rows::{record_bytes, take_bytes};
+pub use purge_rows::{record_bytes, record_bytes_many, take_bytes};
 pub use registry::*;
 pub use tombstones::{covering_tombstones, erase, lock_scope_for_publish};
 pub(crate) use tombstones::{key_tombstones, refuse_tombstones};
