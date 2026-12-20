@@ -109,11 +109,11 @@ impl TryFrom<AgentFileStore> for StoreAnswer {
             removed: store.removed,
             outcome: WriteOutcome::Done,
             file: FileRef {
-                id: store.id.clone(),
+                id: store.file_id,
                 key: store.key,
             },
             id: store.id,
-            version: 1,
+            version: store.version,
             declared_size: store.declared_size,
             received: store.received,
             upload: store.upload,
@@ -343,7 +343,7 @@ async fn complete_start<S: WebApiState>(
     };
     let at = FileAt {
         space: &store.space_id,
-        file: &store.id,
+        file: &store.file_id,
     };
     put_agent_file_part(
         state.library(),

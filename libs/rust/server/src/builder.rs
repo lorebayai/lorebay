@@ -604,16 +604,20 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn LiveBus>>()
             .context("missing LiveBus")?;
+        let entitlements = self
+            .parts
+            .get::<Arc<dyn Entitlements>>()
+            .context("missing Entitlements")?;
         let erasure = ErasureRegistry::new(
             [
                 purge_functions(),
                 account_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
-                file_purge_functions(),
+                file_purge_functions(entitlements.clone()),
+                record_deletion_purge_functions(entitlements),
                 export_purge_functions(),
                 moment_fact_purge_functions(),
-                record_deletion_purge_functions(),
                 lorebay_notifications::purge_functions(bus),
                 take(&mut self.purge_functions),
             ]

@@ -87,13 +87,18 @@ const spaceIdentitySchema = z.object({
   name: z.string(),
 });
 
-export const fileDetailSchema = spaceFileSummarySchema.extend({
+const liveFileDetailSchema = spaceFileSummarySchema.extend({
   space: spaceIdentitySchema,
   task: fileTaskSchema.nullable(),
   attached_to: z.unknown().nullable(),
 });
 
-export type FileDetail = z.output<typeof fileDetailSchema>;
+export const fileDetailSchema = z.union([
+  liveFileDetailSchema,
+  z.object({ number: z.number().int().positive(), tombstone: z.string() }),
+]);
+
+export type FileDetail = z.output<typeof liveFileDetailSchema>;
 
 export const listSpaceFiles = endpoint({
   method: "GET",

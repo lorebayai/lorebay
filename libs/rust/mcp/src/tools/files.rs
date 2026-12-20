@@ -109,7 +109,7 @@ pub(super) async fn upload(
     };
     let at = FileAt {
         space: &store.space_id,
-        file: &store.id,
+        file: &store.file_id,
     };
     let part = StorePart {
         at: at.clone(),
@@ -146,11 +146,12 @@ async fn complete(
     let written = match find_repeat::<ToolError>(state, &call).await? {
         Some(id) => Written::Repeated(id),
         None => {
+            let store = report.store;
             let prepared = prepare_agent_file_report(state, streams, caller, report).await?;
+            let store_id = record_id(store)?;
             write_once(state, call, async |write| {
                 let file = complete_agent_file(write, caller, prepared).await?;
-                let id = record_id(&file.agent_file.id)?;
-                Ok::<_, ToolError>((file, recorded(id)))
+                Ok::<_, ToolError>((file, recorded(store_id)))
             })
             .await?
         }

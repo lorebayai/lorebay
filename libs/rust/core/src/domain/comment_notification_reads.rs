@@ -348,9 +348,7 @@ impl Records {
             .values()
             .filter(|s| s.target.record_kind == Kind::File)
             .map(|s| s.target.record_id));
-        let completed = file::Column::CompletedAt
-            .is_not_null()
-            .and(file::Column::RefusedAt.is_null());
+        let completed = file::Column::CompletedAt.is_not_null();
         let files = scoped!(tx, file, tenant, file_ids, completed);
         let tasks = scoped!(tx, task, tenant, outer_ids(&[Kind::Result, Kind::File]));
         let (proposals, requests) = proposal_targets(tx, tenant, sources).await?;

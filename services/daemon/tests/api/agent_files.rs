@@ -677,13 +677,9 @@ async fn assert_inline_refusals(server: &Server, agent: &Value, task: &Value) {
 
 async fn assert_wrong_store(server: &Server, agent: &Value, task: &Value, store: &Value) {
     let other = register(server, agent, task, 4).await;
-    let wrong = store["upload"]
-        .as_str()
-        .unwrap()
-        .replace(store["id"].as_str().unwrap(), other["id"].as_str().unwrap());
-    let wrong = wrong.replace(
-        &format!("store={}", other["id"].as_str().unwrap()),
-        &format!("store={}", store["id"].as_str().unwrap()),
+    let wrong = store["upload"].as_str().unwrap().replace(
+        store["file"]["id"].as_str().unwrap(),
+        other["file"]["id"].as_str().unwrap(),
     );
     assert_problem(
         server
@@ -946,7 +942,7 @@ async fn assert_scan_report_repeats(server: &Server, agent: &Value, store: &Valu
             .unwrap()
             .iter()
             .flat_map(|group| group["files"].as_array().unwrap())
-            .all(|file| file["id"] != store["id"])
+            .all(|file| file["id"] != store["file"]["id"])
     );
 }
 

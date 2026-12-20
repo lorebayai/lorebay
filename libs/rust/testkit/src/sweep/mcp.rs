@@ -134,7 +134,7 @@ pub async fn tools(
         "/v1/namespaces/{}/spaces/{}/files/{}/upload?store={}&offset=0",
         target.namespace.slug,
         text(&target.space, "slug")?,
-        text(&target.store, "id")?,
+        text(&target.store, "file_id")?,
         text(&target.store, "id")?
     );
     let live = server
@@ -297,8 +297,9 @@ async fn foreign_stores(
     );
     ledger.insert("case complete_foreign_store".to_owned());
     let id = text(&target.store, "id")?;
+    let file = text(&target.store, "file_id")?;
     let path = format!(
-        "/v1/namespaces/{}/spaces/{space}/files/{id}/upload?store={id}&offset=0",
+        "/v1/namespaces/{}/spaces/{space}/files/{file}/upload?store={id}&offset=0",
         namespace.slug
     );
     let response = server

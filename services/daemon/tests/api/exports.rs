@@ -310,13 +310,16 @@ async fn upload_file(server: &Server, agent: &Value, task: &Value, bytes: &[u8])
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
     }
-    complete(server, agent, &store)
+    let file: Value = complete(server, agent, &store)
         .await
         .error_for_status()
         .unwrap()
         .json()
         .await
-        .unwrap()
+        .unwrap();
+    assert_eq!(file["id"], store["file"]["id"]);
+    assert_ne!(file["id"], store["id"]);
+    file
 }
 
 fn assert_zip(
@@ -369,6 +372,7 @@ fn assert_zip(
 
     let file_item = &space["files"][0];
     assert_eq!(file_item["id"], file["id"]);
+    assert_eq!(file_item["key"], file["key"]);
     assert_eq!(
         file_item["path"],
         format!("files/{}/v1/report.bin", task["key"].as_str().unwrap())

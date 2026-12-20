@@ -12,6 +12,7 @@ use crate::repository::PinRepository;
 use crate::{CallerError, SpaceAccessError};
 
 pub use purge::pin_purge_functions;
+pub(super) use purge::purge_file_version_pins;
 pub use read::list_pins;
 pub(super) use replay::authorize_pin_write;
 pub use replay::{

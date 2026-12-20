@@ -11,7 +11,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
-use super::agent_file_stores::schedule_deleted_file_purge;
+use super::agent_file_stores::cleanup_file_versions;
 use super::agent_names::{agent_name, agent_names};
 use super::comments::lock_task_pins_and_comments;
 use super::key::{ItemRef, KeyKind, format_key};
@@ -27,16 +27,18 @@ use super::{
     TaskTarget,
 };
 use crate::domain::stored::{stored_time, wire_time};
-use crate::entity::{space, space_agent_file as agent_file, space_task as task};
+use crate::entity::{
+    space, space_agent_file as agent_file, space_agent_file_version as version, space_task as task,
+};
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::PinRepository;
 use crate::repository::{
-    AgentFileRepository, CommentRecordKey, CommentRepository, CommentTargetRepository,
-    MemberRepository, SpaceRepository, TaskRepository,
+    AgentFileRepository, AgentFileVersionRepository, CommentRecordKey, CommentRepository,
+    CommentTargetRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    AgentFileRole, Caller, FreedBytes, OperationHandle, TenantError, TextSanitizer, Write,
+    AgentFileRole, Caller, Entitlements, OperationHandle, TenantError, TextSanitizer, Write,
     WriteOperation,
 };
 use crate::{FactName, Refs};
@@ -97,8 +99,8 @@ pub enum AgentFileError {
         field: &'static str,
         error: AgentFileTextError,
     },
-    #[error("The file version was deleted")]
-    VersionDeleted,
+    #[error("{tombstone}")]
+    VersionDeleted { tombstone: String },
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -138,13 +140,18 @@ pub struct AgentFileCompleted {
 impl AgentFile {
     pub(super) fn from_row(
         model: agent_file::Model,
+        stored: Option<&version::Model>,
         agent_name: String,
         people: &HashMap<String, String>,
     ) -> Result<Self, DbErr> {
         if model.link_address.is_some() {
             Self::link_from_row(model, agent_name, people)
         } else {
-            Self::stored_from_row(model, agent_name)
+            Self::stored_from_row(
+                model,
+                stored.ok_or_else(|| DbErr::Type("Missing file version".into()))?,
+                agent_name,
+            )
         }
     }
 
@@ -183,7 +190,7 @@ impl AgentFile {
         Ok(Self::builder()
             .id(model.id.to_string())
             .key(format_key(KeyKind::File, model.number))
-            .agent_id(model.agent_id.to_string())
+            .agent_id(file_agent(model.agent_id)?.to_string())
             .agent_name(agent_name)
             .file_name(None)
             .summary(model.summary)
@@ -201,37 +208,43 @@ impl AgentFile {
             .build())
     }
 
-    fn stored_from_row(model: agent_file::Model, agent_name: String) -> Result<Self, DbErr> {
+    fn stored_from_row(
+        model: agent_file::Model,
+        stored: &version::Model,
+        agent_name: String,
+    ) -> Result<Self, DbErr> {
         let file_name = model
             .file_name
             .ok_or_else(|| DbErr::Type("Missing file name".into()))?;
         let role = AgentFileRole::try_from(
-            model
+            stored
                 .role
                 .as_deref()
                 .ok_or_else(|| DbErr::Type("Missing file role".into()))?,
         )?;
-        let size = model
+        let size = stored
             .size
             .ok_or_else(|| DbErr::Type("Incomplete file size".into()))?;
         let completed_at = wire_time(
-            model
+            stored
                 .completed_at
                 .ok_or_else(|| DbErr::Type("Incomplete file time".into()))?,
         );
         Ok(Self::builder()
             .id(model.id.to_string())
             .key(format_key(KeyKind::File, model.number))
-            .agent_id(model.agent_id.to_string())
+            .agent_id(file_agent(stored.agent_id)?.to_string())
             .agent_name(agent_name)
             .file_name(Some(file_name))
-            .summary(model.summary)
+            .summary(stored.summary.clone())
             .role(Some(role))
-            .text(model.text)
+            .text(stored.text.clone())
             .size(Some(size))
-            .scanned(Some(model.scanned))
+            .scanned(stored.scanned)
             .link(None)
-            .created_at(wire_time(model.created_at))
+            .created_at(wire_time(stored.created_at.ok_or_else(|| {
+                DbErr::Type("Missing version creation time".into())
+            })?))
             .completed_at(completed_at)
             .build())
     }
@@ -246,7 +259,9 @@ impl From<SpaceAccessError> for AgentFileError {
 impl From<StorageError> for AgentFileError {
     fn from(error: StorageError) -> Self {
         match error {
-            StorageError::ScopeErased(_) => Self::VersionDeleted,
+            StorageError::ScopeErased(_) => Self::VersionDeleted {
+                tombstone: "The file version was deleted.".to_owned(),
+            },
             error => Self::Storage(error),
         }
     }
@@ -281,7 +296,7 @@ impl AgentFileError {
             Self::Storage(_) => "server.internal",
             Self::StoreEnded => "file.store_ended",
             Self::StoreIncomplete { .. } => "file.store_incomplete",
-            Self::VersionDeleted => "file.version_deleted",
+            Self::VersionDeleted { .. } => "file.version_deleted",
             Self::NotFound => "agent_file.not_found",
             Self::NotUploaded => "agent_file.not_uploaded",
             Self::Tenant(error) => error.code(),
@@ -326,8 +341,14 @@ pub async fn delete_agent_file(
             person_id,
         })
         .build();
-    delete_file_source(write.transaction(), &file, person_id, deletion.at_millis).await?;
-    free_stored_bytes(write, &file).await?;
+    delete_file_source(
+        write.transaction(),
+        write.entitlements(),
+        &file,
+        person_id,
+        deletion.at_millis,
+    )
+    .await?;
     deletion.record(write).await?;
     let fact_names = deleted_file_names(&file, &task);
     write.record_with_names(
@@ -341,6 +362,7 @@ pub async fn delete_agent_file(
 
 pub(super) async fn replay_file_deletion(
     tx: &DatabaseTransaction,
+    entitlements: &dyn Entitlements,
     deletion: &RecordDeletion,
     task_id: Uuid,
     person_id: Uuid,
@@ -348,29 +370,33 @@ pub(super) async fn replay_file_deletion(
     let file = AgentFileRepository::builder()
         .connection(tx)
         .build()
-        .by_id(
-            &deletion.tenant_id.to_string(),
-            &deletion.id.to_string(),
-            true,
-        )
+        .lock_by_id(deletion.id)
         .await?;
-    if let Some((file, _)) =
-        file.filter(|(file, _)| file.space_id == deletion.space_id && file.task_id == task_id)
-    {
-        delete_file_source(tx, &file, person_id, deletion.at_millis).await?;
+    if let Some(file) = file.filter(|file| {
+        file.tenant_id == deletion.tenant_id
+            && file.space_id == deletion.space_id
+            && file.task_id == task_id
+    }) {
+        delete_file_source(tx, entitlements, &file, person_id, deletion.at_millis).await?;
     }
     Ok(())
 }
 
 async fn delete_file_source(
     tx: &DatabaseTransaction,
+    entitlements: &dyn Entitlements,
     file: &agent_file::Model,
     person_id: Uuid,
     at_millis: i64,
 ) -> Result<(), AgentFileError> {
-    if file.completed_at.is_some() {
+    if file.completed_at.is_some() || file.latest_version.is_some() {
         tombstone_deleted_deliverable(tx, file, person_id, at_millis).await?;
     }
+    let versions = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .delete_for_file(file.id)
+        .await?;
     AgentFileRepository::builder()
         .connection(tx)
         .build()
@@ -380,7 +406,14 @@ async fn delete_file_source(
         .delete_for_file(file.space_id, file.id)
         .await?;
     delete_file_comments(tx, file).await?;
-    schedule_deleted_file_purge(tx, file, PurgeClass::Hour, SystemTime::now()).await
+    cleanup_file_versions(
+        tx,
+        entitlements,
+        &versions,
+        PurgeClass::Hour,
+        SystemTime::now(),
+    )
+    .await
 }
 
 async fn tombstone_deleted_deliverable(
@@ -409,31 +442,6 @@ async fn tombstone_deleted_deliverable(
     Ok(())
 }
 
-async fn free_stored_bytes(
-    write: &Write<'_>,
-    file: &agent_file::Model,
-) -> Result<(), AgentFileError> {
-    let Some(size) = file.size else {
-        return Ok(());
-    };
-    let sponsor = MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_agent(file.space_id, file.agent_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("Missing agent sponsor"))?
-        .account_id;
-    write
-        .free_bytes(&[FreedBytes::builder()
-            .id(file.id)
-            .bytes(size as u64)
-            .person_id(sponsor.to_string())
-            .agent_id(Some(file.agent_id))
-            .build()])
-        .await?;
-    Ok(())
-}
-
 async fn delete_file_comments(
     transaction: &sea_orm::DatabaseTransaction,
     file: &agent_file::Model,
@@ -455,12 +463,14 @@ async fn delete_file_comments(
         .await
 }
 
-fn deleted_deliverable_role(model: &agent_file::Model) -> Result<&'static str, AgentFileError> {
+pub(super) fn deleted_deliverable_role(
+    model: &agent_file::Model,
+) -> Result<&'static str, AgentFileError> {
     if model.link_address.is_some() {
         return Ok("link");
     }
     match model.role.as_deref() {
-        Some("requested") => Ok("requested"),
+        Some("requested") | None => Ok("requested"),
         Some("supporting") => Ok("supporting"),
         other => Err(AgentFileError::Internal(anyhow::anyhow!(
             "Unexpected deliverable role on deleted file {}: {other:?}",
@@ -490,8 +500,8 @@ pub(super) async fn insert_registration(
     caller: &Caller,
     target: TaskTarget<'_>,
     input: NewAgentFile,
-    store: agent_file::ActiveModel,
-) -> Result<(agent_file::Model, String, Vec<String>), AgentFileError> {
+    mut store: version::ActiveModel,
+) -> Result<(agent_file::Model, version::Model, String, Vec<String>), AgentFileError> {
     let mut task = check_task(
         write.access(),
         caller,
@@ -500,64 +510,83 @@ pub(super) async fn insert_registration(
     .await?;
     super::task_leases::renew(write, caller, &mut task).await?;
     let transaction = write.transaction();
-    let title = task.title.clone();
-    let tenant_id = task.tenant_id;
-    let space_id = task.space_id;
-    let task_id = task.id;
-    let number = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .take_number(&space_id.to_string(), space::Column::NextAgentFileNumber)
-        .await?;
+    let file = create_file_parent(transaction, &task, input.file_name.into()).await?;
     let mut sanitizer = TextSanitizer::new();
-    let key = format_key(KeyKind::File, number);
+    let key = format_key(KeyKind::File, file.number);
     let summary = clean_file_summary(input.summary, &key, &mut sanitizer)?;
     let mut text = input.text.map(String::from);
     sanitizer.clean_optional(&mut text, &format!("{key}'s image text"));
-    let file = AgentFileRepository::builder()
+    store.tenant_id = Set(task.tenant_id);
+    store.space_id = Set(task.space_id);
+    store.task_id = Set(task.id);
+    store.file_id = Set(file.id);
+    store.agent_id = Set(Some(require_stored_id(caller.agent()?)?));
+    store.person_id = Set(Some(task.person_id));
+    store.summary = Set(Some(summary));
+    store.role = Set(Some(input.role.as_str().to_owned()));
+    store.text = Set(text);
+    store.created_at = Set(Some(file.created_at));
+    store.scanned = Set(Some(false));
+    let store = AgentFileVersionRepository::builder()
         .connection(transaction)
         .build()
-        .insert(agent_file::ActiveModel {
-            id: store.id,
-            tenant_id: Set(tenant_id),
-            space_id: Set(space_id),
-            task_id: Set(task_id),
-            agent_id: Set(require_stored_id(caller.agent()?)?),
-            number: Set(number),
-            file_name: Set(Some(input.file_name.into())),
-            summary: Set(Some(summary)),
-            role: Set(Some(input.role.as_str().to_owned())),
-            text: Set(text),
-            storage_key: store.storage_key,
-            size: Set(None),
-            created_at: Set(stored_time(now_millis()?)?),
-            completed_at: Set(None),
-            refused_at: Set(None),
-            scanned: Set(false),
-            ..store
-        })
+        .insert(store)
         .await?;
     write.record(
         WriteOperation::RegisterAgentFile,
         &caller.tenant_id,
         vec![agent_file_refs(&file)],
     );
-    Ok((file, title, sanitizer.into_removals()))
+    Ok((file, store, task.title, sanitizer.into_removals()))
+}
+
+async fn create_file_parent(
+    transaction: &DatabaseTransaction,
+    task: &task::Model,
+    name: String,
+) -> Result<agent_file::Model, AgentFileError> {
+    let number = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .take_number(
+            &task.space_id.to_string(),
+            space::Column::NextAgentFileNumber,
+        )
+        .await?;
+    Ok(AgentFileRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert(agent_file::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            tenant_id: Set(task.tenant_id),
+            space_id: Set(task.space_id),
+            task_id: Set(task.id),
+            number: Set(number),
+            file_name: Set(Some(name)),
+            created_at: Set(stored_time(now_millis()?)?),
+            ..Default::default()
+        })
+        .await?)
 }
 
 pub(super) async fn completed(
     transaction: &DatabaseTransaction,
-    agent_file: agent_file::Model,
+    file: agent_file::Model,
+    stored: &version::Model,
     task_id: String,
     task_title: String,
 ) -> Result<AgentFileCompleted, AgentFileError> {
-    let names = agent_names(transaction, &[agent_file.space_id]).await?;
-    let name = agent_name(&names, agent_file.agent_id)?;
+    let names = agent_names(transaction, &[file.space_id]).await?;
+    let name = agent_name(&names, file_agent(stored.agent_id)?)?;
     Ok(AgentFileCompleted {
-        agent_file: AgentFile::from_row(agent_file, name, &HashMap::new())?,
+        agent_file: AgentFile::from_row(file, Some(stored), name, &HashMap::new())?,
         task_id: task_id.into(),
         task_title,
     })
+}
+
+pub(super) fn file_agent(agent: Option<Uuid>) -> Result<Uuid, DbErr> {
+    agent.ok_or_else(|| DbErr::Type("Missing file author".into()))
 }
 
 pub(super) async fn link_person_names(
@@ -590,7 +619,7 @@ pub(super) fn agent_file_refs(file: &agent_file::Model) -> Refs {
     refs
 }
 
-pub(super) async fn completed_file(
+pub(super) async fn path_file(
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: &str,
@@ -598,7 +627,10 @@ pub(super) async fn completed_file(
 ) -> Result<agent_file::Model, AgentFileError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    completed_file_in_space(handle.transaction(), space.space.id, item)
+    AgentFileRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .in_space(&space.space.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)
 }
@@ -611,8 +643,9 @@ pub(super) async fn completed_file_in_space(
     AgentFileRepository::builder()
         .connection(transaction)
         .build()
-        .completed_in_space(&space_id.to_string(), item)
+        .in_space(&space_id.to_string(), item)
         .await
+        .map(|file| file.filter(|row| row.completed_at.is_some()))
 }
 
 fn clean_file_summary(

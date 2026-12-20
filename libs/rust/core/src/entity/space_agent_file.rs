@@ -8,16 +8,16 @@ pub struct Model {
     #[sea_orm(
         primary_key,
         auto_increment = false,
-        unique_key = "space_agent_file_tenant_id_id_key"
+        unique_key = "space_agent_file_tenant_id_space_id_task_id_id_key"
     )]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_agent_file_tenant_id_id_key")]
+    #[sea_orm(unique_key = "space_agent_file_tenant_id_space_id_task_id_id_key")]
     pub tenant_id: Uuid,
-    #[sea_orm(unique_key = "space_agent_file_space_number")]
+    #[sea_orm(unique_key = "space_agent_file_tenant_id_space_id_task_id_id_key")]
     pub space_id: Uuid,
-    #[sea_orm(unique_key = "space_agent_file_task_id_link_address_key")]
+    #[sea_orm(unique_key = "space_agent_file_tenant_id_space_id_task_id_id_key")]
     pub task_id: Uuid,
-    pub agent_id: Uuid,
+    pub agent_id: Option<Uuid>,
     pub recorded_for_person_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_agent_file_space_number")]
     pub number: i64,
@@ -27,29 +27,9 @@ pub struct Model {
     pub summary: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub role: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub text: Option<String>,
-    #[sea_orm(column_type = "Text", nullable, unique)]
-    pub storage_key: Option<String>,
-    pub size: Option<i64>,
+    pub latest_version: Option<i64>,
     pub created_at: DateTimeWithTimeZone,
     pub completed_at: Option<DateTimeWithTimeZone>,
-    pub refused_at: Option<DateTimeWithTimeZone>,
-    pub scanned: bool,
-    #[sea_orm(column_type = "Text", nullable, unique)]
-    pub text_storage_key: Option<String>,
-    pub text_size: Option<i64>,
-    pub text_lines: Option<i64>,
-    pub hidden_runs: Option<i64>,
-    pub declared_size: Option<i64>,
-    pub received: i64,
-    #[sea_orm(column_type = "JsonBinary", nullable)]
-    pub multipart: Option<Json>,
-    pub expires_at: Option<DateTimeWithTimeZone>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub end_code: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub end_detail: Option<String>,
     #[sea_orm(
         column_type = "Text",
         nullable,
@@ -83,6 +63,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(has_many = "super::space_agent_file_version::Entity")]
+    SpaceAgentFileVersion,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::RecordedForPersonId)",
@@ -106,6 +88,12 @@ pub enum Relation {
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
+    }
+}
+
+impl Related<super::space_agent_file_version::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentFileVersion.def()
     }
 }
 

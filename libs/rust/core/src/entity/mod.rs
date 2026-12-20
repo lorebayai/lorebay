@@ -17,6 +17,7 @@ pub mod space;
 pub mod space_agent_approval;
 pub mod space_agent_delivery;
 pub mod space_agent_file;
+pub mod space_agent_file_version;
 pub mod space_checkpoint;
 pub mod space_comment;
 pub mod space_comment_target;

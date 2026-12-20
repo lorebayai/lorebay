@@ -10,13 +10,14 @@ use super::agent_files::link_person_names;
 use super::agent_names::agent_names;
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
-use super::space_files::{SpaceFileSummary, file_summary};
+use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
 use super::task_input::validate_one_line;
 use super::task_verified::{VerifiedItemInput, prepare_verified_items};
 use super::{RESULT_HEADLINE_MAX_CHARACTERS, TaskError, TaskTextError, reject_nul};
 use crate::entity::{
-    space_agent_file, space_task, space_task_result, space_task_result_decision,
-    space_task_result_deliverable, space_task_result_open_note, space_task_verified_item,
+    space_agent_file, space_agent_file_version, space_task, space_task_result,
+    space_task_result_decision, space_task_result_deliverable, space_task_result_open_note,
+    space_task_verified_item,
 };
 use crate::repository::{
     AgentFileRepository, TaskResultDecisionRepository, TaskResultDeliverableRepository,
@@ -456,8 +457,10 @@ pub(super) async fn snapshot_deliverables(
     if files.is_empty() {
         return Ok(());
     }
+    let versions = FileVisibility::load(transaction, &files).await?;
     let models = files
         .into_iter()
+        .filter(|file| versions.visible(file))
         .enumerate()
         .map(|(index, file)| space_task_result_deliverable::ActiveModel {
             id: Set(primary_key()),
@@ -843,20 +846,29 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
         .completed_for_tasks(space_id, draft_ids.keys().copied().collect())
         .await?;
     let people = link_person_names(connection, tenant_id, &files).await?;
+    let versions = FileVisibility::load(connection, &files).await?;
     let owned_agents;
-    let agents = if files.iter().any(|row| !agents.contains_key(&row.agent_id)) {
+    let agents = if files
+        .iter()
+        .filter_map(|row| row.agent_id)
+        .any(|id| !agents.contains_key(&id))
+    {
         owned_agents = agent_names(connection, &[space_id]).await?;
         &owned_agents
     } else {
         agents
     };
     let mut map = HashMap::<_, Vec<_>>::new();
-    for file in files {
+    for file in files.into_iter().filter(|file| versions.visible(file)) {
         if let Some(result_id) = draft_ids.get(&file.task_id) {
             let number = task_number(task_numbers, file.task_id)?;
-            map.entry(*result_id)
-                .or_default()
-                .push(file_deliverable(file, number, agents, &people)?);
+            map.entry(*result_id).or_default().push(file_deliverable(
+                versions.version(file.id),
+                file,
+                number,
+                agents,
+                &people,
+            )?);
         }
     }
     Ok(map)
@@ -881,6 +893,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
         .by_ids(&file_ids.into_iter().collect::<Vec<_>>())
         .await?;
     let people = link_person_names(connection, tenant_id, &files).await?;
+    let versions = FileVisibility::load(connection, &files).await?;
     let file_map: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
     let mut map = HashMap::<_, Vec<_>>::new();
     for row in rows {
@@ -893,7 +906,12 @@ async fn load_done_deliverables<C: ConnectionTrait>(
             let task_id = result_tasks.get(&result_id).ok_or_else(|| {
                 anyhow::anyhow!("Missing deliverable task for result {result_id}")
             })?;
-            file_deliverable(file, task_number(task_numbers, *task_id)?, agents, &people)?
+            let number = task_number(task_numbers, *task_id)?;
+            if versions.visible(&file) {
+                file_deliverable(versions.version(file.id), file, number, agents, &people)?
+            } else {
+                covered_deliverable(&file, versions.tombstone(&file))?
+            }
         } else {
             tombstone_deliverable(row)?
         };
@@ -910,15 +928,30 @@ fn task_number(task_numbers: &HashMap<Uuid, i64>, task_id: Uuid) -> Result<i64, 
 }
 
 fn file_deliverable(
+    version: Option<&space_agent_file_version::Model>,
     file: space_agent_file::Model,
     number: i64,
     agents: &HashMap<Uuid, String>,
     people: &HashMap<String, String>,
 ) -> Result<ResultDeliverable, TaskError> {
-    file_summary(file, number, agents, people)
+    file_summary(file, version, number, agents, people)
         .map(Box::new)
         .map(ResultDeliverable::File)
         .map_err(deliverable_file_error)
+}
+
+fn covered_deliverable(
+    file: &space_agent_file::Model,
+    line: Option<&str>,
+) -> Result<ResultDeliverable, TaskError> {
+    let role =
+        super::agent_files::deleted_deliverable_role(file).map_err(deliverable_file_error)?;
+    Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
+        key: format_key(KeyKind::File, file.number),
+        name: "File".to_owned(),
+        role: TombstoneDeliverableRole::from_db(role)?,
+        tombstone: line.unwrap_or("File version deleted.").to_owned(),
+    }))
 }
 
 fn tombstone_deliverable(

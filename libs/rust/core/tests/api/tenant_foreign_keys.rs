@@ -69,14 +69,19 @@ enum SpaceAgentFile {
     Id,
     LinkAddress,
     Number,
-    Received,
     RecordedForPersonId,
-    Scanned,
     SpaceId,
     Summary,
     Table,
     TaskId,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+enum SpaceAgentFileVersion {
+    FileId,
+    Table,
+    TaskId,
 }
 
 #[derive(DeriveIden)]
@@ -621,7 +626,7 @@ async fn upload_and_complete(fixture: &Fixture, agent: &Caller, task: &CreatedTa
         StorePart {
             at: FileAt {
                 space: SPACE,
-                file: &uploaded.id,
+                file: &uploaded.file_id,
             },
             store: &uploaded.id,
             offset: 0,
@@ -639,7 +644,7 @@ async fn upload_and_complete(fixture: &Fixture, agent: &Caller, task: &CreatedTa
     )
     .await
     .unwrap();
-    uploaded.id
+    uploaded.file_id
 }
 
 async fn seed_child_and_link(
@@ -935,6 +940,15 @@ async fn verify_decision_and_open_note_updates(fixture: &Fixture, refs: &TaskFil
 }
 
 async fn verify_file_updates(fixture: &Fixture, refs: &TaskFileRefs) {
+    exec_fk_error(
+        fixture,
+        Query::update()
+            .table(SpaceAgentFileVersion::Table)
+            .value(SpaceAgentFileVersion::TaskId, task_id_expr(refs.space_a, 2))
+            .and_where(Expr::col(SpaceAgentFileVersion::FileId).eq(refs.file_a)),
+        "space_agent_file_version same-space wrong-task update",
+    )
+    .await;
     exec_fk_error(
         fixture,
         Query::update()
@@ -1920,8 +1934,6 @@ async fn insert_link_file_row(
                     SpaceAgentFile::Summary,
                     SpaceAgentFile::CreatedAt,
                     SpaceAgentFile::CompletedAt,
-                    SpaceAgentFile::Scanned,
-                    SpaceAgentFile::Received,
                     SpaceAgentFile::LinkAddress,
                 ])
                 .values_panic([
@@ -1935,8 +1947,6 @@ async fn insert_link_file_row(
                     "Link".into(),
                     refs.now.into(),
                     refs.now.into(),
-                    false.into(),
-                    0_i64.into(),
                     address.into(),
                 ]),
         )

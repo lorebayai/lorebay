@@ -86,7 +86,9 @@ pub(super) async fn content<S: WebApiState>(
             space: &path.space,
             key: &path.file,
             range: range(&headers),
-            version: query.v,
+            version: query
+                .v
+                .map(|number| i64::try_from(number).unwrap_or_default()),
         },
     )
     .await?;

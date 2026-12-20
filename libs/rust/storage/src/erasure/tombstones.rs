@@ -159,17 +159,25 @@ pub async fn covering_tombstones<C: ConnectionTrait>(
 
 /// Builds an existence subquery for deletion or erasure of a correlated scope ID.
 pub fn non_removal_tombstones(kind: ScopeKind, id: Expr) -> SelectStatement {
-    use tombstones::Column::{Cause, ScopeId, ScopeKind as Kind};
-
-    Query::select()
-        .expr(Expr::val(1))
-        .from(tombstones::Entity)
-        .and_where(Kind.eq(kind.as_str()))
-        .and_where(Expr::col(ScopeId).eq(id))
-        .and_where(Cause.is_in([
+    tombstones_for_scope(kind, id)
+        .and_where(tombstones::Column::Cause.is_in([
             ErasureCause::Deletion.as_str(),
             ErasureCause::Erasure.as_str(),
         ]))
+        .to_owned()
+}
+
+/// Tests for a tombstone on one scope identified by a query expression.
+pub fn scope_has_tombstone(kind: ScopeKind, id: Expr) -> Expr {
+    Expr::exists(tombstones_for_scope(kind, id))
+}
+
+fn tombstones_for_scope(kind: ScopeKind, id: Expr) -> SelectStatement {
+    Query::select()
+        .expr(Expr::val(1))
+        .from(tombstones::Entity)
+        .and_where(tombstones::Column::ScopeKind.eq(kind.as_str()))
+        .and_where(tombstones::Column::ScopeId.into_expr().eq(id))
         .to_owned()
 }
 

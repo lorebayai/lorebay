@@ -105,6 +105,26 @@ impl PinRepository<'_> {
             .await
     }
 
+    pub async fn ids_at_version(
+        &self,
+        space: Uuid,
+        version: Uuid,
+        limit: u64,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        use pin::Column::{Id, SpaceId, VersionId};
+
+        pin::Entity::find()
+            .filter(SpaceId.eq(space))
+            .filter(VersionId.eq(version))
+            .select_only()
+            .column(Id)
+            .order_by_asc(Id)
+            .limit(limit)
+            .into_tuple()
+            .all(self.0)
+            .await
+    }
+
     pub async fn delete_for_file(&self, space: Uuid, id: Uuid) -> Result<(), DbErr> {
         use pin::Column::{TargetId, TargetKind};
         self.delete_matching(

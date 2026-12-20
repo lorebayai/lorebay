@@ -28,7 +28,7 @@ use zip::write::{SimpleFileOptions, StreamWriter};
 use zip::{CompressionMethod, ZipWriter};
 
 use super::ApprovalValue;
-use super::agent_file_stores::{content_bytes, file_scopes, version_location};
+use super::agent_file_stores::{content_bytes, version_location, version_scopes};
 use super::export_storage::lapse_exports;
 use super::export_tasks::{ExportTask, read_tasks};
 use super::exports::{READY_LIFETIME, READY_RETENTION, export_scopes, tenant_scope};
@@ -36,13 +36,13 @@ use super::key::{KeyKind, format_key};
 use super::person_request_list::approval_values;
 use super::request_decide::database_now;
 use crate::entity::{
-    export, space, space_agent_file as file, space_knowledge as knowledge,
-    space_person_request as request, space_task as task,
+    export, space, space_agent_file as file, space_agent_file_version as version,
+    space_knowledge as knowledge, space_person_request as request, space_task as task,
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentFileRepository, ExportRepository, KnowledgeVersionRepository, TaskRepository,
-    TenantRepository, current_identity_query, grouped_space_counts,
+    AgentFileRepository, AgentFileVersionRepository, ExportRepository, KnowledgeVersionRepository,
+    TaskRepository, TenantRepository, current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
     AgentFileError, Checkpoint, FileStreams, LibraryState, OperationHandle, ResultDeliverable,
@@ -293,9 +293,9 @@ async fn count_entries(tx: &DatabaseTransaction, spaces: SelectStatement) -> Res
     .await?;
     let files = grouped_space_counts(
         tx,
-        file_rows().filter(file::Column::SpaceId.in_subquery(spaces)),
-        file::Column::SpaceId,
-        file::Column::Id,
+        live_versions().filter(version::Column::SpaceId.in_subquery(spaces)),
+        version::Column::SpaceId,
+        version::Column::Id,
     )
     .await?;
     Ok([knowledge, tasks, requests, files]
@@ -657,9 +657,14 @@ struct TextEntry {
     markdown: Option<String>,
 }
 
+struct ExportFile {
+    parent: file::Model,
+    version: version::Model,
+}
+
 enum Entry {
     File {
-        file: Box<file::Model>,
+        file: Box<ExportFile>,
         task_key: String,
     },
     Text(TextEntry),
@@ -902,16 +907,28 @@ async fn read_files(
     space: Uuid,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
-    let query = file_rows().filter(file::Column::SpaceId.eq(space));
-    let rows = page(query, file::Column::Id, after).all(tx).await?;
+    let query = live_versions().filter(version::Column::SpaceId.eq(space));
+    let rows = page(query, version::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
     let tasks = task_keys(tx, rows.iter().map(|row| row.task_id)).await?;
+    let mut ids: Vec<_> = rows.iter().map(|row| row.file_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let parents: HashMap<_, _> = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
     let entries = rows
         .into_iter()
-        .filter_map(|row| {
-            let task_key = tasks.get(&row.task_id)?.clone();
+        .filter_map(|version| {
+            let task_key = tasks.get(&version.task_id)?.clone();
+            let parent = parents.get(&version.file_id)?.clone();
             Some(Entry::File {
-                file: Box::new(row),
+                file: Box::new(ExportFile { parent, version }),
                 task_key,
             })
         })
@@ -941,12 +958,6 @@ fn knowledge_rows() -> Select<knowledge::Entity> {
     knowledge::Entity::find()
         .filter(knowledge::Column::DeletedAt.is_null())
         .filter(knowledge::Column::LatestVersion.is_not_null())
-}
-
-fn file_rows() -> Select<file::Entity> {
-    file::Entity::find()
-        .filter(file::Column::CompletedAt.is_not_null())
-        .filter(file::Column::StorageKey.is_not_null())
 }
 
 fn page<E: EntityTrait>(query: Select<E>, id: E::Column, after: Option<Uuid>) -> Select<E> {
@@ -1170,26 +1181,32 @@ async fn write_file(
     archive: &mut Archive<'_>,
     state: &LibraryState,
     (paths, root): (&mut Paths, &str),
-    file: &file::Model,
+    file: &ExportFile,
     task_key: String,
 ) -> Result<Option<ManifestItem>> {
-    let Some(name) = file.file_name.as_deref().map(safe_segment) else {
+    let Some(name) = file.parent.file_name.as_deref().map(safe_segment) else {
         return Ok(None);
     };
     let Some((size, bytes)) = archive
         .context
-        .step(open_file(state, archive.streams, file))
+        .step(open_file(state, archive.streams, &file.version))
         .await?
     else {
         return Ok(None);
     };
-    let folder = paths.folders(root, ["files", task_key.as_str(), "v1"]);
+    let number = file
+        .version
+        .version_number
+        .context("Missing export file version number")?;
+    let version = format!("v{number}");
+    let folder = paths.folders(root, ["files", task_key.as_str(), &version]);
     let path = paths.unique(&folder, &name);
+    // TODO(#1161): Record included scopes for revocation after export.
     archive.file(&path, size, bytes).await?;
     let mut item = manifest_item(
-        file.id,
-        format_key(KeyKind::File, file.number),
-        file.file_name.clone().unwrap_or(name),
+        file.parent.id,
+        format_key(KeyKind::File, file.parent.number),
+        file.parent.file_name.clone().unwrap_or(name),
     );
     item.path = path;
     Ok(Some(item))
@@ -1198,20 +1215,23 @@ async fn write_file(
 async fn open_file(
     state: &LibraryState,
     streams: &FileStreams,
-    file: &file::Model,
+    file: &version::Model,
 ) -> Result<Option<(u64, ByteStream<'static>)>> {
-    let scopes = file_scopes(file.tenant_id, file);
+    let scopes = version_scopes(file);
     // Earlier files can take several uploads, so check the live version just before opening it.
     let live = state
         .run_server_read(async |handle| {
             let tx = handle.transaction();
-            let same_version = AgentFileRepository::builder()
+            let same_version = AgentFileVersionRepository::builder()
                 .connection(tx)
                 .build()
-                .by_ids(&[file.id])
+                .by_id(file.id, false)
                 .await?
-                .first()
-                .is_some_and(|row| row.storage_key == file.storage_key);
+                .is_some_and(|row| {
+                    row.storage_key == file.storage_key
+                        && row.erased_at.is_none()
+                        && row.completed_at.is_some()
+                });
             Ok::<_, anyhow::Error>(
                 same_version && covering_tombstones(tx, &scopes).await?.is_empty(),
             )
@@ -1236,7 +1256,7 @@ async fn open_file(
         Ok(bytes) => Ok(Some((size, bytes))),
         Err(
             AgentFileError::NotFound
-            | AgentFileError::VersionDeleted
+            | AgentFileError::VersionDeleted { .. }
             | AgentFileError::Storage(StorageError::ScopeErased(_) | StorageError::NotFound),
         ) => Ok(None),
         Err(error) => Err(error.into()),

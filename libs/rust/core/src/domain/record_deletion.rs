@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use super::agent_files::replay_file_deletion;
 use super::tasks::replay_task_deletion;
-use crate::Write;
 use crate::repository::{PinLockRepository, lock_comments};
+use crate::{Entitlements, Write};
 
 const PART: &str = "core.record_deletion";
 
@@ -64,7 +64,11 @@ impl RecordDeletion {
         Ok(())
     }
 
-    async fn replay(&self, tx: &DatabaseTransaction) -> anyhow::Result<()> {
+    async fn replay(
+        &self,
+        tx: &DatabaseTransaction,
+        entitlements: &dyn Entitlements,
+    ) -> anyhow::Result<()> {
         let task_id = match self.target {
             DeletedRecord::File { task_id, .. } => task_id,
             DeletedRecord::Task => self.id,
@@ -76,28 +80,32 @@ impl RecordDeletion {
         lock_comments(tx, self.tenant_id, task_id).await?;
         match self.target {
             DeletedRecord::File { person_id, .. } => {
-                replay_file_deletion(tx, self, task_id, person_id).await?
+                replay_file_deletion(tx, entitlements, self, task_id, person_id).await?
             }
-            DeletedRecord::Task => replay_task_deletion(tx, self).await?,
+            DeletedRecord::Task => replay_task_deletion(tx, entitlements, self).await?,
         }
         Ok(())
     }
 }
 
 /// Registers journal replay for file and task deletions.
-pub fn record_deletion_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
+pub fn record_deletion_purge_functions(
+    entitlements: Arc<dyn Entitlements>,
+) -> Vec<Arc<dyn PurgeFunction>> {
     [ScopeKind::File, ScopeKind::Record]
         .into_iter()
         .map(|kind| {
-            Arc::new(RecordDeletionReplay::builder().kind(kind).build()) as Arc<dyn PurgeFunction>
+            Arc::new(RecordDeletionReplay {
+                kind,
+                entitlements: entitlements.clone(),
+            }) as Arc<dyn PurgeFunction>
         })
         .collect()
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
 struct RecordDeletionReplay {
     kind: ScopeKind,
+    entitlements: Arc<dyn Entitlements>,
 }
 
 impl PurgeFunction for RecordDeletionReplay {
@@ -146,7 +154,10 @@ impl PurgeFunction for RecordDeletionReplay {
         async move {
             let deletion: RecordDeletion =
                 serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
-            deletion.replay(tx).await.map_err(StorageError::Other)
+            deletion
+                .replay(tx, self.entitlements.as_ref())
+                .await
+                .map_err(StorageError::Other)
         }
         .boxed()
     }

@@ -3,12 +3,11 @@ use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::{StreamExt, TryStreamExt};
-use lorebay_core::{
-    AgentFileError, Caller, FileAt, StartedAgentFile, StorePart, StoreReport, complete_agent_file,
-    find_repeat, prepare_agent_file_report, put_agent_file_part, read_space, read_space_file,
-    read_started_agent_file,
-};
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_core::{
+    Caller, FileAt, StartedAgentFile, StorePart, StoreReport, complete_agent_file, find_repeat,
+    prepare_agent_file_report, put_agent_file_part, read_started_agent_file, resolve_path_target,
+};
 use lorebay_http::WriteOutcome;
 use lorebay_http::malformed;
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -163,7 +162,7 @@ async fn report<S: WebApiState>(
         .unwrap_or_else(|never| match never {});
     empty_report(Request::from_parts(parts, body)).await?;
     caller.agent()?;
-    let (space, file) = resolve_report_target(state, caller, (path, query), key).await?;
+    let (space, file) = resolve_report_target(state, caller, path, key.is_some()).await?;
     let call = (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
@@ -212,30 +211,21 @@ async fn report<S: WebApiState>(
 async fn resolve_report_target<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    (path, query): (&FilePath, &UploadQuery),
-    key: Option<IdempotencyKey>,
+    path: &FilePath,
+    keyed: bool,
 ) -> Result<(String, String), ApiProblem> {
-    if key.is_some() {
-        let space = read_space(state.library(), caller, &path.space).await?.id;
-        let file = match read_space_file(state.library(), caller, &space, &path.file).await {
-            Ok(file) => file.file.file.id,
-            Err(AgentFileError::NotFound) => {
-                match read_started_agent_file(state.library(), caller, &query.store).await? {
-                    StartedAgentFile::Open(store)
-                        if store.space_id == space
-                            && (path.file == store.id || path.file == store.key) =>
-                    {
-                        store.id
-                    }
-                    _ => return Err(ApiProblem::not_found()),
-                }
-            }
-            Err(error) => return Err(error.into()),
-        };
-        Ok((space, file))
-    } else {
-        Ok((path.space.clone(), path.file.clone()))
+    if !keyed {
+        return Ok((path.space.clone(), path.file.clone()));
     }
+    Ok(resolve_path_target(
+        state.library(),
+        caller,
+        FileAt {
+            space: &path.space,
+            file: &path.file,
+        },
+    )
+    .await?)
 }
 
 async fn finish_report<S: WebApiState>(
@@ -259,7 +249,7 @@ async fn finish_report<S: WebApiState>(
         let file = complete_agent_file(write, caller, prepared).await?;
         let outcome = RecordedOutcome {
             status: 201_u16,
-            result_ids: vec![Uuid::parse_str(&file.agent_file.id).map_err(anyhow::Error::from)?],
+            result_ids: vec![Uuid::parse_str(store).map_err(anyhow::Error::from)?],
             erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((file, outcome))
