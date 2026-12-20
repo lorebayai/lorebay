@@ -476,9 +476,9 @@ fn default_discovery(bases: Value) -> Value {
         "surfaces":CORE_SURFACES.split_whitespace()
             .filter(|name| !DEFAULT_OFF_SURFACES.split_whitespace().any(|off| off == *name)).collect::<Vec<_>>(),
         "capabilities":{
-            "sign_up":null, "account":[],
-            "flow_modes":{"sign_up":null,"recovery":null,"email_change":null,"social_sign_in":null,"session_token":null},
-            "sign_in_methods":{"password":false,"oidc":[],"email_link":false,"device_code":false},
+            "sign_up":"invite_only", "account":["password","email_verified","username_change"],
+            "flow_modes":{"sign_up":"run","recovery":null,"email_change":null,"social_sign_in":null,"session_token":"run"},
+            "sign_in_methods":{"password":true,"oidc":[],"email_link":false,"device_code":true},
             "bot_check":null, "notifier_channels":[], "many_orgs":false,
             "create_org":false, "org_join_prompt":false, "limits_shown":false,
             "preview_kinds":[], "search_ranking":false

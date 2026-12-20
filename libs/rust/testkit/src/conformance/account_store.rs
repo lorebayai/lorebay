@@ -41,8 +41,40 @@ macro_rules! conformance_account_store {
             use ::uuid::Uuid;
             use identity_support::{Scenario, TEST_ORG, TEST_PASSWORD};
             $crate::__identity_scenario_support!($driver, false, __identity_readonly_support);
-            $crate::__account_shared_scenarios!($make, $driver, false);
+            $crate::__account_shared_scenarios!(
+                $make,
+                $driver,
+                false,
+                &[],
+                &[AccountFeature::Password]
+            );
             $crate::__account_read_only_scenario!($make, $driver);
+        }
+    };
+    ($make:ident, $driver:ident, database) => {
+        mod account_store_conformance {
+            use super::{$driver, $make};
+            use ::anyhow::{Context as _, Result};
+            use ::lorebay_auth::{AccountFeature, AccountFlow, FlowMode, SecondStep};
+            use ::lorebay_types::Secret;
+            use identity_support::{Scenario, TEST_PASSWORD};
+            $crate::__identity_scenario_support!($driver, false, __identity_readonly_support);
+            $crate::__account_shared_scenarios!(
+                $make,
+                $driver,
+                false,
+                &[
+                    (AccountFlow::SessionToken, FlowMode::Run),
+                    (AccountFlow::SignUp, FlowMode::Run)
+                ],
+                &[
+                    AccountFeature::SignUp,
+                    AccountFeature::Password,
+                    AccountFeature::EmailVerified,
+                    AccountFeature::UsernameChange,
+                    AccountFeature::SetupLinks,
+                ]
+            );
         }
     };
     ($make:ident, $driver:ident, hosted) => {
@@ -62,7 +94,27 @@ macro_rules! conformance_account_store {
             use identity_support::SessionToken;
             use identity_support::{OFFERED_ORG, Scenario, TEST_ORG, TEST_PASSWORD};
             $crate::__identity_scenario_support!($driver, true, __identity_account_support);
-            $crate::__account_shared_scenarios!($make, $driver, true);
+            $crate::__account_shared_scenarios!(
+                $make,
+                $driver,
+                true,
+                &[
+                    (AccountFlow::EmailChange, FlowMode::Hosted),
+                    (AccountFlow::Recovery, FlowMode::Hosted),
+                    (AccountFlow::SessionToken, FlowMode::Hosted),
+                    (AccountFlow::SignUp, FlowMode::Hosted),
+                    (AccountFlow::SocialSignIn, FlowMode::Hosted),
+                ],
+                &[
+                    AccountFeature::SignUp,
+                    AccountFeature::Password,
+                    AccountFeature::Recovery,
+                    AccountFeature::EmailChange,
+                    AccountFeature::EmailVerified,
+                    AccountFeature::UsernameChange,
+                    AccountFeature::SetupLinks,
+                ]
+            );
             $crate::__account_hosted_scenarios!($make, $driver);
         }
     };
@@ -71,7 +123,7 @@ macro_rules! conformance_account_store {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __account_shared_scenarios {
-    ($make:ident, $driver:ident, $hosted:literal) => {
+    ($make:ident, $driver:ident, $hosted:literal, $modes:expr, $features:expr) => {
         #[::tokio::test]
         async fn check_password_names_matching_account() -> Result<()> {
             $make(async |port: &$driver| {
@@ -126,12 +178,16 @@ macro_rules! __account_shared_scenarios {
                         .await?,
                     SecondStep::Off
                 );
-                assert_capabilities(driver);
+                assert_capabilities(driver, $modes, $features);
                 Ok(())
             })
             .await
         }
-        fn assert_capabilities(driver: &Scenario<'_>) {
+        fn assert_capabilities(
+            driver: &Scenario<'_>,
+            modes: &[(AccountFlow, FlowMode)],
+            expected_features: &[AccountFeature],
+        ) {
             for flow in [
                 AccountFlow::EmailChange,
                 AccountFlow::Recovery,
@@ -141,25 +197,16 @@ macro_rules! __account_shared_scenarios {
             ] {
                 assert_eq!(
                     driver.account_store().flow_mode(flow),
-                    $hosted.then_some(FlowMode::Hosted)
+                    modes
+                        .iter()
+                        .find_map(|&(candidate, mode)| (flow == candidate).then_some(mode))
                 );
             }
-            let expected = if $hosted {
-                vec![
-                    AccountFeature::SignUp,
-                    AccountFeature::Password,
-                    AccountFeature::Recovery,
-                    AccountFeature::EmailChange,
-                    AccountFeature::EmailVerified,
-                    AccountFeature::UsernameChange,
-                    AccountFeature::SetupLinks,
-                ]
-            } else {
-                vec![AccountFeature::Password]
-            };
             let features = driver.account_store().capabilities().features;
             assert!(
-                expected.iter().all(|feature| features.contains(feature)),
+                expected_features
+                    .iter()
+                    .all(|feature| features.contains(feature)),
                 "{features:?}"
             );
         }

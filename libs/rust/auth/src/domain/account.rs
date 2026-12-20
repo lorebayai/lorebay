@@ -25,7 +25,7 @@ use super::{primary_key, stored::require_stored_id};
 use crate::OrgRole;
 use crate::entity::{account, account_person};
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
-use crate::{AuthState, begin_org_write};
+use crate::{AuthState, PreparedPassword, begin_org_write, set_password_in};
 
 impl UsersFileAccounts {
     /// Synchronizes accounts, mapping rows and org people, then populates the in-memory ID map.
@@ -148,6 +148,7 @@ impl UsersFileAccounts {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct NewAccountRow {
     pub(crate) name: String,
+    pub(crate) time_zone: String,
     #[builder(default = None)]
     pub(crate) email: Option<String>,
     #[builder(default = None)]
@@ -226,6 +227,39 @@ pub(crate) fn account_scoped_record(
         kind,
         id,
     )
+}
+
+pub(crate) async fn create_database_account(
+    library: &LibraryState,
+    transaction: &DatabaseTransaction,
+    username: &TenantSlug,
+    row: NewAccountRow,
+    password: Option<&PreparedPassword>,
+) -> Result<PreparedWrite<Uuid>> {
+    let ids = PersonalAccountIds::builder()
+        .account_id(primary_key())
+        .tenant_id(primary_key())
+        .person_id(primary_key())
+        .build();
+    let mut outcome = library
+        .run_write_in_transaction(transaction, async |write| {
+            write_personal_account(write, &ids, username, row).await?;
+            if let Some(password) = password {
+                set_password_in(write.transaction(), ids.account_id, password).await?;
+            }
+            Ok::<_, anyhow::Error>(ids.account_id)
+        })
+        .await?;
+    outcome.records.insert(
+        0,
+        account_scoped_record(
+            WriteOperation::CreateAccount,
+            ids.account_id,
+            "account",
+            ids.account_id,
+        ),
+    );
+    Ok(PreparedWrite::from(outcome))
 }
 
 /// Adds and links the account's person in the org under the locks held by the caller.
@@ -335,6 +369,7 @@ async fn provision_account(
             .run_write_in_transaction(&transaction, async |write| {
                 let row = NewAccountRow::builder()
                     .name(username)
+                    .time_zone("UTC")
                     .username_confirmed(true)
                     .created_at(stored_time(unix_millis(state.clock.now())?)?)
                     .build();
@@ -396,7 +431,7 @@ async fn insert_account(
                 email_key: row.email_key,
                 email_verified_at: row.email_verified_at,
                 username_confirmed_at: row.username_confirmed.then_some(now),
-                time_zone: "UTC".into(),
+                time_zone: row.time_zone,
                 photo_object_id: None,
                 signed_in_before: false,
                 signed_out_before: None,

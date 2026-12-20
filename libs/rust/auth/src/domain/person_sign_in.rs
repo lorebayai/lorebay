@@ -50,6 +50,7 @@ use super::token::{
 };
 use super::{primary_key, random_id};
 use crate::caller::PersonAccount;
+use crate::database_accounts::{DatabaseAccounts, canonical_login};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::{agent_sign_in, refresh_token_history, session as session_entity};
 use crate::rate_limit::{
@@ -120,6 +121,8 @@ impl From<AccessError> for LoginError {
 pub struct Identity {
     pub(crate) org_tenant: OrgTenant,
     pub(crate) account_store: Arc<dyn AccountStore>,
+    #[builder(default = None)]
+    pub(crate) database_accounts: Option<Arc<DatabaseAccounts>>,
     pub(crate) tokens: LocalTokens,
     pub(crate) outside_tokens: Arc<OutsideTokens>,
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
@@ -174,6 +177,12 @@ impl Identity {
             }
             .into());
         }
+        let database_accounts = parts.get::<Arc<DatabaseAccounts>>();
+        let password_checks = database_accounts
+            .as_ref()
+            .map_or_else(password_check_slots, |store| {
+                Arc::clone(&store.password_checks)
+            });
         Ok(Self::builder()
             .hash_key(hash_key)
             .org_tenant(org_tenant)
@@ -182,6 +191,8 @@ impl Identity {
                     .get::<Arc<dyn AccountStore>>()
                     .context("missing AccountStore")?,
             )
+            .database_accounts(database_accounts)
+            .password_checks(password_checks)
             .tokens(tokens)
             .outside_tokens(Arc::new(OutsideTokens::new(config)?))
             .rate_limits(
@@ -204,7 +215,6 @@ impl Identity {
                 config.device_verification_rate_window_seconds,
                 "device_verification_rate_limit",
             )?)
-            .account_changes(Arc::new(Notify::new()))
             .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())
     }
@@ -237,10 +247,11 @@ pub(super) async fn check_password_attempt(
     username: &str,
     password: &Secret<String>,
 ) -> Result<(LimiterKey, Uuid), PasswordAttemptError> {
+    let login = canonical_login(username);
     let address_key = state.identity.address_limit_key(SIGN_IN_PREFIX, address);
     let username_key = state
         .identity
-        .username_limit_key(SIGN_IN_USERNAME_PREFIX, username);
+        .username_limit_key(SIGN_IN_USERNAME_PREFIX, login.as_str());
     check_two_rate_limits(
         state.identity.rate_limits.as_ref(),
         &address_key,
@@ -300,7 +311,7 @@ fn password_username_limit() -> FixedRateLimit {
     )
 }
 
-fn password_check_slots() -> Arc<Semaphore> {
+pub(crate) fn password_check_slots() -> Arc<Semaphore> {
     // Each check holds a core for its whole run, so more at once only queue on the blocking pool.
     Arc::new(Semaphore::new(
         available_parallelism().map_or(1, NonZeroUsize::get),

@@ -477,7 +477,7 @@ async fn assert_migration_histories(path: &Path) {
             .iter()
             .any(|name| name == "space_migration" || name == "seaql_migrations")
     );
-    for table in ["space", "space_person"] {
+    for table in ["account_password", "space", "space_person"] {
         let rows = database
             .query_all(
                 Query::select()

@@ -68,9 +68,9 @@ impl Debug for UsersFileAccounts {
 
 impl AccountStore for UsersFileAccounts {
     fn capabilities(&self) -> AccountStoreCapabilities {
-        AccountStoreCapabilities {
-            features: vec![AccountFeature::Password],
-        }
+        AccountStoreCapabilities::builder()
+            .features(vec![AccountFeature::Password])
+            .build()
     }
 
     fn change_email<'a>(

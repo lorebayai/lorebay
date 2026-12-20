@@ -5,6 +5,7 @@ pub use bot_check::*;
 pub use caller::PersonAccount;
 pub use caller_resolver::*;
 pub use config::*;
+pub use database_accounts::*;
 pub use domain::account_deletion::account_is_live;
 
 pub use domain::{
@@ -65,6 +66,7 @@ mod bot_check;
 mod caller;
 mod caller_resolver;
 mod config;
+mod database_accounts;
 mod domain;
 #[expect(
     dead_code,

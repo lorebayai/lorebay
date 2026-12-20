@@ -114,6 +114,7 @@ impl AccountInbound {
         let now = DateTime::<Utc>::from(self.state.clock.now()).fixed_offset();
         let row = NewAccountRow::builder()
             .name(name)
+            .time_zone("UTC")
             .email(Some(address))
             .email_key(Some(key))
             .email_verified_at(Some(now))

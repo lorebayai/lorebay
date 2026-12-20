@@ -18,6 +18,14 @@ async fn make_users_file(scenario: impl AsyncFnOnce(&IdentityDriver) -> Result<(
     .await
 }
 
+async fn make_database(scenario: impl AsyncFnOnce(&IdentityDriver) -> Result<()>) -> Result<()> {
+    with_database(async |db| {
+        let driver = IdentityDriver::database(db).await?;
+        scenario(&driver).await
+    })
+    .await
+}
+
 async fn make_hosted(scenario: impl AsyncFnOnce(&IdentityDriver) -> Result<()>) -> Result<()> {
     with_database(async |db| {
         let driver = IdentityDriver::hosted(
@@ -46,6 +54,11 @@ mod oidc_tokens {
 mod users_file {
     use super::{IdentityDriver, make_users_file};
     lorebay_testkit::conformance_account_store!(make_users_file, IdentityDriver);
+}
+
+mod database {
+    use super::{IdentityDriver, make_database};
+    lorebay_testkit::conformance_account_store!(make_database, IdentityDriver, database);
 }
 
 mod fake_hosted {

@@ -10,10 +10,10 @@ use anyhow::{Context, Error, Result, anyhow};
 use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
-    AccountStore, AllowlistChange, AllowlistError, AuthState, Identity, OrgTenant, PeopleSource,
-    SetupLinkUsedCallback, SignInMethod, SignUpPolicy, UsersFileAccountMap, UsersFileAccounts,
-    account_purge_functions, change_allowlist_in, default_account_store, default_bot_check,
-    default_sign_in_methods, default_sign_up_policy, token_verifier,
+    AccountStore, AllowlistChange, AllowlistError, AuthState, DatabaseAccounts, Identity,
+    OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod, SignUpPolicy,
+    UsersFileAccountMap, UsersFileAccounts, account_purge_functions, change_allowlist_in,
+    default_bot_check, default_sign_in_methods, default_sign_up_policy, token_verifier,
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
@@ -109,7 +109,6 @@ impl Server {
             config.storage.path = Some(config.data_directory.join("blobs"));
         }
         let mut parts = Parts::default();
-        parts.insert(default_account_store(&config.identity));
         parts.insert(default_bot_check(&config.identity));
         parts.insert(default_entitlements(AuditLog::from(config.audit)));
         parts.insert(default_key_provider(&config.storage));
@@ -119,14 +118,12 @@ impl Server {
         parts.insert(default_rate_limit_store(&config.http));
         parts.insert(default_sign_up_policy(&config.identity));
         parts.insert(lorebay_core::ServerWords::default());
-        if config.users_file.is_some() {
-            parts.insert(default_sign_in_methods(&config.identity));
-            parts.insert(PeopleSource::UsersFile);
+        parts.insert(default_sign_in_methods(&config.identity));
+        parts.insert(if config.users_file.is_some() {
+            PeopleSource::UsersFile
         } else {
-            // TODO(#434): offer default sign-in methods once database accounts are the store.
-            parts.insert(Vec::<Arc<dyn SignInMethod>>::new());
-            parts.insert(PeopleSource::Accounts);
-        }
+            PeopleSource::Accounts
+        });
         parts.insert::<Arc<dyn Clock>>(Arc::new(SystemClock));
         parts.insert::<Arc<dyn CallerPolicy>>(Arc::new(AllowAll));
         insert_sections(&mut parts, &config);
@@ -300,8 +297,7 @@ impl ServerBuilder {
         self
     }
 
-    /// Replaces the sign-in methods discovery lists, which are `default_sign_in_methods`
-    /// with a users file and none otherwise; a host adds its own `SignInMethod` for others.
+    /// Replaces the default password and device-code sign-in methods listed in discovery.
     pub fn sign_in_methods(mut self, methods: Vec<Arc<dyn SignInMethod>>) -> Self {
         self.parts.insert(methods);
         self
@@ -485,7 +481,7 @@ impl ServerBuilder {
             )
         })?;
         let options = self.migrate().await?;
-        self.load_users_file_accounts().await?;
+        self.load_account_store().await?;
         let answer = discovery::build(&self.parts, &self.routes, &surfaces, &self.edition)?;
         self.parts.insert(answer);
         let (state, database, hub_stop) = self.open_parts(options, root).await?;
@@ -658,6 +654,15 @@ impl ServerBuilder {
         let erasure = self.open_live(database, blobs, &root, hub_stop).await?;
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
+        if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {
+            let clock = self
+                .parts
+                .get::<Arc<dyn Clock>>()
+                .context("missing Clock")?;
+            accounts
+                .bind(database.clone(), &self.config.identity, clock)
+                .await?;
+        }
         self.insert_file_streams(database, blobs.clone(), root)?;
         self.initialize_state(database, blobs, &erasure).await
     }
@@ -787,8 +792,14 @@ impl ServerBuilder {
         Ok(())
     }
 
-    async fn load_users_file_accounts(&mut self) -> Result<()> {
+    async fn load_account_store(&mut self) -> Result<()> {
         let Some(path) = &self.config.users_file else {
+            if !self.custom_account_store {
+                let accounts = Arc::new(DatabaseAccounts::default());
+                let store: Arc<dyn AccountStore> = accounts.clone();
+                self.parts.insert(store);
+                self.parts.insert(accounts);
+            }
             return Ok(());
         };
         let map = self
@@ -884,6 +895,11 @@ impl ServerBuilder {
             settings.short_links_released = released.contains(Surface("short_links"));
         }
         let library = library_state(settings, database, &self.parts)?;
+        if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {
+            let account_library = Arc::new(library.clone());
+            accounts.bind_library(&account_library)?;
+            self.parts.insert(account_library);
+        }
         self.parts.insert(library);
         Ok(())
     }

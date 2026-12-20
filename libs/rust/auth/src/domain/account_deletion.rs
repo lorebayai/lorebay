@@ -27,6 +27,7 @@ use crate::repository::account::AccountRepository;
 use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
 use crate::repository::account_deletion::AccountDeletionRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
+use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::account_previous_email::AccountPreviousEmailRepository;
 use crate::repository::device::DeviceRepository;
@@ -246,6 +247,11 @@ async fn record_deletion_start(
         )
         .await?;
     copy_and_delete_identities(transaction, change_id, account_id, now).await?;
+    AccountPasswordRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_account(account_id)
+        .await?;
     for profile in changes
         .iter()
         .filter(|change| change.kind == AccountChangeKind::Profile.to_value())

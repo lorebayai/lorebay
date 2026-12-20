@@ -2973,6 +2973,7 @@ dependencies = [
  "tower",
  "tracing",
  "typed-builder",
+ "unicode-normalization",
  "url",
  "utoipa",
  "uuid",

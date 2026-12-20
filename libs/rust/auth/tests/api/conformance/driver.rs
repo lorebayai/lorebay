@@ -11,7 +11,7 @@ use axum::response::Response;
 use futures_util::future::BoxFuture;
 use jsonwebtoken::{EncodingKey, decode_header, encode};
 use lorebay_auth::{
-    AccountInbound, AccountStore, AuthState, ClaimsConfig, Config, NewAccount,
+    AccountInbound, AccountStore, AuthState, ClaimsConfig, Config, DatabaseAccounts, NewAccount,
     SetupLinkUsedCallback, SignUpMode,
 };
 use lorebay_core::{
@@ -92,6 +92,39 @@ impl EventRecorder {
 }
 
 impl IdentityDriver {
+    pub async fn database(db: &TestDatabase) -> Result<Self> {
+        let store = Arc::new(DatabaseAccounts::default());
+        let config = Config::builder()
+            .hash_key(Secret::from("0".repeat(64)))
+            .build();
+        let files = tempfile::tempdir()?;
+        let mut driver = Self::base(db, store.clone(), config, files, None).await?;
+        let state = driver.state();
+        store
+            .bind(state.database.clone(), &state.config, state.clock.clone())
+            .await?;
+        let library = Arc::new(state.library.clone());
+        store.bind_library(&library)?;
+        let parts =
+            Arc::get_mut(&mut driver.harness.parts).context("harness parts already shared")?;
+        parts.insert(library);
+        for username in ["alice", "bob"] {
+            store
+                .create(
+                    None,
+                    NewAccount::builder()
+                        .username(username)
+                        .email(None)
+                        .password(Some(Secret::from(TEST_PASSWORD.to_owned())))
+                        .build(),
+                )
+                .await?;
+        }
+        driver.events.take();
+        driver.harness.take_records();
+        Ok(driver)
+    }
+
     pub async fn users_file(db: &TestDatabase) -> Result<Self> {
         let files = tempfile::tempdir()?;
         let store = load_users_into(

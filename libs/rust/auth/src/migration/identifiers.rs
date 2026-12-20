@@ -202,6 +202,14 @@ pub(super) enum AccountPerson {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum AccountPassword {
+    AccountId,
+    PasswordHash,
+    SetAt,
+    Table,
+}
+
+#[derive(DeriveIden)]
 #[expect(
     clippy::enum_variant_names,
     reason = "SeaORM identifier matches database column name"

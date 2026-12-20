@@ -1172,6 +1172,11 @@ async fn assert_historical_task(server: &Server, owner: &Value, task: &Value) {
 }
 
 type SchemaCatalog = BTreeMap<String, Vec<String>>;
+const SQLITE_NAMED_CONSTRAINTS: [(&str, &str); 3] = [
+    ("account_pkey", "PRIMARYKEY"),
+    ("account_password_pkey", "PRIMARYKEY"),
+    ("account_person_role_check", "CHECK"),
+];
 
 #[tokio::test]
 async fn schema_has_account_table() {
@@ -1193,6 +1198,7 @@ async fn schema_has_account_table() {
             "id namespace_tenant_id name time_zone created_at updated_at email? email_key? email_verified_at? username_confirmed_at? photo_object_id? signed_in_before signed_out_before? display_revision",
         ),
         ("account_identity", "account_id issuer subject linked_at"),
+        ("account_password", "account_id password_hash set_at"),
         ("account_person", "account_id tenant_id person_id role?"),
         (
             "space_person",
@@ -1214,11 +1220,6 @@ async fn schema_has_account_table() {
     }
     assert_account_constraints(&database, &catalog).await;
     assert_credential_constraints(&catalog);
-    assert!(
-        schema_columns(&database, "account_password", &mut catalog)
-            .await
-            .is_empty()
-    );
     database.close().await.unwrap();
     server.stop().await;
 }
@@ -1251,6 +1252,7 @@ async fn assert_account_constraints(database: &DatabaseConnection, catalog: &Sch
     assert_person_key_index(database).await;
     for (table, name) in [
         ("account", "account_pkey"),
+        ("account_password", "account_password_pkey"),
         ("account_person", "account_person_role_check"),
     ] {
         assert!(
@@ -1262,6 +1264,7 @@ async fn assert_account_constraints(database: &DatabaseConnection, catalog: &Sch
         ("account:p", "PRIMARYKEY(id)"),
         ("space_person:p", "PRIMARYKEY(id)"),
         ("account_identity:p", "PRIMARYKEY(issuer,subject)"),
+        ("account_password:p", "PRIMARYKEY(account_id)"),
         ("account_person:p", "PRIMARYKEY(account_id,tenant_id)"),
         ("account:u", "UNIQUE(namespace_tenant_id)"),
         ("account:u", "UNIQUE(email_key)"),
@@ -1273,6 +1276,10 @@ async fn assert_account_constraints(database: &DatabaseConnection, catalog: &Sch
         ),
         (
             "account_identity:f",
+            "FOREIGNKEY(account_id)REFERENCESaccount(id)",
+        ),
+        (
+            "account_password:f",
             "FOREIGNKEY(account_id)REFERENCESaccount(id)",
         ),
         (
@@ -1353,7 +1360,7 @@ async fn schema_columns(
 
 async fn account_constraints(database: &DatabaseConnection) -> SchemaCatalog {
     let postgres = database.get_database_backend() == DbBackend::Postgres;
-    let tables = "account account_identity account_person space_person person_sign_in agent_sign_in oauth_code device_sign_in_request";
+    let tables = "account account_identity account_password account_person space_person person_sign_in agent_sign_in oauth_code device_sign_in_request";
     let mut query = Query::select();
     if postgres {
         query
@@ -1392,14 +1399,11 @@ async fn account_constraints(database: &DatabaseConnection) -> SchemaCatalog {
                 .or_default()
                 .push(definition);
         } else {
-            let names = [
-                ("account_pkey", "PRIMARYKEY"),
-                ("account_person_role_check", "CHECK"),
-            ]
-            .into_iter()
-            .filter(|(name, kind)| definition.contains(&format!("CONSTRAINT{name}{kind}")))
-            .map(|(name, _)| name.to_owned())
-            .collect();
+            let names = SQLITE_NAMED_CONSTRAINTS
+                .into_iter()
+                .filter(|(name, kind)| definition.contains(&format!("CONSTRAINT{name}{kind}")))
+                .map(|(name, _)| name.to_owned())
+                .collect();
             catalog.insert(format!("{table}:names"), names);
             for (kind, keyword) in [("u", "UNIQUE"), ("c", "CHECK"), ("f", "FOREIGNKEY")] {
                 catalog.insert(

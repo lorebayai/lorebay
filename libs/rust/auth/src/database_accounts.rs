@@ -1,0 +1,444 @@
+use std::sync::{Arc, OnceLock, Weak};
+
+use anyhow::{Context, Result, anyhow};
+use argon2::Params;
+use argon2::password_hash::phc::PasswordHash;
+use chrono::{DateTime, Utc};
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, ready};
+use lorebay_core::{LibraryState, TenantSlug};
+use lorebay_database::Database;
+use lorebay_types::{Clock, HashKey, Secret, now_millis};
+use sea_orm::{DatabaseTransaction, DbErr};
+use thiserror::Error;
+use tokio::sync::Semaphore;
+use tokio::task::spawn_blocking;
+use unicode_normalization::UnicodeNormalization;
+use uuid::Uuid;
+
+use crate::account_store::refuse;
+use crate::domain::access::AccessError;
+use crate::domain::account::{NewAccountRow, create_database_account};
+use crate::domain::account_deletion::refuse_deleted_account;
+use crate::domain::password::{hash_password, verify_password};
+use crate::domain::person_sign_in::password_check_slots;
+use crate::domain::random_id;
+use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::write::finish_write;
+use crate::rate_limit::hash_key;
+use crate::repository::account::AccountRepository;
+use crate::repository::account_password::AccountPasswordRepository;
+use crate::{
+    AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config,
+    FlowMode, NewAccount, OutsideIdentity, SecondStep, normalized_address,
+};
+
+/// Keeps local account credentials in the server's database.
+pub struct DatabaseAccounts {
+    bound: OnceLock<BoundDatabase>,
+    library: OnceLock<Weak<LibraryState>>,
+    pub(crate) password_checks: Arc<Semaphore>,
+}
+
+#[derive(Debug, Error)]
+pub enum PasswordError {
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("Use at most 128 characters.")]
+    TooLong,
+    #[error("Use at least 12 characters.")]
+    TooShort,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PasswordSet {
+    Changed,
+    Unchanged,
+}
+
+#[derive(Clone, Debug)]
+pub struct PreparedPassword {
+    hash: Secret<String>,
+    compared: Option<(Secret<String>, bool)>,
+}
+
+impl Default for DatabaseAccounts {
+    fn default() -> Self {
+        Self {
+            bound: OnceLock::new(),
+            library: OnceLock::new(),
+            password_checks: password_check_slots(),
+        }
+    }
+}
+
+impl DatabaseAccounts {
+    /// Makes credentials available after the server opens its database.
+    pub async fn bind(
+        &self,
+        database: Database,
+        config: &Config,
+        clock: Arc<dyn Clock>,
+    ) -> Result<()> {
+        let hash_key = hash_key(config)?;
+        let dummy_hash = spawn_blocking(|| {
+            let password = Secret::from(random_id()?);
+            hash_password(password.expose())
+        })
+        .await??;
+        self.bound
+            .set(BoundDatabase {
+                database,
+                clock,
+                hash_key,
+                dummy_hash,
+            })
+            .map_err(|_| anyhow!("database accounts are already bound"))
+    }
+
+    /// Shares the server's write adapters without retaining its caller resolver.
+    pub fn bind_library(&self, library: &Arc<LibraryState>) -> Result<()> {
+        self.library
+            .set(Arc::downgrade(library))
+            .map_err(|_| anyhow!("database account write adapters are already bound"))
+    }
+
+    fn database(&self) -> Result<&BoundDatabase> {
+        self.bound.get().context("database accounts are not bound")
+    }
+
+    async fn sign_in(&self, login: &str, password: &Secret<String>) -> Result<Option<String>> {
+        let bound = self.database()?;
+        let login = canonical_login(login);
+        let row = AccountRepository::builder()
+            .connection(bound.database.connection())
+            .build()
+            .login_row(&login, &bound.hash_key)
+            .await?;
+        let stored = row.and_then(|(id, hash)| hash.map(|hash| (id, hash)));
+        let hash = stored
+            .as_ref()
+            .map_or(&bound.dummy_hash, |(_, hash)| hash)
+            .clone();
+        let password = password.clone();
+        let (matches, replacement) =
+            spawn_blocking(move || verify_and_rehash(&password, &hash)).await??;
+        let Some((id, previous)) = stored.filter(|_| matches) else {
+            return Ok(None);
+        };
+        if let Some(replacement) = replacement
+            && replace_hash(&bound.database, id, &previous, &replacement)
+                .await
+                .is_err()
+        {
+            tracing::warn!(account_id = %id, "could not refresh password hash parameters");
+        }
+        Ok(Some(id.to_string()))
+    }
+
+    async fn create_account(&self, account: NewAccount) -> Result<String> {
+        let bound = self.database()?;
+        let library = self
+            .library
+            .get()
+            .and_then(Weak::upgrade)
+            .context("database account write adapters are not bound")?;
+        let username = TenantSlug::try_from(account.username)?;
+        let password = match account.password {
+            Some(password) => {
+                let password = password_rule(&password)?;
+                Some(prepare_in_slot(&self.password_checks, password, None).await?)
+            }
+            None => None,
+        };
+        let row = NewAccountRow::builder()
+            .name(username.as_str())
+            .time_zone("UTC")
+            .email(account.email)
+            .username_confirmed(true)
+            .created_at(DateTime::<Utc>::from(bound.clock.now()).fixed_offset())
+            .build();
+        let transaction = bound.database.begin_write().await?;
+        let result =
+            create_database_account(&library, &transaction, &username, row, password.as_ref())
+                .await;
+        finish_write(&library, transaction, result, "database account creation")
+            .await
+            .map(|id| id.to_string())
+    }
+}
+
+impl AccountStore for DatabaseAccounts {
+    fn capabilities(&self) -> AccountStoreCapabilities {
+        AccountStoreCapabilities::builder()
+            .features(vec![
+                AccountFeature::SignUp,
+                AccountFeature::Password,
+                AccountFeature::EmailVerified,
+                AccountFeature::UsernameChange,
+                AccountFeature::SetupLinks,
+            ])
+            .confirmation_link(false)
+            .build()
+    }
+
+    fn change_email<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account_id: &'a str,
+        _email: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        refuse()
+    }
+
+    fn check_password<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        username: &'a str,
+        password: &'a Secret<String>,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        self.sign_in(username, password).boxed()
+    }
+
+    fn create<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        account: NewAccount,
+    ) -> BoxFuture<'a, Result<String>> {
+        self.create_account(account).boxed()
+    }
+
+    fn delete<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _identity: &'a OutsideIdentity,
+    ) -> BoxFuture<'a, Result<()>> {
+        ready(Ok(())).boxed()
+    }
+
+    fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {
+        match flow {
+            AccountFlow::SessionToken | AccountFlow::SignUp => Some(FlowMode::Run),
+            _ => None,
+        }
+    }
+
+    fn second_step<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account_id: &'a str,
+        _session_id: &'a str,
+    ) -> BoxFuture<'a, Result<SecondStep>> {
+        ready(Ok(SecondStep::Off)).boxed()
+    }
+
+    fn set_password<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        account_id: &'a str,
+        password: Secret<String>,
+    ) -> BoxFuture<'a, Result<()>> {
+        async move {
+            let id = require_stored_id(account_id)?;
+            let bound = self.database()?;
+            let prepared =
+                prepare_for_account(&bound.database, &self.password_checks, Some(id), password)
+                    .await?;
+            let transaction = bound.database.begin_write().await?;
+            set_password_in(&transaction, id, &prepared).await?;
+            bound.database.commit_write(transaction).await?;
+            Ok(())
+        }
+        .boxed()
+    }
+
+    fn start_recovery<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _email: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        refuse()
+    }
+}
+
+/// Validates and hashes a password before opening a write transaction.
+pub async fn prepare_password(
+    state: &AuthState,
+    account_id: Option<Uuid>,
+    password: Secret<String>,
+) -> Result<PreparedPassword, PasswordError> {
+    prepare_for_account(
+        &state.database,
+        &state.identity.password_checks,
+        account_id,
+        password,
+    )
+    .await
+}
+
+/// Sets the prepared password in the caller's write, refusing deleted accounts.
+pub async fn set_password_in(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    prepared: &PreparedPassword,
+) -> Result<PasswordSet, DbErr> {
+    let accounts = AccountRepository::builder().connection(transaction).build();
+    // The account row orders deletion and concurrent writes even before a password exists.
+    accounts
+        .lock_for_no_key_update(account_id)
+        .await?
+        .ok_or(DbErr::RecordNotFound("account".into()))?;
+    refuse_deleted_account(transaction, account_id)
+        .await
+        .map_err(|error| match error {
+            AccessError::Database(error) => error,
+            _ => DbErr::Custom(error.to_string()),
+        })?;
+    let passwords = AccountPasswordRepository::builder()
+        .connection(transaction)
+        .build();
+    let stored = passwords.lock(account_id).await?;
+    if let Some(((current, _), (compared, true))) = stored.as_ref().zip(prepared.compared.as_ref())
+        && current.expose() == compared.expose()
+    {
+        return Ok(PasswordSet::Unchanged);
+    }
+    let now = stored_time(now_millis().map_err(|error| DbErr::Custom(error.to_string()))?)
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    passwords.upsert(account_id, &prepared.hash, now).await?;
+    Ok(PasswordSet::Changed)
+}
+
+pub(crate) enum Login {
+    Address(String),
+    Username(String),
+}
+
+impl Login {
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            Self::Address(value) | Self::Username(value) => value,
+        }
+    }
+}
+
+pub(crate) fn canonical_login(input: &str) -> Login {
+    let trimmed = input.trim();
+    if trimmed.contains('@') {
+        Login::Address(normalized_address(trimmed).unwrap_or_else(|| trimmed.to_lowercase()))
+    } else {
+        Login::Username(trimmed.to_owned())
+    }
+}
+
+struct BoundDatabase {
+    database: Database,
+    clock: Arc<dyn Clock>,
+    hash_key: HashKey,
+    dummy_hash: Secret<String>,
+}
+
+fn password_rule(password: &Secret<String>) -> Result<Secret<String>, PasswordError> {
+    let normalized = Secret::from(password.expose().nfkc().collect::<String>());
+    match normalized.expose().chars().count() {
+        0..=11 => Err(PasswordError::TooShort),
+        12..=128 => Ok(normalized),
+        _ => Err(PasswordError::TooLong),
+    }
+}
+
+async fn prepare_for_account(
+    database: &Database,
+    slots: &Arc<Semaphore>,
+    account_id: Option<Uuid>,
+    password: Secret<String>,
+) -> Result<PreparedPassword, PasswordError> {
+    let password = password_rule(&password)?;
+    let compared = match account_id {
+        Some(id) => {
+            AccountPasswordRepository::builder()
+                .connection(database.connection())
+                .build()
+                .hash(id)
+                .await?
+        }
+        None => None,
+    };
+    prepare_in_slot(slots, password, compared).await
+}
+
+async fn prepare_in_slot(
+    slots: &Arc<Semaphore>,
+    password: Secret<String>,
+    current: Option<Secret<String>>,
+) -> Result<PreparedPassword, PasswordError> {
+    let slot = Arc::clone(slots)
+        .acquire_owned()
+        .await
+        .map_err(anyhow::Error::from)?;
+    spawn_blocking(move || {
+        // The worker retains its slot when the request is cancelled.
+        let _slot = slot;
+        let compared = current
+            .map(|hash| {
+                verify_password(password.expose(), hash.expose()).map(|matched| (hash, matched))
+            })
+            .transpose()?;
+        let hash = hash_password(password.expose())?;
+        Ok(PreparedPassword { hash, compared })
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+}
+
+fn verify_and_rehash(
+    password: &Secret<String>,
+    hash: &Secret<String>,
+) -> Result<(bool, Option<Secret<String>>)> {
+    let password = Secret::from(password.expose().nfkc().collect::<String>());
+    if !verify_password(password.expose(), hash.expose())? {
+        return Ok((false, None));
+    }
+    let parsed = PasswordHash::new(hash.expose()).map_err(|_| anyhow!("invalid password hash"))?;
+    // The parsed digest supplies a length that the default parameters leave implicit.
+    if Params::try_from(&parsed.params).map_err(|_| anyhow!("invalid password hash parameters"))?
+        == Params::default()
+        && parsed
+            .hash
+            .is_some_and(|output| output.len() == Params::DEFAULT_OUTPUT_LEN)
+    {
+        return Ok((true, None));
+    }
+    let replacement = hash_password(password.expose())
+        .inspect_err(|_| {
+            tracing::warn!("could not hash password with current parameters");
+        })
+        .ok();
+    Ok((true, replacement))
+}
+
+async fn replace_hash(
+    database: &Database,
+    id: Uuid,
+    previous: &Secret<String>,
+    replacement: &Secret<String>,
+) -> Result<(), DbErr> {
+    let transaction = database.begin_write().await?;
+    AccountRepository::builder()
+        .connection(&transaction)
+        .build()
+        .lock_for_no_key_update(id)
+        .await?;
+    let passwords = AccountPasswordRepository::builder()
+        .connection(&transaction)
+        .build();
+    // A concurrent replacement or deletion wins over a parameter refresh.
+    if let Some((current, set_at)) = passwords.lock(id).await?
+        && current.expose() == previous.expose()
+    {
+        passwords.upsert(id, replacement, set_at).await?;
+    }
+    database.commit_write(transaction).await
+}
