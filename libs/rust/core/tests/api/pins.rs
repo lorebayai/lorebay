@@ -1,9 +1,19 @@
+use std::sync::Arc;
+use std::time::SystemTime;
+
 use chrono::Utc;
 use lorebay_core::{
-    Caller, KnowledgeEntry, KnowledgeTarget, KnowledgeWriteOutcome, NewKnowledgeEntry, PageOptions,
-    Pin, PinPage, PinTargetKind, SpaceRole, VersionedKnowledgeTarget, add_space_member,
-    create_knowledge_entry, delete_knowledge_entry, delete_task, list_pins, pin_purge_functions,
-    resolve_space,
+    AgentFileStore, CallTarget, Caller, CreatedTask, KnowledgeEntry, KnowledgeTarget,
+    KnowledgeWriteOutcome, LibraryState, LinkAddress, NewAgentFileLink, NewKnowledgeEntry,
+    PageOptions, Pin, PinCallIds, PinError, PinPage, PinTargetKind, Position, RemovalConfirmation,
+    SpaceRole, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written, add_pin,
+    add_space_member, archive_space, change_space_member_role, create_knowledge_entry,
+    delete_agent_file, delete_knowledge_entry, delete_task, link_agent_file, list_pins, move_pin,
+    pin_purge_functions, prepare_pin_add, prepare_pin_record, read_events, read_space, remove_pin,
+    remove_space_member, replay_pin, replay_pin_remove, resolve_space, write_once,
+};
+use lorebay_http::{
+    IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest, RouteCall,
 };
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, PurgeClass, PurgeRequest, PurgeStep, Scope, ScopeKind,
@@ -14,8 +24,8 @@ use sea_orm::{ConnectionTrait, TransactionTrait};
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, SPACE, TestCallerResolver, new_space, next_pid, org_member, page, target, uid,
-    with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, finish_registration, new_space,
+    next_pid, org_member, page, register, target, uid, with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -69,32 +79,29 @@ async fn pins_list_resumes_when_cursor_pin_is_deleted() {
 async fn assert_cursor_continuity(fixture: &Fixture) {
     fixture.space().await;
     let space = space_id(fixture).await;
-    seed_locks(fixture, &[space]).await;
     let mut ids = Vec::new();
     for path in ["hidden", "alpha", "bravo", "charlie", "delta"] {
-        ids.push(uid(&create_entry(fixture, path).await.id));
+        let entry = create_entry(fixture, path).await;
+        ids.push(uid(&entry.id));
+        PinOps(&fixture.state, &fixture.person)
+            .add(&entry.id, None)
+            .await
+            .unwrap();
     }
-    seed_pins(
-        fixture,
-        space,
-        (1..)
-            .zip(ids.iter().copied())
-            .map(|(place, id)| (place, "entry", id, id)),
-    )
-    .await;
-    tombstone(
-        fixture,
-        space,
-        Scope {
-            kind: ScopeKind::Record,
-            id: ids[0],
-        },
-    )
-    .await;
+    let hidden = Scope {
+        kind: ScopeKind::Record,
+        id: ids[0],
+    };
+    tombstone(fixture, space, hidden).await;
 
     let first = entry_pin_page(fixture, None).await;
     assert_eq!(first.count, 4);
     assert_eq!(page_targets(&first.items), [(1, ids[1]), (2, ids[2])]);
+    assert!(purge(fixture, &hidden, "core.pins", None).await.done);
+    assert_eq!(
+        entry_pin_page(fixture, None).await.next_cursor,
+        first.next_cursor
+    );
     let cursor = first.next_cursor.unwrap();
     for id in &ids[1..3] {
         let target = KnowledgeTarget::from_reference(id.to_string()).unwrap();
@@ -311,11 +318,15 @@ async fn space_id(fixture: &Fixture) -> Uuid {
 }
 
 async fn tombstone(fixture: &Fixture, space: Uuid, scope: Scope) {
+    mark_content(fixture, space, scope, ErasureCause::Erasure).await;
+}
+
+async fn mark_content(fixture: &Fixture, space: Uuid, scope: Scope, cause: ErasureCause) {
     let erasure = Erasure {
         scope,
         tenant_id: Some(uid(&fixture.person.tenant_id)),
         space_id: (scope.kind != ScopeKind::Tenant).then_some(space),
-        cause: ErasureCause::Erasure,
+        cause,
         class: PurgeClass::Hour,
     };
     fixture
@@ -480,4 +491,583 @@ async fn create_entry(fixture: &Fixture, path: &str) -> KnowledgeEntry {
         KnowledgeWriteOutcome::Proposed(_) => None,
     }
     .unwrap()
+}
+
+struct PinOps<'a>(&'a LibraryState, &'a Caller);
+
+impl PinOps<'_> {
+    async fn add(&self, reference: &str, version: Option<i64>) -> Result<Pin, PinError> {
+        self.0
+            .run_write(async |w| add_pin(w, self.1, SPACE, (reference, version), None).await)
+            .await
+    }
+
+    async fn move_to(&self, reference: &str, place: i64) -> Result<Pin, PinError> {
+        self.0
+            .run_write(async |w| move_pin(w, self.1, SPACE, (reference, place), None).await)
+            .await
+    }
+
+    async fn remove(&self, reference: &str) -> Result<(), PinError> {
+        self.0
+            .run_write(async |w| remove_pin(w, self.1, SPACE, reference, None).await)
+            .await
+    }
+
+    async fn list(&self) -> Vec<Pin> {
+        list_pins(self.0, self.1, SPACE, None, page())
+            .await
+            .unwrap()
+            .items
+    }
+}
+
+async fn both(run: impl AsyncFn(&Fixture)) {
+    with_postgres(async |fixture| run(fixture).await).await;
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+}
+
+fn code(error: PinError) -> &'static str {
+    let problem = error.problem();
+    assert!(problem.is_some(), "{error:?}");
+    problem.unwrap().code.code
+}
+
+async fn create_file(fixture: &Fixture, task: &CreatedTask) -> AgentFileStore {
+    let store = register(&fixture.state, &fixture.streams, &fixture.agent, task).await;
+    finish_registration(fixture, task, store).await
+}
+
+#[tokio::test]
+async fn pins_resolve_addresses_by_kind_and_reject_ambiguous_paths() {
+    both(assert_address_grammar).await;
+}
+
+async fn assert_address_grammar(fixture: &Fixture) {
+    fixture.space().await;
+    let pins = PinOps(&fixture.state, &fixture.person);
+    let task = fixture.task("Pinned report").await;
+    let file = create_file(fixture, &task).await;
+    let path = format!("{}/report.bin", task.key);
+    let entry = create_entry(fixture, &path).await;
+    assert_eq!(
+        code(pins.add(&path, None).await.unwrap_err()),
+        "validation.failed"
+    );
+    assert_eq!(
+        code(pins.add(task.task_id.expose(), None).await.unwrap_err()),
+        "pin.not_offered"
+    );
+
+    let address = format!("http://localhost/team/team/files/{path}");
+    let pinned = pins.add(&format!("{address}?v=1"), None).await.unwrap();
+    assert_eq!(
+        (pinned.target.kind, pinned.target.id),
+        (PinTargetKind::File, file.id.clone())
+    );
+    assert_eq!(pinned.version.unwrap().number, 1);
+    assert_version_errors(&pins, &address).await;
+    let knowledge = pins
+        .add(&format!("/team/team/knowledge/{path}"), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (knowledge.place, knowledge.target.kind, knowledge.target.id),
+        (2, PinTargetKind::Entry, entry.id)
+    );
+    assert_eq!(
+        code(pins.add(&entry.key, Some(1)).await.unwrap_err()),
+        "not_found.generic"
+    );
+    assert_eq!(
+        code(
+            pins.add(&format!("/team/team/files/{}", entry.key), None)
+                .await
+                .unwrap_err()
+        ),
+        "not_found.generic"
+    );
+    assert_eq!(
+        code(pins.add("/foreign/team/files/F-1", None).await.unwrap_err()),
+        "not_found.generic"
+    );
+    assert_short_link_policy(fixture, &pins).await;
+}
+
+async fn assert_version_errors(pins: &PinOps<'_>, address: &str) {
+    assert_eq!(
+        code(pins.add(&format!("{address}?v=0"), None).await.unwrap_err()),
+        "validation.failed"
+    );
+    assert_eq!(
+        code(
+            pins.add(&format!("{address}?v=1"), Some(2))
+                .await
+                .unwrap_err()
+        ),
+        "validation.failed"
+    );
+    assert_eq!(
+        code(pins.add(&format!("{address}?v=2"), None).await.unwrap_err()),
+        "not_found.generic"
+    );
+}
+
+async fn assert_short_link_policy(fixture: &Fixture, pins: &PinOps<'_>) {
+    let space = read_space(pins.0, pins.1, SPACE).await.unwrap();
+    let link = space.short_link.unwrap();
+    assert_eq!(
+        code(pins.add(&link, None).await.unwrap_err()),
+        "pin.not_offered"
+    );
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_link",
+            space_id: Some(space.id),
+        })),
+        ..Gates::default()
+    });
+    let denied = PinOps(&denied, pins.1);
+    assert_eq!(
+        code(denied.add(&link, None).await.unwrap_err()),
+        "not_found.generic"
+    );
+}
+
+#[tokio::test]
+async fn pins_skip_erased_namesakes_and_keep_removed_content() {
+    both(assert_namesake_visibility).await;
+}
+
+async fn assert_namesake_visibility(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Repeated report").await;
+    let erased = create_file(fixture, &task).await;
+    let live = create_file(fixture, &task).await;
+    let space = space_id(fixture).await;
+    tombstone(
+        fixture,
+        space,
+        Scope {
+            kind: ScopeKind::File,
+            id: uid(&erased.id),
+        },
+    )
+    .await;
+    let pins = PinOps(&fixture.state, &fixture.person);
+    let pinned = pins
+        .add(&format!("{}/report.bin", task.key), None)
+        .await
+        .unwrap();
+    assert_eq!(pinned.target.id, live.id);
+    let scope = Scope {
+        kind: ScopeKind::Version,
+        id: uid(&live.id),
+    };
+    mark_content(fixture, space, scope, ErasureCause::Removal).await;
+    let again = pins.add(&live.key, None).await.unwrap();
+    assert_eq!(again.pinned_at, pinned.pinned_at);
+    assert_eq!(page_targets(&pins.list().await), [(1, uid(&live.id))]);
+
+    tombstone(fixture, space, scope).await;
+    assert!(pins.list().await.is_empty());
+    assert_eq!(
+        code(pins.add(&live.key, None).await.unwrap_err()),
+        "not_found.generic"
+    );
+    assert!(purge(fixture, &scope, "core.pins", None).await.done);
+}
+
+#[tokio::test]
+async fn pins_move_visible_places_and_emit_one_event_per_change() {
+    both(assert_visible_moves).await;
+}
+
+async fn assert_visible_moves(fixture: &Fixture) {
+    fixture.space().await;
+    let pins = PinOps(&fixture.state, &fixture.person);
+    let entry = create_entry(fixture, "private").await;
+    pins.add(&entry.key, None).await.unwrap();
+    let task = fixture.task("Links and files").await;
+    let file = create_file(fixture, &task).await;
+    let link = fixture
+        .state
+        .run_write(async |w| {
+            let input = NewAgentFileLink::builder()
+                .address(LinkAddress::try_from("https://example.com/report".to_owned()).unwrap())
+                .build();
+            link_agent_file(w, &fixture.agent, target(&task), input).await
+        })
+        .await
+        .unwrap()
+        .file;
+    assert_eq!(pins.add(&file.key, None).await.unwrap().place, 2);
+    let linked = pins.add(&link.key, None).await.unwrap();
+    assert_eq!(
+        (linked.place, linked.target.kind, linked.version.is_none()),
+        (3, PinTargetKind::Link, true)
+    );
+    assert_eq!(
+        code(pins.add(&link.key, Some(1)).await.unwrap_err()),
+        "not_found.generic"
+    );
+
+    assert_filtered_move(fixture, &pins, [&entry.id, &file.id, &link.id]).await;
+    pins.remove(&link.key).await.unwrap();
+    assert_eq!(
+        page_targets(&pins.list().await),
+        [(1, uid(&entry.id)), (2, uid(&file.id))]
+    );
+    pins.remove(&file.id).await.unwrap();
+    assert_eq!(
+        code(pins.remove(&file.id).await.unwrap_err()),
+        "pin.not_pinned"
+    );
+    assert_pin_events(
+        fixture,
+        &[
+            ("pin.added", &entry.id),
+            ("pin.added", &file.id),
+            ("pin.added", &link.id),
+            ("pin.moved", &link.id),
+            ("pin.removed", &link.id),
+            ("pin.removed", &file.id),
+        ],
+    )
+    .await;
+}
+
+async fn assert_filtered_move(
+    fixture: &Fixture,
+    pins: &PinOps<'_>,
+    [entry, file, link]: [&str; 3],
+) {
+    let filtered = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_knowledge",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let visible = PinOps(&filtered, &fixture.person);
+    assert_eq!(
+        code(visible.move_to(link, 3).await.unwrap_err()),
+        "pin.place_out_of_range"
+    );
+    assert_eq!(visible.move_to(link, 1).await.unwrap().place, 1);
+    assert_eq!(visible.move_to(link, 1).await.unwrap().place, 1);
+    assert_eq!(
+        page_targets(&visible.list().await),
+        [(1, uid(link)), (2, uid(file))]
+    );
+    assert_eq!(
+        page_targets(&pins.list().await),
+        [(1, uid(entry)), (2, uid(link)), (3, uid(file))]
+    );
+}
+
+async fn assert_pin_events(fixture: &Fixture, expected: &[(&str, &String)]) {
+    let events = read_events(&fixture.database, Position::START, 1_000)
+        .await
+        .unwrap();
+    let observed: Vec<_> = events
+        .iter()
+        .filter(|event| event.object() == "pin")
+        .map(|event| {
+            let record = event.refs.record.as_ref().unwrap();
+            assert_eq!(record.kind, "pin");
+            assert!(event.refs.space_id.is_some());
+            assert!(record.key.is_none() && record.token.is_none() && event.metadata.is_empty());
+            (event.kind.as_str(), record.id)
+        })
+        .collect();
+    assert_eq!(
+        observed,
+        expected
+            .iter()
+            .map(|(kind, id)| (*kind, uid(id)))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn pins_serialize_concurrent_moves() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        let pins = PinOps(&fixture.state, &fixture.person);
+        let mut ids = Vec::new();
+        for path in ["first", "second", "third"] {
+            let entry = create_entry(fixture, path).await;
+            pins.add(&entry.id, None).await.unwrap();
+            ids.push(entry.id);
+        }
+        let (first, last) = tokio::join!(pins.move_to(&ids[0], 3), pins.move_to(&ids[2], 1));
+        assert_eq!([first.unwrap().place, last.unwrap().place], [3, 1]);
+        assert_eq!(
+            page_targets(&pins.list().await),
+            [(1, uid(&ids[2])), (2, uid(&ids[1])), (3, uid(&ids[0]))]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pins_keep_former_members_attribution_and_follow_record_deletion() {
+    both(assert_pin_cleanup).await;
+}
+
+async fn assert_pin_cleanup(fixture: &Fixture) {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let (member, _) = org_member(
+        state,
+        &TestCallerResolver::default(),
+        owner,
+        "former",
+        &[SPACE],
+    )
+    .await;
+    let pins = PinOps(state, owner);
+    let entry = create_entry(fixture, "cleanup").await;
+    let (task, other) = (
+        fixture.task("Delete file").await,
+        fixture.task("Delete task").await,
+    );
+    let file = create_file(fixture, &task).await;
+    let other_file = create_file(fixture, &other).await;
+    let member_pins = PinOps(state, &member);
+    let refusal = member_pins.add(&entry.key, None).await.unwrap_err();
+    assert_eq!(
+        refusal.to_string(),
+        "Only Owners and Admins of Team can pin."
+    );
+    assert_eq!(code(refusal), "access.role_not_allowed");
+    change_space_member_role(state, owner, SPACE, "former", SpaceRole::Admin)
+        .await
+        .unwrap();
+    let pinned = member_pins.add(&entry.key, None).await.unwrap();
+    pins.add(&file.key, None).await.unwrap();
+    pins.add(&other_file.key, None).await.unwrap();
+    remove_space_member(
+        state,
+        owner,
+        SPACE,
+        "former",
+        RemovalConfirmation::Confirmed,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pins.list().await[0].pinned_by.name, pinned.pinned_by.name);
+    assert_eq!(pins.list().await[0].pinned_by.id, uid(member.person_id()));
+
+    assert_record_deletions(&pins, (&task, &file), (&other, &other_file), &entry).await;
+}
+
+async fn assert_record_deletions(
+    pins: &PinOps<'_>,
+    (task, file): (&CreatedTask, &AgentFileStore),
+    (other, other_file): (&CreatedTask, &AgentFileStore),
+    entry: &KnowledgeEntry,
+) {
+    let (state, owner) = (pins.0, pins.1);
+    state
+        .run_write(async |w| delete_agent_file(w, owner, target(task), &file.key).await)
+        .await
+        .unwrap();
+    assert_eq!(
+        page_targets(&pins.list().await),
+        [(1, uid(&entry.id)), (2, uid(&other_file.id))]
+    );
+    state
+        .run_write(async |w| delete_task(w, owner, target(other)).await)
+        .await
+        .unwrap();
+    assert_eq!(page_targets(&pins.list().await), [(1, uid(&entry.id))]);
+    let input = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::from_reference(entry.key.clone()).unwrap(),
+        1,
+    )
+    .unwrap();
+    state
+        .run_write(async |w| delete_knowledge_entry(w, owner, SPACE, input).await)
+        .await
+        .unwrap();
+    assert!(pins.list().await.is_empty());
+    assert_eq!(
+        code(pins.add(&entry.key, None).await.unwrap_err()),
+        "not_found.generic"
+    );
+}
+
+#[tokio::test]
+async fn pins_writes_and_keyed_replay_respect_archive() {
+    both(assert_archived_replay).await;
+}
+
+async fn assert_archived_replay(fixture: &Fixture) {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let entry = create_entry(fixture, "replay").await;
+    let other = create_entry(fixture, "remove").await;
+    let add = prepare_pin_add(state, owner, SPACE, &entry.key, None)
+        .await
+        .unwrap();
+    let key = pin_key(owner, add, "POST");
+    let call = WriteCall {
+        caller: owner,
+        keyed: Some(&key),
+        operation: WriteOperation::AddPin,
+        target: CallTarget::Space(SPACE),
+    };
+    assert!(matches!(
+        keyed_add(state, &call, &entry.key, add).await.unwrap(),
+        Written::First(())
+    ));
+    let pins = PinOps(state, owner);
+    pins.add(&other.key, None).await.unwrap();
+    assert_keyed_move(state, owner, &entry.key).await;
+    assert_eq!(replay_pin(state, owner, SPACE, add).await.unwrap().place, 2);
+    assert_keyed_remove(state, owner, &other.key).await;
+
+    archive_space(state, owner, SPACE, true).await.unwrap();
+    assert!(
+        matches!(keyed_add(state, &call, &entry.key, add).await.unwrap(), Written::Repeated(outcome) if outcome.status == 201)
+    );
+    assert_eq!(replay_pin(state, owner, SPACE, add).await.unwrap().place, 1);
+    assert_archived_refusals(&pins, &entry.key, &fixture.agent).await;
+}
+
+async fn assert_archived_refusals(pins: &PinOps<'_>, record: &str, agent: &Caller) {
+    let (state, owner) = (pins.0, pins.1);
+    assert_eq!(
+        code(
+            prepare_pin_add(state, owner, SPACE, "missing", None)
+                .await
+                .unwrap_err()
+        ),
+        "space.archived"
+    );
+    assert_eq!(
+        code(
+            prepare_pin_record(state, owner, SPACE, "F-999")
+                .await
+                .unwrap_err()
+        ),
+        "space.archived"
+    );
+    assert_eq!(
+        code(pins.add(record, None).await.unwrap_err()),
+        "space.archived"
+    );
+    assert_eq!(
+        code(pins.move_to(record, 1).await.unwrap_err()),
+        "space.archived"
+    );
+    assert_eq!(
+        code(pins.remove(record).await.unwrap_err()),
+        "space.archived"
+    );
+    assert_eq!(
+        code(PinOps(state, agent).add(record, None).await.unwrap_err()),
+        "caller.person_only"
+    );
+}
+
+async fn keyed_add(
+    state: &LibraryState,
+    call: &WriteCall<'_>,
+    key: &str,
+    ids: PinCallIds,
+) -> anyhow::Result<Written<()>> {
+    write_once(state, call.clone(), async |w| {
+        add_pin(w, call.caller, SPACE, (key, None), Some(ids)).await?;
+        Ok((
+            (),
+            RecordedOutcome::builder()
+                .status(201u16)
+                .result_ids(vec![ids.target_id])
+                .build(),
+        ))
+    })
+    .await
+}
+
+async fn assert_keyed_move(state: &LibraryState, owner: &Caller, record: &str) {
+    let ids = prepare_pin_record(state, owner, SPACE, record)
+        .await
+        .unwrap();
+    let key = pin_key(owner, ids, "POST");
+    let call = WriteCall {
+        caller: owner,
+        keyed: Some(&key),
+        operation: WriteOperation::MovePin,
+        target: CallTarget::Space(SPACE),
+    };
+    for first in [true, false] {
+        let outcome = write_once(state, call.clone(), async |w| {
+            let pin = move_pin(w, owner, SPACE, (record, 2), Some(ids)).await?;
+            assert_eq!(pin.place, 2);
+            Ok::<_, anyhow::Error>((
+                (),
+                RecordedOutcome::builder()
+                    .status(200u16)
+                    .result_ids(vec![ids.target_id])
+                    .build(),
+            ))
+        })
+        .await
+        .unwrap();
+        assert_eq!(matches!(outcome, Written::First(())), first);
+    }
+}
+
+async fn assert_keyed_remove(state: &LibraryState, owner: &Caller, record: &str) {
+    let ids = prepare_pin_record(state, owner, SPACE, record)
+        .await
+        .unwrap();
+    let key = pin_key(owner, ids, "DELETE");
+    let call = WriteCall {
+        caller: owner,
+        keyed: Some(&key),
+        operation: WriteOperation::RemovePin,
+        target: CallTarget::Space(SPACE),
+    };
+    for first in [true, false] {
+        let outcome = write_once(state, call.clone(), async |w| {
+            remove_pin(w, owner, SPACE, record, Some(ids)).await?;
+            Ok::<_, anyhow::Error>((
+                (),
+                RecordedOutcome::builder()
+                    .status(200u16)
+                    .result_ids(vec![])
+                    .build(),
+            ))
+        })
+        .await
+        .unwrap();
+        assert_eq!(matches!(outcome, Written::First(())), first);
+        assert_eq!(
+            prepare_pin_record(state, owner, SPACE, record)
+                .await
+                .unwrap(),
+            ids
+        );
+    }
+    replay_pin_remove(state, owner, SPACE, ids).await.unwrap();
+}
+
+fn pin_key(owner: &Caller, ids: PinCallIds, method: &str) -> KeyedWrite {
+    let call = RouteCall::builder()
+        .method(method)
+        .route("pins")
+        .tenant_id(Some(uid(&owner.tenant_id)))
+        .object_ids(vec![ids.space_id, ids.target_id])
+        .build();
+    KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(uid(owner.person_id())))
+        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string()).unwrap())
+        .digest(RequestDigest::route_only(&call).unwrap())
+        .call(call)
+        .received_at(SystemTime::now())
+        .build()
 }

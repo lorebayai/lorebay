@@ -1039,7 +1039,7 @@ fn call_target(source: PersonRequestSource<'_>) -> CallTarget<'_> {
     }
 }
 
-async fn request_in_space(
+pub(in crate::domain) async fn request_in_space(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     space: &str,

@@ -13,9 +13,17 @@ use crate::{CallerError, SpaceAccessError};
 
 pub use purge::pin_purge_functions;
 pub use read::list_pins;
+pub(super) use replay::authorize_pin_write;
+pub use replay::{
+    check_pin_namespace, prepare_pin_add, prepare_pin_record, replay_pin, replay_pin_remove,
+};
+pub use write::{add_pin, move_pin, remove_pin};
 
 mod purge;
 mod read;
+mod replay;
+mod target;
+mod write;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -70,6 +78,14 @@ pub struct PinPage {
     pub next_cursor: Option<String>,
 }
 
+/// Resolved identities bound to a keyed pin write.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PinCallIds {
+    pub space_id: Uuid,
+    pub target_id: Uuid,
+}
+
 #[derive(Debug, Error)]
 pub enum PinError {
     #[error(transparent)]
@@ -84,8 +100,18 @@ pub enum PinError {
     InvalidCursor,
     #[error("Choose a limit from 1 to 100.")]
     InvalidLimit,
-    #[error("Space not found.")]
+    #[error("{0}")]
+    InvalidTarget(&'static str),
+    #[error("Choose one positive file version.")]
+    InvalidVersion,
+    #[error("Record not found.")]
     NotFound,
+    #[error("Pins hold goals, Knowledge entries, live views, files and links.")]
+    NotOffered,
+    #[error("{target} isn't pinned in {space}.")]
+    NotPinned { target: String, space: String },
+    #[error("{space} has {count} {}; choose a place from 1 to {count}.", if *count == 1 { "pin" } else { "pins" })]
+    PlaceOutOfRange { space: String, count: i64 },
     #[error("Pins are unavailable.")]
     Unsupported,
 }

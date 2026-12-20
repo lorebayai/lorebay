@@ -77,6 +77,18 @@ pub const SPACE_JOIN_CODE_ROTATED: EventKind = EventKind {
     name: "space.join_code_rotated",
     version: 1,
 };
+pub const PIN_ADDED: EventKind = EventKind {
+    name: "pin.added",
+    version: 1,
+};
+pub const PIN_MOVED: EventKind = EventKind {
+    name: "pin.moved",
+    version: 1,
+};
+pub const PIN_REMOVED: EventKind = EventKind {
+    name: "pin.removed",
+    version: 1,
+};
 pub const COMMENT_ADDED: EventKind = EventKind {
     name: "comment.added",
     version: 1,
@@ -310,6 +322,9 @@ const CORE_KINDS: &[EventKind] = &[
     MEMBER_JOINED,
     AGENT_REMOVED,
     SPACE_JOIN_CODE_ROTATED,
+    PIN_ADDED,
+    PIN_MOVED,
+    PIN_REMOVED,
     COMMENT_ADDED,
     COMMENT_DELETED,
     COMMENT_EDITED,
@@ -386,6 +401,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
+        WriteOperation::AddPin => "AddPin",
+        WriteOperation::MovePin => "MovePin",
+        WriteOperation::RemovePin => "RemovePin",
         WriteOperation::AddComment => "AddComment",
         WriteOperation::AddExportContents => "AddExportContents",
         WriteOperation::AddMember => "AddMember",
@@ -489,6 +507,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::RecordSpaceContextDelivery => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
+        WriteOperation::AddPin => Some(PIN_ADDED),
+        WriteOperation::MovePin => Some(PIN_MOVED),
+        WriteOperation::RemovePin => Some(PIN_REMOVED),
         WriteOperation::AddComment => Some(COMMENT_ADDED),
         WriteOperation::AddMember => Some(MEMBER_ADDED),
         WriteOperation::AddPerson => Some(PERSON_ADDED),
@@ -647,6 +668,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         WriteOperation::DeclineAgent => Some(MEMBER_REMOVED),
         WriteOperation::AcceptTask
         | WriteOperation::AddCheckpoint
+        | WriteOperation::AddPin
+        | WriteOperation::MovePin
+        | WriteOperation::RemovePin
         | WriteOperation::AddComment
         | WriteOperation::AddMember
         | WriteOperation::AddPerson

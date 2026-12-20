@@ -251,6 +251,9 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         AcceptTask
         | AddCheckpoint
         | AddComment
+        | AddPin
+        | MovePin
+        | RemovePin
         | AddMember
         | AddRequestReminders
         | AnswerRequest

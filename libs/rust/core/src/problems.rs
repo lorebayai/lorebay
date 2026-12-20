@@ -167,6 +167,19 @@ impl PinError {
             Self::Database(_) | Self::Internal(_) => return None,
             Self::InvalidCursor => join_validation("cursor", "invalid", detail),
             Self::InvalidLimit => join_validation("limit", "invalid", detail),
+            Self::InvalidTarget(_) => join_validation("target", "invalid", detail),
+            Self::InvalidVersion => join_validation("version", "invalid", detail),
+            Self::NotOffered => refusal("pin.not_offered", 422, "Pin not offered", 2, detail),
+            Self::NotPinned { .. } => {
+                refusal("pin.not_pinned", 409, "Record not pinned", 1, detail)
+            }
+            Self::PlaceOutOfRange { .. } => refusal(
+                "pin.place_out_of_range",
+                422,
+                "Pin place out of range",
+                2,
+                detail,
+            ),
             Self::NotFound => refusal("not_found.generic", 404, "Not found", 4, detail),
             Self::Unsupported => lorebay_http::feature_unsupported("pins"),
         })
@@ -187,7 +200,9 @@ impl SpaceAccessError {
             Self::NotFound | Self::Tenant(crate::TenantError::NotFound) => {
                 ("not_found.generic", 404, "Not found", 4)
             }
-            Self::PermissionRequired => (self.code(), 403, "Role not allowed", 1),
+            Self::PermissionRequired | Self::PinRoleRequired { .. } => {
+                (self.code(), 403, "Role not allowed", 1)
+            }
             Self::SponsorRemoved(_) => (self.code(), 403, "Agent membership refused", 1),
             Self::StalePlan => {
                 let mut problem = server_timeout();

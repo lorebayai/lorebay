@@ -4,10 +4,10 @@ use lorebay_core::{
     Caller, CommentError, CommentRecordRef, CommentTarget, CreatedTask, NewCheckpoint, NewTenant,
     PersonDetails, PersonGrantChanges, PersonalContextAccess, RemovalConfirmation, SpaceRole,
     SpaceRoleCapInput, TaskInclude, TaskRead, TenantDetails, TenantKind, add_checkpoint,
-    add_person, add_space_member, change_person_grants, change_space_member_role,
+    add_person, add_pin, add_space_member, change_person_grants, change_space_member_role,
     change_space_role_cap, create_tenant, delete_agent_file, delete_task, delete_tenant,
-    get_personal_context, list_comments, list_namespace_tasks, person_by_id, read_task,
-    tenants_by_id,
+    get_personal_context, list_comments, list_namespace_tasks, list_pins, move_pin, person_by_id,
+    read_task, remove_pin, tenants_by_id,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
@@ -62,6 +62,7 @@ async fn isolation(fixture: &Fixture) {
     let file = register(&fixture.state, &fixture.streams, &agent, &task).await;
     let completed = complete_registered_file(&fixture.state, &fixture.streams, &agent, &file).await;
     assert_eq!(completed.agent_file.id, file.id);
+    assert_foreign_pins(fixture, &other, &file.id).await;
     assert_foreign_deletes(fixture, &task, &file.key).await;
     let before = read_task(
         &fixture.state,
@@ -81,6 +82,38 @@ async fn isolation(fixture: &Fixture) {
         .unwrap();
     assert_same_space_personal_context_isolation(fixture).await;
     assert_other_tenant_survives(fixture, other, &task, before).await;
+}
+
+async fn assert_foreign_pins(fixture: &Fixture, other: &Caller, record: &str) {
+    let (state, caller) = (&fixture.state, &fixture.person);
+    state
+        .run_write(async |w| add_pin(w, other, SPACE, (record, None), None).await)
+        .await
+        .unwrap();
+    let add = state
+        .run_write(async |w| add_pin(w, caller, SPACE, (record, None), None).await)
+        .await
+        .unwrap_err();
+    let moved = state
+        .run_write(async |w| move_pin(w, caller, SPACE, (record, 1), None).await)
+        .await
+        .unwrap_err();
+    let removed = state
+        .run_write(async |w| remove_pin(w, caller, SPACE, record, None).await)
+        .await
+        .unwrap_err();
+    for error in [add, moved, removed] {
+        assert_eq!(error.problem().unwrap().code.code, "not_found.generic");
+    }
+    let foreign = list_pins(state, other, SPACE, None, page()).await.unwrap();
+    assert_eq!(foreign.items[0].target.id, record);
+    assert_eq!(
+        list_pins(state, caller, SPACE, None, page())
+            .await
+            .unwrap()
+            .count,
+        0
+    );
 }
 
 async fn assert_comment_thread_not_found(fixture: &Fixture, task: &CreatedTask) {

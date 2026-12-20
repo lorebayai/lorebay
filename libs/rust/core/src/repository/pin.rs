@@ -1,3 +1,5 @@
+use std::cmp::{max, min};
+
 use chrono::Utc;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, StorageError, covering_tombstones};
 use sea_orm::sea_query::{Alias, CaseStatement, Expr, ExprTrait, OnConflict, Query};
@@ -73,6 +75,36 @@ impl PinLockRepository<'_> {
 pub(crate) struct PinRepository<'a>(pub &'a DatabaseTransaction);
 
 impl PinRepository<'_> {
+    pub async fn by_target(
+        &self,
+        space: Uuid,
+        kind: &str,
+        target: Uuid,
+    ) -> Result<Option<pin::Model>, DbErr> {
+        pin::Entity::find()
+            .filter(pin::Column::SpaceId.eq(space))
+            .filter(pin::Column::TargetKind.eq(kind))
+            .filter(pin::Column::TargetId.eq(target))
+            .one(self.0)
+            .await
+    }
+
+    pub async fn by_id(&self, space: Uuid, id: Uuid) -> Result<Option<pin::Model>, DbErr> {
+        pin::Entity::find_by_id(id)
+            .filter(pin::Column::SpaceId.eq(space))
+            .one(self.0)
+            .await
+    }
+
+    pub async fn insert(&self, model: pin::ActiveModel) -> Result<pin::Model, DbErr> {
+        pin::Entity::insert(model).exec_with_returning(self.0).await
+    }
+
+    pub async fn delete_and_compact(&self, row: &pin::Model) -> Result<(), DbErr> {
+        self.delete_matching(row.space_id, Expr::col(pin::Column::Id).eq(row.id))
+            .await
+    }
+
     pub async fn delete_for_file(&self, space: Uuid, id: Uuid) -> Result<(), DbErr> {
         use pin::Column::{TargetId, TargetKind};
         self.delete_matching(
@@ -162,12 +194,12 @@ impl PinRepository<'_> {
             return Ok(1);
         }
         // The tombstone hides this pin while it advances toward the tail across steps.
-        self.move_hidden_pin(&pin, pin.place + SHIFT_ROWS - 1, high)
+        self.shift_place(&pin, pin.place + SHIFT_ROWS - 1, high)
             .await?;
         Ok(0)
     }
 
-    async fn max_place(&self, space: Uuid) -> Result<Option<i64>, DbErr> {
+    pub async fn max_place(&self, space: Uuid) -> Result<Option<i64>, DbErr> {
         use pin::Column::{Place, SpaceId};
         pin::Entity::find()
             .filter(SpaceId.eq(space))
@@ -179,11 +211,16 @@ impl PinRepository<'_> {
             .await
     }
 
-    async fn move_hidden_pin(&self, pin: &pin::Model, end: i64, high: i64) -> Result<(), DbErr> {
+    pub async fn move_place(&self, pin: &pin::Model, end: i64) -> Result<(), DbErr> {
+        let high = self.max_place(pin.space_id).await?.unwrap_or(pin.place);
+        self.shift_place(pin, end, high).await
+    }
+
+    async fn shift_place(&self, pin: &pin::Model, end: i64, high: i64) -> Result<(), DbErr> {
         use pin::Column::{Id, Place, SpaceId, UpdatedAt};
         pin::Entity::update_many()
             .filter(SpaceId.eq(pin.space_id))
-            .filter(Place.between(pin.place, end))
+            .filter(Place.between(min(pin.place, end), max(pin.place, end)))
             .col_expr(Place, Expr::col(Place).add(high))
             .exec(self.0)
             .await?;
@@ -194,7 +231,11 @@ impl PinRepository<'_> {
                 Place,
                 CaseStatement::new()
                     .case(Id.eq(pin.id), end)
-                    .finally(Expr::col(Place).sub(high + 1))
+                    .finally(Expr::col(Place).sub(if end > pin.place {
+                        high + 1
+                    } else {
+                        high - 1
+                    }))
                     .into(),
             )
             .col_expr(UpdatedAt, Expr::val(Utc::now()))

@@ -648,6 +648,9 @@ macro_rules! __archived_write_cases {
         $crate::__archived_write_cases! {
             AcceptTask => Refused(Case("archived_accept_task")),
             AddCheckpoint => Refused(Case("archived_add_checkpoint")),
+            AddPin => Refused(Library("pins_writes_and_keyed_replay_respect_archive")),
+            MovePin => Refused(Library("pins_writes_and_keyed_replay_respect_archive")),
+            RemovePin => Refused(Library("pins_writes_and_keyed_replay_respect_archive")),
             AddComment => Refused(Case("archived_AddComment")),
             AddExportContents => Allowed(Library("create_export_saves_space_zip_for_owner")),
             AddMember => Refused(Case("archived_AddMember")),
