@@ -357,6 +357,9 @@ async fn apply_departure_with_reasons(
     withdraw_departure_requests(write.transaction(), &rows, input, actor, space_reasons).await?;
     end_memberships(write, tenant, input, &rows.members).await?;
     if input.membership == AgentMembershipEffect::Remove && !rows.members.is_empty() {
+        if input.cause != "agent_removed" {
+            record_agent_exits(write, tenant, &input.cause, &rows.members);
+        }
         withdraw_departing_host_joins(write, tenant, &rows, input, actor).await?;
     }
     Ok(counts)
@@ -543,18 +546,20 @@ pub async fn end_sponsored_agent_work(
         now: super::time::now_millis()?,
         membership: scope.1,
     };
-    let removed: Vec<_> = rows
-        .members
+    Ok(apply_departure(write, tenant, &input, rows).await?)
+}
+
+fn record_agent_exits(write: &mut Write<'_>, tenant: &str, cause: &str, members: &[member::Model]) {
+    let operation = write
+        .current_operation()
+        .unwrap_or(WriteOperation::RemoveMember);
+    for (agent, space) in members
         .iter()
-        .filter(|row| scope.1 == AgentMembershipEffect::Remove && row.state == "active")
+        .filter(|row| row.state == "active")
         .filter_map(|row| Some((row.agent_id?, row.space_id)))
-        .collect();
-    let effects = apply_departure(write, tenant, &input, rows).await?;
-    for (agent, space) in removed {
+    {
         write.record_kind_metadata(
-            write
-                .current_operation()
-                .unwrap_or(WriteOperation::RemoveMember),
+            operation,
             AGENT_REMOVED,
             tenant,
             (
@@ -563,7 +568,6 @@ pub async fn end_sponsored_agent_work(
             ),
         );
     }
-    Ok(effects)
 }
 
 fn departure_metadata(cause: &str, before: &str) -> BTreeMap<String, Value> {

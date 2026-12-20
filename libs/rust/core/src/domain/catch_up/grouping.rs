@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use chrono::Duration;
 use lorebay_types::sha256_hex;
-use sea_orm::sea_query::{Alias, Expr, Func, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend,
     DbErr, EntityTrait, QueryFilter,
@@ -50,6 +50,7 @@ pub(super) async fn assign(
     tx: &DatabaseTransaction,
     change: &indexed_change::Model,
     (kind, anchor): Anchor,
+    aliases: &mut BTreeSet<CardKey>,
 ) -> Result<Uuid, DbErr> {
     use card::Column as C;
     let at = change.event_time;
@@ -96,6 +97,7 @@ pub(super) async fn assign(
         .filter(|id| *id != survivor)
         .collect();
     if !absorbed.is_empty() {
+        aliases.extend(absorbed.iter().map(|&id| (instance, id)));
         card::Entity::update_many()
             .filter(C::InstanceNumber.eq(instance))
             .filter(
@@ -108,4 +110,40 @@ pub(super) async fn assign(
             .await?;
     }
     Ok(survivor)
+}
+
+pub(super) type CardKey = (i64, Uuid);
+
+pub(super) fn pair((instance, id): CardKey) -> Expr {
+    Expr::tuple([Expr::val(instance), Expr::val(id)])
+}
+
+pub(super) fn card_key() -> Expr {
+    Expr::tuple([card::Column::InstanceNumber, card::Column::Id].map(Expr::col))
+}
+
+pub(super) async fn remove_empty_cards(
+    tx: &DatabaseTransaction,
+    cards: BTreeSet<CardKey>,
+) -> Result<(), DbErr> {
+    use card::Column as C;
+    use indexed_change::Column as I;
+    let owned = Query::select()
+        .expr(Expr::val(1))
+        .from(indexed_change::Entity)
+        .and_where(Expr::col(I::CardId).eq(Expr::col((card::Entity, C::Id))))
+        .and_where(
+            Expr::col((indexed_change::Entity, I::InstanceNumber))
+                .eq(Expr::col((card::Entity, C::InstanceNumber))),
+        )
+        .to_owned();
+    let cards: Vec<_> = cards.into_iter().collect();
+    for batch in cards.chunks(250) {
+        card::Entity::delete_many()
+            .filter(card_key().is_in(batch.iter().copied().map(pair)))
+            .filter(Expr::exists(owned.clone()).not())
+            .exec(tx)
+            .await?;
+    }
+    Ok(())
 }

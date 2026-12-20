@@ -1,4 +1,4 @@
-use crate::space_hold::hold_for_review;
+use anyhow::Context;
 use futures_util::future::try_join_all;
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
@@ -35,9 +35,10 @@ use uuid::Uuid;
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
     Fixture, Gates, Pause, Records, SPACE, admit_agent, complete, page, put, register, target,
-    wait_for_database_lock_waiters, with_postgres, with_sqlite,
+    wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
+use crate::space_hold::hold_for_review;
 
 pub(crate) async fn cross_tenant_pass(fixture: &Fixture, other: &Caller) -> anyhow::Result<()> {
     let protected = proposal(fixture, other, "Protected request").await?;
@@ -2102,6 +2103,7 @@ async fn remaining_owner_keeps_ownership(
         .run_write(async |write| remove_person_as(write, carol, &carol.person_id).await)
         .await?;
     assert!(left.left);
+    assert_voluntary_departure(fixture, &left.id).await?;
     assert_eq!(role(fixture, bob).await?, Some(SpaceRole::Owner));
     assert_eq!(role(fixture, &dave).await?, Some(SpaceRole::Admin));
     assert_eq!(role(fixture, &taker).await?, None);
@@ -2117,6 +2119,31 @@ async fn remaining_owner_keeps_ownership(
         passed.details.assignments.last().unwrap().cause,
         "person_left"
     );
+    Ok(())
+}
+
+async fn assert_voluntary_departure(fixture: &Fixture, person: &str) -> anyhow::Result<()> {
+    let person = Uuid::parse_str(person)?;
+    let departure = |event: &Event| {
+        event
+            .refs
+            .record
+            .as_ref()
+            .is_some_and(|record| record.id == person)
+            && matches!(
+                event.kind.as_str(),
+                "member.left" | "member.removed" | "person.removed"
+            )
+    };
+    let events = wait_for_events(&fixture.database, 2, departure).await?;
+    let moments: Vec<_> = events.iter().filter(|event| departure(event)).collect();
+    let [space, tenant] = moments.as_slice() else {
+        anyhow::bail!("one space departure and one tenant departure");
+    };
+    assert_eq!(space.kind, "member.left");
+    assert!(space.refs.space_id.is_some() && space.recipients.is_empty());
+    assert_eq!(tenant.kind, "person.removed");
+    assert_eq!(tenant.recipients, [person]);
     Ok(())
 }
 
@@ -4321,14 +4348,37 @@ async fn assert_pending_result_arrival_delete_task(
     bob: &Caller,
     carol: &Caller,
 ) -> anyhow::Result<()> {
-    let tx = fixture.database.begin().await?;
-    fixture
+    let tx = fixture.runtime.begin_write().await?;
+    let outcome = fixture
         .state
         .run_write_in_transaction(&tx, async |write| {
             pending_result_arrival_delete_in_tx(write, &fixture.person, bob, carol).await
         })
         .await?;
-    tx.commit().await?;
+    fixture
+        .state
+        .finish_write_with_erasures(
+            tx,
+            &outcome.records,
+            &outcome.erasure_records,
+            outcome.rate_limit_reservation,
+        )
+        .await?;
+    let space = outcome.value;
+    let matches = |event: &lorebay_core::Event| {
+        event.kind == "task.finished" && event.refs.space_id == Some(space)
+    };
+    let events = wait_for_events(&fixture.database, 1, matches).await?;
+    let finished = events
+        .iter()
+        .find(|event| matches(event))
+        .context("result delivery")?;
+    assert_eq!(finished.refs.version, Some(1));
+    Uuid::parse_str(
+        finished.metadata["version_id"]
+            .as_str()
+            .context("delivered result ID")?,
+    )?;
     assert!(
         list_arrivals(&fixture.state, &fixture.agent, None)
             .await?
@@ -4343,7 +4393,7 @@ async fn pending_result_arrival_delete_in_tx(
     owner: &Caller,
     bob: &Caller,
     carol: &Caller,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Uuid> {
     let space = create_space_as_owner_in(
         write,
         owner,
@@ -4379,7 +4429,7 @@ async fn pending_result_arrival_delete_in_tx(
     change_space_member_role_in(write, owner, &space.slug, ("bob", None), SpaceRole::Viewer)
         .await?;
     delete_task(write, owner, target(&delivered)).await?;
-    Ok(())
+    Ok(Uuid::parse_str(&space.id)?)
 }
 
 async fn finish_task_and_ask_review(

@@ -136,7 +136,7 @@ pub(super) async fn promote_draft_to_done(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &space_task::Model,
-) -> Result<(), TaskError> {
+) -> Result<Uuid, TaskError> {
     let headline = task
         .result_headline
         .clone()
@@ -180,7 +180,7 @@ pub(super) async fn promote_draft_to_done(
             .id
     };
     snapshot_deliverables(transaction, task, result_id, created_at).await?;
-    Ok(())
+    Ok(result_id)
 }
 
 pub(super) async fn delete_results_for_task(

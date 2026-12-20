@@ -9,7 +9,7 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, Func, Query, SelectStatement};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    QueryOrder, QuerySelect, Select,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -19,12 +19,19 @@ use crate::entity::{
     last_look as look, seen_change as seen,
 };
 
-use super::grouping::lock_anchors;
+use super::grouping::{CardKey, card_key, lock_anchors, pair, remove_empty_cards};
 use super::mapping::anchor;
 
 const STEP_ROWS: u64 = 250;
 
-struct CatchUpPurge(ScopeKind, ErasureCause);
+#[derive(Clone, Copy)]
+enum Table {
+    Changes,
+    Look,
+    Seen,
+}
+
+struct CatchUpPurge(ScopeKind, ErasureCause, Table);
 
 /// Removes change rows and their reader state using keys kept in the index.
 pub fn catch_up_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
@@ -38,13 +45,27 @@ pub fn catch_up_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     .into_iter()
     .flat_map(|kind| [ErasureCause::Deletion, ErasureCause::Erasure].map(|cause| (kind, cause)))
     .chain([(ScopeKind::Account, ErasureCause::Deletion)])
-    .map(|(kind, cause)| Arc::new(CatchUpPurge(kind, cause)) as Arc<dyn PurgeFunction>)
+    .flat_map(|(kind, cause)| {
+        [Table::Seen, Table::Look, Table::Changes]
+            .into_iter()
+            .filter(move |table| match table {
+                Table::Seen => true,
+                Table::Look => kind != ScopeKind::Version,
+                Table::Changes => kind != ScopeKind::Account,
+            })
+            .map(move |table| Arc::new(CatchUpPurge(kind, cause, table)) as Arc<dyn PurgeFunction>)
+    })
     .collect()
 }
 
 impl PurgeFunction for CatchUpPurge {
     fn name(&self) -> &'static str {
-        "catch_up.rows"
+        // Storage completes all claims for a function before moving to the next name.
+        match self.2 {
+            Table::Seen => "catch_up.1_seen",
+            Table::Look => "catch_up.2_look",
+            Table::Changes => "catch_up.3_changes",
+        }
     }
     fn scope_kind(&self) -> ScopeKind {
         self.0
@@ -55,13 +76,12 @@ impl PurgeFunction for CatchUpPurge {
 
     fn split<'a>(
         &'a self,
-        _tx: &'a DatabaseTransaction,
-        _scope: &'a Scope,
-        _after: Option<&'a str>,
-        _limit: u64,
+        tx: &'a DatabaseTransaction,
+        scope: &'a Scope,
+        after: Option<&'a str>,
+        limit: u64,
     ) -> BoxFuture<'a, Result<Vec<KeyRange>, StorageError>> {
-        // A split must not let the change phase erase the keys still needed by the seen phase.
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async move { split(tx, scope, self.2, after, limit).await })
     }
 
     fn purge<'a>(
@@ -69,7 +89,17 @@ impl PurgeFunction for CatchUpPurge {
         tx: &'a DatabaseTransaction,
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
-        Box::pin(async move { purge(tx, request.scope, request.from).await })
+        Box::pin(async move {
+            let removed = match self.2 {
+                Table::Seen => remove_marks(tx, seen_marks(request.scope), request).await?,
+                Table::Look => remove_marks(tx, last_looks(request.scope), request).await?,
+                Table::Changes => remove_changes(tx, request).await?,
+            };
+            Ok(PurgeStep::builder()
+                .done(removed.is_none())
+                .last_key(removed)
+                .build())
+        })
     }
 
     fn replay<'a>(
@@ -81,76 +111,99 @@ impl PurgeFunction for CatchUpPurge {
     }
 }
 
-async fn purge(
+async fn split(
     tx: &DatabaseTransaction,
     scope: &Scope,
+    table: Table,
     after: Option<&str>,
-) -> Result<PurgeStep, StorageError> {
-    use look::Column as L;
-    use seen::Column as S;
-    let (phase, key) = after
-        .and_then(|cursor| cursor.split_once(':'))
-        .unwrap_or(("1", ""));
-    if phase == "1" {
-        let (filter, columns) = match scope.kind {
-            ScopeKind::Account => (
-                S::AccountId.eq(scope.id),
-                [S::TenantId, S::PersonId, S::ChangeId],
-            ),
-            ScopeKind::Tenant => (
-                S::TenantId.eq(scope.id),
-                [S::TenantId, S::PersonId, S::ChangeId],
-            ),
-            ScopeKind::Space => (
-                S::SpaceId.eq(scope.id),
-                [S::ChangeId, S::TenantId, S::PersonId],
-            ),
-            _ => (
-                S::ChangeId.in_subquery(
-                    Query::select()
-                        .from(change::Entity)
-                        .column(change::Column::ChangeId)
-                        .cond_where(change_scope(scope))
-                        .to_owned(),
-                ),
-                [S::ChangeId, S::TenantId, S::PersonId],
-            ),
-        };
-        if let Some(key) = remove_marks::<seen::Entity>(tx, columns, filter.into(), key).await? {
-            return Ok(step(Some(format!("1:{key}"))));
-        }
+    limit: u64,
+) -> Result<Vec<KeyRange>, StorageError> {
+    let extra = limit.saturating_sub(1);
+    let bounds = match table {
+        Table::Seen => seen_marks(scope).boundary(tx, after, extra).await?,
+        Table::Look => last_looks(scope).boundary(tx, after, extra).await?,
+        Table::Changes => changes_in_range(scope, after, None)?
+            .offset(extra)
+            .limit(2)
+            .select_only()
+            .columns([change::Column::InstanceNumber, change::Column::ChangeId])
+            .into_tuple::<CardKey>()
+            .all(tx)
+            .await
+            .map_err(anyhow::Error::from)?
+            .into_iter()
+            .map(change_cursor)
+            .collect(),
+    };
+    if bounds.len() < 2 && after.is_none() {
+        return Ok(Vec::new());
     }
-    if phase <= "2" && scope.kind != ScopeKind::Version {
-        let filter = match scope.kind {
-            ScopeKind::Account => Condition::all().add(L::AccountId.eq(scope.id)),
-            ScopeKind::Tenant => Condition::all().add(L::TenantId.eq(scope.id)),
-            ScopeKind::Space => Condition::all().add(L::SpaceId.eq(scope.id)),
-            _ => Condition::any()
-                .add(L::ObjectId.eq(scope.id))
-                .add(L::OutermostId.eq(scope.id)),
-        };
-        let cursor = if phase == "2" { key } else { "" };
-        let columns = if matches!(scope.kind, ScopeKind::Tenant | ScopeKind::Account) {
-            [L::TenantId, L::PersonId, L::ObjectId]
-        } else {
-            [L::ObjectId, L::TenantId, L::PersonId]
-        };
-        if let Some(key) = remove_marks::<look::Entity>(tx, columns, filter, cursor).await? {
-            return Ok(step(Some(format!("2:{key}"))));
-        }
-    }
-    if scope.kind == ScopeKind::Account {
-        return Ok(step(None));
-    }
-    let removed = remove_changes(tx, scope, if phase == "3" { key } else { "" }).await?;
-    Ok(step(removed))
+    Ok(vec![KeyRange {
+        from: after.map(str::to_owned),
+        to: (bounds.len() == 2).then(|| bounds[0].clone()),
+    }])
 }
 
-fn step(key: Option<String>) -> PurgeStep {
-    PurgeStep::builder()
-        .done(key.is_none())
-        .last_key(key)
-        .build()
+struct Marks<E: EntityTrait> {
+    columns: [E::Column; 3],
+    filter: Condition,
+}
+
+fn seen_marks(scope: &Scope) -> Marks<seen::Entity> {
+    use seen::Column as S;
+    let (filter, columns) = match scope.kind {
+        ScopeKind::Account => (
+            S::AccountId.eq(scope.id),
+            [S::TenantId, S::PersonId, S::ChangeId],
+        ),
+        ScopeKind::Tenant => (
+            S::TenantId.eq(scope.id),
+            [S::TenantId, S::PersonId, S::ChangeId],
+        ),
+        ScopeKind::Space => (
+            S::SpaceId.eq(scope.id),
+            [S::ChangeId, S::TenantId, S::PersonId],
+        ),
+        _ => (
+            S::ChangeId.in_subquery(
+                Query::select()
+                    .from(change::Entity)
+                    .column(change::Column::ChangeId)
+                    .cond_where(change_scope(scope))
+                    .to_owned(),
+            ),
+            [S::ChangeId, S::TenantId, S::PersonId],
+        ),
+    };
+    Marks {
+        columns,
+        filter: filter.into(),
+    }
+}
+
+fn last_looks(scope: &Scope) -> Marks<look::Entity> {
+    use look::Column as L;
+    let (filter, columns) = match scope.kind {
+        ScopeKind::Account => (
+            L::AccountId.eq(scope.id).into(),
+            [L::TenantId, L::PersonId, L::ObjectId],
+        ),
+        ScopeKind::Tenant => (
+            L::TenantId.eq(scope.id).into(),
+            [L::TenantId, L::PersonId, L::ObjectId],
+        ),
+        ScopeKind::Space => (
+            L::SpaceId.eq(scope.id).into(),
+            [L::ObjectId, L::TenantId, L::PersonId],
+        ),
+        _ => (
+            Condition::any()
+                .add(L::ObjectId.eq(scope.id))
+                .add(L::OutermostId.eq(scope.id)),
+            [L::ObjectId, L::TenantId, L::PersonId],
+        ),
+    };
+    Marks { columns, filter }
 }
 
 fn change_scope(scope: &Scope) -> Condition {
@@ -173,44 +226,92 @@ fn change_scope(scope: &Scope) -> Condition {
     )
 }
 
+type MarkKey = (Uuid, Uuid, Uuid);
+
+impl<E: EntityTrait> Marks<E> {
+    fn key(&self) -> Expr {
+        Expr::tuple(self.columns.map(Expr::col))
+    }
+
+    fn ranged(&self, from: Option<&str>, to: Option<&str>) -> Result<Select<E>, StorageError> {
+        let [first, second, third] = self.columns;
+        let query = E::find()
+            .select_only()
+            .columns(self.columns)
+            .filter(self.filter.clone())
+            .order_by_asc(first)
+            .order_by_asc(second)
+            .order_by_asc(third);
+        range(query, self.key(), from, to, |cursor| {
+            parse_mark(cursor).map(mark_values)
+        })
+    }
+
+    async fn boundary(
+        &self,
+        tx: &DatabaseTransaction,
+        after: Option<&str>,
+        offset: u64,
+    ) -> Result<Vec<String>, StorageError> {
+        Ok(self
+            .ranged(after, None)?
+            .offset(offset)
+            .limit(2)
+            .into_tuple::<MarkKey>()
+            .all(tx)
+            .await
+            .map_err(anyhow::Error::from)?
+            .into_iter()
+            .map(mark_cursor)
+            .collect())
+    }
+}
+
+fn mark_values((first, second, third): MarkKey) -> Expr {
+    Expr::tuple([first, second, third].map(Expr::val))
+}
+
+fn mark_cursor((first, second, third): MarkKey) -> String {
+    format!("{first}:{second}:{third}")
+}
+
+fn range<E: EntityTrait>(
+    mut query: Select<E>,
+    key: Expr,
+    from: Option<&str>,
+    to: Option<&str>,
+    parse: impl Fn(&str) -> Result<Expr, StorageError>,
+) -> Result<Select<E>, StorageError> {
+    if let Some(from) = from {
+        query = query.filter(key.clone().gt(parse(from)?));
+    }
+    if let Some(to) = to {
+        query = query.filter(key.lte(parse(to)?));
+    }
+    Ok(query)
+}
+
 async fn remove_marks<E: EntityTrait>(
     tx: &DatabaseTransaction,
-    [key, tenant, person]: [E::Column; 3],
-    filter: Condition,
-    cursor: &str,
+    marks: Marks<E>,
+    request: &PurgeRequest<'_>,
 ) -> Result<Option<String>, StorageError> {
-    let columns = || Expr::tuple([key, tenant, person].map(Expr::col));
-    let mut query = E::find()
-        .select_only()
-        .columns([key, tenant, person])
-        .filter(filter);
-    if !cursor.is_empty() {
-        let (key, tenant, person) = parse_mark(cursor)?;
-        query = query.filter(columns().gt(Expr::tuple([key, tenant, person].map(Expr::val))));
-    }
-    let rows = query
-        .order_by_asc(key)
-        .order_by_asc(tenant)
-        .order_by_asc(person)
+    let rows = marks
+        .ranged(request.from, request.to)?
         .limit(STEP_ROWS)
-        .into_tuple::<(Uuid, Uuid, Uuid)>()
+        .into_tuple::<MarkKey>()
         .all(tx)
         .await
         .map_err(anyhow::Error::from)?;
-    let Some((id, tenant_id, person_id)) = rows.last() else {
+    let Some(&last) = rows.last() else {
         return Ok(None);
     };
     E::delete_many()
-        .filter(
-            columns().is_in(
-                rows.iter()
-                    .map(|&(id, tenant, person)| Expr::tuple([id, tenant, person].map(Expr::val))),
-            ),
-        )
+        .filter(marks.key().is_in(rows.into_iter().map(mark_values)))
         .exec(tx)
         .await
         .map_err(anyhow::Error::from)?;
-    Ok(Some(format!("{id}:{tenant_id}:{person_id}")))
+    Ok(Some(mark_cursor(last)))
 }
 
 fn parse_mark(cursor: &str) -> Result<(Uuid, Uuid, Uuid), StorageError> {
@@ -224,24 +325,39 @@ fn parse_mark(cursor: &str) -> Result<(Uuid, Uuid, Uuid), StorageError> {
     ))
 }
 
-async fn remove_changes(
-    tx: &DatabaseTransaction,
-    scope: &Scope,
-    cursor: &str,
-) -> Result<Option<String>, StorageError> {
+fn change_key() -> Expr {
     use change::Column as C;
-    let columns = || Expr::tuple([C::InstanceNumber, C::ChangeId].map(Expr::col));
-    let mut query = change::Entity::find().filter(change_scope(scope));
-    if !cursor.is_empty() {
+    Expr::tuple([C::InstanceNumber, C::ChangeId].map(Expr::col))
+}
+
+fn changes_in_range(
+    scope: &Scope,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<Select<change::Entity>, StorageError> {
+    use change::Column as C;
+    let query = change::Entity::find()
+        .filter(change_scope(scope))
+        .order_by_asc(C::InstanceNumber)
+        .order_by_asc(C::ChangeId);
+    range(query, change_key(), from, to, |cursor| {
         let (instance, id) = cursor.split_once(':').ok_or(StorageError::Corrupt)?;
-        query = query.filter(columns().gt(pair((
+        Ok(pair((
             instance.parse().map_err(|_| StorageError::Corrupt)?,
             id.parse().map_err(|_| StorageError::Corrupt)?,
-        ))));
-    }
-    let rows = query
-        .order_by_asc(C::InstanceNumber)
-        .order_by_asc(C::ChangeId)
+        )))
+    })
+}
+
+fn change_cursor((instance, change): CardKey) -> String {
+    format!("{instance:020}:{change}")
+}
+
+async fn remove_changes(
+    tx: &DatabaseTransaction,
+    request: &PurgeRequest<'_>,
+) -> Result<Option<String>, StorageError> {
+    let rows = changes_in_range(request.scope, request.from, request.to)?
         .limit(STEP_ROWS)
         .all(tx)
         .await
@@ -254,7 +370,7 @@ async fn remove_changes(
         .map_err(anyhow::Error::from)?;
     change::Entity::delete_many()
         .filter(
-            columns().is_in(
+            change_key().is_in(
                 rows.iter()
                     .map(|row| pair((row.instance_number, row.change_id))),
             ),
@@ -270,20 +386,7 @@ async fn remove_changes(
     )
     .await
     .map_err(anyhow::Error::from)?;
-    Ok(Some(format!(
-        "3:{:020}:{}",
-        last.instance_number, last.change_id
-    )))
-}
-
-type CardKey = (i64, Uuid);
-
-fn pair((instance, id): CardKey) -> Expr {
-    Expr::tuple([Expr::val(instance), Expr::val(id)])
-}
-
-fn card_key() -> Expr {
-    Expr::tuple([card::Column::InstanceNumber, card::Column::Id].map(Expr::col))
+    Ok(Some(change_cursor((last.instance_number, last.change_id))))
 }
 
 async fn narrow_cards(tx: &DatabaseTransaction, affected: BTreeSet<CardKey>) -> Result<(), DbErr> {
@@ -322,6 +425,11 @@ fn remaining_spans(cards: &BTreeSet<CardKey>) -> SelectStatement {
             Expr::col((card::Entity, C::Id)),
         ])
     };
+    let names = |column| Expr::tuple([instance(), Expr::col((card::Entity, column))]);
+    let keys = || cards.iter().copied().map(pair);
+    let targeted = Condition::any()
+        .add(names(C::Id).is_in(keys()))
+        .add(names(C::MergedInto).is_in(keys()));
     Query::select()
         .expr(instance())
         .expr(live())
@@ -334,7 +442,7 @@ fn remaining_spans(cards: &BTreeSet<CardKey>) -> SelectStatement {
                 .add(instance().eq(Expr::col((change::Entity, I::InstanceNumber))))
                 .add(Expr::col((card::Entity, C::Id)).eq(Expr::col(I::CardId))),
         )
-        .and_where(Expr::tuple([instance(), live().into()]).is_in(cards.iter().copied().map(pair)))
+        .cond_where(targeted)
         .add_group_by([instance(), live().into()])
         .to_owned()
 }
@@ -355,28 +463,6 @@ async fn save_spans(
             .filter(card_key().is_in(batch.iter().map(|(key, _, _)| pair(*key))))
             .col_expr(C::FirstAt, first.into())
             .col_expr(C::LastAt, last.into())
-            .exec(tx)
-            .await?;
-    }
-    Ok(())
-}
-
-async fn remove_empty_cards(tx: &DatabaseTransaction, cards: Vec<CardKey>) -> Result<(), DbErr> {
-    use card::Column as C;
-    use change::Column as I;
-    let owned = Query::select()
-        .expr(Expr::val(1))
-        .from(change::Entity)
-        .and_where(Expr::col(I::CardId).eq(Expr::col((card::Entity, C::Id))))
-        .and_where(
-            Expr::col((change::Entity, I::InstanceNumber))
-                .eq(Expr::col((card::Entity, C::InstanceNumber))),
-        )
-        .to_owned();
-    for batch in cards.chunks(STEP_ROWS as usize) {
-        card::Entity::delete_many()
-            .filter(card_key().is_in(batch.iter().copied().map(pair)))
-            .filter(Expr::exists(owned.clone()).not())
             .exec(tx)
             .await?;
     }

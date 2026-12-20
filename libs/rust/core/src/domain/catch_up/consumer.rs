@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::iter::once;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,17 +17,18 @@ use uuid::Uuid;
 
 use crate::entity::{change_index_instance as instance, indexed_change as change};
 use crate::{
-    Applied, ChangeConsumer, Event, HandlerVersion, Hint, LiveBus, LogHandler, Scope, Start,
+    Applied, ChangeConsumer, Event, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND, Scope,
+    Start,
 };
 
-use super::grouping::{Anchor, LIVE_INSTANCE, assign, lock_anchors};
+use super::grouping::{Anchor, LIVE_INSTANCE, assign, lock_anchors, remove_empty_cards};
 use super::mapping::{anchor, map, scopes, versions};
 
 const CHANGE_INDEX_LEASE: LeaseKey = LeaseKey::new(18);
 
 struct ChangeIndexConsumer {
     bus: Arc<dyn LiveBus>,
-    core: BTreeSet<String>,
+    core_namespaces: BTreeSet<String>,
     foreign: BTreeSet<String>,
 }
 
@@ -47,7 +49,10 @@ pub fn change_index_consumer(
 ) -> Arc<dyn ChangeConsumer> {
     Arc::new(ChangeIndexConsumer {
         bus,
-        core: crate::event_kinds().into_keys().collect(),
+        core_namespaces: crate::event_kinds()
+            .into_keys()
+            .filter_map(|kind| kind.split_once('.').map(|(namespace, _)| namespace.into()))
+            .collect(),
         foreign: other_kinds
             .into_iter()
             .flat_map(BTreeMap::into_keys)
@@ -80,11 +85,14 @@ impl LogHandler for ChangeIndexConsumer {
     }
 
     fn versions(&self, kind: &str) -> Option<&[i16]> {
-        if self.foreign.contains(kind) || !self.core.contains(kind) {
-            None
-        } else {
-            versions(kind)
+        let (namespace, action) = kind.split_once('.')?;
+        if self.foreign.contains(kind)
+            || action.contains('.')
+            || !self.core_namespaces.contains(namespace)
+        {
+            return None;
         }
+        versions(kind)
     }
 
     fn read<'a>(
@@ -121,7 +129,7 @@ impl LogHandler for ChangeIndexConsumer {
             {
                 let scopes = apply_batch(tx, batch).await?;
                 if !scopes.is_empty() {
-                    self.bus.publish(tx, &hints(scopes)).await?;
+                    self.bus.publish(tx, &hints(scopes, "feed")).await?;
                 }
             }
             Ok(Applied::Done)
@@ -142,12 +150,7 @@ impl LogHandler for ChangeIndexConsumer {
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let scopes = map(database.connection(), events)
-                .await?
-                .iter()
-                .flat_map(live_scopes)
-                .collect();
-            let hints = hints(scopes);
+            let hints = hints(indexed_scopes(database, events).await?, RESYNC_KIND);
             if !hints.is_empty() {
                 database
                     .write(async |tx| self.bus.publish(tx, &hints).await.map_err(PublishFailure))
@@ -185,10 +188,14 @@ async fn apply_batch(tx: &DatabaseTransaction, batch: Arc<Batch>) -> Result<BTre
         return Ok(BTreeSet::new());
     }
     changes.sort_unstable_by_key(|row| (row.event_time, row.change_id));
-    let scopes = changes.iter().flat_map(live_scopes).collect();
+    let scopes = changes
+        .iter()
+        .flat_map(|row| live_scopes((row.tenant_id, row.space_id, row.goal_id, row.task_id)))
+        .collect();
     let order = allocate_orders(tx, i64::try_from(changes.len())?).await?;
+    let mut aliases = BTreeSet::new();
     for (offset, row) in changes.iter_mut().enumerate() {
-        row.card_id = assign(tx, row, anchor(row)).await?;
+        row.card_id = assign(tx, row, anchor(row), &mut aliases).await?;
         row.write_order = order + i64::try_from(offset)?;
     }
     for rows in changes.chunks(32) {
@@ -201,6 +208,7 @@ async fn apply_batch(tx: &DatabaseTransaction, batch: Arc<Batch>) -> Result<BTre
             .exec(tx)
             .await?;
     }
+    remove_empty_cards(tx, aliases).await?;
     Ok(scopes)
 }
 
@@ -243,25 +251,47 @@ async fn allocate_orders(tx: &DatabaseTransaction, count: i64) -> Result<i64> {
         + 1)
 }
 
-fn live_scopes(row: &change::Model) -> [Scope; 2] {
-    [
-        Scope::Space {
-            tenant_id: row.tenant_id,
-            space_id: row.space_id,
-        },
-        Scope::LiveView {
-            tenant_id: row.tenant_id,
-            object_id: row.task_id.unwrap_or(row.object_id),
-        },
-    ]
+async fn indexed_scopes(database: &Database, events: &[Event]) -> Result<BTreeSet<Scope>> {
+    use change::Column as C;
+    let mut scopes = BTreeSet::new();
+    for batch in events.chunks(250) {
+        let rows = change::Entity::find()
+            .select_only()
+            .columns([C::TenantId, C::SpaceId, C::GoalId, C::TaskId])
+            .filter(C::InstanceNumber.eq(LIVE_INSTANCE))
+            .filter(C::ChangeId.is_in(batch.iter().map(|event| event.id)))
+            .into_tuple::<(Uuid, Uuid, Option<Uuid>, Option<Uuid>)>()
+            .all(database.connection())
+            .await?;
+        scopes.extend(rows.into_iter().flat_map(live_scopes));
+    }
+    Ok(scopes)
 }
 
-fn hints(scopes: BTreeSet<Scope>) -> Vec<Hint> {
+fn live_scopes(
+    (tenant_id, space_id, goal_id, task_id): (Uuid, Uuid, Option<Uuid>, Option<Uuid>),
+) -> impl Iterator<Item = Scope> {
+    once(Scope::Space {
+        tenant_id,
+        space_id,
+    })
+    .chain(
+        [goal_id, task_id]
+            .into_iter()
+            .flatten()
+            .map(move |object_id| Scope::LiveView {
+                tenant_id,
+                object_id,
+            }),
+    )
+}
+
+fn hints(scopes: BTreeSet<Scope>, kind: &str) -> Vec<Hint> {
     scopes
         .into_iter()
         .map(|scope| Hint {
             scope,
-            kinds: ["feed".into()].into(),
+            kinds: [kind.into()].into(),
         })
         .collect()
 }

@@ -23,7 +23,7 @@ use lorebay_core::{
     PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
     SetPersonalContextInput, SpaceRole, StoreAsk, TenantError, TenantSlug, WriteAsk,
     WriteOperation, WriteScope, WriteSubject, add_space_member, create_space_as_owner,
-    get_personal_context, list_space_members, person_by_id, resolve_tenant_slug,
+    get_personal_context, list_space_members, person_by_id, read_space, resolve_tenant_slug,
     set_personal_context, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -875,6 +875,7 @@ struct S1Setup {
     person_a: Uuid,
     person_b: Uuid,
     person_c: Uuid,
+    alice_space_id: Uuid,
     alice_agent_id: String,
     alice_sign_in_id: String,
     alice_cli_token: String,
@@ -902,6 +903,13 @@ async fn setup_s1_state(
 
     let alice_cli_a = cli_sign_in(auth_a, "alice").await?;
     let (_, alice_agent) = agent_sign_in(auth_a, token(&alice_cli_a)?, "s1-agent").await?;
+    let alice_person = super::tokens::token_caller(auth_a, token(&alice_cli_a)?, "org-a").await?;
+    let alice_space = read_space(
+        &auth_a.library,
+        &alice_person,
+        &format!("agent-setup-{}", alice_person.person_id),
+    )
+    .await?;
     let _ = register_and_authorize(auth_a, token(&alice_cli_a)?, "s1-pending").await?;
     let browser = create_browser_session(auth_a, "alice").await?;
     let _ = approved_device_code(auth_a, token(&browser)?, None).await?;
@@ -953,6 +961,7 @@ async fn setup_s1_state(
         .person_a(person_id_in(harness, org_a, "alice").await?)
         .person_b(person_id_in(harness, org_b, "alice").await?)
         .person_c(person_id_in(harness, org_c, "alice").await?)
+        .alice_space_id(Uuid::parse_str(&alice_space.id)?)
         .alice_agent_id(
             resolve_agent(parts, token(&alice_agent)?)
                 .await?
@@ -1086,7 +1095,7 @@ async fn run_s1_job_to_completion(
     assert_commits(
         &harness.take_records(),
         &[
-            vec![remove_person_record(setup.org_a, setup.person_a)],
+            org_departure_records(setup)?,
             vec![remove_person_record(setup.org_b, setup.person_b)],
             vec![remove_person_record(setup.org_c, setup.person_c)],
             vec![delete_tenant_record(setup.alice_p)],
@@ -1121,6 +1130,22 @@ async fn run_s1_job_to_completion(
     );
     retained_org_history(auth_a, setup).await?;
     assert_s1_tombstones_and_privacy(harness, setup).await
+}
+
+fn org_departure_records(setup: &S1Setup) -> Result<Vec<OperationWriteRecord>> {
+    let person = remove_person_record(setup.org_a, setup.person_a);
+    let membership = |kind, id| {
+        let mut record = person.clone();
+        record.space_id = Some(setup.alice_space_id.to_string());
+        record.refs[0].space_id = Some(setup.alice_space_id);
+        record.refs[0].record = Some(RecordRef::builder().kind(kind).id(id).build());
+        record
+    };
+    Ok(vec![
+        membership("agent", Uuid::parse_str(&setup.alice_agent_id)?),
+        membership("person", setup.person_a),
+        person,
+    ])
 }
 
 async fn assert_s1_revoked_access(auth_a: &AuthState, setup: &S1Setup) -> Result<()> {

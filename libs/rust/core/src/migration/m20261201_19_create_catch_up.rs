@@ -165,10 +165,11 @@ const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
                 &[InstanceNumber, TenantId, ObjectKind, ObjectId, EventTime],
             ),
             ("request", &[InstanceNumber, TenantId, RequestId]),
-            ("record", &[InstanceNumber, RecordId]),
-            ("outermost", &[InstanceNumber, OutermostId]),
-            ("version", &[InstanceNumber, VersionId]),
+            ("record", &[RecordId, InstanceNumber, ChangeId]),
+            ("outermost", &[OutermostId, InstanceNumber, ChangeId]),
+            ("version", &[VersionId, InstanceNumber, ChangeId]),
             ("space", &[SpaceId, InstanceNumber, ChangeId]),
+            ("tenant_purge", &[TenantId, InstanceNumber, ChangeId]),
         ],
     ),
     (
@@ -185,7 +186,7 @@ const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
         LastLook,
         &[
             ("object", &[ObjectId, TenantId, PersonId]),
-            ("outermost", &[OutermostId, TenantId, PersonId, ObjectId]),
+            ("outermost", &[OutermostId, ObjectId, TenantId, PersonId]),
             ("account", &[AccountId, TenantId, PersonId, ObjectId]),
             ("space", &[TenantId, SpaceId, PersonId, ObjectId]),
             ("space_purge", &[SpaceId, ObjectId, TenantId, PersonId]),

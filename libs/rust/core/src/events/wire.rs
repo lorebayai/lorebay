@@ -20,8 +20,7 @@ use crate::domain::id::encode_task_id;
 use crate::domain::role_in_space;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
-    member, space, space_agent_file, space_knowledge, space_person, space_task, space_task_result,
-    space_tenant,
+    member, space, space_agent_file, space_knowledge, space_person, space_task, space_tenant,
 };
 use crate::repository::MemberRepository;
 use crate::{
@@ -56,7 +55,7 @@ pub const MEMBER_JOINED: EventKind = EventKind {
     name: "member.joined",
     version: 1,
 };
-/// An agent removed from a space directly or when its sponsor departs.
+/// A space membership ended directly, at disconnect or archive, or when its sponsor departs.
 pub const AGENT_REMOVED: EventKind = EventKind {
     name: "agent.removed_from_space",
     version: 1,
@@ -175,6 +174,11 @@ pub const MEMBER_CHANGED: EventKind = EventKind {
 /// `RemoveMember`: a moment for the person removed.
 pub const MEMBER_REMOVED: EventKind = EventKind {
     name: "member.removed",
+    version: 1,
+};
+/// A voluntary tenant departure ends this person's membership in the named space.
+pub const MEMBER_LEFT: EventKind = EventKind {
+    name: "member.left",
     version: 1,
 };
 /// `AddPerson`: a moment for the person.
@@ -343,6 +347,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_WRITTEN,
     MEMBER_ADDED,
     MEMBER_CHANGED,
+    MEMBER_LEFT,
     MEMBER_REMOVED,
     PERSON_ADDED,
     PERSON_CHANGED,
@@ -827,18 +832,7 @@ async fn complete(
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_REMOVED => {
-            if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
-                && let Some(member) = MemberRepository::builder()
-                    .connection(transaction)
-                    .build()
-                    .by_agent(space, agent)
-                    .await?
-                && (kind == AGENT_DECLINED
-                    || event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id))
-            {
-                event.recipients = vec![member.account_id];
-            }
-            Ok(())
+            agent_removal_moment(transaction, record.operation, kind, event).await
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
             member_moment(event, record.operation);
@@ -878,6 +872,30 @@ async fn complete(
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
+}
+
+async fn agent_removal_moment(
+    transaction: &DatabaseTransaction,
+    operation: WriteOperation,
+    kind: EventKind,
+    event: &mut Event,
+) -> Result<()> {
+    let declined = kind == AGENT_DECLINED;
+    let direct = operation == WriteOperation::RemoveAgent
+        && event.metadata.get("cause").and_then(Value::as_str) == Some("agent_removed");
+    if (declined || direct)
+        && let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
+        && let Some(member) = MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_agent(space, agent)
+            .await?
+        && (declined
+            || event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id))
+    {
+        event.recipients = vec![member.account_id];
+    }
+    Ok(())
 }
 
 async fn reach_join_moment(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
@@ -927,15 +945,6 @@ async fn complete_task_event(transaction: &DatabaseTransaction, event: &mut Even
     else {
         return Ok(());
     };
-    if event.kind == TASK_FINISHED.name
-        && event.metadata.get("after").and_then(Value::as_str) == Some("done")
-        && let Some(number) = event.refs.version
-    {
-        let version = task_result_id(transaction, record.id, number).await?;
-        event
-            .metadata
-            .insert("version_id".into(), serde_json::json!(version));
-    }
     if let Some((random_id, agent, planner, person)) = space_task::Entity::find_by_id(record.id)
         .select_only()
         .column(space_task::Column::RandomId)
@@ -964,22 +973,6 @@ async fn complete_task_event(transaction: &DatabaseTransaction, event: &mut Even
         }
     }
     Ok(())
-}
-
-async fn task_result_id(
-    transaction: &DatabaseTransaction,
-    task: Uuid,
-    version: i64,
-) -> Result<Option<Uuid>> {
-    use space_task_result::Column as ResultColumn;
-    Ok(space_task_result::Entity::find()
-        .select_only()
-        .column(ResultColumn::Id)
-        .filter(ResultColumn::TaskId.eq(task))
-        .filter(ResultColumn::Version.eq(version))
-        .into_tuple()
-        .one(transaction)
-        .await?)
 }
 
 // The audit log keeps a deleted version's entry only when Core authorized the actor as the space's Owner.

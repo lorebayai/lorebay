@@ -89,7 +89,7 @@ fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
         "member.added" | "member.joined" | "member.changed" => {
             ("people_and_live_views", "member_joined")
         }
-        "member.removed" | "agent.removed_from_space" => {
+        "member.left" | "member.removed" | "agent.removed_from_space" => {
             ("people_and_live_views", "member_removed")
         }
         _ => return None,
@@ -118,12 +118,22 @@ fn classification(event: &Event) -> Option<(&'static str, &'static str)> {
             membership_state(event, "before") == Some("pending")
                 && membership_state(event, "after") == Some("active")
         }
-        "member.removed" | "agent.removed_from_space" => membership_state(event, "before")
-            .or_else(|| event.metadata.get("before_state").and_then(Value::as_str))
-            .map_or_else(
-                || event.kind == "member.removed" && event.operation == "RemoveMember",
-                |state| state == "active",
-            ),
+        "member.left" | "member.removed" | "agent.removed_from_space" => {
+            membership_state(event, "before")
+                .or_else(|| event.metadata.get("before_state").and_then(Value::as_str))
+                .map_or_else(
+                    || {
+                        event.kind == "member.removed"
+                            && event.operation == "RemoveMember"
+                            && event
+                                .refs
+                                .record
+                                .as_ref()
+                                .is_some_and(|record| record.kind == "person")
+                    },
+                    |state| state == "active",
+                )
+        }
         _ => true,
     };
     applies.then_some((kind, subkind))
@@ -237,6 +247,9 @@ async fn resolve_approvals(db: &impl ConnectionTrait, events: &mut [Event]) -> R
         };
         event.refs.record = Some(RecordRef::builder().kind("knowledge").id(*entry).build());
         event.refs.version = base.unwrap_or(0).checked_add(1);
+        if action == "delete" {
+            event.kind = "knowledge.removed".into();
+        }
         event.metadata.extend([
             ("request".into(), json!(request)),
             ("action".into(), json!(action)),
@@ -248,7 +261,13 @@ async fn resolve_approvals(db: &impl ConnectionTrait, events: &mut [Event]) -> R
 #[derive(Default)]
 struct Versions {
     results: BTreeMap<(Uuid, i64), Uuid>,
-    knowledge: BTreeMap<(Uuid, i64), (Uuid, Option<Uuid>)>,
+    knowledge: BTreeMap<(Uuid, i64), KnowledgeVersion>,
+}
+
+struct KnowledgeVersion {
+    id: Uuid,
+    request: Option<Uuid>,
+    kind: String,
 }
 
 impl Versions {
@@ -287,26 +306,56 @@ impl Versions {
         if !knowledge.is_empty() {
             versions.knowledge = knowledge::Entity::find()
                 .select_only()
-                .columns([K::KnowledgeId, K::Version, K::Id, K::PersonRequestId])
+                .columns([
+                    K::KnowledgeId,
+                    K::Version,
+                    K::Id,
+                    K::PersonRequestId,
+                    K::Kind,
+                ])
                 .filter(key_filter(K::KnowledgeId, K::Version, knowledge))
-                .into_tuple::<(Uuid, i64, Uuid, Option<Uuid>)>()
+                .into_tuple::<(Uuid, i64, Uuid, Option<Uuid>, String)>()
                 .all(db)
                 .await?
                 .into_iter()
-                .map(|(entry, version, id, request)| ((entry, version), (id, request)))
+                .map(|(entry, version, id, request, kind)| {
+                    ((entry, version), KnowledgeVersion { id, request, kind })
+                })
                 .collect();
         }
         Ok(versions)
     }
 
+    fn resolve(
+        &self,
+        event: &Event,
+        (kind, subkind): (&str, &str),
+        record: Uuid,
+    ) -> Option<(Option<Uuid>, Option<i64>)> {
+        if !versioned(kind, subkind) {
+            return Some((None, None));
+        }
+        let number = event.refs.version?;
+        Some((
+            Some(self.exact_id(event, kind, record, number)?),
+            Some(number),
+        ))
+    }
+
     fn exact_id(&self, event: &Event, kind: &str, record: Uuid, number: i64) -> Option<Uuid> {
         let key = (record, number);
         let matched = if kind == "knowledge" {
-            let &(version, request) = self.knowledge.get(&key)?;
-            if event.kind == "knowledge.approved" && id(event, "request") != request {
+            let version = self.knowledge.get(&key)?;
+            let request = id(event, "request");
+            if (event.kind == "knowledge.approved" || request.is_some())
+                && request != version.request
+            {
                 return None;
             }
-            version
+            if event.kind == "knowledge.removed" && version.kind != "deletion" {
+                return None;
+            }
+            version.id
         } else {
             *self.results.get(&key)?
         };
@@ -352,19 +401,14 @@ fn mapped(
     }
     let task_id = anchor_task(event, record, tasks);
     let request_id = (kind == "answers").then_some(record.id);
-    let outermost_id = (request_id.is_some()
-        && event.metadata.get("kind").and_then(Value::as_str) == Some("result"))
-    .then_some(task_id)
-    .flatten();
-    let (version_id, version_number) = if versioned(kind, subkind) {
-        let number = event.refs.version?;
-        (
-            Some(versions.exact_id(event, kind, record.id, number)?),
-            Some(number),
-        )
+    let outermost_id = if request_id.is_some()
+        && event.metadata.get("kind").and_then(Value::as_str) == Some("result")
+    {
+        Some(task_id?)
     } else {
-        (None, None)
+        None
     };
+    let (version_id, version_number) = versions.resolve(event, (kind, subkind), record.id)?;
     Some(indexed_change::Model {
         instance_number: LIVE_INSTANCE,
         change_id: event.id,

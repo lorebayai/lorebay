@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
+use anyhow::Context;
 use lorebay_core::{
     AllowAll, Caller, Comment, CommentCall, CommentCallIds, CommentError, CommentNotificationRead,
     CommentRecordRef, CommentReplay, CommentState, CommentTarget, KnowledgeChanges, KnowledgeEntry,
@@ -500,12 +501,20 @@ async fn rule_knowledge_keeps_combined_limit_when_marks_race() {
             .unwrap();
             assert_eq!(entry.rule, rule);
         }
-        assert_rule_change_record(&records).unwrap();
+        assert_rule_change_record(fixture, &records).await.unwrap();
     })
     .await;
 }
 
-fn assert_rule_change_record(records: &Records) -> anyhow::Result<()> {
+async fn assert_rule_change_record(fixture: &Fixture, records: &Records) -> anyhow::Result<()> {
+    let rule_change = |event: &lorebay_core::Event| event.kind == "knowledge.rule_changed";
+    let events = wait_for_events(&fixture.database, 1, rule_change).await?;
+    let version = events
+        .iter()
+        .find(|event| rule_change(event))
+        .and_then(|event| event.metadata["version_id"].as_str())
+        .context("rule change version ID")?
+        .parse::<Uuid>()?;
     let records = records.lock().map_err(|error| anyhow::anyhow!("{error}"))?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].len(), 1);
@@ -513,7 +522,7 @@ fn assert_rule_change_record(records: &Records) -> anyhow::Result<()> {
     assert_eq!(record.operation, WriteOperation::RuleKnowledge);
     assert_eq!(
         serde_json::json!(record.metadata),
-        serde_json::json!({"before":{"rule":false},"after":{"rule":true}})
+        serde_json::json!({"before":{"rule":false},"after":{"rule":true},"version_id":version})
     );
     Ok(())
 }
