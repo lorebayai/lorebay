@@ -5,18 +5,40 @@ import { endpoint } from "./endpoint";
 const role = z.enum(["admin", "member"]);
 const timestamp = z.iso.datetime({ offset: true });
 
-const person = z.object({
+const personResponse = z.object({
   id: z.string(),
   username: z.string(),
   name: z.string(),
   role: role.nullable(),
-  added_at: timestamp,
   removed_at: timestamp.nullable(),
   left: z.boolean().nullable(),
+});
+
+const person = personResponse.extend({
+  added_at: timestamp,
   agents: z.number().int().nonnegative(),
 });
 
 export type Person = z.output<typeof person>;
+
+export const acceptSetupLink = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/people",
+  input: z.object({
+    namespace: z.string(),
+    setup_link: z.string(),
+    revision: z.number().int().min(1),
+    code: z.string().optional(),
+    spaces: z.array(z.string()).optional(),
+  }),
+  answer: z.object({
+    outcome: z.literal("done"),
+    person: personResponse,
+    message: z.string(),
+  }),
+  surface: "sign_in",
+  caller: "web_session",
+});
 
 export const listPeople = endpoint({
   method: "GET",

@@ -321,12 +321,30 @@ export async function call<In extends z.ZodType, Out extends z.ZodType>(
   return readAnswer(endpoint, input, options);
 }
 
+/** Keeps the status when an operation has more than one successful outcome. */
+export function callWithStatus<In extends z.ZodType, Out extends z.ZodType>(
+  endpoint: WriteEndpoint<In, Out>,
+  input: z.input<In>,
+  options: CallOptions & { idempotencyKey: string },
+): Promise<{ status: number; answer: z.output<Out> }> {
+  return readResponse(endpoint, input, options);
+}
+
 async function readAnswer<In extends z.ZodType, Out extends z.ZodType>(
   endpoint: Endpoint<In, Out>,
   input: z.input<In>,
   options: CallOptions,
   proxy?: ProxyCall,
 ): Promise<z.output<Out>> {
+  return (await readResponse(endpoint, input, options, proxy)).answer;
+}
+
+async function readResponse<In extends z.ZodType, Out extends z.ZodType>(
+  endpoint: Endpoint<In, Out>,
+  input: z.input<In>,
+  options: CallOptions,
+  proxy?: ProxyCall,
+): Promise<{ status: number; answer: z.output<Out> }> {
   const signal = AbortSignal.timeout(10_000);
   const response = await send(
     endpoint,
@@ -344,7 +362,7 @@ async function readAnswer<In extends z.ZodType, Out extends z.ZodType>(
       "invalid_answer",
     );
   }
-  return parsed.data;
+  return { status: response.status, answer: parsed.data };
 }
 
 /** Reads public discovery before proxy request headers are available to the page. */

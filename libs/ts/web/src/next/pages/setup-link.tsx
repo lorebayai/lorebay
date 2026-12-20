@@ -1,25 +1,33 @@
-import { getSetupLink } from "../../api/accounts";
-import { call } from "../../server/caller";
+import { getProfile, getSetupLink, type SetupLink } from "../../api/accounts";
+import { isReleased, releasedSurfaces } from "../../capabilities";
+import { call, WebApiError } from "../../server/caller";
 import {
   endedSetupLink,
   projectSetupLink,
   readAccountDocument,
   readSetupCode,
 } from "../../server/account-document";
-import { readAccountDiscovery } from "../../server/discovery";
+import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
-import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
+import { setupLinkRefusal } from "../../views/account/accounts/setup-link/setup-link-state";
 import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
-import { setupPasswordAction } from "../actions/setup-link";
-import { StripCode } from "../auth/auth-forms";
+import {
+  nativeSetupLinkOffer,
+  offerDraft,
+  requestConfirmLinkAction,
+  setupLinkAccept,
+  setupPasswordAction,
+  type ConfirmSetupLinkResult,
+  type SetupLinkViewer,
+} from "../actions/setup-link";
 import {
   AuthLinkNotice,
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { NewPasswordClient, SetupLinkEnded } from "./new-password-client";
-import { noticeWayBack } from "./notice-namespace";
+import { SetupLinkClient } from "./setup-link-client";
 import { SignUpPageContent } from "./sign-up";
 
 export { generateMetadata } from "../auth/auth-page";
@@ -30,6 +38,8 @@ export default withAuthPageRetry(async function SetupLinkPage() {
   const { path, url } = await authRequest();
   const code = readSetupCode(url.searchParams);
   if (!code) return <SetupLinkEnded />;
+  if (access.viewer)
+    return signedInSetupLink(code, { path, viewerId: access.viewer.userId });
   const document = await readAccountDocument();
   const link =
     document?.setup ??
@@ -43,35 +53,66 @@ export default withAuthPageRetry(async function SetupLinkPage() {
       }));
   if (link.kind === "ended") return <SetupLinkEnded sentence={link.sentence} />;
 
-  if (link.kind === "account") {
-    const { capabilities } = await readAccountDiscovery();
-    return (
-      <NewPasswordClient
-        action={setupPasswordAction.bind(null, code)}
-        passwordRule={
-          capabilities.flow_modes.recovery === "hosted"
-            ? undefined
-            : passwordRule
-        }
-      />
-    );
-  }
-
-  if (access.viewer) {
-    url.searchParams.delete("code");
-    return (
-      <>
-        <StripCode />
-        <LinkNoticeView
-          address={url.href}
-          frame="standalone"
-          back={noticeWayBack()}
-        />
-      </>
-    );
-  }
+  if (link.kind === "account") return passwordPage(code);
   return SignUpPageContent({
     setup: { code },
     entry: { org: link.org, namesAddress: link.namesAddress },
   });
 });
+
+async function passwordPage(code: string) {
+  const { capabilities } = await readAccountDiscovery();
+  return (
+    <NewPasswordClient
+      action={setupPasswordAction.bind(null, code)}
+      passwordRule={
+        capabilities.flow_modes.recovery === "hosted" ? undefined : passwordRule
+      }
+    />
+  );
+}
+
+async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
+  const postedOffer = await nativeSetupLinkOffer(code, viewer);
+  let link: SetupLink | undefined;
+  let refusal;
+  try {
+    link = postedOffer?.link ?? (await call(getSetupLink, { code }));
+  } catch (error) {
+    endSessionOnRefusal(error, viewer.path);
+    if (!(error instanceof WebApiError)) throw error;
+    refusal = setupLinkRefusal(error.code, error.detail);
+    if (!refusal) throw error;
+  }
+  if (link && projectSetupLink(link).kind === "account")
+    return passwordPage(code);
+
+  const discovery = await readDiscovery();
+  const profile =
+    !postedOffer && link && isReleased("profile", releasedSurfaces(discovery))
+      ? await call(getProfile, {})
+      : undefined;
+  const timeZone = postedOffer?.timeZone ?? profile?.time_zone ?? "UTC";
+  const email = postedOffer?.email ?? profile?.email ?? undefined;
+  const id = link?.id;
+
+  async function confirmAction(
+    previous: ConfirmSetupLinkResult | null,
+    form: FormData,
+  ) {
+    "use server";
+    return requestConfirmLinkAction(viewer, id, previous, form);
+  }
+
+  return (
+    <SetupLinkClient
+      initial={link && offerDraft(link, timeZone, [], email)}
+      initialRefusal={refusal}
+      canSend={discovery.capabilities.notifier_channels.includes("email")}
+      acceptAction={setupLinkAccept(
+        link && { ...viewer, link, code, timeZone, email },
+      )}
+      confirmAction={confirmAction}
+    />
+  );
+}

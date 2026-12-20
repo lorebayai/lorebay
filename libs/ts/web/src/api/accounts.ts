@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
+import { spaceRole } from "./space-members";
 
 const profile = z.object({
   id: z.string(),
@@ -239,6 +240,13 @@ export const changePassword = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+const setupLinkSpace = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string().optional(),
+  role: z.enum(["owner", "contributor", "viewer"]),
+});
+
 export const getSetupLink = {
   method: "GET",
   path: "/v1/me/setup-links/by-code",
@@ -252,10 +260,17 @@ export const getSetupLink = {
     username: z.string().optional(),
     tenant: scoped,
     role: z.enum(["admin", "member"]),
+    spaces: z.array(setupLinkSpace.extend({ role: spaceRole })).optional(),
+    open_spaces: z.array(setupLinkSpace).optional(),
+    acceptance: z
+      .enum(["without_code", "with_code", "confirm_link_required"])
+      .optional(),
   }),
   surface: "sign_in",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export type SetupLink = z.output<typeof getSetupLink.answer>;
 
 export const verifyBotCheck = {
   method: "POST",

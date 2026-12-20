@@ -28,7 +28,7 @@ pub(crate) use confirm::{CONFIRM_LINK_ROUTE, ConfirmLinkError, create_confirm_li
 pub use confirm::{ConfirmLinkSend, confirm_link_email_in, confirm_link_send_in};
 pub use host::accept_setup_link_in_transaction;
 pub use issue::{create_setup_link, create_setup_link_in_transaction, setup_link_address};
-pub(crate) use read::read_by_code;
+pub(crate) use read::{SetupLinkAcceptanceMode, read_by_code};
 pub use read::{SetupLinkView, read_setup_link_by_confirm_code_in, read_setup_link_in};
 pub use used::{SetupLinkUsed, SetupLinkUsedCallback};
 

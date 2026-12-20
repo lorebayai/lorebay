@@ -23,6 +23,7 @@ import styles from "./email-link-view.module.css";
 
 export type ResendEmail = {
   status?: "sending" | "sent";
+  disabled?: boolean;
   onResend: () => void;
   form?: string;
   failed?: boolean;
@@ -94,7 +95,7 @@ export function EmailSentView({
                     if (!holdForChallenge(challenge)) resend.onResend();
                   }}
                   form={resend.form}
-                  disabled={resend.status === "sending"}
+                  disabled={resend.disabled || resend.status === "sending"}
                   waiting={checking}
                 >
                   {resend.status === "sending"
