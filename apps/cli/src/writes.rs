@@ -1,4 +1,8 @@
 use std::env;
+use std::fs::{File, OpenOptions, TryLockError, remove_file};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -14,6 +18,8 @@ use crate::error::{Failure, Result};
 pub(crate) struct WriteKey {
     sign_in: Uuid,
     pub key: Uuid,
+    #[builder(default = None)]
+    users: Option<Arc<File>>,
 }
 
 impl WriteKey {
@@ -23,6 +29,25 @@ impl WriteKey {
         input_digest: Option<&str>,
     ) -> Result<Self> {
         let _lock = store.lock().await?;
+        Self::pending_key(store, sign_in, input_digest)
+    }
+
+    pub async fn begin_with_target(store: &Store, sign_in: &CliSignIn) -> Result<Self> {
+        let _lock = store.lock().await?;
+        let mut write = Self::pending_key(store, sign_in, None)?;
+        let users = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(write.users_path(store))?;
+        users.lock_shared()?;
+        write.users = Some(Arc::new(users));
+        Ok(write)
+    }
+
+    fn pending_key(store: &Store, sign_in: &CliSignIn, input_digest: Option<&str>) -> Result<Self> {
         let mut saved = store.read()?;
         let entry = saved
             .sign_ins
@@ -127,10 +152,22 @@ impl WriteKey {
     }
 
     pub async fn finish(&self, store: &Store, exit: u8) -> Result<()> {
-        if exit == CONNECTION_EXIT {
+        if exit == CONNECTION_EXIT && self.users.is_none() {
             return Ok(());
         }
         let _lock = store.lock().await?;
+        if let Some(users) = &self.users {
+            // Overlapping lookups still need the pending target after the first reply.
+            users.unlock()?;
+            match users.try_lock() {
+                Ok(()) => remove_file(self.users_path(store))?,
+                Err(TryLockError::WouldBlock) => return Ok(()),
+                Err(TryLockError::Error(error)) => return Err(error.into()),
+            }
+            if exit == CONNECTION_EXIT {
+                return Ok(());
+            }
+        }
         let mut saved = store.read()?;
         let Some(entry) = saved
             .sign_ins
@@ -162,6 +199,10 @@ impl WriteKey {
             .clone();
         store.persist(&saved)?;
         Ok(target)
+    }
+
+    fn users_path(&self, store: &Store) -> PathBuf {
+        store.directory.join(format!("write-{}.lock", self.key))
     }
 
     fn pending<'a>(&self, saved: &'a mut Saved) -> Result<&'a mut PendingWrite> {

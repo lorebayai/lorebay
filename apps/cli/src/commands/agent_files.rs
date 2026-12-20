@@ -74,7 +74,8 @@ pub(super) async fn file_id_on_task(space: &Space, task: &str, name: &str) -> Re
 pub(super) async fn exact_file_id_on_task(space: &Space, task: &str, name: &str) -> Result<String> {
     let page = files_named_on_task(space, task, name).await?;
     let mut files = task_file_groups(&page, task)
-        .flat_map(|group| group["files"].as_array().into_iter().flatten());
+        .flat_map(|group| group["files"].as_array().into_iter().flatten())
+        .filter(|file| file["kind"] != "link");
     let file = files.next().ok_or_else(Failure::not_found)?;
     if files.next().is_some() {
         return Err(Failure::local(CLI_USAGE, AMBIGUOUS_RECORD));

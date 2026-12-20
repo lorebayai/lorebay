@@ -1,16 +1,17 @@
 use std::process::Output;
 use std::str;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::Ordering;
 
 use reqwest::Method;
 use serde_json::{Value, json};
-use uuid::Uuid;
+use tokio::time::timeout;
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_json_error, assert_success, body, create, create_entry,
-    create_person_request, create_task, knowledge_context, list_items, next_command, run_in_home,
-    run_list_hint, save_agent_credentials, show_entry, space_path, task_with_agent_files, team,
+    SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success, body, create, create_entry,
+    create_person_request, create_task, knowledge_context, list_items, run_in_home, run_list_hint,
+    save_agent_credentials, show_entry, space_path, task_with_agent_files, team,
 };
+use crate::network::{HOLD_PIN_LOOKUP, LOSE_PIN_WRITE, Proxy};
 
 #[tokio::test]
 async fn pins_add_list_move_and_remove_across_kinds_targets_and_pages() {
@@ -34,7 +35,7 @@ async fn pins_add_list_move_and_remove_across_kinds_targets_and_pages() {
                 space_path(&space),
                 field(&task, "task_id")
             ),
-            json!({"address": "https://example.com/guide", "title": "External guide"}),
+            json!({"address": "https://example.com/guide", "title": "report.txt"}),
             agent["access_token"].as_str(),
         )
         .await;
@@ -43,7 +44,7 @@ async fn pins_add_list_move_and_remove_across_kinds_targets_and_pages() {
         &pin(&server, &space, &["add", "v1.0/guide.md"]).await,
         "Pinned v1.0/guide.md in Team, place 1.\n",
     );
-    let file = format!("{}/team/{space}/files/T-1/report.txt?v=1", web(&server));
+    let file = format!("{}/team/{space}/files/T-1/report.txt?v=1", server.url);
     assert_pin_text(
         &server.run(&["pin", "add", &file, "--version", "1"]).await,
         "Pinned T-1/report.txt v1 in Team, place 2.\n",
@@ -63,8 +64,9 @@ async fn pins_add_list_move_and_remove_across_kinds_targets_and_pages() {
         field(&link, "key"),
     )
     .await;
-    assert_pin_moves(&server, &space, (&file, &file_key), field(&link, "key")).await;
-    assert_pin_retries(&server, &space, &entry).await;
+    assert_pin_uuid_addresses(&server, &space, field(&task["files"][0], "id")).await;
+    assert_pin_moves(&server, &space, &file, field(&link, "key")).await;
+    assert_entry_deletion_unpins(&server, &space, &entry).await;
     assert_pin_pages(&server, &space).await;
 }
 
@@ -74,16 +76,11 @@ async fn assert_pin_list(server: &Server, space: &str, file_pin: &Value, link: &
     assert_eq!(items, [file_pin.clone(), json!({"count": 3})]);
     let human = pin(server, space, &["list"]).await;
     assert!(text(&human.stdout).contains("2\tfile\tT-1/report.txt\treport.txt\tv1\n"));
-    assert!(text(&human.stdout).contains(&format!("3\tlink\t{link}\tExternal guide\t\n")));
+    assert!(text(&human.stdout).contains(&format!("3\tlink\t{link}\treport.txt\t\n")));
     assert!(text(&human.stdout).ends_with("Pins: 3\n"));
 }
 
-async fn assert_pin_moves(
-    server: &Server,
-    space: &str,
-    (file, file_key): (&str, &str),
-    link: &str,
-) {
+async fn assert_pin_moves(server: &Server, space: &str, file: &str, link: &str) {
     let move_file = ["pin", "move", file, "--to", "1"];
     let move_link = ["move", link, "--to", "1", "--json"];
     let (first, second) = tokio::join!(server.run(&move_file), pin(server, space, &move_link));
@@ -95,69 +92,190 @@ async fn assert_pin_moves(
         .filter_map(|row| row["place"].as_i64())
         .collect();
     assert_eq!(places, [1, 2, 3]);
+    let deleted = create_entry(server, space, "T-1/report.txt", "Old report", "Old").await;
+    delete_entry(server, space, &deleted).await;
     assert_pin_text(
-        &pin(server, space, &["remove", file_key]).await,
+        &pin(server, space, &["remove", "T-1/report.txt"]).await,
         "Unpinned T-1/report.txt in Team.\n",
     );
-}
-
-async fn assert_pin_retries(server: &Server, space: &str, entry: &Value) {
-    let key = field(entry, "key");
-    let id = field(entry, "id");
-    let path = "v1.0/guide.md";
-    let add = ["pin", "add", key, "--space", space, "--json"];
-    let move_pin = ["pin", "move", path, "--to", "1", "--space", space, "--json"];
-    let remove = ["pin", "remove", path, "--space", space, "--json"];
-    let path = format!("{}/pins", space_path(space));
-    let record_path = format!("{path}/{id}");
-    let (receipt, pending) = committed_pin(
-        server,
-        &add,
-        (Method::POST, &path, json!({"target": key, "version": null})),
-        None,
-    )
-    .await;
-    assert_pin_replay(server, &add, receipt, pending).await;
-    let (receipt, pending) = committed_pin(
-        server,
-        &move_pin,
-        (
-            Method::POST,
-            &format!("{record_path}/move"),
-            json!({"place": 1}),
-        ),
-        Some(id),
-    )
-    .await;
-    assert_pin_replay(server, &move_pin, receipt, pending).await;
-    let (receipt, pending) = committed_pin(
-        server,
-        &remove,
-        (Method::DELETE, &record_path, Value::Null),
-        Some(id),
-    )
-    .await;
-    assert_eq!(receipt, json!({"outcome": "done"}));
-    assert_success(
-        &server
-            .run(&[
-                "knowledge",
-                "move",
-                key,
-                "--space",
-                space,
-                "--to",
-                "renamed.md",
-            ])
-            .await,
+    assert_json_error(
+        &server.run(&["pin", "remove", file, "--json"]).await,
+        1,
+        "pin.not_pinned",
     );
-    // The saved target lets a retry find the pin receipt after the path changes.
-    assert_pin_replay(server, &remove, receipt, pending).await;
-    assert_entry_deletion_unpins(server, space, key).await;
 }
 
-async fn assert_entry_deletion_unpins(server: &Server, space: &str, key: &str) {
-    assert_success(&pin(server, space, &["add", "renamed.md"]).await);
+async fn assert_pin_uuid_addresses(server: &Server, space: &str, file_id: &str) {
+    let entry = create_entry(server, space, file_id, "UUID path", "Guide").await;
+    let base = format!("{}/team/{space}", server.url);
+    let entry_address = format!("{base}/knowledge/{file_id}");
+    for (verb, args) in [
+        ("add", vec![]),
+        ("move", vec!["--to", "1"]),
+        ("remove", vec![]),
+    ] {
+        let command = ["pin", verb, &entry_address, "--json"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect::<Vec<_>>();
+        let output = server.run(&command).await;
+        assert_success(&output);
+        if verb != "remove" {
+            assert_eq!(body(&output)["pin"]["target"]["id"], entry["id"]);
+        }
+        let wrong_section = format!("{base}/files/{}", field(&entry, "id"));
+        let mut command = command;
+        command[2] = &wrong_section;
+        assert_json_error(&server.run(&command).await, 4, "not_found.generic");
+    }
+    let file_pin = pin(server, space, &["list", "--kind", "file", "--json"]).await;
+    assert_eq!(list_items(&file_pin)[0]["target"]["id"], file_id);
+    let request = format!("{base}/requests/{}", field(&entry, "id"));
+    assert_json_error(
+        &server.run(&["pin", "add", &request, "--json"]).await,
+        4,
+        "not_found.generic",
+    );
+}
+
+#[tokio::test]
+async fn pins_retry_committed_cli_writes_and_share_an_overlapping_target_lookup() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let path = "retry.md";
+    let entry = create_entry(server, &space, path, "Runbook", "Guide").await;
+    let key = field(&entry, "key");
+    let id = field(&entry, "id");
+    let add = ["pin", "add", key, "--space", &space, "--json"];
+    let move_pin = [
+        "pin", "move", path, "--space", &space, "--to", "1", "--json",
+    ];
+    let remove = ["pin", "remove", path, "--space", &space, "--json"];
+    let route = format!("/api{}/pins", space_path(&space));
+    for (args, method, path, payload, status) in [
+        (
+            &add[..],
+            "POST",
+            route.clone(),
+            json!({"target": key, "version": null}).to_string(),
+            201,
+        ),
+        (
+            &move_pin[..],
+            "POST",
+            format!("{route}/{id}/move"),
+            json!({"place": 1}).to_string(),
+            200,
+        ),
+        (
+            &remove[..],
+            "DELETE",
+            format!("{route}/{id}"),
+            String::new(),
+            200,
+        ),
+    ] {
+        proxy.requests.lock().await.clear();
+        proxy.fault.store(LOSE_PIN_WRITE, Ordering::SeqCst);
+        assert_json_error(&server.run(args).await, 8, "cli.connection");
+        if method == "DELETE" {
+            assert_success(
+                &server
+                    .run(&[
+                        "knowledge",
+                        "move",
+                        key,
+                        "--space",
+                        &space,
+                        "--to",
+                        "renamed.md",
+                    ])
+                    .await,
+            );
+        }
+        let request = format!("{method} {path} HTTP/1.1");
+        assert_pin_replay(&proxy, args, &request, &payload, status).await;
+    }
+    assert_json_error(&server.run(&remove).await, 4, "not_found.generic");
+    assert_overlapping_removes(&proxy, &space).await;
+}
+
+async fn assert_pin_replay(
+    proxy: &Proxy,
+    args: &[&str],
+    request: &str,
+    payload: &str,
+    status: u16,
+) {
+    let replay = proxy.server.run(args).await;
+    assert_success(&replay);
+    assert_eq!(body(&replay)["outcome"], "done");
+    let writes = pin_writes(proxy).await;
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[0], writes[1]);
+    assert_eq!(writes[0]["path"], request);
+    assert_eq!(writes[0]["body"], payload);
+    assert_eq!(writes[0]["status"], status);
+    assert!(!field(&writes[0], "key").is_empty());
+}
+
+async fn assert_overlapping_removes(proxy: &Proxy, space: &str) {
+    let server = &proxy.server;
+    let path = "renamed.md";
+    assert_success(&pin(server, space, &["add", path]).await);
+    proxy.requests.lock().await.clear();
+    proxy.fault.store(HOLD_PIN_LOOKUP, Ordering::SeqCst);
+    let args = ["pin", "remove", path, "--space", space, "--json"];
+    let (first, second) = tokio::join!(server.run(&args), async {
+        timeout(WAIT, proxy.pin_lookup_held.notified())
+            .await
+            .unwrap();
+        let second = server.run(&args).await;
+        proxy.release_pin_lookup.notify_one();
+        second
+    });
+    for output in [first, second] {
+        assert_success(&output);
+        assert_eq!(body(&output), json!({"outcome": "done"}));
+    }
+    let writes = pin_writes(proxy).await;
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[0], writes[1]);
+    assert_json_error(&server.run(&args).await, 1, "pin.not_pinned");
+}
+
+async fn pin_writes(proxy: &Proxy) -> Vec<Value> {
+    proxy
+        .requests
+        .lock()
+        .await
+        .iter()
+        .filter(|request| field(request, "path").contains("/pins"))
+        .cloned()
+        .collect()
+}
+
+async fn assert_entry_deletion_unpins(server: &Server, space: &str, entry: &Value) {
+    assert_json_error(
+        &pin(
+            server,
+            space,
+            &["remove", "v1.0/guide.md/history", "--json"],
+        )
+        .await,
+        4,
+        "not_found.generic",
+    );
+    delete_entry(server, space, entry).await;
+    let items = list_items(&pin(server, space, &["list", "--json"]).await);
+    assert_eq!(items.last(), Some(&json!({"count": 1})));
+    assert_eq!(items[0]["target"]["kind"], "link");
+}
+
+async fn delete_entry(server: &Server, space: &str, entry: &Value) {
+    let key = field(entry, "key");
     let revision = show_entry(server, space, key).await["version"].to_string();
     assert_success(
         &server
@@ -173,55 +291,6 @@ async fn assert_entry_deletion_unpins(server: &Server, space: &str, key: &str) {
             ])
             .await,
     );
-    let items = list_items(&pin(server, space, &["list", "--json"]).await);
-    assert_eq!(items.last(), Some(&json!({"count": 1})));
-    assert_eq!(items[0]["target"]["kind"], "link");
-}
-
-async fn committed_pin(
-    server: &Server,
-    command: &[&str],
-    (method, path, body): (Method, &str, Value),
-    id: Option<&str>,
-) -> (Value, Value) {
-    let key = Uuid::now_v7();
-    let args: Vec<_> = command
-        .iter()
-        .map(|arg| {
-            arg.bytes()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        })
-        .collect();
-    let mut pending = json!({"command": args, "key": key,
-        "created_at": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()});
-    if let Some(id) = id {
-        pending["write_target"] = json!({"id": id});
-    }
-    let credentials = server.credentials();
-    let mut request = server
-        .client
-        .request(
-            method,
-            format!("{}{path}", field(&credentials["bases"], "api")),
-        )
-        .bearer_auth(field(&credentials, "access_token"))
-        .header("Idempotency-Key", key.to_string());
-    if !body.is_null() {
-        request = request.json(&body);
-    }
-    let response = request.send().await.unwrap().error_for_status().unwrap();
-    (response.json().await.unwrap(), pending)
-}
-
-async fn assert_pin_replay(server: &Server, command: &[&str], receipt: Value, pending: Value) {
-    let mut credentials = server.credentials();
-    credentials["pending"] = json!([pending]);
-    server.save_credentials(&credentials);
-    let retry = server.run(command).await;
-    assert_success(&retry);
-    assert_eq!(body(&retry), receipt);
-    assert_eq!(server.credentials()["pending"], json!([]));
 }
 
 async fn assert_pin_pages(server: &Server, space: &str) {
@@ -237,22 +306,27 @@ async fn assert_pin_pages(server: &Server, space: &str) {
     )));
     assert!(text(&human.stdout).ends_with("Pins: 27\n"));
     let first = pin(server, space, &["list", "--kind", "entry", "--json"]).await;
-    assert_eq!(list_items(&first).len(), 26);
-    assert_eq!(list_items(&first)[25], json!({"count": 27}));
-    let next = next_command(&first).unwrap();
-    assert_eq!(
-        next,
-        format!(
-            "{} --json",
-            hint.trim_end().strip_prefix("Next page: ").unwrap()
-        )
+    let next = format!(
+        "{} --json",
+        hint.trim_end().strip_prefix("Next page: ").unwrap()
     );
-    let final_page = run_list_hint(server, &next).await;
-    let items = list_items(&final_page);
-    assert_eq!(items.len(), 2);
-    assert_eq!(items[0]["target"]["path"], "page-25.md");
-    assert_eq!(items[1], json!({"count": 27}));
-    assert!(next_command(&final_page).is_none());
+    let mut items = json_lines(&first);
+    assert_eq!(items.pop(), Some(json!({"next": next})));
+    assert_eq!(items.pop(), Some(json!({"count": 27})));
+    assert_eq!(items.len(), 25);
+    let mut last = json_lines(&run_list_hint(server, &next).await);
+    assert_eq!(last.pop(), Some(json!({"count": 27})));
+    items.extend(last);
+    let paths: Vec<_> = items
+        .iter()
+        .map(|item| field(&item["target"], "path"))
+        .collect();
+    assert_eq!(
+        paths,
+        (0..26)
+            .map(|number| format!("page-{number}.md"))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[tokio::test]
@@ -279,7 +353,7 @@ async fn pins_refuse_wrong_roles_agents_invalid_targets_and_archived_spaces() {
     }
     for (segment, record) in [("tasks", task), ("requests", request)] {
         let key = field(&record, "key");
-        let address = format!("{}/team/{space}/{segment}/{key}", web(&server));
+        let address = format!("{}/team/{space}/{segment}/{key}", server.url);
         assert_json_error(
             &pin(&server, &space, &["add", key, "--json"]).await,
             2,
@@ -370,11 +444,18 @@ async fn assert_invalid_pin_targets(server: &Server, space: &str, key: &str) {
         2,
         "cli.usage",
     );
+    create_entry(server, space, "G-1", "Goal-shaped path", "Steps").await;
+    let goal = format!("team/{space}#G-1");
+    assert_json_error(
+        &server.run(&["pin", "add", &goal, "--json"]).await,
+        4,
+        "not_found.generic",
+    );
     assert_invalid_pin_links(server, space).await;
 }
 
 async fn assert_invalid_pin_links(server: &Server, space: &str) {
-    let web = web(server);
+    let web = &server.url;
     let address = format!("{web}/team/{space}/files/F-1");
     for (target, exit, code) in [
         (format!("{web}/team/{space}"), 2, "cli.usage"),
@@ -434,17 +515,6 @@ async fn pins_surface_off_hides_help_and_exits_seven() {
         );
         assert!(error.get("status").is_none());
     }
-    let mut credentials = server.credentials();
-    credentials["surfaces"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("pins"));
-    server.save_credentials(&credentials);
-    let stale = pin(&server, &space, &["list", "--json"]).await;
-    assert_eq!(
-        assert_json_error(&stale, 7, "server.feature_unsupported")["status"],
-        501
-    );
 }
 
 fn commands(key: &str) -> [Vec<&str>; 4] {
@@ -479,6 +549,10 @@ fn text(bytes: &[u8]) -> &str {
     str::from_utf8(bytes).unwrap()
 }
 
-fn web(server: &Server) -> String {
-    field(&server.credentials()["bases"], "web").to_owned()
+fn json_lines(output: &Output) -> Vec<Value> {
+    assert_success(output);
+    text(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
 }

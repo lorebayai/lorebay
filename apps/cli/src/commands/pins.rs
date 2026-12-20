@@ -46,7 +46,10 @@ pub(super) async fn run(command: PinCommand, store: &Store, mode: OutputMode) ->
 }
 
 const FILES: &str = "files";
+const GOALS: &str = "goals";
 const KNOWLEDGE: &str = "knowledge";
+const REQUESTS: &str = "requests";
+const TASKS: &str = "tasks";
 
 #[derive(Clone, Debug)]
 enum Record {
@@ -73,6 +76,7 @@ enum Edit {
 enum EditTarget<'a> {
     Entry(&'a str),
     File { task: &'a str, name: &'a str },
+    FileId(&'a str),
     Key(&'a str),
     Path(&'a str),
 }
@@ -108,9 +112,9 @@ async fn add(input: &PinInput, mode: OutputMode) -> Result<Outcome> {
     let space = &input.space;
     let target = match &input.record {
         Record::Goal(path) | Record::Reference(path) => path.clone(),
-        Record::Address(Target::File(key) | Target::Task(key) | Target::Request(key)) => {
-            key.clone()
-        }
+        Record::Address(Target::File(key)) => address_path(space, FILES, key)?,
+        Record::Address(Target::Task(key)) => address_path(space, TASKS, key)?,
+        Record::Address(Target::Request(key)) => address_path(space, REQUESTS, key)?,
         Record::Address(Target::Knowledge(path)) => address_path(space, KNOWLEDGE, path)?,
         Record::Address(Target::TaskFile { task, name }) => {
             address_path(space, FILES, &format!("{task}/{name}"))?
@@ -191,16 +195,18 @@ async fn send_edit(space: &Space, edit: Edit, id: &str, write: Option<&WriteKey>
 async fn edit_by_path(space: &Space, edit: Edit, target: &EditTarget<'_>) -> Result<Value> {
     let session = &space.session;
     let store = &session.store;
-    let write = WriteKey::begin(store, &session.sign_in, None).await?;
+    let write = WriteKey::begin_with_target(store, &session.sign_in).await?;
     let result = async {
         let bound = match write.target(store).await? {
             Some(bound) => bound,
-            None => {
-                let id = find_edit_id(space, target).await?;
-                write
-                    .bind_target(store, WriteTarget::builder().id(id).version(None).build())
-                    .await?
-            }
+            None => match find_edit_id(space, target).await {
+                Ok(id) => {
+                    write
+                        .bind_target(store, WriteTarget::builder().id(id).version(None).build())
+                        .await?
+                }
+                Err(error) => write.target(store).await?.ok_or(error)?,
+            },
         };
         send_edit(space, edit, &bound.id.to_string(), Some(&write)).await
     }
@@ -227,9 +233,13 @@ async fn resolve(
     let Given::Link { raw, url } = given else {
         let (space, item) = reference(store, supplied, input)?;
         require_pins(&space)?;
+        let record = match canonical_key(&item, 'G') {
+            Some(key) => Record::Goal(address_path(&space, GOALS, &key)?),
+            None => Record::Reference(item),
+        };
         return Ok(PinInput {
             space,
-            record: Record::Reference(item),
+            record,
             version,
         });
     };
@@ -296,8 +306,11 @@ fn reference(store: &Store, supplied: Option<&str>, input: &str) -> Result<(Spac
 
 fn edit_target(record: &Record) -> Result<EditTarget<'_>> {
     match record {
+        Record::Address(Target::File(id)) if Uuid::parse_str(id).is_ok() => {
+            Ok(EditTarget::FileId(id))
+        }
         Record::Address(Target::File(key)) => Ok(EditTarget::Key(key)),
-        Record::Address(Target::Knowledge(key)) if is_knowledge_key(key) => {
+        Record::Address(Target::Knowledge(key)) if canonical_key(key, 'K').is_some() => {
             Ok(EditTarget::Key(key))
         }
         Record::Address(Target::Knowledge(path)) if !path.starts_with("proposals/") => {
@@ -308,7 +321,7 @@ fn edit_target(record: &Record) -> Result<EditTarget<'_>> {
             Ok(EditTarget::Key(key))
         }
         Record::Reference(path)
-            if !['T', 'R', 'G']
+            if !['T', 'R']
                 .into_iter()
                 .any(|letter| canonical_key(path, letter).is_some()) =>
         {
@@ -323,6 +336,17 @@ async fn find_edit_id(space: &Space, target: &EditTarget<'_>) -> Result<Uuid> {
         EditTarget::Entry(path) => entry_id(space, path).await?,
         EditTarget::File { task, name } => {
             agent_files::exact_file_id_on_task(space, task, name).await?
+        }
+        EditTarget::FileId(id) => {
+            let file = Http::new()?
+                .authorized(
+                    &space.session,
+                    Method::GET,
+                    &space.path(&[FILES, id])?,
+                    None,
+                )
+                .await?;
+            file["id"].as_str().ok_or_else(invalid_response)?.to_owned()
         }
         EditTarget::Path(path) => {
             let task_file = path
@@ -361,7 +385,10 @@ async fn entry_id(space: &Space, path: &str) -> Result<String> {
         }
         other => other?,
     };
-    if entry["state"] == "proposed" && entry["version"].is_null() {
+    if entry["kind"] == "deletion"
+        || entry["items"].is_array()
+        || (entry["state"] == "proposed" && entry["version"].is_null())
+    {
         return Err(Failure::not_found());
     }
     entry["id"]
@@ -379,11 +406,13 @@ fn optional_match(result: Result<String>) -> Result<Option<String>> {
 
 async fn removed_label(space: &Space, target: EditTarget<'_>) -> String {
     let key = match target {
+        EditTarget::Entry(path) if Uuid::parse_str(path).is_ok() => path,
         EditTarget::Entry(path) | EditTarget::Path(path) => return path.to_owned(),
         EditTarget::File { task, name } => return format!("{task}/{name}"),
-        EditTarget::Key(key) => key,
+        EditTarget::FileId(key) | EditTarget::Key(key) => key,
     };
-    if !key.starts_with("K-")
+    if !matches!(target, EditTarget::Entry(_))
+        && !key.starts_with("K-")
         && let Some(file) = best_effort_get(space, space.path(&[FILES, key])).await
     {
         let label = if file["kind"] == "link" {
@@ -393,7 +422,8 @@ async fn removed_label(space: &Space, target: EditTarget<'_>) -> String {
         };
         return label.as_str().unwrap_or(key).to_owned();
     }
-    if !key.starts_with("F-")
+    if !matches!(target, EditTarget::FileId(_))
+        && !key.starts_with("F-")
         && let Some(entry) = best_effort_get(space, space.knowledge_path(key, None)).await
         && let Some(path) = entry["path"].as_str()
     {
