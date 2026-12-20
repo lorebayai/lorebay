@@ -11,7 +11,8 @@ use crate::domain::request_routing::{
 };
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::{
-    SponsoredDeparturePreview, effectively_pending_ids, preview_org_sponsored_agent_departures,
+    SponsoredDeparturePreview, effectively_pending_ids, live_database_now,
+    preview_org_sponsored_agent_departures,
 };
 use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
@@ -160,7 +161,7 @@ pub async fn preview_person_departure(
     person: &str,
 ) -> anyhow::Result<PersonDeparturePreview> {
     let tenant = &caller.tenant_id;
-    let now = stored_time(state.now_millis()?)?.with_timezone(&Utc);
+    let now = live_database_now(transaction).await?;
     let mut sponsored = preview_org_sponsored_agent_departures(
         state,
         transaction,

@@ -8,7 +8,7 @@ use typed_builder::TypedBuilder;
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
-use super::request_decide::database_now;
+use super::request_decide::live_database_now;
 use super::space_access::check_active_person;
 use super::waiting_requests::validate_request_filters;
 use crate::repository::{InboxAfter, WaitingRequestRepository, WaitingSelection};
@@ -69,7 +69,7 @@ impl InboxRequestFilters {
 
 async fn inbox_now(handle: OperationHandle<'_>) -> Result<DateTime<Utc>, PersonRequestError> {
     if handle.transaction().get_database_backend() != DbBackend::Sqlite {
-        return Ok(database_now(handle.transaction()).await?);
+        return Ok(live_database_now(handle.transaction()).await?);
     }
     let query = Query::select()
         .expr_as(

@@ -371,7 +371,34 @@ enum SpaceRequestAssignment {
 }
 
 #[derive(DeriveIden)]
+enum SpaceHold {
+    CreatedAt,
+    DbStartedAt,
+    Id,
+    Reason,
+    Sentence,
+    SetAt,
+    SpaceId,
+    StartedAt,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+enum SpaceRequestAttachmentSpan {
+    AttachedAt,
+    DbAttachedAt,
+    Id,
+    RequestId,
+    SpaceId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 enum SpaceRequestHold {
+    AppCreatedAt,
     BeatenBy,
     Channel,
     CreatedAt,
@@ -2184,6 +2211,8 @@ async fn verify_member_knowledge_request_arrival_fks(fixture: &Fixture) {
     verify_space_knowledge(fixture, &refs).await;
     verify_space_person_request(fixture, &refs).await;
     verify_space_request_hold(fixture, &refs).await;
+    verify_space_hold_history(fixture, &refs).await;
+    verify_request_attachment_spans(fixture, &refs).await;
     verify_space_knowledge_proposal(fixture, &refs).await;
     verify_space_knowledge_version(fixture, &refs).await;
     verify_space_agent_approval(fixture, &refs).await;
@@ -3023,6 +3052,71 @@ async fn insert_cross_person_request(
     .await;
 }
 
+async fn verify_space_hold_history(fixture: &Fixture, refs: &MkrRefs) {
+    exec_fk_error(
+        fixture,
+        Query::insert()
+            .into_table(SpaceHold::Table)
+            .columns([
+                SpaceHold::Id,
+                SpaceHold::TenantId,
+                SpaceHold::SpaceId,
+                SpaceHold::Reason,
+                SpaceHold::Sentence,
+                SpaceHold::SetAt,
+                SpaceHold::StartedAt,
+                SpaceHold::DbStartedAt,
+                SpaceHold::CreatedAt,
+                SpaceHold::UpdatedAt,
+            ])
+            .values_panic([
+                Uuid::now_v7().into(),
+                refs.tenant_a.into(),
+                refs.space_b.into(),
+                "maintenance".into(),
+                "Writes resume after maintenance.".into(),
+                refs.now.into(),
+                refs.now.into(),
+                refs.now.into(),
+                refs.now.into(),
+                refs.now.into(),
+            ]),
+        "space holds cannot link to another tenant's space",
+    )
+    .await;
+}
+
+async fn verify_request_attachment_spans(fixture: &Fixture, refs: &MkrRefs) {
+    for (request, space) in [
+        (refs.req_a_hold, refs.space_b),
+        (refs.req_b_unheld, refs.space_a),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::insert()
+                .into_table(SpaceRequestAttachmentSpan::Table)
+                .columns([
+                    SpaceRequestAttachmentSpan::Id,
+                    SpaceRequestAttachmentSpan::TenantId,
+                    SpaceRequestAttachmentSpan::RequestId,
+                    SpaceRequestAttachmentSpan::SpaceId,
+                    SpaceRequestAttachmentSpan::AttachedAt,
+                    SpaceRequestAttachmentSpan::DbAttachedAt,
+                ])
+                .values_panic([
+                    Uuid::now_v7().into(),
+                    refs.tenant_a.into(),
+                    request.into(),
+                    space.into(),
+                    refs.now.into(),
+                    refs.now.into(),
+                ]),
+            "request attachment spans cannot link across tenants",
+        )
+        .await;
+    }
+}
+
 async fn verify_space_request_hold(fixture: &Fixture, refs: &MkrRefs) {
     for (col, val, label) in [
         (
@@ -3118,6 +3212,7 @@ async fn insert_cross_hold(
                 SpaceRequestHold::DeadlineAt,
                 SpaceRequestHold::BeatenBy,
                 SpaceRequestHold::CreatedAt,
+                SpaceRequestHold::AppCreatedAt,
                 SpaceRequestHold::UpdatedAt,
             ])
             .values_panic([
@@ -3132,6 +3227,7 @@ async fn insert_cross_hold(
                 if beaten.is_some() { "beaten" } else { "held" }.into(),
                 refs.now.into(),
                 beaten.into(),
+                refs.now.into(),
                 refs.now.into(),
                 refs.now.into(),
             ]),

@@ -6,7 +6,7 @@ use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::task_leases::{change_lapsed_claims, change_quiet_flags};
+use super::task_leases::{LapseCursor, change_lapsed_claims, change_quiet_flags};
 use crate::LibraryState;
 
 pub const LAPSED_CLAIMS_LEASE: LeaseKey = LeaseKey::new(14);
@@ -50,7 +50,7 @@ impl Job for TaskTimeJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
         let tick = context.clone();
         let kind = self.kind;
-        let mut after = None;
+        let mut after = (None, None);
         Box::pin(every(context, TASK_TIME_TICK, async move || {
             let state = tick
                 .parts()
@@ -70,15 +70,20 @@ impl Job for TaskTimeJob {
 async fn task_time_step(
     state: &LibraryState,
     kind: TaskTimeKind,
-    after: &mut Option<Uuid>,
+    after: &mut (Option<LapseCursor>, Option<Uuid>),
 ) -> anyhow::Result<bool> {
     match kind {
-        TaskTimeKind::Lapse => state.run_write(change_lapsed_claims).await,
-        TaskTimeKind::Quiet => {
-            *after = state
-                .run_write(async |w| change_quiet_flags(w, *after).await)
+        TaskTimeKind::Lapse => {
+            after.0 = state
+                .run_write(async |w| change_lapsed_claims(w, after.0).await)
                 .await?;
-            Ok(after.is_some())
+            Ok(after.0.is_some())
+        }
+        TaskTimeKind::Quiet => {
+            after.1 = state
+                .run_write(async |w| change_quiet_flags(w, after.1).await)
+                .await?;
+            Ok(after.1.is_some())
         }
     }
 }

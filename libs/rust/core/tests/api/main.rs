@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
 use lorebay_core::{
     AcceptTaskInput, Caller, CheckpointBody, CheckpointHeadline, ConfidenceLevel, CreatedTask,
@@ -22,6 +23,7 @@ use lorebay_core::{
     read_task_by_id, read_task_results, remove_person, resolve_space, return_task, review_task,
     start_agent_file_store, verify_task,
 };
+use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
 
@@ -728,10 +730,12 @@ async fn assert_session_start_policy(fixture: &helpers::Fixture, space: &str) {
 }
 
 async fn assert_namespace_task_batches(fixture: &helpers::Fixture) -> anyhow::Result<()> {
+    use sea_orm::sea_query::ExprTrait;
     let (state, person) = (&fixture.state, &fixture.person);
     let before = list_namespace_tasks(state, person, page()).await?;
     let mut expected = BTreeSet::from([before.items[0].summary.task_id.expose().clone()]);
     let mut newest = String::new();
+    let mut latest_spaces = Vec::new();
     for number in 0..500 {
         let agent = fixture
             .agent_named(person, &format!("Worker {number}"))
@@ -744,8 +748,26 @@ async fn assert_namespace_task_batches(fixture: &helpers::Fixture) -> anyhow::Re
                 create_task(write, &agent, &space.space.id, helpers::title("Work")).await
             })
             .await?;
+        if number >= 498 {
+            latest_spaces.push(uuid::Uuid::parse_str(&space.space.id)?);
+        }
         newest = task.task_id.expose().clone();
         assert!(expected.insert(newest.clone()));
+    }
+    let second = Utc::now().timestamp() + 1;
+    for (space, nanos) in latest_spaces.into_iter().zip([123_200_000, 123_800_000]) {
+        let activity = DateTime::from_timestamp(second, nanos)
+            .ok_or_else(|| anyhow::anyhow!("invalid activity time"))?;
+        fixture
+            .database
+            .execute(
+                &Query::update()
+                    .table(Alias::new("space_task"))
+                    .value(Alias::new("last_activity_at"), activity)
+                    .and_where(Expr::col(Alias::new("space_id")).eq(space))
+                    .to_owned(),
+            )
+            .await?;
     }
     let first = list_namespace_tasks(state, person, PageOptions::new(Some(1), None)?).await?;
     assert_eq!(first.items[0].summary.task_id.expose(), &newest);

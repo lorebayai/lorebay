@@ -59,7 +59,10 @@ pub async fn read_agent_waiting(
             caller,
             SESSION_START_OPERATION,
             CallTarget::None,
-            async |handle| read_agent_waiting_unlocked(state, handle, caller, generic).await,
+            async |handle| {
+                let now = super::live_database_now(handle.transaction()).await?;
+                read_agent_waiting_unlocked(state, handle, caller, generic, now).await
+            },
         )
         .await
 }
@@ -69,6 +72,7 @@ pub(super) async fn read_agent_waiting_in(
     handle: OperationHandle<'_>,
     caller: &Caller,
     generic: bool,
+    now: DateTime<Utc>,
 ) -> Result<AgentWaiting, PersonRequestError> {
     let call = CallContext {
         caller,
@@ -82,7 +86,7 @@ pub(super) async fn read_agent_waiting_in(
         .allow_call(handle.transaction(), &call)
         .await?
         .map_err(PersonRequestError::from)?;
-    read_agent_waiting_unlocked(state, handle, caller, generic).await
+    read_agent_waiting_unlocked(state, handle, caller, generic, now).await
 }
 
 async fn read_agent_waiting_unlocked(
@@ -90,10 +94,10 @@ async fn read_agent_waiting_unlocked(
     handle: OperationHandle<'_>,
     caller: &Caller,
     generic: bool,
+    now: DateTime<Utc>,
 ) -> Result<AgentWaiting, PersonRequestError> {
     check_active_person(handle, caller).await?;
     let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-    let now = super::request_decide::database_now(handle.transaction()).await?;
     let eligible = WaitingRequestRepository::builder()
         .now(now)
         .connection(handle.transaction())

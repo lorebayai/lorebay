@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::json;
 use thiserror::Error;
@@ -161,7 +161,7 @@ pub async fn change_space_role_cap(
     let change = plan_cap_change(write, tenant, &person).await?;
     if let Some(host_preview) = host_preview {
         return Err(SpaceRoleCapError::Preview(
-            preview_change(transaction, tenant, &person, &change, host_preview).await?,
+            preview_change(write, tenant, &person, &change, host_preview).await?,
         ));
     }
     if before == after {
@@ -339,12 +339,13 @@ fn roles_under_cap(
 }
 
 async fn preview_change(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     tenant: &str,
     person: &space_person::Model,
     change: &CapChange,
     host: Preview,
 ) -> Result<SpaceRoleCapPreview, SpaceRoleCapError> {
+    let now = write.pick_now().await?;
     let mut spaces = Vec::new();
     let person_id = person.id.to_string();
     for space in change.spaces.iter().filter(|space| space.lowered()) {
@@ -352,10 +353,11 @@ async fn preview_change(
         let to = space.roles.authorized();
         let (agents, withdrawn) = if !space.archived && to == SpaceRole::Viewer {
             preview_sponsored_agent_departures(
-                transaction,
+                write,
                 tenant,
                 &person_id,
                 (space_id, AgentMembershipEffect::Keep),
+                now,
             )
             .await
             .map_err(anyhow::Error::from)?
@@ -367,7 +369,7 @@ async fn preview_change(
             Vec::new()
         } else {
             preview_passing_requests(
-                transaction,
+                (write, now),
                 tenant,
                 space_id,
                 (person.id, None),

@@ -46,13 +46,9 @@ pub async fn claim_task(
 
     super::task_leases::renew(write, caller, &mut task).await?;
     if matches!(original.state.as_str(), "planned" | "done") {
-        super::task_leases::flag_event(
-            write,
-            &caller.tenant_id,
-            &task,
-            &super::task_leases::flags(&original, write.now_millis()?),
-            write.now_millis()?,
-        )?;
+        let now = write.now_millis()?;
+        let before = super::task_leases::current_flags(write, &original, now).await?;
+        super::task_leases::flag_event(write, &caller.tenant_id, &task, &before, now).await?;
     }
     let session_moved = original.holder != Some(agent)
         || original
@@ -65,7 +61,11 @@ pub async fn claim_task(
             write.handle(),
             task,
             None,
-            (write.now_millis()?, write.task_timers().claim_lease),
+            (
+                write.now_millis()?,
+                write.pick_now().await?,
+                write.task_timers(),
+            ),
         )
         .await?;
         write.finish_without_record();
@@ -100,7 +100,11 @@ pub async fn renew_task_claim(
         write.handle(),
         task,
         None,
-        (write.now_millis()?, write.task_timers().claim_lease),
+        (
+            write.now_millis()?,
+            write.pick_now().await?,
+            write.task_timers(),
+        ),
     )
     .await?;
     write.finish_without_record();
@@ -144,7 +148,11 @@ async fn save_hold(
         write.handle(),
         task,
         None,
-        (write.now_millis()?, write.task_timers().claim_lease),
+        (
+            write.now_millis()?,
+            write.pick_now().await?,
+            write.task_timers(),
+        ),
     )
     .await?;
     write.record(operation, tenant, vec![refs]);

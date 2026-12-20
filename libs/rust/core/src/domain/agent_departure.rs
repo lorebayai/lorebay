@@ -14,7 +14,9 @@ use super::agent_members::AgentMembershipError;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::space_access::tenant_space;
+use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
+use super::task_leases::{flags, record_flag_change, task_claim, task_episodes};
 use crate::entity::{
     member, space_agent_approval, space_person, space_person_request, space_request_hold,
     space_task,
@@ -1023,17 +1025,23 @@ impl SpaceDeparture {
         Ok(())
     }
 
-    pub async fn preview(
-        &self,
-        write: &Write<'_>,
-        now: DateTime<Utc>,
-    ) -> anyhow::Result<ArchivePreview> {
+    pub async fn preview(&self, write: &Write<'_>) -> anyhow::Result<ArchivePreview> {
+        let now = write.pick_now().await?;
         let counts = self.rows.counts();
         let mut requests = self.rows.requests.len() as u64;
+        let picks: BTreeMap<_, _> = RequestHoldRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .resolve(self.holds.values().cloned().collect(), now)
+            .await?
+            .into_iter()
+            .map(|pick| (pick.hold.request_id, pick))
+            .collect();
         for row in &self.rows.requests {
-            if let Some(hold) = self.holds.get(&row.id)
-                && hold.deadline_at <= now
-                && super::request_decide::can_settle_hold(write, row, hold).await?
+            if let Some(pick) = picks.get(&row.id)
+                && super::request_decide::can_settle_hold_now(write, row, pick)
+                    .await?
+                    .is_some()
             {
                 requests -= 1;
             }
@@ -1166,7 +1174,7 @@ impl DepartureRows {
         mut self,
         transaction: &DatabaseTransaction,
     ) -> Result<AgentDeparture, AgentMembershipError> {
-        let now = super::request_decide::database_now(transaction).await?;
+        let now = super::request_decide::live_database_now(transaction).await?;
         let pending = PersonRequestRepository::builder()
             .connection(transaction)
             .build()
@@ -1289,6 +1297,7 @@ async fn end_tasks(
         holding_session_key: Set(None),
         claimed_at: Set(None),
         claim_lapses_at: Set(None),
+        claim_lease_started_at: Set(None),
         claim_lapsed_at: Set(None),
         lapsed_holder: Set(None),
         quiet: Set(false),
@@ -1339,14 +1348,20 @@ async fn record_departure_flags(
         .build()
         .by_ids(&tasks.iter().map(|row| row.id).collect::<Vec<_>>())
         .await?;
+    let episodes = task_episodes(write.transaction(), tasks).await?;
+    let empty = HoldEpisodes::default();
+    let timers = (write.task_timers().claim_lease, write.task_timers().lapse);
     for row in final_rows {
         if let Some(before) = tasks.iter().find(|before| before.id == row.id) {
-            super::task_leases::flag_event(
+            let pause = episodes.get(&row.space_id).unwrap_or(&empty);
+            let before = flags(before, now, pause, task_claim(before, now, pause, timers)?);
+            let after = flags(&row, now, pause, task_claim(&row, now, pause, timers)?);
+            record_flag_change(
                 write,
                 tenant,
                 &row,
-                &super::task_leases::flags(before, now),
-                now,
+                (&before, &after),
+                stored_time(now)?.to_utc(),
             )?;
         }
     }
@@ -2054,28 +2069,27 @@ async fn readable_work_spaces(
 }
 
 pub(crate) async fn preview_sponsored_agent_departures(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     tenant: &str,
     person: &str,
     (space, membership): (Uuid, AgentMembershipEffect),
+    now: DateTime<Utc>,
 ) -> Result<(Vec<crate::AgentRemovalPreview>, BTreeSet<Uuid>), AgentMembershipError> {
+    let transaction = write.transaction();
     let members = sponsored_members(transaction, tenant, person, Some(space)).await?;
     let agents = members
         .iter()
         .filter_map(|row| row.agent_id)
         .collect::<Vec<_>>();
     let rows = departure_rows_for(transaction, tenant, &agents, (Some(space), membership)).await?;
-    let now = super::request_decide::database_now(transaction).await?;
-    let withdrawn = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .pending_ids_at(
-            &rows.requests.iter().map(|row| row.id).collect::<Vec<_>>(),
-            now,
-        )
-        .await?
-        .into_iter()
-        .collect::<BTreeSet<_>>();
+    let withdrawn = super::request_decide::effectively_pending_ids(
+        write.state(),
+        transaction,
+        &rows.requests,
+        now,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
     let mut previews = agent_removal_previews(&members);
     let tasks = departure_task_agents(&rows, &agents);
     for task in &rows.tasks {

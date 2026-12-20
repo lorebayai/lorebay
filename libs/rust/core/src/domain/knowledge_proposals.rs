@@ -21,7 +21,7 @@ use super::knowledge_rules::{rules_effect, usage};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::{proposal_decision, proposal_outdated};
-use super::request_decide::database_now;
+use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, SpaceRole, check_space};
 use super::stored::{require_stored_id, wire_time};
 use crate::entity::{
@@ -322,7 +322,7 @@ pub async fn list_knowledge_proposals(
                 let after =
                     decode_proposal_cursor(&binding, options.cursor.as_deref(), filters.by)?;
                 let reader_id = require_stored_id(&caller.person_id)?;
-                let now = database_now(handle.transaction()).await?;
+                let now = live_database_now(handle.transaction()).await?;
                 let batch_ref = filters
                     .batch
                     .as_deref()

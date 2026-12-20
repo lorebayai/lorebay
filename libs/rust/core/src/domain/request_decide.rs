@@ -3,8 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
-use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseTransaction, IntoActiveModel, Set};
+use sea_orm::sea_query::{Alias, Expr, Func, Query};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbBackend, IntoActiveModel, Set,
+};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -14,7 +16,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
 use super::person_request_withdraw::PersonRequestTarget;
-use super::person_requests::{person_request_result, unknown_request};
+use super::person_requests::{person_request_result, project_request_result, unknown_request};
 use super::request_ask::{clean_optional, invalid};
 use super::request_routing::lock_request_space;
 use super::space_access::{
@@ -33,7 +35,7 @@ use crate::events::{
 use crate::operation::object_refs;
 use crate::repository::{
     AgentApprovalRepository, AgentDepartureNoticeRepository, MemberRepository,
-    PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
+    PersonRequestRepository, RequestHoldRepository, ResolvedPick, SpaceRepository, TaskRepository,
 };
 use crate::{
     ActorChannel, CallTarget, Caller, CallerError, HostRequestKind, HostTarget, KindDecider,
@@ -564,6 +566,24 @@ pub(crate) async fn database_now<C: ConnectionTrait>(
         .try_get("", "now")
 }
 
+pub(crate) async fn live_database_now<C: ConnectionTrait>(
+    connection: &C,
+) -> Result<DateTime<Utc>, sea_orm::DbErr> {
+    let clock: Expr = match connection.get_database_backend() {
+        DbBackend::Postgres => Func::cust(Alias::new("clock_timestamp")).into(),
+        _ => Func::cust(Alias::new("strftime"))
+            .arg("%Y-%m-%dT%H:%M:%f+00:00")
+            .arg("now")
+            .into(),
+    };
+    let query = Query::select().expr_as(clock, Alias::new("now")).to_owned();
+    connection
+        .query_one(&query)
+        .await?
+        .ok_or_else(|| sea_orm::DbErr::RecordNotFound("Database time is missing".into()))?
+        .try_get("", "now")
+}
+
 pub(super) async fn settle_or_take_back(
     write: &mut Write<'_>,
     row: &mut space_person_request::Model,
@@ -593,16 +613,25 @@ pub(super) async fn settle_or_take_back_hold(
     if row.status != "pending" {
         return Ok(hold);
     }
-    if hold.deadline_at <= now {
-        hold.state = if settle_hold(write, row, &hold, now).await? {
-            "settled"
-        } else {
-            "taken_back"
-        }
-        .into();
-    } else if matches!(action, HoldAction::TakeBack) {
+    let db_now = write.pick_now().await?;
+    let Some(pick) = RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .resolve(vec![hold.clone()], db_now)
+        .await?
+        .pop()
+    else {
+        return Ok(hold);
+    };
+    if let Some(deadline) = can_settle_hold_now(write, row, &pick).await? {
+        settle_hold(write, row, &hold, deadline, now).await?;
+        hold.state = "settled".into();
+    } else if pick.effective.expired_at().is_some() && !pick.scope_held
+        || matches!(action, HoldAction::TakeBack)
+    {
         hold.state = "taken_back".into();
     }
+    hold.deadline_at = pick.effective.deadline().fixed_offset();
     if hold.state != "held" {
         hold.updated_at = now.fixed_offset();
         RequestHoldRepository::builder()
@@ -952,12 +981,12 @@ async fn decide(
     } else {
         write.finish_without_record();
     }
-    let request = person_request_result(
+    let request = project_request_result(
         &caller.tenant_id,
         Some(caller),
         (write.handle(), write.state()),
-        row.space_id.map(|id| id.to_string()).as_deref(),
-        ItemRef::Id(&row.id.to_string()),
+        &row,
+        write.pick_now().await?,
     )
     .await?;
     Ok(DecidedRequest {
@@ -1237,7 +1266,7 @@ async fn act(
         return Ok(());
     }
     if input.hold == Some(true) {
-        return hold_pick(write, caller, row, input.option.as_deref(), now).await;
+        return hold_pick(write, caller, row, input.option.as_deref()).await;
     }
     resolve_immediate(write, caller, row, (operation, now), (input, hold)).await
 }
@@ -1587,7 +1616,6 @@ async fn hold_pick(
     caller: &Caller,
     row: &space_person_request::Model,
     option: Option<&str>,
-    now: DateTime<Utc>,
 ) -> Result<(), PersonRequestError> {
     let repo = RequestHoldRepository::builder()
         .connection(write.transaction())
@@ -1595,6 +1623,8 @@ async fn hold_pick(
     if repo.active(row.id).await?.is_some() {
         return Err(invalid("hold", "This Question already has a held pick."));
     }
+    let now = stored_time(write.now_millis()?)?;
+    let (db_now, app_now) = write.pick_clock().await?;
     let hold = space_request_hold::Model {
         id: Uuid::now_v7(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
@@ -1606,39 +1636,43 @@ async fn hold_pick(
             .and_then(stored_id)
             .ok_or_else(|| invalid("option", "A held pick requires an option."))?,
         channel: "web".into(),
-        deadline_at: (now + Duration::seconds(10)).fixed_offset(),
+        deadline_at: (db_now + Duration::seconds(10)).fixed_offset(),
         state: "held".into(),
         beaten_by: None,
         beaten_channel: None,
         beaten_at: None,
-        created_at: now.fixed_offset(),
-        updated_at: now.fixed_offset(),
+        created_at: db_now.fixed_offset(),
+        app_created_at: stored_time(app_now)?,
+        updated_at: now,
     };
     repo.insert(hold.into_active_model()).await?;
     write.finish_without_record();
     Ok(())
 }
 
-pub(super) async fn can_settle_hold(
+pub(super) async fn can_settle_hold_now(
     write: &Write<'_>,
     row: &space_person_request::Model,
-    hold: &space_request_hold::Model,
-) -> Result<bool, PersonRequestError> {
-    can_settle_hold_read(write.state(), write.transaction(), row, hold).await
+    pick: &ResolvedPick,
+) -> Result<Option<DateTime<Utc>>, PersonRequestError> {
+    can_settle_hold_read(write.state(), write.transaction(), row, pick).await
 }
 
 async fn can_settle_hold_read(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     row: &space_person_request::Model,
-    hold: &space_request_hold::Model,
-) -> Result<bool, PersonRequestError> {
-    let kind = match host_kind(state, row) {
-        Ok(Some(kind)) => kind,
-        Ok(None) => return Ok(true),
-        Err(_) => return Ok(false),
+    pick: &ResolvedPick,
+) -> Result<Option<DateTime<Utc>>, PersonRequestError> {
+    let Some(deadline) = pick.effective.expired_at() else {
+        return Ok(None);
     };
-    let (decider, input) = held_decision(hold);
+    let kind = match host_kind(state, row) {
+        Ok(Some(kind)) if !pick.scope_held => kind,
+        Ok(None) => return Ok(Some(deadline)),
+        _ => return Ok(None),
+    };
+    let (decider, input) = held_decision(&pick.hold);
     let target = host_target(row)?;
     let ask = host_ask(
         row,
@@ -1646,7 +1680,11 @@ async fn can_settle_hold_read(
         (WriteOperation::AnswerRequest, &input),
         target.as_ref(),
     );
-    Ok(kind.check(transaction, &ask).await?.is_none())
+    Ok(kind
+        .check(transaction, &ask)
+        .await?
+        .is_none()
+        .then_some(deadline))
 }
 
 pub(crate) async fn effectively_pending_ids(
@@ -1660,16 +1698,22 @@ pub(crate) async fn effectively_pending_ids(
         .filter(|row| row.status == "pending")
         .map(|row| row.id)
         .collect();
-    let holds = RequestHoldRepository::builder()
+    let repo = RequestHoldRepository::builder()
         .connection(transaction)
-        .build()
-        .active_for_requests(&ids)
-        .await?;
+        .build();
+    let holds = repo.active_for_requests(&ids).await?;
+    let picks: BTreeMap<_, _> = repo
+        .resolve(holds.into_values().collect(), now)
+        .await?
+        .into_iter()
+        .map(|pick| (pick.hold.request_id, pick))
+        .collect();
     let mut pending = BTreeSet::new();
     for row in rows.iter().filter(|row| row.status == "pending") {
-        if let Some(hold) = holds.get(&row.id)
-            && hold.deadline_at <= now
-            && can_settle_hold_read(state, transaction, row, hold).await?
+        if let Some(pick) = picks.get(&row.id)
+            && can_settle_hold_read(state, transaction, row, pick)
+                .await?
+                .is_some()
         {
             continue;
         }
@@ -1695,16 +1739,14 @@ async fn settle_hold(
     write: &mut Write<'_>,
     row: &mut space_person_request::Model,
     hold: &space_request_hold::Model,
+    deadline: DateTime<Utc>,
     now: DateTime<Utc>,
-) -> Result<bool, PersonRequestError> {
-    if !can_settle_hold(write, row, hold).await? {
-        return Ok(false);
-    }
+) -> Result<(), PersonRequestError> {
     let (decider, input) = held_decision(hold);
     let decision = (WriteOperation::AnswerRequest, &input);
     row.status = "resolved".into();
     row.decided_by = Some(hold.holder_person_id);
-    row.decided_at = Some(hold.deadline_at);
+    row.decided_at = Some(deadline.fixed_offset());
     row.decided_channel = Some("web".into());
     row.decision_id = Some(Uuid::now_v7());
     row.resolution_decision = Some("answer_request".into());
@@ -1727,11 +1769,11 @@ async fn settle_hold(
     write.record_settled_hold(
         &hold.tenant_id.to_string(),
         hold.holder_person_id,
-        hold.deadline_at.with_timezone(&Utc),
+        deadline,
         (refs, metadata),
     );
     record_held_settlement_answer(write, row, now);
-    Ok(true)
+    Ok(())
 }
 
 fn record_held_settlement_answer(

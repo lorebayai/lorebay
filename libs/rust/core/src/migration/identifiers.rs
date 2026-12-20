@@ -319,6 +319,24 @@ pub(super) enum Space {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SpaceHold {
+    CreatedAt,
+    DbEndedAt,
+    DbStartedAt,
+    EndedAt,
+    Id,
+    Reason,
+    Revision,
+    Sentence,
+    SetAt,
+    SpaceId,
+    StartedAt,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpaceTenant {
     CreatedAt,
     CreatorPersonId,
@@ -357,6 +375,7 @@ pub(super) enum SpaceTask {
     CheckpointCount,
     ClaimLapsedAt,
     ClaimLapsesAt,
+    ClaimLeaseStartedAt,
     ClaimedAt,
     CreatedAt,
     EndedAt,
@@ -572,7 +591,21 @@ pub(super) enum AgentDepartureNotice {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SpaceRequestAttachmentSpan {
+    AttachedAt,
+    DbAttachedAt,
+    DbDetachedAt,
+    DetachedAt,
+    Id,
+    RequestId,
+    SpaceId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpaceRequestHold {
+    AppCreatedAt,
     BeatenAt,
     BeatenBy,
     BeatenChannel,

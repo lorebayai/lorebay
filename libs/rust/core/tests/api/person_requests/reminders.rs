@@ -319,7 +319,8 @@ async fn skips_ineligible(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
 
-    create_held_question(&state, &fixture.person, &bob).await?;
+    let held = create_held_question(&state, &fixture.person, &bob).await?;
+    super::questions::backdate(fixture, &held).await?;
     create_deleted_tenant_request(fixture, &state).await?;
 
     let control = ask_q(
@@ -346,7 +347,7 @@ async fn create_held_question(
     state: &LibraryState,
     asker: &Caller,
     bob: &Caller,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     let held = ask_q(
         state,
         asker,
@@ -370,7 +371,7 @@ async fn create_held_question(
             answer_request(w, &web_bob, SPACE, &held.request.details.id, hold_input).await
         })
         .await?;
-    Ok(())
+    Ok(held.request.details.id)
 }
 
 #[expect(

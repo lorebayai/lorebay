@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -18,6 +19,7 @@ use crate::{Caller, Refs, SpaceEntry, Write, WriteOperation, open_space};
 
 use super::id::primary_key;
 use super::request_arrivals::NewArrival;
+use super::request_decide::effectively_pending_ids;
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
 };
@@ -412,12 +414,13 @@ pub(crate) enum PlannedRoster<'a> {
 }
 
 pub(crate) async fn preview_passing_requests(
-    transaction: &DatabaseTransaction,
+    (write, now): (&Write<'_>, DateTime<Utc>),
     tenant: &str,
     space: Uuid,
     departing: (Uuid, Option<Uuid>),
     (withdrawn, change): (&BTreeSet<Uuid>, PlannedRoster<'_>),
 ) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
+    let transaction = write.transaction();
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
@@ -426,12 +429,7 @@ pub(crate) async fn preview_passing_requests(
     if pending.is_empty() {
         return Ok(Vec::new());
     }
-    let now = super::request_decide::database_now(transaction).await?;
-    let effective: BTreeSet<_> = requests
-        .pending_ids_at(&pending.iter().map(|row| row.id).collect::<Vec<_>>(), now)
-        .await?
-        .into_iter()
-        .collect();
+    let effective = effectively_pending_ids(write.state(), transaction, &pending, now).await?;
     pending.retain(|row| effective.contains(&row.id));
     let mut roster = MemberRepository::builder()
         .connection(transaction)

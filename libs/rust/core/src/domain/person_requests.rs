@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::slice::from_ref;
 
+use chrono::{DateTime, Utc};
 use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -13,7 +14,9 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{clean_changes, clean_new_entry, ensure_path_available, insert_entry};
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
-use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
+use super::person_request_list::{
+    PersonRequestListItem, RequestProjectionMode, project_requests, project_requests_at,
+};
 use super::request_routing::{lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::spaces::{SpaceIdentity, space_identity};
@@ -675,7 +678,13 @@ async fn submission_parents(
         )
         .await?
         {
-            parents.push(new_parent(caller, space, task_id, lead)?);
+            parents.push(new_parent(
+                caller,
+                space,
+                task_id,
+                lead,
+                write.now_millis()?,
+            )?);
         }
     }
     Ok(parents)
@@ -753,12 +762,23 @@ pub(super) async fn person_request_result(
         },
     }
     .ok_or(PersonRequestError::NotFound)?;
-    let details = project_requests(
+    let now = super::live_database_now(handle.transaction()).await?;
+    project_request_result(tenant, caller, (handle, state), &row, now).await
+}
+
+pub(super) async fn project_request_result(
+    tenant: &str,
+    caller: Option<&Caller>,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    row: &person_request::Model,
+    now: DateTime<Utc>,
+) -> Result<PersonRequest, PersonRequestError> {
+    let details = project_requests_at(
         (handle, state),
         tenant,
         caller,
-        from_ref(&row),
-        RequestProjectionMode::Full,
+        from_ref(row),
+        (RequestProjectionMode::Full, now),
     )
     .await?
     .pop()
@@ -840,6 +860,7 @@ fn new_parent(
     space: &str,
     task: Option<Uuid>,
     lead: Option<Uuid>,
+    now: i64,
 ) -> Result<person_request::Model, PersonRequestError> {
     Ok(person_request::Model {
         id: primary_key(),
@@ -877,7 +898,7 @@ fn new_parent(
         reason: None,
         decided_by: None,
         decided_at: None,
-        created_at: stored_time(now_millis()?)?,
+        created_at: stored_time(now)?,
     })
 }
 

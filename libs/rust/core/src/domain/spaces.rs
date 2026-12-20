@@ -512,7 +512,7 @@ pub(crate) async fn create_begun_space(
         .lock_active_by_id(&caller.tenant_id, caller.person_id())
         .await?
         .ok_or(TenantError::NotFound)?;
-    let now = now_millis()?;
+    let now = write.now_millis()?;
     let space = insert_space(write, caller, &input, now).await?;
     let reference = SpaceReference {
         id: space.id.to_string(),

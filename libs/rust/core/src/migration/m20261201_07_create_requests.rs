@@ -15,6 +15,7 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(person_request()).await?;
         manager.create_table(request_hold()).await?;
+        create_attachment_spans(manager).await?;
         manager
             .create_index(
                 Index::create()
@@ -28,9 +29,13 @@ impl MigrationTrait for Migration {
             .await?;
         manager
             .create_index(index(
-                "space_request_hold_state_deadline_at_idx",
+                "space_request_hold_state_deadline_at_id_idx",
                 SpaceRequestHold::Table,
-                [SpaceRequestHold::State, SpaceRequestHold::DeadlineAt],
+                [
+                    SpaceRequestHold::State,
+                    SpaceRequestHold::DeadlineAt,
+                    SpaceRequestHold::Id,
+                ],
             ))
             .await?;
         manager.create_table(knowledge_proposal()).await?;
@@ -794,10 +799,69 @@ fn request_hold() -> TableCreateStatement {
         ))
         .col(timestamp_with_time_zone_null(SpaceRequestHold::BeatenAt))
         .col(timestamp_with_time_zone(SpaceRequestHold::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceRequestHold::AppCreatedAt))
         .col(timestamp_with_time_zone(SpaceRequestHold::UpdatedAt))
         .to_owned();
     request_hold_foreign_keys(&mut table);
     table
+}
+
+async fn create_attachment_spans(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.create_table(attachment_span()).await?;
+    manager
+        .create_index(index(
+            "space_request_attachment_span_req_idx",
+            SpaceRequestAttachmentSpan::Table,
+            [
+                SpaceRequestAttachmentSpan::TenantId,
+                SpaceRequestAttachmentSpan::RequestId,
+                SpaceRequestAttachmentSpan::SpaceId,
+            ],
+        ))
+        .await
+}
+
+fn attachment_span() -> TableCreateStatement {
+    use SpaceRequestAttachmentSpan as Span;
+
+    Table::create()
+        .table(Span::Table)
+        .col(uuid(Span::Id).primary_key())
+        .col(uuid(Span::TenantId))
+        .col(uuid(Span::RequestId))
+        .col(uuid(Span::SpaceId))
+        .col(timestamp_with_time_zone(Span::AttachedAt))
+        .col(timestamp_with_time_zone_null(Span::DetachedAt))
+        .col(timestamp_with_time_zone(Span::DbAttachedAt))
+        .col(timestamp_with_time_zone_null(Span::DbDetachedAt))
+        .check((
+            "space_request_attachment_span_end_times_check",
+            Expr::col(Span::DetachedAt)
+                .is_null()
+                .eq(Expr::col(Span::DbDetachedAt).is_null()),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_request_attachment_span_tenant_id_fkey")
+                .from(Span::Table, Span::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_request_attachment_span_tenant_id_request_id_fkey",
+            Span::Table,
+            (Span::TenantId, Span::RequestId),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_attachment_span_tenant_id_space_id_fkey",
+            Span::Table,
+            (Span::TenantId, Span::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .to_owned()
 }
 
 fn request_hold_foreign_keys(table: &mut TableCreateStatement) {

@@ -3243,7 +3243,13 @@ async fn assert_lapsed_and_ended_task_arrivals(
     );
 
     clock.advance(41);
-    while state.run_write(change_lapsed_claims).await? {}
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |w| change_lapsed_claims(w, after).await)
+        .await?
+    {
+        after = Some(next);
+    }
     assert!(
         arrival_request_ids(state, sess_1)
             .await?
@@ -3751,7 +3757,13 @@ async fn seed_counter_tasks(
     }
     answer(state, &bob, &q1, "First answer").await?;
     clock.advance(41);
-    while state.run_write(change_lapsed_claims).await? {}
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |w| change_lapsed_claims(w, after).await)
+        .await?
+    {
+        after = Some(next);
+    }
     let task_2 = start_session_task(state, &sess_b, "Counter task 2").await?;
     let q2 = ask_task_question(state, &sess_b, &task_2, &charlie.person_id, "Second?").await?;
     Ok((charlie, sess_b, task_1, q1, q2))

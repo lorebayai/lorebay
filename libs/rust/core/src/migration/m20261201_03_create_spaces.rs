@@ -22,6 +22,8 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(short_link()).await?;
         manager.create_table(space()).await?;
+        manager.create_table(space_hold()).await?;
+        space_hold_indexes(manager).await?;
         manager.create_table(member()).await?;
         manager
             .create_index(
@@ -137,6 +139,96 @@ fn space_state_checks_and_key(table: &mut TableCreateStatement) {
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
         ));
+}
+
+fn space_hold() -> TableCreateStatement {
+    use SpaceHold as Hold;
+
+    Table::create()
+        .table(Hold::Table)
+        .col(uuid(Hold::Id).primary_key())
+        .col(uuid(Hold::TenantId))
+        .col(uuid_null(Hold::SpaceId))
+        .col(text(Hold::Reason))
+        .col(text(Hold::Sentence))
+        .col(big_integer(Hold::Revision).default(1))
+        .col(timestamp_with_time_zone(Hold::SetAt))
+        .col(timestamp_with_time_zone(Hold::StartedAt))
+        .col(timestamp_with_time_zone_null(Hold::EndedAt))
+        .col(timestamp_with_time_zone(Hold::DbStartedAt))
+        .col(timestamp_with_time_zone_null(Hold::DbEndedAt))
+        .col(timestamp_with_time_zone(Hold::CreatedAt))
+        .col(timestamp_with_time_zone(Hold::UpdatedAt))
+        .check((
+            "space_hold_reason_check",
+            length(Hold::Reason).between(1, 100),
+        ))
+        .check((
+            "space_hold_sentence_check",
+            length(Hold::Sentence).between(1, 500),
+        ))
+        .check((
+            "space_hold_revision_check",
+            Expr::col(Hold::Revision).gte(1),
+        ))
+        .check((
+            "space_hold_end_times_check",
+            Expr::col(Hold::EndedAt)
+                .is_null()
+                .eq(Expr::col(Hold::DbEndedAt).is_null()),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_hold_tenant_id_fkey")
+                .from(Hold::Table, Hold::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_hold_tenant_id_space_id_fkey",
+            Hold::Table,
+            (Hold::TenantId, Hold::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .to_owned()
+}
+
+async fn space_hold_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceHold as Hold;
+
+    manager
+        .create_index(
+            Index::create()
+                .name("space_hold_active_tenant_key")
+                .table(Hold::Table)
+                .col(Hold::TenantId)
+                .unique()
+                .and_where(Expr::col(Hold::SpaceId).is_null())
+                .and_where(Expr::col(Hold::EndedAt).is_null())
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("space_hold_active_space_key")
+                .table(Hold::Table)
+                .col(Hold::TenantId)
+                .col(Hold::SpaceId)
+                .unique()
+                .and_where(Expr::col(Hold::SpaceId).is_not_null())
+                .and_where(Expr::col(Hold::EndedAt).is_null())
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(index(
+            "space_hold_tenant_history_idx",
+            Hold::Table,
+            [Hold::TenantId, Hold::SpaceId, Hold::EndedAt],
+        ))
+        .await
 }
 
 fn member() -> TableCreateStatement {

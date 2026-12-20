@@ -18,6 +18,7 @@ use crate::entity::{
     space as sspace, space_person_request as spr, space_request_assignment as sra,
     space_slug as spslug, space_task as stask,
 };
+use crate::repository::PersonRequestRepository;
 
 const READ_BATCH: usize = 500;
 
@@ -85,6 +86,8 @@ pub async fn identical_questions_in(
     let tenants = unique_ids(&asks.iter().map(|ask| ask.tenant_id).collect::<Vec<_>>());
     let mut ids: Vec<Uuid> = asks.iter().map(|ask| ask.request_id).collect();
     ids.extend(asks.iter().flat_map(|ask| ask.earlier.iter().copied()));
+    let now = super::live_database_now(c).await?;
+    let repo = PersonRequestRepository::builder().connection(c).build();
     let mut rows = HashMap::new();
     for chunk in unique_ids(&ids).chunks(READ_BATCH) {
         let found = spr::Entity::find()
@@ -92,7 +95,13 @@ pub async fn identical_questions_in(
             .filter(spr::Column::Id.is_in(chunk.iter().copied()))
             .all(c)
             .await?;
-        rows.extend(found.into_iter().map(|row| (row.id, row)));
+        let pending = repo.pending_ids_at(chunk, now).await?;
+        rows.extend(
+            found
+                .into_iter()
+                .filter(|row| pending.contains(&row.id))
+                .map(|row| (row.id, row)),
+        );
     }
     let mut identical = HashSet::new();
     for ask in asks {
@@ -128,6 +137,8 @@ pub async fn request_notifications_in(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
+    let now = super::live_database_now(c).await?;
+    let repo = PersonRequestRepository::builder().connection(c).build();
     let mut out = HashMap::new();
     let mut open = Vec::new();
     for chunk in ids.chunks(READ_BATCH) {
@@ -136,8 +147,9 @@ pub async fn request_notifications_in(
             .filter(spr::Column::Id.is_in(chunk.iter().copied()))
             .all(c)
             .await?;
+        let pending = repo.pending_ids_at(chunk, now).await?;
         for row in rows {
-            if row.status == "pending" && row.waits_on == Some(person_id) {
+            if pending.contains(&row.id) && row.waits_on == Some(person_id) {
                 open.push(row);
             } else {
                 out.insert(row.id, RequestNotificationRead::Closed);
@@ -147,7 +159,7 @@ pub async fn request_notifications_in(
     if open.is_empty() {
         return Ok(out);
     }
-    let context = load_open_context(c, web_base, tenant_id, person_id, &open).await?;
+    let context = load_open_context(c, web_base, (tenant_id, person_id), &open, now).await?;
     for row in open {
         if let Some(facts) = build_open_facts(&row, &context) {
             out.insert(row.id, RequestNotificationRead::Open(Box::new(facts)));
@@ -159,9 +171,9 @@ pub async fn request_notifications_in(
 async fn load_open_context<'a>(
     c: &impl ConnectionTrait,
     web_base: &'a str,
-    tenant_id: Uuid,
-    person_id: Uuid,
+    (tenant_id, person_id): (Uuid, Uuid),
     open: &[spr::Model],
+    now: DateTime<Utc>,
 ) -> Result<OpenContext<'a>, DbErr> {
     let namespace_slug = namespace_slugs_in(c, &[tenant_id])
         .await?
@@ -170,7 +182,7 @@ async fn load_open_context<'a>(
     let assignments = load_assignments(c, tenant_id, person_id, open).await?;
     let space_slugs = load_space_slugs(c, tenant_id, open).await?;
     let (space_names, agent_names) = load_join_names(c, tenant_id, open).await?;
-    let identical_counts = load_identical_counts(c, tenant_id, person_id, open).await?;
+    let identical_counts = load_identical_counts(c, tenant_id, person_id, open, now).await?;
     Ok(OpenContext {
         web_base,
         namespace_slug,
@@ -302,12 +314,14 @@ async fn load_identical_counts(
     tenant_id: Uuid,
     person_id: Uuid,
     open: &[spr::Model],
+    now: DateTime<Utc>,
 ) -> Result<HashMap<QuestionKey, u32>, DbErr> {
     let askers: Vec<Uuid> = open
         .iter()
         .filter(|row| row.kind == "question")
         .map(|row| row.requested_by)
         .collect();
+    let repo = PersonRequestRepository::builder().connection(c).build();
     let mut counts = HashMap::new();
     for chunk in unique_ids(&askers).chunks(READ_BATCH) {
         let rows = spr::Entity::find()
@@ -318,8 +332,12 @@ async fn load_identical_counts(
             .filter(spr::Column::RequestedBy.is_in(chunk.iter().copied()))
             .all(c)
             .await?;
-        for row in rows {
-            *counts.entry(question_key(&row)).or_insert(0) += 1;
+        for batch in rows.chunks(READ_BATCH) {
+            let ids: Vec<_> = batch.iter().map(|row| row.id).collect();
+            let pending = repo.pending_ids_at(&ids, now).await?;
+            for row in batch.iter().filter(|row| pending.contains(&row.id)) {
+                *counts.entry(question_key(row)).or_insert(0) += 1;
+            }
         }
     }
     Ok(counts)

@@ -490,11 +490,14 @@ async fn lease_lifecycle(
         .await
         .unwrap();
     clock.advance(11);
-    while state
-        .run_write(lorebay_core::change_lapsed_claims)
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |w| lorebay_core::change_lapsed_claims(w, after).await)
         .await
         .unwrap()
-    {}
+    {
+        after = Some(next);
+    }
     assert!(
         read_at(state, &fixture.person, task)
             .await
@@ -546,11 +549,14 @@ async fn lease_lifecycle(
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "task.state_invalid");
-    while state
-        .run_write(lorebay_core::change_lapsed_claims)
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |w| lorebay_core::change_lapsed_claims(w, after).await)
         .await
         .unwrap()
-    {}
+    {
+        after = Some(next);
+    }
     let failed = read_at(state, &fixture.person, task).await;
     assert_eq!(failed.state, TaskState::Failed);
     let (withdrawn, _) = lorebay_core::read_person_request_by_id(
@@ -1549,12 +1555,10 @@ async fn renewal_beats_lapse(fixture: &Fixture) {
         task_timers: Some(timers.clone()),
         ..Default::default()
     });
-    assert!(
-        !second
-            .run_write(lorebay_core::change_lapsed_claims)
-            .await
-            .unwrap()
-    );
+    second
+        .run_write(async |w| lorebay_core::change_lapsed_claims(w, None).await)
+        .await
+        .unwrap();
     pause.release();
     first.await.unwrap().unwrap();
     assert!(
@@ -1586,7 +1590,10 @@ async fn lapse_beats_renewal(
         before_commit: Some(pause.gate()),
         ..Default::default()
     });
-    let job = tokio::spawn(async move { job.run_write(lorebay_core::change_lapsed_claims).await });
+    let job = tokio::spawn(async move {
+        job.run_write(async |w| lorebay_core::change_lapsed_claims(w, None).await)
+            .await
+    });
     pause.reached().await;
     let (pid_tx, mut pid) = mpsc::unbounded_channel();
     let writer = fixture.state_with(Gates {
@@ -1603,7 +1610,7 @@ async fn lapse_beats_renewal(
     });
     fixture.wait_for_lock(next_pid(&mut pid).await).await;
     pause.release();
-    assert!(job.await.unwrap().unwrap());
+    assert!(job.await.unwrap().unwrap().is_some());
     assert_eq!(
         writer.await.unwrap().unwrap_err().code(),
         "task.state_invalid"

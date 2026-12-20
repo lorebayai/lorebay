@@ -20,7 +20,7 @@ use crate::entity::{agent_activity, space_tenant};
 use crate::operation::object_refs;
 use crate::repository::{
     AgentArrivalRepository, AgentDepartureNoticeRepository, SpaceAgentDeliveryRepository,
-    TenantRepository, TenantSlugRepository,
+    TenantRepository, TenantSlugRepository, delete_hold_history,
 };
 use crate::{
     CREATOR_ACCOUNT_ID, CallTarget, Caller, CallerError, TENANT_KIND, TenantKind, Write,
@@ -350,6 +350,7 @@ async fn delete_tenant_retained_state(
     write: &mut Write<'_>,
     tenant_id: Uuid,
 ) -> Result<(), TenantError> {
+    delete_hold_history(write.transaction(), tenant_id).await?;
     AgentDepartureNoticeRepository::builder()
         .connection(write.transaction())
         .build()

@@ -54,6 +54,8 @@ pub enum Relation {
     SpaceComment,
     #[sea_orm(has_many = "super::space_comment_target::Entity")]
     SpaceCommentTarget,
+    #[sea_orm(has_many = "super::space_hold::Entity")]
+    SpaceHold,
     #[sea_orm(has_many = "super::space_knowledge::Entity")]
     SpaceKnowledge,
     #[sea_orm(has_many = "super::space_knowledge_proposal::Entity")]
@@ -72,6 +74,8 @@ pub enum Relation {
     SpacePersonalContext,
     #[sea_orm(has_many = "super::space_personal_context_proposal::Entity")]
     SpacePersonalContextProposal,
+    #[sea_orm(has_many = "super::space_request_attachment_span::Entity")]
+    SpaceRequestAttachmentSpan,
     #[sea_orm(has_many = "super::space_request_hold::Entity")]
     SpaceRequestHold,
     #[sea_orm(has_many = "super::space_request_rotation::Entity")]
@@ -140,6 +144,12 @@ impl Related<super::space_comment_target::Entity> for Entity {
     }
 }
 
+impl Related<super::space_hold::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceHold.def()
+    }
+}
+
 impl Related<super::space_knowledge::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledge.def()
@@ -173,6 +183,12 @@ impl Related<super::space_personal_context::Entity> for Entity {
 impl Related<super::space_personal_context_proposal::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpacePersonalContextProposal.def()
+    }
+}
+
+impl Related<super::space_request_attachment_span::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceRequestAttachmentSpan.def()
     }
 }
 

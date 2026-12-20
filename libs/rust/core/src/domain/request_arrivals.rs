@@ -34,7 +34,7 @@ use super::request_arrivals_format::{
     ArrivalLookups, format_acceptance, format_answer, format_cancellation, format_handoff,
     format_readable_request, format_unreadable_request,
 };
-use super::request_decide::database_now;
+use super::request_decide::live_database_now;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -308,7 +308,7 @@ struct LoadedLookups {
     requests: HashMap<Uuid, space_person_request::Model>,
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
-    holds: Vec<space_request_hold::Model>,
+    expired_picks: HashSet<Uuid>,
     pending_approvals: HashSet<Uuid>,
     projected_requests: HashMap<Uuid, PersonRequestListItem>,
 }
@@ -449,7 +449,7 @@ async fn load_context(
     rows: &[agent_arrival::Model],
 ) -> Result<ArrivalContext, PersonRequestError> {
     let tx = handle.transaction();
-    let now = database_now(tx).await?;
+    let now = live_database_now(tx).await?;
     let audience = state.request_audience(tx, caller).await?;
     let agent_name = caller
         .agent
@@ -548,7 +548,15 @@ async fn load_lookups(
     let tasks = load_tasks(tx, rows, &requests).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let proposals = load_proposals_by_request(tx, rows, &requests).await?;
-    let holds = load_holds(tx, &request_ids).await?;
+    let expired_picks = RequestHoldRepository::builder()
+        .connection(tx)
+        .build()
+        .resolve(load_holds(tx, &request_ids).await?, context.now)
+        .await?
+        .into_iter()
+        .filter(|pick| pick.effective.expired_at().is_some())
+        .map(|pick| pick.hold.request_id)
+        .collect();
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
     let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
     let names = load_people_names(
@@ -565,7 +573,7 @@ async fn load_lookups(
         requests,
         assignments,
         proposals,
-        holds,
+        expired_picks,
         pending_approvals,
         projected_requests: HashMap::new(),
     })
@@ -603,8 +611,9 @@ async fn load_holds(
     RequestHoldRepository::builder()
         .connection(tx)
         .build()
-        .for_requests(request_ids)
+        .active_for_requests(request_ids)
         .await
+        .map(|picks| picks.into_values().collect())
 }
 
 async fn load_projected_requests(
@@ -864,7 +873,7 @@ fn handoff_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -
     let Some(req) = row.request_id.and_then(|id| lookups.requests.get(&id)) else {
         return false;
     };
-    if req.status != "pending" {
+    if req.status != "pending" || is_hold_expired(req, &lookups.expired_picks) {
         return false;
     }
     let Some(assignment) = lookups.assignments.get(&req.id) else {
@@ -895,7 +904,7 @@ fn request_row_reaches_caller(
     };
     if req.requester_agent_id == Some(context.agent_id)
         || req.status != "pending"
-        || is_hold_expired(req, &lookups.holds, context.now)
+        || is_hold_expired(req, &lookups.expired_picks)
     {
         return false;
     }
@@ -910,15 +919,8 @@ fn request_row_reaches_caller(
     })
 }
 
-fn is_hold_expired(
-    req: &space_person_request::Model,
-    holds: &[space_request_hold::Model],
-    now: DateTime<Utc>,
-) -> bool {
-    req.host_kind.is_none()
-        && holds.iter().any(|hold| {
-            hold.request_id == req.id && hold.state == "held" && hold.deadline_at <= now
-        })
+fn is_hold_expired(req: &space_person_request::Model, expired_picks: &HashSet<Uuid>) -> bool {
+    req.host_kind.is_none() && expired_picks.contains(&req.id)
 }
 
 fn assemble_items(

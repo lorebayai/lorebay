@@ -1,3 +1,4 @@
+use super::request_decide::live_database_now;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{member, space_person_request, space_task};
 use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
-    SpaceSlugRepository, TaskRepository,
+    SpaceSlugRepository, TaskRepository, TaskSnapshot,
 };
 use crate::{CallTarget, Caller, CallerError, LibraryState, OperationHandle, TenantError};
 
@@ -229,8 +230,10 @@ where
                 .map_err(AgentListError::from)?
                 .with_timezone(&Utc);
             let (prepared, request) = prepare(tx).await?;
+            let db_now = live_database_now(tx).await.map_err(AgentListError::from)?;
             let facts =
-                load_facts_in_tx((handle, state), caller, request, (now, claim_lease)).await?;
+                load_facts_in_tx((handle, state), caller, request, (now, db_now, claim_lease))
+                    .await?;
             Ok((prepared, facts))
         })
         .await
@@ -240,9 +243,10 @@ pub(super) async fn load_facts_in_tx(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     request: AgentListFactsRequest,
-    snapshot: (DateTime<Utc>, Duration),
+    snapshot: (DateTime<Utc>, DateTime<Utc>, Duration),
 ) -> Result<AgentListFacts, AgentListError> {
     let tx = handle.transaction();
+    let db_now = snapshot.1;
     let reader_person_id = require_stored_id(caller.person_id())?;
     let catalog = load_space_catalog(tx, caller, reader_person_id).await?;
     let resolved_sponsor =
@@ -275,7 +279,7 @@ pub(super) async fn load_facts_in_tx(
             load_resolved_agent_requests(
                 (handle, state),
                 caller,
-                (&catalog, snapshot.0),
+                (&catalog, db_now),
                 request.resolved_requests_after.as_ref(),
             )
             .await?,
@@ -422,7 +426,7 @@ async fn collect_agent_facts(
     tx: &DatabaseTransaction,
     catalog: &SpaceCatalog,
     agent_ids: &[Uuid],
-    snapshot: (DateTime<Utc>, Duration),
+    snapshot: (DateTime<Utc>, DateTime<Utc>, Duration),
 ) -> Result<(HashMap<Uuid, AgentListItemFacts>, HashMap<Uuid, Uuid>), AgentListError> {
     let mut facts: HashMap<Uuid, AgentListItemFacts> = HashMap::new();
     apply_membership_facts(tx, catalog, agent_ids, &mut facts).await?;
@@ -430,7 +434,7 @@ async fn collect_agent_facts(
         apply_task_facts(tx, catalog, agent_ids, snapshot, &mut facts).await?;
     let waiting_people = apply_request_facts(
         tx,
-        (catalog, snapshot.0),
+        (catalog, snapshot.1),
         agent_ids,
         &waiting_request_ids,
         &mut facts,
@@ -512,14 +516,24 @@ async fn apply_task_facts(
     tx: &DatabaseTransaction,
     catalog: &SpaceCatalog,
     agent_ids: &[Uuid],
-    snapshot: (DateTime<Utc>, Duration),
+    snapshot: (DateTime<Utc>, DateTime<Utc>, Duration),
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
 ) -> Result<Vec<(Uuid, Uuid)>, AgentListError> {
     let open_repo = TaskRepository::builder()
         .connection(tx)
-        .snapshot(Some((snapshot.0.fixed_offset(), snapshot.1)))
+        .snapshot(Some(
+            TaskSnapshot::for_spaces(tx, &catalog.ids, Some(agent_ids), snapshot.1, snapshot.2)
+                .await?,
+        ))
         .build();
-    let waiting_requests = apply_open_tasks(&open_repo, catalog, agent_ids, facts).await?;
+    let waiting_requests = apply_open_tasks(
+        &open_repo,
+        catalog,
+        agent_ids,
+        facts,
+        snapshot.0.timestamp_millis(),
+    )
+    .await?;
     let ended_repo = TaskRepository::builder().connection(tx).build();
     apply_ended_tasks(&ended_repo, catalog, agent_ids, facts).await?;
     Ok(waiting_requests)
@@ -530,9 +544,11 @@ async fn apply_open_tasks<C: sea_orm::ConnectionTrait>(
     catalog: &SpaceCatalog,
     agent_ids: &[Uuid],
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
+    now: i64,
 ) -> Result<Vec<(Uuid, Uuid)>, AgentListError> {
     let open_tasks = task_repo.open_for_agents(agent_ids, &catalog.ids).await?;
-    let mut best_open: HashMap<Uuid, (i64, Uuid, space_task::Model)> = HashMap::new();
+    let episodes = super::task_leases::task_episodes(task_repo.connection, &open_tasks).await?;
+    let mut best_open: HashMap<Uuid, (_, Uuid, space_task::Model)> = HashMap::new();
     let mut waiting_requests = Vec::new();
     for task in open_tasks {
         let Some(owner) = task.holder else {
@@ -544,13 +560,16 @@ async fn apply_open_tasks<C: sea_orm::ConnectionTrait>(
             let entry = facts.entry(owner).or_default();
             entry.tasks.quiet = true;
             if catalog.reader_ids.contains(&task.space_id) {
-                let write_at = wire_time(task.last_holder_write_at);
+                let recorded = wire_time(task.last_holder_write_at);
+                let write_at = episodes
+                    .get(&task.space_id)
+                    .map_or(recorded, |pause| now - pause.active_elapsed(recorded, now));
                 if entry.tasks.last_write_at.is_none_or(|prev| write_at < prev) {
                     entry.tasks.last_write_at = Some(write_at);
                 }
             }
         }
-        let activity = wire_time(task.last_activity_at);
+        let activity = task.last_activity_at;
         let replace = best_open
             .get(&owner)
             .is_none_or(|(prev_at, prev_id, _)| (activity, task.id) > (*prev_at, *prev_id));
