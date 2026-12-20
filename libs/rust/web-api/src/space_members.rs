@@ -2,13 +2,15 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
-use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{
-    RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentState, SpaceMemberCounts,
-    SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind, SpaceRole,
-    TaskKeyword, add_space_member_in, change_space_member_role_in, check_space_member_add_role,
-    list_space_members, read_space_member, remove_space_member_in, resolve_tenant_person_id,
+    AgentMemberTarget, Caller, LibraryState, RemovalConfirmation, SpaceMember, SpaceMemberAgent,
+    SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters, SpaceMemberFormer,
+    SpaceMemberGroup, SpaceMemberKind, SpaceRole, TaskKeyword, add_space_member_in,
+    change_agent_member_role_in, change_space_member_role_in, check_space_member_add_role,
+    list_space_members, read_space_agent_member, read_space_member, remove_space_member_in,
+    resolve_space_agent_member, resolve_tenant_person_id,
 };
+use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, PageQuery};
@@ -41,6 +43,10 @@ pub(crate) struct AddMemberRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
     role: String,
+    /// The sponsor's username or person ID when the member is an agent.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sponsor: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -400,7 +406,7 @@ pub(crate) async fn add<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("member" = String, Path, description = "The member's username"),
+        ("member" = String, Path, description = "The person's username, or the agent's name or ID when a sponsor is supplied"),
     ),
     request_body = RoleRequest,
     responses(
@@ -411,7 +417,7 @@ pub(crate) async fn add<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.last_owner; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.last_owner; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -428,15 +434,26 @@ pub(crate) async fn change<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RoleRequest>,
 ) -> Result<Json<WriteResult<SpaceMemberResponse>>, ApiProblem> {
+    if let Some(sponsor) = request.sponsor.as_deref() {
+        let target = AgentMemberTarget {
+            agent: &path.member,
+            sponsor,
+            resolved: None,
+        };
+        let member = change_agent(
+            state.library(),
+            &caller,
+            (&path.space, target),
+            key,
+            &request,
+        )
+        .await?;
+        return Ok(Json(WriteResult::done(member.into())));
+    }
     let role = parse_role(&request.role)?;
     let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
-    let person_target = (
-        &person[..],
-        key.map(|_| Uuid::parse_str(&person))
-            .transpose()
-            .map_err(anyhow::Error::from)?,
-    );
-    let call = ("PATCH", MEMBER_ROUTE, ids);
+    let person_target = (person.as_str(), ids.get(1).copied());
+    let call = ("PATCH", MEMBER_ROUTE, ids.clone());
     let keyed = keyed_write(&caller, key, call, Some(&request))?;
     let call = WriteCall {
         caller: &caller,
@@ -451,14 +468,7 @@ pub(crate) async fn change<S: WebApiState>(
             member,
             RecordedOutcome {
                 status: 200_u16,
-                result_ids: if key.is_some() {
-                    vec![
-                        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
-                        Uuid::parse_str(&person).map_err(anyhow::Error::from)?,
-                    ]
-                } else {
-                    Vec::new()
-                },
+                result_ids: ids,
                 erasure_entry_id: None,
             },
         ))
@@ -477,6 +487,70 @@ pub(crate) async fn change<S: WebApiState>(
         }
     };
     Ok(Json(WriteResult::done(SpaceMemberResponse::from(member))))
+}
+
+async fn change_agent(
+    library: &LibraryState,
+    caller: &Caller,
+    (space, mut target): (&str, AgentMemberTarget<'_>),
+    key: Option<IdempotencyKey>,
+    request: &RoleRequest,
+) -> Result<SpaceMember, ApiProblem> {
+    let role = parse_role(&request.role)?;
+    let operation = WriteOperation::ChangeMember;
+    let (space, ids) = if key.is_some() {
+        let space = resolve_write_space(library, caller, space, operation).await?;
+        let (sponsor, agent) =
+            resolve_space_agent_member(library, caller, &space, target.agent, target.sponsor)
+                .await?;
+        target.resolved = Some((sponsor, agent));
+        let space_id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
+        (space, vec![space_id, sponsor, agent])
+    } else {
+        (space.to_owned(), Vec::new())
+    };
+    let keyed = keyed_write(
+        caller,
+        key,
+        ("PATCH", MEMBER_ROUTE, ids.clone()),
+        Some(request),
+    )?;
+    let call = WriteCall {
+        caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: CallTarget::Space(&space),
+    };
+    let written = write_once(library, call, async |write| {
+        let member = change_agent_member_role_in(write, caller, &space, target, role).await?;
+        Ok::<_, ApiProblem>((
+            member,
+            RecordedOutcome {
+                status: 200,
+                result_ids: ids,
+                erasure_entry_id: None,
+            },
+        ))
+    })
+    .await?;
+    match written {
+        Written::First(member) => Ok(member),
+        Written::Repeated(outcome) => {
+            let [space, sponsor, agent] = outcome.result_ids.as_slice() else {
+                return Err(
+                    anyhow::anyhow!("Recorded agent role change has invalid result IDs").into(),
+                );
+            };
+            Ok(read_space_agent_member(
+                library,
+                caller,
+                &space.to_string(),
+                &sponsor.to_string(),
+                &agent.to_string(),
+            )
+            .await?)
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]

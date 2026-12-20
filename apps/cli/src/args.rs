@@ -550,12 +550,17 @@ pub(crate) enum MemberCommand {
         #[arg(long, value_enum, help = "Space role for the person")]
         role: Role,
     },
-    /// Change a person's role.
+    /// Change a person or sponsored agent's role.
     Change {
         #[arg(long, help = "Space containing the member")]
         space: String,
-        #[arg(help = "Username of the member")]
-        username: String,
+        #[arg(
+            value_name = "MEMBER",
+            help = "Username of the person or name or ID of the agent"
+        )]
+        member: String,
+        #[arg(long, help = "Username or ID of the agent's sponsor")]
+        sponsor: Option<String>,
         #[arg(long, value_enum, help = "New space role for the member")]
         role: Role,
     },

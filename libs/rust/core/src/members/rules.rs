@@ -24,11 +24,22 @@ use crate::repository::{
     PersonRepository, PersonalContextRepository, SpaceRepository,
 };
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, PageOptions, PageSizeError, SpaceAccessError,
-    SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap, TaskKeyword, Write, WriteOperation,
-    end_sponsored_agent_work, lock_tenant_for_write, open_space, person_name_search_key,
-    require_live_tenant, resolve_space,
+    AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallTarget, Caller,
+    CallerError, LibraryState, PageOptions, PageSizeError, SpaceAccessError, SpaceEntry,
+    SpaceReference, SpaceRole, SpaceRoleCap, TaskKeyword, Write, WriteOperation, agent_work_reason,
+    end_agent_work, end_sponsored_agent_work, lock_tenant_for_write, open_space,
+    person_name_search_key, require_live_tenant, resolve_space,
 };
+
+/// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentMemberTarget<'a> {
+    pub agent: &'a str,
+    pub sponsor: &'a str,
+    #[builder(default = None)]
+    pub resolved: Option<(Uuid, Uuid)>,
+}
 
 /// Whether a member removal has been confirmed after its preview.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,6 +101,12 @@ pub enum SpaceMemberError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
     InvalidCursor,
+    #[error("{detail}")]
+    InvalidInput {
+        field: &'static str,
+        code: &'static str,
+        detail: &'static str,
+    },
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
     #[error("Confirm joining as an Owner.")]
@@ -402,6 +419,129 @@ pub async fn change_space_member_role_in(
     write.record(WriteOperation::ChangeMember, &caller.tenant_id, vec![refs]);
     write.record_departure(&effects)?;
     Ok(person_member(account, role, roles.through_reach()))
+}
+
+/// Changes an active agent's space role within its sponsor's authorized role.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Direct callers supply the agent and sponsor references without a resolved target."
+)]
+pub async fn change_agent_member_role(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+    agent: &str,
+    sponsor: &str,
+    role: SpaceRole,
+) -> Result<SpaceMember, SpaceMemberError> {
+    let target = AgentMemberTarget {
+        agent,
+        sponsor,
+        resolved: None,
+    };
+    state
+        .run_write(async |write| {
+            change_agent_member_role_in(write, caller, slug, target, role).await
+        })
+        .await
+}
+
+/// Applies the agent role change and any Viewer effects in the same write.
+pub async fn change_agent_member_role_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    slug: &str,
+    target: AgentMemberTarget<'_>,
+    role: SpaceRole,
+) -> Result<SpaceMember, SpaceMemberError> {
+    let operation = WriteOperation::ChangeMember;
+    write
+        .begin_operation(caller, operation, CallTarget::Space(slug))
+        .await??;
+    caller.person()?;
+    validate_agent_member_target(target)?;
+    let tx = write.transaction();
+    lock_tenant_for_write(tx, &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let sponsor = lock_sponsor_person(tx, caller, target).await?;
+    let (authorized, _) = check_locked_space(tx, caller, slug).await?;
+    let space_id = require_stored_id(&authorized.space.id)?;
+    let space = open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
+    let sponsor = sponsor.ok_or(SpaceMemberError::NotFound)?;
+    let sponsor_role = active_sponsor_role(tx, space_id, sponsor.id).await?;
+    let member = find_agent_member(tx, space_id, sponsor.id, target).await?;
+    check_agent_role_cap(role, sponsor_role)?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
+    let mut model = member.into_active_model();
+    model.role = Set(role.as_str().to_owned());
+    model.own_role = model.role.clone();
+    model.updated_at = Set(stored_time(now)?);
+    let member = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .update(model)
+        .await?;
+    let (agent_id, agent_name) = agent_member_identity(&member)?;
+    let effects = if role == SpaceRole::Viewer {
+        let input = AgentDepartureInput {
+            agent_id: agent_id.to_string(),
+            space_id: Some(space_id.to_string()),
+            cause: "agent_role_changed".into(),
+            reason: agent_work_reason(agent_name, Some(&space.name)),
+            actor_id: Some(caller.person_id.clone()),
+            now,
+            membership: AgentMembershipEffect::Keep,
+        };
+        end_agent_work(write, &caller.tenant_id, &input)
+            .await
+            .map_err(agent_member_error)?
+    } else {
+        crate::AgentDeparture::default()
+    };
+    write.record(
+        operation,
+        &caller.tenant_id,
+        vec![object_refs("agent", agent_id, Some(space_id))],
+    );
+    write.record_departure(&effects)?;
+    Ok(agent_member(sponsor, agent_id, agent_name, role))
+}
+
+fn check_agent_role_cap(role: SpaceRole, sponsor_role: SpaceRole) -> Result<(), SpaceMemberError> {
+    if role.rank() > SpaceRole::Contributor.rank() || role.rank() > sponsor_role.rank() {
+        return Err(SpaceMemberError::InvalidInput {
+            field: "role",
+            code: "invalid",
+            detail: "An agent's role can't exceed Contributor or its sponsor's space role.",
+        });
+    }
+    Ok(())
+}
+
+fn agent_member_error(error: AgentMembershipError) -> SpaceMemberError {
+    match error {
+        AgentMembershipError::Space(error) => error.into(),
+        AgentMembershipError::Caller(error) => error.into(),
+        error => SpaceMemberError::Internal(error.into()),
+    }
+}
+
+fn agent_member(
+    sponsor: space_person::Model,
+    agent_id: Uuid,
+    agent_name: &str,
+    role: SpaceRole,
+) -> SpaceMember {
+    SpaceMember {
+        username: sponsor.username,
+        name: sponsor.name,
+        role,
+        space_role_cap: None,
+        through_reach: false,
+        agent_name: Some(agent_name.to_owned()),
+        agent_id: Some(agent_id.to_string()),
+    }
 }
 
 pub async fn remove_space_member(
@@ -954,6 +1094,195 @@ pub async fn read_space_member(
             },
         )
         .await
+}
+
+/// Resolves the sponsor and agent IDs after checking that the role change can target the space.
+pub async fn resolve_space_agent_member(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    agent: &str,
+    sponsor: &str,
+) -> Result<(Uuid, Uuid), SpaceMemberError> {
+    let target = AgentMemberTarget {
+        agent,
+        sponsor,
+        resolved: None,
+    };
+    let (sponsor, member) = read_agent_member_target(state, caller, space, target).await?;
+    Ok((
+        sponsor.id,
+        member.agent_id.ok_or(SpaceMemberError::NotFound)?,
+    ))
+}
+
+/// Reads the current active agent membership by its sponsor and agent IDs for replay.
+pub async fn read_space_agent_member(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    sponsor: &str,
+    agent: &str,
+) -> Result<SpaceMember, SpaceMemberError> {
+    let ids = (require_stored_id(sponsor)?, require_stored_id(agent)?);
+    let target = AgentMemberTarget {
+        agent,
+        sponsor,
+        resolved: Some(ids),
+    };
+    let (sponsor, member) = read_agent_member_target(state, caller, space, target).await?;
+    let (agent_id, agent_name) = agent_member_identity(&member)?;
+    Ok(agent_member(
+        sponsor,
+        agent_id,
+        agent_name,
+        parse_role(&member.role)?,
+    ))
+}
+
+async fn read_agent_member_target(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    target: AgentMemberTarget<'_>,
+) -> Result<(space_person::Model, member::Model), SpaceMemberError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::ChangeMember,
+            CallTarget::Space(space),
+            async |handle| {
+                caller.person()?;
+                let tx = handle.transaction();
+                let (space, _) = tenant_space(tx, caller, space).await?;
+                let reference = SpaceReference {
+                    id: space.id.to_string(),
+                };
+                check_role(tx, caller, reference, MANAGE_ROLES).await?;
+                // Archiving removes agents from the space, so check the space before looking them up.
+                if space.state == "archived" {
+                    return Err(SpaceAccessError::Archived { space: space.name }.into());
+                }
+                if let Some(hold) = space_hold_at(tx, &space).await? {
+                    return Err(hold.refusal().into());
+                }
+                validate_agent_member_target(target)?;
+                let people = PersonRepository::builder().connection(tx).build();
+                let sponsor_id = target
+                    .resolved
+                    .map(|(id, _)| id)
+                    .or_else(|| Uuid::parse_str(target.sponsor).ok());
+                let mut sponsor = match sponsor_id {
+                    Some(id) => people
+                        .by_id(&caller.tenant_id, &id.to_string())
+                        .await?
+                        .filter(|row| row.removed_at.is_none()),
+                    None => None,
+                };
+                if sponsor.is_none() && target.resolved.is_none() {
+                    sponsor = people
+                        .active_by_username(&caller.tenant_id, target.sponsor)
+                        .await?;
+                }
+                let sponsor = sponsor.ok_or(SpaceMemberError::NotFound)?;
+                active_sponsor_role(tx, space.id, sponsor.id).await?;
+                let member = find_agent_member(tx, space.id, sponsor.id, target).await?;
+                Ok((sponsor, member))
+            },
+        )
+        .await
+}
+
+fn validate_agent_member_target(target: AgentMemberTarget<'_>) -> Result<(), SpaceMemberError> {
+    for (field, value) in [("sponsor", target.sponsor), ("member", target.agent)] {
+        if value.trim().is_empty() || value.contains('\0') {
+            return Err(SpaceMemberError::InvalidInput {
+                field,
+                code: "invalid",
+                detail: "Send a nonblank name or ID without NUL characters.",
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn lock_sponsor_person(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    target: AgentMemberTarget<'_>,
+) -> Result<Option<space_person::Model>, DbErr> {
+    let people = PersonRepository::builder().connection(tx).build();
+    if let Some((id, _)) = target.resolved {
+        return people
+            .lock_active_by_id(&caller.tenant_id, &id.to_string())
+            .await;
+    }
+    if let Ok(id) = Uuid::parse_str(target.sponsor)
+        && let Some(person) = people
+            .lock_active_by_id(&caller.tenant_id, &id.to_string())
+            .await?
+    {
+        return Ok(Some(person));
+    }
+    people
+        .lock_active_by_username(&caller.tenant_id, target.sponsor)
+        .await
+}
+
+async fn active_sponsor_role(
+    tx: &DatabaseTransaction,
+    space: Uuid,
+    sponsor: Uuid,
+) -> Result<SpaceRole, SpaceMemberError> {
+    let member = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .by_space_and_account(&space.to_string(), &sponsor.to_string())
+        .await?
+        .ok_or(SpaceMemberError::NotFound)?;
+    Ok(parse_role(&member.role)?)
+}
+
+async fn find_agent_member(
+    tx: &DatabaseTransaction,
+    space: Uuid,
+    sponsor: Uuid,
+    target: AgentMemberTarget<'_>,
+) -> Result<member::Model, SpaceMemberError> {
+    let members = MemberRepository::builder().connection(tx).build();
+    let agent_id = target
+        .resolved
+        .map(|(_, id)| id)
+        .or_else(|| Uuid::parse_str(target.agent).ok());
+    if let Some(id) = agent_id
+        && let Some(member) = members
+            .by_agent(space, id)
+            .await?
+            .filter(|row| row.account_id == sponsor && row.state == "active")
+    {
+        return Ok(member);
+    }
+    if target.resolved.is_some() {
+        return Err(SpaceMemberError::NotFound);
+    }
+    let name = target.agent.to_lowercase();
+    members
+        .active_agents_for_sponsor(space, sponsor)
+        .await?
+        .into_iter()
+        .find(|row| {
+            row.agent_name
+                .as_ref()
+                .is_some_and(|agent| agent.to_lowercase() == name)
+        })
+        .ok_or(SpaceMemberError::NotFound)
+}
+
+fn agent_member_identity(member: &member::Model) -> Result<(Uuid, &str), SpaceMemberError> {
+    member
+        .agent_id
+        .zip(member.agent_name.as_deref())
+        .ok_or(SpaceMemberError::NotFound)
 }
 
 async fn lock_member_person(

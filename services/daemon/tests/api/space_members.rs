@@ -462,6 +462,240 @@ async fn change_space_member_role_fails_when_caller_is_agent() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The role change, replay and readbacks use the same agents and work."
+)]
+async fn change_agent_member_role_targets_sponsor_agent_and_enforces_caps() {
+    let (server, owner) = setup().await;
+    for (username, role) in [
+        ("bob", "contributor"),
+        ("carol", "admin"),
+        ("dave", "viewer"),
+    ] {
+        add(&server, &owner, username, role).await;
+    }
+    let bob = login(&server, "bob").await;
+    let carol = login(&server, "carol").await;
+    let moss = authorize_for(&server, &bob, "Moss").await;
+    let other_moss = authorize_for(&server, &carol, "Moss").await;
+    authorize_for(&server, &login(&server, "dave").await, "Moss").await;
+    create_space(&server, &bob, "Annex").await;
+    join_agent_in_space(&server, &bob, &moss, "annex", "Moss").await;
+    let elsewhere = tasks::create(&server, &moss, "annex", "Annex work").await;
+    let started = tasks::create(&server, &moss, "team", "Started work").await;
+    let other = tasks::create(&server, &other_moss, "team", "Other sponsor's work").await;
+    let planned = tasks::plan(&server, &other_moss, &other, "Planned work").await;
+    api_helpers::call(
+        &server,
+        &moss,
+        "claim_task",
+        json!({"task_id":planned["task_id"]}),
+    )
+    .await;
+    let pending = requests::submit_from_task(&server, &moss, &started).await;
+
+    let path = format!("{}/moss", members_path());
+    let (changed, key) = idempotency::replay(
+        &server,
+        &carol,
+        (Method::PATCH, &path),
+        (json!({"role":"viewer","sponsor":"bob"}), None),
+        StatusCode::OK,
+    )
+    .await;
+    let moss_id = named_agent_id(&server, &moss).await;
+    assert_eq!(
+        changed,
+        json!({"outcome":"done","type":"agent","username":"bob","name":"bob","role":"viewer",
+            "space_role_cap":null,"through_reach":false,"agent_name":"Moss","agent_id":moss_id})
+    );
+    assert_problem(
+        idempotency::send(
+            &server,
+            &carol,
+            (Method::PATCH, &path, &key),
+            json!({"role":"viewer","sponsor":"carol"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency.key_reused",
+    )
+    .await;
+    let roster = list(&server, &owner, &members_path()).await;
+    for (sponsor, tokens, role) in [
+        ("bob", &moss, "viewer"),
+        ("carol", &other_moss, "contributor"),
+    ] {
+        let group = roster
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|group| group["person"]["username"] == sponsor)
+            .unwrap();
+        assert_eq!(group["agents"][0]["role"], role);
+        let spaces = list(&server, tokens, &namespace_path("/spaces")).await;
+        let team = spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|space| space["slug"] == "team")
+            .unwrap();
+        assert_eq!(team["role"], role);
+    }
+    assert_problem(
+        request(
+            &server,
+            &moss,
+            Method::POST,
+            &tasks::tasks_path(),
+            json!({"title":"Denied"}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    let reason = "Moss became a Viewer of Team";
+    let canceled = tasks::read(&server, &owner, started["key"].as_str().unwrap()).await;
+    assert_eq!(canceled["state"], "canceled");
+    assert_eq!(canceled["state_reason"], reason);
+    let returned = tasks::read(&server, &owner, planned["key"].as_str().unwrap()).await;
+    assert_eq!(returned["state"], "planned");
+    assert_eq!(returned.get("holder_id"), Some(&Value::Null));
+    let withdrawn = requests::read(&server, &owner, pending["key"].as_str().unwrap()).await;
+    assert_eq!(withdrawn["status"], "withdrawn");
+    assert_eq!(withdrawn["reason"], reason);
+    assert_eq!(
+        tasks::read(&server, &owner, other["key"].as_str().unwrap()).await["state"],
+        "working"
+    );
+    let elsewhere_path = format!(
+        "{}/tasks/{}",
+        namespace_space_path("annex"),
+        elsewhere["key"].as_str().unwrap()
+    );
+    assert_eq!(
+        list_page(&server, &moss, &elsewhere_path, &[]).await["state"],
+        "working"
+    );
+
+    let sponsor_id = &roster
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["person"]["username"] == "bob")
+        .unwrap()["person"]["id"];
+    let raised = request(
+        &server,
+        &carol,
+        Method::PATCH,
+        &format!("{}/{moss_id}", members_path()),
+        json!({"role":"contributor","sponsor":sponsor_id}),
+    )
+    .await;
+    assert_eq!(raised.status(), StatusCode::OK);
+    assert_eq!(
+        done_result(raised.json().await.unwrap())["role"],
+        "contributor"
+    );
+    assert_agent_role_change_refusals(&server, (&owner, &carol, &bob, &moss), &path).await;
+
+    pending_agent(&server, &owner, "Waiting").await;
+    let waiting_path = format!("{}/waiting", members_path());
+    assert_problem(
+        request(
+            &server,
+            &owner,
+            Method::PATCH,
+            &waiting_path,
+            json!({"role":"viewer","sponsor":"alice"}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let archived = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!("{}/archive", namespace_space_path("team")),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(archived.status(), StatusCode::OK);
+    assert_problem(
+        idempotency::send(
+            &server,
+            &carol,
+            (Method::PATCH, &path, &key),
+            json!({"role":"viewer","sponsor":"bob"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "space.archived",
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn assert_agent_role_change_refusals(
+    server: &Server,
+    (owner, admin, contributor, agent): (&Value, &Value, &Value, &Value),
+    path: &str,
+) {
+    for (caller, sponsor, role, field) in [
+        (owner, "bob", "admin", "role"),
+        (owner, "bob", "owner", "role"),
+        (admin, "bob", "admin", "role"),
+        (admin, "bob", "owner", "role"),
+        (owner, "dave", "contributor", "role"),
+        (owner, " ", "viewer", "sponsor"),
+        (owner, "bob\0", "viewer", "sponsor"),
+    ] {
+        let problem = assert_problem(
+            request(
+                server,
+                caller,
+                Method::PATCH,
+                path,
+                json!({"role":role,"sponsor":sponsor}),
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field);
+    }
+    for (caller, sponsor, status, code) in [
+        (
+            contributor,
+            "carol",
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        ),
+        (agent, "bob", StatusCode::FORBIDDEN, "caller.person_only"),
+        (owner, "alice", StatusCode::NOT_FOUND, "not_found.generic"),
+    ] {
+        assert_problem(
+            request(
+                server,
+                caller,
+                Method::PATCH,
+                path,
+                json!({"role":"viewer","sponsor":sponsor}),
+            )
+            .await,
+            status,
+            code,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     let (server, owner, created) = setup_with_space().await;
     let bob = login(&server, "bob").await;
