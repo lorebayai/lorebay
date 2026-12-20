@@ -23,6 +23,7 @@ cargo run -p lorebay-cli -- space create Team
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space show acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes
+cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
 cargo run -p lorebay-cli -- member list --space acme/team
 cargo run -p lorebay-cli -- member add alice --role viewer --space acme/team

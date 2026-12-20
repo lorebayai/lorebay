@@ -4,6 +4,7 @@ export * from "./audit";
 export * from "./catch-up";
 export * from "./discovery";
 export * from "./endpoint";
+export * from "./exports";
 export * from "./files";
 export * from "./keys";
 export * from "./knowledge";

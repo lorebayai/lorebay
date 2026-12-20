@@ -1,0 +1,119 @@
+import { host } from "@host";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+import { getExportContent } from "../../api/exports";
+import { liveSlug } from "../../live/scope";
+import { routePath } from "../../routes";
+import { addressHeader, webAddress } from "../../server/address";
+import { stream, WebApiError } from "../../server/caller";
+import { freshChallengeCookie } from "../../server/fresh-challenge";
+import {
+  getViewer,
+  sessionRefusalAddress,
+  signInAddress,
+} from "../../server/session";
+import { emptyResponse, privateHeaders, readFailure } from "./response";
+
+const querySchema = z
+  .object({ namespace: liveSlug, space: liveSlug.optional() })
+  .strict();
+
+const copiedHeaders = [
+  "content-type",
+  "content-length",
+  "content-disposition",
+] as const;
+
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ export: string }> },
+): Promise<Response> {
+  const url = new URL(request.url);
+  const address =
+    request.headers.get(addressHeader) ?? `${url.pathname}${url.search}`;
+  let settings: URL | undefined;
+
+  try {
+    if (!(await getViewer())) {
+      return NextResponse.redirect(signInAddress(host.bases, address), {
+        status: 303,
+        headers: privateHeaders,
+      });
+    }
+
+    const { export: id } = await params;
+    const search = url.searchParams;
+    if (
+      !id ||
+      id === "." ||
+      id === ".." ||
+      /[/\\\p{Cc}]/u.test(id) ||
+      search.getAll("namespace").length > 1 ||
+      search.getAll("space").length > 1
+    ) {
+      return emptyResponse(400);
+    }
+
+    const query = querySchema.safeParse(Object.fromEntries(search));
+    if (!query.success) return emptyResponse(400);
+    const { namespace, space } = query.data;
+    settings = webAddress(
+      host.bases,
+      space
+        ? routePath("space_settings", { namespace, space })
+        : routePath("settings"),
+    );
+
+    const upstream = await stream(
+      getExportContent,
+      { namespace, export: id },
+      request,
+    );
+    const headers = new Headers(privateHeaders);
+    for (const name of copiedHeaders) {
+      const value = upstream.headers.get(name);
+      if (value !== null) headers.set(name, value);
+    }
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Content-Security-Policy", "sandbox");
+    return new Response(upstream.body, { status: upstream.status, headers });
+  } catch (error) {
+    const refusal = sessionRefusalAddress(host.bases, error, address);
+    if (refusal) {
+      const response = NextResponse.redirect(refusal, {
+        status: 303,
+        headers: privateHeaders,
+      });
+      const challenge = freshChallengeCookie(error);
+      if (challenge) response.cookies.set(challenge);
+      return response;
+    }
+
+    if (
+      settings &&
+      error instanceof WebApiError &&
+      error.kind === "problem" &&
+      (error.code === "not_found.generic" ||
+        error.code === "export.not_starter")
+    ) {
+      return NextResponse.redirect(settings, {
+        status: 303,
+        headers: privateHeaders,
+      });
+    }
+
+    if (
+      error instanceof WebApiError &&
+      error.kind === "problem" &&
+      error.status === 503 &&
+      error.code === "storage.keys_unavailable"
+    ) {
+      const headers = new Headers(privateHeaders);
+      if (error.retryAfter) headers.set("Retry-After", error.retryAfter);
+      return new Response(null, { status: 503, headers });
+    }
+
+    return readFailure(error);
+  }
+}
