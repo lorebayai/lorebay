@@ -33,16 +33,17 @@ use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
 use super::space_files::{AgentFileDetail, file_detail};
+use super::space_state::{SpaceEntry, open_space};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_file_report, check_task};
 use super::time::now_millis;
 use crate::entity::{space_agent_file as file, space_task};
 use crate::operation::OperationAccess;
-use crate::repository::{AgentFileRepository, SpaceRepository, TenantRepository};
+use crate::repository::{AgentFileRepository, TenantRepository};
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, FileStreams, INLINE_STORE_LIMIT,
     LibraryState, NewAgentFile, OperationHandle, PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT,
-    TargetKind, TaskTarget, Write, WriteOperation,
+    TargetKind, TaskTarget, Write, WriteOperation, lock_tenant_for_write,
 };
 
 // A multipart write must finish before the one-day lifecycle and local orphan cleanup.
@@ -985,24 +986,14 @@ async fn read_report_store(
     report: &StoreReport<'_>,
 ) -> Result<file::Model, AgentFileError> {
     state
-        .run_read(
-            caller,
-            WriteOperation::CompleteAgentFile,
-            store_target(report.at.as_ref(), report.store),
-            async |handle| {
-                let (task, row) = checked_store(
-                    OperationAccess::Read(handle),
-                    caller,
-                    report.at.as_ref(),
-                    report.store,
-                )
-                .await?;
-                if row.completed_at.is_none() && row.refused_at.is_none() {
-                    check_file_report(handle.transaction(), &task, caller).await?;
-                }
-                Ok::<_, AgentFileError>(row)
-            },
-        )
+        .run_write(async |write| {
+            let (task, row) =
+                preflight_store(write, caller, report.at.as_ref(), report.store).await?;
+            if row.completed_at.is_none() && row.refused_at.is_none() {
+                check_file_report(write.transaction(), &task, caller).await?;
+            }
+            Ok(row)
+        })
         .await
 }
 
@@ -1013,15 +1004,22 @@ async fn read_store(
     store: &str,
 ) -> Result<(space_task::Model, file::Model), AgentFileError> {
     state
-        .run_read(
-            caller,
-            WriteOperation::CompleteAgentFile,
-            store_target(at.as_ref(), store),
-            async |handle| {
-                checked_store(OperationAccess::Read(handle), caller, at.as_ref(), store).await
-            },
-        )
+        .run_write(async |write| preflight_store(write, caller, at.as_ref(), store).await)
         .await
+}
+
+async fn preflight_store(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    at: Option<&FileAt<'_>>,
+    store: &str,
+) -> Result<(space_task::Model, file::Model), AgentFileError> {
+    write
+        .begin_file_report_preflight(caller, store_target(at, store))
+        .await??;
+    let result = checked_store(write.access(), caller, at, store).await?;
+    write.finish_without_record();
+    Ok(result)
 }
 
 async fn checked_store(
@@ -1553,27 +1551,36 @@ async fn end_abandoned_store(
     write: &mut Write<'_>,
     now: SystemTime,
 ) -> Result<bool, AgentFileError> {
-    write.begin_server_operation()?;
+    write.begin_server_operation_as(WriteOperation::EndAbandonedStores)?;
+    let before = DateTime::<Utc>::from(now).fixed_offset();
     let repo = AgentFileRepository::builder()
         .connection(write.transaction())
         .build();
-    let Some(row) = repo
-        .expired_store(DateTime::<Utc>::from(now).fixed_offset())
+    let Some((id, tenant)) = repo.expired_store(before).await? else {
+        write.finish_without_record();
+        return Ok(false);
+    };
+    let tenant = tenant.to_string();
+    lock_tenant_for_write(write.transaction(), &tenant)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let Some((row, _)) = repo
+        .by_id(&tenant, &id.to_string(), true)
         .await?
+        .filter(|(row, _)| {
+            row.completed_at.is_none()
+                && row.refused_at.is_none()
+                && row.expires_at.is_some_and(|at| at < before)
+        })
     else {
         write.finish_without_record();
         return Ok(false);
     };
-    let space = SpaceRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_id(&row.space_id.to_string())
-        .await?
-        .ok_or(AgentFileError::NotFound)?;
+    open_space(write, row.space_id, SpaceEntry::Other).await?;
     end_store(
         write,
         &row,
-        &space.tenant_id.to_string(),
+        &tenant,
         (AgentFileError::StoreEnded.code(), None),
         WriteOperation::EndAbandonedStores,
     )
@@ -1685,7 +1692,7 @@ async fn scan_and_prepare_text(
         return Ok((scanned, None));
     }
     let extracted = match outcome.extracted {
-        Some(text) => Some(write_texts_object(state, streams, caller, row, text).await?),
+        Some(text) => write_texts_object(state, streams, caller, row, text).await?,
         None => None,
     };
     Ok((true, extracted))
@@ -1697,7 +1704,7 @@ async fn write_texts_object(
     caller: &Caller,
     row: &file::Model,
     extracted: file_scan::ExtractedText,
-) -> Result<PreparedText, AgentFileError> {
+) -> Result<Option<PreparedText>, AgentFileError> {
     let hidden_runs = extracted.hidden_runs.len() as u64;
     let lines = file_scan::is_own_text(file_scan::classify_file_kind(stored_name(row)?))
         .then(|| file_scan::text_line_count(&extracted.text));
@@ -1716,16 +1723,16 @@ async fn write_texts_object(
         ObjectKind::Texts,
         Uuid::now_v7(),
     )?;
-    let key = streams.keys.for_write(&scope_chain(caller, row)?).await?;
     let expires = SystemTime::now() + STORE_LIFETIME;
-    state
+    let reserved = state
         .run_write(async |write| {
-            write.begin_server_operation()?;
-            write.finish_without_record();
-            record_bytes(write.transaction(), &location, PurgeClass::Hour, expires).await?;
-            Ok::<_, AgentFileError>(())
+            reserve_extracted_text(write, caller, row.id, &location, expires).await
         })
         .await?;
+    if !reserved {
+        return Ok(None);
+    }
+    let key = streams.keys.for_write(&scope_chain(caller, row)?).await?;
     let plain = stream::iter([
         Ok(runs_len_be.to_vec().into()),
         Ok(runs_json.into()),
@@ -1738,12 +1745,38 @@ async fn write_texts_object(
         seal(&key, &location, plain),
     )
     .await?;
-    Ok(PreparedText {
+    Ok(Some(PreparedText {
         location,
         plain_size,
         hidden_runs,
         lines,
-    })
+    }))
+}
+
+async fn reserve_extracted_text(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: Uuid,
+    location: &Location,
+    expires: SystemTime,
+) -> Result<bool, AgentFileError> {
+    write.begin_server_operation_as(WriteOperation::CompleteAgentFile)?;
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let (row, _) = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&caller.tenant_id, &id.to_string(), true)
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    open_space(write, row.space_id, SpaceEntry::Other).await?;
+    let live = part_open(&row, row.received as u64)?;
+    if live {
+        record_bytes(write.transaction(), location, PurgeClass::Hour, expires).await?;
+    }
+    write.finish_without_record();
+    Ok(live)
 }
 
 fn scanned_text_ref(

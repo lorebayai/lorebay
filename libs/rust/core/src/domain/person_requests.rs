@@ -1065,7 +1065,7 @@ async fn request_in_space(
         item,
     )
     .await?;
-    Ok((request, space.into()))
+    Ok((request, space.identity(handle.transaction()).await?))
 }
 
 // A call by request ID names no space, so a space the caller can't see answers as an unknown request.

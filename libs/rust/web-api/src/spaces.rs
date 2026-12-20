@@ -8,9 +8,10 @@ use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
-    FoundSpace, ListedSpace, NewSpace, Space, SpaceChanges, SpaceRole, SpaceRoleCap, TaskKeyword,
-    change_space, create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in,
-    list_spaces_with_reach, read_space, resolve_reach_space,
+    FoundSpace, ListedSpace, NewSpace, Page as CorePage, Space, SpaceChanges, SpaceRole,
+    SpaceRoleCap, SpaceView, TaskKeyword, change_space, create_space_as_owner_in,
+    get_space_with_reach, join_space_as_owner_in, list_spaces_in, list_spaces_with_reach,
+    read_space, resolve_reach_space,
 };
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
@@ -77,6 +78,8 @@ pub(crate) struct ListSpacesQuery {
     /// Nonblank, NUL-free words (1 to 200 characters) to find spaces by name.
     #[param(min_length = 1, max_length = 200)]
     q: Option<String>,
+    #[serde(default)]
+    view: SpaceView,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -113,6 +116,9 @@ pub(crate) struct SpaceResponse {
     slug: String,
     namespace: SpaceNamespaceResponse,
     name: String,
+    state: String,
+    archived_by: Option<String>,
+    archived_at: Option<ApiTime>,
     /// The About line, at most 120 characters, or null.
     #[schema(required = true)]
     about: Option<String>,
@@ -206,6 +212,9 @@ impl TryFrom<Space> for SpaceResponse {
                     .build(),
             )
             .name(space.name)
+            .state(space.state)
+            .archived_by(space.archived_by)
+            .archived_at(space.archived_at)
             .about(space.about)
             .short_link(space.short_link)
             .role(space.role.as_str())
@@ -477,8 +486,17 @@ pub(crate) async fn list<S: WebApiState>(
         .map(TaskKeyword::try_from)
         .transpose()
         .map_err(|error| text_problem("q", error))?;
-    let page =
-        list_spaces_with_reach(state.library(), &caller, page_options(&page), q.as_ref()).await?;
+    let options = page_options(&page);
+    let page = if matches!(query.view, SpaceView::Archived) {
+        let page =
+            list_spaces_in(state.library(), &caller, options, q.as_ref(), query.view).await?;
+        CorePage {
+            items: page.items.into_iter().map(ListedSpace::Member).collect(),
+            next_cursor: page.next_cursor,
+        }
+    } else {
+        list_spaces_with_reach(state.library(), &caller, options, q.as_ref()).await?
+    };
     Ok(Json(api_page::<ListedSpace, ListedSpaceResponse>(page)?))
 }
 
@@ -677,8 +695,109 @@ fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<S
     String::deserialize(deserializer).map(Some)
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArchiveSpaceRequest {
+    #[serde(default)]
+    #[builder(default = false)]
+    confirm: bool,
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/archive", operation_id = "archive_space",
+    params(("namespace" = String, Path), ("space" = String, Path)), request_body = ArchiveSpaceRequest,
+    responses((status = 200, body = WriteResult<SpaceResponse>),
+        (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
+        (status = 409, body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 503, body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))))) ]
+pub(crate) async fn archive<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<ArchiveSpaceRequest>,
+) -> Result<Json<WriteResult<SpaceResponse>>, ApiProblem> {
+    write_space_state(state.library(), &caller, &path.space, key, Some(request)).await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/restore", operation_id = "restore_space",
+    params(("namespace" = String, Path), ("space" = String, Path)),
+    responses((status = 200, body = WriteResult<SpaceResponse>),
+        (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
+        (status = 409, body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 503, body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))))) ]
+pub(crate) async fn restore<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
+) -> Result<Json<WriteResult<SpaceResponse>>, ApiProblem> {
+    write_space_state(state.library(), &caller, &path.space, key, None).await
+}
+
+async fn write_space_state(
+    state: &lorebay_core::LibraryState,
+    caller: &lorebay_core::Caller,
+    target: &str,
+    key: Option<IdempotencyKey>,
+    request: Option<ArchiveSpaceRequest>,
+) -> Result<Json<WriteResult<SpaceResponse>>, ApiProblem> {
+    let (operation, route) = if request.is_some() {
+        (WriteOperation::ArchiveSpace, ARCHIVE_ROUTE)
+    } else {
+        (WriteOperation::RestoreSpace, RESTORE_ROUTE)
+    };
+    let (space, ids) = if key.is_some() {
+        let space = resolve_write_space(state, caller, target, operation).await?;
+        let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
+        (space, vec![id])
+    } else {
+        (target.to_owned(), Vec::new())
+    };
+    let keyed = keyed_write(caller, key, ("POST", route, ids), request.as_ref())?;
+    let call = WriteCall {
+        caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: CallTarget::Space(&space),
+    };
+    let result = write_once(state, call, async |write| {
+        let result = match request {
+            Some(request) => {
+                lorebay_core::archive_space_in(write, caller, &space, request.confirm).await?
+            }
+            None => lorebay_core::restore_space_in(write, caller, &space).await?,
+        };
+        let id = Uuid::parse_str(&result.id).map_err(anyhow::Error::from)?;
+        Ok::<_, ApiProblem>((
+            result,
+            RecordedOutcome {
+                status: 200,
+                result_ids: vec![id],
+                erasure_entry_id: None,
+            },
+        ))
+    })
+    .await?;
+    let space = match result {
+        Written::First(space) => space,
+        Written::Repeated(recorded) => {
+            read_space(state, caller, &recorded.result_ids[0].to_string()).await?
+        }
+    };
+    Ok(Json(WriteResult::done(space.try_into()?)))
+}
+
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/archive",
+            post(archive::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/restore",
+            post(restore::<S>),
+        )
         .route(
             "/namespaces/{namespace}/spaces/{space}/agents/{agent}",
             delete(remove_agent::<S>),
@@ -853,5 +972,7 @@ pub(crate) async fn remove_agent<S: WebApiState>(
 const SPACES_ROUTE: &str = "/v1/namespaces/{namespace}/spaces";
 const SPACE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
 const JOIN_AS_OWNER_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/join-as-owner";
+const ARCHIVE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/archive";
+const RESTORE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/restore";
 const ROTATE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code";
 const REMOVE_AGENT_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}";

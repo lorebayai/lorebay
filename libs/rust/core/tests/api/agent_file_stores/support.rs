@@ -32,7 +32,7 @@ use lorebay_types::SystemClock;
 use sea_orm::{DatabaseConnection, DatabaseExecutor, DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, SPACE, TENANT_ID, agent_file_input, target};
+use crate::helpers::{Fixture, Gate, SPACE, TENANT_ID, agent_file_input, target};
 
 pub struct Directory(pub PathBuf);
 pub struct StoreFixture {
@@ -58,6 +58,7 @@ pub struct LostPart {
     pub calls: AtomicUsize,
     pub aborts: AtomicUsize,
     pub erase_on_create: Option<(DatabaseConnection, Scope)>,
+    pub before_read: Option<Arc<Gate>>,
 }
 impl Directory {
     pub fn new() -> Self {
@@ -251,7 +252,15 @@ impl BlobStore for LostPart {
         range: Option<Range<u64>>,
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<ByteStream<'static>, StorageError>> {
-        self.inner.read(location, range, max_bytes)
+        async move {
+            if let Some(gate) = &self.before_read
+                && self.calls.fetch_add(1, Ordering::SeqCst) == 0
+            {
+                gate.hold().await.map_err(StorageError::Other)?;
+            }
+            self.inner.read(location, range, max_bytes).await
+        }
+        .boxed()
     }
 }
 

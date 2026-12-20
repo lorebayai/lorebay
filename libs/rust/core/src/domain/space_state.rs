@@ -77,6 +77,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
 
     match operation {
         AddPerson
+        | ArchiveSpace
         | ChangeNotificationSettings
         | ChangePerson
         | ChangePersonGrants
@@ -102,7 +103,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | EndAbandonedStores
         | MarkInboxRead
         | MarkUnusedAgentSignIn
-        | RemovePerson => ArchiveRule::Through,
+        | RemovePerson
+        | RestoreSpace => ArchiveRule::Through,
         DeleteAgentFile => ArchiveRule::OwnerOnly,
         ApprovePersonalContextProposal
         | DeclinePersonalContextProposal
@@ -112,6 +114,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | SubmitPersonRequest => ArchiveRule::Private,
         AcceptTask
         | AddCheckpoint
+        | AddComment
         | AddMember
         | AddRequestReminders
         | AnswerRequest
@@ -135,8 +138,10 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | DeclineAgent
         | DeclineRequest
         | DeclineTask
+        | DeleteComment
         | DeleteKnowledgeEntry
         | DeleteTask
+        | EditComment
         | FinishTask
         | JoinSpace
         | LinkFile

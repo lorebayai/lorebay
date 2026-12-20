@@ -1,22 +1,25 @@
 use std::io::{self, IsTerminal, Write};
 
+use chrono::{DateTime, Local};
 use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::addressing::{self, Space};
-use crate::args::{AddedRole, JOIN_PROMPT_TOOLS, OutputMode, Page, SpaceCommand};
+use crate::args::{AddedRole, JOIN_PROMPT_TOOLS, OutputMode, Page, SpaceCommand, SpaceView};
 use crate::constants::{NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
 use crate::credentials::{CachedSpace, Store};
 use crate::error::{Failure, Result};
 use crate::http::Http;
-use crate::output::{self, Field, Fields, Outcome, shell_word};
+use crate::output::{self, Field, Fields, Outcome, confirm, shell_word};
 
 use super::space_members::print_preview;
 use super::{Listing, api_path, page_outcome, read_page};
 
 pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
+        SpaceCommand::Archive { space, yes } => archive(store, &space, yes, mode).await,
+        SpaceCommand::Restore { space } => restore(store, &space).await,
         SpaceCommand::Change {
             space,
             name,
@@ -42,7 +45,7 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
             tool,
             prompt_only,
         } => join_prompt(store, &space, tool, prompt_only).await,
-        SpaceCommand::List(page) => list(store, page).await,
+        SpaceCommand::List { page, view } => list(store, page, view).await,
         SpaceCommand::RotateJoinCode { space } => rotate_prompt(store, &space).await,
         SpaceCommand::Show { space } => show(store, &space).await,
     }
@@ -78,14 +81,25 @@ async fn cache_space_value(store: &Store, sign_in_id: Uuid, body: &Value) -> Res
     Ok(())
 }
 
-async fn list(store: &Store, page: Page) -> Result<Outcome> {
+async fn list(store: &Store, page: Page, view: SpaceView) -> Result<Outcome> {
     let session = addressing::resolve_sign_in(store, SPACE_GROUP)?;
     let namespace = &session.sign_in.namespace;
+    let mut command = format!("space list --namespace {}", shell_word(namespace));
+    let mut columns = vec!["Slug", "Name", "About", "Role"];
+    let mut fields = vec!["slug", "name", "about", "role"];
+    let mut query = Vec::new();
+    if matches!(view, SpaceView::Archived) {
+        command.push_str(" --view archived");
+        query.push(("view", "archived".to_owned()));
+        columns.push("Status");
+        fields.push("archive_mark");
+    }
     let listing = Listing::builder()
         .path(api_path(&[NAMESPACES, namespace, SPACES])?)
-        .command(format!("space list --namespace {}", shell_word(namespace)))
-        .columns(vec!["Slug", "Name", "About", "Role"])
-        .fields(vec!["slug", "name", "about", "role"])
+        .command(command)
+        .columns(columns)
+        .fields(fields)
+        .query(query)
         .display_field(space_list_field as fn(&Value, &str) -> String)
         .build();
     let body = read_page(&session, &page, &listing).await?;
@@ -103,6 +117,9 @@ async fn list(store: &Store, page: Page) -> Result<Outcome> {
 }
 
 fn space_list_field(item: &Value, field: &str) -> String {
+    if field == "archive_mark" {
+        return archive_mark(item).unwrap_or_default();
+    }
     if field == "role" && item["visibility"] == "private" && item["role"].is_null() {
         "Private".to_owned()
     } else {
@@ -256,30 +273,118 @@ fn space_output(body: Value) -> Outcome {
                 .build(),
         );
     }
-    let fields = Fields::builder()
-        .values(
-            [
-                ("Slug", "slug"),
-                ("Name", "name"),
-                ("About", "about"),
-                ("Role", "role"),
-                ("Agent approval required", "agent_ok"),
-                ("Agent role", "agent_role"),
-            ]
-            .into_iter()
-            .map(|(label, field)| {
-                let cap = &body["space_role_cap"];
-                let value = if field == "role" && body["role"] == cap["role"] {
-                    cap_label(cap).unwrap_or_else(|| super::display_field(&body, field))
-                } else {
-                    super::display_field(&body, field)
-                };
-                Field::SingleLine(label, value)
-            })
-            .collect::<Vec<_>>(),
+    let mut fields: Vec<_> = [
+        ("Slug", "slug"),
+        ("Name", "name"),
+        ("About", "about"),
+        ("Role", "role"),
+        ("Agent approval required", "agent_ok"),
+        ("Agent role", "agent_role"),
+    ]
+    .into_iter()
+    .map(|(label, field)| {
+        let cap = &body["space_role_cap"];
+        let value = if field == "role" && body["role"] == cap["role"] {
+            cap_label(cap).unwrap_or_else(|| super::display_field(&body, field))
+        } else {
+            super::display_field(&body, field)
+        };
+        Field::SingleLine(label, value)
+    })
+    .collect();
+    if let Some(mark) = archive_mark(&body) {
+        fields.push(Field::SingleLine("Status", mark));
+    }
+    Outcome::new(body, Fields::builder().values(fields).build())
+}
+
+fn archive_mark(body: &Value) -> Option<String> {
+    let by = body["archived_by"].as_str()?;
+    let at = DateTime::parse_from_rfc3339(body["archived_at"].as_str()?).ok()?;
+    Some(format!(
+        "Archived by {by} · {}",
+        at.with_timezone(&Local).format("%b %-d, %Y")
+    ))
+}
+
+async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
+    let space = Space::resolve(store, target, SPACE_GROUP)?;
+    let http = Http::new()?;
+    let path = space.path(&["archive"])?;
+    let response = http
+        .authorized_without_key(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&json!({"confirm": false})),
         )
-        .build();
-    Outcome::new(body, fields)
+        .await;
+    match response {
+        Ok(body) => return Ok(Outcome::completion_with_body(body, "Space archived.")),
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            confirm_archive(&body["preview"], &space.slug, yes, mode)?;
+        }
+        Err(error) => return Err(error),
+    }
+    let body = http
+        .authorized(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&json!({"confirm": true})),
+        )
+        .await?;
+    Ok(Outcome::completion_with_body(body, "Space archived."))
+}
+
+fn confirm_archive(preview: &Value, space: &str, yes: bool, mode: OutputMode) -> Result<()> {
+    if matches!(mode, OutputMode::Json) && (yes || io::stdin().is_terminal()) {
+        writeln!(io::stderr().lock(), "{}", json!({"preview": preview}))?;
+    } else if !matches!(mode, OutputMode::Json) {
+        let counts = &preview[0];
+        let mut stderr = io::stderr().lock();
+        writeln!(
+            stderr,
+            "Agents to disconnect: {}",
+            counts["agents_disconnected"]
+        )?;
+        writeln!(stderr, "Tasks to cancel: {}", counts["tasks_canceled"])?;
+        writeln!(
+            stderr,
+            "Planned tasks to return: {}",
+            counts["planned_tasks_returned"]
+        )?;
+        writeln!(
+            stderr,
+            "Requests to withdraw: {}",
+            counts["requests_withdrawn"]
+        )?;
+    }
+    if yes {
+        return Ok(());
+    }
+    confirm("Archive", space).map_err(|error| {
+        if matches!(mode, OutputMode::Json) {
+            error.local_with_preview(preview.clone())
+        } else {
+            error
+        }
+    })
+}
+
+async fn restore(store: &Store, target: &str) -> Result<Outcome> {
+    let space = Space::resolve(store, target, SPACE_GROUP)?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&["restore"])?,
+            None,
+        )
+        .await?;
+    Ok(Outcome::completion_with_body(body, "Space restored."))
 }
 
 pub(super) fn cap_label(cap: &Value) -> Option<String> {

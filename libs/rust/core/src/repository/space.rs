@@ -1,3 +1,8 @@
+use std::collections::HashMap;
+
+use chrono::Utc;
+use lorebay_http::ApiTime;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Query, SelectStatement,
 };
@@ -12,8 +17,8 @@ use super::knowledge::{collated, keyword_condition};
 use super::member::reader_active_spaces;
 use crate::domain::stored::stored_id;
 use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::{space_slug, space_tenant};
-use crate::{MembershipPosition, TaskKeyword};
+use crate::entity::{space_person, space_slug, space_tenant};
+use crate::{MembershipPosition, SpaceIdentity, TaskKeyword};
 
 pub(super) fn active_space_ids() -> SelectStatement {
     Query::select()
@@ -106,33 +111,71 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
-    pub async fn current_identity(
-        &self,
-        id: &str,
-    ) -> Result<Option<(Uuid, String, String)>, DbErr> {
+    pub async fn identity(&self, id: &str) -> Result<Option<SpaceIdentity>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
-        Ok(self.current_identities(&[id]).await?.into_iter().next())
+        Ok(self.read_identities(None, &[id]).await?.remove(&id))
     }
 
-    pub async fn current_identities(
+    pub async fn identities(
         &self,
+        tenant: &str,
         ids: &[Uuid],
-    ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
+    ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
+        let Some(tenant) = stored_id(tenant) else {
+            return Ok(HashMap::new());
+        };
+        self.read_identities(Some(tenant), ids).await
+    }
+
+    async fn read_identities(
+        &self,
+        tenant: Option<Uuid>,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
         if ids.is_empty() {
-            return Ok(Vec::new());
+            return Ok(HashMap::new());
         }
-        Entity::find()
+        let mut query = Entity::find()
             .select_only()
-            .columns([Column::Id, Column::Name])
+            .columns([Column::Id, Column::Name, Column::State, Column::ArchivedAt])
             .column(space_slug::Column::Slug)
+            .column(space_person::Column::Name)
             .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
+            .join(JoinType::LeftJoin, Relation::SpacePerson.def())
             .filter(Column::Id.is_in(ids.iter().copied()))
-            .filter(space_slug::Column::RetainedAt.is_null())
-            .into_tuple()
+            .filter(space_slug::Column::RetainedAt.is_null());
+        if let Some(tenant) = tenant {
+            query = query.filter(Column::TenantId.eq(tenant));
+        }
+        let rows = query
+            .into_tuple::<(
+                Uuid,
+                String,
+                String,
+                Option<DateTimeWithTimeZone>,
+                String,
+                Option<String>,
+            )>()
             .all(self.connection)
-            .await
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, name, state, archived_at, slug, archived_by)| {
+                (
+                    id,
+                    SpaceIdentity {
+                        id: id.to_string(),
+                        name,
+                        slug,
+                        state,
+                        archived_at: archived_at.map(|at| ApiTime(at.with_timezone(&Utc))),
+                        archived_by,
+                    },
+                )
+            })
+            .collect())
     }
 
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {

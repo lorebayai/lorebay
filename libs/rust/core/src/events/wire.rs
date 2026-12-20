@@ -54,6 +54,14 @@ pub const AGENT_REMOVED: EventKind = EventKind {
     name: "agent.removed_from_space",
     version: 1,
 };
+pub const SPACE_ARCHIVED: EventKind = EventKind {
+    name: "space.archived",
+    version: 1,
+};
+pub const SPACE_RESTORED: EventKind = EventKind {
+    name: "space.restored",
+    version: 1,
+};
 /// `RotateJoinCode`.
 pub const SPACE_JOIN_CODE_ROTATED: EventKind = EventKind {
     name: "space.join_code_rotated",
@@ -322,8 +330,10 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_REVISED,
     REQUEST_STALE,
     REQUEST_WITHDRAWN,
+    SPACE_ARCHIVED,
     SPACE_CHANGED,
     SPACE_CREATED,
+    SPACE_RESTORED,
     TASK_ACCEPTED,
     TASK_CANCELED,
     TASK_UNCLAIMED,
@@ -438,6 +448,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ReviewTask => "ReviewTask",
         WriteOperation::RevisePersonRequest => "RevisePersonRequest",
         WriteOperation::RollBackKnowledgeEntry => "RollBackKnowledgeEntry",
+        WriteOperation::ArchiveSpace => "ArchiveSpace",
+        WriteOperation::RestoreSpace => "RestoreSpace",
         WriteOperation::RotateJoinCode => "RotateJoinCode",
         WriteOperation::RuleKnowledge => "RuleKnowledge",
         WriteOperation::SetPersonalContext => "SetPersonalContext",
@@ -533,6 +545,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ReviewTask => Some(TASK_REVIEW_ASKED),
         WriteOperation::RevisePersonRequest => Some(REQUEST_REVISED),
         WriteOperation::RollBackKnowledgeEntry => Some(KNOWLEDGE_RESTORED),
+        WriteOperation::ArchiveSpace => Some(SPACE_ARCHIVED),
+        WriteOperation::RestoreSpace => Some(SPACE_RESTORED),
         WriteOperation::RotateJoinCode => Some(SPACE_JOIN_CODE_ROTATED),
         WriteOperation::RuleKnowledge => Some(KNOWLEDGE_RULE_CHANGED),
         WriteOperation::SetPersonalContext => None,
@@ -687,6 +701,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ReviewTask
         | WriteOperation::RevisePersonRequest
         | WriteOperation::RollBackKnowledgeEntry
+        | WriteOperation::ArchiveSpace
+        | WriteOperation::RestoreSpace
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge
         | WriteOperation::SetPersonalContext
@@ -756,6 +772,7 @@ async fn complete(
     request_moment(kind, event)?;
     match kind {
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
+        SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_REMOVED => {
             if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
                 && let Some(member) = MemberRepository::builder()
@@ -827,6 +844,23 @@ async fn reach_join_moment(transaction: &DatabaseTransaction, event: &mut Event)
         .filter(|member| Some(member.account_id) != actor)
         .map(|member| member.account_id)
         .collect();
+    Ok(())
+}
+
+async fn space_archive_moment(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
+    if let (Some(tenant), Some(space)) = (event.tenant_id, event.refs.space_id) {
+        event.recipients = MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .active_in_space(&tenant.to_string(), &space.to_string())
+            .await?
+            .into_iter()
+            .filter(|row| row.agent_id.is_none())
+            .map(|row| row.account_id)
+            .collect();
+        event.recipients.sort_unstable();
+        event.recipients.dedup();
+    }
     Ok(())
 }
 

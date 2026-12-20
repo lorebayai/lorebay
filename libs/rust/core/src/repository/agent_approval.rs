@@ -1,3 +1,4 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{NullOrdering, Order};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
@@ -62,6 +63,27 @@ impl<C: ConnectionTrait> AgentApprovalRepository<'_, C> {
     pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
         Entity::insert_many(models)
             .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn withdraw_pending(
+        &self,
+        members: &[Uuid],
+        actor: Option<Uuid>,
+        at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .set(ActiveModel {
+                state: sea_orm::Set("withdrawn".into()),
+                decided_by: sea_orm::Set(actor),
+                decided_at: sea_orm::Set(Some(at)),
+                updated_at: sea_orm::Set(at),
+                ..Default::default()
+            })
+            .filter(Column::MemberId.is_in(members.iter().copied()))
+            .filter(Column::State.eq("pending"))
+            .exec(self.connection)
             .await?;
         Ok(())
     }

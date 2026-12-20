@@ -7,7 +7,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::spaces::space_identity;
+use super::spaces::{SpaceIdentity, space_identity};
 use super::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use super::task_review::{TaskReviewContext, apply_task_review};
 use super::tasks::{
@@ -28,6 +28,8 @@ use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskGroups {
+    #[builder(default = None)]
+    pub space: Option<SpaceIdentity>,
     pub items: Vec<TaskSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<TaskGroupPage>>,
@@ -101,6 +103,7 @@ async fn run_list_task_groups(
 ) -> Result<TaskGroups, TaskError> {
     let filters = &query.filters;
     let space_id = listing_space(handle, caller, space, filters).await?;
+    let identity = space_identity(handle.transaction(), &space_id.to_string()).await?;
     let list = filters
         .cursor_version(&space_id.to_string())
         .map_err(anyhow::Error::from)?;
@@ -109,6 +112,7 @@ async fn run_list_task_groups(
     let group = selected_group(query.group, after.as_ref())?;
     let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
         return Ok(TaskGroups {
+            space: Some(identity),
             items: Vec::new(),
             groups: group.is_none().then(empty_groups),
             next_cursor: None,
@@ -141,6 +145,7 @@ async fn run_list_task_groups(
         }
     };
     Ok(TaskGroups {
+        space: Some(identity),
         items: summaries(handle, caller, records, now).await?,
         groups,
         next_cursor,

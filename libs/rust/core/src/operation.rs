@@ -44,9 +44,9 @@ use crate::{RequestKinds, ServerWords};
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
     CallerPolicy, Entitlements, EventKind, EventLog, EventWake, FreedBytes, OperationWriteRecord,
-    OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError, SpaceRole, StoreAsk,
-    TargetSpace, TaskKeyword, TenantError, TenantKind, VendorStrength, WriteAsk, WriteOutcome,
-    WriteSubject, append_write_events, lock_tenant_for_write, require_live_tenant,
+    OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError, SpaceRole, SpaceView,
+    StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind, VendorStrength, WriteAsk,
+    WriteOutcome, WriteSubject, append_write_events, lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1098,6 +1098,8 @@ pub struct MembershipPage<'a> {
     pub limit: u64,
     #[builder(default = None)]
     pub q: Option<&'a TaskKeyword>,
+    #[builder(default = SpaceView::Active)]
+    pub view: SpaceView,
 }
 
 pub struct Write<'a> {
@@ -1346,6 +1348,26 @@ impl Write<'_> {
             .await
     }
 
+    pub(crate) async fn begin_file_report_preflight(
+        &mut self,
+        caller: &Caller,
+        target: CallTarget<'_>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        self.begin(Some(caller))?;
+        let operation = WriteOperation::CompleteAgentFile;
+        self.current_operation = Some(operation);
+        let space = self.plan_space(caller, target).await?;
+        let call = CallContext {
+            caller,
+            operation: operation.into(),
+            target,
+            space: space.as_ref(),
+            person_add: None,
+            new_agent: false,
+        };
+        self.state.allow_call(self.transaction, &call).await
+    }
+
     /// As `begin_operation`, and gives Entitlements what the operation acts on.
     pub(crate) async fn begin_operation_on(
         &mut self,
@@ -1385,31 +1407,22 @@ impl Write<'_> {
                 return Ok(Err(refused));
             }
         }
-        let entitled = self
-            .allow_write(caller, operation, space.as_ref(), subject)
-            .await?;
+        let entitled = if operation == WriteOperation::RestoreSpace {
+            // Restore asks after the Owner check and only when it would change the space.
+            Ok(())
+        } else {
+            self.allow_write(
+                caller,
+                operation,
+                space.as_ref().map(|space| space.id.as_str()),
+                subject,
+            )
+            .await?
+        };
         if entitled.is_ok()
-            && counts_toward_agent_write_limit(operation)
-            && let Some(agent) = &caller.agent
+            && let Err(refused) = self.charge_operation(caller, operation).await?
         {
-            let charged = if operation == WriteOperation::SetPersonalContext {
-                match self
-                    .charge_agent_write_in_savepoint(&agent.id, &agent.name)
-                    .await?
-                {
-                    Ok(()) => Ok(()),
-                    Err(refused) => {
-                        // Defer quota refusal until the locked document is known to change.
-                        self.deferred_agent_write_limit = Some(refused);
-                        Ok(())
-                    }
-                }
-            } else {
-                self.charge_agent_write(&agent.id, &agent.name).await?
-            };
-            if let Err(refused) = charged {
-                return Ok(Err(refused));
-            }
+            return Ok(Err(refused));
         }
         if self.operations == 1 && entitled.is_ok() {
             self.first_authorized_caller = Some(caller.clone());
@@ -1437,6 +1450,31 @@ impl Write<'_> {
             return self.charge_agent_write(&agent.id, &agent.name).await;
         }
         Ok(result)
+    }
+
+    async fn charge_operation(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        let Some(agent) = caller
+            .agent
+            .as_ref()
+            .filter(|_| counts_toward_agent_write_limit(operation))
+        else {
+            return Ok(Ok(()));
+        };
+        if operation != WriteOperation::SetPersonalContext {
+            return self.charge_agent_write(&agent.id, &agent.name).await;
+        }
+        if let Err(refused) = self
+            .charge_agent_write_in_savepoint(&agent.id, &agent.name)
+            .await?
+        {
+            // Defer quota refusal until the locked document is known to change.
+            self.deferred_agent_write_limit = Some(refused);
+        }
+        Ok(Ok(()))
     }
 
     /// Charges one named-agent write, after authorization and before domain mutations.
@@ -1563,11 +1601,20 @@ impl Write<'_> {
         }
     }
 
+    pub(crate) async fn allow_space_restore(
+        &self,
+        caller: &Caller,
+        space_id: &str,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        self.allow_write(caller, WriteOperation::RestoreSpace, Some(space_id), None)
+            .await
+    }
+
     async fn allow_write(
         &self,
         caller: &Caller,
         operation: WriteOperation,
-        space: Option<&TargetSpace>,
+        space_id: Option<&str>,
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
         let entitlements = &self.state.entitlements;
@@ -1577,7 +1624,7 @@ impl Write<'_> {
         let ask = WriteAsk {
             operation,
             caller: Some(caller),
-            space_id: space.map(|space| space.id.as_str()),
+            space_id,
             subject,
         };
         Ok(allowed(entitlements.allow(self.transaction, &ask).await?))
@@ -1694,7 +1741,12 @@ impl Write<'_> {
         if pass == JoinPass::First
             && !matches!(allowance, Allowance::Refused(_))
             && let Err(error) = self
-                .allow_write(caller, WriteOperation::JoinSpace, space.as_ref(), None)
+                .allow_write(
+                    caller,
+                    WriteOperation::JoinSpace,
+                    space.as_ref().map(|space| space.id.as_str()),
+                    None,
+                )
                 .await?
         {
             return match error {
@@ -2236,6 +2288,7 @@ pub enum WriteOperation {
     ApprovePersonRequest,
     ApprovePersonalContextProposal,
     ApproveRequest,
+    ArchiveSpace,
     AskApproval,
     AskQuestion,
     BindAgentSession,
@@ -2302,6 +2355,7 @@ pub enum WriteOperation {
     RemoveAgent,
     RemoveMember,
     RemovePerson,
+    RestoreSpace,
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,

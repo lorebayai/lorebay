@@ -16,6 +16,7 @@ use super::person_requests::person_request_result;
 use super::request_decide::{is_task_holding_caller, request_event};
 use super::request_routing::lock_request_space;
 use super::space_access::{SpaceAccessError, WRITE_ROLES, check_active_person};
+use super::space_state::{SpaceEntry, open_space};
 use super::spaces::space_address;
 use super::stored::{require_stored_id, stored_id};
 use super::task_access::resolve_task;
@@ -285,15 +286,14 @@ pub(crate) async fn space_request_destination(
     let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .current_identities(&[space_id])
+        .identities(tenant_id, &[space_id])
         .await?
-        .into_iter()
-        .next()
+        .remove(&space_id)
         .ok_or(PersonRequestError::NotFound)?;
     let key = format_key(KeyKind::Request, number);
     Ok(format!(
         "{}/requests/{key}",
-        space_address(web_base, &namespace.slug, &space.2)
+        space_address(web_base, &namespace.slug, &space.slug)
     ))
 }
 
@@ -459,7 +459,7 @@ async fn opening(
             "Ask an active Owner, Admin, or Contributor in this space.",
         )
     })?;
-    let task = if let Some(task) = task {
+    let mut task = if let Some(task) = task {
         let task = resolve_task(
             write.transaction(),
             caller,
@@ -477,13 +477,12 @@ async fn opening(
     } else {
         None
     };
-    crate::open_space(
+    open_space(
         write,
         authorized.space.id,
-        crate::SpaceEntry::Target(authorized.role),
+        SpaceEntry::Target(authorized.role),
     )
     .await?;
-    let mut task = task;
     if let Some(task) = task.as_mut() {
         super::task_leases::renew(write, caller, task).await?;
     }

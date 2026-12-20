@@ -336,6 +336,29 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn pending_for_archive(
+        &self,
+        space: Uuid,
+        members: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let attached = Query::select()
+            .column(space_agent_approval::Column::RequestId)
+            .from(space_agent_approval::Entity)
+            .and_where(space_agent_approval::Column::MemberId.is_in(members.iter().copied()))
+            .and_where(space_agent_approval::Column::State.eq("pending"))
+            .to_owned();
+        Entity::find()
+            .filter(Column::Status.eq("pending"))
+            .filter(
+                Column::SpaceId.eq(space).or(Column::SpaceId
+                    .is_null()
+                    .and(Column::Id.in_subquery(attached))),
+            )
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn pending_ids_at(
         &self,
         ids: &[Uuid],

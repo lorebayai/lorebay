@@ -1,9 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
-use sea_orm::sea_query::{
-    CaseStatement, Expr, ExprTrait, JoinType, LockBehavior, LockType, Order, SimpleExpr,
-};
+use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, JoinType, LockType, Order, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityName,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select,
@@ -121,18 +119,19 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     pub async fn expired_store(
         &self,
         before: DateTime<FixedOffset>,
-    ) -> Result<Option<Model>, DbErr> {
-        let query = Entity::find()
+    ) -> Result<Option<(Uuid, Uuid)>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .column(space::Column::TenantId)
+            .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(Column::CompletedAt.is_null())
             .filter(Column::RefusedAt.is_null())
             .filter(Column::ExpiresAt.lt(before))
-            .order_by_asc(Column::Id);
-        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
-        } else {
-            query
-        };
-        query.one(self.connection).await
+            .order_by_asc(Column::Id)
+            .into_tuple()
+            .one(self.connection)
+            .await
     }
 
     pub async fn tenant_files(

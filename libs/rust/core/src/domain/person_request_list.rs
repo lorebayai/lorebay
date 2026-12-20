@@ -1511,23 +1511,15 @@ async fn projection_context(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let spaces: HashMap<Uuid, SpaceIdentity> = SpaceRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .current_identities(&space_ids)
-        .await?
-        .into_iter()
-        .map(|(id, name, slug)| {
-            (
-                id,
-                SpaceIdentity {
-                    id: id.to_string(),
-                    slug,
-                    name,
-                },
-            )
-        })
-        .collect();
+    let spaces = if let Some(row) = rows.first() {
+        SpaceRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .identities(&row.tenant_id.to_string(), &space_ids)
+            .await?
+    } else {
+        HashMap::new()
+    };
     if spaces.len() != space_ids.len() {
         return Err(anyhow::anyhow!("Space has no current identity").into());
     }

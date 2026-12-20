@@ -222,6 +222,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::MarkUnusedAgentSignIn
             | WriteOperation::OkAgent
             | WriteOperation::RemoveAgent
+            | WriteOperation::ArchiveSpace
+            | WriteOperation::RestoreSpace
             | WriteOperation::RotateJoinCode
             | WriteOperation::RuleKnowledge
             | WriteOperation::WithdrawPersonRequest

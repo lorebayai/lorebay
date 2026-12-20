@@ -33,6 +33,7 @@ use crate::pagination::{api_page, page_options};
 use crate::person_requests::SubmittedBatchResponse;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
+use crate::tasks::TaskSpaceResponse;
 use crate::times::{api_time, optional_time};
 
 pub(crate) use proposals::{__path_list_proposals, list_proposals};
@@ -126,6 +127,7 @@ pub(crate) enum ApiKnowledgeVersionKind {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeListItemResponse {
+    space: Option<TaskSpaceResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     id: Option<String>,
@@ -142,6 +144,7 @@ pub(crate) struct KnowledgeListItemResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeEntryResponse {
+    space: Option<TaskSpaceResponse>,
     rule: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -197,6 +200,7 @@ impl From<KnowledgeVersionKind> for ApiKnowledgeVersionKind {
 impl From<KnowledgeListItem> for KnowledgeListItemResponse {
     fn from(item: KnowledgeListItem) -> Self {
         Self::builder()
+            .space(item.space.map(Into::into))
             .id(item.id)
             .path(item.path)
             .name(item.name)
@@ -240,6 +244,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
 
     fn try_from(entry: KnowledgeEntry) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .space(entry.space.map(Into::into))
             .rule(entry.rule)
             .rule_notice(entry.rule_notice)
             .id(entry.id)

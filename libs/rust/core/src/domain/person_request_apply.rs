@@ -320,7 +320,7 @@ pub(super) async fn lock_parent_child(
     Ok(LockedProposalChild {
         parent,
         proposal: child,
-        identity: space.into(),
+        identity: space.identity(write.transaction()).await?,
         entry,
         duplicate,
     })

@@ -2053,20 +2053,8 @@ pub(super) async fn namespace_task_items(
     let spaces: HashMap<_, _> = SpaceRepository::builder()
         .connection(handle.transaction())
         .build()
-        .current_identities(&ids)
-        .await?
-        .into_iter()
-        .map(|(id, name, slug)| {
-            (
-                id,
-                SpaceIdentity {
-                    id: id.to_string(),
-                    slug,
-                    name,
-                },
-            )
-        })
-        .collect();
+        .identities(&caller.tenant_id, &ids)
+        .await?;
     let parents = parents_for(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, now).await?;
     let names = names_for(

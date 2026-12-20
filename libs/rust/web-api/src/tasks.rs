@@ -866,6 +866,7 @@ pub(crate) struct SpaceTaskSummaryResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskGroupsResponse {
+    space: Option<TaskSpaceResponse>,
     /// Tasks in group order, up to the page limit in each group.
     items: Vec<SpaceTaskSummaryResponse>,
     /// The next page of a group read, or null.
@@ -895,6 +896,9 @@ pub(crate) struct TaskSpaceResponse {
     id: String,
     slug: String,
     name: String,
+    state: String,
+    archived_by: Option<String>,
+    archived_at: Option<ApiTime>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1829,6 +1833,7 @@ impl TryFrom<TaskGroups> for TaskGroupsResponse {
 
     fn try_from(page: TaskGroups) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .space(page.space.map(Into::into))
             .items(
                 page.items
                     .into_iter()
@@ -1862,6 +1867,9 @@ impl From<SpaceIdentity> for TaskSpaceResponse {
             id: space.id,
             slug: space.slug,
             name: space.name,
+            state: space.state,
+            archived_by: space.archived_by,
+            archived_at: space.archived_at,
         }
     }
 }

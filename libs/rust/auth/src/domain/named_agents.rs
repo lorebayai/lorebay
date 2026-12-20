@@ -1040,6 +1040,16 @@ pub async fn bind_agent_session(
     agent_id: &str,
     session: Option<&str>,
 ) -> Result<AgentIdentity, NamedAgentError> {
+    bind_agent_session_for_space(state, caller, agent_id, session, None).await
+}
+
+pub(super) async fn bind_agent_session_for_space(
+    state: &AuthState,
+    caller: &AgentCaller,
+    agent_id: &str,
+    session: Option<&str>,
+    space: Option<&str>,
+) -> Result<AgentIdentity, NamedAgentError> {
     validate_session_key(session)?;
     let transaction = state.database.begin_write().await?;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
@@ -1054,6 +1064,7 @@ pub async fn bind_agent_session(
                 )
                 .await??;
             let agent = verified_locked_agent(state, write.transaction(), caller, agent_id).await?;
+            check_binding_space(write, &library_caller, &agent, space).await?;
             save_binding(
                 write.transaction(),
                 caller,
@@ -1085,6 +1096,44 @@ pub async fn bind_agent_session(
         .await?;
     record_named_call(state, caller, &outcome.value, session).await?;
     Ok(outcome.value)
+}
+
+async fn check_binding_space(
+    write: &Write<'_>,
+    caller: &Caller,
+    agent: &agent::Model,
+    space: Option<&str>,
+) -> Result<(), NamedAgentError> {
+    let Some(space) = space else {
+        return Ok(());
+    };
+    let caller = Caller {
+        agent: Some(identity(agent)),
+        ..caller.clone()
+    };
+    let target = lorebay_core::resolve_space(write.transaction(), &caller, space).await?;
+    if let Some(refusal) = lorebay_core::archived_agent_refusal(
+        write.transaction(),
+        &caller,
+        lorebay_core::CallTarget::Space(&target.id),
+    )
+    .await?
+    {
+        return Err(refusal.into());
+    }
+    if lorebay_core::read_role(write.transaction(), caller.person_id(), &target.id)
+        .await?
+        .is_none()
+    {
+        return Err(NamedAgentError::NotFound);
+    }
+    lorebay_core::open_space(
+        write,
+        require_stored_id(&target.id)?,
+        lorebay_core::SpaceEntry::Other,
+    )
+    .await?;
+    Ok(())
 }
 
 async fn verified_locked_agent(
@@ -1413,24 +1462,14 @@ async fn execute_hand_off(
     )
     .await?;
     let run = finish_hand_off_claim(claim, input.decision, &allowance).await?;
-    locked_graph(
+    let locked = lock_checked_hand_off(
         state,
-        write.transaction(),
+        write,
         &agent_caller,
-        AgentTenantLock::Write,
+        &discovered,
+        (&join_input, input.decision),
     )
     .await?;
-    let locked = lock_pending_hand_off(write.transaction(), &discovered).await?;
-    if input.decision == AuthorizationDecision::Approve {
-        lorebay_core::check_join_target(
-            write,
-            &VerifiedCaller::Agent(agent_caller.clone()).library_caller(),
-            &join_input.join_code,
-            join_input.target_space.as_deref(),
-        )
-        .await
-        .map_err(NamedAgentError::from)?;
-    }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let attempt = complete_hand_off(
         write,
@@ -1460,6 +1499,34 @@ async fn execute_hand_off(
         .map_err(NamedAgentError::from)?;
     }
     Ok((discovered.agent_sign_in_id, attempt))
+}
+
+async fn lock_checked_hand_off(
+    state: &AuthState,
+    write: &Write<'_>,
+    agent_caller: &AgentCaller,
+    discovered: &consent_hand_off::Model,
+    (join_input, decision): (&NamedJoinInput, AuthorizationDecision),
+) -> Result<consent_hand_off::Model, HandOffDecisionError> {
+    locked_graph(
+        state,
+        write.transaction(),
+        agent_caller,
+        AgentTenantLock::Write,
+    )
+    .await?;
+    let locked = lock_pending_hand_off(write.transaction(), discovered).await?;
+    if decision == AuthorizationDecision::Approve {
+        lorebay_core::check_join_target(
+            write,
+            &VerifiedCaller::Agent(agent_caller.clone()).library_caller(),
+            &join_input.join_code,
+            join_input.target_space.as_deref(),
+        )
+        .await
+        .map_err(NamedAgentError::from)?;
+    }
+    Ok(locked)
 }
 
 async fn hand_off_allowance(

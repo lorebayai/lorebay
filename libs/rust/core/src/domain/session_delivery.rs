@@ -20,6 +20,7 @@ use super::personal_context::{
 };
 use super::request_arrivals::{record_session_start_floor, record_session_start_floor_in};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space_unlocked, refuse_membership};
+use super::space_state::{SpaceEntry, open_space};
 use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
 use super::stored::{stored_id, stored_time};
 use super::tenants::TenantError;
@@ -29,7 +30,7 @@ use super::{
 };
 use crate::caller_policy::target_space_row;
 use crate::entity::{member, space, space_agent_delivery, space_person};
-use crate::operation::OperationAccess;
+use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
     DeliveryKey, MemberRepository, PersonRepository, SpaceAgentDeliveryRepository, SpaceRepository,
     delivery_active_update, pair_columns,
@@ -446,7 +447,7 @@ async fn build_fast_path_start(
     )
     .await?;
     let part5 =
-        build_space_part5_in_transaction(tx, SpaceIdentity::from(authorized), personal_context)
+        build_space_part5_in_transaction(tx, authorized.identity(tx).await?, personal_context)
             .await?;
     assemble_session_start_in(state, handle, caller, (&agent, &person, posts), part5).await
 }
@@ -467,6 +468,7 @@ async fn run_delivery_write(
                     CallTarget::Space(&space_id_str),
                 )
                 .await??;
+            crate::lock_tenant_for_write(write.transaction(), &caller.tenant_id).await?;
             let mut verified_caller = caller.clone();
             let verified = state
                 .verify_delivery_caller(
@@ -511,12 +513,6 @@ async fn lock_and_revalidate(
         .await?
         .filter(|row| row.removed_at.is_none())
         .ok_or(DeliveryError::NotFound)?;
-    let space = SpaceRepository::builder()
-        .connection(tx)
-        .build()
-        .key_share_by_id(ids.tenant, plan.space_id)
-        .await?
-        .ok_or(DeliveryError::NotFound)?;
     let members = MemberRepository::builder()
         .connection(tx)
         .build()
@@ -524,6 +520,12 @@ async fn lock_and_revalidate(
         .await?;
     let (sponsor_member, agent_member) =
         verify_locked_delivery_members(tx, caller, ids, members).await?;
+    let space = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .key_share_by_id(ids.tenant, plan.space_id)
+        .await?
+        .ok_or(DeliveryError::NotFound)?;
     let admission = agent_member
         .agent_admission
         .ok_or(DeliveryError::NotFound)?;
@@ -589,6 +591,9 @@ async fn finish_delivery_write(
     (agent, posts): (&AgentIdentity, bool),
     locked: LockedDeliveryState,
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
+    open_space(write, locked.space.id, SpaceEntry::Other)
+        .await
+        .map_err(map_space_access_error)?;
     let tx = write.transaction();
     let state = write.state();
     let personal_context = read_personal_context_for_delivery(
@@ -631,7 +636,7 @@ async fn finish_delivery_write(
         write.record(
             WriteOperation::RecordSpaceContextDelivery,
             &caller.tenant_id,
-            Vec::new(),
+            vec![object_refs("space", locked.space.id, Some(locked.space.id))],
         );
     } else {
         write.finish_without_record();
@@ -657,7 +662,7 @@ async fn build_delivery_result(
     .await
     .map_err(map_space_access_error)?;
     let part5 =
-        build_space_part5_in_transaction(tx, SpaceIdentity::from(authorized), personal_context)
+        build_space_part5_in_transaction(tx, authorized.identity(tx).await?, personal_context)
             .await?;
     if !deliver_start {
         return Ok(SessionDelivery::Context(Box::new(part5)));

@@ -40,6 +40,8 @@ pub enum KnowledgeVersionKind {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeEntry {
+    #[builder(default = None)]
+    pub space: Option<super::SpaceIdentity>,
     pub rule: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule_notice: Option<String>,
@@ -294,15 +296,7 @@ pub async fn roll_back_knowledge_entry(
         caller,
         space,
         SpaceWriteLock::Share,
-        async |transaction, space_id| {
-            KnowledgeRepository::builder()
-                .connection(transaction)
-                .build()
-                .target(space_id, &target.target, true)
-                .await?
-                .filter(|entry| entry.latest_version.is_some())
-                .ok_or(KnowledgeError::NotFound)
-        },
+        async |transaction, space_id| rollback_entry(transaction, space_id, &target.target).await,
     )
     .await?;
     if role != SpaceRole::Contributor {
@@ -346,6 +340,20 @@ pub async fn roll_back_knowledge_entry(
     )
     .await
     .map(KnowledgeWriteOutcome::Direct)
+}
+
+async fn rollback_entry(
+    transaction: &DatabaseTransaction,
+    space: &str,
+    target: &KnowledgeTarget,
+) -> Result<entry::Model, KnowledgeError> {
+    KnowledgeRepository::builder()
+        .connection(transaction)
+        .build()
+        .target(space, target, true)
+        .await?
+        .filter(|entry| entry.latest_version.is_some())
+        .ok_or(KnowledgeError::NotFound)
 }
 
 pub async fn move_knowledge_entry(
@@ -463,18 +471,13 @@ pub(super) async fn named_entry(
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
     let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
+    let space = super::space_identity(handle.transaction(), &entry.space_id.to_string()).await?;
     let rule_notice = if version.rule
         && matches!(kind, KnowledgeVersionKind::Content)
         && entry.rule
         && entry.deleted_at.is_none()
         && entry.latest_version == Some(version.version)
     {
-        let space = SpaceRepository::builder()
-            .connection(handle.transaction())
-            .build()
-            .by_id(&entry.space_id.to_string())
-            .await?
-            .ok_or(KnowledgeError::NotFound)?;
         Some(format!(
             "Agents read this in full at the start of every session in {}.",
             space.name
@@ -494,6 +497,7 @@ pub(super) async fn named_entry(
         None
     };
     Ok(KnowledgeEntry {
+        space: Some(space),
         rule: version.rule,
         rule_notice,
         id: entry.id.to_string(),
@@ -916,6 +920,7 @@ async fn entry_in_space(
             return Err(KnowledgeError::NotFound);
         }
         return Ok(KnowledgeEntry {
+            space: Some(space.identity(handle.transaction()).await?),
             rule: false,
             rule_notice: None,
             id: entry.id.to_string(),

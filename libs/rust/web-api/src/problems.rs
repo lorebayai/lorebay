@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::error::Error as StdError;
 
 use axum::http::{HeaderValue, StatusCode, header};
@@ -318,6 +319,27 @@ impl From<SpaceError> for ApiProblem {
     fn from(error: SpaceError) -> Self {
         match error {
             SpaceError::Access(error) => error.into(),
+            SpaceError::ArchiveConfirm(preview) => {
+                let mut problem = validation_failed(Vec::new());
+                problem.detail = "Review the archive before continuing.".into();
+                let record = BTreeMap::from([
+                    (
+                        "agents_disconnected".into(),
+                        preview.agents_disconnected.into(),
+                    ),
+                    ("tasks_canceled".into(), preview.tasks_canceled.into()),
+                    (
+                        "planned_tasks_returned".into(),
+                        preview.planned_tasks_returned.into(),
+                    ),
+                    (
+                        "requests_withdrawn".into(),
+                        preview.requests_withdrawn.into(),
+                    ),
+                ]);
+                problem.preview = Some(vec![PreviewItem::Record(record)]);
+                problem.into()
+            }
             SpaceError::Caller(error) => error.into(),
             SpaceError::Tenant(error) => error.into(),
             SpaceError::Input(error) => error.into(),

@@ -211,6 +211,16 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn clear_archive_cause(&self, space: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::RemovedCause, Expr::value("agent_removed"))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::RemovedCause.eq("space_archived"))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn end_agents_with_cause(
         &self,
         ids: &[Uuid],
@@ -653,6 +663,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let query = Entity::find()
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(stored_id(request.tenant_id)))
+            .filter(space::Column::State.eq(request.view.as_str()))
             .filter(Column::AccountId.eq(stored_id(request.person_id)))
             .filter(Column::AgentId.eq(stored_id(agent)))
             .filter(Column::State.eq("active"))
@@ -674,6 +685,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         let query = Entity::find()
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(stored_id(request.tenant_id)))
+            .filter(space::Column::State.eq(request.view.as_str()))
             .filter(Column::AccountId.eq(stored_id(request.person_id)))
             .filter(Column::AgentId.is_null())
             .filter(Column::State.eq("active"));

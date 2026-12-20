@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
+use lorebay_http::ApiTime;
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
 use serde::Serialize;
@@ -49,6 +50,8 @@ pub const SPACE_ABOUT_MAX_CHARS: usize = 120;
 pub enum SpaceError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
+    #[error("Review the archive before continuing.")]
+    ArchiveConfirm(super::ArchivePreview),
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -73,6 +76,7 @@ impl SpaceError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Access(error) => error.code(),
+            Self::ArchiveConfirm(_) => "validation.failed",
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::FeatureUnsupported => "server.feature_unsupported",
@@ -202,6 +206,12 @@ pub struct Space {
     pub agent_role: String,
     pub counts: SpaceCounts,
     pub created_at: i64,
+    #[builder(default = "active".into())]
+    pub state: String,
+    #[builder(default = None)]
+    pub archived_by: Option<String>,
+    #[builder(default = None)]
+    pub archived_at: Option<ApiTime>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -267,11 +277,19 @@ async fn build_spaces(
     let space_ids: Vec<Uuid> = items.iter().map(|item| item.space.id).collect();
     let counts = space_counts_by_id(transaction, tenant_id, &space_ids).await?;
     let space_role_cap = SpaceRoleCap::of(caller_person);
-    Ok(items
+    let identities = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .identities(tenant_id, &space_ids)
+        .await?;
+    items
         .into_iter()
         .map(|authorized| {
             let space_id = authorized.space.id;
-            Space {
+            let identity = identities
+                .get(&space_id)
+                .ok_or(SpaceAccessError::NotFound)?;
+            Ok(Space {
                 id: space_id.to_string(),
                 slug: authorized.slug,
                 namespace: namespace.clone(),
@@ -294,9 +312,12 @@ async fn build_spaces(
                 agent_role: authorized.space.agent_role,
                 counts: counts.get(&space_id).cloned().unwrap_or_default(),
                 created_at: wire_time(authorized.space.created_at),
-            }
+                state: identity.state.clone(),
+                archived_by: identity.archived_by.clone(),
+                archived_at: identity.archived_at,
+            })
         })
-        .collect())
+        .collect()
 }
 
 async fn space_namespace(
@@ -364,14 +385,35 @@ pub struct SpaceIdentity {
     pub id: String,
     pub slug: String,
     pub name: String,
+    #[builder(default = "active".into())]
+    pub state: String,
+    #[builder(default = None)]
+    pub archived_by: Option<String>,
+    #[builder(default = None)]
+    pub archived_at: Option<ApiTime>,
 }
 
-impl From<AuthorizedSpace> for SpaceIdentity {
-    fn from(authorized: AuthorizedSpace) -> Self {
-        Self {
-            id: authorized.space.id.to_string(),
-            slug: authorized.slug,
-            name: authorized.space.name,
+impl AuthorizedSpace {
+    pub(super) async fn identity(&self, tx: &DatabaseTransaction) -> anyhow::Result<SpaceIdentity> {
+        space_identity(tx, &self.space.id.to_string()).await
+    }
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, Serialize, utoipa::ToSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum SpaceView {
+    #[default]
+    Active,
+    Archived,
+}
+
+impl SpaceView {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Archived => "archived",
         }
     }
 }
@@ -501,7 +543,17 @@ pub async fn list_spaces(
     options: PageOptions,
     q: Option<&TaskKeyword>,
 ) -> Result<Page<Space>, SpaceError> {
-    space_page(state, caller, options, q, "list_spaces").await
+    list_spaces_in(state, caller, options, q, SpaceView::Active).await
+}
+
+pub async fn list_spaces_in(
+    state: &LibraryState,
+    caller: &Caller,
+    options: PageOptions,
+    q: Option<&TaskKeyword>,
+    view: SpaceView,
+) -> Result<Page<Space>, SpaceError> {
+    space_page(state, caller, options, q, (view, "list_spaces")).await
 }
 
 /// Lists memberships first, then private space identities for a person with reach.
@@ -533,7 +585,7 @@ pub async fn list_spaces_with_reach(
                     state,
                     handle,
                     caller,
-                    (options, q, "list_spaces"),
+                    (options, q, SpaceView::Active, "list_spaces"),
                     (&member_binding, position),
                 )
                 .await?;
@@ -627,7 +679,14 @@ pub async fn read_agent_session_start_spaces(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<Space>, SpaceError> {
-    space_page(state, caller, options, None, SESSION_START_OPERATION).await
+    space_page(
+        state,
+        caller,
+        options,
+        None,
+        (SpaceView::Active, SESSION_START_OPERATION),
+    )
+    .await
 }
 
 pub(super) async fn read_agent_session_start_spaces_in(
@@ -649,8 +708,9 @@ pub(super) async fn read_agent_session_start_spaces_in(
         .allow_call(handle.transaction(), &call)
         .await?
         .map_err(SpaceError::from)?;
-    let scope = serde_json::to_string(&(&caller.tenant_id, Option::<&str>::None))
-        .map_err(anyhow::Error::from)?;
+    let scope =
+        serde_json::to_string(&(&caller.tenant_id, Option::<&str>::None, SpaceView::Active))
+            .map_err(anyhow::Error::from)?;
     let binding = cursor_binding(
         format!("spaces:{}", sha256_hex(&scope)),
         CURSOR_VERSION,
@@ -661,7 +721,7 @@ pub(super) async fn read_agent_session_start_spaces_in(
         state,
         handle,
         caller,
-        (options, None, SESSION_START_OPERATION),
+        (options, None, SpaceView::Active, SESSION_START_OPERATION),
         (&binding, position),
     )
     .await
@@ -672,10 +732,10 @@ async fn space_page(
     caller: &Caller,
     options: PageOptions,
     q: Option<&TaskKeyword>,
-    operation: &'static str,
+    (view, operation): (SpaceView, &'static str),
 ) -> Result<Page<Space>, SpaceError> {
     options.validate()?;
-    let scope = serde_json::to_string(&(&caller.tenant_id, q.map(TaskKeyword::as_str)))
+    let scope = serde_json::to_string(&(&caller.tenant_id, q.map(TaskKeyword::as_str), view))
         .map_err(anyhow::Error::from)?;
     let binding = cursor_binding(
         format!("spaces:{}", sha256_hex(&scope)),
@@ -689,7 +749,7 @@ async fn space_page(
                 state,
                 handle,
                 caller,
-                (options, q, operation),
+                (options, q, view, operation),
                 (&binding, position),
             )
             .await
@@ -701,7 +761,7 @@ async fn space_page_in(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    (options, q, operation): (PageOptions, Option<&TaskKeyword>, &'static str),
+    (options, q, view, operation): (PageOptions, Option<&TaskKeyword>, SpaceView, &'static str),
     (binding, position): (&CursorBinding, Option<(String, String)>),
 ) -> Result<Page<Space>, SpaceError> {
     handle.check_live_tenant(&caller.tenant_id).await?;
@@ -717,6 +777,7 @@ async fn space_page_in(
             }),
         limit: options.page_size + 1,
         q,
+        view,
     };
     let (spaces, has_more) = if operation == SESSION_START_OPERATION {
         session_space_page(state, handle, caller, request).await?
@@ -1150,18 +1211,12 @@ pub(crate) async fn space_identity(
     transaction: &DatabaseTransaction,
     space_id: &str,
 ) -> anyhow::Result<SpaceIdentity> {
-    // READ COMMITTED writes need the name and slug in one statement snapshot.
-    let (id, name, slug) = SpaceRepository::builder()
+    SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .current_identity(space_id)
+        .identity(space_id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
-    Ok(SpaceIdentity {
-        id: id.to_string(),
-        slug,
-        name,
-    })
+        .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))
 }
 
 async fn lock_space(
@@ -1189,7 +1244,7 @@ async fn lock_space(
     })
 }
 
-const CURSOR_VERSION: u16 = 2;
+const CURSOR_VERSION: u16 = 3;
 const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
 pub(super) async fn person_for(
@@ -1427,7 +1482,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
     use WriteOperation::{
         AcceptTask, AddCheckpoint, AddComment, AddMember, AddPerson, AddRequestReminders,
         AnswerRequest, ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest,
-        AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeKnowledgeEntry,
+        ArchiveSpace, AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeKnowledgeEntry,
         ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings, ChangePerson,
         ChangePersonGrants, ChangeProfile, ChangeQuietFlags, ChangeSpace, ChangeSpaceRoleCap,
         ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
@@ -1441,12 +1496,16 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile, MarkInboxRead,
         MarkUnusedAgentSignIn, OkAgent, PassPersonRequest, ProposePersonalContext,
         RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
-        RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson, ReturnTask, ReviewTask,
-        RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson, RestoreSpace, ReturnTask,
+        ReviewTask, RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
         SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
         WithdrawRequest,
     };
     match operation {
+        ArchiveSpace | RestoreSpace => {
+            caller.person()?;
+            Ok(RepeatAccess::Roles(&[SpaceRole::Owner]))
+        }
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             caller.person()?;
             Ok(RepeatAccess::Roles(CHANGE_ROLES))

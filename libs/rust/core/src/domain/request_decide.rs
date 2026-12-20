@@ -1610,12 +1610,27 @@ async fn hold_pick(
     Ok(())
 }
 
-async fn settle_hold(
-    write: &mut Write<'_>,
-    row: &mut space_person_request::Model,
+pub(super) async fn can_settle_hold(
+    write: &Write<'_>,
+    row: &space_person_request::Model,
     hold: &space_request_hold::Model,
-    now: DateTime<Utc>,
 ) -> Result<bool, PersonRequestError> {
+    if row.host_kind.is_none() {
+        return Ok(true);
+    }
+    let (decider, input) = held_decision(hold);
+    Ok(host_kind(write, row).is_ok()
+        && host_check(
+            write,
+            row,
+            &decider,
+            (WriteOperation::AnswerRequest, &input),
+        )
+        .await?
+        .is_none())
+}
+
+fn held_decision(hold: &space_request_hold::Model) -> (KindDecider, RequestAnswer) {
     let decider = KindDecider {
         tenant_id: hold.tenant_id,
         person_id: hold.holder_person_id,
@@ -1625,13 +1640,20 @@ async fn settle_hold(
         option: Some(hold.option_id.to_string()),
         ..RequestAnswer::default()
     };
-    let decision = (WriteOperation::AnswerRequest, &input);
-    if row.host_kind.is_some()
-        && (host_kind(write, row).is_err()
-            || host_check(write, row, &decider, decision).await?.is_some())
-    {
+    (decider, input)
+}
+
+async fn settle_hold(
+    write: &mut Write<'_>,
+    row: &mut space_person_request::Model,
+    hold: &space_request_hold::Model,
+    now: DateTime<Utc>,
+) -> Result<bool, PersonRequestError> {
+    if !can_settle_hold(write, row, hold).await? {
         return Ok(false);
     }
+    let (decider, input) = held_decision(hold);
+    let decision = (WriteOperation::AnswerRequest, &input);
     row.status = "resolved".into();
     row.decided_by = Some(hold.holder_person_id);
     row.decided_at = Some(hold.deadline_at);

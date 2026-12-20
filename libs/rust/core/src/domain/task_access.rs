@@ -101,6 +101,21 @@ pub(super) async fn check_task(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<Model, TaskAccessError> {
+    let (task, role) = check_task_party(access, caller, check).await?;
+    if let OperationAccess::Write(write) = access {
+        open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
+    }
+    if let Err(error) = check_task_state(&task, caller, check.action) {
+        return Err(display_error(access.handle().transaction(), &task, error).await?);
+    }
+    Ok(task)
+}
+
+pub(super) async fn check_task_party(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+) -> Result<(Model, SpaceRole), TaskAccessError> {
     let handle = access.handle();
     handle
         .check_live_tenant(&caller.tenant_id)
@@ -144,13 +159,7 @@ pub(super) async fn check_task(
     if check.action == TaskAction::Change && !caller.is_agent() {
         return Err(TaskAccessError::PermissionRequired);
     }
-    if let OperationAccess::Write(write) = access {
-        open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
-    }
-    if let Err(error) = check_task_state(&task, caller, check.action) {
-        return Err(display_error(connection, &task, error).await?);
-    }
-    Ok(task)
+    Ok((task, role))
 }
 
 async fn check_named_party(

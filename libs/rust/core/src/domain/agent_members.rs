@@ -214,7 +214,7 @@ pub async fn get_space_join_prompt(
                 let code = authorized.space.join_code.clone();
                 let prompt = format!("Connect your tool to {address}. In namespace {} and space {}, call join_space with code {code} and your agent name.",namespace.slug,authorized.space.name);
                 Ok(SpaceJoinPrompt {
-                    space: authorized.into(),
+                    space: authorized.identity(handle.transaction()).await?,
                     join_code: code.clone(),
                     mcp_address: address,
                     prompt,
@@ -501,8 +501,9 @@ pub async fn rename_agent_memberships(
         .map_err(SpaceAccessError::from)?;
     let found = space_for_join(transaction, caller, &input.code).await?;
     let agent = require_stored_id(&input.agent.id)?;
-    let ids = lock_rename_memberships(write, caller, agent).await?;
-    write.check_planned_space(require_stored_id(&found)?)?;
+    let target = require_stored_id(&found)?;
+    let ids = lock_rename_memberships(write, caller, agent, target).await?;
+    write.check_planned_space(target)?;
     let members = MemberRepository::builder().connection(transaction).build();
     let space = SpaceRepository::builder()
         .connection(transaction)
@@ -542,6 +543,7 @@ async fn lock_rename_memberships(
     write: &Write<'_>,
     caller: &Caller,
     agent: Uuid,
+    target: Uuid,
 ) -> Result<Vec<Uuid>, AgentMembershipError> {
     let tx = write.transaction();
     let spaces = SpaceRepository::builder().connection(tx).build();
@@ -569,6 +571,12 @@ async fn lock_rename_memberships(
     let current = members
         .current_agents_in_spaces(&tenant_spaces, Some(&[agent]), Some(sponsor))
         .await?;
+    if !current
+        .iter()
+        .any(|row| row.space_id == target && row.state == "active")
+    {
+        return Err(AgentMembershipError::NotJoined);
+    }
     if ids != current.iter().map(|row| row.id).collect() {
         return Err(SpaceAccessError::StalePlan.into());
     }
@@ -1385,6 +1393,17 @@ fn waiting_join_refusal(
             own_host_approval(row, person)
                 && (member.state != "pending" || requests.contains_key(&row.request_id))
         });
+    if decider
+        && member.removed_cause.as_deref() == Some("space_archived")
+        && let Some(space) = scope.spaces.get(&member.space_id)
+    {
+        return Some(
+            SpaceAccessError::Archived {
+                space: space.clone(),
+            }
+            .into(),
+        );
+    }
     if decider && named_by_id {
         let space = scope
             .named

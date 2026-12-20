@@ -48,6 +48,8 @@ impl From<FileTaskIdentity> for FileTaskResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceFileResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    space: Option<TaskSpaceResponse>,
     id: String,
     key: String,
     name: String,
@@ -77,6 +79,7 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
     type Error = ApiProblem;
     fn try_from(file: SpaceFileSummary) -> Result<Self, Self::Error> {
         Ok(Self {
+            space: file.space.map(Into::into),
             id: file.file.id,
             key: file.file.key,
             name: file.name,

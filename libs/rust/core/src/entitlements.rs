@@ -414,6 +414,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::OkAgent
         | WriteOperation::RemoveAgent
+        | WriteOperation::ArchiveSpace
+        | WriteOperation::RestoreSpace
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge
         | WriteOperation::WithdrawPersonRequest

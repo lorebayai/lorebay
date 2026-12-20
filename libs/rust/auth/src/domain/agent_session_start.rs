@@ -13,7 +13,7 @@ use super::access::{AgentCaller, ended_sign_in_error};
 use super::account_deletion::refuse_deleted_account;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
-    JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session, carried_agents,
+    JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session_for_space, carried_agents,
     departure_error, disconnected_refusal, identity, join_space, selected_agent,
 };
 use super::stored::require_stored_id;
@@ -87,7 +87,8 @@ pub async fn get_session_start(
 ) -> Result<Value, NamedAgentError> {
     let (row, mut connection) = connection_caller(state, caller).await?;
     let (selected, selection) = if let Some(agent_arg) = agent {
-        let selected = bind_agent_session(state, &connection, agent_arg, session).await?;
+        let selected =
+            bind_agent_session_for_space(state, &connection, agent_arg, session, space).await?;
         let source = DeliveryAgentSource::Bound(selected.id.clone());
         (Some(selected), source)
     } else if let Some(selected) = caller.agent.clone() {
@@ -438,7 +439,19 @@ async fn read_sponsor_and_target(
         .await?
         .ok_or(NamedAgentError::NotFound)?;
     let target_space = match space {
-        Some(target) => Some(resolve_space(&transaction, caller, target).await?),
+        Some(target) => {
+            let target = resolve_space(&transaction, caller, target).await?;
+            if let Some(refusal) = lorebay_core::archived_agent_refusal(
+                &transaction,
+                caller,
+                CallTarget::Space(&target.id),
+            )
+            .await?
+            {
+                return Err(refusal.into());
+            }
+            Some(target)
+        }
         None => None,
     };
     transaction.commit().await?;

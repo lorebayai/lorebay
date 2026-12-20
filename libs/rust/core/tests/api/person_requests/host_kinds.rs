@@ -29,9 +29,9 @@ use super::questions::{backdate, change_result, request_events, settlement_job_w
 use super::writes::{member, person};
 
 #[derive(Default)]
-struct Counts {
+pub(super) struct Counts {
     check: AtomicUsize,
-    effect: AtomicUsize,
+    pub(super) effect: AtomicUsize,
     refuses: AtomicBool,
 }
 
@@ -120,7 +120,7 @@ impl HostRequestKind for HostKind {
     }
 }
 
-fn registered(fixture: &Fixture, form: RequestForm) -> (LibraryState, Arc<Counts>) {
+pub(super) fn registered(fixture: &Fixture, form: RequestForm) -> (LibraryState, Arc<Counts>) {
     let counts = Arc::new(Counts::default());
     let kinds: Vec<Arc<dyn HostRequestKind>> = vec![Arc::new(HostKind {
         form,
@@ -616,7 +616,7 @@ async fn held_pick_on_host_question_runs_check_and_effect_on_settlement() {
     with_sqlite(async |fixture, _| settles(fixture).await.unwrap()).await;
 }
 
-async fn hold(
+pub(super) async fn hold(
     state: &LibraryState,
     fixture: &Fixture,
     caller: &Caller,

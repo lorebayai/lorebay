@@ -13,7 +13,7 @@ use lorebay_core::{
     FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint,
     NotePassageInput, OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions,
     PeopleListOptions, PeopleSort, ResultConfidence, ReturnTaskInput, ReviewTaskInput, ReviewerRef,
-    SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason,
+    SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceView, TaskCancelCode, TaskCancelReason,
     TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFilters,
     TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskIncludeRequest,
     TaskKeyword, TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState,
@@ -512,6 +512,20 @@ impl Arguments {
             .sort(sort)
             .page(self.page()?)
             .build())
+    }
+
+    pub fn spaces_view(&self) -> Result<SpaceView, ToolError> {
+        Ok(self
+            .optional_parsed(
+                "view",
+                "Send `active` or `archived`.",
+                |value| match value {
+                    "active" => Some(SpaceView::Active),
+                    "archived" => Some(SpaceView::Archived),
+                    _ => None,
+                },
+            )?
+            .unwrap_or_default())
     }
 
     pub fn spaces_q(&self) -> Result<Option<TaskKeyword>, ToolError> {

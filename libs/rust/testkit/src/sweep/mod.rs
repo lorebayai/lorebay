@@ -16,9 +16,11 @@ mod same_space;
 mod same_space_mcp;
 
 mod account;
+mod archived;
 mod extra;
 mod writes;
 
+pub use archived::ArchivedWriteCase;
 pub use mcp::tool as call_isolation_tool;
 pub use routes::{problem as assert_isolation_problem, read as read_isolation_json};
 pub use writes::*;
@@ -55,6 +57,7 @@ pub async fn run(server: &RunningServer) -> Result<Ledger> {
     mcp::complete(server, &fixture.personal_a, &personal_a.agent, &ledger).await?;
     if let Some((org, target)) = &org_target {
         same_space::run(server, &fixture, org, target, &mut ledger).await?;
+        archived::run(server, &fixture, target, &mut ledger).await?;
     }
     routes::openapi_complete(server, &ledger).await?;
     Ok(ledger)
@@ -287,6 +290,8 @@ macro_rules! isolation_sweep {
             ReviewTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review"),
             RevisePersonRequest => $crate::IsolationWriteDriver::Tool("revise_request"),
             RollBackKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore"),
+            ArchiveSpace => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/archive"),
+            RestoreSpace => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/restore"),
             RotateJoinCode => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             RuleKnowledge => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule"),
             SetPersonalContext => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"),
@@ -304,6 +309,8 @@ macro_rules! isolation_sweep {
             WithdrawPersonRequest => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
         }
 
+        $crate::__archived_write_cases!();
+
         #[tokio::test]
         async fn isolation_sweep_org_and_user_namespace() -> ::anyhow::Result<()> {
             let mode = $crate::NamespaceMode::OrgAndPersonal;
@@ -312,6 +319,7 @@ macro_rules! isolation_sweep {
             server.finish().await?;
             let ledger = result?;
             write_operation_results(&ledger)?;
+            archived_write_results(&ledger)?;
             $($assert(&ledger)?;)?
             Ok(())
         }

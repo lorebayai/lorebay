@@ -65,6 +65,7 @@ pub use space_access::{
     resolve_caller_namespace, resolve_space,
 };
 pub(crate) use space_access::{role_in_space, tenant_space};
+pub use space_archive::*;
 pub use space_files::*;
 pub use space_role_cap::*;
 pub(crate) use space_state::{ArchiveRule, archive_rule};
@@ -249,6 +250,7 @@ mod request_arrivals;
 mod request_arrivals_format;
 pub(crate) mod request_routing;
 mod space_access;
+mod space_archive;
 mod space_files;
 mod space_role_cap;
 mod space_slug;

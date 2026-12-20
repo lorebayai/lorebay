@@ -54,6 +54,9 @@ impl From<space_task::Model> for FileTaskIdentity {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceFileSummary {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space: Option<SpaceIdentity>,
     #[serde(flatten)]
     pub file: AgentFile,
     pub name: String,
@@ -247,6 +250,7 @@ pub(super) fn file_summary(
     let name = format!("{task_key}/{title}");
     let agent = agent_name(names, file.agent_id)?;
     Ok(SpaceFileSummary {
+        space: None,
         name,
         title,
         kind,
@@ -314,6 +318,7 @@ async fn list_task_file_page(
         .await?
         .filter(|task| task.space_id == authorized.space.id)
         .ok_or(AgentFileError::NotFound)?;
+    let identity = authorized.identity(handle.transaction()).await?;
     let space = authorized.space.id.to_string();
     let mut files = AgentFileRepository::builder()
         .connection(handle.transaction())
@@ -333,7 +338,12 @@ async fn list_task_file_page(
     let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
     let items = files
         .into_iter()
-        .map(|file| file_summary(file, task.number, &names, &people))
+        .map(|file| {
+            file_summary(file, task.number, &names, &people).map(|mut summary| {
+                summary.space = Some(identity.clone());
+                summary
+            })
+        })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Page { items, next_cursor })
 }
@@ -372,6 +382,7 @@ async fn list_file_page(
     read: FileRead<'_>,
 ) -> Result<Page<TaskFileGroup>, AgentFileError> {
     let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+    let identity = authorized.identity(handle.transaction()).await?;
     let space = authorized.space.id.to_string();
     let repository = AgentFileRepository::builder()
         .connection(handle.transaction())
@@ -412,7 +423,12 @@ async fn list_file_page(
             files: files
                 .iter()
                 .filter(|file| file.task_id == id)
-                .map(|file| file_summary(file.clone(), task.number, &names, &people))
+                .map(|file| {
+                    file_summary(file.clone(), task.number, &names, &people).map(|mut summary| {
+                        summary.space = Some(identity.clone());
+                        summary
+                    })
+                })
                 .collect::<Result<_, _>>()?,
         });
     }
