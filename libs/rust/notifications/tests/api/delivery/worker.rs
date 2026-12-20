@@ -241,6 +241,7 @@ fn set_recheck_facts(directory: &mut Directory, event_id: Uuid) {
         (
             1,
             Some(CurrentNotification::Ready(NotificationFacts {
+                comment: None,
                 identical_open_requests: 3,
                 ..NotificationFacts::default()
             })),
@@ -251,6 +252,7 @@ fn set_recheck_facts(directory: &mut Directory, event_id: Uuid) {
         (
             RECOVERING_READER,
             Some(CurrentNotification::Ready(NotificationFacts {
+                comment: None,
                 identical_open_requests: 2,
                 ..NotificationFacts::default()
             })),
@@ -258,6 +260,7 @@ fn set_recheck_facts(directory: &mut Directory, event_id: Uuid) {
         (
             KEPT_UNREADABLE_READER,
             Some(CurrentNotification::Ready(NotificationFacts {
+                comment: None,
                 identical_open_requests: 4,
                 ..NotificationFacts::default()
             })),

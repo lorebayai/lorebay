@@ -15,7 +15,8 @@ use uuid::Uuid;
 
 use crate::repository::notification::StoredUpdate;
 use crate::{
-    Channel, Fields, NotificationsState, RenderContext, RenderedText, UpdateKind, with_moment_facts,
+    Channel, CommentNoticeFacts, Fields, NotificationsState, RenderContext, RenderedText,
+    UpdateKind, with_moment_facts,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -142,6 +143,7 @@ pub(crate) struct InboxUpdateResponse {
 }
 
 pub(crate) struct RenderCandidate<'a> {
+    pub(crate) comment: Option<Box<CommentNoticeFacts>>,
     pub(crate) current: BTreeMap<Uuid, String>,
     pub(crate) fields: &'a Fields,
     pub(crate) kept: &'a HashMap<Uuid, BTreeMap<Uuid, String>>,
@@ -217,6 +219,7 @@ pub(crate) fn render_text(
     );
     let ctx = RenderContext {
         names: names.clone(),
+        comment: candidate.comment,
         ..base.clone()
     };
     Some((

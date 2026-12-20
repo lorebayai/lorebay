@@ -465,15 +465,17 @@ export function updateActivity(
   return {
     ...baseActivity,
     text: show?.text ?? baseActivity.text,
-    href: link(show?.short_link, [
-      "request_link",
-      "goal_link",
-      "task_link",
-      "knowledge_link",
-      "file_link",
-      "space_link",
-      "step_up_link",
-    ]),
+    href:
+      link(detail?.destination) ??
+      link(show?.short_link, [
+        "request_link",
+        "goal_link",
+        "task_link",
+        "knowledge_link",
+        "file_link",
+        "space_link",
+        "step_up_link",
+      ]),
     receipt: receipt ?? undefined,
     records: show?.records.map((record) => ({
       ...record,

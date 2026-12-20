@@ -14,6 +14,8 @@ pub use agent_space_access::*;
 pub use agent_waiting::*;
 pub use agent_waiting_list::*;
 pub use audit::*;
+pub use comment_notification_reads::*;
+mod comment_notification_reads;
 pub use comments::*;
 mod comments;
 mod export_build;

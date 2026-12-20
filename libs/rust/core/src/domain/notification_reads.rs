@@ -574,6 +574,16 @@ async fn readable_inbox_spaces(
     tenant_id: Uuid,
     person_id: Uuid,
 ) -> Result<(HashMap<Uuid, InboxSpace>, HashMap<String, Uuid>), DbErr> {
+    let spaces = current_inbox_spaces(c, tenant_id, person_id).await?;
+    let retained_slugs = retained_space_slugs(c, tenant_id, &spaces).await?;
+    Ok((spaces, retained_slugs))
+}
+
+pub(super) async fn current_inbox_spaces(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    person_id: Uuid,
+) -> Result<HashMap<Uuid, InboxSpace>, DbErr> {
     let rows: Vec<(Uuid, String, String)> = member::Entity::find()
         .select_only()
         .columns([sp::Column::Id, sp::Column::Name])
@@ -600,13 +610,11 @@ async fn readable_inbox_spaces(
             .map_err(|e| DbErr::Custom(e.to_string()))?;
         hidden.extend(erased.into_iter().map(|t| t.scope.id));
     }
-    let spaces: HashMap<Uuid, InboxSpace> = rows
+    Ok(rows
         .into_iter()
         .filter(|(id, _, _)| !hidden.contains(id))
         .map(|(id, name, slug)| (id, InboxSpace { id, name, slug }))
-        .collect();
-    let retained_slugs = retained_space_slugs(c, tenant_id, &spaces).await?;
-    Ok((spaces, retained_slugs))
+        .collect())
 }
 
 async fn retained_space_slugs(
@@ -817,7 +825,7 @@ fn visible_space(scope: &InboxScope, tenant_id: Uuid, space_id: Uuid) -> Option<
         .flatten()
 }
 
-fn inbox_task_state(state: &str) -> String {
+pub(super) fn inbox_task_state(state: &str) -> String {
     match state {
         "canceled" => "Canceled".into(),
         "done" => "Done".into(),
@@ -829,11 +837,16 @@ fn inbox_task_state(state: &str) -> String {
     }
 }
 
-fn format_month_day(at: DateTime<FixedOffset>) -> String {
+pub(super) fn format_month_day(at: DateTime<FixedOffset>) -> String {
     at.with_timezone(&Utc).format("%b %-d").to_string()
 }
 
-fn read_command(noun: &str, key: &str, namespace_slug: &str, space_slug: &str) -> String {
+pub(super) fn read_command(
+    noun: &str,
+    key: &str,
+    namespace_slug: &str,
+    space_slug: &str,
+) -> String {
     format!("lorebay {noun} show {key} --space {namespace_slug}/{space_slug}")
 }
 
@@ -844,7 +857,7 @@ fn key_only_fact(key: String) -> InboxRecordFact {
     }
 }
 
-fn erased_fact(kind: &str, key: String) -> InboxRecordFact {
+pub(super) fn erased_fact(kind: &str, key: String) -> InboxRecordFact {
     InboxRecordFact {
         key,
         kind: Some(kind.into()),
@@ -854,7 +867,7 @@ fn erased_fact(kind: &str, key: String) -> InboxRecordFact {
     }
 }
 
-fn removed_fact(kind: &str, key: String, title: String) -> InboxRecordFact {
+pub(super) fn removed_fact(kind: &str, key: String, title: String) -> InboxRecordFact {
     InboxRecordFact {
         key,
         kind: Some(kind.into()),

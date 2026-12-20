@@ -1180,3 +1180,62 @@ fn mailed_sign_in() -> Result<(Arc<TestClock>, Directory, Event)> {
         event,
     ))
 }
+
+#[test]
+fn comment_mentions_render_record_words_and_live_quotes() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry.get("comments.mentioned").context("mention type")?;
+    assert_eq!(notice.email, EmailRule::Never);
+    assert_eq!(notice.surface, Some(lorebay_core::COMMENTS_SURFACE));
+    for (kind, key, words) in [
+        ("file", "F-2", "F-2"),
+        ("result", "T-2", "T-2's result"),
+        ("entry", "K-2", "K-2"),
+        ("proposal", "K-2", "a change to K-2 (R-3)"),
+    ] {
+        let event = comment_moment(kind, key, LARK)?;
+        let fields = notice.handler.fields(&event).context("mention fields")?;
+        assert_eq!(notice.handler.record_id(&event), Some(PAT));
+        assert_eq!(fields.0["record_key"].as_str(), Some(key));
+        assert!(!fields.0.contains_key("quote"));
+        let mut context = render_context()?;
+        context.names = directory_names();
+        context.comment = Some(Box::new(lorebay_notifications::CommentNoticeFacts {
+            quote: Some("Leave the @lark wording as written.".into()),
+            erased: false,
+            removal_tombstone: None,
+            link: None,
+            records: vec![],
+        }));
+        let rendered = registry
+            .render(&notice.key, &fields, &context)
+            .context("rendered mention")?;
+        assert_eq!(
+            rendered.subject,
+            format!("Sam mentioned you in a comment on {words} · Annual plans")
+        );
+        assert_eq!(rendered.lines[1], "“Leave the @lark wording as written.”");
+    }
+    Ok(())
+}
+
+pub(super) fn comment_moment(kind: &str, key: &str, person: Uuid) -> Result<Event> {
+    let mut event = moment(
+        "comment.added",
+        "AddComment",
+        metadata(json!({
+            "record_kind": kind,
+            "record_key": key,
+            "record_id": PAT,
+            "comment_number": 2,
+            "proposal_request_key": "R-3",
+        }))?,
+    )?;
+    event.tenant_id = Some(TENANT);
+    event.refs.space_id = Some(SPACE);
+    event.refs.record = Some(record("comment", Uuid::now_v7(), None));
+    event.refs.outermost = Some(record("knowledge", PAT, None));
+    event.actor = Some(person_actor(SAM));
+    event.recipients = vec![person];
+    Ok(event)
+}

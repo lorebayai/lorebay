@@ -592,6 +592,7 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
         "tasks.finished",
         "tasks.canceled",
         "knowledge.out_of_date",
+        "comments.mentioned",
         "agents.new_sign_in",
         "agents.disconnected",
         "tokens.stopped",

@@ -1,4 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt::{self, Debug, Formatter};
+use std::sync::Arc;
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
@@ -6,20 +8,22 @@ use lorebay_auth::{
     AccountEmailLookup as AuthEmailLookup, AccountEmailRead as AuthEmailRead,
     AccountEmailState as AuthEmailState, account_email_states_in, account_time_zones_in,
     agent_names_in, agent_vendor_names_in, deleting_accounts_in, notification_accounts_in,
-    notification_tenant_links_in, personal_namespaces_in, previous_account_addresses_in,
-    sign_in_names_in,
+    notification_tenant_links_in, person_identities_in, personal_namespaces_in,
+    previous_account_addresses_in, sign_in_names_in,
 };
 use lorebay_core::{
-    FactsReader, IdenticalQuestionAsk, NotificationObjectKind, NotificationReadCandidate,
-    NotificationReadDecision, RequestNotificationFacts, RequestNotificationRead,
-    active_tenant_links_in, identical_questions_in, moment_facts, namespace_slugs_in,
-    notification_names_in, read_notifications_in, request_notifications_in,
+    Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, NotificationObjectKind,
+    NotificationReadCandidate, NotificationReadDecision, RequestNotificationFacts,
+    RequestNotificationRead, TenantKind, active_tenant_links_in, identical_questions_in,
+    moment_facts, namespace_slugs_in, notification_names_in, read_comment_notifications_in,
+    read_notifications_in, request_notifications_in,
 };
-use lorebay_database::Database;
+use lorebay_database::{Database, begin_read};
 use lorebay_notifications::{
-    AccountEmailRead, AccountEmailState, CurrentNotification, EmailLookup, IdenticalAsk,
-    NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, RecipientDirectory, RelayDecision, RenderedText, RequestFacts,
+    AccountEmailRead, AccountEmailState, CommentNoticeFacts, CurrentNotification, EmailLookup,
+    IdenticalAsk, NotificationCandidate, NotificationFacts, NotificationReadKind,
+    NotificationReader, NotificationSource, RecipientDirectory, RelayDecision, RenderedText,
+    RequestFacts,
 };
 use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
@@ -27,19 +31,130 @@ use url::Url;
 use uuid::Uuid;
 
 /// Core and Auth backed `RecipientDirectory` over the server's database.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct ServerNotificationDirectory {
     database: Database,
     web_base: Url,
+    policy: Arc<dyn CallerPolicy>,
+}
+
+impl Debug for ServerNotificationDirectory {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServerNotificationDirectory")
+            .finish_non_exhaustive()
+    }
 }
 
 impl ServerNotificationDirectory {
-    pub(crate) fn new(database: Database, web_base: Url) -> Self {
-        Self { database, web_base }
+    pub(crate) fn new(database: Database, web_base: Url, policy: Arc<dyn CallerPolicy>) -> Self {
+        Self {
+            database,
+            web_base,
+            policy,
+        }
     }
 
     fn db(&self) -> &DatabaseConnection {
         self.database.connection()
+    }
+
+    async fn read_on(
+        &self,
+        tx: &DatabaseTransaction,
+        r: &NotificationReader,
+        candidates: &[NotificationCandidate],
+    ) -> Result<HashMap<Uuid, CurrentNotification>> {
+        let (comments, other): (Vec<_>, Vec<_>) = candidates
+            .iter()
+            .cloned()
+            .partition(|c| c.type_key == "comments.mentioned");
+        let mut out = read_notifications_on(tx, &self.web_base, r, &other).await?;
+        if comments.is_empty() {
+            return Ok(out);
+        }
+        let mut reads = HashMap::new();
+        if account_is_readable(tx, r).await?
+            && let Some(caller) = self.comment_caller(tx, r).await?
+        {
+            let candidates: Vec<_> = comments.iter().map(core_candidate).collect();
+            reads = read_comment_notifications_in(
+                tx,
+                &caller,
+                self.policy.as_ref(),
+                &self.web_base,
+                &candidates,
+            )
+            .await?;
+        }
+        for candidate in comments {
+            let current = reads
+                .remove(&candidate.id)
+                .map_or(CurrentNotification::Denied, |read| {
+                    let facts = CommentNoticeFacts {
+                        quote: read.quote,
+                        erased: read.erased,
+                        removal_tombstone: read.removal_tombstone,
+                        link: read.link,
+                        records: read.records,
+                    };
+                    CurrentNotification::Ready(
+                        NotificationFacts::builder()
+                            .names(read.names)
+                            .comment(Some(Box::new(facts)))
+                            .build(),
+                    )
+                });
+            out.insert(candidate.id, current);
+        }
+        Ok(out)
+    }
+
+    async fn comment_caller(
+        &self,
+        tx: &DatabaseTransaction,
+        r: &NotificationReader,
+    ) -> Result<Option<Caller>> {
+        let (Some(tid), Some(pid)) = (r.tenant_id, r.person_id) else {
+            return Ok(None);
+        };
+        let mut identities = person_identities_in(tx, tid, &[pid]).await?;
+        let Some((account, role)) = identities
+            .remove(&pid)
+            .filter(|(id, _)| *id == r.account_id)
+        else {
+            return Ok(None);
+        };
+        let personal =
+            personal_namespaces_in(tx, &[account]).await?.get(&account) == Some(&(tid, pid));
+        let tenant_kind = if personal {
+            TenantKind::Personal
+        } else {
+            TenantKind::Org
+        };
+        if !personal && role.is_none() {
+            return Ok(None);
+        }
+        let mut caller = r.caller.clone().unwrap_or_else(|| {
+            Caller::builder()
+                .account_id(Some(account.to_string()))
+                .tenant_id(tid.to_string())
+                .person_id(pid.to_string())
+                .tenant_kind(tenant_kind)
+                .org_role(role)
+                .agent(None)
+                .agent_sign_in_id(None)
+                .build()
+        });
+        if caller.account_id.as_deref() != Some(account.to_string().as_str())
+            || caller.tenant_id != tid.to_string()
+            || caller.person_id != pid.to_string()
+        {
+            return Ok(None);
+        }
+        caller.tenant_kind = tenant_kind;
+        caller.org_role = if personal { None } else { role };
+        Ok(Some(caller))
     }
 }
 
@@ -97,7 +212,15 @@ impl RecipientDirectory for ServerNotificationDirectory {
         r: &'a NotificationReader,
         cands: &'a [NotificationCandidate],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
-        Box::pin(async move { read_notifications_on(self.db(), &self.web_base, r, cands).await })
+        Box::pin(async move {
+            if !cands.iter().any(|c| c.type_key == "comments.mentioned") {
+                return read_notifications_on(self.db(), &self.web_base, r, cands).await;
+            }
+            let tx = begin_read(self.db()).await?;
+            let result = self.read_on(&tx, r, cands).await?;
+            tx.commit().await?;
+            Ok(result)
+        })
     }
 
     fn read_notifications_in<'a>(
@@ -106,7 +229,7 @@ impl RecipientDirectory for ServerNotificationDirectory {
         r: &'a NotificationReader,
         cands: &'a [NotificationCandidate],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
-        Box::pin(async move { read_notifications_on(tx, &self.web_base, r, cands).await })
+        Box::pin(async move { self.read_on(tx, r, cands).await })
     }
 
     fn previous_address(&self, id: Uuid) -> BoxFuture<'_, Result<Option<String>>> {

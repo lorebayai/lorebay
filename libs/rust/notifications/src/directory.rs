@@ -4,6 +4,7 @@ use std::fmt::{self, Debug, Formatter};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
+use lorebay_core::{Caller, InboxRecordFact};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -182,12 +183,15 @@ pub enum AccountEmailState {
 }
 
 /// The account and namespace from which one batch of candidates must be checked.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NotificationReader {
     pub account_id: Uuid,
     pub tenant_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
+    /// The authenticated Inbox caller. Scheduled delivery uses the recipient identity instead.
+    #[builder(default = None)]
+    pub caller: Option<Caller>,
 }
 
 /// A stable event or slot whose content must be checked again at send.
@@ -263,6 +267,27 @@ pub struct NotificationFacts {
     /// What a request email of Core's request types states; a Ready answer for one without it retries.
     #[builder(default = None)]
     pub request: Option<Box<RequestFacts>>,
+    /// Current comment facts, read only for an authorized recipient.
+    #[builder(default = None)]
+    pub comment: Option<Box<CommentNoticeFacts>>,
+}
+
+/// The transient quote and record facts used to render a mention update.
+#[derive(Clone)]
+pub struct CommentNoticeFacts {
+    pub quote: Option<String>,
+    pub erased: bool,
+    pub removal_tombstone: Option<String>,
+    pub link: Option<Url>,
+    pub records: Vec<InboxRecordFact>,
+}
+
+impl Debug for CommentNoticeFacts {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CommentNoticeFacts")
+            .finish_non_exhaustive()
+    }
 }
 
 /// What a request email states, read from Core at send; names come in `NotificationFacts::names`.

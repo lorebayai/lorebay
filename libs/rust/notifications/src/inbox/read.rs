@@ -31,9 +31,10 @@ use crate::directory::RecipientDirectory;
 use crate::pipeline::BusPublish;
 use crate::repository::notification::{InboxBatchQuery, NotificationRows, StoredUpdate};
 use crate::{
-    CurrentNotification, Fields, KindGroup, NotificationCandidate, NotificationReadKind,
-    NotificationReader, NotificationRefs, NotificationSource, NotificationsState, RenderContext,
-    RenderedText, UPDATE_RETENTION, UpdateKind, parse_update_code,
+    CommentNoticeFacts, CurrentNotification, Fields, KindGroup, NotificationCandidate,
+    NotificationReadKind, NotificationReader, NotificationRefs, NotificationSource,
+    NotificationsState, RenderContext, RenderedText, UPDATE_RETENTION, UpdateKind,
+    parse_update_code,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -171,8 +172,9 @@ pub(crate) async fn list_inbox_page(
     state: &NotificationsState,
     scope: &InboxScope,
     options: &InboxListOptions,
+    caller: &Caller,
 ) -> Result<InboxPageResponse, InboxReadError> {
-    let reader = InboxReader::new(state, scope, options.account_id)?;
+    let reader = InboxReader::new(state, scope, options.account_id, caller)?;
     let base = render_context_for(state, scope, options.account_id).await?;
     let hash = filter_hash(options, scope);
     let list_b = binding(&format!("inbox:{hash}"), options.account_id);
@@ -234,15 +236,18 @@ pub(crate) async fn show_inbox_update(
     scope: &InboxScope,
     account_id: Uuid,
     raw_code: &str,
+    caller: &Caller,
 ) -> Result<InboxUpdateResponse, InboxReadError> {
     let canonical = parse_inbox_code(raw_code).ok_or(InboxReadError::InvalidCode)?;
-    let reader = InboxReader::new(state, scope, account_id)?;
+    let reader = InboxReader::new(state, scope, account_id, caller)?;
     let base = render_context_for(state, scope, account_id).await?;
     let resolved = reader
         .visible_code(&canonical, &base)
         .await?
         .ok_or_else(|| InboxReadError::NotFound(raw_code.to_owned()))?;
-    let records = reader.records(&resolved.update, &resolved.fields).await?;
+    let records = reader
+        .records(&resolved.update, &resolved.fields, resolved.comment)
+        .await?;
     let item = RenderedUpdate {
         fields: &resolved.fields,
         kind: &resolved.kind,
@@ -262,8 +267,9 @@ pub(crate) async fn inbox_unread_for_scope(
     state: &NotificationsState,
     scope: &InboxScope,
     account_id: Uuid,
+    caller: &Caller,
 ) -> Result<u64, InboxReadError> {
-    let reader = InboxReader::new(state, scope, account_id)?;
+    let reader = InboxReader::new(state, scope, account_id, caller)?;
     let base = render_context_for(state, scope, account_id).await?;
     let filter = reader.filter(None, None, None, true);
     Ok(reader
@@ -312,7 +318,7 @@ async fn mark_inbox_in_tx(
         .await??;
     let tx = write.transaction();
     let scope = inbox_scope_in(tx, call.caller, call.namespace).await?;
-    let reader = InboxReader::in_tx(tx, state, &scope, call.account_id)?;
+    let reader = InboxReader::in_tx(tx, state, &scope, call.account_id, call.caller)?;
     let base = render_context_in(tx, state, &scope, call.account_id).await?;
     let now = DateTime::<Utc>::from(state.clock.now());
     let (canonical, raw, read_state, through) = match call.target {
@@ -459,6 +465,7 @@ struct PageWindow<'a> {
 }
 
 struct RenderedResolved {
+    comment: Option<Box<CommentNoticeFacts>>,
     fields: Fields,
     kind: UpdateKind,
     names: BTreeMap<Uuid, String>,
@@ -467,6 +474,7 @@ struct RenderedResolved {
 }
 
 struct Resolved {
+    comment: Option<Box<CommentNoticeFacts>>,
     fields: Fields,
     kind: UpdateKind,
     names: BTreeMap<Uuid, String>,
@@ -506,12 +514,18 @@ struct ScanState {
 }
 
 impl<'a> InboxReader<'a> {
-    fn new(state: &'a NotificationsState, scope: &'a InboxScope, account_id: Uuid) -> Result<Self> {
+    fn new(
+        state: &'a NotificationsState,
+        scope: &'a InboxScope,
+        account_id: Uuid,
+        caller: &Caller,
+    ) -> Result<Self> {
         Self::with_db(
             InboxDb::Pool(state.database.connection()),
             state,
             scope,
             account_id,
+            caller,
         )
     }
 
@@ -520,8 +534,9 @@ impl<'a> InboxReader<'a> {
         state: &'a NotificationsState,
         scope: &'a InboxScope,
         account_id: Uuid,
+        caller: &Caller,
     ) -> Result<Self> {
-        Self::with_db(InboxDb::Tx(tx), state, scope, account_id)
+        Self::with_db(InboxDb::Tx(tx), state, scope, account_id, caller)
     }
 
     fn with_db(
@@ -529,6 +544,7 @@ impl<'a> InboxReader<'a> {
         state: &'a NotificationsState,
         scope: &'a InboxScope,
         account_id: Uuid,
+        caller: &Caller,
     ) -> Result<Self> {
         let now = DateTime::<Utc>::from(state.clock.now());
         let cutoff = now - TimeDelta::from_std(UPDATE_RETENTION)?;
@@ -540,6 +556,7 @@ impl<'a> InboxReader<'a> {
                 account_id,
                 tenant_id: Some(scope.tenant_id),
                 person_id: Some(scope.person_id),
+                caller: Some(caller.clone()),
             },
             scope,
             state,
@@ -677,6 +694,7 @@ impl<'a> InboxReader<'a> {
                 self.state,
                 req.base,
                 RenderCandidate {
+                    comment: r.comment,
                     current: r.names,
                     fields: &r.fields,
                     kept: &kept,
@@ -731,6 +749,7 @@ impl<'a> InboxReader<'a> {
             self.state,
             base,
             RenderCandidate {
+                comment: resolved.comment.clone(),
                 current: resolved.names,
                 fields: &resolved.fields,
                 kept: &kept,
@@ -740,6 +759,7 @@ impl<'a> InboxReader<'a> {
             return Ok(None);
         };
         Ok(Some(RenderedResolved {
+            comment: resolved.comment,
             fields: resolved.fields,
             kind: resolved.kind,
             names,
@@ -772,6 +792,7 @@ impl<'a> InboxReader<'a> {
         for (update, fields, kind) in pending {
             match cur.get(&update.row.id) {
                 Some(CurrentNotification::Ready(f)) => resolved.push(Resolved {
+                    comment: f.comment.clone(),
                     fields,
                     kind,
                     names: f.names.clone(),
@@ -830,7 +851,15 @@ impl<'a> InboxReader<'a> {
         ))
     }
 
-    async fn records(&self, u: &StoredUpdate, fields: &Fields) -> Result<Vec<InboxRecordResponse>> {
+    async fn records(
+        &self,
+        u: &StoredUpdate,
+        fields: &Fields,
+        comment: Option<Box<CommentNoticeFacts>>,
+    ) -> Result<Vec<InboxRecordResponse>> {
+        if let Some(comment) = comment {
+            return Ok(comment.records.into_iter().map(record_response).collect());
+        }
         let (mut records, mut seen) = (Vec::new(), HashSet::new());
         if let Some(rec) = parse_refs(&u.row.object_refs).unwrap_or_default().record {
             let target = InboxRecordRef {

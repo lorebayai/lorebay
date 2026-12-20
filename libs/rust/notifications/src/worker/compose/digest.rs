@@ -12,9 +12,10 @@ use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification::{DigestPage, NotificationRows, StoredUpdate};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::{
-    Action, CurrentNotification, DeliveryWorker, DigestAsk, DigestContributions, DigestUpdateLine,
-    DigestUpdates, Fields, Link, NotificationCandidate, NotificationReadKind, NotificationReader,
-    NotificationSource, RenderContext, RenderedText, with_moment_facts,
+    Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
+    DigestContributions, DigestUpdateLine, DigestUpdates, Fields, Link, NotificationCandidate,
+    NotificationFacts, NotificationReadKind, NotificationReader, NotificationSource, RenderContext,
+    RenderedText, format_email_quote, with_moment_facts,
 };
 
 use super::{
@@ -35,7 +36,7 @@ impl DeliveryWorker {
         let namespace = named(&context.names, tenant)?;
         let window = self.digest_window(database, row).await?;
         let updates = self
-            .digest_updates(database, scope, &window, context)
+            .digest_updates(database, &scope, &window, context)
             .await?;
         let ask = DigestAsk {
             account_id: scope.account_id,
@@ -104,7 +105,7 @@ impl DeliveryWorker {
     async fn digest_updates(
         &self,
         database: &Database,
-        scope: NotificationReader,
+        scope: &NotificationReader,
         window: &Range<DateTime<Utc>>,
         context: &RenderContext,
     ) -> Result<DigestUpdates, Resolution> {
@@ -130,8 +131,7 @@ impl DeliveryWorker {
                 return Ok(updates);
             };
             query.before = Some((last.row.occurred_at, last.row.id));
-            self.digest_page(&scope, context, &mut updates, page)
-                .await?;
+            self.digest_page(scope, context, &mut updates, page).await?;
         }
     }
 
@@ -178,6 +178,7 @@ impl DeliveryWorker {
                 continue;
             };
             let context = RenderContext {
+                comment: digest_comment(facts),
                 names: with_moment_facts(
                     &update.row.type_key,
                     facts.names.clone(),
@@ -285,12 +286,12 @@ fn digest_rows(updates: &DigestUpdates, contributions: &DigestContributions) -> 
     }
     if updates.total > 0 {
         rows.push(DigestRow::plain("Also for you"));
-        rows.extend(
-            updates
-                .lines
-                .iter()
-                .map(|line| digest_row(&line.text, Vec::new())),
-        );
+        rows.extend(updates.lines.iter().map(|line| {
+            digest_row(
+                &line.text,
+                line.text.lines.iter().skip(1).cloned().collect(),
+            )
+        }));
         let remaining = updates.total.saturating_sub(updates.lines.len() as u64);
         if remaining > 0 {
             rows.push(DigestRow::plain(format!("+{remaining} more in your Inbox")));
@@ -298,6 +299,12 @@ fn digest_rows(updates: &DigestUpdates, contributions: &DigestContributions) -> 
     }
     rows.extend(contributions.goals.iter().map(contribution_row));
     rows
+}
+
+fn digest_comment(facts: &NotificationFacts) -> Option<Box<CommentNoticeFacts>> {
+    let mut comment = facts.comment.clone()?;
+    comment.quote = comment.quote.map(|quote| format_email_quote(&quote, 300));
+    Some(comment)
 }
 
 fn contribution_row(text: &RenderedText) -> DigestRow {

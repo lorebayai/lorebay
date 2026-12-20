@@ -647,8 +647,15 @@ impl ServerBuilder {
             .context("missing Bases")?
             .web
             .clone();
-        let directory: Arc<dyn RecipientDirectory> =
-            Arc::new(ServerNotificationDirectory::new(database.clone(), web_base));
+        let policy = self
+            .parts
+            .get::<Arc<dyn CallerPolicy>>()
+            .context("missing CallerPolicy")?;
+        let directory: Arc<dyn RecipientDirectory> = Arc::new(ServerNotificationDirectory::new(
+            database.clone(),
+            web_base,
+            policy,
+        ));
         self.parts.insert(directory.clone());
         let consumer_jobs = self.register_consumers(&bus, database, &directory).await?;
         self.jobs.extend(consumer_jobs);

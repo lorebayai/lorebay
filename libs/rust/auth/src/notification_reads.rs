@@ -137,7 +137,8 @@ pub async fn notification_accounts_in(
     Ok(accounts)
 }
 
-pub(crate) async fn person_identities_in(
+/// Resolves active tenant people to their account IDs and org roles in the supplied snapshot.
+pub async fn person_identities_in(
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     ids: &[Uuid],
