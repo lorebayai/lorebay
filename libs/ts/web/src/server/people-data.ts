@@ -4,6 +4,7 @@ import { cache } from "react";
 
 import { listAgents } from "../api/agents";
 import { listPeople, type Person } from "../api/people";
+import type { HostRoleAdapter, MemberPage } from "../host";
 import { call } from "./caller";
 import type {
   CoreOrgRole,
@@ -20,7 +21,7 @@ export interface PeopleQuery {
 
 const maxPageLimit = 100;
 
-function isCoreRole(role: string | undefined): role is CoreOrgRole {
+export function isCoreRole(role: string | undefined): role is CoreOrgRole {
   return role === "admin" || role === "member";
 }
 
@@ -114,9 +115,11 @@ export const readSponsoredAgents = cache(
 );
 
 export type PeopleRosterPage = {
-  items: Person[];
+  items: RosterPerson[];
   page: { number: number; size: number; total: number };
 };
+
+export type RosterPerson = Person & { hostRoleId?: string };
 
 export async function readPeoplePage(
   namespace: string,
@@ -158,4 +161,51 @@ export async function readPeoplePage(
     items,
     page: { number: query.page, size: pageSize, total },
   };
+}
+
+export async function readHostMembersPage(
+  listMembers: NonNullable<HostRoleAdapter["listMembers"]>,
+  namespace: string,
+  query: PeopleQuery,
+  pageSize: number,
+) {
+  const filters = { role: query.role, q: query.q?.trim() || undefined };
+  const start = (query.page - 1) * pageSize;
+  const end = start + pageSize;
+  const members: MemberPage["members"][number][] = [];
+  let after: string | undefined;
+  let offset = 0;
+
+  do {
+    const chunk = await listMembers(namespace, {
+      filters,
+      after,
+      limit: maxPageLimit,
+    });
+    members.push(
+      ...chunk.members.slice(Math.max(0, start - offset), end - offset),
+    );
+    offset += chunk.members.length;
+    after = chunk.next;
+  } while (offset < end && after !== undefined);
+
+  const page = {
+    number: query.page,
+    size: pageSize,
+    hasNext: offset > end || (offset === end && after !== undefined),
+  };
+  if (!members.length) return { items: [], page };
+
+  const ids = members.map(({ personId }) => personId);
+  const rows = await call(listPeople, {
+    namespace,
+    person_id: ids,
+    limit: ids.length,
+  });
+  const people = new Map(rows.items.map((person) => [person.id, person]));
+  const items = members.flatMap(({ personId, roleId }) => {
+    const person = people.get(personId);
+    return person ? [{ ...person, hostRoleId: roleId }] : [];
+  });
+  return { items, page };
 }

@@ -431,6 +431,8 @@ export type RoleImpactDialogProps = Pick<
 > & {
   person: RolePickerPerson;
   impact: RoleChangeImpact;
+  /** Replaces the plain text in the Passes row with structured effects. */
+  passesContent?: ReactNode;
   currentLabel: string;
   option: MemberRoleOption;
   presentation?: "dialog" | "full";
@@ -439,6 +441,7 @@ export type RoleImpactDialogProps = Pick<
 export function RoleImpactDialog({
   person,
   impact,
+  passesContent,
   currentLabel,
   option,
   presentation = "dialog",
@@ -482,7 +485,7 @@ export function RoleImpactDialog({
           </div>
           <div>
             <dt>Passes</dt>
-            <dd className={styles.passes}>{impact.passes}</dd>
+            <dd className={styles.passes}>{passesContent ?? impact.passes}</dd>
           </div>
         </dl>
       }

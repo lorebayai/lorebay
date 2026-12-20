@@ -102,13 +102,24 @@ export interface RoleChange {
   readonly hostLines: readonly string[];
 }
 
-/** The effect of lowering a person's role in one space. */
-export interface RoleChangeEffect {
-  readonly space: { readonly id: string; readonly name: string };
-  readonly from: string;
-  readonly to: string;
-  readonly lines: readonly string[];
-}
+/** Visible spaces in Core's order, then one count-only aggregate for Private spaces the caller isn't in. */
+export type RoleChangeEffect =
+  | {
+      readonly kind: "space";
+      readonly space: { readonly id: string; readonly name: string };
+      readonly from: string;
+      readonly to: string;
+      readonly goals: readonly { readonly id: string; readonly key: string }[];
+      readonly requests: number;
+      readonly lines: readonly string[];
+    }
+  | {
+      readonly kind: "private_spaces";
+      readonly spaces: number;
+      readonly goals: number;
+      readonly requests: number;
+      readonly lines: readonly string[];
+    };
 
 /** The role and name filters applied to the full members list. */
 export interface MemberFilters {

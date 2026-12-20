@@ -17,10 +17,13 @@ import LinkNoticePage from "./link-notice";
 import { MembersClient } from "./members-client";
 import { membersQuery } from "./members-query";
 import {
+  isCoreRole,
   projectMember,
+  readHostMembersPage,
   readMemberByUsername,
   readPeoplePage,
   readSponsoredAgents,
+  type RosterPerson,
 } from "../../server/people-data";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -39,6 +42,8 @@ export async function MembersPageView({
   const address = await requestAddress();
   const full = new URL(address, host.bases.web);
   const search = await searchParams;
+  const adapter = host.roleAdapter;
+  const roles = adapter ? host.roles : coreRoles;
 
   const result = await guardedRead(address, async () => {
     const access = await gate(routeId);
@@ -51,14 +56,27 @@ export async function MembersPageView({
     if (namespace.kind === "personal") return { kind: "personal" } as const;
 
     const { released, restrictedTo } = frameAvailability(discovery, namespace);
-    const availableRoles = coreRoles.map(({ id }) => id);
-    const query = membersQuery(search, availableRoles);
+    const query = membersQuery(
+      search,
+      roles.map(({ id }) => id),
+    );
+    const listMembers = query.former
+      ? undefined
+      : adapter?.listMembers?.bind(adapter);
+    if (!listMembers && !isCoreRole(query.role)) query.role = undefined;
     const canManageAgents = namespace.permissions.has("manage_agents");
     const canReadRegistry =
       canManageAgents && isReleased("agent_registry", released);
 
     const [roster, agentsBySponsor] = await Promise.all([
-      readPeoplePage(namespace.slug, query, membersPageSize),
+      listMembers
+        ? readHostMembersPage(
+            listMembers,
+            namespace.slug,
+            query,
+            membersPageSize,
+          )
+        : readPeoplePage(namespace.slug, query, membersPageSize),
       canReadRegistry
         ? readSponsoredAgents(namespace.slug).catch((error: unknown) => {
             endSessionOnRefusal(error, address);
@@ -67,19 +85,35 @@ export async function MembersPageView({
         : Promise.resolve(new Map<string, SponsoredAgent[]>()),
     ]);
 
-    const selectedPerson = username
+    const selectedPerson: RosterPerson | undefined = username
       ? (roster.items.find((person) => person.username === username) ??
         (await readMemberByUsername(namespace.slug, username)))
       : undefined;
     if (username && !selectedPerson) return { kind: "missing" } as const;
 
+    const people = selectedPerson
+      ? [...roster.items, selectedPerson]
+      : roster.items;
+    const ids = [
+      ...new Set(
+        people.flatMap(({ id, hostRoleId }) =>
+          hostRoleId === undefined ? [id] : [],
+        ),
+      ),
+    ];
+    const hostRoles: Record<string, string> =
+      adapter && ids.length ? await adapter.readRoles(namespace.slug, ids) : {};
+    function project(person: RosterPerson) {
+      const hostRoleId = person.hostRoleId ?? hostRoles[person.id];
+      return {
+        ...projectMember(person, agentsBySponsor),
+        ...(hostRoleId !== undefined && { hostRoleId }),
+      };
+    }
+
     const ctx = slotContext(discovery, namespace, null);
-    const members = roster.items.map((person) =>
-      projectMember(person, agentsBySponsor),
-    );
-    const selectedMember = selectedPerson
-      ? projectMember(selectedPerson, agentsBySponsor)
-      : undefined;
+    const members = roster.items.map(project);
+    const selectedMember = selectedPerson ? project(selectedPerson) : undefined;
 
     const memberRowEnd = Object.fromEntries(
       members.flatMap((person) => {
@@ -132,7 +166,8 @@ export async function MembersPageView({
           name: data.namespace.name,
         }}
         viewerId={data.namespace.person_id ?? ""}
-        roles={coreRoles}
+        roles={roles}
+        hostRoleChanges={Boolean(adapter)}
         released={data.released}
         restrictedTo={data.restrictedTo}
         webBase={host.bases.web}

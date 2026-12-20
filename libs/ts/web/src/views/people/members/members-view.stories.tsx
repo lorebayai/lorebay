@@ -94,29 +94,46 @@ export const RolePickerOnAPhone: Story = {
   },
 };
 
+async function openReaderPreview({
+  args,
+  canvas,
+  canvasElement,
+  userEvent,
+}: Parameters<NonNullable<Story["play"]>>[0]) {
+  await userEvent.click(
+    await canvas.findByRole("button", { name: "Role for Priya Nair: Member" }),
+  );
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    await page.findByRole(args.phone ? "radio" : "menuitemradio", {
+      name: /^Reader\b/u,
+    }),
+  );
+  if (args.phone) {
+    await userEvent.click(
+      await page.findByRole("button", {
+        name: /^Make Priya a reader$/u,
+      }),
+    );
+  }
+  const dialog = await page.findByRole("alertdialog", {
+    name: "Make Priya a reader?",
+  });
+  await waitFor(async () => {
+    await expect(dialog).toBeVisible();
+  });
+  return within(dialog);
+}
+
 export const RoleChangeOnAPhone: Story = {
   name: "Role change on a phone",
   args: { state: "host-role", addressedUsername: "priya", phone: true },
   globals: phone,
-  play: async ({ canvas, canvasElement, userEvent }) => {
-    await userEvent.click(
-      await canvas.findByRole("button", {
-        name: "Role for Priya Nair: Member",
-      }),
-    );
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("radio", { name: /^Reader\b/u }),
-    );
-    await userEvent.click(
-      await page.findByRole("button", { name: "Make Priya a reader" }),
-    );
-    const dialog = await page.findByRole("alertdialog", {
-      name: "Make Priya a reader?",
-    });
-    await waitFor(async () => {
-      await expect(dialog).toBeVisible();
-    });
+  play: async (context) => {
+    const details = await openReaderPreview(context);
+    await expect(
+      details.getByText(/^1 goal in 1 private space/u),
+    ).toBeVisible();
   },
 };
 
@@ -468,30 +485,40 @@ export const HostRoleInPicker: Story = {
 export const GiveRoleCappingSpaceRoles: Story = {
   name: "Give a role that caps Space roles",
   args: { state: "host-role", addressedUsername: "priya" },
-  play: async ({ canvas, canvasElement, userEvent }) => {
-    await userEvent.click(
-      await canvas.findByRole("button", {
-        name: "Role for Priya Nair: Member",
-      }),
-    );
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("menuitemradio", { name: /^Reader\b/u }),
-    );
-    const dialog = await page.findByRole("alertdialog", {
-      name: "Make Priya a reader?",
-    });
-    await waitFor(async () => {
-      await expect(dialog).toBeVisible();
-    });
-    const details = within(dialog);
-    await expect(await details.findByText("Quill")).toBeVisible();
+  play: async (context) => {
+    const details = await openReaderPreview(context);
+    await expect(details.getByText("Quill")).toBeVisible();
     await expect(
-      await details.findByText(/Quill’s work passes to Jordan/),
+      details.getByText("Admin", { selector: "bdi" }).closest("li"),
+    ).toHaveTextContent("Crew launch · Admin → Viewer");
+    await expect(
+      details.getByText("G-3", { selector: "bdi" }).parentElement,
+    ).toHaveTextContent("G-3 · passes to Crew launch’s Owner");
+    await expect(
+      details.getByText(/^1 goal in 1 private space/u),
     ).toBeVisible();
     await expect(
-      await details.findByText(/Crew launch · Admin → Viewer/),
+      details.getByText("They leave the Weekly digest list."),
     ).toBeVisible();
+  },
+};
+
+export const GiveRoleWithOnlyPrivateSpaces: Story = {
+  name: "Give a role with only private spaces",
+  args: { state: "host-role-private", addressedUsername: "priya" },
+  play: async (context) => {
+    const details = await openReaderPreview(context);
+    await expect(
+      details.getByText(/^1 goal in 1 private space/u),
+    ).toBeVisible();
+    await expect(
+      details.getByText(/^2 requests in 1 private space/u),
+    ).toBeVisible();
+    await expect(
+      details.getByText("They leave the Weekly digest list."),
+    ).toBeVisible();
+    await expect(details.queryByText(/^G-\d+$/u)).toBeNull();
+    await expect(details.queryByText("Crew launch")).toBeNull();
   },
 };
 

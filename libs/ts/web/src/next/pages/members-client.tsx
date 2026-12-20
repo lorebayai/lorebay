@@ -20,7 +20,11 @@ import type {
   PeopleNamespace,
 } from "../../views/people/members/model";
 import { PersonRecordView } from "../../views/people/members/person-record-view";
-import { changeRoleAction, removePersonAction } from "../actions/people";
+import {
+  changeHostRoleAction,
+  changeRoleAction,
+  removePersonAction,
+} from "../actions/people";
 import { membersSearch, type MembersQuery } from "./members-query";
 import { words } from "./query-values";
 import { useAddressQuery } from "./use-address-query";
@@ -37,10 +41,16 @@ function isRedirect(error: unknown): boolean {
   );
 }
 
+function waitForRoleRedirect(error: unknown): Promise<never> {
+  if (isRedirect(error)) return new Promise<never>(() => {});
+  throw error;
+}
+
 export function MembersClient({
   namespace,
   viewerId,
   roles,
+  hostRoleChanges,
   released,
   restrictedTo,
   webBase,
@@ -57,6 +67,7 @@ export function MembersClient({
   namespace: PeopleNamespace;
   viewerId: string;
   roles: readonly HostRole[];
+  hostRoleChanges: boolean;
   released: readonly string[];
   restrictedTo?: readonly string[] | null;
   webBase: string;
@@ -149,6 +160,15 @@ export function MembersClient({
     });
   }
 
+  function roleRefusal(code: string, detail?: string) {
+    return {
+      refusal:
+        code === "not_found.generic"
+          ? `This person is no longer in ${namespace.name}.`
+          : (detail ?? "The role couldn’t be changed."),
+    };
+  }
+
   async function changeCoreRole(target: MemberTarget, role: CoreOrgRole) {
     const idempotencyKey =
       roleKey.current?.personId === target.personId &&
@@ -156,30 +176,38 @@ export function MembersClient({
         ? roleKey.current.key
         : newIdempotencyKey();
     roleKey.current = { personId: target.personId, role, key: idempotencyKey };
-    try {
-      const result = await changeRoleAction({
-        namespace: namespace.slug,
-        person: target.personId,
-        role,
-        idempotencyKey,
-      });
-      if (!result.ok) {
-        if (result.code === "unavailable") throw new Error("unavailable");
-        roleKey.current = undefined;
-        return {
-          refusal:
-            result.code === "not_found.generic"
-              ? `This person is no longer in ${namespace.name}.`
-              : (result.detail ?? "The role couldn’t be changed."),
-        };
-      }
-      roleKey.current = undefined;
-      router.refresh();
-      return { outcome: "done" as const, person: result.value };
-    } catch (error) {
-      if (isRedirect(error)) return new Promise<never>(() => {});
-      throw error;
+    const result = await changeRoleAction({
+      namespace: namespace.slug,
+      person: target.personId,
+      role,
+      idempotencyKey,
+    }).catch(waitForRoleRedirect);
+    if (!result.ok && result.code === "unavailable") {
+      throw new Error("unavailable");
     }
+    roleKey.current = undefined;
+    if (!result.ok) return roleRefusal(result.code, result.detail);
+    router.refresh();
+    return { outcome: "done" as const, person: result.value };
+  }
+
+  async function changeHostRole(
+    target: MemberTarget,
+    role: string,
+    confirm: boolean,
+  ) {
+    const result = await changeHostRoleAction({
+      namespace: namespace.slug,
+      person: target.personId,
+      role,
+      confirm,
+    }).catch(waitForRoleRedirect);
+    if (!result.ok) {
+      if (result.code === "unavailable") throw new Error("unavailable");
+      return roleRefusal(result.code, result.detail);
+    }
+    if (confirm && result.value.applied) router.refresh();
+    return result.value;
   }
 
   async function confirmRemoval(target: MemberTarget): Promise<MemberWrite> {
@@ -256,7 +284,10 @@ export function MembersClient({
             phone={phone}
             canManage={canManage}
             canReadRegistry={canReadRegistry}
-            roleChange={{ core: changeCoreRole }}
+            roleChange={{
+              core: changeCoreRole,
+              ...(hostRoleChanges && { host: changeHostRole }),
+            }}
             removal={{
               preview: () => Promise.resolve({}),
               confirm: confirmRemoval,
