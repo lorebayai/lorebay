@@ -35,11 +35,19 @@ const PASSWORD_METHOD: &str = "password";
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 pub(crate) struct CreateSessionRequest {
     #[serde(flatten)]
-    extra: BTreeMap<String, Value>,
+    #[schema(inline)]
+    fields: SessionFields,
     /// Challenge token for password sign-in when the server enables bot checks.
     #[serde(default, deserialize_with = "present_field")]
     #[schema(value_type = Option<String>)]
     bot_check: Option<Secret<Value>>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+struct SessionFields {
+    #[serde(flatten)]
+    #[schema(value_type = BTreeMap<String, Value>)]
+    extra: BTreeMap<String, Secret<Value>>,
     /// Challenge from the Web API's fresh sign-in refusal.
     #[serde(default, deserialize_with = "present_field")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1, max_length = 2048)]
@@ -185,12 +193,13 @@ pub(crate) async fn create(
     headers: HeaderMap,
     request: Request,
 ) -> Result<Response, AuthProblem> {
-    let checks_bots = state.bot_check.capabilities().provider.is_some();
-    let (request, device) = if checks_bots {
-        let request: CreateSessionRequest = read_json(request, &state).await?;
-        if request.method == PASSWORD_METHOD {
-            let token = request
-                .bot_check
+    let (request, device) = if state.bot_check.capabilities().provider.is_some() {
+        let CreateSessionRequest {
+            mut fields,
+            bot_check,
+        } = read_json(request, &state).await?;
+        if fields.method == PASSWORD_METHOD {
+            let token = bot_check
                 .as_ref()
                 .map(Secret::expose)
                 .filter(|value| !value.is_null())
@@ -199,9 +208,11 @@ pub(crate) async fn create(
                 })
                 .transpose()?;
             verify_bot_check(&state, token.as_ref(), Some(address)).await?;
+        } else if let Some(token) = bot_check {
+            fields.extra.insert("bot_check".to_owned(), token);
         }
         check_idempotency_headers(&headers)?;
-        (request, device_headers(&headers)?)
+        (fields, device_headers(&headers)?)
     } else {
         check_idempotency_headers(&headers)?;
         let device = device_headers(&headers)?;
@@ -224,9 +235,6 @@ pub(crate) async fn create(
             }
             if let Some(field) = request.extra.keys().next() {
                 return Err(unaccepted_field(field));
-            }
-            if !checks_bots {
-                password_field(request.bot_check.as_ref().map(Secret::expose))?;
             }
             create_password(
                 &state,
@@ -300,15 +308,14 @@ async fn create_hosted(
     state: &AuthState,
     headers: &HeaderMap,
     device: &DeviceHeaders<'_>,
-    request: &CreateSessionRequest,
+    request: &SessionFields,
     fresh_challenge: Option<Secret<&str>>,
 ) -> Result<Response, AuthProblem> {
     let forbidden = request
         .extra
         .keys()
+        .next()
         .map(String::as_str)
-        .chain(request.bot_check.is_some().then_some("bot_check"))
-        .min()
         .or(request.login.is_some().then_some("login"))
         .or(request.password.is_some().then_some("password"));
     if let Some(field) = forbidden {

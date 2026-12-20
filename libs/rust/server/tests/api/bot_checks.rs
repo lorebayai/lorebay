@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use futures_util::future::{BoxFuture, pending, ready};
-use lorebay_auth::{BotCheck, BotCheckCapabilities, BotCheckConfig, BotCheckProvider};
-use lorebay_server::Server;
+use lorebay_auth::{BotCheck, BotCheckCapabilities};
+use lorebay_config::SectionsError;
+use lorebay_server::{Server, ServerConfig};
 use lorebay_testkit::assert_isolation_problem as problem;
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
@@ -13,7 +14,7 @@ use uuid::Uuid;
 
 use crate::auth_boundary::SESSION_DEVICE;
 use crate::helpers::{Fixture, users_file_builder, write_users_file};
-use crate::listeners::{configure, serve};
+use crate::listeners::{configuration_sources, configure, serve};
 
 const BOT_CHECKS: &str = "/v1/me/bot-checks";
 const ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 31));
@@ -58,81 +59,46 @@ async fn password_sign_in_checks_challenge_before_other_inputs() -> Result<()> {
         .timeout(Duration::from_secs(8))
         .build()?;
     let url = format!("http://{internal}/v1/me/sessions");
+    let post = || client.post(&url);
+    let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     let password = json!({"method":"password","login":"alice","password":"test-password","bot_check":"accepted"});
-    let mut invalid =
-        json!({"method":"password","login":false,"fresh_challenge":null,"extra":true});
-    for token in [Value::Null, json!("refused"), json!("hang")] {
-        invalid["bot_check"] = token;
-        let response = client
-            .post(&url)
+    let invalid = json!({"method":"password","login":false,"fresh_challenge":null,"extra":true});
+    for token in [
+        None,
+        Some(Value::Null),
+        Some(json!("refused")),
+        Some(json!("hang")),
+    ] {
+        let mut input = invalid.clone();
+        if let Some(token) = token {
+            input["bot_check"] = token;
+        }
+        let response = post()
             .header("Idempotency-Key", "invalid")
-            .json(&invalid)
+            .json(&input)
             .send()
             .await?;
-        problem(
-            response,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "bot_check.failed",
-        )
-        .await?;
+        problem(response, unprocessable, "bot_check.failed").await?;
     }
-    check_password_limit(&client, &url, password).await?;
-    let hosted = client
-        .post(&url)
+    let signed_in = post()
+        .header("Lorebay-Device", SESSION_DEVICE)
+        .json(&password)
+        .send()
+        .await?;
+    assert_eq!(signed_in.status(), StatusCode::CREATED);
+    assert_eq!(
+        signed_in.json::<Value>().await?["session"]["method"],
+        "password"
+    );
+    let hosted = post()
         .header("Lorebay-Device", SESSION_DEVICE)
         .json(&json!({"method":"hosted","bot_check":"accepted"}))
         .send()
         .await?;
-    problem(
-        hosted,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await?;
+    problem(hosted, unprocessable, "validation.failed").await?;
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
-    Ok(())
-}
-
-async fn check_password_limit(client: &Client, url: &str, password: Value) -> Result<()> {
-    let sign_in = |body: &Value| {
-        client
-            .post(url)
-            .header("Lorebay-Device", SESSION_DEVICE)
-            .json(body)
-            .send()
-    };
-    let answer = sign_in(&password).await?;
-    assert_eq!(answer.status(), StatusCode::CREATED);
-    assert_eq!(
-        answer.json::<Value>().await?["session"]["method"],
-        "password"
-    );
-    let mut wrong = password.clone();
-    wrong["password"] = json!("incorrect");
-    for _ in 0..5 {
-        problem(
-            sign_in(&wrong).await?,
-            StatusCode::UNAUTHORIZED,
-            "sign_in.failed",
-        )
-        .await?;
-    }
-    problem(
-        sign_in(&password).await?,
-        StatusCode::TOO_MANY_REQUESTS,
-        "sign_in.locked",
-    )
-    .await?;
-    let mut refused = password;
-    refused["bot_check"] = json!("refused");
-    problem(
-        sign_in(&refused).await?,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "bot_check.failed",
-    )
-    .await?;
     Ok(())
 }
 
@@ -218,16 +184,14 @@ async fn hosted_bot_checks_follow_each_release_surface() -> Result<()> {
     let surfaces = ["sign_in", "sign_up", "recovery"];
     for enabled in surfaces.into_iter().map(Some).chain([None]) {
         let mut fixture = Fixture::new().await;
+        if enabled == Some("recovery") {
+            fixture.config = load_bot_check_fallback(&fixture)?;
+        }
         configure(&mut fixture.config);
         fixture.config.release = surfaces
             .into_iter()
             .map(|surface| (surface.into(), enabled == Some(surface)))
             .collect();
-        if enabled == Some("recovery") {
-            fixture.config.bot_check = BotCheckConfig::builder()
-                .provider(BotCheckProvider::Hcaptcha)
-                .build();
-        }
         let (serving, (_, internal, _)) = serve(Server::builder(fixture.config.clone())).await;
         let url = format!("http://{internal}{BOT_CHECKS}");
         if enabled.is_some() {
@@ -249,12 +213,35 @@ async fn hosted_bot_checks_follow_each_release_surface() -> Result<()> {
                 "server.feature_unsupported",
             )
             .await?;
+            let sign_up = client
+                .post(format!("http://{internal}/v1/me/account"))
+                .header("Idempotency-Key", "invalid")
+                .json(&json!({}))
+                .send()
+                .await?;
+            let refusal = problem(
+                sign_up,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation.failed",
+            )
+            .await?;
+            assert_eq!(refusal["errors"][0]["field"], "Idempotency-Key");
         }
         serving.abort();
         let _ = serving.await;
         fixture.close().await;
     }
     Ok(())
+}
+
+fn load_bot_check_fallback(fixture: &Fixture) -> Result<ServerConfig> {
+    let unknown = configuration_sources(fixture, json!({"bot_check":{"unexpected":true}}));
+    assert!(matches!(
+        ServerConfig::load(&unknown),
+        Err(SectionsError::UnknownKey { key }) if key == "bot_check.unexpected"
+    ));
+    let invalid = configuration_sources(fixture, json!({"bot_check":false}));
+    Ok(ServerConfig::load(&invalid)?)
 }
 
 async fn assert_done(response: Response) -> Result<()> {

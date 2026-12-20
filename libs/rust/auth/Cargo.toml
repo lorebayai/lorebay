@@ -31,7 +31,7 @@ reqwest = { workspace = true, features = ["rustls"] }
 sea-orm = { workspace = true, features = ["with-chrono", "with-uuid"] }
 sea-orm-migration = { workspace = true, features = ["with-chrono", "with-uuid"] }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 serde_path_to_error.workspace = true
 serde_yaml_ng.workspace = true
 thiserror.workspace = true

@@ -8,11 +8,15 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{TenantError, TenantSlug, tenant_slug_availability};
 use lorebay_database::begin_read;
-use lorebay_http::{ClientIp, check_idempotency_headers, feature_unsupported, validation_failed};
+use lorebay_http::{
+    ClientIp, check_idempotency_headers, feature_unsupported, malformed, validation_failed,
+};
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use lorebay_types::{Secret, Surface};
 use sea_orm::{DbErr, SqlErr};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use utoipa::ToSchema;
 
 use super::sessions::{CreateSessionResponse, device_headers};
@@ -41,14 +45,21 @@ pub(crate) struct CreateAccountRequest {
     #[schema(value_type = String)]
     password: Secret<String>,
     time_zone: String,
+    #[serde(rename = "bot_check")]
     #[schema(value_type = Option<String>)]
-    bot_check: Option<Secret<String>>,
+    _bot_check: Option<Secret<String>>,
     #[schema(value_type = Option<String>)]
     code: Option<Secret<String>>,
     /// Receipt of an earlier sign-up. Accepted without replacing an account.
     #[serde(rename = "replaces")]
     #[schema(value_type = Option<String>)]
     _replaces: Option<Secret<String>>,
+}
+
+#[derive(Deserialize)]
+struct SignUpChallenge {
+    code: Option<IgnoredAny>,
+    bot_check: Option<Secret<String>>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -145,29 +156,38 @@ async fn read_sign_up_request(
     headers: &HeaderMap,
     request: Request,
 ) -> Result<CreateAccountRequest, AuthProblem> {
-    let released = &state.library.settings().released;
-    if !released.contains(Surface("sign_in")) && !released.contains(Surface("sign_up")) {
-        return Err(feature_unsupported("sign_in").into());
-    }
     let checks_bots = state.bot_check.capabilities().provider.is_some();
     if !checks_bots {
         check_idempotency_headers(headers)?;
     }
-    let request: CreateAccountRequest = read_json(request, state).await?;
-    let surface = if request.code.is_some() {
-        "sign_in"
-    } else {
-        "sign_up"
-    };
-    if !released.contains(Surface(surface)) {
+    let released = &state.library.settings().released;
+    if !released.contains(Surface("sign_in")) && !released.contains(Surface("sign_up")) {
+        return Err(feature_unsupported("sign_in").into());
+    }
+    if !checks_bots {
+        let request: CreateAccountRequest = read_json(request, state).await?;
+        require_sign_up_surface(state, request.code.is_some())?;
+        return Ok(request);
+    }
+
+    let body: Secret<Box<RawValue>> = read_json(request, state).await?;
+    let json = body.expose().get();
+    if !json.starts_with('{') {
+        return Err(malformed().into());
+    }
+    let challenge: SignUpChallenge = serde_json::from_str(json).map_err(|_| malformed())?;
+    require_sign_up_surface(state, challenge.code.is_some())?;
+    verify_bot_check(state, challenge.bot_check.as_ref(), Some(address)).await?;
+    check_idempotency_headers(headers)?;
+    serde_json::from_str(json).map_err(|_| malformed().into())
+}
+
+fn require_sign_up_surface(state: &AuthState, has_code: bool) -> Result<(), AuthProblem> {
+    let surface = if has_code { "sign_in" } else { "sign_up" };
+    if !state.library.settings().released.contains(Surface(surface)) {
         return Err(feature_unsupported(surface).into());
     }
-    require_database_sign_up(state)?;
-    if checks_bots {
-        verify_bot_check(state, request.bot_check.as_ref(), Some(address)).await?;
-        check_idempotency_headers(headers)?;
-    }
-    Ok(request)
+    require_database_sign_up(state)
 }
 
 fn require_database_sign_up(state: &AuthState) -> Result<(), AuthProblem> {
