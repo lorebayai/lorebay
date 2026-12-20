@@ -10,7 +10,7 @@ use httpdate::fmt_http_date;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep, timeout};
 use typed_builder::TypedBuilder;
@@ -545,6 +545,8 @@ const LOSE_MEMBER_REMOVE: u8 = 56;
 pub(super) const LOSE_CONTEXT_WRITE: u8 = 57;
 pub(super) const LOSE_CONTEXT_DELETE: u8 = 58;
 pub(super) const FAIL_CONTEXT_WRITE_KEYED: u8 = 59;
+pub(super) const LOSE_PIN_WRITE: u8 = 60;
+pub(super) const HOLD_PIN_LOOKUP: u8 = 61;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -556,6 +558,8 @@ pub(super) struct Proxy {
     refreshes: Arc<AtomicUsize>,
     pub(super) requests: Arc<Mutex<Vec<Value>>>,
     pub(super) record_space_gets: Arc<AtomicBool>,
+    pub(super) pin_lookup_held: Arc<Notify>,
+    pub(super) release_pin_lookup: Arc<Notify>,
     task: JoinHandle<()>,
 }
 
@@ -568,6 +572,8 @@ struct ProxyState {
     refreshes: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<Value>>>,
     record_space_gets: Arc<AtomicBool>,
+    pin_lookup_held: Arc<Notify>,
+    release_pin_lookup: Arc<Notify>,
     redirect_path: PathBuf,
     last_poll: Arc<Mutex<Option<Instant>>>,
 }
@@ -597,6 +603,8 @@ impl Proxy {
         let refreshes = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(Mutex::new(Vec::new()));
         let record_space_gets = Arc::new(AtomicBool::new(false));
+        let pin_lookup_held = Arc::new(Notify::new());
+        let release_pin_lookup = Arc::new(Notify::new());
         let state = ProxyState::builder()
             .upstream(server.url.clone())
             .fault(fault.clone())
@@ -604,6 +612,8 @@ impl Proxy {
             .refreshes(refreshes.clone())
             .requests(requests.clone())
             .record_space_gets(record_space_gets.clone())
+            .pin_lookup_held(pin_lookup_held.clone())
+            .release_pin_lookup(release_pin_lookup.clone())
             .redirect_path(server.directory.path().join("redirect"))
             .last_poll(Arc::new(Mutex::new(None)))
             .build();
@@ -627,6 +637,8 @@ impl Proxy {
             refreshes,
             requests,
             record_space_gets,
+            pin_lookup_held,
+            release_pin_lookup,
             task,
         }
     }
@@ -709,6 +721,7 @@ fn assert_minimum_spacing(requests: &[Value], milliseconds: u64) {
 
 async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     let (request, headers, body) = read_request(&mut socket).await?;
+    hold_pin_lookup(&state, &headers).await;
     let request = limited_rule_request(request, &headers, state.fault.load(Ordering::SeqCst));
     state.calls.fetch_add(1, Ordering::SeqCst);
     let refresh = headers.starts_with(&format!("POST {} ", oauth("/token")))
@@ -764,14 +777,32 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     write_response(&mut socket, &state, &response).await
 }
 
+async fn hold_pin_lookup(state: &ProxyState, headers: &str) {
+    if headers.starts_with("GET ")
+        && headers
+            .lines()
+            .next()
+            .is_some_and(|line| line.contains("/knowledge/"))
+        && take_fault(&state.fault, HOLD_PIN_LOOKUP)
+    {
+        state.pin_lookup_held.notify_one();
+        state.release_pin_lookup.notified().await;
+    }
+}
+
 fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
-    (headers.starts_with("DELETE ")
-        && headers.contains("idempotency-key:")
-        && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
-            || (headers.contains("/personal-context")
-                && take_fault(&state.fault, LOSE_CONTEXT_DELETE))))
+    if !headers.contains("idempotency-key:") {
+        return false;
+    }
+    let path = headers.lines().next().unwrap_or_default();
+    ((headers.starts_with("POST ") || headers.starts_with("DELETE "))
+        && (path.contains("/pins/") || path.ends_with("/pins HTTP/1.1"))
+        && take_fault(&state.fault, LOSE_PIN_WRITE))
+        || (headers.starts_with("DELETE ")
+            && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
+                || (headers.contains("/personal-context")
+                    && take_fault(&state.fault, LOSE_CONTEXT_DELETE))))
         || (headers.starts_with("POST ")
-            && headers.contains("idempotency-key:")
             && [
                 ("/knowledge/", LOSE_KNOWLEDGE_WRITE),
                 ("/requests/", LOSE_REQUEST_WRITE),

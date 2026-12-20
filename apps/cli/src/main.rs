@@ -5,7 +5,9 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
-use crate::constants::{AUDIT_GROUP, AUDIT_LOG_SURFACE, WEB_API_GROUPS, WEB_API_SURFACE};
+use crate::constants::{
+    AUDIT_GROUP, AUDIT_LOG_SURFACE, PIN_GROUP, PINS_SURFACE, WEB_API_GROUPS, WEB_API_SURFACE,
+};
 use crate::error::{Failure, Result};
 
 mod addressing;
@@ -85,6 +87,12 @@ fn help_command() -> clap::Command {
             .any(|surface| surface == AUDIT_LOG_SURFACE)
     }) {
         command = command.mut_subcommand(AUDIT_GROUP, |command| command.hide(true));
+    }
+    if sign_in
+        .as_ref()
+        .is_some_and(|entry| !entry.surfaces.iter().any(|surface| surface == PINS_SURFACE))
+    {
+        command = command.mut_subcommand(PIN_GROUP, |command| command.hide(true));
     }
     if sign_in.is_some_and(|entry| {
         !entry

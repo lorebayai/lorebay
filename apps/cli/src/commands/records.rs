@@ -4,11 +4,12 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::addressing::{Space, qualified_space, resolve_sign_in};
+use crate::addressing::{Space, qualified_space, resolve_sign_in, resolve_sign_in_for_surface};
 use crate::constants::{
-    CLI_USAGE, FILE_GROUP, KNOWLEDGE_GROUP, NAMESPACES, OPEN_COMMAND, REQUEST_GROUP, TASK_GROUP,
+    CLI_USAGE, FILE_GROUP, KNOWLEDGE_GROUP, NAMESPACES, OPEN_COMMAND, PIN_GROUP, PIN_TARGETS,
+    PINS_SURFACE, REQUEST_GROUP, TASK_GROUP,
 };
-use crate::credentials::Store;
+use crate::credentials::{Session, Store};
 use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::links::{self, Address, Given, Link, ShortLink};
@@ -139,7 +140,7 @@ pub(super) async fn named(
 }
 
 // A namespace can be named `localhost`, so `namespace/space#key` is checked before host detection.
-fn is_qualified_reference(input: &str) -> bool {
+pub(super) fn is_qualified_reference(input: &str) -> bool {
     input
         .split_once('#')
         .is_some_and(|(prefix, _)| qualified_space(prefix).is_ok())
@@ -181,12 +182,35 @@ pub(super) async fn read_short(
     if session.sign_in.bases.api != api {
         return Err(Failure::login_required());
     }
+    resolve_short(&session, short, kind, revision).await
+}
+
+pub(super) async fn read_short_pin(store: &Store, short: &ShortLink, api: &str) -> Result<Value> {
+    let session = resolve_sign_in_for_surface(store, PIN_GROUP, PINS_SURFACE)?;
+    if session.sign_in.bases.api != api {
+        return Err(Failure::login_required());
+    }
+    let kind = match short.kind.as_str() {
+        "f" => "file",
+        "g" => "goal",
+        "k" => "knowledge",
+        _ => return Err(Failure::local(CLI_USAGE, PIN_TARGETS)),
+    };
+    resolve_short(&session, short, kind, None).await
+}
+
+async fn resolve_short(
+    session: &Session,
+    short: &ShortLink,
+    kind: &str,
+    revision: Option<i64>,
+) -> Result<Value> {
     let mut path = api_path(&[NAMESPACES, &session.sign_in.namespace, LINKS, &short.token])?;
     if let Some(revision) = revision {
         path.push_str(&format!("?{REVISION_QUERY}={revision}"));
     }
     let link = Http::new()?
-        .authorized(&session, Method::GET, &path, None)
+        .authorized(session, Method::GET, &path, None)
         .await?;
     if link["kind"] != kind {
         return Err(Failure::not_found());
@@ -273,7 +297,7 @@ const TASK_ID_CHARS: usize = 26;
 const TASKS: &str = "tasks";
 const VERSION_QUERY: &str = "v";
 
-fn canonical_key(text: &str, letter: char) -> Option<String> {
+pub(super) fn canonical_key(text: &str, letter: char) -> Option<String> {
     let (prefix, number) = text.split_once('-')?;
     let matches = prefix.len() == 1 && prefix.eq_ignore_ascii_case(&letter.to_string());
     positive(number)
@@ -310,6 +334,26 @@ pub(super) fn refuse_versions(query: &[(String, String)]) -> Result<()> {
         return Err(unsupported(&[COMPARE.to_owned()]));
     }
     Ok(())
+}
+
+pub(super) fn version_query(query: &[(String, String)]) -> Result<Option<i64>> {
+    if query_value(query, COMPARE).is_some() {
+        return Err(unsupported(&[COMPARE.to_owned()]));
+    }
+    let mut version = None;
+    for (_, value) in query.iter().filter(|(key, _)| key == VERSION_QUERY) {
+        let invalid = || Failure::local(CLI_USAGE, "Choose one positive file version.");
+        let number = value
+            .parse::<i64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(invalid)?;
+        if version.is_some_and(|last| last != number) {
+            return Err(invalid());
+        }
+        version = Some(number);
+    }
+    Ok(version)
 }
 
 pub(super) fn request_key(query: &[(String, String)]) -> Result<Option<String>> {

@@ -213,6 +213,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: PersonRequestCommand,
     },
+    /// List and change a space's pins.
+    Pin {
+        #[command(subcommand)]
+        command: PinCommand,
+    },
     /// Manage your spaces.
     Space {
         #[command(subcommand)]
@@ -823,6 +828,58 @@ pub(crate) enum SpaceCommand {
 pub(crate) enum PersonCommand {
     /// List one page of usernames.
     List(Page),
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum PinCommand {
+    /// Pin a record at the end of the list.
+    Add {
+        #[arg(long)]
+        space: Option<String>,
+        record: String,
+        #[arg(long, value_parser = parse_positive_version)]
+        version: Option<i64>,
+    },
+    /// List a space's pins in order.
+    List {
+        #[arg(long)]
+        space: String,
+        #[arg(long, value_enum)]
+        kind: Option<PinKind>,
+        #[command(flatten)]
+        page: Page,
+    },
+    /// Move a pin to another place.
+    Move {
+        #[arg(long)]
+        space: Option<String>,
+        record: String,
+        #[arg(long, allow_negative_numbers = true)]
+        to: i64,
+    },
+    /// Unpin a record.
+    Remove {
+        #[arg(long)]
+        space: Option<String>,
+        record: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub(crate) enum PinKind {
+    Entry,
+    File,
+    Goal,
+    Link,
+    LiveView,
+}
+
+fn parse_positive_version(text: &str) -> Result<i64, String> {
+    text.parse::<i64>()
+        .ok()
+        .filter(|number| *number > 0)
+        .ok_or_else(|| "File version must be a positive integer.".to_owned())
 }
 
 #[derive(Clone, Debug, Subcommand)]

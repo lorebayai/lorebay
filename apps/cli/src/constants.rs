@@ -1,4 +1,5 @@
 pub(crate) const AGENT_GROUP: &str = "agent";
+pub(crate) const AMBIGUOUS_RECORD: &str = "More than one record matches. Use its key or ID.";
 pub(crate) const AUDIT_GROUP: &str = "audit";
 pub(crate) const AUDIT_LOG_SURFACE: &str = "audit_log";
 pub(crate) const HIDDEN_EVENTS_HEADER: &str = "Lorebay-Hidden-Events";
@@ -54,7 +55,11 @@ pub(crate) const SPACE_GROUP: &str = "space";
 pub(crate) const SPACES: &str = "spaces";
 pub(crate) const TASK_GROUP: &str = "task";
 pub(crate) const PERSON_GROUP: &str = "person";
-pub(crate) const WEB_API_GROUPS: [&str; 11] = [
+pub(crate) const PIN_GROUP: &str = "pin";
+pub(crate) const PIN_TARGETS: &str =
+    "Pins hold goals, Knowledge entries, live views, files and links.";
+pub(crate) const PINS_SURFACE: &str = "pins";
+pub(crate) const WEB_API_GROUPS: [&str; 12] = [
     AGENT_GROUP,
     AUDIT_GROUP,
     CONTEXT_GROUP,
@@ -65,6 +70,7 @@ pub(crate) const WEB_API_GROUPS: [&str; 11] = [
     MEMBER_GROUP,
     TASK_GROUP,
     PERSON_GROUP,
+    PIN_GROUP,
     OPEN_COMMAND,
 ];
 

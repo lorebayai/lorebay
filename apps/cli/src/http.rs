@@ -245,12 +245,23 @@ impl Http {
         body: &Value,
         write: &WriteKey,
     ) -> Result<Value> {
+        self.authorized_keyed(session, (method, path), Some(body), write)
+            .await
+    }
+
+    pub async fn authorized_keyed(
+        &self,
+        session: &Session,
+        (method, path): (Method, &str),
+        body: Option<&Value>,
+        write: &WriteKey,
+    ) -> Result<Value> {
         self.execute(
             session,
             ApiRequest::builder()
                 .method(method)
                 .path(path)
-                .body(Some(body))
+                .body(body)
                 .write(Some(write))
                 .build(),
         )

@@ -20,4 +20,9 @@ mod tasks;
 mod agent_files;
 mod knowledge;
 mod person_requests;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the daemon's receipts and CLI output fields."
+)]
+mod pins;
 mod revisions;
