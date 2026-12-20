@@ -611,6 +611,7 @@ fn consent_hand_off() -> TableCreateStatement {
         .col(uuid(ConsentHandOff::AgentSignInId))
         .col(uuid_null(ConsentHandOff::AgentId))
         .col(uuid(ConsentHandOff::SpaceId))
+        .col(text(ConsentHandOff::JoinCode))
         .col(text(ConsentHandOff::Name))
         .check((
             "consent_hand_off_name_check",

@@ -15,6 +15,8 @@ pub struct Model {
     pub agent_id: Option<Uuid>,
     pub space_id: Uuid,
     #[sea_orm(column_type = "Text")]
+    pub join_code: String,
+    #[sea_orm(column_type = "Text")]
     pub name: String,
     #[sea_orm(column_type = "Text")]
     pub kind: String,

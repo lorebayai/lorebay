@@ -1228,6 +1228,9 @@ async fn insert_space(
             next_person_request_number: Set(1),
             created_at: Set(stored_time(now)?),
             updated_at: Set(stored_time(now)?),
+            state: Set("active".into()),
+            archived_by: Set(None),
+            archived_at: Set(None),
         })
         .await?)
 }

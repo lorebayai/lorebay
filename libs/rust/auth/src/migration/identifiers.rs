@@ -342,6 +342,7 @@ pub(super) enum ConsentHandOff {
     Decision,
     ExpiresAt,
     Id,
+    JoinCode,
     Kind,
     Name,
     SpaceId,

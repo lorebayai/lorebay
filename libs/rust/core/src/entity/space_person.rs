@@ -36,6 +36,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::member::Entity")]
     Member,
+    #[sea_orm(has_many = "super::space::Entity")]
+    Space,
     #[sea_orm(has_many = "super::space_agent_file::Entity")]
     SpaceAgentFile,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
@@ -63,6 +65,12 @@ pub enum Relation {
 impl Related<super::member::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Member.def()
+    }
+}
+
+impl Related<super::space::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Space.def()
     }
 }
 

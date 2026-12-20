@@ -2280,15 +2280,9 @@ async fn prepare_hand_off(
         .await?
         .ok_or(NamedAgentError::NotFound)?;
     let agent_caller = hand_off_agent_caller(person, connection.id, person.org_role);
-    let code = lorebay_core::agent_join_code(
-        transaction,
-        &person.tenant_id,
-        &discovered.space_id.to_string(),
-    )
-    .await?;
     let input = NamedJoinInput {
         name: discovered.name.clone(),
-        join_code: code,
+        join_code: discovered.join_code.clone(),
         target_space: Some(discovered.space_id.to_string()),
         rename_of: None,
         new_agent: false,
@@ -2829,6 +2823,7 @@ async fn hand_off(
         agent_id: Set(agent),
         name: Set(input.name.clone()),
         space_id: Set(require_stored_id(&space)?),
+        join_code: Set(input.join_code.clone()),
         kind: Set(kind.into()),
         decision: Set(None),
         created_at: Set(stored_time(now)?),

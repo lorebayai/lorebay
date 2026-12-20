@@ -7,7 +7,12 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
-const DEPARTURE_CAUSES: [&str; 3] = ["agent_removed", "sponsor_removed", "sponsor_left"];
+const DEPARTURE_CAUSES: [&str; 4] = [
+    "agent_removed",
+    "space_archived",
+    "sponsor_removed",
+    "sponsor_left",
+];
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -64,7 +69,7 @@ fn short_link() -> TableCreateStatement {
 }
 
 fn space() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(Space::Table)
         .col(uuid(Space::Id).primary_key())
         .col(uuid(Space::TenantId))
@@ -86,6 +91,9 @@ fn space() -> TableCreateStatement {
         .col(big_integer(Space::NextPersonRequestNumber).default(1))
         .col(timestamp_with_time_zone(Space::CreatedAt))
         .col(timestamp_with_time_zone(Space::UpdatedAt))
+        .col(text(Space::State).default("active"))
+        .col(uuid_null(Space::ArchivedBy))
+        .col(timestamp_with_time_zone_null(Space::ArchivedAt))
         .index(
             Index::create()
                 .name("space_tenant_id_id_key")
@@ -100,7 +108,35 @@ fn space() -> TableCreateStatement {
                 .to(SpaceTenant::Table, SpaceTenant::Id)
                 .on_delete(ForeignKeyAction::NoAction),
         )
-        .to_owned()
+        .to_owned();
+    space_state_checks_and_key(&mut table);
+    table
+}
+
+fn space_state_checks_and_key(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_state_check",
+            Expr::col(Space::State).is_in(["active", "archived"]),
+        ))
+        .check((
+            "space_archive_fields_check",
+            Expr::col(Space::State)
+                .eq("active")
+                .and(Expr::col(Space::ArchivedBy).is_null())
+                .and(Expr::col(Space::ArchivedAt).is_null())
+                .or(Expr::col(Space::State)
+                    .eq("archived")
+                    .and(Expr::col(Space::ArchivedBy).is_not_null())
+                    .and(Expr::col(Space::ArchivedAt).is_not_null())),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_tenant_id_archived_by_fkey",
+            Space::Table,
+            (Space::TenantId, Space::ArchivedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 
 fn member() -> TableCreateStatement {
