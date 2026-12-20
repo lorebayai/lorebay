@@ -6,13 +6,12 @@ import { cookies } from "next/headers";
 import { redirect, RedirectType } from "next/navigation";
 
 import { changeAppearance } from "../../api/accounts";
-import { routePath } from "../../routes";
-import { webAddress } from "../../server/address";
 import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
 import { tenantCookie } from "../../server/session-cookie";
 import type { ActionResult } from "../../shell/action-result";
+import { returnPath, signInAddress } from "../auth/auth-action";
 
-export async function signOutAction(): Promise<never> {
+export async function signOutAction(next?: unknown): Promise<never> {
   const store = await cookies();
   const session = Object.fromEntries(
     store.getAll().map(({ name, value }) => [name, value]),
@@ -30,7 +29,9 @@ export async function signOutAction(): Promise<never> {
     path: "/",
   });
   redirect(
-    webAddress(host.bases, routePath("sign_in")).href,
+    signInAddress(
+      typeof next === "string" && returnPath(next) === next ? next : undefined,
+    ).href,
     RedirectType.replace,
   );
 }

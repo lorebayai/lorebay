@@ -28,12 +28,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  releasedRoles,
-  type HostRole,
-  type HostRoleAdapter,
-  type RoleChange,
-} from "../../../host";
+import { createPortal } from "react-dom";
+import { releasedRoles, type HostRole, type RoleChange } from "../../../host";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { OfflineNotice } from "../../../shell/state-view";
@@ -47,7 +43,7 @@ import {
   memberRole,
   peopleHref,
   peopleText,
-  roleEffectLines,
+  roleImpact,
   type CoreOrgRole,
   type MemberRecord,
   type MemberTarget,
@@ -57,6 +53,7 @@ import {
   type PeopleNavigation,
   type RemovalImpact,
 } from "./model";
+import { RoleChangeEffects } from "./role-change-effects";
 import styles from "./members.module.css";
 
 type CoreRoleWrite =
@@ -75,17 +72,12 @@ export interface PersonRecordViewProps extends PeopleNavigation {
   canReadRegistry?: boolean;
   roleChange?: {
     core?: (target: MemberTarget, role: CoreOrgRole) => Promise<CoreRoleWrite>;
-  } & (
-    | { host?: never; impactFor?: never }
-    | {
-        host: HostRoleAdapter["changeRole"];
-        /** Projects the completed host preview and its authorized effect data into the dialog. */
-        impactFor: (
-          preview: RoleChange,
-          target: MemberTarget & { roleId: string },
-        ) => RoleChangeImpact;
-      }
-  );
+    host?: (
+      target: MemberTarget,
+      roleId: string,
+      confirm: boolean,
+    ) => Promise<RoleChange | { refusal: string }>;
+  };
   removal?: {
     preview: (target: MemberTarget) => Promise<RemovalImpact>;
     confirm: (target: MemberTarget) => Promise<MemberWrite>;
@@ -101,6 +93,7 @@ type WriteResult = { role?: string } | { refusal: string };
 type RoleReview = {
   kind: "role";
   intent: RoleIntent;
+  change: RoleChange;
   impact: RoleChangeImpact;
   confirm: () => Promise<WriteResult>;
   sent?: boolean;
@@ -299,6 +292,7 @@ function Record({
   const remove = useRef<HTMLButtonElement>(null);
   const writing = useRef(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [phonePickerRoot, setPhonePickerRoot] = useState<HTMLElement>();
   const [operation, setOperation] = useState(initialOperation);
   const [roleReceipt, setRoleReceipt] = useState<RoleReceipt>();
   const suppliedRole = memberRole(member, roles);
@@ -427,7 +421,7 @@ function Record({
     )
       return;
     const intent: RoleIntent = { kind: "role", from: suppliedRole, to };
-    const { core, host, impactFor } = roleChange;
+    const { core, host } = roleChange;
     if (!viaHost && coreRole(to)) {
       if (!core) return;
       const saving = { kind: "saving", intent } as const;
@@ -457,42 +451,30 @@ function Record({
     };
     setOperation(loading);
     try {
-      const result = await host(target.namespaceId, target.personId, to, false);
+      const result = await host(target, to, false);
+      if ("refusal" in result) {
+        replace(loading, {
+          ...failed,
+          outcome: { kind: "refused", message: peopleText(result.refusal) },
+        });
+        return;
+      }
       if (result.applied) {
         replace(loading, failed);
         return;
       }
-      const impact = impactFor(result, { ...target, roleId: to });
       replace(loading, {
         kind: "role",
         intent,
         option: loading.option,
-        impact: {
-          agents: impact.agents.map((agent) => ({
-            ...agent,
-            name: peopleText(agent.name),
-          })),
-          moreAgents: impact.moreAgents,
-          passes: peopleText(
-            [impact.passes, ...roleEffectLines(result)]
-              .filter(Boolean)
-              .join("\n"),
-          ),
-        },
+        change: result,
+        impact: roleImpact(member, result),
         confirm: async () => {
-          const receipt = await host(
-            target.namespaceId,
-            target.personId,
-            to,
-            true,
-          );
+          const receipt = await host(target, to, true);
+          if ("refusal" in receipt) return receipt;
           return receipt.applied
             ? { role: to }
-            : {
-                refusal:
-                  receipt.hostLines.join("\n") ||
-                  "The role couldn’t be changed.",
-              };
+            : { refusal: "The role couldn’t be changed." };
         },
       });
     } catch {
@@ -575,6 +557,12 @@ function Record({
   const roleOutcome = outcome?.intent.kind === "role" ? outcome : undefined;
   const retryRole =
     roleOutcome?.intent.kind === "role" ? roleOutcome.intent.to : undefined;
+  const canRetryRole = canPick && retryRole !== undefined;
+  function retryRoleChange() {
+    if (retryRole === undefined) return;
+    picker.current?.focus();
+    void pickRole(retryRole);
+  }
   const removalOutcome =
     outcome?.intent.kind === "removal" ? outcome.outcome : undefined;
   const roleValue = removed
@@ -597,7 +585,11 @@ function Record({
                     trailingIcon={ChevronRight}
                     loading={roleRunning}
                     aria-label={`Role for ${self ? "you" : person.name}: ${roleValue}`}
-                    onClick={() => {
+                    onClick={(event) => {
+                      // The shell header and dock sit above the record's stacking context.
+                      setPhonePickerRoot(
+                        event.currentTarget.ownerDocument.body,
+                      );
                       setPickerOpen(true);
                     }}
                   >
@@ -646,12 +638,13 @@ function Record({
             </span>
             <OutcomeLine
               outcome={roleOutcome?.outcome}
-              onRetry={
-                canPick && retryRole !== undefined
-                  ? () => {
-                      picker.current?.focus();
-                      void pickRole(retryRole);
-                    }
+              onRetry={canRetryRole ? retryRoleChange : undefined}
+              action={
+                canRetryRole &&
+                roleOutcome?.option &&
+                !roleOutcome.sent &&
+                roleOutcome.outcome.kind === "refused"
+                  ? { label: "Try again", onClick: retryRoleChange }
                   : undefined
               }
             />
@@ -789,25 +782,30 @@ function Record({
           </>
         )}
       </div>
-      {showRecord && phone && (
-        <RolePickerFullScreen
-          open={pickerOpen}
-          onOpenChange={setPickerOpen}
-          person={person}
-          roles={roleOptions}
-          lockedReason={locked ? noAnswer : undefined}
-          onRoleChange={(id) => {
-            void pickRole(id);
-          }}
-          finalFocus={() => picker.current ?? title.current}
-        />
-      )}
+      {showRecord &&
+        phone &&
+        phonePickerRoot &&
+        createPortal(
+          <RolePickerFullScreen
+            open={pickerOpen}
+            onOpenChange={setPickerOpen}
+            person={person}
+            roles={roleOptions}
+            lockedReason={locked ? noAnswer : undefined}
+            onRoleChange={(id) => {
+              void pickRole(id);
+            }}
+            finalFocus={() => picker.current ?? title.current}
+          />,
+          phonePickerRoot,
+        )}
       {showRecord && roleReview && selectedRole && (
         <RoleImpactDialog
           open
           presentation={phone ? "full" : "dialog"}
           person={person}
           impact={roleReview.impact}
+          passesContent={<RoleChangeEffects change={roleReview.change} />}
           currentLabel={roleValue}
           option={selectedRole}
           finalFocus={() => picker.current ?? title.current}

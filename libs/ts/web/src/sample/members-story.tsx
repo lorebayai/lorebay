@@ -39,12 +39,7 @@ import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { AnswerRecord } from "../views/spaces/tasks/task-page/use-task";
 import type { Request } from "../views/spaces/requests/request";
-import {
-  coreRoles,
-  type HostRole,
-  type HostRoleAdapter,
-  type RoleChange,
-} from "../host";
+import { coreRoles, type HostRole, type RoleChangeEffect } from "../host";
 import { AddressStateView } from "../shell/not-found/address-state-view";
 import { SettingsFrame } from "../shell/settings-frame";
 import type { NavEntry } from "../slots";
@@ -1895,7 +1890,9 @@ export function OrgMembersStory({
   const retry = () => {
     setDemoState("default");
   };
-  const offersHostRole = state === "host-role" || state === "host-role-filter";
+  const privateRolePreview = state === "host-role-private";
+  const offersHostRole =
+    state === "host-role" || state === "host-role-filter" || privateRolePreview;
   const orgRoles: readonly HostRole[] =
     offersHostRole || state === "host-role-off"
       ? [...coreRoles, readerRole]
@@ -2129,8 +2126,6 @@ export function OrgMembersStory({
     : mountedFrame.released;
   const crewSpaceName =
     world.spaces.find(({ id }) => id === "crew")?.name ?? "Crew launch";
-  const successorName = stepUpRecords.removal.subject.successor.name;
-  const successorFirst = successorName.split(" ")[0] ?? successorName;
   const coreRoleChange: NonNullable<
     NonNullable<PersonRecordViewProps["roleChange"]>["core"]
   > = (target, role) => {
@@ -2148,44 +2143,69 @@ export function OrgMembersStory({
       person: { id: target.personId, role },
     });
   };
-  const hostChangeRole: HostRoleAdapter["changeRole"] = (
-    namespaceId,
-    personId,
-    roleId,
-    confirm,
-  ) => {
+  const hostChangeRole: NonNullable<
+    NonNullable<PersonRecordViewProps["roleChange"]>["host"]
+  > = (target, roleId, confirm) => {
     if (
       !canManage ||
-      !targetRecord({ namespaceId, personId }) ||
+      !targetRecord(target) ||
       !orgRoles.some(({ id }) => id === roleId)
     ) {
-      return confirm
-        ? Promise.resolve({
-            applied: false,
-            preview: [],
-            hostLines: ["This member’s role is no longer available to change."],
-          })
-        : Promise.reject(
-            new Error("This member’s role is no longer available to change."),
-          );
-    }
-    if (!confirm) {
       return Promise.resolve({
-        applied: false,
-        preview:
-          roleId === readerRole.id
-            ? [
-                {
-                  space: { id: "crew", name: crewSpaceName },
-                  from: "Admin",
-                  to: "Viewer",
-                  lines: [],
-                },
-              ]
-            : [],
-        hostLines: [],
+        refusal: "This member’s role is no longer available to change.",
       });
     }
+    if (!confirm) {
+      const preview: RoleChangeEffect[] = [];
+      if (roleId === readerRole.id) {
+        if (!privateRolePreview) {
+          preview.push(
+            {
+              kind: "space",
+              space: { id: "crew", name: crewSpaceName },
+              from: "admin",
+              to: "viewer",
+              goals: [
+                { id: "launch-checklist", key: "G-3" },
+                { id: "launch-faq", key: "G-7" },
+              ],
+              requests: 2,
+              lines: ["Their launch review passes on."],
+            },
+            {
+              kind: "space",
+              space: {
+                id: "research",
+                name:
+                  world.spaces.find(({ id }) => id === "research")?.name ??
+                  "Customer research",
+              },
+              from: "contributor",
+              to: "viewer",
+              goals: [],
+              requests: 0,
+              lines: [],
+            },
+          );
+        }
+        preview.push({
+          kind: "private_spaces",
+          spaces: 1,
+          goals: 1,
+          requests: 2,
+          lines: [],
+        });
+      }
+      return Promise.resolve({
+        applied: false,
+        preview,
+        hostLines:
+          roleId === readerRole.id
+            ? ["They leave the Weekly digest list."]
+            : [],
+      });
+    }
+    const { namespaceId, personId } = target;
     if (roleId === readerRole.id) {
       setHostRoles((current) => ({ ...current, [personId]: roleId }));
     } else {
@@ -2202,26 +2222,6 @@ export function OrgMembersStory({
     }
     return Promise.resolve({ applied: true, preview: [], hostLines: [] });
   };
-  function hostImpactFor(
-    _preview: RoleChange,
-    target: MemberTarget & { roleId: string },
-  ) {
-    if (target.roleId !== readerRole.id) {
-      return { agents: [], passes: "Nothing" };
-    }
-    const record = records.find(({ id }) => id === target.personId);
-    const agents = (record?.sponsoredAgents ?? []).map(
-      ({ name, harness, tone }) => ({ name, harness, tone }),
-    );
-    const [firstAgent] = agents;
-    const passes =
-      agents.length === 1 && firstAgent
-        ? `${firstAgent.name}’s work passes to ${successorFirst}`
-        : agents.length > 1
-          ? `Their work passes to ${successorFirst}`
-          : "";
-    return { agents, passes };
-  }
   return (
     <SettingsFrame
       {...mountedFrame}
@@ -2314,7 +2314,6 @@ export function OrgMembersStory({
                   ? {
                       core: coreRoleChange,
                       host: hostChangeRole,
-                      impactFor: hostImpactFor,
                     }
                   : { core: coreRoleChange }
               }

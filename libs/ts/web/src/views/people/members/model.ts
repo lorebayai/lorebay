@@ -1,4 +1,5 @@
 import type { AgentIdentity } from "@lorebay/ui/at-work-now";
+import type { RoleChangeImpact } from "@lorebay/ui/role-picker";
 import { isReleased } from "../../../capabilities";
 import type { HostRole, MemberFilters, RoleChange } from "../../../host";
 import { routePath, routes, type RouteId } from "../../../routes";
@@ -127,14 +128,21 @@ export function followPeopleLink(
   navigate(href);
 }
 
-export function roleEffectLines(change: RoleChange) {
-  return [
-    ...change.preview.flatMap(({ space, from, to, lines }) => [
-      `${space.name} · ${from} → ${to}`,
-      ...lines,
-    ]),
-    ...change.hostLines,
-  ];
+export function roleImpact(
+  member: MemberRecord,
+  change: RoleChange,
+): RoleChangeImpact {
+  if (!change.preview.length) return { agents: [], passes: "Nothing" };
+  const agents = member.sponsoredAgents.map(({ name, harness, tone }) => ({
+    name: peopleText(name),
+    harness,
+    tone,
+  }));
+  return {
+    agents,
+    moreAgents: Math.max(0, member.agents - agents.length),
+    passes: "Nothing",
+  };
 }
 
 export function peopleText(value: string) {

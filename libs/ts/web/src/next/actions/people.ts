@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { changePerson, removePerson } from "../../api/people";
 import { isReleased } from "../../capabilities";
+import { releasedRoles, type RoleChange } from "../../host";
 import { liveSlug } from "../../live/scope";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
@@ -24,6 +25,13 @@ const roleSchema = z.strictObject({
   person: z.string().trim().min(1),
   role: z.enum(["admin", "member"]),
   idempotencyKey: z.uuidv7(),
+});
+
+const hostRoleSchema = z.strictObject({
+  namespace: liveSlug,
+  person: z.string().trim().min(1),
+  role: z.string().trim().min(1),
+  confirm: z.boolean(),
 });
 
 const removeSchema = z.strictObject({
@@ -53,6 +61,42 @@ export async function changeRoleAction(
       throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
     }
     return { id: answer.person.id, role: answer.person.role };
+  }, unavailableMessage);
+  if (result.ok) return result;
+  return {
+    ok: false,
+    code: result.code,
+    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+  };
+}
+
+export async function changeHostRoleAction(
+  input: z.input<typeof hostRoleSchema>,
+): Promise<ActionResult<RoleChange>> {
+  const checked = hostRoleSchema.safeParse(input);
+  const adapter = host.roleAdapter;
+  if (!checked.success || !adapter) return { ok: false, code: "rejected" };
+  const { namespace, person, role, confirm } = checked.data;
+  const result = await answerAction(async () => {
+    await requireViewer(await requestAddress());
+    const released = await readReleasedSurfaces();
+    if (!isReleased("members", released)) {
+      throw new WebApiError(
+        403,
+        "access.denied",
+        "problem",
+        "This page is unavailable.",
+      );
+    }
+    if (!releasedRoles(host.roles, released).some(({ id }) => id === role)) {
+      throw new WebApiError(
+        422,
+        "validation.failed",
+        "problem",
+        "This role isn’t available.",
+      );
+    }
+    return adapter.changeRole(namespace, person, role, confirm);
   }, unavailableMessage);
   if (result.ok) return result;
   return {

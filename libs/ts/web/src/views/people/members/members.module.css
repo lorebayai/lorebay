@@ -330,6 +330,21 @@ a.row:active:not([aria-current]) {
   white-space: pre-line;
 }
 
+.roleEffects {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  list-style: none;
+}
+
+.roleEffectHeading {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
 /* The answer stays above the buttons while the effects scroll. */
 .removalAnswer {
   position: sticky;
