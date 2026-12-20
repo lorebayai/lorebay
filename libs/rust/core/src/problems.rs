@@ -25,10 +25,17 @@ impl CallerError {
             }
             Self::AgentTooManyWrites { .. } => (429, "Too many writes", 1),
             Self::CliSignInEnded { .. } | Self::SessionEnded => (401, "Sign-in ended", 3),
-            Self::FreshSignInRequired { challenge } => {
+            Self::FreshSignInRequired { challenge }
+            | Self::CliConfirmationReplaced { challenge } => {
                 return Problem::builder()
                     .code(SESSION_FRESH_SIGN_IN_REQUIRED)
                     .detail(self.to_string())
+                    .suggestion(
+                        matches!(self, Self::CliConfirmationReplaced { .. }).then(|| {
+                            "Another command replaced this confirmation. Run the command again."
+                                .into()
+                        }),
+                    )
                     .challenge(
                         challenge
                             .as_ref()

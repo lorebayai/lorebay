@@ -1,21 +1,24 @@
+use std::net::IpAddr;
+
 use chrono::{DateTime, Utc};
-use lorebay_core::{FreshAction, FreshAsk, FreshNeed};
-use lorebay_http::RouteCall;
 use lorebay_types::Secret;
-use sea_orm::{DatabaseTransaction, Set};
+use sea_orm::Set;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::access::lock_account_link;
 use super::device_sign_in::{
-    DeviceDecision, DeviceError, DeviceStatus, DeviceVerification, mint_device_codes,
+    DeviceDecision, DeviceError, DeviceStatus, DeviceVerification, check_device_code_limit,
+    mint_device_codes,
 };
 use super::person_sign_in::cli_sign_in_is_live;
 use super::primary_key;
+use crate::domain::stored::stored_id;
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
 use crate::entity::person_sign_in;
-use crate::fresh_sign_in::{FreshCaller, FreshChallenge, Freshness, freshness};
+use crate::fresh_sign_in::{FreshCaller, FreshChallenge, Freshness};
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::{AuthState, PersonAccount};
@@ -26,6 +29,7 @@ pub(crate) struct StartedStep {
     pub id: Uuid,
     pub user_code: Secret<String>,
     pub expires_in: u64,
+    pub interval: u64,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -40,13 +44,25 @@ pub(crate) enum StepState {
 pub(crate) async fn start_step(
     state: &AuthState,
     caller: &PersonAccount,
+    address: IpAddr,
     text: Secret<String>,
 ) -> Result<StartedStep, DeviceError> {
     let challenge = owned_challenge(state, caller, text.expose())?;
+    if challenge.until() <= DateTime::<Utc>::from(state.clock.now()).timestamp() {
+        return Err(DeviceError::InvalidUserCode);
+    }
+    let tenant = caller
+        .cli_tenant_id
+        .as_deref()
+        .ok_or(DeviceError::InvalidUserCode)?;
+    let tenant_id = stored_id(tenant).ok_or(DeviceError::InvalidUserCode)?;
+    check_device_code_limit(state, address).await?;
     let transaction = state.database.begin_write().await?;
+    lock_account_link(&transaction, caller.account_id, tenant).await?;
     let sign_in = FreshCaller::from(caller)
         .cli_sign_in(&transaction, true)
         .await?
+        .filter(|row| row.tenant_id == tenant_id)
         .ok_or(DeviceError::InvalidUserCode)?;
     let now = DateTime::<Utc>::from(state.clock.now());
     if !cli_sign_in_is_live(&sign_in, now.timestamp_millis()) {
@@ -60,6 +76,10 @@ pub(crate) async fn start_step(
     }
     let expires_at = DateTime::from_timestamp(now.timestamp() + expires_in as i64, 0)
         .ok_or_else(|| anyhow::anyhow!("invalid CLI step expiry"))?;
+    let interval = state
+        .config
+        .device_poll_interval_seconds
+        .min((expires_in / 2).max(1));
     let id = primary_key();
     let codes = mint_device_codes(
         &transaction,
@@ -69,7 +89,7 @@ pub(crate) async fn start_step(
             tenant_id: Set(Some(sign_in.tenant_id)),
             created_at: Set(now.into()),
             expires_at: Set(expires_at.into()),
-            poll_interval_seconds: Set(state.config.device_poll_interval_seconds as i64),
+            poll_interval_seconds: Set(interval as i64),
             fresh_challenge: Set(Some(text.expose().clone())),
             ..Default::default()
         },
@@ -80,6 +100,7 @@ pub(crate) async fn start_step(
         .id(id)
         .user_code(codes.user_code)
         .expires_in(expires_in)
+        .interval(interval)
         .build())
 }
 
@@ -159,12 +180,17 @@ pub(super) async fn decide_step(
     row: Model,
 ) -> Result<(), DeviceError> {
     step_label(state, &row, caller.account_id)?;
-    if input.namespace.is_some() {
+    if input.namespace_supplied {
         return Err(DeviceError::NamespaceUnexpected);
     }
+    let challenge = row
+        .fresh_challenge
+        .as_deref()
+        .ok_or(DeviceError::InvalidUserCode)?;
     let transaction = state.database.begin_write().await?;
-    let browser = FreshCaller::from(caller);
-    let proof = step_freshness(state, &transaction, &browser, row.id).await?;
+    let proof = FreshCaller::from(caller)
+        .cli_step_freshness(state, &transaction, challenge)
+        .await?;
     let requests = DeviceSignInRequestRepository::builder()
         .connection(&transaction)
         .build();
@@ -174,8 +200,8 @@ pub(super) async fn decide_step(
         .filter(|row| row.status == DeviceStatus::Pending.as_str())
         .ok_or(DeviceError::InvalidUserCode)?;
     step_label(state, &row, caller.account_id)?;
-    if let Freshness::Stale(challenge) = proof {
-        return Err(DeviceError::FreshSignInRequired(challenge));
+    if let Freshness::Stale(error) = proof {
+        return Err(DeviceError::Caller(error));
     }
     let status = match decision {
         DeviceDecision::Approve => DeviceStatus::Approved,
@@ -186,29 +212,6 @@ pub(super) async fn decide_step(
     requests.update(row).await?;
     state.database.commit_write(transaction).await?;
     Ok(())
-}
-
-async fn step_freshness(
-    state: &AuthState,
-    transaction: &DatabaseTransaction,
-    browser: &FreshCaller,
-    id: Uuid,
-) -> anyhow::Result<Freshness> {
-    // The form is submitted again after sign-in, so freshness follows the step ID.
-    let call = RouteCall::builder()
-        .method("POST")
-        .route("/v1/me/device-requests/{user_code}")
-        .object_ids([id])
-        .build();
-    let ask = FreshAsk {
-        need: FreshNeed::Read(&call, ""),
-        action: FreshAction {
-            operation: "create_cli_sign_in_decide",
-            label: "confirming a CLI command",
-            target: "",
-        },
-    };
-    freshness(state.fresh_parts(), transaction, browser, ask, true).await
 }
 
 fn owned_challenge(

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use lorebay_core::{FreshAction, FreshAsk, FreshNeed};
+use lorebay_core::{CallerError, FreshAction, FreshAsk, FreshNeed};
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
     RouteCall, claim_write,
@@ -115,7 +115,13 @@ pub(crate) struct FreshParts<'a> {
 #[derive(Debug)]
 pub(crate) enum Freshness {
     Fresh,
-    Stale(Option<Secret<String>>),
+    Stale(CallerError),
+}
+
+impl Freshness {
+    fn stale(challenge: Option<Secret<String>>) -> Self {
+        Self::Stale(CallerError::FreshSignInRequired { challenge })
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -159,10 +165,10 @@ impl AuthState {
                     need: FreshNeed::Write(&keyed),
                     action: write.action,
                 };
-                if let Freshness::Stale(challenge) =
+                if let Freshness::Stale(error) =
                     freshness(self.fresh_parts(), &transaction, caller, ask, true).await?
                 {
-                    return Err(AuthProblem::fresh_sign_in_required(challenge));
+                    return Err(AuthProblem::from(error));
                 }
             }
             Ok(claim)
@@ -188,6 +194,34 @@ impl AuthState {
 }
 
 impl FreshCaller {
+    pub(crate) async fn cli_step_freshness(
+        &self,
+        state: &AuthState,
+        transaction: &DatabaseTransaction,
+        challenge: &str,
+    ) -> anyhow::Result<Freshness> {
+        let Some(row) = self.browser_session(transaction, true).await? else {
+            return Ok(Freshness::stale(None));
+        };
+        let now = DateTime::<Utc>::from(state.clock.now());
+        if !session_is_live(&row, now.timestamp_millis())? {
+            return Ok(Freshness::stale(None));
+        }
+        let window = state.config.fresh_sign_in_for;
+        if window.is_zero() {
+            return Ok(if row.fresh_challenge.as_deref() == Some(challenge) {
+                Freshness::Fresh
+            } else {
+                Freshness::stale(Some(Secret::from(challenge.to_owned())))
+            });
+        }
+        Ok(if within_window(&row, now, window) {
+            Freshness::Fresh
+        } else {
+            Freshness::stale(None)
+        })
+    }
+
     pub(crate) async fn is_fresh_for_cli_code(
         &self,
         state: &AuthState,
@@ -267,26 +301,26 @@ pub(crate) async fn freshness(
 ) -> anyhow::Result<Freshness> {
     if matches!(caller.sign_in, FreshSignIn::Cli(_)) {
         let Some(row) = caller.cli_sign_in(transaction, lock).await? else {
-            return Ok(Freshness::Stale(None));
+            return Ok(Freshness::stale(None));
         };
         let now = DateTime::<Utc>::from(parts.clock.now());
         if !cli_sign_in_is_live(&row, now.timestamp_millis()) {
-            return Ok(Freshness::Stale(None));
+            return Ok(Freshness::stale(None));
         }
         return action_freshness(parts, caller, ask, row.fresh_challenge, now.timestamp());
     }
     let Some(row) = caller.browser_session(transaction, lock).await? else {
-        return Ok(Freshness::Stale(None));
+        return Ok(Freshness::stale(None));
     };
     let now = DateTime::<Utc>::from(parts.clock.now());
     if !session_is_live(&row, now.timestamp_millis())? {
-        return Ok(Freshness::Stale(None));
+        return Ok(Freshness::stale(None));
     }
     if !parts.window.is_zero() {
         return Ok(if within_window(&row, now, parts.window) {
             Freshness::Fresh
         } else {
-            Freshness::Stale(None)
+            Freshness::stale(None)
         });
     }
     action_freshness(parts, caller, ask, row.fresh_challenge, now.timestamp())
@@ -299,20 +333,32 @@ fn action_freshness(
     bound: Option<String>,
     now: i64,
 ) -> anyhow::Result<Freshness> {
-    if let Some(challenge) = bound
+    let sign_in = match caller.sign_in {
+        FreshSignIn::Browser(id) => (id, ChallengeVia::Browser),
+        FreshSignIn::Cli(id) => (id, ChallengeVia::Cli),
+        FreshSignIn::None => return Ok(Freshness::stale(None)),
+    };
+    let previous = bound
         .as_deref()
         .and_then(|text| FreshChallenge::open(text, parts.hash_key))
+        .filter(|challenge| match sign_in.1 {
+            ChallengeVia::Browser => challenge.is_browser(),
+            ChallengeVia::Cli => challenge.names_cli(caller.account_id, sign_in.0),
+        });
+    if let Some(challenge) = &previous
         && challenge.admits(caller.account_id, &ask, now)?
     {
         return Ok(Freshness::Fresh);
     }
-    let sign_in = match caller.sign_in {
-        FreshSignIn::Browser(id) => (id, ChallengeVia::Browser),
-        FreshSignIn::Cli(id) => (id, ChallengeVia::Cli),
-        FreshSignIn::None => return Ok(Freshness::Stale(None)),
-    };
     let challenge = FreshChallenge::issue(caller.account_id, sign_in, &ask, now)?;
-    Ok(Freshness::Stale(Some(challenge.seal(parts.hash_key)?)))
+    let replaced = matches!(sign_in.1, ChallengeVia::Cli)
+        && previous.is_some_and(|proof| !proof.same_command(&challenge));
+    let challenge = Some(challenge.seal(parts.hash_key)?);
+    Ok(if replaced {
+        Freshness::Stale(CallerError::CliConfirmationReplaced { challenge })
+    } else {
+        Freshness::stale(challenge)
+    })
 }
 
 fn within_window(row: &session::Model, now: DateTime<Utc>, window: Duration) -> bool {

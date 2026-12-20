@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
+use super::present_field;
 use crate::AuthState;
 use crate::caller::PersonAccount;
 use crate::domain::device_sign_in::{
@@ -28,8 +29,9 @@ pub(crate) struct DeviceDecisionRequest {
     decision: Decision,
     /// Target namespace slug; required to confirm when several active namespaces exist.
     #[builder(default = None)]
-    #[schema(nullable = false)]
-    namespace: Option<String>,
+    #[serde(default, deserialize_with = "present_field")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    namespace: Option<Option<String>>,
 }
 
 #[utoipa::path(
@@ -118,7 +120,9 @@ pub(crate) async fn decide(
     let request = Request::from_parts(parts, body);
     let Path(user_code) = path.map_err(|_| not_found_problem())?;
     let input: DeviceDecisionRequest = read_json(request, &state).await?;
-    if let Some(namespace) = &input.namespace {
+    let namespace_supplied = input.namespace.is_some();
+    let namespace = input.namespace.flatten();
+    if let Some(namespace) = &namespace {
         require_non_empty("namespace", namespace)?;
     }
     let decision = match input.decision {
@@ -131,7 +135,8 @@ pub(crate) async fn decide(
         DeviceVerification::builder()
             .user_code(user_code)
             .address(address)
-            .namespace(input.namespace)
+            .namespace(namespace)
+            .namespace_supplied(namespace_supplied)
             .build(),
         decision,
         key,
@@ -228,14 +233,12 @@ impl From<DeviceDetails> for DeviceResponse {
     }
 }
 
-fn device_problem(clock: &dyn Clock, error: DeviceError) -> AuthProblem {
+pub(super) fn device_problem(clock: &dyn Clock, error: DeviceError) -> AuthProblem {
     match error {
         DeviceError::RateLimit(RateLimitError::Exceeded { retry_after }) => {
             match retry_at(clock, retry_after) {
                 Ok(retry_at) => AuthProblem::locked(retry_after, retry_at),
-                Err(error) => {
-                    internal_problem(error.as_ref(), "device verification rate limit").into()
-                }
+                Err(error) => internal_problem(error.as_ref(), "device code rate limit").into(),
             }
         }
         other => AuthProblem::from(other),

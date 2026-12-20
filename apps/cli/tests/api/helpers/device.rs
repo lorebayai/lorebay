@@ -191,7 +191,178 @@ pub async fn assert_write_retries(server: &Server) {
     }
     assert_newer_write_survives(server, &listener).await;
     assert_write_timeout(server, &listener).await;
+    assert_fresh_write_retries(server, &listener).await;
     restore_sign_in(server, original);
+}
+
+async fn assert_fresh_write_retries(server: &Server, listener: &TcpListener) {
+    let mut entry = server.credentials();
+    entry["access_token"] = json!("confirmation-access");
+    entry["refresh_token"] = json!("confirmation-refresh");
+    entry["token_endpoint"] = json!(format!(
+        "{}/oauth/token",
+        entry["bases"]["api"].as_str().unwrap()
+    ));
+    let (opener, _) = server.browser_opener();
+    for (state, exit) in [
+        ("confirmed", 0),
+        ("confirmed", 5),
+        ("declined", 1),
+        ("lapsed", 1),
+    ] {
+        restore_sign_in(server, entry.clone());
+        let child = server
+            .cli(&["agent", "disconnect", "Retry", "--yes", "--json"])
+            .env("BROWSER", &opener)
+            .spawn()
+            .unwrap();
+        let output = timeout(WAIT, async {
+            serve_fresh_write(listener, &server.url, state, exit).await;
+            tokio::select! {
+                output = child.wait_with_output() => output.unwrap(),
+                _ = listener.accept() => panic!("The CLI sent an extra request after confirmation ended."),
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(output.status.code(), Some(exit));
+        let stderr = str::from_utf8(&output.stderr).unwrap();
+        assert!(!stderr.contains("fixture-challenge"));
+        assert!(
+            !str::from_utf8(&output.stdout)
+                .unwrap()
+                .contains("fixture-challenge")
+        );
+        if exit != 0 {
+            let error: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+            if exit == 5 {
+                assert_eq!(error["code"], "session.fresh_sign_in_required");
+                assert_eq!(
+                    error["detail"],
+                    "Sign in again for <redacted>. Another command replaced this confirmation. Run the command again."
+                );
+                assert!(error.get("challenge").is_none());
+            } else {
+                assert_eq!(error["code"], "cli.not_confirmed");
+            }
+        }
+        assert_eq!(server.credentials()["id"], entry["id"]);
+    }
+}
+
+async fn serve_fresh_write(listener: &TcpListener, web: &str, state: &str, exit: i32) {
+    let command = format!("POST /api{}/Retry/disconnect ", agents_path("team"));
+    let denied = fresh_refusal("fixture-challenge-first");
+    let original = respond(
+        listener.accept().await.unwrap().0,
+        &command,
+        "403 Forbidden",
+        denied,
+    )
+    .await;
+    assert_eq!(
+        request_header(&original, "authorization"),
+        "Bearer confirmation-access"
+    );
+    let id = serve_step_start(listener, web).await;
+    let poll = format!("GET /api/v1/me/cli-steps/{id} ");
+    let mut bearer = "Bearer confirmation-access";
+    if exit == 0 {
+        refresh_confirmation(listener, &poll, bearer).await;
+        bearer = "Bearer refreshed-access";
+    }
+    let polled = respond(
+        listener.accept().await.unwrap().0,
+        &poll,
+        "200 OK",
+        json!({"state":state}),
+    )
+    .await;
+    assert_eq!(request_header(&polled, "authorization"), bearer);
+    if state == "confirmed" {
+        if exit == 5 {
+            refresh_confirmation(listener, &command, bearer).await;
+            bearer = "Bearer refreshed-access";
+        }
+        let (status, body) = if exit == 5 {
+            let mut problem = fresh_refusal("fixture-challenge-second");
+            problem["suggestion"] =
+                json!("Another command replaced this confirmation. Run the command again.");
+            ("403 Forbidden", problem)
+        } else {
+            ("204 No Content", Value::Null)
+        };
+        let resent = respond(listener.accept().await.unwrap().0, &command, status, body).await;
+        assert_eq!(request_header(&resent, "authorization"), bearer);
+        let key = request_header(&original, "idempotency-key");
+        assert_eq!(Uuid::parse_str(key).unwrap().get_version_num(), 7);
+        assert_eq!(request_header(&resent, "idempotency-key"), key);
+        assert_eq!(request_body(&original), json!({"confirm":true}));
+        assert_eq!(request_body(&resent), request_body(&original));
+    }
+}
+
+async fn serve_step_start(listener: &TcpListener, web: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    let started = respond(
+        listener.accept().await.unwrap().0,
+        "POST /api/v1/me/cli-steps ",
+        "200 OK",
+        json!({
+            "id": id, "user_code": "4KQ-7XM", "verification_uri": format!("{web}/sign-in/code"),
+            "verification_uri_complete": format!("{web}/sign-in/code?code=4KQ-7XM"),
+            "interval": 1, "expires_in": 10,
+        }),
+    )
+    .await;
+    assert_eq!(
+        request_header(&started, "authorization"),
+        "Bearer confirmation-access"
+    );
+    assert_eq!(
+        request_body(&started),
+        json!({"challenge":"fixture-challenge-first"})
+    );
+    id
+}
+
+async fn refresh_confirmation(listener: &TcpListener, path: &str, bearer: &str) {
+    let expired = respond(
+        listener.accept().await.unwrap().0,
+        path,
+        "401 Unauthorized",
+        json!({"code":"auth.unauthorized","status":401,"exit_code":3,"detail":"The access token has expired."}),
+    )
+    .await;
+    assert_eq!(request_header(&expired, "authorization"), bearer);
+    let refresh = respond_refresh(listener).await;
+    let form = refresh.split_once("\r\n\r\n").unwrap().1;
+    assert!(
+        form_urlencoded::parse(form.as_bytes())
+            .any(|(key, value)| { key == "refresh_token" && value == "confirmation-refresh" })
+    );
+}
+
+fn fresh_refusal(challenge: &str) -> Value {
+    json!({
+        "code": "session.fresh_sign_in_required", "status": 403, "exit_code": 5,
+        "detail": format!("Sign in again for {challenge}."), "challenge": challenge,
+    })
+}
+
+fn request_header<'a>(request: &'a str, header: &str) -> &'a str {
+    request
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case(header))
+        .unwrap()
+        .1
+        .trim()
+}
+
+fn request_body(request: &str) -> Value {
+    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
 }
 
 pub async fn assert_ok_destination_outside_bases(server: &Server) {

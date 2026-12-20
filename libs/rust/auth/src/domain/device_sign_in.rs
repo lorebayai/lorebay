@@ -7,7 +7,8 @@ use std::slice::from_ref;
 
 use anyhow::anyhow;
 use lorebay_core::{
-    CallTarget, Caller, RecordRef, Refs, Tenant, TenantError, Write, WriteOperation, tenants_by_id,
+    CallTarget, Caller, CallerError, RecordRef, Refs, Tenant, TenantError, Write, WriteOperation,
+    tenants_by_id,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -55,11 +56,11 @@ pub(crate) enum DeviceError {
     #[error("Authorization is pending")]
     AuthorizationPending,
     #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
     Database(#[from] DbErr),
     #[error("The request has expired")]
     ExpiredToken,
-    #[error("Sign in again to do this.")]
-    FreshSignInRequired(Option<Secret<String>>),
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
@@ -137,6 +138,8 @@ pub(crate) struct DeviceVerification {
     pub address: IpAddr,
     #[builder(default = None)]
     pub namespace: Option<String>,
+    #[builder(default = false)]
+    pub namespace_supplied: bool,
 }
 
 pub(crate) fn verification_uris(
@@ -151,12 +154,10 @@ pub(crate) fn verification_uris(
     (uri, complete)
 }
 
-pub(crate) async fn request_device_code(
+pub(super) async fn check_device_code_limit(
     state: &AuthState,
-    database: &Database,
     address: IpAddr,
-    client_id: &str,
-) -> Result<DeviceCodes, DeviceError> {
+) -> Result<(), RateLimitError> {
     check_rate_limit(
         state.identity.rate_limits.as_ref(),
         &state
@@ -164,7 +165,16 @@ pub(crate) async fn request_device_code(
             .address_limit_key(DEVICE_SIGN_IN_PREFIX, address),
         &state.identity.device_window,
     )
-    .await?;
+    .await
+}
+
+pub(crate) async fn request_device_code(
+    state: &AuthState,
+    database: &Database,
+    address: IpAddr,
+    client_id: &str,
+) -> Result<DeviceCodes, DeviceError> {
+    check_device_code_limit(state, address).await?;
     require_cli(client_id)?;
     let transaction = database.begin_write().await?;
     let now = now_millis().map_err(anyhow::Error::from)?;
@@ -230,7 +240,7 @@ pub(crate) async fn read_device_request(
     input: DeviceVerification,
 ) -> Result<DeviceDetails, DeviceError> {
     if caller.cli_tenant_id.is_some() {
-        return Err(DeviceError::FreshSignInRequired(None));
+        return Err(CallerError::FreshSignInRequired { challenge: None }.into());
     }
     let key = state
         .identity
@@ -270,7 +280,7 @@ async fn read_device_target(
         .is_fresh_for_cli_code(state, None)
         .await?
     {
-        return Err(DeviceError::FreshSignInRequired(None));
+        return Err(CallerError::FreshSignInRequired { challenge: None }.into());
     }
     let now = now_millis().map_err(anyhow::Error::from)?;
     let row = row
@@ -296,7 +306,7 @@ pub(crate) async fn decide_device_request(
     idempotency_key: Option<IdempotencyKey>,
 ) -> Result<(), DeviceError> {
     if person.cli_tenant_id.is_some() {
-        return Err(DeviceError::FreshSignInRequired(None));
+        return Err(CallerError::FreshSignInRequired { challenge: None }.into());
     }
     let row = DeviceSignInRequestRepository::builder()
         .connection(state.database.connection())
@@ -466,7 +476,7 @@ async fn run_device_decision(
                 .is_fresh_for_cli_code(state, Some(&transaction))
                 .await?
             {
-                return Err(DeviceError::FreshSignInRequired(None));
+                return Err(CallerError::FreshSignInRequired { challenge: None }.into());
             }
             precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
             let id =

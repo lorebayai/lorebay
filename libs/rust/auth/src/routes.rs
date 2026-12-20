@@ -2,6 +2,7 @@ use axum::Router;
 use axum::extract::FromRef;
 use axum::routing::{MethodRouter, delete, get, patch, post};
 use lorebay_http::idempotency_layer;
+use serde::{Deserialize, Deserializer};
 
 use crate::AuthState;
 use crate::me::namespaces;
@@ -129,6 +130,15 @@ where
     Router::new()
         .route("/me/cli-steps", post(cli_steps::start))
         .route("/me/cli-steps/{id}", get(cli_steps::poll))
+        .layer(idempotency_layer())
+}
+
+fn present_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 /// The internal consent POST, for Hosts sharing its path with connection reads.

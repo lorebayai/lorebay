@@ -137,6 +137,8 @@ pub enum CallerError {
         retry_after: Duration,
         retry_at: ApiTime,
     },
+    #[error("Sign in again to do this.")]
+    CliConfirmationReplaced { challenge: Option<Secret<String>> },
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
     CliSignInEnded {
         device: String,
@@ -183,7 +185,9 @@ impl CallerError {
             Self::AgentSponsorDeparted(_) => "agent_sign_in.ended",
             Self::AgentSignInEnded { .. } => "agent_sign_in.ended",
             Self::CliSignInEnded { .. } => CLI_SIGN_IN_ENDED_CODE,
-            Self::FreshSignInRequired { .. } => SESSION_FRESH_SIGN_IN_REQUIRED_CODE,
+            Self::FreshSignInRequired { .. } | Self::CliConfirmationReplaced { .. } => {
+                SESSION_FRESH_SIGN_IN_REQUIRED_CODE
+            }
             Self::PersonRequired => "caller.person_only",
             Self::InvalidSession => "validation.failed",
             Self::Refused(refusal) => refusal.code,

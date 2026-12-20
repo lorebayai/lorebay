@@ -18,7 +18,6 @@ use lorebay_http::{
     server_timeout, unsupported_media_type, validation_failed,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
-use lorebay_types::Secret;
 use serde::de::DeserializeOwned;
 use typed_builder::TypedBuilder;
 use url::Position;
@@ -67,10 +66,6 @@ impl AuthProblem {
             .detail("Sign in to continue.")
             .build()
             .into()
-    }
-
-    pub(crate) fn fresh_sign_in_required(challenge: Option<Secret<String>>) -> Self {
-        CallerError::FreshSignInRequired { challenge }.into()
     }
 
     pub(crate) fn too_many_sign_ins(limit: u32, namespace: &str) -> Self {
@@ -241,7 +236,7 @@ impl From<DeviceError> for AuthProblem {
         match error {
             DeviceError::Idempotency(error) => idempotency_problem(error),
             DeviceError::AccountDeleted => account_deleted().into(),
-            DeviceError::FreshSignInRequired(challenge) => Self::fresh_sign_in_required(challenge),
+            DeviceError::Caller(error) => error.into(),
             DeviceError::Tenant(error) => error.into(),
             DeviceError::Login(error) => error.into(),
             DeviceError::InvalidTarget => field_problem(

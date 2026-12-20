@@ -404,9 +404,7 @@ impl CallerResolver for SignInResolver {
             .await?
             {
                 Freshness::Fresh => Ok(()),
-                Freshness::Stale(challenge) => {
-                    Err(CallerError::FreshSignInRequired { challenge }.into())
-                }
+                Freshness::Stale(error) => Err(error.into()),
             }
         })
     }

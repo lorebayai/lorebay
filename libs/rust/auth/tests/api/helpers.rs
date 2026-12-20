@@ -1332,7 +1332,7 @@ pub(super) async fn auth_request_on_listener(
     auth_request_inner(state, listener, (method, path), body, (token, &[])).await
 }
 
-async fn auth_request_inner(
+pub(super) async fn auth_request_inner(
     state: &AuthState,
     listener: ListenerKind,
     (method, path): (Method, &str),
