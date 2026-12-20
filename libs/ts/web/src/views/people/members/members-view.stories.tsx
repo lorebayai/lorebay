@@ -503,6 +503,41 @@ export const GiveRoleCappingSpaceRoles: Story = {
   },
 };
 
+export const CoreRoleChangesWhenHostListsCoreRoleIds: Story = {
+  name: "A Host that lists Core role IDs",
+  args: { state: "host-role-core-ids", addressedUsername: "priya" },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const pick = async (from: string, to: RegExp) => {
+      await userEvent.click(
+        await canvas.findByRole("button", {
+          name: `Role for Priya Nair: ${from}`,
+        }),
+      );
+      await userEvent.click(
+        await page.findByRole("menuitemradio", { name: to }),
+      );
+    };
+    await pick("Member", /^Admin\b/u);
+    await expect(await canvas.findByText("Saved")).toBeVisible();
+    await expect(page.queryByRole("alertdialog")).toBeNull();
+    await pick("Admin", /^Member\b/u);
+    await expect(
+      await canvas.findByRole("button", {
+        name: "Role for Priya Nair: Member",
+      }),
+    ).toBeVisible();
+    await expect(page.queryByRole("alertdialog")).toBeNull();
+    await pick("Member", /^Reader\b/u);
+    const dialog = await page.findByRole("alertdialog", {
+      name: "Make Priya a reader?",
+    });
+    await waitFor(async () => {
+      await expect(dialog).toBeVisible();
+    });
+  },
+};
+
 export const GiveRoleWithOnlyPrivateSpaces: Story = {
   name: "Give a role with only private spaces",
   args: { state: "host-role-private", addressedUsername: "priya" },

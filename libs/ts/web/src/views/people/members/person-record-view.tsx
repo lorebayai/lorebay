@@ -335,7 +335,8 @@ function Record({
   const removed = Boolean(member.removed_at || done === "removal");
   const canEdit = Boolean(canManage && !removed);
   const canStart = canEdit && availability === "ready";
-  const viaHost = Boolean(member.hostRoleId || !coreRole(currentRole));
+  const viaCore = (to: string): to is CoreOrgRole =>
+    coreRole(currentRole) && coreRole(to);
   const person = {
     id: member.id,
     name: peopleText(member.name),
@@ -348,7 +349,7 @@ function Record({
     .filter(
       ({ id }) =>
         id === currentRole ||
-        (!viaHost && coreRole(id) ? roleChange?.core : roleChange?.host),
+        (viaCore(id) ? roleChange?.core : roleChange?.host),
     );
   const outcome = active?.kind === "outcome" ? active : undefined;
   const locked =
@@ -422,7 +423,7 @@ function Record({
       return;
     const intent: RoleIntent = { kind: "role", from: suppliedRole, to };
     const { core, host } = roleChange;
-    if (!viaHost && coreRole(to)) {
+    if (viaCore(to)) {
       if (!core) return;
       const saving = { kind: "saving", intent } as const;
       await changeRole(saving, async () => {
