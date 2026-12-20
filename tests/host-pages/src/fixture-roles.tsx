@@ -58,9 +58,6 @@ export function FixtureRoles({
       roleChange={{
         core: refuseWrite,
         host: refuseWrite,
-        impactFor: () => {
-          throw new Error("No role write in this fixture");
-        },
       }}
     />
   );
