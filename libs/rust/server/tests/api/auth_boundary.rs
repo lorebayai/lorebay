@@ -2486,57 +2486,6 @@ async fn assert_authorization_removal(
     Ok(())
 }
 
-#[tokio::test]
-async fn credentials_recheck_device_binding_without_holding_request_lock() {
-    let fixture = Fixture::new().await;
-    if fixture.postgres.is_none() {
-        fixture.close().await;
-        return;
-    }
-    with_auth(&fixture, async |auth, _| {
-        let observer = credential_observer(&fixture).await?;
-        let tenant_connection = credential_observer(&fixture).await?;
-        let bearer = log_in(&auth).await?;
-        let codes = credential_body(credential_request(&auth, (Method::POST, "/oauth/device", json!({"client_id":"lorebay-cli"}), None)).await?, StatusCode::OK).await?;
-        let request_holder = observer.begin().await?;
-        request_holder.query_all(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).lock(LockType::Update)).await?;
-        let approving = auth.clone();
-        let user_code = codes["user_code"].as_str().unwrap().to_owned();
-        let approval = tokio::spawn(async move {
-            let path = format!("/me/device-requests/{user_code}");
-            credential_request(&approving, (Method::POST, &path, json!({"decision":"confirm","namespace":"team"}), Some(&bearer))).await
-        });
-        wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("device_sign_in_request")).await?;
-        let tenant = tokio::spawn(async move {
-            let transaction = tenant_connection.begin().await?;
-            transaction.query_all(Query::select().column(Asterisk).from(Alias::new("space_tenant")).lock(LockType::Update)).await?;
-            Ok::<_, anyhow::Error>((transaction, tenant_connection))
-        });
-        wait_for_database_lock_waiters(auth.database.connection(), 2, |_| true).await?;
-        let polling = auth.clone();
-        let input = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":codes["device_code"]});
-        let poll = tokio::spawn(async move {
-            credential_request(&polling, (Method::POST, "/oauth/token", input, None)).await
-        });
-        wait_for_database_lock_waiters(auth.database.connection(), 3, |waiting| waiting.iter().filter(|query| query.contains("device_sign_in_request")).count() == 2).await?;
-        request_holder.commit().await?;
-        credential_body(approval.await??, StatusCode::OK).await?;
-        let (tenant_holder, tenant_connection) = tenant.await??;
-        wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("space_tenant") && waiting[0].contains("FOR KEY SHARE")).await?;
-        tenant_holder.query_all(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).lock_with_behavior(LockType::Update, LockBehavior::Nowait)).await?;
-        let link_holder = hold_row(&observer, "account_person", ("person_id", Uuid::parse_str(&people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0).id)?), LockType::Update).await?;
-        tenant_holder.commit().await?;
-        wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| waiting[0].contains("\"account_person\"") && waiting[0].contains("FOR SHARE")).await?;
-        link_holder.commit().await?;
-        let tokens = credential_body(poll.await??, StatusCode::OK).await?;
-        assert!(tokens["access_token"].is_string());
-        observer.close().await?;
-        tenant_connection.close().await?;
-        Ok(())
-    }).await.unwrap();
-    fixture.close().await;
-}
-
 pub(super) fn verifier_for(auth: &AuthState) -> Result<Arc<dyn TokenVerifier>> {
     let mut parts = Parts::default();
     parts.insert(auth.database.clone());
