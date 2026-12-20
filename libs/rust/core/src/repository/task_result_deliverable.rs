@@ -1,7 +1,7 @@
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    UpdateMany,
+    QueryTrait, UpdateMany,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -39,10 +39,9 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         file_ids: &[Uuid],
         tombstone_line: &str,
         deleted_name: &str,
-        deleted_role: &str,
     ) -> Result<(), DbErr> {
         for chunk in file_ids.chunks(RESULT_BATCH) {
-            tombstone_update(tombstone_line, deleted_name, deleted_role)
+            tombstone_update(tombstone_line, deleted_name)
                 .filter(Column::FileId.is_in(chunk.iter().copied()))
                 .exec(self.connection)
                 .await?;
@@ -50,13 +49,8 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn tombstone_ids(
-        &self,
-        ids: &[Uuid],
-        tombstone_line: &str,
-        deleted_role: &str,
-    ) -> Result<(), DbErr> {
-        tombstone_update(tombstone_line, "File", deleted_role)
+    pub async fn tombstone_ids(&self, ids: &[Uuid], tombstone_line: &str) -> Result<(), DbErr> {
+        tombstone_update(tombstone_line, "File")
             .filter(Column::Id.is_in(ids.iter().copied()))
             .exec(self.connection)
             .await?;
@@ -66,6 +60,7 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
     pub async fn references_to_files(
         &self,
         file_ids: &[Uuid],
+        version: Option<i64>,
         limit: u64,
     ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
         if file_ids.is_empty() {
@@ -75,7 +70,11 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
             .select_only()
             .columns([Column::FileId, Column::Id])
             .filter(Column::FileId.is_in(file_ids.iter().copied()))
+            .apply_if(version, |query, number| {
+                query.filter(Column::FileVersionNumber.eq(number))
+            })
             .order_by_asc(Column::FileId)
+            .order_by_asc(Column::Id)
             .limit(limit)
             .into_tuple()
             .all(self.connection)
@@ -87,17 +86,13 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
     }
 }
 
-fn tombstone_update(
-    tombstone_line: &str,
-    deleted_name: &str,
-    deleted_role: &str,
-) -> UpdateMany<Entity> {
+fn tombstone_update(tombstone_line: &str, deleted_name: &str) -> UpdateMany<Entity> {
     Entity::update_many()
         .col_expr(Column::FileId, Expr::value(Option::<Uuid>::None))
+        .col_expr(Column::FileVersionNumber, Expr::value(Option::<i64>::None))
         .col_expr(
             Column::TombstoneLine,
             Expr::value(tombstone_line.to_owned()),
         )
         .col_expr(Column::DeletedName, Expr::value(deleted_name.to_owned()))
-        .col_expr(Column::DeletedRole, Expr::value(deleted_role.to_owned()))
 }

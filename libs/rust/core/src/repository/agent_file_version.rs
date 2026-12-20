@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
-use lorebay_storage::{Scope, ScopeKind};
+use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -10,6 +10,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::FileVersionState;
 use crate::entity::{
     space_agent_file as file,
     space_agent_file_version::{ActiveModel, Column, Entity, Model},
@@ -58,25 +59,102 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .iter()
             .filter_map(|file| Some((file.id, file.latest_version?)))
             .collect();
-        let ids: Vec<_> = latest.keys().copied().collect();
+        Ok(self
+            .by_file_and_numbers(&latest.into_iter().collect::<Vec<_>>())
+            .await?
+            .into_values()
+            .map(|row| (row.file_id, row))
+            .collect())
+    }
+
+    pub async fn by_file_and_numbers(
+        &self,
+        versions: &[(Uuid, i64)],
+    ) -> Result<HashMap<(Uuid, i64), Model>, DbErr> {
         let mut result = HashMap::new();
-        for chunk in ids.chunks(super::RESULT_BATCH) {
-            let conditions = chunk.iter().fold(Condition::any(), |conditions, id| {
-                conditions.add(
-                    Column::FileId
-                        .eq(*id)
-                        .and(Column::VersionNumber.eq(latest[id])),
-                )
-            });
+        for chunk in versions.chunks(super::RESULT_BATCH) {
+            let conditions = chunk
+                .iter()
+                .fold(Condition::any(), |conditions, (file, number)| {
+                    conditions.add(
+                        Column::FileId
+                            .eq(*file)
+                            .and(Column::VersionNumber.eq(*number)),
+                    )
+                });
             for row in Entity::find()
                 .filter(conditions)
                 .all(self.connection)
                 .await?
             {
-                result.insert(row.file_id, row);
+                if let Some(number) = row.version_number {
+                    result.insert((row.file_id, number), row);
+                }
             }
         }
         Ok(result)
+    }
+
+    pub async fn lock_for_completion(&self, candidate: &Model) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::FileId.eq(candidate.file_id))
+            .filter(
+                Condition::any()
+                    .add(Column::Id.eq(candidate.id))
+                    .add(live_drafts()),
+            )
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        Ok(query
+            .all(self.connection)
+            .await?
+            .into_iter()
+            .find(|row| row.id == candidate.id))
+    }
+
+    pub async fn supersede_drafts(&self, file: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(
+                Column::State,
+                Expr::value(FileVersionState::Superseded.as_str()),
+            )
+            .filter(Column::FileId.eq(file))
+            .filter(live_drafts())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn promote_task_drafts_to_final(
+        &self,
+        task: Uuid,
+        ids: &[Uuid],
+    ) -> Result<(), DbErr> {
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            self.lock_ids(chunk.to_vec()).await?;
+            Entity::update_many()
+                .col_expr(Column::State, Expr::value(FileVersionState::Final.as_str()))
+                .filter(Column::TaskId.eq(task))
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .filter(live_drafts())
+                .exec(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn latest_live_version(&self, file: Uuid) -> Result<Option<(Uuid, i64)>, DbErr> {
+        live_file_versions(file)
+            .select_only()
+            .columns([Column::Id, Column::VersionNumber])
+            .order_by_desc(Column::VersionNumber)
+            .into_tuple()
+            .one(self.connection)
+            .await
     }
 
     pub async fn delete_for_file(&self, file: Uuid) -> Result<Vec<Model>, DbErr> {
@@ -185,6 +263,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         row.storage_key = sea_orm::Set(None);
         row.size = sea_orm::Set(None);
         row.content_hash = sea_orm::Set(None);
+        row.state = sea_orm::Set(None);
         row.scanned = sea_orm::Set(None);
         row.text_storage_key = sea_orm::Set(None);
         row.text_size = sea_orm::Set(None);
@@ -283,4 +362,18 @@ pub(crate) fn live_versions() -> Select<Entity> {
     Entity::find()
         .filter(Column::ErasedAt.is_null())
         .filter(Column::CompletedAt.is_not_null())
+}
+
+fn live_drafts() -> Condition {
+    Condition::all()
+        .add(Column::State.eq(FileVersionState::Draft.as_str()))
+        .add(Column::ErasedAt.is_null())
+}
+
+pub(crate) fn live_file_versions(file: Uuid) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::FileId.eq(file))
+        .filter(Column::CompletedAt.is_not_null())
+        .filter(Column::ErasedAt.is_null())
+        .filter(scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id))).not())
 }

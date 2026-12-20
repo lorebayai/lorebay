@@ -10,6 +10,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, FromQueryResult, QueryFilter,
+    QuerySelect,
 };
 use uuid::Uuid;
 
@@ -376,6 +377,7 @@ async fn hydrate(
         .into_iter()
         .map(|(file, task)| (file.id, (file, task)))
         .collect();
+    let versions = pinned_version_numbers(tx, rows).await?;
     let ids: HashSet<_> = rows
         .iter()
         .map(|(_, row)| row.pinned_by.to_string())
@@ -392,7 +394,9 @@ async fn hydrate(
             Ok(Pin {
                 place: *place,
                 target: render_target(kind, row.target_id, &entries, &files)?,
-                version: row.version_id.map(|id| PinVersion { id, number: 1 }),
+                version: row
+                    .version_id
+                    .and_then(|id| versions.get(&id).map(|&number| PinVersion { id, number })),
                 // TODO(#757): Include the newer version when one exists.
                 newer: None,
                 pinned_by: PersonRef {
@@ -406,6 +410,21 @@ async fn hydrate(
             })
         })
         .collect()
+}
+
+async fn pinned_version_numbers(
+    tx: &DatabaseTransaction,
+    rows: &[PagePin],
+) -> Result<HashMap<Uuid, i64>, PinError> {
+    Ok(version::Entity::find()
+        .select_only()
+        .columns([version::Column::Id, version::Column::VersionNumber])
+        .filter(version::Column::Id.is_in(rows.iter().filter_map(|(_, row)| row.version_id)))
+        .into_tuple::<(Uuid, i64)>()
+        .all(tx)
+        .await?
+        .into_iter()
+        .collect())
 }
 
 type FileTarget = (file::Model, Option<task::Model>);

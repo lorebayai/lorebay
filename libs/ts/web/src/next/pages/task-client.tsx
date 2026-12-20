@@ -272,13 +272,14 @@ export function TaskClient({
           permissions: new Set([...(permissions ?? []), "write_content"]),
         }
       : scene.navigation;
-  const downloadUrl = (fileId: string) => {
+  const downloadUrl = (fileId: string, version?: number) => {
     const base = webBase.replace(/\/+$/u, "");
     const params = new URLSearchParams({
       namespace: scene.namespace,
       space: scene.spaceSlug,
       file: fileId,
     });
+    if (version !== undefined) params.set("v", String(version));
     return { url: `${base}/web/file-content?${params.toString()}` };
   };
   const requestHref =

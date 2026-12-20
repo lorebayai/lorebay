@@ -10,17 +10,17 @@ use lorebay_core::AGENT_WRITE_WINDOW;
 use lorebay_core::{
     AgentFileError, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary, AgentFileText,
     AgentFileTextError, ByteRange, CallTarget, Caller, CommentError, CommentRecordRef,
-    CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams, LibraryState, LinkAddress,
-    LinkAudience, LinkRole, LinkText, NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewSpace,
-    PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, ResultDeliverable, STORE_SIZE_LIMIT, Space,
-    SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TaskEnding,
-    TaskFinishInput, TaskResultDraft, TaskResultInput, TenantDetails, TenantKind,
-    TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant, create_space,
-    create_space_as_owner, create_task, delete_agent_file, delete_task, delete_tenant, finish_task,
-    link_agent_file, list_comments, list_space_files, list_task_files, parse_link_status_at,
-    put_agent_file_part, read_agent_file, read_agent_file_content, read_linked_agent_file,
-    read_space, read_space_file, read_started_agent_file, read_task, report_agent_file,
-    start_agent_file_store, tenants_by_id,
+    CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams, FileVersionState, LibraryState,
+    LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFile, NewAgentFileLink,
+    NewAgentFileStore, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, ResultDeliverable,
+    STORE_SIZE_LIMIT, Space, SpaceFileFilters, StartedAgentFile, StorePart, StoreReport,
+    TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TenantDetails,
+    TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat, change_tenant,
+    create_space, create_space_as_owner, create_task, delete_agent_file, delete_task,
+    delete_tenant, finish_task, link_agent_file, list_comments, list_space_files, list_task_files,
+    parse_link_status_at, put_agent_file_part, read_agent_file, read_agent_file_content,
+    read_linked_agent_file, read_space, read_space_file, read_started_agent_file, read_task,
+    report_agent_file, start_agent_file_store, tenants_by_id,
 };
 use lorebay_http::MemoryRateLimitStore;
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
@@ -128,6 +128,7 @@ async fn upload_streams_sealed_parts_and_commits() {
             .unwrap();
         let saved = assert_saved_bytes(store, &file, &input).await;
         assert_empty_store(store, &state, &task, &saved).await;
+        assert_reversed_file_versions(store, &state, &task, &entitlements).await;
         assert_scanned_versions(store, &task).await;
     })
     .await;
@@ -841,6 +842,162 @@ async fn assert_empty_store(
     assert_eq!(sealed, 53);
 }
 
+async fn assert_reversed_file_versions(
+    store: &StoreFixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    entitlements: &StoresRecorded,
+) {
+    let first = start_named(store, state, task, "ordered.txt", 5)
+        .await
+        .unwrap();
+    let second = start_named(store, state, task, "ordered.txt", 6)
+        .await
+        .unwrap();
+    let refused = start_named(store, state, task, "ordered.txt", 17)
+        .await
+        .unwrap();
+    assert_eq!(first.file_id, second.file_id);
+    assert_eq!(first.key, refused.key);
+    assert!(first.version.is_none() && second.version.is_none());
+    put(store, task, &refused, 0, b"password=secret12".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(
+        report(store, state, task, &refused, 17)
+            .await
+            .unwrap_err()
+            .code(),
+        "file.secret_found"
+    );
+    for (open, input, number) in [
+        (&second, b"second".as_slice(), 1),
+        (&first, b"first".as_slice(), 2),
+    ] {
+        put(store, task, open, 0, input.to_vec()).await.unwrap();
+        let saved = report(store, state, task, open, input.len() as u64)
+            .await
+            .unwrap();
+        assert_eq!(saved.agent_file.version, Some(number as u64));
+        assert_eq!(saved.agent_file.state, Some(FileVersionState::Draft));
+    }
+    let original = read_started_agent_file(state, &store.fixture.agent, &second.id)
+        .await
+        .unwrap();
+    assert!(matches!(original, StartedAgentFile::Completed(file)
+        if file.agent_file.version == Some(1)
+            && file.agent_file.state == Some(FileVersionState::Superseded)));
+    assert_eq!(
+        bytes(download(store, &first, None).await.unwrap()).await,
+        b"first"
+    );
+    assert!(entitlements.settled.lock().unwrap().ends_with(&[
+        (refused.id.parse().unwrap(), None),
+        (second.id.parse().unwrap(), Some(6)),
+        (first.id.parse().unwrap(), Some(5)),
+    ]));
+    assert_version_comments(&store.fixture, &first.key).await;
+}
+
+async fn assert_version_comments(fixture: &Fixture, key: &str) {
+    use lorebay_core::{
+        CommentCall, CommentEdit, CommentReplay, edit_comment, prepare_comment_call, replay_comment,
+    };
+    let target = CommentTarget {
+        space: SPACE,
+        record: CommentRecordRef::File(key),
+    };
+    let (state, person) = (&fixture.state, &fixture.person);
+    let root = add_version_comments(fixture, target).await;
+    let edit = prepare_comment_call(
+        state,
+        person,
+        CommentCall {
+            target,
+            operation: WriteOperation::EditComment,
+            number: Some(root),
+        },
+    )
+    .await
+    .unwrap();
+    let edited = state
+        .run_write(async |write| {
+            edit_comment(
+                write,
+                person,
+                target,
+                CommentEdit {
+                    number: root,
+                    body: "Checked the first output".into(),
+                },
+                &edit,
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .comment;
+    let replayed = replay_comment(
+        state,
+        person,
+        CommentReplay {
+            target,
+            operation: WriteOperation::EditComment,
+            comment_id: edited.id,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(replayed.body, edited.body);
+    let listed = list_comments(state, person, target, page()).await.unwrap();
+    assert_eq!(listed.count, 2);
+    assert_eq!(listed.items[1].thread, Some(root));
+    assert_eq!(listed.items[0].version.unwrap().number, 1);
+    assert_eq!(listed.items[1].version.unwrap().number, 2);
+}
+
+async fn add_version_comments(fixture: &Fixture, target: CommentTarget<'_>) -> i64 {
+    use lorebay_core::{CommentCall, NewComment, add_comment, prepare_comment_call};
+    let (state, person) = (&fixture.state, &fixture.person);
+    let add = prepare_comment_call(
+        state,
+        person,
+        CommentCall {
+            target,
+            operation: WriteOperation::AddComment,
+            number: None,
+        },
+    )
+    .await
+    .unwrap();
+    let mut root = None;
+    for version in [1, 2] {
+        let written = state
+            .run_write(async |write| {
+                add_comment(
+                    write,
+                    person,
+                    target,
+                    NewComment::builder()
+                        .body("Check the output")
+                        .version(Some(version))
+                        .reply_to(root)
+                        .build(),
+                    &add,
+                )
+                .await
+            })
+            .await
+            .unwrap()
+            .comment;
+        assert_eq!(written.version.unwrap().is_latest, version == 2);
+        if root.is_none() {
+            root = Some(written.number);
+        }
+    }
+    root.unwrap()
+}
+
 async fn assert_repeat_read(store: &StoreFixture, task: &CreatedTask, file: &AgentFileStore) {
     let fixture = &store.fixture;
     let state = fixture.state_on(
@@ -1300,7 +1457,8 @@ async fn delete_file_and_task_purge_bytes_by_row() {
             download(store, &b, None).await.unwrap_err().code(),
             "agent_file.not_found"
         );
-        assert_delete_records(&records, fixture, &a, &[b, unfinished, c], task_ids);
+        assert_eq!(unfinished.file_id, b.file_id);
+        assert_delete_records(&records, fixture, &a, &[b, c], task_ids);
         purge_prefix_and_wait(store, &prefix).await;
     })
     .await;
@@ -1508,6 +1666,7 @@ async fn assert_scrubbed_version(store: &StoreFixture, version: uuid::Uuid) {
         "storage_key",
         "size",
         "content_hash",
+        "state",
         "scanned",
         "text_storage_key",
         "text_size",
@@ -1712,7 +1871,9 @@ async fn put_agent_file_part_refuses_other_store() {
         fixture.space().await;
         let task = fixture.task("Store address").await;
         let a = start(store, &fixture.state, &task, 4).await.unwrap();
-        let b = start(store, &fixture.state, &task, 4).await.unwrap();
+        let b = start_named(store, &fixture.state, &task, "other.txt", 4)
+            .await
+            .unwrap();
         for (file, store_id) in [(&a.file_id, &b.id), (&b.key, &a.id)] {
             let at = FileAt { space: SPACE, file };
             let error = put_agent_file_part(
@@ -2380,7 +2541,7 @@ async fn assert_link_core_reads(
     assert_eq!(space_page.items.len(), 1);
     assert_eq!(space_page.items[0].files.len(), 1);
     assert_eq!(space_page.items[0].files[0].kind, "link");
-    assert_eq!(space_page.items[0].files[0].version, None);
+    assert_eq!(space_page.items[0].files[0].file.version, None);
     let task_page = list_task_files(
         state,
         &fixture.person,
@@ -2411,7 +2572,7 @@ async fn assert_link_agent_read_and_refusals(
         .await
         .unwrap();
     assert_eq!(agent_read.download, None);
-    assert_eq!(live(agent_read.detail).file.version, None);
+    assert_eq!(live(agent_read.detail).file.file.version, None);
     assert_eq!(
         read_agent_file(state, &store.streams, &fixture.person, &file.id, Some(1))
             .await

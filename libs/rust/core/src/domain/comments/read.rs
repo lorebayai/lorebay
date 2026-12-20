@@ -34,9 +34,9 @@ pub async fn list_comments(
             "list_comments",
             CallTarget::Space(target.space),
             async |handle| {
-                let open =
+                let mut open =
                     open_record(OperationAccess::Read(handle), state, caller, target).await?;
-                read_page(handle.transaction(), caller, &open, page).await
+                read_page(handle.transaction(), caller, &mut open, page).await
             },
         )
         .await
@@ -131,7 +131,7 @@ fn render(
 async fn read_page(
     tx: &DatabaseTransaction,
     caller: &Caller,
-    open: &OpenRecord,
+    open: &mut OpenRecord,
     page: PageOptions,
 ) -> Result<CommentPage, CommentError> {
     let binding = cursor_binding(format!("comments:{}", open.key.record_id), 1, caller);
@@ -148,9 +148,8 @@ async fn read_page(
     };
     let repo = CommentRepository::builder().connection(tx).build();
     let versions = open.version_ids();
-    let sizes = repo
-        .thread_sizes(open.key, &versions, open.allows_null_version_id())
-        .await?;
+    let filter = open.version_filter(&versions);
+    let sizes = repo.thread_sizes(open.key, filter).await?;
     let count = sizes.iter().map(|thread| thread.size.unsigned_abs()).sum();
     let (selected, has_more) = choose_threads(sizes, after, page.page_size);
     let next_cursor = selected
@@ -158,9 +157,8 @@ async fn read_page(
         .filter(|_| has_more)
         .map(|thread| encode_keyset(&binding, SortKey::Integer(thread.number), thread.id));
     let ids: Vec<_> = selected.iter().map(|thread| thread.id).collect();
-    let rows = repo
-        .thread_rows(open.key, &ids, &versions, open.allows_null_version_id())
-        .await?;
+    let rows = repo.thread_rows(open.key, &ids, filter).await?;
+    open.resolve_comment_versions(tx, &rows, None).await?;
     let items = render_page(tx, caller, open, rows, selected).await?;
     Ok(CommentPage {
         count,

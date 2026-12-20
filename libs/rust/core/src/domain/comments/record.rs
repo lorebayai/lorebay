@@ -1,10 +1,11 @@
 use std::collections::HashSet;
+use std::iter::once;
 
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, QueryFilter, QuerySelect};
 use uuid::Uuid;
 
-use super::super::agent_files::{completed_file_in_space, file_display_name};
+use super::super::agent_files::file_display_name;
 use super::super::id::encode_task_id;
 use super::super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
 use super::super::knowledge::find_entry_in_space;
@@ -23,12 +24,15 @@ use super::{
     CommentVersion, check_comment_caller,
 };
 use crate::entity::{
-    space, space_agent_file, space_comment, space_knowledge, space_knowledge_proposal, space_task,
+    space, space_agent_file, space_agent_file_version as file_version, space_comment,
+    space_knowledge, space_knowledge_proposal, space_task,
 };
 use crate::operation::OperationAccess;
+use crate::repository::agent_file_version::live_file_versions;
 use crate::repository::{
-    CommentRecordKey, KnowledgeProposalRepository, KnowledgeVersionRepository, MemberRepository,
-    PinLockRepository, TaskRepository, TaskResultRepository, lock_comments,
+    AgentFileRepository, AgentFileVersionRepository, CommentRecordKey, CommentVersions,
+    KnowledgeProposalRepository, KnowledgeVersionRepository, MemberRepository, PinLockRepository,
+    RESULT_BATCH, TaskRepository, TaskResultRepository, lock_comments,
 };
 use crate::{
     CallTarget, Caller, CallerError, KnowledgeTarget, LibraryState, PersonRequestError, TaskError,
@@ -108,8 +112,61 @@ impl OpenRecord {
             .collect()
     }
 
-    pub const fn allows_null_version_id(&self) -> bool {
-        self.unversioned || self.revision.is_some()
+    pub fn version_filter<'a>(&self, ids: &'a [Uuid]) -> CommentVersions<'a> {
+        if self.unversioned || self.revision.is_some() {
+            CommentVersions::Unversioned
+        } else if matches!(self.record.kind, CommentRecordKind::File) {
+            CommentVersions::File(self.key.record_id)
+        } else {
+            CommentVersions::Listed(ids)
+        }
+    }
+
+    pub async fn resolve_comment_versions(
+        &mut self,
+        tx: &DatabaseTransaction,
+        rows: &[space_comment::Model],
+        target: Option<i64>,
+    ) -> Result<(), CommentError> {
+        if !matches!(self.record.kind, CommentRecordKind::File) || self.unversioned {
+            return Ok(());
+        }
+        let latest = self.versions.first().map(|version| version.number);
+        let mut ids = rows
+            .iter()
+            .filter_map(|row| row.version_id)
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids.dedup();
+        let target = target.filter(|number| Some(*number) != latest);
+        for (index, chunk) in ids.chunks(RESULT_BATCH).chain(once(&[][..])).enumerate() {
+            let number = target.filter(|_| index == 0);
+            if chunk.is_empty() && number.is_none() {
+                continue;
+            }
+            let mut selected =
+                Condition::any().add(file_version::Column::Id.is_in(chunk.iter().copied()));
+            if let Some(number) = number {
+                selected = selected.add(file_version::Column::VersionNumber.eq(number));
+            }
+            let versions = live_file_versions(self.key.record_id)
+                .filter(selected)
+                .select_only()
+                .columns([
+                    file_version::Column::Id,
+                    file_version::Column::VersionNumber,
+                ])
+                .into_tuple::<(Uuid, i64)>()
+                .all(tx)
+                .await?;
+            self.versions
+                .extend(versions.into_iter().map(|(id, number)| CommentVersion {
+                    id: Some(id),
+                    number,
+                    is_latest: Some(number) == latest,
+                }));
+        }
+        Ok(())
     }
 
     pub fn version_for_add(
@@ -343,14 +400,13 @@ async fn open_file(
     let versions = if link {
         Vec::new()
     } else {
-        let row = crate::repository::AgentFileVersionRepository::builder()
+        let latest = AgentFileVersionRepository::builder()
             .connection(tx)
             .build()
-            .by_file_and_number(file.id, file.latest_version.ok_or(CommentError::NotFound)?)
+            .latest_live_version(file.id)
             .await?
-            .filter(|row| row.erased_at.is_none())
             .ok_or(CommentError::NotFound)?;
-        vec![(row.id, row.version_number.ok_or(CommentError::NotFound)?)]
+        vec![latest]
     };
     Ok(Record {
         outer_id: task.id,
@@ -576,8 +632,12 @@ async fn file_in_space(
     space: &space::Model,
     key: &str,
 ) -> Result<space_agent_file::Model, CommentError> {
-    completed_file_in_space(tx, space.id, ItemRef::parse(KeyKind::File, key))
+    AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .in_space(&space.id.to_string(), ItemRef::parse(KeyKind::File, key))
         .await?
+        .filter(|file| file.completed_at.is_some() || file.latest_version.is_some())
         .ok_or(CommentError::NotFound)
 }
 

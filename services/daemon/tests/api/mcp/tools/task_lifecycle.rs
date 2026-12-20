@@ -164,6 +164,7 @@ async fn claim_task_refuses_takeover_and_holder_completes_upload() {
     let report = json!({"store_id":file["id"],"sent":12,"idempotency_key":uuid::Uuid::now_v7()});
     let complete = call(&server, &agent, "upload_file", report.clone()).await;
     assert_eq!(complete["size"], 12);
+    assert_eq!(complete["state"], "draft");
     assert_eq!(
         tasks::read(&server, &person, &task_key(1)).await["files"][0]["key"],
         file["key"]
@@ -178,7 +179,11 @@ async fn claim_task_refuses_takeover_and_holder_completes_upload() {
     );
     assert_eq!(tasks::read(&server, &person, &task_key(1)).await, before);
     transition(&server, &agent, &task, "done", None).await;
-    assert_eq!(call(&server, &agent, "upload_file", report).await, complete);
+    let replayed = call(&server, &agent, "upload_file", report).await;
+    assert_eq!(replayed["state"], "final");
+    let mut final_file = complete;
+    final_file["state"] = json!("final");
+    assert_eq!(replayed, final_file);
     server.stop().await;
 }
 
@@ -1299,6 +1304,10 @@ async fn setup_mcp_verdict_task(server: &Server, alice_agent: &Value) -> (String
         json!({"task_id": task_id, "headline": "Attempt 1 checkpoint"}),
     )
     .await;
+    let first = store_verdict_file(server, alice_agent, &task_id, "Early notes").await;
+    let pinned = store_verdict_file(server, alice_agent, &task_id, "Reviewed notes").await;
+    assert_eq!(first["id"], pinned["id"]);
+    assert_eq!(pinned["version"], 2);
     let finished = call(
         server,
         alice_agent,
@@ -1309,6 +1318,11 @@ async fn setup_mcp_verdict_task(server: &Server, alice_agent: &Value) -> (String
             "review": true,
             "result": {
                 "headline": "Attempt 1 done",
+                "open": [{
+                    "kind": "note", "text": "Check the reviewed notes",
+                    "passage": {"file": pinned["id"], "version": 2,
+                        "lines": {"start": 1, "end": 1}, "quote": "Reviewed notes"}
+                }],
                 "verified": [{"what": "MCP v1 item", "outcome": "pass", "evidence": "https://ci.example.com/mcp-v1"}]
             }
         }),
@@ -1381,6 +1395,9 @@ async fn assert_mcp_claim_and_v2_isolation(
     assert_eq!(claimed["return_reason"], "Fix over MCP");
     assert_eq!(claimed["return_tag"], "has_errors");
 
+    let draft = store_verdict_file(server, alice_agent, task_id, "Revised notes").await;
+    assert_eq!(draft["version"], 3);
+    assert_eq!(draft["state"], "draft");
     let history = call(
         server,
         alice_agent,
@@ -1397,6 +1414,11 @@ async fn assert_mcp_claim_and_v2_isolation(
     )
     .await;
     assert_eq!(results["results"]["items"].as_array().unwrap().len(), 1);
+    let original = &results["results"]["items"][0]["result"];
+    assert_eq!(original["deliverables"][0]["id"], draft["id"]);
+    assert_eq!(original["deliverables"][0]["version"], 2);
+    assert_eq!(original["deliverables"][0]["state"], "final");
+    assert_eq!(original["open"][0]["passage"]["version"], 2);
     let v2 = call(
         server,
         alice_agent,
@@ -1408,4 +1430,18 @@ async fn assert_mcp_claim_and_v2_isolation(
     assert_eq!(v2["attempt"], 2);
     assert_eq!(v2["result"]["verified"], json!([]));
     assert!(v2["result"].get("verified_count").is_none());
+    assert_eq!(v2["result"]["deliverables"][0]["version"], 3);
+}
+
+async fn store_verdict_file(server: &Server, agent: &Value, task_id: &str, content: &str) -> Value {
+    call(
+        server,
+        agent,
+        "upload_file",
+        json!({
+            "task_id": task_id, "name": "review.txt", "description": "Review notes",
+            "content": content, "encoding": "utf-8", "size": content.len()
+        }),
+    )
+    .await
 }

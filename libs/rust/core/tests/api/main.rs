@@ -209,7 +209,7 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
 }
 
 #[tokio::test]
-async fn start_agent_file_store_assigns_distinct_keys_when_started_concurrently() {
+async fn start_agent_file_store_shares_a_key_for_concurrent_same_name_starts() {
     with_postgres(async |fixture| {
         fixture.space().await;
         let tasks = join_all(
@@ -229,7 +229,16 @@ async fn start_agent_file_store_assigns_distinct_keys_when_started_concurrently(
             }
         }))
         .await;
-        assert_consecutive(registrations.iter().map(|(_, item)| item.key.clone()), "F");
+        assert_eq!(
+            registrations
+                .iter()
+                .map(|(_, item)| &item.id)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            6
+        );
+        assert!(registrations.iter().all(|(_, item)| item.version.is_none()));
+        assert_eq!(registrations[0].1.file_id, registrations[5].1.file_id);
         for (task, item) in registrations {
             put(fixture, &item, b"result").await;
             complete_agent_file(
@@ -249,7 +258,10 @@ async fn start_agent_file_store_assigns_distinct_keys_when_started_concurrently(
                 .unwrap();
             keys.extend(read.files.into_iter().map(|agent_file| agent_file.key));
         }
-        assert_consecutive(keys, "F");
+        assert_eq!(
+            keys.into_iter().collect::<BTreeSet<_>>(),
+            (1..=5).map(|number| format!("F-{number}")).collect()
+        );
     })
     .await;
 }
@@ -1216,6 +1228,9 @@ async fn report_agent_file_records_caller_once_when_reports_race() {
         assert_eq!(records.iter().filter(|record| record.is_empty()).count(), 1);
         let record = records.iter().flatten().next().unwrap();
         assert_eq!(record.operation, WriteOperation::CompleteAgentFile);
+        assert_eq!(record.refs[0].version, Some(1));
+        assert_eq!(record.metadata["version"], 1);
+        assert_eq!(record.metadata["size"], 6);
         let caller = record.caller.as_ref().unwrap();
         assert_eq!(caller.person_id, fixture.agent.person_id);
         assert_eq!(caller.agent, fixture.agent.agent);

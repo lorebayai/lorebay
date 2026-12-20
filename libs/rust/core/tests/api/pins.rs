@@ -757,31 +757,36 @@ async fn assert_short_link_policy(fixture: &Fixture, pins: &PinOps<'_>) {
 }
 
 #[tokio::test]
-async fn pins_skip_erased_namesakes_and_keep_removed_content() {
-    both(assert_namesake_visibility).await;
+async fn pins_skip_erased_versions_and_keep_removed_content() {
+    both(assert_file_version_visibility).await;
 }
 
-async fn assert_namesake_visibility(fixture: &Fixture) {
+async fn assert_file_version_visibility(fixture: &Fixture) {
     fixture.space().await;
     let task = fixture.task("Repeated report").await;
     let erased = create_file(fixture, &task).await;
     let live = create_file(fixture, &task).await;
+    assert_eq!(live.file_id, erased.file_id);
     let space = space_id(fixture).await;
     tombstone(
         fixture,
         space,
         Scope {
-            kind: ScopeKind::File,
-            id: uid(&erased.file_id),
+            kind: ScopeKind::Version,
+            id: uid(&erased.id),
         },
     )
     .await;
     let pins = PinOps(&fixture.state, &fixture.person);
-    let pinned = pins
-        .add(&format!("{}/report.bin", task.key), None)
-        .await
-        .unwrap();
+    let path = format!("{}/report.bin", task.key);
+    assert_eq!(
+        code(pins.add(&path, Some(1)).await.unwrap_err()),
+        "not_found.generic"
+    );
+    let pinned = pins.add(&path, Some(2)).await.unwrap();
     assert_eq!(pinned.target.id, live.file_id);
+    let version = pinned.version.as_ref().unwrap();
+    assert_eq!((version.id, version.number), (uid(&live.id), 2));
     let scope = Scope {
         kind: ScopeKind::Version,
         id: uid(&live.id),

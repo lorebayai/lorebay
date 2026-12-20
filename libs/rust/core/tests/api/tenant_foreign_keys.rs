@@ -66,6 +66,7 @@ enum SpaceAgentFile {
     AgentId,
     CompletedAt,
     CreatedAt,
+    FileName,
     Id,
     LinkAddress,
     Number,
@@ -173,6 +174,7 @@ enum SpaceTaskResultDeliverable {
     FileNumber,
     Id,
     Position,
+    Role,
     Table,
     TaskResultId,
     TenantId,
@@ -964,6 +966,7 @@ async fn verify_file_updates(fixture: &Fixture, refs: &TaskFileRefs) {
             .table(SpaceAgentFile::Table)
             .value(SpaceAgentFile::SpaceId, refs.space_b)
             .value(SpaceAgentFile::TaskId, task_id_expr(refs.space_b, 1))
+            .value(SpaceAgentFile::FileName, "cross-tenant-test.bin")
             .value(SpaceAgentFile::Number, 99_i64)
             .and_where(Expr::col(SpaceAgentFile::Id).eq(refs.file_cascade)),
         "space_agent_file cross-tenant (space_id, task_id) update",
@@ -1496,6 +1499,7 @@ async fn verify_deliverable_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
                     SpaceTaskResultDeliverable::Position,
                     SpaceTaskResultDeliverable::FileId,
                     SpaceTaskResultDeliverable::FileNumber,
+                    SpaceTaskResultDeliverable::Role,
                     SpaceTaskResultDeliverable::CreatedAt,
                 ])
                 .values_panic([
@@ -1505,6 +1509,7 @@ async fn verify_deliverable_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
                     99_i64.into(),
                     file_id.into(),
                     99_i64.into(),
+                    "requested".into(),
                     refs.now.into(),
                 ]),
             label,

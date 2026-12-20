@@ -53,8 +53,7 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
         fetched["outline"]["items"],
         with_millis(json!([second["checkpoint"], first["checkpoint"]]))
     );
-    assert_eq!(fetched["files"][0]["agent_name"], "Research agent");
-    assert_eq!(fetched["files"][1]["agent_name"], "Research agent");
+    assert_latest_report(&fetched, &registered["file"]["id"]);
     super::helpers::abandon(&server, &task).await;
     let canceled = cancel_task(&server, &person, &task).await;
     assert_actor(&canceled, None);
@@ -70,6 +69,14 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     assert_eq!(fetched, super::helpers::mcp_task(canceled.clone()));
     assert_eq!(read(&server, &person, &task_key(1)).await, canceled);
     server.stop().await;
+}
+
+fn assert_latest_report(task: &Value, file_id: &Value) {
+    let files = task["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["id"], *file_id);
+    assert_eq!(files[0]["version"], 2);
+    assert_eq!(files[0]["agent_name"], "Research agent");
 }
 
 fn assert_actor(task: &Value, agent: Option<&str>) {

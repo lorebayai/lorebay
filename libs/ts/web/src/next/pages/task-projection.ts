@@ -314,7 +314,7 @@ export interface TaskFileOptions {
     key: string;
     file_name: string;
   }) => string | undefined;
-  downloadUrl?: (fileId: string) => FileRecord["download"];
+  downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
 }
 
 function taskFile(
@@ -360,7 +360,7 @@ function taskFile(
     size: file.size,
     summary: file.summary,
     extracted: file.scanned,
-    download: downloadUrl?.(file.id),
+    download: downloadUrl?.(file.id, file.version),
   };
 }
 
@@ -734,7 +734,7 @@ export function projectTask(
     waitingRequest?: TaskRequestDetail;
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
-    downloadUrl?: (fileId: string) => FileRecord["download"];
+    downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
     placedNotes?: ReadonlySet<number>;
   },
 ) {
@@ -1054,7 +1054,9 @@ export function deliverableFiles(
       };
     }
     const existing = byId.get(item.id);
-    if (existing) return taskFile(existing, task, options);
+    if (existing && item.version === undefined) {
+      return taskFile(existing, task, options);
+    }
     if ("link" in item && item.link) {
       const { address, title } = item.link;
       return {
@@ -1094,7 +1096,7 @@ export function deliverableFiles(
       size: item.size ?? undefined,
       summary: item.summary ?? "",
       extracted: item.scanned,
-      download: options.downloadUrl?.(item.id),
+      download: options.downloadUrl?.(item.id, item.version),
     };
   });
 }

@@ -15,12 +15,13 @@ pub struct Model {
     pub file_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_task_result_deliverable_task_result_id_file_number_key")]
     pub file_number: i64,
+    pub file_version_number: Option<i64>,
     #[sea_orm(column_type = "Text", nullable)]
     pub tombstone_line: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub deleted_name: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub deleted_role: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub role: String,
     pub created_at: DateTimeWithTimeZone,
 }
 

@@ -27,7 +27,7 @@ use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
 use crate::problems::ApiProblem;
-use crate::tasks::{ApiAgentFileRole, TaskPath, resolve_task_write};
+use crate::tasks::{ApiAgentFileRole, ApiFileVersionState, TaskPath, resolve_task_write};
 use crate::times::api_time;
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -62,7 +62,8 @@ struct StoreAnswer {
     outcome: WriteOutcome,
     id: String,
     file: FileRef,
-    version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<u64>,
     declared_size: u64,
     received: u64,
     upload: String,
@@ -85,6 +86,9 @@ pub(super) struct FileAnswer {
     text: Option<String>,
     size: i64,
     scanned: bool,
+    version: u64,
+    hash: String,
+    state: ApiFileVersionState,
     created_at: ApiTime,
     completed_at: ApiTime,
     #[schema(value_type = String)]
@@ -139,6 +143,9 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
             text: file.text,
             size: file.size.ok_or_else(missing)?,
             scanned: file.scanned.ok_or_else(missing)?,
+            version: file.version.ok_or_else(missing)?,
+            hash: file.hash.ok_or_else(missing)?,
+            state: file.state.ok_or_else(missing)?.into(),
             created_at: api_time(file.created_at)?,
             completed_at: api_time(file.completed_at)?,
             task_id: completed.task_id,
