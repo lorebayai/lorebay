@@ -335,6 +335,7 @@ function serverConfig(
     web_process_url: `http://${options.at.webProcess}`,
     bases: { web: options.at.web },
     org,
+    audit: true,
     telemetry: { log_format: "json" },
     timers: Object.fromEntries(
       Object.entries(journeyTimers).map(([key, ms]) => [
