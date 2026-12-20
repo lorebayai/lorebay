@@ -1,6 +1,6 @@
 import "server-only";
 
-import { headers } from "next/headers";
+import { headers } from "next/headers.js";
 
 import type { Bases } from "../host";
 

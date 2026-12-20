@@ -188,7 +188,8 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     await test.step("org settings open Members, and a non-admin member sees no admin controls", async () => {
       const nsMenu = await shell.openNamespaceMenu(org.name);
       await shell.menuItem(nsMenu, `${org.name} settings`).click();
-      await signedIn.waitForURL(at(web, `${org.slug}/settings/members`).href);
+      const membersUrl = at(web, `${org.slug}/settings/members`);
+      await signedIn.waitForURL(membersUrl.href);
       await expect(
         signedIn.getByRole("heading", {
           level: 1,
@@ -228,8 +229,23 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
 
       const otherPerson = await findPerson(session, other.username);
       const otherLabel = otherPerson?.name ?? other.username;
-      await signedIn.goto(
-        at(web, `${org.slug}/settings/members/${other.username}`).href,
+      const memberUrl = at(
+        web,
+        `${org.slug}/settings/members/${encodeURIComponent(other.username)}`,
+      );
+      if (otherPerson) {
+        membersUrl.searchParams.set("q", otherPerson.name);
+        await signedIn.goto(membersUrl.href);
+        await signedIn
+          .getByRole("list", { name: "Members", exact: true })
+          .getByRole("link")
+          .and(signedIn.locator(`[data-member="${other.username}"]`))
+          .click();
+      } else {
+        await signedIn.goto(memberUrl.href);
+      }
+      await expect(signedIn).toHaveURL(
+        (url) => url.pathname === memberUrl.pathname,
       );
       await expect(
         signedIn.getByRole("heading", {

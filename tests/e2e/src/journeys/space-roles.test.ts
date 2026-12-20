@@ -260,7 +260,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         org.web ?? discovery.bases.web,
       );
       await membersPage.open(org.slug, space.slug);
-      await membersPage.openMember(sponsor.name);
+      await membersPage.openMember(member.username, sponsor.name);
       await membersPage.chooseRole(sponsor.name, "Viewer");
       await membersPage.expectViewerDialog(sponsor.name, "Reviewer", [
         "1 task canceled",
@@ -566,17 +566,17 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         org.web ?? discovery.bases.web,
       );
       await membersPage.open(org.slug, space.slug);
-      await membersPage.openMember(admin.name);
+      await membersPage.openMember(member.username, admin.name);
       await membersPage.startRemove(admin.name, spaceName);
       await membersPage.expectRemoveDialog(admin.name, "Reviewer");
       await membersPage.keepMember(admin.name);
-      await membersPage.expectMemberListed(admin.name);
+      await membersPage.expectMemberListed(member.username);
       await membersPage.startRemove(admin.name, spaceName);
       await membersPage.expectRemoveDialog(admin.name, "Reviewer");
       await membersPage.confirmRemove(admin.name);
       await membersPage.expectRemovedReceipt(admin.name, spaceName);
       await membersPage.filterFormer();
-      await membersPage.expectMemberListed(admin.name);
+      await membersPage.expectMemberListed(member.username);
       await membersPage.expectFormerAgent("Reviewer");
     } else {
       cliRecord(

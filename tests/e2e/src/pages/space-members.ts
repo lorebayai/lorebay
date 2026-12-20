@@ -28,18 +28,18 @@ export class SpaceMembersPage {
     ).toBeVisible();
   }
 
-  private memberButton(name: string): Locator {
-    return this.page.getByRole("button", {
-      name: new RegExp(`^${escapeRegExp(name)}(?:\\s|$)`, "u"),
-    });
+  private memberButton(username: string): Locator {
+    return this.page
+      .getByRole("button")
+      .and(this.page.locator(`[data-member="${username}"]`));
   }
 
-  async expectMemberListed(name: string): Promise<void> {
-    await expect(this.memberButton(name)).toBeVisible();
+  async expectMemberListed(username: string): Promise<void> {
+    await expect(this.memberButton(username)).toBeVisible();
   }
 
-  async openMember(name: string): Promise<void> {
-    await this.memberButton(name).click();
+  async openMember(username: string, name: string): Promise<void> {
+    await this.memberButton(username).click();
     await expect(
       this.page.getByRole("button", {
         name: `Actions for ${name}`,
@@ -48,8 +48,8 @@ export class SpaceMembersPage {
     ).toBeVisible();
   }
 
-  async expectMemberClosedOpen(name: string): Promise<void> {
-    await this.memberButton(name).click();
+  async expectMemberClosedOpen(username: string, name: string): Promise<void> {
+    await this.memberButton(username).click();
     await expect(
       this.page.getByRole("combobox", {
         name: `Role for ${name}`,
@@ -116,7 +116,11 @@ export class SpaceMembersPage {
 
   async expectFormerAgent(name: string): Promise<void> {
     await expect(
-      this.memberButton(name).filter({ hasText: "Former" }),
+      this.page
+        .getByRole("button", {
+          name: new RegExp(`^${escapeRegExp(name)}(?:\\s|$)`, "u"),
+        })
+        .filter({ hasText: "Former" }),
     ).toBeVisible();
   }
 

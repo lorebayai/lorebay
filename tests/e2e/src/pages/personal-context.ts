@@ -32,17 +32,19 @@ export class PersonalContextPage {
       name: "Personal context",
       exact: true,
     });
-    if (await direct.isVisible()) {
-      await direct.click();
-    } else {
-      await this.page
-        .getByRole("button", { name: "More for Knowledge", exact: true })
-        .click();
-      await this.page
-        .getByRole("menuitem", { name: "Personal context", exact: true })
-        .click();
-    }
+    const overflow = this.page.getByRole("button", {
+      name: "More for Knowledge",
+      exact: true,
+    });
+    await direct.or(overflow).filter({ visible: true }).first().click();
+
     const panel = this.panel();
+    const item = this.page.getByRole("menuitem", {
+      name: "Personal context",
+      exact: true,
+    });
+    await expect(panel.or(item)).toBeVisible();
+    if (await item.isVisible()) await item.click();
     await expect(panel).toBeVisible();
     return panel;
   }

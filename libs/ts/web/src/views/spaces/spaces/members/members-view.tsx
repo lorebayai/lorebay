@@ -790,6 +790,7 @@ function Roster({
                 {includePerson && (
                   <Row
                     title={person.name}
+                    data-member={person.username}
                     leading={<Face name={person.name} />}
                     reason={person.workSummary}
                     role={

@@ -168,6 +168,7 @@ type RowProps = {
   keepEnd?: boolean;
   wrapReason?: boolean;
   openLabel?: string;
+  "data-member"?: string;
 };
 
 export function Row(props: RowProps) {
@@ -197,6 +198,7 @@ function RowRecord({
   keepEnd,
   wrapReason,
   openLabel,
+  "data-member": member,
   attachment,
 }: RowProps & { attachment?: boolean }) {
   const marker = status && <Dot word={status} tone={tone} age={age} />;
@@ -231,6 +233,7 @@ function RowRecord({
     className: css.rowButton,
     "aria-current": selected || undefined,
     "aria-label": openLabel,
+    "data-member": member,
     title: typeof title === "string" ? title : undefined,
   };
   return (
