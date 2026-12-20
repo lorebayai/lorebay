@@ -54,6 +54,12 @@ export class KnowledgePage {
     await this.page.goto(url.href);
   }
 
+  async expectEntryText(text: string): Promise<void> {
+    await expect(
+      this.page.getByRole("article").getByText(text, { exact: true }),
+    ).toBeVisible();
+  }
+
   async openEntryAction(entryName: string, action: string): Promise<void> {
     await this.page
       .getByRole("button", { name: `More for ${entryName}`, exact: true })
