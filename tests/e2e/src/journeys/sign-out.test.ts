@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { isSignInFor } from "../address";
 import { cliFor, logIn } from "../cli";
-import { cliSetup, test } from "../fixtures";
+import { cliSetup, expect, test } from "../fixtures";
 import {
   agentNeeds,
   browserSignInNeeds,
@@ -49,6 +49,8 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
   await new SignInPage(page, web).signIn(loginOf(person), person.password);
   const context = page.context();
   const thisBrowserBefore = await openContext(await context.storageState());
+  const { deviceCookie, isSessionCookie, tenantCookie } =
+    await import("@lorebay/web/conformance");
   // The start page can still redirect after sign-in, so open the Inbox in another tab.
   const inboxTab = await context.newPage();
 
@@ -56,6 +58,10 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
     test.step("signing out from the avatar menu ends this browser's sign-in", async () => {
       await openInbox(inboxTab, web, org.slug, org.name);
       await new Shell(inboxTab, web).signOut();
+      const names = (await context.cookies(web)).map(({ name }) => name);
+      expect(names.filter(isSessionCookie)).toEqual([]);
+      expect(names).not.toContain(tenantCookie);
+      expect(names).toContain(deviceCookie);
       await inboxTab.goto(inbox.href);
       await inboxTab.waitForURL((url) => isSignInFor(url, web, inbox));
     });

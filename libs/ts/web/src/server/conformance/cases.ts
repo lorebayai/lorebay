@@ -86,7 +86,10 @@ export function checkClears(
       "The browser keeps its device identity.",
     );
     checkCookieAttributes(cookie);
-    check(cookie.maxAge === 0, "The browser must expire the cleared cookie.");
+    check(
+      cookie.maxAge === 0 && cookie.value === "",
+      "An expired cookie must carry no session data.",
+    );
     cleared.add(cookie.name);
   }
 

@@ -13,6 +13,7 @@ import {
   documentAddress,
   endReplacedSession,
   localAuthDestination,
+  mergeCookieChanges,
   returnAddress,
 } from "../auth/auth-action";
 import { privateHeaders, readFailure } from "./response";
@@ -44,7 +45,10 @@ export async function GET(request: Request): Promise<Response> {
       });
     }
 
-    if (result.kind === "signed_in") await endReplacedSession(snapshot);
+    const replaced =
+      result.kind === "signed_in"
+        ? await endReplacedSession(snapshot)
+        : undefined;
 
     const continuation =
       result.kind === "next_page" &&
@@ -58,9 +62,8 @@ export async function GET(request: Request): Promise<Response> {
     const response = NextResponse.redirect(target, { status: 303 });
     for (const [name, value] of Object.entries(result.changes?.headers ?? {}))
       response.headers.set(name, value);
-    for (const cookie of result.changes?.cookies ?? [])
+    for (const cookie of mergeCookieChanges(replaced, result.changes, change))
       response.cookies.set(cookie);
-    if (change) response.cookies.set(change);
     if (result.kind === "signed_in")
       response.cookies.set(clearFreshChallenge());
     response.headers.set("Location", target.href);

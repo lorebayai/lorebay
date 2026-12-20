@@ -1,7 +1,9 @@
 import "server-only";
 
 import {
+  deviceCookie,
   sessionCookie,
+  tenantCookie,
   type SessionCookies,
   type WebSession,
 } from "../session-cookie";
@@ -29,6 +31,20 @@ async function refresh(adapter: WebSession, cookies: SessionCookies) {
     "An expiring session needs a fresh token.",
   );
   return result;
+}
+
+function splitSessionChunks(value: string, count: number): SessionCookies {
+  check(
+    value.length >= count,
+    "The session fixture needs enough bytes to span every required chunk.",
+  );
+  const chunks: Record<string, string> = {};
+  for (let index = 0; index < count; index++) {
+    const start = Math.floor((index * value.length) / count);
+    const end = Math.floor(((index + 1) * value.length) / count);
+    chunks[`${sessionCookie}.${String(index)}`] = value.slice(start, end);
+  }
+  return chunks;
 }
 
 /** Checks session reads, renewal, browser cookie attributes and expiry. */
@@ -113,27 +129,61 @@ export function webSessionCases(
       name: "expires all session cookies and keeps the device",
       async run() {
         const signedIn = await h.signedIn();
-        const signedInNames = Object.keys(signedIn);
+        const signedInChunks = Object.entries(signedIn).filter(([name]) =>
+          isSessionCookie(name),
+        );
         check(
-          !signedInNames.includes(sessionCookie) &&
-            signedInNames.some(isSessionCookie),
+          !Object.hasOwn(signedIn, sessionCookie) && signedInChunks.length > 0,
           "The signed-in fixture must exercise numbered session chunks.",
+        );
+        const value = signedInChunks
+          .toSorted(
+            ([left], [right]) =>
+              Number(left.slice(sessionCookie.length + 1)) -
+              Number(right.slice(sessionCookie.length + 1)),
+          )
+          .map(([, chunk]) => chunk)
+          .join("");
+        const sevenChunks = splitSessionChunks(value, 7);
+        const gappedChunks = Object.fromEntries(
+          Object.entries(sevenChunks).filter(
+            ([name]) =>
+              name === `${sessionCookie}.0` || name === `${sessionCookie}.6`,
+          ),
         );
 
         const ended = await h.ended();
         const expiring = await h.expiring();
-        const fixtureNames = [
-          ...signedInNames,
-          ...Object.keys(ended),
-          ...Object.keys(expiring),
-        ];
         const renewed = await refresh(h.adapter, expiring);
-        const names = [
-          ...fixtureNames,
-          ...renewed.changes.cookies.map(({ name }) => name),
-        ].filter(isSessionCookie);
-
-        checkClears(h.adapter.clear().cookies, names);
+        const liveRenewed = Object.fromEntries(
+          renewed.changes.cookies
+            .filter(({ maxAge }) => maxAge > 0)
+            .map(({ name, value }) => [name, value]),
+        );
+        const withoutSession = {
+          [deviceCookie]:
+            signedIn[deviceCookie] ??
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          [tenantCookie]: "00000000-0000-4000-8000-000000000001",
+        };
+        for (const cookies of [
+          {
+            ...withoutSession,
+            ...signedIn,
+            ...ended,
+            ...expiring,
+            ...liveRenewed,
+          },
+          { ...withoutSession, ...sevenChunks },
+          { ...withoutSession, ...gappedChunks },
+          withoutSession,
+        ]) {
+          const names = Object.keys(cookies).filter(isSessionCookie);
+          checkClears(h.adapter.clear(cookies).cookies, [
+            ...names,
+            tenantCookie,
+          ]);
+        }
       },
     },
   ];
