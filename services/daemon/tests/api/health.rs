@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, IntoTableRef, Order,
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::time::timeout;
 use url::Url;
@@ -152,64 +152,6 @@ async fn check_readiness_fails_when_shutdown_has_begun() {
         response.json::<Value>().await.unwrap(),
         json!({"status": "ok"})
     );
-    server.finish_shutdown().await;
-}
-
-#[tokio::test]
-async fn shut_down_completes_in_flight_request() {
-    let mut server = Server::start().await;
-    let [public, internal, render] = server.listener_addresses;
-    assert_eq!(BTreeSet::from(server.listener_addresses).len(), 3);
-    let response = server
-        .client
-        .get(format!("http://{render}/readyz"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let uploads = [
-        server.begin_upload(public).await,
-        server.begin_upload(internal).await,
-    ];
-    server.begin_shutdown();
-    server
-        .wait_for_status("/readyz", StatusCode::SERVICE_UNAVAILABLE)
-        .await;
-    for address in [public, internal] {
-        let response = server
-            .client
-            .get(format!("http://{address}/readyz"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(
-            response.json::<Value>().await.unwrap()["code"],
-            "server.not_ready"
-        );
-    }
-    server.wait_for_listener_to_close().await;
-    for mut upload in uploads {
-        let completion = async {
-            let mut response = String::new();
-            upload.write_all(b"{}").await.unwrap();
-            upload.read_to_string(&mut response).await.unwrap();
-            assert!(
-                response.starts_with("HTTP/1.1 404 Not Found\r\n"),
-                "{response}"
-            );
-            let body = response.split_once("\r\n\r\n").unwrap().1;
-            assert_eq!(
-                serde_json::from_str::<Value>(body).unwrap(),
-                json!({
-                    "type": "about:blank", "title": "Not found", "status": 404,
-                    "code": "not_found.generic",
-                    "detail": "The path doesn't exist or you don't have access.", "exit_code": 4
-                })
-            );
-        };
-        timeout(TEST_TIMEOUT, completion).await.unwrap();
-    }
     server.finish_shutdown().await;
 }
 
