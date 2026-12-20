@@ -9,6 +9,7 @@ member
 moment_fact
 moment_fact_scope
 parked_event
+short_link
 space
 space_agent_approval
 space_agent_delivery

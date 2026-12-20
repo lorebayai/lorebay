@@ -11,6 +11,7 @@ pub mod member;
 pub mod moment_fact;
 pub mod moment_fact_scope;
 pub mod parked_event;
+pub mod short_link;
 pub mod space;
 pub mod space_agent_approval;
 pub mod space_agent_delivery;

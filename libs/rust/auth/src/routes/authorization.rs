@@ -5,7 +5,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::{VendorMark, read_namespace};
+use lorebay_core::{
+    Caller, FoundLink, LinkKind, SpaceError, TenantError, VendorMark, find_link, read_namespace,
+    read_space_link, short_link_address, space_address, valid_link_token,
+};
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
 use lorebay_problem::ProblemDocument;
@@ -20,7 +23,7 @@ use uuid::Uuid;
 
 use crate::AuthState;
 use crate::caller::PersonAccount;
-use crate::domain::access::linked_person;
+use crate::domain::access::{linked_person, person_in_tenant};
 use crate::domain::authorization::{
     self, AuthorizationDecision, AuthorizationError, AuthorizationInput, CLI_CLIENT_ID,
     SignInRequestDetails,
@@ -595,20 +598,48 @@ fn hand_off_details(
     }
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/links/{token}",operation_id="get_link",params(("namespace"=String,Path),("token"=String,Path)),responses((status=200,body=Object)),extensions(("x-internal" = json!(true))))]
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/links/{token}",
+    operation_id = "get_link",
+    params(("namespace" = String, Path), ("token" = String, Path)),
+    responses(
+        (status = 200, body = Object),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+    ),
+)]
 pub(crate) async fn get_link(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
-    Path((namespace, token)): Path<(String, String)>,
+    path: Result<Path<(String, String)>, PathRejection>,
 ) -> Result<Response, AuthProblem> {
-    if !named_agents::valid_hand_off_token(&token) {
+    let Path((namespace, token)) = path.map_err(|_| not_found_problem())?;
+    if !valid_link_token(&token) {
         return Err(not_found_problem().into());
     }
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
-    let row = named_agents::resolve_hand_off(&state, &caller, &token)
+    match find_link(state.database.connection(), &token)
+        .await
+        .map_err(|error| internal_problem(&error, "short link read"))?
+    {
+        Some(FoundLink::ConsentHandOff) => hand_off_link(&state, &caller, &token, &tenant.id).await,
+        Some(FoundLink::Space { tenant_id }) => {
+            space_link(&state, &caller, &token, &tenant_id).await
+        }
+        None => Err(not_found_problem().into()),
+    }
+}
+
+async fn hand_off_link(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    token: &str,
+    tenant_id: &str,
+) -> Result<Response, AuthProblem> {
+    let row = named_agents::resolve_hand_off(state, caller, token)
         .await
         .map_err(super::agents::named_problem)?;
-    if row.tenant_id.to_string() != tenant.id {
+    if row.tenant_id.to_string() != tenant_id {
         return Err(not_found_problem().into());
     }
     Ok((
@@ -616,4 +647,56 @@ pub(crate) async fn get_link(
         Json(serde_json::json!({"kind":"consent_hand_off","request":row.id})),
     )
         .into_response())
+}
+
+async fn space_link(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    token: &str,
+    tenant_id: &str,
+) -> Result<Response, AuthProblem> {
+    let reader = link_reader(state, caller, tenant_id)
+        .await?
+        .ok_or_else(not_found_problem)?;
+    let space = read_space_link(&state.library, &reader, token)
+        .await
+        .map_err(|error| match error {
+            SpaceError::Access(_) | SpaceError::Tenant(TenantError::NotFound) => {
+                AuthProblem::from(not_found_problem())
+            }
+            other => other.into(),
+        })?;
+    let web = &state.library.settings().web_base;
+    Ok((
+        no_store_headers(),
+        Json(serde_json::json!({
+            "kind": "space",
+            "id": space.id,
+            "short_link": short_link_address(web, LinkKind::Space, token),
+            "address": space_address(web, &space.namespace.slug, &space.slug),
+            "namespace": space.namespace,
+            "space": {"id": space.id, "slug": space.slug, "name": space.name},
+            "notice": null,
+        })),
+    )
+        .into_response())
+}
+
+async fn link_reader(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    tenant_id: &str,
+) -> Result<Option<Caller>, AuthProblem> {
+    let reader = caller.library_caller();
+    if reader.tenant_id == tenant_id {
+        return Ok(Some(reader));
+    }
+    let Ok(person) = caller.web_session(&state.bases.web) else {
+        return Ok(None);
+    };
+    Ok(
+        person_in_tenant(state.database.connection(), person, tenant_id)
+            .await?
+            .map(|person| VerifiedCaller::Person(person).library_caller()),
+    )
 }

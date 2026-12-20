@@ -272,9 +272,8 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/me/setup-links/by-code"
         | "/v1/me/username/accept" => &["sign_in"],
         "/v1/me/device-requests/{user_code}" => &["cli_sign_in"],
-        "/v1/me/sign-in-requests/authorize"
-        | "/v1/me/sign-in-requests/{request}"
-        | "/v1/namespaces/{namespace}/links/{token}" => &["oauth"],
+        "/v1/namespaces/{namespace}/links/{token}" => &["web_api", "short_links"],
+        "/v1/me/sign-in-requests/authorize" | "/v1/me/sign-in-requests/{request}" => &["oauth"],
         "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],
         "/v1/namespaces/{namespace}/audit-events" => &["web_api", "audit_log"],
         "/v1/namespaces/{namespace}/inbox"

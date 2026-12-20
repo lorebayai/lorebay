@@ -55,6 +55,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("me_tab"), true),
     (Surface("live"), true),
     (Surface("presence"), true),
+    (Surface("short_links"), true),
     (Surface("focused_view"), true),
     (Surface("namespace_page"), true),
     (Surface("namespace_settings"), true),

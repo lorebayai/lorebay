@@ -1164,6 +1164,7 @@ fn expected_space(
         "namespace": created["namespace"],
         "name": name,
         "about": about,
+        "short_link": created["short_link"],
         "role": role,
         "caller_person": caller_person,
         "agent_ok": false,

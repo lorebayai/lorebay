@@ -16,7 +16,7 @@ use crate::repository::{
 use crate::{
     ActorChannel, Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, Limit,
     LimitSubject, OrgRole, PersonAddVia, Preview, SpaceAccessError, StoreAsk, TenantKind, WriteAsk,
-    WriteOperation,
+    WriteOperation, valid_link_token,
 };
 
 /// Allows or refuses each call before Core locks a row.
@@ -88,6 +88,8 @@ pub enum CallTarget<'a> {
     None,
     /// An object a space holds, by its kind and ID, where the call names no space.
     Object(TargetKind, &'a str),
+    /// A short link's token, for get_link.
+    ShortLink(&'a str),
     /// A space by its slug or ID, as the call names it; a call that names a space and an object in it targets the space.
     Space(&'a str),
 }
@@ -362,6 +364,17 @@ pub(crate) async fn target_space_row(
     let tenant = caller.tenant_id.as_str();
     let space_id = match target {
         CallTarget::None => None,
+        CallTarget::ShortLink(token) => {
+            if !valid_link_token(token) {
+                return Ok(None);
+            }
+            return Ok(SpaceRepository::builder()
+                .connection(transaction)
+                .build()
+                .by_link_token(token)
+                .await?
+                .filter(|found| Some(found.tenant_id) == stored_id(tenant)));
+        }
         CallTarget::Space(space) | CallTarget::AgentJoin { space, .. } => {
             // Postgres rejects NUL in text parameters; a malformed space target answers none.
             if space.contains('\0') {
@@ -373,40 +386,9 @@ pub(crate) async fn target_space_row(
                 Err(error) => Err(error.into()),
             };
         }
-        CallTarget::Object(TargetKind::File, id) => {
-            AgentFileRepository::builder()
-                .connection(transaction)
-                .build()
-                .space_of(tenant, id)
-                .await?
+        CallTarget::Object(kind, id) => {
+            target_object_space_id(transaction, tenant, kind, id).await?
         }
-        CallTarget::Object(TargetKind::KnowledgeEntry, id) => {
-            KnowledgeRepository::builder()
-                .connection(transaction)
-                .build()
-                .space_of(tenant, id)
-                .await?
-        }
-        CallTarget::Object(TargetKind::KnowledgeProposal, id) => {
-            KnowledgeProposalRepository::builder()
-                .connection(transaction)
-                .build()
-                .space_of(tenant, id)
-                .await?
-        }
-        CallTarget::Object(TargetKind::Request, id) => {
-            PersonRequestRepository::builder()
-                .connection(transaction)
-                .build()
-                .space_of(tenant, id)
-                .await?
-        }
-        CallTarget::Object(TargetKind::Task, id) => TaskRepository::builder()
-            .connection(transaction)
-            .build()
-            .by_random_id(id)
-            .await?
-            .map(|task| task.space_id),
     };
     let Some(space_id) = space_id else {
         return Ok(None);
@@ -416,5 +398,49 @@ pub(crate) async fn target_space_row(
         .build()
         .by_id(&space_id.to_string())
         .await?
-        .filter(|found| Some(found.tenant_id) == stored_id(&caller.tenant_id)))
+        .filter(|found| Some(found.tenant_id) == stored_id(tenant)))
+}
+
+async fn target_object_space_id(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    kind: TargetKind,
+    id: &str,
+) -> Result<Option<Uuid>> {
+    Ok(match kind {
+        TargetKind::File => {
+            AgentFileRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(tenant, id)
+                .await?
+        }
+        TargetKind::KnowledgeEntry => {
+            KnowledgeRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(tenant, id)
+                .await?
+        }
+        TargetKind::KnowledgeProposal => {
+            KnowledgeProposalRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(tenant, id)
+                .await?
+        }
+        TargetKind::Request => {
+            PersonRequestRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(tenant, id)
+                .await?
+        }
+        TargetKind::Task => TaskRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_random_id(id)
+            .await?
+            .map(|task| task.space_id),
+    })
 }

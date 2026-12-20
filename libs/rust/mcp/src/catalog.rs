@@ -252,7 +252,7 @@ fn list_arrivals() -> (ToolName, Tool) {
 fn get_space() -> (ToolName, Tool) {
     tool(
         ToolName::GetSpace,
-        "Read a space by space_id with your role, caller_person, caller_person_id and counts.",
+        "Read a space by space_id with your role, caller_person, caller_person_id, counts and short_link.",
         json!({"space_id":space_id()}),
         &["space_id"],
         true,

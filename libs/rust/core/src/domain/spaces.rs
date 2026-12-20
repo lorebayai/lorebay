@@ -16,6 +16,7 @@ use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
 use super::people::people_names;
+use super::short_links::{LinkKind, reserve_link_token, short_link_address};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
     check_space, roles_in_spaces,
@@ -35,8 +36,8 @@ use crate::repository::{
     SpaceSlugRepository, TaskRepository, TenantRepository,
 };
 use crate::{
-    CallContext, CallTarget, Caller, LibraryState, Membership, MembershipPage, MembershipPosition,
-    OperationHandle, Write, WriteOperation, read_memberships, space_of_target,
+    CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
+    MembershipPosition, OperationHandle, Write, WriteOperation, read_memberships, space_of_target,
 };
 
 pub const SPACE_NAME_MAX_CHARS: usize = 100;
@@ -192,6 +193,7 @@ pub struct Space {
     pub namespace: SpaceNamespace,
     pub name: String,
     pub about: Option<String>,
+    pub short_link: Option<String>,
     pub role: SpaceRole,
     pub caller_person: String,
     pub agent_ok: bool,
@@ -202,11 +204,19 @@ pub struct Space {
 
 pub(crate) async fn build_space(
     transaction: &DatabaseTransaction,
+    settings: &LibrarySettings,
     tenant_id: &str,
     authorized: AuthorizedSpace,
     caller_person: String,
 ) -> Result<Space, SpaceError> {
-    let mut spaces = build_spaces(transaction, tenant_id, vec![authorized], &caller_person).await?;
+    let mut spaces = build_spaces(
+        transaction,
+        settings,
+        tenant_id,
+        vec![authorized],
+        &caller_person,
+    )
+    .await?;
     spaces
         .pop()
         .ok_or_else(|| SpaceAccessError::NotFound.into())
@@ -214,6 +224,7 @@ pub(crate) async fn build_space(
 
 async fn build_spaces(
     transaction: &DatabaseTransaction,
+    settings: &LibrarySettings,
     tenant_id: &str,
     items: Vec<AuthorizedSpace>,
     caller_person: &str,
@@ -241,6 +252,13 @@ async fn build_spaces(
                 namespace: namespace.clone(),
                 name: authorized.space.name,
                 about: authorized.space.about,
+                short_link: settings.short_links_released.then(|| {
+                    short_link_address(
+                        &settings.web_base,
+                        LinkKind::Space,
+                        &authorized.space.link_token,
+                    )
+                }),
                 role: authorized.role,
                 caller_person: caller_person.to_owned(),
                 agent_ok: authorized.space.agent_ok,
@@ -375,6 +393,7 @@ pub async fn create_space(
     let (authorized, caller_person, reference) = create_begun_space(write, caller, input).await?;
     let space = build_space(
         write.transaction(),
+        write.state().settings(),
         &caller.tenant_id,
         authorized,
         caller_person,
@@ -552,6 +571,7 @@ async fn space_page_in(
     };
     let items = build_spaces(
         handle.transaction(),
+        state.settings(),
         &caller.tenant_id,
         spaces,
         &caller_person,
@@ -667,6 +687,7 @@ pub async fn read_space(
                 let caller_person = name_for(handle, caller).await?;
                 build_space(
                     handle.transaction(),
+                    state.settings(),
                     &caller.tenant_id,
                     authorized,
                     caller_person,
@@ -703,6 +724,7 @@ pub async fn change_space(
         write.finish_without_record();
         return build_space(
             write.transaction(),
+            write.state().settings(),
             &caller.tenant_id,
             locked,
             caller_person,
@@ -712,6 +734,7 @@ pub async fn change_space(
     let updated = persist_space_change(write, caller, model, locked, new_slug).await?;
     build_space(
         write.transaction(),
+        write.state().settings(),
         &caller.tenant_id,
         updated,
         caller_person,
@@ -910,7 +933,10 @@ async fn lock_space(
 const CURSOR_VERSION: u16 = 2;
 const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
-async fn name_for(handle: OperationHandle<'_>, caller: &Caller) -> Result<String, SpaceError> {
+pub(super) async fn name_for(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+) -> Result<String, SpaceError> {
     let person_id = caller.person_id().to_owned();
     people_names(
         handle.transaction(),
@@ -928,6 +954,7 @@ async fn insert_space(
     input: &NewSpace,
     now: i64,
 ) -> Result<space::Model, SpaceError> {
+    let link_token = reserve_link_token(write.transaction(), LinkKind::Space).await?;
     Ok(SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -936,6 +963,7 @@ async fn insert_space(
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             name: Set(input.name.clone()),
             about: Set(None),
+            link_token: Set(link_token),
             join_code: Set(Uuid::now_v7().simple().to_string()),
             agent_ok: Set(input.agent_ok),
             agent_role: Set(input.agent_role.as_str().to_owned()),
@@ -1065,7 +1093,6 @@ pub struct CreatedAgentSpace {
     #[serde(flatten)]
     pub space: Space,
     pub address: String,
-    pub short_link: Option<String>,
 }
 
 pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
@@ -1084,6 +1111,7 @@ pub async fn create_begun_space_for_agent(
         .map_err(anyhow::Error::from)?;
     let space = build_space(
         write.transaction(),
+        write.state().settings(),
         &caller.tenant_id,
         authorized,
         caller_person,
@@ -1095,7 +1123,6 @@ pub async fn create_begun_space_for_agent(
             &space.namespace.slug,
             &space.slug,
         ),
-        short_link: None,
         space,
     })
 }

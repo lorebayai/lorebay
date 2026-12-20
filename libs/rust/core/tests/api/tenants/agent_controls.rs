@@ -622,7 +622,13 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
     )
     .await?;
     assert_eq!(created.space.role, lorebay_core::SpaceRole::Contributor);
-    assert!(created.short_link.is_none());
+    assert!(
+        created
+            .space
+            .short_link
+            .as_deref()
+            .is_some_and(|link| link.contains("/s/"))
+    );
     assert_eq!(
         lorebay_core::read_space(state, &fixture.person, &created.space.id)
             .await?

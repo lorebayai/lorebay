@@ -147,7 +147,7 @@ where
         .layer(idempotency_layer())
 }
 
-/// The link read, a command's route that Hosts mount apart from the consent reads.
+/// The link read, `get_link`, which Hosts mount on the Web API.
 pub fn link_routes<S>() -> Router<S>
 where
     AuthState: FromRef<S>,

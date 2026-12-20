@@ -60,6 +60,8 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 
 Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and
 re-export `/web/me-tab` (`me-tab` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`).
+Hosts re-export `space-link` at `/s/<token>` to open a space's current address
+under the signed-in reader's access.
 
 ## Configuration
 

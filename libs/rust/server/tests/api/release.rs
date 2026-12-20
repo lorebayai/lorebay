@@ -328,7 +328,7 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
 pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
     sign_in sign_up recovery social_sign_in second_step sign_in_security
     profile notifications unsubscribe inbox me_tab
-    live presence focused_view namespace_page namespace_settings members audit_log my_agents
+    live presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings personal_spaces";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "personal_spaces";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
@@ -337,7 +337,7 @@ const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     previews rich_previews seen_state knowledge_search file_search space_looks
     knowledge_view library_view web_uploads trim figures
     home feed activity overview live_view goal_page goals_timeline goal_check_forms
-    copy_done_condition achievement_requests template_suggestions short_links step_up
+    copy_done_condition achievement_requests template_suggestions step_up
     mutes space_order admin_links search_by_key search_by_name tokens server_settings
     suggestions comments pins board goal_map returned_failed target_readings opened_signal";
 
@@ -1625,7 +1625,7 @@ get /v1/namespaces/{namespace}/inbox web_api,inbox public
 get /v1/namespaces/{namespace}/inbox/counts web_api,inbox internal-only
 post /v1/namespaces/{namespace}/inbox/mark-read web_api,inbox internal-only
 get /v1/namespaces/{namespace}/inbox/{update} web_api,inbox public
-get /v1/namespaces/{namespace}/links/{token} oauth internal-only
+get /v1/namespaces/{namespace}/links/{token} web_api,short_links public
 get /v1/namespaces/{namespace}/people web_api public
 post /v1/namespaces/{namespace}/people web_api internal
 delete /v1/namespaces/{namespace}/people/{person} web_api public

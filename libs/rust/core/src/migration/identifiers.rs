@@ -234,6 +234,13 @@ pub(super) enum SpaceKnowledgeProposal {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum ShortLink {
+    Kind,
+    Table,
+    Token,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum Space {
     About,
     AgentOk,
@@ -241,6 +248,7 @@ pub(super) enum Space {
     CreatedAt,
     Id,
     JoinCode,
+    LinkToken,
     Name,
     NextAgentFileNumber,
     NextKnowledgeNumber,

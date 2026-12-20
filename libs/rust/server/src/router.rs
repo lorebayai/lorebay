@@ -346,6 +346,12 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut routes = lorebay_auth::routes()
         .merge(lorebay_web_api::routes())
+        .merge(gate(
+            lorebay_auth::link_routes(),
+            state,
+            Surface("short_links"),
+            Some(WEB_API_SURFACE),
+        ))
         .merge(file_routes())
         .merge(previews::operation_routes(state))
         .merge(gate(
@@ -479,7 +485,7 @@ fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
     router.merge(health::routes(ready).method_not_allowed_fallback(fallback::method_not_allowed))
 }
 
-// Only the web calls these routes, so their problems carry no `exit_code`; the link read is a command's.
+// Only the web calls these routes, so their problems carry no `exit_code`.
 fn internal_auth_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route(
@@ -518,15 +524,6 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
                 Surface("oauth"),
                 Some(WEB_API_SURFACE),
             )),
-        ))
-        .merge(Router::new().nest(
-            "/v1",
-            gate(
-                lorebay_auth::link_routes(),
-                state,
-                Surface("oauth"),
-                Some(WEB_API_SURFACE),
-            ),
         ))
         .route(
             "/v1/namespaces/{namespace}/sign-ins",
