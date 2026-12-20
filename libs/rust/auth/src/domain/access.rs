@@ -7,7 +7,7 @@ use lorebay_core::{
     require_live_tenant, tenants_by_id,
 };
 use lorebay_types::{Clock, unix_millis};
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -566,6 +566,29 @@ pub(crate) async fn linked_person(
 ) -> Result<Option<Person>, TenantError> {
     let link = person_link(connection, account, tenant).await?;
     active_linked_person(connection, tenant, link).await
+}
+
+pub(crate) async fn person_in_tenant(
+    connection: &DatabaseConnection,
+    person: &PersonCaller,
+    tenant: &str,
+) -> Result<Option<PersonCaller>, AccessError> {
+    let transaction = lorebay_database::begin_read(connection).await?;
+    let tenant_kind = tenant_kind(&transaction, tenant).await?;
+    let account_id = require_stored_id(&person.account_id)?;
+    let linked = match linked_caller_person(&transaction, account_id, tenant, tenant_kind).await {
+        Ok(linked) => linked,
+        Err(AccessError::Tenant(TenantError::NotFound)) => None,
+        Err(error) => return Err(error),
+    };
+    transaction.commit().await?;
+    Ok(linked.map(|(linked, org_role)| PersonCaller {
+        tenant_id: tenant.to_owned(),
+        person_id: linked.id,
+        tenant_kind,
+        org_role,
+        ..person.clone()
+    }))
 }
 
 pub(super) async fn linked_caller_person(

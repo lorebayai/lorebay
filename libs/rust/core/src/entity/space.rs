@@ -17,6 +17,8 @@ pub struct Model {
     pub name: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub about: Option<String>,
+    #[sea_orm(column_type = "Text", unique)]
+    pub link_token: String,
     #[sea_orm(column_type = "Text")]
     pub join_code: String,
     pub agent_ok: bool,

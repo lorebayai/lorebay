@@ -1,5 +1,8 @@
 use uuid::Uuid;
 
+pub(crate) const CROCKFORD_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+pub(crate) const LINK_TOKEN_LENGTH: usize = 8;
+
 /// The UUID in a task ID; `None` when the ID is malformed.
 pub fn decode_task_id(id: &str) -> Option<Uuid> {
     if id.len() != TASK_ID_CHARS || id.as_bytes()[0] >= b'8' {
@@ -36,6 +39,15 @@ pub(crate) fn random_task_id() -> Result<Uuid, getrandom::Error> {
     Ok(Uuid::from_bytes(bytes))
 }
 
-const CROCKFORD_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+pub(crate) fn random_link_token() -> Result<String, getrandom::Error> {
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes[3..])?;
+    let value = u64::from_be_bytes(bytes);
+    Ok((0..LINK_TOKEN_LENGTH)
+        .rev()
+        .map(|digit| char::from(CROCKFORD_ALPHABET[((value >> (digit * 5)) & 31) as usize]))
+        .collect())
+}
+
 const RANDOM_ID_BYTES: usize = 16;
 const TASK_ID_CHARS: usize = 26;

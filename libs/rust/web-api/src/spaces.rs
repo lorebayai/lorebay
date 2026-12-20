@@ -114,6 +114,9 @@ pub(crate) struct SpaceResponse {
     /// The About line, at most 120 characters, or null.
     #[schema(required = true)]
     about: Option<String>,
+    /// The space's short link, `/s/<token>` under the web base, or null where short links aren't released.
+    #[schema(required = true)]
+    short_link: Option<String>,
     /// `owner`, `admin`, `contributor` or `viewer`.
     role: &'static str,
     caller_person: String,
@@ -138,6 +141,7 @@ impl TryFrom<Space> for SpaceResponse {
             )
             .name(space.name)
             .about(space.about)
+            .short_link(space.short_link)
             .role(space.role.as_str())
             .caller_person(space.caller_person)
             .agent_ok(space.agent_ok)

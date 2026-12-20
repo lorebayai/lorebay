@@ -1,1 +1,1 @@
-export { default } from "@lorebay/web/next/pages/link-notice";
+export { default } from "@lorebay/web/next/pages/space-link";

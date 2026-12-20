@@ -2,16 +2,15 @@ use std::fmt::{self, Debug, Formatter};
 use std::slice::from_ref;
 use std::time::SystemTime;
 
-use aws_lc_rs::rand;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
     CallTarget, Caller, CallerError, CreatedAgentSpace, DeliveryAgentCheck, DeliveryAgentSource,
-    DeliveryError, DeliveryMode, DeliveryRequest, NamespaceTaskSummary, NewSpace,
+    DeliveryError, DeliveryMode, DeliveryRequest, LinkKind, NamespaceTaskSummary, NewSpace,
     PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery, SessionSponsor,
     SessionStart, SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError,
     VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
     create_begun_space_for_agent, deliver_session, is_host_declined_agent, read_space,
-    rename_agent_memberships, space_address, space_for_join,
+    rename_agent_memberships, reserve_link_token, space_address, space_for_join, valid_link_token,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -937,7 +936,6 @@ async fn replay_created_space(
                 &space.namespace.slug,
                 &space.slug,
             ),
-            short_link: None,
             space,
         },
         fresh_caller,
@@ -1138,11 +1136,6 @@ pub(super) async fn live_agent_in_connection(
     Ok(agent)
 }
 
-pub(crate) fn valid_hand_off_token(value: &str) -> bool {
-    value.len() == HAND_OFF_TOKEN_LENGTH
-        && value.bytes().all(|byte| HAND_OFF_ALPHABET.contains(&byte))
-}
-
 pub(crate) async fn resolve_hand_off(
     state: &AuthState,
     caller: &VerifiedCaller,
@@ -1170,7 +1163,7 @@ async fn find_hand_off(
         .build();
     let row = if let Ok(id) = Uuid::parse_str(token) {
         repo.by_id(id).await?
-    } else if valid_hand_off_token(token) {
+    } else if valid_link_token(token) {
         repo.by_token(token).await?
     } else {
         return Err(NamedAgentError::NotFound);
@@ -1749,10 +1742,7 @@ pub(crate) async fn disconnect_agent_keyed(
     .await
 }
 
-const HAND_OFF_ALLOCATION_ATTEMPTS: usize = 4;
-const HAND_OFF_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 const HAND_OFF_LIFETIME_MILLIS: i64 = 600_000;
-const HAND_OFF_TOKEN_LENGTH: usize = 8;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -2825,57 +2815,36 @@ async fn hand_off(
     let JoinIntent { input, now, .. } = intent;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let space = space_for_join(write.transaction(), &library_caller, &input.join_code).await?;
-    let mut bytes = [0u8; 5];
-    for _ in 0..HAND_OFF_ALLOCATION_ATTEMPTS {
-        rand::fill(&mut bytes).map_err(|_| anyhow::anyhow!("could not create consent token"))?;
-        let value = u64::from_be_bytes([0, 0, 0, bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]]);
-        let alphabet = HAND_OFF_ALPHABET;
-        let token = (0..HAND_OFF_TOKEN_LENGTH)
-            .map(|i| char::from(alphabet[((value >> (35 - i * 5)) & 31) as usize]))
-            .collect::<String>();
-        let attempt = write.transaction().begin().await?;
-        let model = consent_hand_off::ActiveModel {
-            id: Set(Uuid::now_v7()),
-            token: Set(token.clone()),
-            account_id: Set(require_stored_id(&caller.account_id)?),
-            tenant_id: Set(require_stored_id(&caller.tenant_id)?),
-            agent_sign_in_id: Set(require_stored_id(&caller.agent_sign_in_id)?),
-            agent_id: Set(agent),
-            name: Set(input.name.clone()),
-            space_id: Set(require_stored_id(&space)?),
-            kind: Set(kind.into()),
-            decision: Set(None),
-            created_at: Set(stored_time(now)?),
-            updated_at: Set(stored_time(now)?),
-            expires_at: Set(stored_time(now + HAND_OFF_LIFETIME_MILLIS)?),
-            taken_at: Set(None),
-        };
-        match ConsentHandOffRepository::builder()
-            .connection(&attempt)
-            .build()
-            .insert(model)
-            .await
-        {
-            Ok(_) => {
-                attempt.commit().await?;
-                write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
-                return Ok(JoinAttempt::Answer(Box::new(
-                    NamedJoin::builder()
-                        .outcome("waiting")
-                        .join(Some("waiting".into()))
-                        .short_link(Some(token))
-                        .build(),
-                )));
-            }
-            Err(error) => {
-                attempt.rollback().await?;
-                if !matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) {
-                    return Err(error.into());
-                }
-            }
-        }
-    }
-    Err(anyhow::anyhow!("could not allocate a unique consent token").into())
+    let token = reserve_link_token(write.transaction(), LinkKind::ConsentHandOff).await?;
+    let model = consent_hand_off::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        token: Set(token.clone()),
+        account_id: Set(require_stored_id(&caller.account_id)?),
+        tenant_id: Set(require_stored_id(&caller.tenant_id)?),
+        agent_sign_in_id: Set(require_stored_id(&caller.agent_sign_in_id)?),
+        agent_id: Set(agent),
+        name: Set(input.name.clone()),
+        space_id: Set(require_stored_id(&space)?),
+        kind: Set(kind.into()),
+        decision: Set(None),
+        created_at: Set(stored_time(now)?),
+        updated_at: Set(stored_time(now)?),
+        expires_at: Set(stored_time(now + HAND_OFF_LIFETIME_MILLIS)?),
+        taken_at: Set(None),
+    };
+    ConsentHandOffRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(model)
+        .await?;
+    write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
+    Ok(JoinAttempt::Answer(Box::new(
+        NamedJoin::builder()
+            .outcome("waiting")
+            .join(Some("waiting".into()))
+            .short_link(Some(token))
+            .build(),
+    )))
 }
 
 async fn confirm_link(

@@ -49,6 +49,7 @@ async fn create_space_makes_creator_owner() {
             "namespace": space["namespace"],
             "name": name,
             "about": null,
+            "short_link": space["short_link"],
             "role": "owner",
             "caller_person": "alice",
             "agent_ok": false,
@@ -418,6 +419,33 @@ async fn read_space_fails_when_caller_is_not_in_space() {
             }
         }
     }
+    let token = link_token(&original);
+    for token in [
+        token,
+        "zzzzzzzz",
+        "INVALID!",
+        "1234567",
+        "123456789",
+        "ilou1234",
+        "0000000%00",
+    ] {
+        assert_eq!(
+            assert_problem(
+                request(
+                    &server,
+                    &alice,
+                    Method::GET,
+                    &namespace_path(&format!("/links/{token}")),
+                    Value::Null,
+                )
+                .await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            )
+            .await,
+            *refusal.as_ref().unwrap()
+        );
+    }
     assert_eq!(read(&server, &bob, "bob-only").await, original);
     assert_eq!(
         list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"],
@@ -445,6 +473,7 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
         "namespace": space["namespace"],
         "name": "Research",
         "about": null,
+        "short_link": space["short_link"],
         "role": "owner",
         "caller_person": "alice",
         "agent_ok": false,
@@ -479,7 +508,7 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
         list_page(&server, &person, &namespace_path("/spaces"), &[]).await["items"],
         json!([expected])
     );
-    let (_, _) = idempotency::replay(
+    let (created, _) = idempotency::replay(
         &server,
         &person,
         (Method::POST, &namespace_path("/spaces")),
@@ -490,6 +519,8 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
         StatusCode::CREATED,
     )
     .await;
+    let keyed_space = done_result(created);
+    assert_space_link(&server, &person, &keyed_space, "keyed").await;
     let path = namespace_space_path("keyed");
     let (renamed, rename_key) = idempotency::replay(
         &server,
@@ -515,6 +546,9 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.json::<Value>().await.unwrap(), renamed);
+    let read_back = read(&server, &person, "keyed-renamed").await;
+    assert_eq!(read_back["short_link"], keyed_space["short_link"]);
+    assert_space_link(&server, &person, &keyed_space, "keyed-renamed").await;
     idempotency::replay(
         &server,
         &person,
@@ -545,6 +579,29 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
     .await;
     assert_eq!(accepted.status(), StatusCode::CREATED);
     server.stop().await;
+}
+
+fn link_token(space: &Value) -> &str {
+    space["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit_once("/s/")
+        .unwrap()
+        .1
+}
+
+async fn assert_space_link(server: &Server, person: &Value, space: &Value, slug: &str) {
+    let path = namespace_path(&format!("/links/{}", link_token(space)));
+    let link = list_page(server, person, &path, &[]).await;
+    assert_eq!(link["kind"], "space");
+    assert_eq!(link["id"], space["id"]);
+    assert_eq!(link["short_link"], space["short_link"]);
+    assert!(
+        link["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/team/{slug}"))
+    );
 }
 
 async fn read(server: &Server, tokens: &Value, key: &str) -> Value {

@@ -26,6 +26,7 @@ pub async fn create_space_as_owner_in(
     let (authorized, caller_person, _) = create_begun_space(write, caller, input).await?;
     build_space(
         write.transaction(),
+        write.state().settings(),
         &caller.tenant_id,
         authorized,
         caller_person,

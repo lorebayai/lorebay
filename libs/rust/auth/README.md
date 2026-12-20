@@ -17,8 +17,9 @@ need no caller. `create_session_route()` supplies Internal `POST /me/sessions`
 for `password`/`hosted`. Hosted sign-in reuses a live session or records an
 outside bearer. First use needs timed `amr` or `auth_time` within 24h past or
 60s ahead. Session list/end method routers mount on both listeners.
-`consent_request_routes()` exports Internal-only consent reads, `link_routes()`
-the link read; `consent_decision_route()` supplies the consent POST at
+`consent_request_routes()` exports Internal-only consent reads. Hosts mount
+`link_routes()` on both Web API listeners under `short_links`.
+`consent_decision_route()` supplies the consent POST at
 `/namespaces/{namespace}/sign-ins`, separately gated from connection reads.
 `cli_sign_in_routes()` serves Internal `GET`/`POST` device approval at
 `/me/device-requests/{user_code}` behind `cli_sign_in`. `oauth_routes()` serves

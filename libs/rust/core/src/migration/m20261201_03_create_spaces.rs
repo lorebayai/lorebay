@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, boolean, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null,
-    uuid, uuid_null,
+    big_integer, boolean, text, text_null, text_uniq, timestamp_with_time_zone,
+    timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::identifiers::*;
@@ -15,6 +15,7 @@ pub(crate) struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.create_table(short_link()).await?;
         manager.create_table(space()).await?;
         manager.create_table(member()).await?;
         manager
@@ -49,6 +50,19 @@ impl MigrationTrait for Migration {
     }
 }
 
+fn short_link() -> TableCreateStatement {
+    Table::create()
+        .table(ShortLink::Table)
+        .col(text(ShortLink::Token).primary_key())
+        .check(("short_link_token_check", length(ShortLink::Token).eq(8)))
+        .col(text(ShortLink::Kind))
+        .check((
+            "short_link_kind_check",
+            Expr::col(ShortLink::Kind).is_in(["c", "s"]),
+        ))
+        .to_owned()
+}
+
 fn space() -> TableCreateStatement {
     Table::create()
         .table(Space::Table)
@@ -58,6 +72,7 @@ fn space() -> TableCreateStatement {
         .check(("space_name_check", length(Space::Name).between(1, 100)))
         .col(text_null(Space::About))
         .check(("space_about_check", length(Space::About).lte(120)))
+        .col(text_uniq(Space::LinkToken))
         .col(text(Space::JoinCode))
         .col(boolean(Space::AgentOk))
         .col(text(Space::AgentRole))

@@ -39,6 +39,13 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::LinkToken.eq(token))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_ids(&self, ids: Vec<String>) -> Result<Vec<Model>, DbErr> {
         let ids = ids
             .into_iter()

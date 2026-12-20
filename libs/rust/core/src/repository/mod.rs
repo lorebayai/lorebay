@@ -28,6 +28,7 @@ pub(crate) use person_request::{
     PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
 };
 pub(crate) use personal_context::PersonalContextRepository;
+pub(crate) use short_link::ShortLinkRepository;
 pub(crate) use space::SpaceRepository;
 pub(crate) use space_agent_delivery::{
     DeliveryKey, SpaceAgentDeliveryRepository, delivery_active_update, pair_columns,
@@ -59,6 +60,7 @@ mod member;
 mod person;
 mod person_request;
 mod personal_context;
+mod short_link;
 mod space;
 mod space_agent_delivery;
 mod space_slug;

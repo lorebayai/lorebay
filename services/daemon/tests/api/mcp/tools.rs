@@ -1359,7 +1359,11 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
             .unwrap()
             .ends_with("/team/agent-planning")
     );
-    assert!(created["space"]["short_link"].is_null());
+    assert!(
+        created["space"]["short_link"]
+            .as_str()
+            .is_some_and(|link| link.contains("/s/"))
+    );
     assert_created_session_start(server, person, &created).await;
     let after_create = call(
         server,
@@ -1396,7 +1400,6 @@ async fn assert_created_session_start(server: &Server, person: &Value, created: 
     let mut created_space = created["space"].clone();
     let created_obj = created_space.as_object_mut().unwrap();
     created_obj.remove("address");
-    created_obj.remove("short_link");
     assert_eq!(created_space, expected_owner);
 }
 

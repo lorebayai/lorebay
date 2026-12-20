@@ -55,6 +55,8 @@ pub use request_notifications::*;
 pub use request_reminders::*;
 mod session_delivery;
 pub use session_delivery::*;
+mod short_links;
+pub use short_links::*;
 pub use space_access::{
     Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
     resolve_caller_namespace, resolve_space,
