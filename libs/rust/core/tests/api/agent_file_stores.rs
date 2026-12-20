@@ -2244,7 +2244,12 @@ async fn archived_store(store: &StoreFixture) {
         ..Default::default()
     });
     let published = uploaded_named(store, &task, "reading.txt", b"Keep this accessible").await;
-    let file = held_file_checks(store, &state, &task, &admin).await;
+    let text = b"These notes can be read.";
+    let file = start_named(store, &state, &task, "notes.txt", text.len() as u64)
+        .await
+        .unwrap();
+    put(store, &task, &file, 0, text.to_vec()).await.unwrap();
+    held_file_checks(store, &state, (&task, &file, text), &admin).await;
     let before = listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await;
     store_state_during_scan(store, &state, &file, None).await;
     assert_eq!(
@@ -2262,21 +2267,35 @@ async fn archived_store(store: &StoreFixture) {
 async fn held_file_checks(
     store: &StoreFixture,
     state: &LibraryState,
-    task: &CreatedTask,
+    (task, file, text): (&CreatedTask, &AgentFileStore, &[u8]),
     admin: &Caller,
-) -> AgentFileStore {
+) {
     let owner_copy = uploaded_named(store, task, "owner.txt", b"Finished notes").await;
-    let admin_copy = uploaded_named(store, task, "admin.txt", b"Finished review").await;
     let (contributor, writer_task, key) = contributor_file(&store.fixture).await;
     let before = listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await;
-    let text = b"These notes can be read.";
-    let file = start_named(store, state, task, "notes.txt", text.len() as u64)
+    let unsent = start_named(store, state, task, "unsent.txt", text.len() as u64)
         .await
         .unwrap();
-    put(store, task, &file, 0, text.to_vec()).await.unwrap();
-    store_state_during_scan(store, state, &file, Some(review_hold())).await;
-    let held = put(store, task, &file, 0, text.to_vec()).await.unwrap_err();
+    let (streams, counter) = store_state_during_scan(store, state, file, Some(review_hold())).await;
+    counter.calls.store(0, Ordering::SeqCst);
+    let held = put_agent_file_part(
+        state,
+        &streams,
+        &store.fixture.agent,
+        StorePart {
+            at: FileAt {
+                space: SPACE,
+                file: &unsent.id,
+            },
+            store: &unsent.id,
+            offset: 0,
+        },
+        body(text.to_vec()),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(held.code(), "space.held");
+    assert_eq!(counter.calls.load(Ordering::SeqCst), 0);
     assert_eq!(
         listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await,
         before
@@ -2285,9 +2304,9 @@ async fn held_file_checks(
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "space.held");
-    for (lead, key) in [
-        (admin, admin_copy.key),
-        (&store.fixture.person, owner_copy.key),
+    for (lead, task, key) in [
+        (admin, &writer_task, key),
+        (&store.fixture.person, task, owner_copy.key),
     ] {
         super::helpers::delete(state, lead, target(task), &key)
             .await
@@ -2296,7 +2315,6 @@ async fn held_file_checks(
     lorebay_core::change_space_hold(state, TENANT_ID, lorebay_core::SpaceHoldScope::Tenant, None)
         .await
         .unwrap();
-    file
 }
 
 async fn contributor_file(fixture: &Fixture) -> (Caller, CreatedTask, String) {
@@ -2333,20 +2351,21 @@ async fn store_state_during_scan(
     state: &LibraryState,
     file: &AgentFileStore,
     hold: Option<lorebay_core::SpaceHoldInput>,
-) {
+) -> (FileStreams, Arc<LostPart>) {
     use super::helpers::Pause;
     use lorebay_core::archive_space;
     let fixture = &store.fixture;
     let pause = Pause::default();
+    let counter = Arc::new(LostPart {
+        inner: store.blobs.clone(),
+        fail: AtomicBool::new(false),
+        calls: AtomicUsize::new(0),
+        aborts: AtomicUsize::new(0),
+        erase_on_create: None,
+        before_read: Some(pause.gate()),
+    });
     let streams = FileStreams::new(
-        Arc::new(LostPart {
-            inner: store.blobs.clone(),
-            fail: AtomicBool::new(false),
-            calls: AtomicUsize::new(0),
-            aborts: AtomicUsize::new(0),
-            erase_on_create: None,
-            before_read: Some(pause.gate()),
-        }),
+        counter.clone(),
         store.streams.keys.clone(),
         store.streams.root.clone(),
     );
@@ -2388,6 +2407,7 @@ async fn store_state_during_scan(
     };
     let (result, ()) = tokio::join!(report, change);
     assert_eq!(result.unwrap_err().code(), code);
+    (streams, counter)
 }
 
 async fn expire_archived_store(

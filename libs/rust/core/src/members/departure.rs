@@ -9,6 +9,7 @@ use crate::domain::request_routing::{
     SpacePassingCounts, pass_ineligible_requests, passing_request_groups,
     preview_departure_handoffs, preview_recipients,
 };
+use crate::domain::space_state::open_spaces;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::{
     SponsoredDeparturePreview, effectively_pending_ids, live_database_now,
@@ -21,7 +22,7 @@ use crate::repository::{
 };
 use crate::{
     AgentRemovalPreview, Caller, LibraryState, PreviewPerson, SpaceEntry, SpaceRole, Write,
-    WriteOperation, end_sponsored_agent_work, open_space,
+    WriteOperation, end_sponsored_agent_work,
 };
 
 use super::PersonMemberRoles;
@@ -39,9 +40,7 @@ pub(crate) async fn depart_memberships(
     memberships.sort_by_key(|member| member.space_id);
     let spaces = departure_spaces(write.transaction(), tenant, person, &memberships).await?;
     repository.lock_spaces(&spaces).await?;
-    for &space in &spaces {
-        open_space(write, space, SpaceEntry::Other).await?;
-    }
+    open_spaces(write, &spaces, SpaceEntry::Other).await?;
     // Discovery supplies lock IDs only; promotion uses the membership state after those locks.
     memberships = repository.memberships(person).await?;
     let roster = repository.active_in_spaces(tenant, &spaces).await?;

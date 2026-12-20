@@ -649,12 +649,24 @@ async fn join_with_code(
     keyed: Option<KeyedWrite>,
 ) -> Result<NamedJoin, NamedAgentError> {
     loop {
-        match Box::pin(try_join_with_code(
-            state,
-            caller,
-            (input, inferred.as_ref()),
-            keyed.as_ref(),
-        ))
+        match lorebay_core::run_retrying_write(
+            || {
+                Box::pin(try_join_with_code(
+                    state,
+                    caller,
+                    (input.clone(), inferred.as_ref()),
+                    keyed.as_ref(),
+                ))
+            },
+            |error| {
+                matches!(
+                    error,
+                    NamedAgentError::Membership(lorebay_core::AgentMembershipError::Space(
+                        lorebay_core::SpaceAccessError::StalePlan
+                    ))
+                )
+            },
+        )
         .await?
         {
             JoinExecution::Completed(answer) => return present_join(state, answer.into_result()?),
@@ -702,7 +714,14 @@ async fn try_join_with_code(
         .run_write_in_transaction(&transaction, async |write| {
             run_join(write, state, caller, (&space, input, inferred), keyed).await
         })
-        .await?;
+        .await;
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            transaction.rollback().await?;
+            return Err(error);
+        }
+    };
     match &outcome.value {
         JoinExecution::Completed(_) => {
             state

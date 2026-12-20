@@ -111,6 +111,7 @@ struct DeclineBody {
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask", operation_id = "ask_question",
     params(("namespace" = String, Path), ("space" = String, Path)), request_body = QuestionBody, responses(
+        (status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -148,6 +149,7 @@ pub(crate) async fn ask<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval", operation_id = "ask_approval",
     params(("namespace" = String, Path), ("space" = String, Path)), request_body = ApprovalBody, responses(
+        (status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -190,7 +192,7 @@ pub(crate) async fn ask_approval<S: WebApiState>(
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
     ))]
@@ -227,7 +229,7 @@ pub(crate) async fn answer<S: WebApiState>(
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
     ))]
@@ -264,7 +266,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
     ))]
@@ -302,7 +304,7 @@ pub(crate) async fn approve<S: WebApiState>(
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
     ))]
@@ -338,7 +340,7 @@ pub(crate) async fn approve_namespace<S: WebApiState>(
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
     ))]
@@ -375,7 +377,7 @@ pub(crate) async fn decline<S: WebApiState>(
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
     ))]

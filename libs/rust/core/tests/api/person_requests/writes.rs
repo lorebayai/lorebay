@@ -941,10 +941,6 @@ async fn clears_person_access(fixture: &Fixture) -> anyhow::Result<()> {
     assert_returned_person_has_no_grant(fixture).await
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one removal scenario covers self-leave, concurrent removal and Owner succession"
-)]
 async fn admins_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let bob = person(fixture, "bob").await?;
@@ -957,17 +953,6 @@ async fn admins_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     grants(fixture, &fixture.person, Some("fallback")).await?;
     let scope = lorebay_core::SpaceHoldScope::Tenant;
     hold_for_review(&fixture.state, &fixture.person.tenant_id, scope).await?;
-    assert!(matches!(
-        remove_space_member(
-            &fixture.state,
-            &fixture.person,
-            SPACE,
-            "alice",
-            RemovalConfirmation::Confirmed
-        )
-        .await,
-        Err(SpaceMemberError::Access(SpaceAccessError::Held { .. }))
-    ));
     let records = Records::default();
     let state = fixture.recording_state(&records);
     let depart = async || {

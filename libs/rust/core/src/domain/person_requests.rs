@@ -1071,10 +1071,12 @@ async fn request_in_space(
             item,
         )
         .await?;
-        return Ok((
-            request,
-            space_identity(handle.transaction(), &observed.id.to_string()).await?,
-        ));
+        let space = request
+            .details
+            .space
+            .clone()
+            .ok_or(PersonRequestError::NotFound)?;
+        return Ok((request, space));
     }
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;

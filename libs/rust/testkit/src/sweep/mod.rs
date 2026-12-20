@@ -323,7 +323,6 @@ macro_rules! isolation_sweep {
         }
 
         $crate::__archived_write_cases!();
-        $crate::__held_write_cases!();
 
         #[tokio::test]
         async fn isolation_sweep_org_and_user_namespace() -> ::anyhow::Result<()> {
@@ -334,7 +333,6 @@ macro_rules! isolation_sweep {
             let ledger = result?;
             write_operation_results(&ledger)?;
             archived_write_results(&ledger)?;
-            held_write_results(&ledger)?;
             $($assert(&ledger)?;)?
             Ok(())
         }

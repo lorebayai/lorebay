@@ -443,6 +443,23 @@ pub(crate) async fn roles_in_spaces(
     caller: &Caller,
     spaces: &[Uuid],
 ) -> Result<HashMap<Uuid, SpaceRole>, SpaceAccessError> {
+    membership_roles(transaction, caller, spaces, true).await
+}
+
+pub(super) async fn readable_space_roles(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    spaces: &[Uuid],
+) -> Result<HashMap<Uuid, SpaceRole>, SpaceAccessError> {
+    membership_roles(transaction, caller, spaces, false).await
+}
+
+async fn membership_roles(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    spaces: &[Uuid],
+    require_active: bool,
+) -> Result<HashMap<Uuid, SpaceRole>, SpaceAccessError> {
     let repo = MemberRepository::builder().connection(transaction).build();
     let sponsors = repo
         .by_spaces_and_account(spaces, caller.person_id())
@@ -460,7 +477,10 @@ pub(crate) async fn roles_in_spaces(
             .filter(|row| row.account_id.to_string() == caller.person_id())
         {
             if member.state != "active" {
-                refuse_membership(transaction, caller, &member).await?;
+                if require_active {
+                    refuse_membership(transaction, caller, &member).await?;
+                }
+                continue;
             }
             if let Some(sponsor) = sponsors.get(&member.space_id) {
                 let role =

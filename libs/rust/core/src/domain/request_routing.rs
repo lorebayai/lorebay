@@ -15,7 +15,7 @@ use crate::repository::{
     PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
     RequestRotationRepository, TaskRepository,
 };
-use crate::{Caller, Refs, SpaceEntry, Write, WriteOperation, open_space};
+use crate::{Caller, Refs, Write, WriteOperation};
 
 use super::id::primary_key;
 use super::request_arrivals::NewArrival;
@@ -139,6 +139,7 @@ fn assignment_model(
     })
 }
 
+/// The caller opens the affected spaces under the tenant lock before changing the roster.
 pub(crate) async fn pass_ineligible_requests(
     write: &mut Write<'_>,
     tenant: &str,
@@ -151,13 +152,6 @@ pub(crate) async fn pass_ineligible_requests(
     let (mut changes, mut assignments) = (Vec::new(), Vec::new());
     let (pending, rosters, rule_requests) =
         pending_rosters(write.transaction(), tenant, spaces, person).await?;
-    let affected_spaces = pending
-        .iter()
-        .filter_map(|row| row.space_id)
-        .collect::<BTreeSet<_>>();
-    for space in affected_spaces {
-        open_space(write, space, SpaceEntry::Other).await?;
-    }
     let approvals = join_approvals(write.transaction(), pending.iter()).await?;
     let mut holds = RequestHoldRepository::builder()
         .connection(write.transaction())

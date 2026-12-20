@@ -378,12 +378,7 @@ async fn withdraw_departing_host_joins(
     if check_requests.is_empty() {
         return Ok(());
     }
-    sync_request_attachments(
-        write.transaction(),
-        &check_requests,
-        stored_time(input.now)?,
-    )
-    .await?;
+    sync_request_attachments(write, &check_requests).await?;
     close_unblocked_host_requests(write, tenant, check_requests, input, actor).await?;
     Ok(())
 }
@@ -1738,7 +1733,13 @@ async fn locked_sponsored_removal(
     require_sponsored_removal_permission(write, &fresh_caller, &member, person.name, &space.name)
         .await?;
     write.check_planned_space(space.id)?;
-    crate::open_space(write, space.id, crate::SpaceEntry::Other).await?;
+    super::space_state::open_spaces_for(
+        write,
+        &[space.id],
+        crate::SpaceEntry::Other,
+        Some(&fresh_caller),
+    )
+    .await?;
     Ok((
         super::spaces::space_identity(write.transaction(), &space.id.to_string()).await?,
         member,
@@ -1896,16 +1897,28 @@ async fn replay_agent_removal(
                         id: input.agent.clone(),
                         name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
                     },
-                    space: super::spaces::space_identity(
-                        handle.transaction(),
-                        &space.id.to_string(),
-                    )
-                    .await?,
+                    space: removal_replay_space(handle.transaction(), caller, space.id).await?,
                     effects,
                 })
             },
         )
         .await
+}
+
+async fn removal_replay_space(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space: Uuid,
+) -> Result<super::SpaceIdentity, AgentMembershipError> {
+    let mut identity = super::spaces::space_identity(transaction, &space.to_string()).await?;
+    if identity.hold.is_some()
+        && super::space_access::readable_space_roles(transaction, caller, &[space])
+            .await?
+            .is_empty()
+    {
+        identity.hold = None;
+    }
+    Ok(identity)
 }
 
 async fn removal_input(

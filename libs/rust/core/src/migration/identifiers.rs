@@ -644,6 +644,7 @@ pub(super) enum SpaceRequestHold {
     Kind,
     OptionId,
     RequestId,
+    ResumeLeaseMs,
     SpaceId,
     State,
     Table,

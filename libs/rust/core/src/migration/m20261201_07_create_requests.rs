@@ -800,6 +800,7 @@ fn request_hold() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(SpaceRequestHold::BeatenAt))
         .col(timestamp_with_time_zone(SpaceRequestHold::CreatedAt))
         .col(timestamp_with_time_zone(SpaceRequestHold::AppCreatedAt))
+        .col(big_integer(SpaceRequestHold::ResumeLeaseMs))
         .col(timestamp_with_time_zone(SpaceRequestHold::UpdatedAt))
         .to_owned();
     request_hold_foreign_keys(&mut table);

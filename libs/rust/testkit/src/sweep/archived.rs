@@ -112,7 +112,7 @@ pub async fn run(
     let saved = save_context(server, target, &pc).await?;
     archived_task_fixtures(server, target).await?;
     let (approval, question, person_request) = prepare_requests(server, target, &path).await?;
-    let pending = pending_agent(server, target, &path, "Waiting tool").await?;
+    let pending = pending_agent(server, target, &path).await?;
     let proposal = tool(
         server, &target.namespace, &target.agent, "propose_personal_context",
         json!({"space_id":target.space["id"], "revision":saved["revision"], "text":"Prefer examples"}),
@@ -134,7 +134,7 @@ pub async fn run(
     .await?;
     refused_join_decisions(server, target, &pending, &before, ledger).await?;
     refused_agent_writes(server, target, &before, ledger).await?;
-    private_writes(server, target, Some(&before), &proposal, ledger).await?;
+    private_writes(server, target, &before, &proposal, ledger).await?;
     state_change(server, target, "restore", "active").await?;
     ledger.insert("case archived_RestoreSpace".into());
     Ok(())
@@ -163,11 +163,7 @@ async fn refused_reach_join(
     Ok(())
 }
 
-pub(super) async fn save_context(
-    server: &RunningServer,
-    target: &Target,
-    path: &str,
-) -> Result<Value> {
+async fn save_context(server: &RunningServer, target: &Target, path: &str) -> Result<Value> {
     let empty = read(server, path, &target.owner.browser).await?;
     Ok(server
         .request(Method::POST, path, Some(&target.owner.browser))
@@ -220,15 +216,27 @@ async fn start_task(server: &RunningServer, target: &Target, title: &str) -> Res
     .await
 }
 
+pub(super) async fn ask_approval(
+    server: &RunningServer,
+    target: &Target,
+    to: &str,
+) -> Result<Value> {
+    tool(
+        server,
+        &target.namespace,
+        &target.agent,
+        "ask_approval",
+        json!({"space_id":target.space["id"], "to":to, "action":"Continue this work?"}),
+    )
+    .await
+}
+
 async fn prepare_requests(
     server: &RunningServer,
     target: &Target,
     path: &str,
 ) -> Result<(Value, Value, Value)> {
-    let approval = tool(
-        server, &target.namespace, &target.agent, "ask_approval",
-        json!({"space_id":target.space["id"], "to":target.person_id, "action":"Continue this work?"}),
-    ).await?;
+    let approval = ask_approval(server, target, &target.person_id).await?;
     let waiting = start_task(server, target, "Choose an approach").await?;
     let question = tool(
         server, &target.namespace, &target.agent, "ask_question",
@@ -295,12 +303,7 @@ async fn refused_decisions(
     Ok(())
 }
 
-pub(super) async fn pending_agent(
-    server: &RunningServer,
-    target: &Target,
-    path: &str,
-    name: &str,
-) -> Result<Value> {
+async fn pending_agent(server: &RunningServer, target: &Target, path: &str) -> Result<Value> {
     server
         .request(Method::PATCH, path, Some(&target.owner.browser))
         .json(&json!({"agent_ok":true}))
@@ -320,7 +323,7 @@ pub(super) async fn pending_agent(
         &target.namespace,
         &token,
         "join_space",
-        json!({"name":name,"code":target.join_code}),
+        json!({"name":"Waiting tool","code":target.join_code}),
     )
     .await?;
     ensure!(joined["outcome"] == "waiting", "pending join: {joined}");
@@ -449,10 +452,10 @@ async fn refused_agent_writes(
     Ok(())
 }
 
-pub(super) async fn private_writes(
+async fn private_writes(
     server: &RunningServer,
     target: &Target,
-    archived_snapshot: Option<&[Value]>,
+    before: &[Value],
     proposal: &Value,
     ledger: &mut Ledger,
 ) -> Result<()> {
@@ -461,21 +464,14 @@ pub(super) async fn private_writes(
     let id = proposal["proposal"]["id"]
         .as_str()
         .context("Personal context proposal ID")?;
-    let state = if archived_snapshot.is_some() {
-        "archived"
-    } else {
-        "held"
-    };
     let approve = server
         .request(Method::POST, &format!("{pc}/proposals/{id}/approve"), token)
         .json(&json!({"revision":proposal["revision"]}))
         .send()
         .await?;
-    problem(approve, StatusCode::CONFLICT, &format!("space.{state}")).await?;
-    if let Some(before) = archived_snapshot {
-        unchanged(server, target, before, "approve suggestion").await?;
-    }
-    ledger.insert(format!("case {state}_ApprovePersonalContextProposal"));
+    problem(approve, StatusCode::CONFLICT, "space.archived").await?;
+    unchanged(server, target, before, "approve suggestion").await?;
+    ledger.insert("case archived_ApprovePersonalContextProposal".into());
     let decline = server
         .request(Method::POST, &format!("{pc}/proposals/{id}/decline"), token)
         .json(&json!({"revision":proposal["revision"]}))
@@ -499,8 +495,8 @@ pub(super) async fn private_writes(
         deletion.text().await?
     );
     ensure!(read(server, &pc, &target.owner.browser).await?["text"].is_null());
-    ledger.insert(format!("case {state}_DeletePersonalContext"));
-    ledger.insert(format!("case {state}_DeclinePersonalContextProposal"));
+    ledger.insert("case archived_DeletePersonalContext".into());
+    ledger.insert("case archived_DeclinePersonalContextProposal".into());
     Ok(())
 }
 
@@ -660,11 +656,11 @@ macro_rules! __archived_write_cases {
             AnswerRequest => Refused(Case("archived_AnswerRequest")),
             ApprovePersonRequest => Refused(Case("archived_ApprovePersonRequest")),
             ApprovePersonalContextProposal => Refused(Case("archived_ApprovePersonalContextProposal")),
-            ApproveRequest => Refused(Case("archived_ApproveRequest")),
-            ArchiveSpace => Allowed(Case("archived_ArchiveSpace")),
+            ApproveRequest => Refused(Case("archived_ApproveRequest")); held,
+            ArchiveSpace => Allowed(Case("archived_ArchiveSpace")); held,
             AskApproval => Refused(Case("archived_ask_approval")),
             AskQuestion => Refused(Case("archived_ask_question")),
-            BindAgentSession => Refused(Case("archived_get_session_start")),
+            BindAgentSession => Refused(Case("archived_get_session_start")); held,
             CancelTask => Refused(Case("archived_CancelTask")),
             ChangeKnowledgeEntry => Refused(Case("archived_ChangeKnowledgeEntry")),
             ChangeLapsedClaims => Refused(Library("tenants archive scenario")),
@@ -674,10 +670,10 @@ macro_rules! __archived_write_cases {
             ChangePersonGrants => Unscoped("operates outside a single space"),
             ChangeProfile => Unscoped("operates outside a single space"),
             ChangeQuietFlags => Refused(Library("tenants archive scenario")),
-            ChangeSpace => Refused(Case("archived_ChangeSpace")),
+            ChangeSpace => Refused(Case("archived_ChangeSpace")); held,
             ChangeSpaceHold => Allowed(Library("space_hold")),
             ChangeSpaceRoleCap => Allowed(Library("change_space_role_cap_updates_archived_memberships")),
-            ChangeTask => Refused(Case("archived_change_task")),
+            ChangeTask => Refused(Case("archived_change_task")); held,
             ChangeTenant => Unscoped("operates outside a single space"),
             ClaimTask => Refused(Case("archived_claim_task")),
             CompleteAgentFile => Refused(Library("agent_file_stores archive scenario")),
@@ -716,7 +712,7 @@ macro_rules! __archived_write_cases {
             EditComment => Refused(Case("archived_EditComment")),
             EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
             FinishTask => Refused(Case("archived_finish_task")),
-            JoinSpace => Refused(Library("named_agents archive scenario")),
+            JoinSpace => Refused(Library("named_agents archive scenario")); held,
             JoinSpaceAsOwner => Refused(Case("archived_JoinSpaceAsOwner")),
             LinkFile => Refused(Case("archived_link_file")),
             MarkInboxRead => Unscoped("operates outside a single space"),
@@ -725,21 +721,21 @@ macro_rules! __archived_write_cases {
             PassPersonRequest => Refused(Library("tenants archive scenario")),
             ProposePersonalContext => Refused(Case("archived_propose_personal_context")),
             RecordRequestPickup => Refused(Library("tenants archive scenario")),
-            RecordSpaceContextDelivery => Refused(Case("archived_RecordSpaceContextDelivery")),
+            RecordSpaceContextDelivery => Refused(Case("archived_RecordSpaceContextDelivery")); held,
             RefuseAgentFile => Refused(Library("agent_file_stores archive scenario")),
             RegisterAgentFile => Refused(Case("archived_upload_file")),
             RejectPersonRequest => Refused(Case("archived_RejectPersonRequest")),
             RemoveAgent => Refused(Case("archived_RemoveAgent")),
-            RemoveMember => Refused(Case("archived_RemoveMember")),
+            RemoveMember => Refused(Case("archived_RemoveMember")); held,
             RemovePerson => Unscoped("operates outside a single space"),
             RestoreSpace => Allowed(Case("archived_RestoreSpace")),
             ReturnTask => Refused(Case("archived_return_task")),
             ReviewTask => Refused(Case("archived_review_task")),
             RevisePersonRequest => Refused(Case("archived_revise_request")),
             RollBackKnowledgeEntry => Refused(Case("archived_RollBackKnowledgeEntry")),
-            RotateJoinCode => Refused(Case("archived_RotateJoinCode")),
+            RotateJoinCode => Refused(Case("archived_RotateJoinCode")); held,
             RuleKnowledge => Refused(Case("archived_RuleKnowledge")),
-            SetPersonalContext => Refused(Case("archived_set_personal_context")),
+            SetPersonalContext => Refused(Case("archived_set_personal_context")); held,
             StartTask => Refused(Case("archived_start_task")),
             SubmitPersonRequest => Refused(Case("archived_propose_knowledge")),
             VerifyTask => Refused(Case("archived_verify_task")),
@@ -747,7 +743,7 @@ macro_rules! __archived_write_cases {
             WithdrawRequest => Refused(Case("archived_withdraw_request")),
         }
     };
-    ($($operation:ident => $driver:expr),+ $(,)?) => {
+    ($($operation:ident => $driver:expr $(; $held:ident)?),+ $(,)?) => {
         fn archived_write_results(ledger: &$crate::IsolationLedger) -> ::anyhow::Result<()> {
             fn case(operation: ::lorebay_core::WriteOperation) -> $crate::ArchivedWriteCase {
                 use $crate::ArchivedWriteCase::{Allowed, Refused, Unscoped};
@@ -756,8 +752,15 @@ macro_rules! __archived_write_cases {
                     $(::lorebay_core::WriteOperation::$operation => $driver),+
                 }
             }
-            $(case(::lorebay_core::WriteOperation::$operation).check(stringify!($operation), ledger)?;)+
+            $(
+                let name = stringify!($operation);
+                case(::lorebay_core::WriteOperation::$operation).check(name, ledger)?;
+                $($crate::__archived_write_cases!($held ledger, name);)?
+            )+
             Ok(())
         }
+    };
+    (held $ledger:ident, $name:ident) => {
+        ::anyhow::ensure!($ledger.contains(&format!("case held_{}", $name)), "unexecuted hold case: {}", $name);
     };
 }

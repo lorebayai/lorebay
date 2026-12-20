@@ -5,7 +5,9 @@ use uuid::Uuid;
 use crate::domain::stored::stored_id;
 use crate::entity::space;
 use crate::repository::{SpaceRepository, active_space_holds};
-use crate::{SpaceAccessError, SpaceHold, SpaceRole, Write, WriteOperation, lock_tenant_for_write};
+use crate::{
+    Caller, SpaceAccessError, SpaceHold, SpaceRole, Write, WriteOperation, lock_tenant_for_write,
+};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum ArchiveRule {
@@ -70,10 +72,19 @@ pub(crate) async fn space_hold_at<C: sea_orm::ConnectionTrait>(
     )
 }
 
-pub(super) async fn open_spaces(
+pub(crate) async fn open_spaces(
     write: &Write<'_>,
     ids: &[Uuid],
     entry: SpaceEntry,
+) -> Result<(), SpaceAccessError> {
+    open_spaces_for(write, ids, entry, None).await
+}
+
+pub(super) async fn open_spaces_for(
+    write: &Write<'_>,
+    ids: &[Uuid],
+    entry: SpaceEntry,
+    caller: Option<&Caller>,
 ) -> Result<(), SpaceAccessError> {
     if ids.is_empty() {
         return Ok(());
@@ -110,9 +121,36 @@ pub(super) async fn open_spaces(
         if !tenants.contains(&tenant) {
             return Err(SpaceAccessError::NotFound);
         }
-        open_locked_space(write, &tenant, &row, holds.get(&id), entry)?;
+        match open_locked_space(write, &tenant, &row, holds.get(&id), entry) {
+            Err(SpaceAccessError::Held { reason, sentence }) => {
+                return match caller {
+                    Some(caller) => visible_hold_refusal(write, caller, ids, &holds).await,
+                    None => Err(SpaceAccessError::Held { reason, sentence }),
+                };
+            }
+            result => result?,
+        }
     }
     Ok(())
+}
+
+async fn visible_hold_refusal(
+    write: &Write<'_>,
+    caller: &Caller,
+    ids: &[Uuid],
+    holds: &HashMap<Uuid, SpaceHold>,
+) -> Result<(), SpaceAccessError> {
+    let blocked: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| holds.contains_key(id))
+        .collect();
+    let roles =
+        super::space_access::readable_space_roles(write.transaction(), caller, &blocked).await?;
+    Err(blocked
+        .iter()
+        .find(|id| roles.contains_key(id))
+        .map_or(SpaceAccessError::NotFound, |id| holds[id].refusal()))
 }
 
 /// Checks a space loaded under a tenant lock that excludes archive and restore.

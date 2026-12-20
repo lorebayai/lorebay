@@ -20,9 +20,9 @@ use super::person_requests::{person_request_result, project_request_result, unkn
 use super::request_ask::{clean_optional, invalid};
 use super::request_routing::lock_request_space;
 use super::space_access::{
-    READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person, roles_in_spaces,
+    READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_active_person,
 };
-use super::space_state::open_spaces;
+use super::space_state::{open_spaces, open_spaces_for};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
@@ -34,7 +34,6 @@ use crate::events::{
     REQUEST_WITHDRAWN,
 };
 use crate::operation::object_refs;
-use crate::repository::active_space_holds;
 use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, AgentDepartureNoticeRepository, MemberRepository,
@@ -43,7 +42,7 @@ use crate::repository::{
 use crate::{
     ActorChannel, CallTarget, Caller, CallerError, HostRequestKind, HostTarget, KindDecider,
     KindDecisionAsk, KindOperation, LibraryState, Refs, Refusal, SpaceEntry, TargetKind,
-    TextSanitizer, Write, WriteOperation, open_space,
+    TextSanitizer, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -856,32 +855,15 @@ pub(super) async fn open_request_spaces(
     entry: SpaceEntry,
     caller: Option<&Caller>,
 ) -> Result<(), PersonRequestError> {
-    if let Some(space) = row.space_id {
-        open_space(write, space, entry).await?;
-        return Ok(());
-    }
-    let spaces: Vec<_> = attached_join_spaces(write, row)
-        .await?
-        .into_iter()
-        .collect();
-    match open_spaces(write, &spaces, entry).await {
-        Err(error @ SpaceAccessError::Held { .. }) => {
-            let Some(caller) = caller else {
-                return Err(error.into());
-            };
-            let tx = write.transaction();
-            let holds =
-                active_space_holds(tx, spaces.iter().map(|space| (row.tenant_id, *space))).await?;
-            let roles = roles_in_spaces(tx, caller, &spaces).await?;
-            for space in spaces.iter().filter(|space| roles.contains_key(space)) {
-                if let Some(hold) = holds.get(space) {
-                    return Err(hold.refusal().into());
-                }
-            }
-            Err(SpaceAccessError::NotFound.into())
-        }
-        result => Ok(result?),
-    }
+    let spaces: Vec<_> = if let Some(space) = row.space_id {
+        vec![space]
+    } else {
+        attached_join_spaces(write, row)
+            .await?
+            .into_iter()
+            .collect()
+    };
+    Ok(open_spaces_for(write, &spaces, entry, caller).await?)
 }
 
 pub(super) async fn attached_join_spaces(
@@ -1402,7 +1384,7 @@ async fn settle_attached_joins(
         }
     }
     if row.space_id.is_none() {
-        sync_request_attachments(write.transaction(), &[row.id], fixed_now).await?;
+        sync_request_attachments(write, &[row.id]).await?;
     }
     if approved {
         admit_unblocked_members(write, &caller.tenant_id, &pending_member_ids).await?;
@@ -1680,6 +1662,8 @@ async fn hold_pick(
         beaten_at: None,
         created_at: db_now.fixed_offset(),
         app_created_at: stored_time(app_now)?,
+        resume_lease_ms: i64::try_from(write.task_timers().claim_lease.as_millis())
+            .map_err(anyhow::Error::from)?,
         updated_at: now,
     };
     repo.insert(hold.into_active_model()).await?;

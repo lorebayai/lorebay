@@ -3,17 +3,18 @@ use std::collections::{BTreeSet, HashMap};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, ExprTrait, JoinType,
-    QueryFilter, QuerySelect, RelationTrait, Set, prelude::DateTimeWithTimeZone,
+    QueryFilter, QuerySelect, RelationTrait, Set,
 };
 use uuid::Uuid;
 
-use crate::SpaceHold;
 use crate::domain::space_hold::{Episode, HoldEpisode, HoldEpisodes};
+use crate::domain::stored::stored_time;
 use crate::entity::{
     member, space_agent_approval as approval, space_hold as hold, space_person_request as request,
     space_request_attachment_span as span,
 };
 use crate::live_database_now;
+use crate::{SpaceHold, Write};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum HoldClock {
@@ -159,10 +160,10 @@ async fn attachment_spans<C: ConnectionTrait>(
 }
 /// Updates attachment windows while the affected requests remain locked.
 pub(crate) async fn sync_request_attachments(
-    tx: &DatabaseTransaction,
+    write: &Write<'_>,
     ids: &[Uuid],
-    now: DateTimeWithTimeZone,
-) -> Result<(), DbErr> {
+) -> anyhow::Result<()> {
+    let tx = write.transaction();
     if ids.is_empty() {
         return Ok(());
     }
@@ -182,6 +183,7 @@ pub(crate) async fn sync_request_attachments(
     if missing.is_empty() && existing.is_empty() {
         return Ok(());
     }
+    let now = stored_time(write.clock_millis()?)?;
     let db_now = live_database_now(tx).await?.fixed_offset();
     if !existing.is_empty() {
         span::Entity::update_many()

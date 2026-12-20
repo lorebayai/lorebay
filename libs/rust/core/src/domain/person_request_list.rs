@@ -18,7 +18,7 @@ use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_channel, decision_outcome, live_database_now, option_label};
-use super::space_access::{READ_ROLES, SpaceRole, check_space, roles_in_spaces};
+use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::verdict_from_row;
 use super::tasks::ParentTask;
@@ -1630,7 +1630,7 @@ async fn space_roles(
 ) -> Result<HashMap<Uuid, Option<SpaceRole>>, PersonRequestError> {
     let mut roles: HashMap<Uuid, Option<SpaceRole>> =
         space_ids.iter().map(|id| (*id, None)).collect();
-    for (space, role) in roles_in_spaces(handle.transaction(), caller, space_ids).await? {
+    for (space, role) in readable_space_roles(handle.transaction(), caller, space_ids).await? {
         roles.insert(space, Some(role));
     }
     Ok(roles)

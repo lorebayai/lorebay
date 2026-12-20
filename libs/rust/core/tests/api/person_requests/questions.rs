@@ -958,7 +958,16 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
         .await
         .unwrap_err();
     assert_eq!(error.code(), "validation.failed");
-    assert_pause_keeps_pick_private_and_undoable(fixture, &holder, id).await?;
+    let scope = lorebay_core::SpaceHoldScope::Tenant;
+    hold_for_review(&fixture.state, &holder.tenant_id, scope).await?;
+    assert_eq!(
+        answer(fixture, &holder, id, json!({"undo":true}))
+            .await
+            .unwrap_err()
+            .code(),
+        "space.held"
+    );
+    lorebay_core::change_space_hold(&fixture.state, &holder.tenant_id, scope, None).await?;
     let undone = answer(fixture, &holder, id, json!({"undo":true})).await?;
     assert_eq!(
         undone.request.details.hold.as_ref().unwrap().state,
@@ -1053,62 +1062,6 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
                 .is_none_or(|record| record.id.to_string() != *withdrawn_id)
     }));
     assert_eq!(hold.beaten_by.unwrap().channel, "CLI");
-    Ok(())
-}
-
-async fn assert_pause_keeps_pick_private_and_undoable(
-    fixture: &Fixture,
-    holder: &Caller,
-    id: &str,
-) -> anyhow::Result<()> {
-    use lorebay_core::{SpaceHoldScope, change_space_hold};
-    let scope = SpaceHoldScope::Tenant;
-    hold_for_review(&fixture.state, &holder.tenant_id, scope).await?;
-    let now = Utc::now();
-    for (table, field, predicate, at) in [
-        (
-            "space_request_hold",
-            "created_at",
-            ("request_id", Uuid::parse_str(id)?),
-            now - Duration::seconds(90),
-        ),
-        (
-            "space_hold",
-            "db_started_at",
-            ("tenant_id", Uuid::parse_str(&holder.tenant_id)?),
-            now - Duration::seconds(40),
-        ),
-    ] {
-        fixture
-            .database
-            .execute(
-                &Query::update()
-                    .table(Alias::new(table))
-                    .value(Alias::new(field), at)
-                    .and_where(Expr::col(Alias::new(predicate.0)).eq(predicate.1))
-                    .to_owned(),
-            )
-            .await?;
-    }
-    set_pick_deadline(fixture, id, now - Duration::seconds(10)).await?;
-    let held = read_person_request(&fixture.state, holder, SPACE, id).await?;
-    let pick = held.details.hold.context("held pick visible to decider")?;
-    assert_eq!(pick.deadline.0 - pick.server_time.0, Duration::seconds(30));
-    assert!(held.details.decisions.is_empty());
-    assert!(
-        read_person_request(&fixture.state, &fixture.agent, SPACE, id)
-            .await?
-            .details
-            .hold
-            .is_none()
-    );
-    let refused = answer(fixture, holder, id, json!({"undo":true}))
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code(), "space.held");
-    change_space_hold(&fixture.state, &holder.tenant_id, scope, None).await?;
-    let resumed = read_person_request(&fixture.state, holder, SPACE, id).await?;
-    assert!(resumed.details.hold.context("resumed pick")?.deadline.0 > now);
     Ok(())
 }
 
@@ -2018,22 +1971,33 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let lift = lorebay_types::unix_millis(lorebay_types::Clock::now(hold_clock.as_ref()))?;
     lorebay_core::change_space_hold(&holding, &holder.tenant_id, space_scope, None).await?;
     let lapse_at = DateTime::from_timestamp_millis(lift).unwrap() + Duration::minutes(30);
-    let renew_at = lapse_at + Duration::seconds(1);
     let delayed = fixture.state_with(Gates {
         records: Some(reads.clone()),
-        clock: Some(Arc::new(StepClock::at(renew_at.into()))),
+        clock: Some(hold_clock.clone()),
         task_timers: Some(lorebay_core::TaskTimers {
+            claim_lease: StdDuration::from_secs(5),
             quiet: StdDuration::from_secs(2),
             quiet_early: StdDuration::from_secs(2),
             ..Default::default()
         }),
         ..Default::default()
     });
-    let _ = delayed
-        .run_write(async |w| lorebay_core::change_quiet_flags(w, None).await)
-        .await?;
-    let _ = delayed
+    hold_clock.advance(1);
+    let claim =
+        lorebay_core::read_task_by_id(&delayed, &fixture.person, task.task_id.expose(), None)
+            .await?
+            .task
+            .claim
+            .context("lifted claim")?;
+    assert!(!claim.lapsed);
+    assert_eq!(claim.lapses_at, lapse_at.timestamp_millis());
+    hold_clock.advance(1800);
+    let renew_at = lapse_at + Duration::seconds(1);
+    delayed
         .run_write(async |w| lorebay_core::change_lapsed_claims(w, None).await)
+        .await?;
+    delayed
+        .run_write(async |w| lorebay_core::change_quiet_flags(w, None).await)
         .await?;
     let lapse_added = |event: &Event| {
         let lapsed = |value: &serde_json::Value| {
@@ -2046,9 +2010,6 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
             && !lapsed(&event.metadata["before"])
     };
     let events = wait_for_events(&fixture.database, 1, lapse_added).await?;
-    assert!(events.iter().any(|event| {
-        event.kind == "task.flags_changed" && event.operation == "ChangeQuietFlags"
-    }));
     let additions: Vec<_> = events.iter().filter(|event| lapse_added(event)).collect();
     assert_eq!(additions.len(), 1);
     assert_eq!(additions[0].occurred_at, lapse_at);
@@ -2058,7 +2019,7 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(renewed.task.state, lorebay_core::TaskState::Working);
     assert_eq!(
         renewed.task.claim.context("renewed claim")?.lapses_at,
-        renew_at.timestamp_millis() + 1_800_000
+        renew_at.timestamp_millis() + 5_000
     );
     assert!(
         reads

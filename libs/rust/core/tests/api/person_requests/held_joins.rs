@@ -1,9 +1,4 @@
 use crate::space_hold::hold_for_review;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
-
-use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AllowAll, Allowance,
@@ -18,10 +13,13 @@ use lorebay_core::{
     read_person_request_by_id, read_space, remove_agent, withdraw_host_request,
     withdraw_person_request,
 };
-use sea_orm::DatabaseTransaction;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::json;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::super::helpers::{
@@ -154,12 +152,21 @@ fn held_state(
             request,
         })),
     });
-    let state = fixture.state_with(Gates {
+    let state = with_held_policy(fixture, &policy, &kind, Gates::default());
+    (state, policy, kind)
+}
+
+fn with_held_policy(
+    fixture: &Fixture,
+    policy: &Arc<HoldPolicy>,
+    kind: &Arc<TestHeldJoinKind>,
+    gates: Gates,
+) -> LibraryState {
+    fixture.state_with(Gates {
         caller_policy: Some(policy.clone()),
         request_kinds: RequestKinds::from(vec![kind.clone() as Arc<dyn HostRequestKind>]),
-        ..Gates::default()
-    });
-    (state, policy, kind)
+        ..gates
+    })
 }
 
 async fn join_held_agent(
@@ -667,7 +674,17 @@ async fn held_join_attaches_to_an_open_request_of_its_kind() {
 async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     let host = web_host(fixture, "bob").await?;
     let host_id = Uuid::parse_str(&host.person_id)?;
-    let (state, policy, _) = held_state(fixture, host_id, false, None);
+    let (_, policy, kind) = held_state(fixture, host_id, false, None);
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = with_held_policy(
+        fixture,
+        &policy,
+        &kind,
+        Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        },
+    );
     let space_one = create_space_as_owner(
         &state,
         &fixture.person,
@@ -678,7 +695,7 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
         create_space_as_owner(&state, &fixture.person, NewSpace::new("Two".into(), None)?).await?;
 
     let agent_a = Uuid::now_v7().to_string();
-    let (_, first_a) = join_held_agent(
+    let (asking_agent, first_a) = join_held_agent(
         &state,
         &fixture.person,
         &space_one.id,
@@ -702,7 +719,16 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
         second_a.request.as_deref(),
         Some(r_approve.to_string().as_str())
     );
-    held_attachment_refuses_nonmember(fixture, &state, &host, &space_two.id, r_approve).await?;
+    fixture.space().await;
+    fixture.join_agent(&asking_agent, SPACE).await;
+    held_attachment_timeline(
+        fixture,
+        &state,
+        &clock,
+        (&host, &asking_agent),
+        (&space_two.id, r_approve),
+    )
+    .await?;
     let is_created = |event: &Event| {
         event.kind == "request.created"
             && event
@@ -958,54 +984,108 @@ fn caller_a_from_space(sponsor: &Caller, agent_id: &str) -> Caller {
     }
 }
 
-async fn held_attachment_refuses_nonmember(
+async fn held_attachment_timeline(
     fixture: &Fixture,
     state: &LibraryState,
-    host: &Caller,
-    space: &str,
-    request: Uuid,
+    clock: &StepClock,
+    (host, agent): (&Caller, &Caller),
+    (space, request): (&str, Uuid),
 ) -> anyhow::Result<()> {
-    use lorebay_core::{
-        SpaceAccessError, SpaceHoldScope, change_space_hold, read_person_request_by_id,
-    };
-    let scope = SpaceHoldScope::Space(Uuid::parse_str(space)?);
+    use lorebay_core::{SpaceHoldScope, change_space_hold};
     let id = request.to_string();
-    let before = read_person_request_by_id(state, host, &id).await?.0;
-    assert!(!before.details.decisions.is_empty());
-    hold_for_review(state, &host.tenant_id, scope).await?;
-    let held = read_person_request_by_id(state, host, &id).await?.0;
-    assert!(held.details.decisions.is_empty());
-    assert!(held.details.held_space_detail.is_none());
-    let refusal = state
-        .run_retrying_write(async |write| {
-            approve_request_in_namespace(write, host, &id, RequestApproval::default()).await
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        refusal,
-        PersonRequestError::Access(SpaceAccessError::NotFound)
-    ));
-    let overdue_at = SystemTime::now() + Duration::from_secs(18_000);
-    let clock = Arc::new(StepClock::at(overdue_at));
-    let worker = fixture.state_with(Gates {
-        clock: Some(clock.clone()),
-        ..Gates::default()
-    });
-    run_reminders_cursor(&worker).await?;
-    change_space_hold(state, &host.tenant_id, scope, None).await?;
-    clock.advance(10);
-    run_reminders_cursor(&worker).await?;
-    wait_for_events(&fixture.database, 1, |event| {
+    let scope = SpaceHoldScope::Space(Uuid::parse_str(space)?);
+    let tenant = &host.tenant_id;
+    assert_eq!(
+        read_person_request_by_id(state, agent, &id)
+            .await?
+            .0
+            .details
+            .status,
+        PersonRequestStatus::Pending
+    );
+    lorebay_core::prepare_person_request_withdrawal(state, agent, PersonRequestTarget::Id(&id))
+        .await?;
+    clock.advance(3600);
+    hold_for_review(state, tenant, scope).await?;
+    assert_held_attachment_hidden(state, host, &id).await?;
+    assert_held_withdrawal_hidden(state, agent, &id).await?;
+    clock.advance(3600);
+    change_space_hold(state, tenant, scope, None).await?;
+    let agent_id = &agent.agent.as_ref().unwrap().id;
+    remove_agent(state, &fixture.person, space, agent_id, true).await?;
+    hold_for_review(state, tenant, scope).await?;
+    clock.advance(9000);
+    change_space_hold(state, tenant, scope, None).await?;
+    let reattached = join_held_agent(
+        state,
+        &fixture.person,
+        space,
+        (agent_id, "Attach Approve", false),
+    )
+    .await?
+    .1;
+    assert_eq!(reattached.request.as_deref(), Some(id.as_str()));
+    run_reminders_cursor(state).await?;
+    hold_for_review(state, tenant, scope).await?;
+    clock.advance(3600);
+    run_reminders_cursor(state).await?;
+    let reminder = |event: &Event| {
         event.kind == "request.reminder_due"
-            && event.occurred_at > DateTime::<Utc>::from(overdue_at)
             && event
                 .refs
                 .record
                 .as_ref()
                 .is_some_and(|record| record.id == request)
-    })
-    .await?;
+    };
+    assert!(
+        !lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 1_000)
+            .await?
+            .iter()
+            .any(reminder)
+    );
+    change_space_hold(state, tenant, scope, None).await?;
+    clock.advance(1860);
+    run_reminders_cursor(state).await?;
+    wait_for_events(&fixture.database, 1, reminder).await?;
+    Ok(())
+}
+
+async fn assert_held_attachment_hidden(
+    state: &LibraryState,
+    host: &Caller,
+    id: &str,
+) -> anyhow::Result<()> {
+    let held = read_person_request_by_id(state, host, id).await?.0;
+    assert!(held.details.decisions.is_empty());
+    assert!(held.details.held_space_detail.is_none());
+    let refused = state
+        .run_retrying_write(async |w| {
+            approve_request_in_namespace(w, host, id, RequestApproval::default()).await
+        })
+        .await;
+    assert!(matches!(
+        refused,
+        Err(PersonRequestError::Access(
+            lorebay_core::SpaceAccessError::NotFound
+        ))
+    ));
+    Ok(())
+}
+
+async fn assert_held_withdrawal_hidden(
+    state: &LibraryState,
+    agent: &Caller,
+    id: &str,
+) -> anyhow::Result<()> {
+    let withdrawal = state
+        .run_retrying_write(async |w| {
+            withdraw_person_request(w, agent, PersonRequestTarget::Id(id), None).await
+        })
+        .await;
+    assert!(
+        matches!(withdrawal, Err(PersonRequestError::NotFound)),
+        "{withdrawal:?}"
+    );
     Ok(())
 }
 
@@ -1064,140 +1144,143 @@ async fn drive_concurrent_attach_race(
     (host, agent_caller, ok_space_id, agent_id, r_id): (&Caller, &Caller, &str, &str, &str),
     withdraw_instead: bool,
 ) -> anyhow::Result<()> {
-    let pause_attach = Pause::default();
-    let pause_parent = Pause::default();
-    let (tx_parent_pid, mut rx_parent_pid) = mpsc::unbounded_channel();
-    let (tx_decide_pid, mut rx_decide_pid) = mpsc::unbounded_channel();
-    let state_attach = race_state(fixture, policy, kind, Some(pause_attach.gate()), None);
-    let state_parent = race_state(
+    let attachment = Pause::default();
+    let stale = Pause::default();
+    let (report_pid, pids) = mpsc::unbounded_channel();
+    let attach_state = with_held_policy(
         fixture,
         policy,
         kind,
-        Some(pause_parent.gate()),
-        Some(tx_parent_pid),
+        Gates {
+            before_commit: Some(attachment.gate()),
+            ..Gates::default()
+        },
     );
-    let state_decide = race_state(fixture, policy, kind, None, Some(tx_decide_pid));
-    let (sponsor, ok_space_owned, agent_owned) = (
-        fixture.person.clone(),
-        ok_space_id.to_owned(),
-        agent_id.to_owned(),
-    );
-    let attaching = tokio::spawn(async move {
-        join_held_agent(
-            &state_attach,
-            &sponsor,
-            &ok_space_owned,
-            (&agent_owned, "ConcurrentAttach", false),
-        )
-        .await
-    });
-    pause_attach.reached().await;
-    let parent_pid = next_pid(&mut rx_parent_pid);
-    let (parent_host, parent_caller, parent_req) =
-        (host.clone(), agent_caller.clone(), r_id.to_owned());
-    let parent_op = tokio::spawn(async move {
-        run_parent_lock_target(
-            &state_parent,
-            &parent_host,
-            &parent_caller,
-            &parent_req,
-            withdraw_instead,
-        )
-        .await
-    });
-    fixture.wait_for_lock(parent_pid.await).await;
-    pause_attach.release();
-    let j_b = attaching.await??.1.request.unwrap();
-    pause_parent.reached().await;
-    verify_decide_waits_for_post_lock(
+    let parent_state = with_held_policy(
         fixture,
-        (state, &state_decide),
-        (&pause_parent, parent_op, &mut rx_decide_pid),
-        (agent_id, &j_b, withdraw_instead),
+        policy,
+        kind,
+        Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        },
+    );
+    let attaching = join_held_agent(
+        &attach_state,
+        &fixture.person,
+        ok_space_id,
+        (agent_id, "ConcurrentAttach", false),
+    );
+    let parent = async {
+        attachment.reached().await;
+        run_parent_lock_target(
+            &parent_state,
+            (host, agent_caller, r_id),
+            withdraw_instead,
+            stale.gate(),
+        )
+        .await
+    };
+    let locking = check_retry_lock_order(
+        fixture,
+        (&attachment, &stale),
+        (ok_space_id, agent_id, r_id),
+        pids,
+    );
+    let ((_, attached), (), ()) = tokio::try_join!(attaching, parent, locking)?;
+    assert_race_outcome(
+        fixture,
+        state,
+        (agent_id, &attached.request.unwrap()),
+        withdraw_instead,
     )
     .await
 }
 
-fn race_state(
-    fixture: &Fixture,
-    policy: &Arc<HoldPolicy>,
-    kind: &Arc<TestHeldJoinKind>,
-    before_commit: Option<Arc<Gate>>,
-    report_pid: Option<mpsc::UnboundedSender<i32>>,
-) -> LibraryState {
-    fixture.state_with(Gates {
-        caller_policy: Some(policy.clone()),
-        request_kinds: RequestKinds::from(vec![kind.clone() as Arc<dyn HostRequestKind>]),
-        before_commit,
-        report_pid,
-        ..Gates::default()
-    })
-}
-
 async fn run_parent_lock_target(
     state: &LibraryState,
-    host: &Caller,
-    agent_caller: &Caller,
-    r_id: &str,
-    withdraw_instead: bool,
+    (host, agent, request): (&Caller, &Caller, &str),
+    withdraw: bool,
+    stale: Arc<Gate>,
 ) -> anyhow::Result<()> {
-    let attempt = async |write: &mut lorebay_core::Write<'_>| {
-        if withdraw_instead {
-            withdraw_person_request(write, agent_caller, PersonRequestTarget::Id(r_id), None)
-                .await?;
-        } else {
-            approve_request_in_namespace(write, host, r_id, RequestApproval::default()).await?;
-        }
-        Ok::<_, PersonRequestError>(())
-    };
-    assert!(matches!(
-        state.run_write(attempt).await,
-        Err(PersonRequestError::StalePlan)
-    ));
-    state.run_retrying_write(attempt).await?;
+    state
+        .run_retrying_write(async |write| {
+            let result = if withdraw {
+                withdraw_person_request(write, agent, PersonRequestTarget::Id(request), None)
+                    .await
+                    .map(|_| ())
+            } else {
+                approve_request_in_namespace(write, host, request, RequestApproval::default())
+                    .await
+                    .map(|_| ())
+            };
+            if matches!(result, Err(PersonRequestError::StalePlan)) {
+                stale.hold().await?;
+            }
+            result
+        })
+        .await?;
     Ok(())
 }
 
-async fn verify_decide_waits_for_post_lock(
+async fn check_retry_lock_order(
     fixture: &Fixture,
-    (state, state_decide): (&LibraryState, &LibraryState),
-    (pause_parent, parent_op, rx_decide_pid): (
-        &Pause,
-        JoinHandle<anyhow::Result<()>>,
-        &mut mpsc::UnboundedReceiver<i32>,
-    ),
-    (agent_id, j_b, withdraw_instead): (&str, &str, bool),
+    (attachment, stale): (&Pause, &Pause),
+    (space, agent, request): (&str, &str, &str),
+    mut pids: mpsc::UnboundedReceiver<i32>,
 ) -> anyhow::Result<()> {
-    let decide_pid = next_pid(rx_decide_pid);
-    let (state_decide, sponsor_ok, j_b) =
-        (state_decide.clone(), fixture.person.clone(), j_b.to_owned());
-    let mut deciding = tokio::spawn(async move {
-        state_decide
-            .run_write(async |write| decide_agent_join_in(write, &sponsor_ok, &j_b, true).await)
-            .await
-    });
-    tokio::select! {
-        _ = fixture.wait_for_lock(decide_pid.await) => {}
-        res = &mut deciding => {
-            pause_parent.release();
-            let _ = parent_op.await;
-            anyhow::bail!(
-                "decide_agent_join_in ran without waiting on post-lock Space B member lock: {res:?}"
-            );
-        }
-    }
-    pause_parent.release();
-    parent_op.await??;
-    if withdraw_instead {
-        let err = deciding.await?.unwrap_err();
-        assert!(
-            matches!(err, lorebay_core::AgentMembershipError::Withdrawn(_)),
-            "{err}"
-        );
+    fixture.wait_for_lock(next_pid(&mut pids).await).await;
+    attachment.release();
+    stale.reached().await;
+    let blocker = fixture.database.begin().await?;
+    let lock = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("member"))
+        .and_where(Expr::col(Alias::new("space_id")).eq(Uuid::parse_str(space)?))
+        .and_where(Expr::col(Alias::new("agent_id")).eq(Uuid::parse_str(agent)?))
+        .lock_exclusive()
+        .to_owned();
+    assert!(blocker.query_one(&lock).await?.is_some());
+    stale.release();
+    fixture.wait_for_lock(next_pid(&mut pids).await).await;
+    assert_parent_lockable(fixture, Uuid::parse_str(request)?).await?;
+    blocker.rollback().await?;
+    Ok(())
+}
+
+async fn assert_parent_lockable(fixture: &Fixture, request: Uuid) -> anyhow::Result<()> {
+    let probe = fixture.database.begin().await?;
+    let lock = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("space_person_request"))
+        .and_where(Expr::col(Alias::new("id")).eq(request))
+        .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+        .to_owned();
+    assert!(probe.query_one(&lock).await?.is_some());
+    probe.rollback().await?;
+    Ok(())
+}
+
+async fn assert_race_outcome(
+    fixture: &Fixture,
+    state: &LibraryState,
+    (agent_id, lead_request): (&str, &str),
+    withdrawn: bool,
+) -> anyhow::Result<()> {
+    let decision = state
+        .run_write(async |write| {
+            decide_agent_join_in(write, &fixture.person, lead_request, true).await
+        })
+        .await;
+    if withdrawn {
+        assert!(matches!(
+            decision,
+            Err(lorebay_core::AgentMembershipError::Withdrawn(_))
+        ));
         let admissions = read_agent_admissions(state, &fixture.person, agent_id).await?;
         assert!(admissions.iter().all(|row| row.state == "removed"));
     } else {
-        assert_eq!(deciding.await??.state, "active");
+        assert_eq!(decision?.state, "active");
     }
     Ok(())
 }
@@ -1272,11 +1355,14 @@ async fn join_event_space(
 async fn run_join_event_lifecycle(fixture: &Fixture) -> anyhow::Result<(String, String)> {
     let (space, bob, carol, dave) = join_event_space(fixture).await?;
     let id_a = Uuid::now_v7().to_string();
-    let req_a = join_held_agent(&fixture.state, &dave, &space.id, (&id_a, "Ev A", true))
-        .await?
-        .1
-        .request
-        .unwrap();
+    let (asking_agent, join) =
+        join_held_agent(&fixture.state, &dave, &space.id, (&id_a, "Ev A", true)).await?;
+    let req_a = join.request.unwrap();
+    let scope = lorebay_core::SpaceHoldScope::Space(Uuid::parse_str(&space.id)?);
+    let tenant = &dave.tenant_id;
+    hold_for_review(&fixture.state, tenant, scope).await?;
+    assert_held_withdrawal_hidden(&fixture.state, &asking_agent, &req_a).await?;
+    lorebay_core::change_space_hold(&fixture.state, tenant, scope, None).await?;
     let waiter = read_person_request_by_id(&fixture.state, &bob, &req_a)
         .await?
         .0

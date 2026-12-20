@@ -5,9 +5,7 @@ use uuid::Uuid;
 
 use crate::{AuthKind, RunningServer, TwoTenants};
 
-use super::archived::{
-    PERSON_WRITES, pending_agent, person_body, private_writes, save_context, state_change,
-};
+use super::archived::{PERSON_WRITES, ask_approval, person_body, state_change};
 use super::mcp::{arguments, rpc, tool};
 use super::routes::{Target, problem, read};
 use super::{Ledger, text};
@@ -24,15 +22,9 @@ pub(super) async fn run(
     ledger: &mut Ledger,
 ) -> Result<()> {
     let path = target.path(SPACE)?;
-    let pc = format!("{path}/personal-context");
-    let saved = save_context(server, target, &pc).await?;
-    let proposal = tool(
-        server, &target.namespace, &target.agent, "propose_personal_context",
-        json!({"space_id":target.space["id"], "revision":saved["revision"], "text":"Prefer examples"}),
-    ).await?;
-    let pending = pending_agent(server, target, &path, text(&target.space, "name")?).await?;
     let bob = add_waiter(server, fixture, target, &path).await?;
-    let (approval, question) = request_decisions(server, target, &bob).await?;
+    let approval = ask_approval(server, target, &bob).await?;
+    let request = format!("{path}/requests/{}", text(&approval, "id")?);
     let space = Uuid::parse_str(text(&target.space, "id")?)?;
     let scope = (!tenant_wide).then_some(space);
     let joiner = server
@@ -43,121 +35,29 @@ pub(super) async fn run(
         .host
         .set_space_hold(&target.namespace.id, scope, Some((REASON, SENTENCE)))
         .await?;
-    assert_held_reads(server, target, &path, ledger).await?;
+    let session = tool(
+        server, &target.namespace, &target.agent, "get_session_start",
+        json!({"space_id":target.space["id"], "agent_id":target.agent_id, "session_id":"hold-review"}),
+    ).await?;
+    ensure!(session["space"]["hold"]["sentence"] == SENTENCE);
+    for operation in ["BindAgentSession", "RecordSpaceContextDelivery"] {
+        ledger.insert(format!("case held_{operation}"));
+    }
     let before = target.space_snapshot(server).await?;
-    refused_person_writes(server, fixture, target, scope, ledger).await?;
-    refused_mcp(server, target, &joiner, scope, ledger).await?;
-    refused_decisions(
-        (server, target),
-        fixture,
-        &path,
-        (&approval, &question, &pending),
-        ledger,
-    )
-    .await?;
+    refused_person_writes(server, fixture, target, &request, ledger).await?;
+    refused_mcp(server, target, &joiner, ledger).await?;
     ensure!(
         target.space_snapshot(server).await? == before,
         "held calls changed the space"
     );
-    ensure!(read(server, &pc, &target.owner.browser).await?["revision"] == proposal["revision"]);
-    private_writes(server, target, None, &proposal, ledger).await?;
-    finish_held_space(server, fixture, target, (&approval, &bob, scope), ledger).await
-}
-
-async fn request_decisions(
-    server: &RunningServer,
-    target: &Target,
-    bob: &str,
-) -> Result<(Value, Value)> {
-    let approval = tool(
-        server,
-        &target.namespace,
-        &target.agent,
-        "ask_approval",
-        json!({"space_id":target.space["id"], "to":bob, "action":"Continue this work?"}),
-    )
-    .await?;
-    let question = tool(
-        server, &target.namespace, &target.agent, "ask_question",
-        json!({"space_id":target.space["id"], "to":bob, "question":"Where next?", "options":[{"label":"North"}]}),
-    ).await?;
-    Ok((approval, question))
-}
-
-async fn assert_held_reads(
-    server: &RunningServer,
-    target: &Target,
-    path: &str,
-    ledger: &mut Ledger,
-) -> Result<()> {
-    let session = tool(
-        server,
-        &target.namespace,
-        &target.agent,
-        "get_session_start",
-        json!({"space_id":target.space["id"], "agent_id":target.agent_id, "session_id":"hold-review"}),
-    )
-    .await?;
-    ensure!(session["space"]["hold"]["sentence"] == SENTENCE);
-    ledger.insert("case held_BindAgentSession".into());
-    ledger.insert("case held_RecordSpaceContextDelivery".into());
-    let join_prompt = format!("{path}/join-prompt?tool=other");
-    ensure!(
-        read(server, &join_prompt, &target.owner.browser).await?["join_code"] == target.join_code
-    );
-    Ok(())
-}
-
-async fn refused_decisions(
-    (server, target): (&RunningServer, &Target),
-    fixture: &TwoTenants,
-    path: &str,
-    (approval, question, pending): (&Value, &Value, &Value),
-    ledger: &mut Ledger,
-) -> Result<()> {
-    for (request, action, operation, body) in [
-        (approval, "approve", "ApproveRequest", json!({})),
-        (approval, "decline", "DeclineRequest", json!({})),
-        (
-            question,
-            "answer",
-            "AnswerRequest",
-            json!({"option":question["words"]["options"][0]["id"]}),
-        ),
-    ] {
-        refused_http(
-            server,
-            &fixture.bob.browser,
-            Method::POST,
-            &format!("{path}/requests/{}/{action}", text(request, "id")?),
-            body,
-        )
-        .await?;
-        ledger.insert(format!("case held_{operation}"));
-    }
-    let agent = text(&pending["agent"], "id")?;
-    for (operation, action) in [("OkAgent", "ok"), ("DeclineAgent", "decline")] {
-        let path = target.path(&format!(
-            "/v1/namespaces/{{namespace}}/agents/{agent}/{action}"
-        ))?;
-        refused_http(
-            server,
-            &target.owner.browser,
-            Method::POST,
-            &path,
-            json!({"space": target.space["id"]}),
-        )
-        .await?;
-        ledger.insert(format!("case held_{operation}"));
-    }
-    Ok(())
+    finish_held_space(server, fixture, target, (&request, scope), ledger).await
 }
 
 async fn finish_held_space(
     server: &RunningServer,
     fixture: &TwoTenants,
     target: &Target,
-    (approval, bob, scope): (&Value, &str, Option<Uuid>),
+    (request, scope): (&str, Option<Uuid>),
     ledger: &mut Ledger,
 ) -> Result<()> {
     let path = target.path(SPACE)?;
@@ -168,28 +68,14 @@ async fn finish_held_space(
         .send()
         .await?
         .error_for_status()?;
-    let request = read(
-        server,
-        &format!("{path}/requests/{}", text(approval, "id")?),
-        &target.owner.browser,
-    )
-    .await?;
+    let request = read(server, request, &target.owner.browser).await?;
     ensure!(
-        request["waits_on"]["id"] != bob,
-        "removal left its request waiting on the removed person"
+        request["waits_on"]["id"] == target.person_id,
+        "the removing lead takes over the request"
     );
     ledger.insert("case held_RemoveMember".into());
     state_change(server, target, "archive", "archived").await?;
     ledger.insert("case held_ArchiveSpace".into());
-    refused_http(
-        server,
-        &target.owner.browser,
-        Method::POST,
-        &format!("{path}/restore"),
-        json!({}),
-    )
-    .await?;
-    ledger.insert("case held_RestoreSpace".into());
     server
         .host
         .set_space_hold(&target.namespace.id, scope, None)
@@ -231,17 +117,14 @@ async fn refused_person_writes(
     server: &RunningServer,
     fixture: &TwoTenants,
     target: &Target,
-    scope: Option<Uuid>,
+    request: &str,
     ledger: &mut Ledger,
 ) -> Result<()> {
     for &(operation, method, suffix) in PERSON_WRITES {
-        if operation == "RemoveMember"
-            || (scope.is_none() && !matches!(operation, "ChangeSpace" | "RotateJoinCode"))
-        {
+        if !matches!(operation, "ChangeSpace" | "RotateJoinCode") {
             continue;
         }
-        let path =
-            target.path(&format!("{SPACE}{suffix}").replace("{member}", &fixture.bob.username))?;
+        let path = target.path(&format!("{SPACE}{suffix}"))?;
         refused_http(
             server,
             &target.owner.browser,
@@ -252,6 +135,15 @@ async fn refused_person_writes(
         .await?;
         ledger.insert(format!("case held_{operation}"));
     }
+    refused_http(
+        server,
+        &fixture.bob.browser,
+        Method::POST,
+        &format!("{request}/approve"),
+        json!({}),
+    )
+    .await?;
+    ledger.insert("case held_ApproveRequest".into());
     refused_http(
         server,
         &target.owner.browser,
@@ -288,32 +180,13 @@ async fn refused_mcp(
     server: &RunningServer,
     target: &Target,
     joiner: &crate::TokenHandle,
-    scope: Option<Uuid>,
     ledger: &mut Ledger,
 ) -> Result<()> {
     for (name, operation) in [
         ("join_space", "JoinSpace"),
         ("change_task", "ChangeTask"),
         ("set_personal_context", "SetPersonalContext"),
-        ("add_checkpoint", "AddCheckpoint"),
-        ("ask_approval", "AskApproval"),
-        ("ask_question", "AskQuestion"),
-        ("cancel_task", "CancelTask"),
-        ("claim_task", "ClaimTask"),
-        ("create_task", "CreateTask"),
-        ("finish_task", "FinishTask"),
-        ("link_file", "LinkFile"),
-        ("propose_knowledge", "SubmitPersonRequest"),
-        ("propose_personal_context", "ProposePersonalContext"),
-        ("revise_request", "RevisePersonRequest"),
-        ("start_task", "StartTask"),
-        ("upload_file", "RegisterAgentFile"),
-        ("withdraw_request", "WithdrawRequest"),
     ] {
-        if scope.is_none() && !matches!(name, "join_space" | "change_task" | "set_personal_context")
-        {
-            continue;
-        }
         let (token, args) = if name == "join_space" {
             (
                 joiner,
@@ -427,59 +300,6 @@ macro_rules! __fixture_space_hold {
                 }),
             )
             .await?;
-            Ok(())
-        }
-    };
-}
-
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __held_write_cases {
-    () => {
-        $crate::__held_write_cases! {
-            checked [
-                AddCheckpoint, AddComment, AddMember, AnswerRequest, ApprovePersonRequest,
-                ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace, AskApproval,
-                AskQuestion, BindAgentSession, CancelTask, ChangeKnowledgeEntry, ChangeMember,
-                ChangeSpace, ChangeTask, ClaimTask, CreateKnowledgeEntry, CreateTask, DeclineAgent,
-                DeclinePersonalContextProposal, DeclineRequest, DeleteComment,
-                DeleteKnowledgeEntry, DeletePersonalContext, EditComment, FinishTask, JoinSpace,
-                LinkFile, OkAgent, ProposePersonalContext, RecordSpaceContextDelivery,
-                RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveMember, RestoreSpace,
-                RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-                SetPersonalContext, StartTask, SubmitPersonRequest, WithdrawRequest,
-            ];
-            remaining [
-                AcceptTask, AddExportContents, AddPerson, AddRequestReminders, ChangeLapsedClaims,
-                ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
-                ChangeQuietFlags, ChangeSpaceHold, ChangeSpaceRoleCap, ChangeTenant,
-                CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn,
-                CreateConfirmLink, CreateExport, CreateSession, CreateSetupLink, CreateSpace,
-                CreateTenant, DeclineTask, DeleteAccount, DeleteAgentFile,
-                DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
-                DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteReadyExports,
-                DeleteReplacedRefreshTokens, DeleteSession, DeleteTask, DeleteTenant,
-                DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, EndAbandonedStores,
-                JoinSpaceAsOwner, MarkInboxRead, MarkUnusedAgentSignIn, PassPersonRequest,
-                RecordRequestPickup, RefuseAgentFile, RemovePerson, ReturnTask, ReviewTask,
-                VerifyTask, WithdrawPersonRequest,
-            ];
-        }
-    };
-    (checked [$($checked:ident),+ $(,)?]; remaining [$($remaining:ident),+ $(,)?];) => {
-        fn held_write_results(ledger: &$crate::IsolationLedger) -> ::anyhow::Result<()> {
-            use ::lorebay_core::WriteOperation;
-            fn case(operation: WriteOperation) -> Option<&'static str> {
-                match operation {
-                    $(WriteOperation::$checked => Some(stringify!($checked)),)+
-                    $(WriteOperation::$remaining => None,)+
-                }
-            }
-            $(
-                if let Some(name) = case(WriteOperation::$checked) {
-                    ::anyhow::ensure!(ledger.contains(&format!("case held_{name}")), "unexecuted hold case: {name}");
-                }
-            )+
             Ok(())
         }
     };

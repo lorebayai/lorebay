@@ -332,6 +332,11 @@ pub async fn admit_named_agent(
         agent,
     );
     lock_join_waiters(write.transaction(), caller, &waiter_ids).await?;
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build();
+    members.lock_space(&found).await?;
+    let locked_hold = lock_held_request(write.transaction(), agent, prepared_hold).await?;
     let space = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -341,11 +346,6 @@ pub async fn admit_named_agent(
     if space.join_code != input.code {
         return Err(AgentMembershipError::InvalidCode);
     }
-    let members = MemberRepository::builder()
-        .connection(write.transaction())
-        .build();
-    members.share_space(&found).await?;
-    let locked_hold = lock_held_request(write.transaction(), agent, prepared_hold).await?;
     let existing = require_sponsor_member(
         write.transaction(),
         caller,
@@ -417,12 +417,7 @@ async fn lock_held_request(
                         && row.requester_agent_id == Some(agent)
                         && row.waits_on == observed.waits_on
                 })
-                .ok_or_else(|| {
-                    AgentMembershipError::Internal(anyhow::anyhow!(
-                        "held join request {} is no longer valid",
-                        observed.id
-                    ))
-                })?,
+                .ok_or(SpaceAccessError::StalePlan)?,
         ),
         None => None,
     };
@@ -1655,7 +1650,7 @@ async fn attach_or_open_host_request(
         );
         repo.insert_many(vec![row]).await?;
     }
-    sync_request_attachments(write.transaction(), &[request_id], time).await?;
+    sync_request_attachments(write, &[request_id]).await?;
     Ok(())
 }
 

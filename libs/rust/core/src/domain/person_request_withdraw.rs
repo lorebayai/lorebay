@@ -723,7 +723,7 @@ async fn withdraw_request_approvals(
         }
     }
     if !attached_members.is_empty() {
-        sync_request_attachments(write.transaction(), &[request_id], fixed_now).await?;
+        sync_request_attachments(write, &[request_id]).await?;
     }
     Ok(attached_members)
 }
@@ -769,7 +769,7 @@ pub(super) async fn withdraw_member_host_approvals(
             .update(active)
             .await?;
     }
-    sync_request_attachments(write.transaction(), &request_ids, now).await?;
+    sync_request_attachments(write, &request_ids).await?;
     close_empty_host_requests(write, tenant, &request_ids, (actor, cause, now)).await
 }
 

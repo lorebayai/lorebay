@@ -11,6 +11,7 @@ use uuid::Uuid;
 enum EndFact {
     Agent,
     At,
+    LeaseMillis,
     LeaseStart,
     Person,
 }
@@ -94,7 +95,18 @@ fn project_lease(
     ]));
     for (column, value) in [
         (Column::ClaimLeaseStartedAt, start.clone()),
-        (Column::ClaimLapsesAt, deadline(start, lease, backend)),
+        (
+            Column::ClaimLapsesAt,
+            deadline(
+                start,
+                Func::coalesce([
+                    Expr::from(last_end(now, EndFact::LeaseMillis, backend, picks)).div(1000.0),
+                    Expr::val(lease.as_secs_f64()),
+                ])
+                .into(),
+                backend,
+            ),
+        ),
     ] {
         query.expr_as(
             Expr::case(waiting.clone(), Option::<DateTimeWithTimeZone>::None)
@@ -153,6 +165,7 @@ fn last_end(
     let field: Expr = match fact {
         EndFact::At => end.clone(),
         EndFact::LeaseStart => lease_start,
+        EndFact::LeaseMillis => Expr::col((hold::Entity, hold::Column::ResumeLeaseMs)),
         EndFact::Person => Func::coalesce([
             Expr::col((request::Entity, request::Column::DecidedBy)),
             Expr::col((hold::Entity, hold::Column::HolderPersonId)),
@@ -212,7 +225,7 @@ fn sqlite_epoch(time: Expr) -> Expr {
         .into()
 }
 
-fn deadline(end: Expr, lease: Duration, backend: DbBackend) -> Expr {
+fn deadline(end: Expr, seconds: Expr, backend: DbBackend) -> Expr {
     if backend == DbBackend::Postgres {
         end.add(Func::cust(Alias::new("make_interval")).args([
             Expr::val(0),
@@ -221,14 +234,16 @@ fn deadline(end: Expr, lease: Duration, backend: DbBackend) -> Expr {
             Expr::val(0),
             Expr::val(0),
             Expr::val(0),
-            Expr::val(lease.as_secs_f64()),
+            seconds,
         ]))
     } else {
         Func::cust(Alias::new("strftime"))
             .args([
                 Expr::val("%Y-%m-%dT%H:%M:%f+00:00"),
                 end,
-                Expr::val(format!("+{} seconds", lease.as_secs_f64())),
+                Func::cust(Alias::new("printf"))
+                    .args([Expr::val("%+.3f seconds"), seconds])
+                    .into(),
             ])
             .into()
     }
