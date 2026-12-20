@@ -160,6 +160,11 @@ pub(crate) async fn load_verified_caller(
     Ok(VerifiedCaller::Person(
         PersonCaller::builder()
             .expires_at(verified.expires_at)
+            .qualifying_sign_in(if matches!(sign_in, PersonSignIn::Session(_)) {
+                verified.qualifying_sign_in
+            } else {
+                None
+            })
             .sign_in_device(device)
             .tenant_id(tenant_id)
             .account_id(account_id.to_string())

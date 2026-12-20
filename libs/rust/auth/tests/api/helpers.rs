@@ -1531,7 +1531,7 @@ pub(super) async fn response_json(response: Response, expected: StatusCode) -> R
 
 pub(super) async fn cli_sign_in(state: &AuthState, username: &str) -> Result<Value> {
     let session = create_browser_session(state, username).await?;
-    let code = approved_device_code(state, token(&session)?).await?;
+    let code = approved_device_code(state, token(&session)?, None).await?;
     let tokens = response_json(
         auth_request(
             state,
@@ -1732,16 +1732,12 @@ pub(super) async fn join_agent_setup(
     Ok(())
 }
 
-pub(super) async fn approved_device_code(state: &AuthState, bearer: &str) -> Result<String> {
-    let codes = response_json(
-        auth_request(
-            state,
-            Method::POST,
-            "/oauth/device",
-            json!({ "client_id": "lorebay-cli" }),
-            None,
-        )
-        .await?,
+pub(super) async fn pending_device_code(state: &AuthState) -> Result<(String, String)> {
+    let codes = auth_json(
+        state,
+        (Method::POST, "/oauth/device"),
+        json!({ "client_id": "lorebay-cli" }),
+        None,
         StatusCode::OK,
     )
     .await?;
@@ -1750,7 +1746,15 @@ pub(super) async fn approved_device_code(state: &AuthState, bearer: &str) -> Res
         .as_str()
         .context("missing device_code")?
         .to_owned();
-    let path = format!("/me/device-requests/{user_code}");
+    Ok((format!("/me/device-requests/{user_code}"), device_code))
+}
+
+pub(super) async fn approved_device_code(
+    state: &AuthState,
+    bearer: &str,
+    cli: Option<&str>,
+) -> Result<String> {
+    let (path, device_code) = pending_device_code(state).await?;
     let details = response_json(
         auth_request(state, Method::GET, &path, Value::Null, Some(bearer)).await?,
         StatusCode::OK,
@@ -1765,6 +1769,9 @@ pub(super) async fn approved_device_code(state: &AuthState, bearer: &str) -> Res
         .context("missing org namespace")?["slug"]
         .as_str()
         .context("missing namespace slug")?;
+    if let Some(cli) = cli {
+        assert_device_code_requires_fresh_sign_in(state, &path, cli, namespace).await?;
+    }
     response_json(
         auth_request(
             state,
@@ -1778,6 +1785,32 @@ pub(super) async fn approved_device_code(state: &AuthState, bearer: &str) -> Res
     )
     .await?;
     Ok(device_code)
+}
+
+pub(super) async fn assert_device_code_requires_fresh_sign_in(
+    state: &AuthState,
+    path: &str,
+    bearer: &str,
+    namespace: &str,
+) -> Result<()> {
+    for (method, body) in [
+        (Method::GET, Value::Null),
+        (
+            Method::POST,
+            json!({"decision":"confirm", "namespace":namespace}),
+        ),
+    ] {
+        let refusal = auth_json(
+            state,
+            (method, path),
+            body,
+            Some(bearer),
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_eq!(refusal["code"], "session.fresh_sign_in_required");
+    }
+    Ok(())
 }
 
 pub(super) fn default_bases() -> Result<Bases> {

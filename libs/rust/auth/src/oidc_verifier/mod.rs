@@ -102,7 +102,11 @@ impl OutsideTokens {
         if !valid_time(&verified.claims, clock)? {
             return Ok(None);
         }
-        Ok(OutsideToken::from_claims(&issuer.config, &verified.claims))
+        Ok(OutsideToken::from_claims(
+            &issuer.config,
+            &verified.claims,
+            clock,
+        ))
     }
 }
 

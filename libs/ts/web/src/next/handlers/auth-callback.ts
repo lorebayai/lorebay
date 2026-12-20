@@ -7,6 +7,7 @@ import { webAddress } from "../../server/address";
 import { startDevice } from "../../server/device";
 import {
   documentAddress,
+  endReplacedSession,
   localAuthDestination,
   returnAddress,
 } from "../auth/auth-action";
@@ -16,13 +17,14 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const params = new URL(request.url).searchParams;
     const incoming = await cookies();
+    const snapshot = Object.fromEntries(
+      incoming.getAll().map(({ name, value }) => [name, value]),
+    );
     const { result, change } = await startDevice(() =>
       host.auth.exchangeOidcCode({
         code: params.get("code") ?? "",
         state: params.get("state") ?? "",
-        cookies: Object.fromEntries(
-          incoming.getAll().map(({ name, value }) => [name, value]),
-        ),
+        cookies: snapshot,
       }),
     );
 
@@ -34,6 +36,8 @@ export async function GET(request: Request): Promise<Response> {
         headers: privateHeaders,
       });
     }
+
+    if (result.kind === "signed_in") await endReplacedSession(snapshot);
 
     const continuation =
       result.kind === "next_page" &&

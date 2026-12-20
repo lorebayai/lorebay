@@ -16,11 +16,11 @@ use super::account_deletion::refuse_deleted_account;
 use super::agent_ending::sign_in_ended_sentence;
 use super::named_agents::{NamedAgentError, live_agent_in_connection};
 use super::token::{Claims, TokenKind};
-use crate::AgentSignInTimers;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{account_person, agent_sign_in};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
+use crate::{AgentSignInTimers, QualifyingSignIn};
 
 #[derive(Debug, Error)]
 pub(crate) enum AccessError {
@@ -68,6 +68,9 @@ pub enum PersonSignIn {
 pub struct PersonCaller {
     #[builder(default = None)]
     pub expires_at: Option<DateTime<Utc>>,
+    /// The browser session's recorded qualifying sign-in.
+    #[builder(default = None)]
+    pub qualifying_sign_in: Option<QualifyingSignIn>,
     #[builder(default = None)]
     pub sign_in_device: Option<String>,
     pub tenant_id: String,

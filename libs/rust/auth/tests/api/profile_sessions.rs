@@ -249,7 +249,14 @@ async fn org_free_account(db: &TestDatabase) -> Result<HostedAccount> {
             Config::builder()
                 .hash_key(Secret::from("0".repeat(64)))
                 .sign_up(SignUpMode::Open)
-                .issuers(vec![issuer.config(ClaimsConfig::default())])
+                .issuers(vec![
+                    issuer.config(
+                        ClaimsConfig::builder()
+                            .fresh_methods(vec!["password".to_owned()])
+                            .fresh_auth_time(true)
+                            .build(),
+                    ),
+                ])
                 .build(),
             store.clone(),
             vec![],

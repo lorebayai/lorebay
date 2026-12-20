@@ -44,7 +44,8 @@ impl TestIssuer {
 
     pub fn settings(&self) -> Value {
         let url = &self.issuer.url;
-        json!({"issuer":url, "jwks_uri":format!("{url}/jwks"), "audience":AUDIENCE})
+        json!({"issuer":url, "jwks_uri":format!("{url}/jwks"), "audience":AUDIENCE,
+            "claims":{"fresh_methods":["pwd"],"fresh_auth_time":true}})
     }
 
     /// Signs a new identity's first token, with `claims` added.

@@ -7,10 +7,10 @@ use tokio::time::sleep;
 
 use crate::device_sign_in::{codes, decide, exchange};
 use crate::helpers::{
-    AuthorizedAgent, NEWEST_VERSION, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_USERNAME,
-    assert_problem, authorize_for, call, confirm_agent_join, create_space, decode_claims,
-    exchange_client_with, list_page, login, mcp_call, namespace_path, namespace_space_path,
-    request, two_people,
+    AuthorizedAgent, DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, Settings, TEST_PASSWORD,
+    TEST_USERNAME, assert_problem, authorize_for, call, confirm_agent_join,
+    create_password_session_ok, create_space, decode_claims, exchange_client_with, list_page,
+    login, mcp_call, namespace_path, namespace_space_path, request, two_people,
 };
 use crate::tasks::helpers::expire_claim;
 
@@ -305,9 +305,11 @@ async fn renewal_token_scope_containment_and_tenant_boundary() {
     server.stop().await;
 }
 
-async fn cli_bearer(server: &Server, person: &Value) -> String {
+async fn cli_bearer(server: &Server) -> String {
+    let browser = create_password_session_ok(server, DEVICE_A).await;
     let dc = codes(server).await;
-    decide(server, &dc, person, "confirm", Some("team")).await;
+    let decision = decide(server, &dc, &browser, "confirm", Some("team")).await;
+    assert_eq!(decision.status(), StatusCode::OK);
     let resp = exchange(server, "lorebay-cli", &dc).await;
     assert_eq!(resp.status(), StatusCode::OK);
     resp.json::<Value>().await.unwrap()["access_token"]
@@ -422,7 +424,7 @@ async fn renewal_token_mint_caller_validation_and_passthrough() {
         "task.agent_only",
     )
     .await;
-    let cli = cli_bearer(&server, &person).await;
+    let cli = cli_bearer(&server).await;
     assert_problem(
         mint_renewal(&server, "team", &cli).await,
         StatusCode::FORBIDDEN,

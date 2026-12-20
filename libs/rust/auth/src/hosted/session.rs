@@ -108,6 +108,7 @@ pub(crate) async fn start_hosted_session(
         .session_key(session_key)
         .method(method)
         .signed_in_at(signed_in_at.fixed_offset())
+        .qualifying(token.qualifying)
         .now(now)
         .build();
     let transaction = state.database.begin_write().await?;
@@ -130,6 +131,7 @@ struct HostedSignIn {
     session_key: String,
     method: String,
     signed_in_at: DateTimeWithTimeZone,
+    qualifying: Option<(String, DateTime<Utc>)>,
     now: DateTime<Utc>,
 }
 
@@ -294,8 +296,14 @@ async fn insert_session(
             end_reason: Set(None),
             second_step_passed_at: Set(None),
             outside_session: Set(Some(sign_in.session_key.clone())),
-            qualifying_signed_in_at: Set(sign_in.signed_in_at),
-            qualifying_method: Set(sign_in.method.clone()),
+            qualifying_signed_in_at: Set(sign_in
+                .qualifying
+                .as_ref()
+                .map(|(_, at)| at.fixed_offset())),
+            qualifying_method: Set(sign_in
+                .qualifying
+                .as_ref()
+                .map(|(method, _)| method.clone())),
             refresh_token_hash: Set(None),
         })
         .await?;

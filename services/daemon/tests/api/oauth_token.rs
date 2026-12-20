@@ -6,9 +6,9 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::helpers::{
-    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, TEST_USERNAME, agents_path, api, assert_problem,
-    create_space, decode_claims, list_page, list_response, namespace_path, namespace_space_path,
-    oauth,
+    DEVICE_A, PKCE_VERIFIER, REDIRECT_URI, Server, Settings, TEST_USERNAME, agents_path, api,
+    assert_problem, create_password_session_ok, create_space, decode_claims, list_page,
+    list_response, namespace_path, namespace_space_path, oauth,
 };
 
 mod postgres;
@@ -634,7 +634,7 @@ async fn assert_mismatched_device_poll_preserves_interval() {
         config["identity"]["device_poll_interval_seconds"] = json!(2);
     })
     .await;
-    let person = server.tokens().await;
+    let person = create_password_session_ok(&server, DEVICE_A).await;
     let device = request_device_code(&server).await;
     let device_code = device["device_code"].as_str().unwrap();
     assert_oauth_error(

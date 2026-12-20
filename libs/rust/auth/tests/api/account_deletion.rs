@@ -95,7 +95,8 @@ async fn delete_org_tenant_ends_sign_ins_bound_to_tenant() -> Result<()> {
         let creds_a = issue_org_creds(&harness, org_a, "org-a").await?;
         let ended_cli_a = setup_ended_org_cli(&creds_a).await?;
         let creds_b = issue_org_creds(&harness, org_b, "org-b").await?;
-        let device_code = approved_device_code(&creds_a.state, token(&creds_a.alice.cli)?).await?;
+        let browser = create_browser_session(&creds_a.state, "alice").await?;
+        let device_code = approved_device_code(&creds_a.state, token(&browser)?, None).await?;
         let (code_client, pending_code) =
             register_and_authorize(&creds_a.state, token(&creds_a.alice.cli)?, "Pending").await?;
         let alice_personal = harness.personal_tenant("alice").await?;
@@ -848,8 +849,8 @@ async fn delete_account_refuses_every_credential_with_account_deleted() -> Resul
         let org_a = past_org_id(1);
         harness.create_org(org_a, "org-a").await?;
         let creds = issue_org_creds(&harness, org_a, "org-a").await?;
-        let device_code = approved_device_code(&creds.state, token(&creds.alice.cli)?).await?;
         let session = create_browser_session(&creds.state, "alice").await?;
+        let device_code = approved_device_code(&creds.state, token(&session)?, None).await?;
         let alice_p = harness.personal_tenant("alice").await?;
         let alice = harness.account_id_from_records(&alice_p.id)?;
 
@@ -903,7 +904,8 @@ async fn setup_s1_state(
     let alice_cli_a = cli_sign_in(auth_a, "alice").await?;
     let (_, alice_agent) = agent_sign_in(auth_a, token(&alice_cli_a)?, "s1-agent").await?;
     let _ = register_and_authorize(auth_a, token(&alice_cli_a)?, "s1-pending").await?;
-    let _ = approved_device_code(auth_a, token(&alice_cli_a)?).await?;
+    let browser = create_browser_session(auth_a, "alice").await?;
+    let _ = approved_device_code(auth_a, token(&browser)?, None).await?;
     let alice_ended_cli = sign_out_new_cli(auth_a, "alice").await?;
     let _ = cli_sign_in(auth_c, "alice").await?;
     let bob_cli = cli_sign_in(auth_a, "bob").await?;
