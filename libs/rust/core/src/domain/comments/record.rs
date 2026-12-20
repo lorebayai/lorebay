@@ -12,9 +12,9 @@ use super::super::knowledge_proposals::proposal_visible;
 use super::super::person_request_input::PersonRequestStatus;
 use super::super::person_requests::{person_request_result, read_person_request};
 use super::super::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space, tenant_space,
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space, read_operation_allowed,
+    tenant_space,
 };
-use super::super::stored::require_stored_id;
 use super::super::task_access::{TaskAccessError, TaskCheck, resolve_task};
 use super::super::tasks::{current_result_row, task_in_resolved_space};
 use super::{
@@ -26,12 +26,12 @@ use crate::entity::{
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
-    CommentRecordKey, KnowledgeProposalRepository, KnowledgeVersionRepository, TaskRepository,
-    TaskResultRepository, lock_comments,
+    CommentRecordKey, KnowledgeProposalRepository, KnowledgeVersionRepository, PinLockRepository,
+    TaskRepository, TaskResultRepository, lock_comments,
 };
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, CallerError, KnowledgeTarget, LibraryState,
-    PersonRequestError, TaskError, Write, lock_tenant_for_write,
+    CallTarget, Caller, CallerError, KnowledgeTarget, LibraryState, PersonRequestError, TaskError,
+    Write, lock_tenant_for_write,
 };
 
 pub(super) struct OpenRecord {
@@ -246,7 +246,7 @@ async fn outer_id(
     }
 }
 
-pub(in crate::domain) async fn lock_task_comment_threads(
+pub(in crate::domain) async fn lock_task_pins_and_comments(
     write: &Write<'_>,
     caller: &Caller,
     check: TaskCheck<'_>,
@@ -259,14 +259,16 @@ pub(in crate::domain) async fn lock_task_comment_threads(
         Some(key) => Some(tenant_space(tx, caller, key).await?.0),
         None => None,
     };
-    let task_id = resolve_task(tx, caller, path.as_ref(), check.task_id)
+    let task = resolve_task(tx, caller, path.as_ref(), check.task_id)
         .await?
-        .filter(|task| path.as_ref().is_none_or(|space| task.space_id == space.id))
-        .map(|task| task.id);
-    if let Some(task_id) = task_id {
-        lock_comments(tx, require_stored_id(&caller.tenant_id)?, task_id).await?;
+        .filter(|task| path.as_ref().is_none_or(|space| task.space_id == space.id));
+    if let Some(task) = &task {
+        PinLockRepository(tx)
+            .lock(task.tenant_id, task.space_id)
+            .await?;
+        lock_comments(tx, task.tenant_id, task.id).await?;
     }
-    Ok(task_id)
+    Ok(task.map(|task| task.id))
 }
 
 async fn open_file(
@@ -345,21 +347,8 @@ async fn read_allowed(
     caller: &Caller,
     space: &str,
     operation: &'static str,
-) -> Result<bool, CommentError> {
-    Ok(state
-        .allow_caller_policy(
-            tx,
-            &CallContext {
-                caller,
-                operation: CallOperation::Read(operation),
-                target: CallTarget::Space(space),
-                space: None,
-                person_add: None,
-                new_agent: false,
-            },
-        )
-        .await?
-        .is_ok())
+) -> anyhow::Result<bool> {
+    read_operation_allowed(tx, state, caller, CallTarget::Space(space), operation).await
 }
 
 async fn open_entry(

@@ -78,6 +78,31 @@ pub(super) enum SpaceAgentFile {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SpacePin {
+    CreatedAt,
+    Id,
+    OuterId,
+    PinnedAt,
+    PinnedBy,
+    Place,
+    SpaceId,
+    Table,
+    TargetId,
+    TargetKind,
+    TenantId,
+    UpdatedAt,
+    VersionId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpacePinLock {
+    CreatedAt,
+    SpaceId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpaceComment {
     AuthorId,
     Body,

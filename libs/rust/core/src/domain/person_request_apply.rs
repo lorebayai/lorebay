@@ -14,18 +14,21 @@ use crate::entity::{
 use crate::events::{EventKind, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, REQUEST_RESOLVED};
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, TaskRepository,
+    KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, PinLockRepository,
+    TaskRepository,
 };
 use crate::{CallTarget, Caller, Refs, TextSanitizer, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{append_version, apply_changes, ensure_path_available, next_version};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
+use super::lock_tenant_for_write;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::validate_proposal_hash;
 use super::person_requests::person_request_result;
+use super::pins::remove_entry_pins;
 use super::request_routing::lock_request_space;
-use super::space_access::{READ_ROLES, SpaceRole, check_space_membership};
+use super::space_access::{READ_ROLES, SpaceRole, check_space_membership, tenant_space};
 use super::spaces::SpaceIdentity;
 use super::time::now_millis;
 use super::{
@@ -279,6 +282,18 @@ pub(super) async fn lock_parent_child(
     item: ItemRef<'_>,
     (child, operation, duplicate_id): (&str, WriteOperation, Option<Uuid>),
 ) -> Result<LockedProposalChild, PersonRequestError> {
+    let tx = write.transaction();
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build();
+    if operation == WriteOperation::ApprovePersonRequest
+        && proposals
+            .by_id(child)
+            .await?
+            .is_some_and(|proposal| proposal.action == "delete")
+    {
+        lock_delete_proposal_pins(tx, caller, space).await?;
+    }
     let space = lock_request_space(write, caller, space, READ_ROLES).await?;
     if space.role == SpaceRole::Viewer {
         return Err(SpaceAccessError::PermissionRequired.into());
@@ -297,9 +312,6 @@ pub(super) async fn lock_parent_child(
             .lock_by_id(&task.to_string())
             .await?;
     }
-    let proposals = KnowledgeProposalRepository::builder()
-        .connection(write.transaction())
-        .build();
     let child_observed = proposals
         .by_id(child)
         .await?
@@ -324,6 +336,16 @@ pub(super) async fn lock_parent_child(
         entry,
         duplicate,
     })
+}
+
+async fn lock_delete_proposal_pins(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), SpaceAccessError> {
+    lock_tenant_for_write(tx, &caller.tenant_id).await?;
+    let (space, _) = tenant_space(tx, caller, space).await?;
+    PinLockRepository(tx).lock(space.tenant_id, space.id).await
 }
 
 async fn check_parent_child_state(
@@ -580,6 +602,7 @@ async fn apply_delete(
         .build()
         .update(model)
         .await?;
+    remove_entry_pins(transaction, &entry).await?;
     append_version(transaction, caller, &entry, None, Some(person_request)).await?;
     Ok(entry)
 }

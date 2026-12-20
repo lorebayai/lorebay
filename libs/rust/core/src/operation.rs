@@ -366,6 +366,7 @@ pub const PERSONAL_SPACES_SURFACE: Surface = Surface("personal_spaces");
 pub const INBOX_SURFACE: Surface = Surface("inbox");
 pub const SHORT_LINKS_SURFACE: Surface = Surface("short_links");
 pub const COMMENTS_SURFACE: Surface = Surface("comments");
+pub const PINS_SURFACE: Surface = Surface("pins");
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

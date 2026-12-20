@@ -74,6 +74,10 @@ pub enum Relation {
     SpacePersonalContext,
     #[sea_orm(has_many = "super::space_personal_context_proposal::Entity")]
     SpacePersonalContextProposal,
+    #[sea_orm(has_many = "super::space_pin::Entity")]
+    SpacePin,
+    #[sea_orm(has_many = "super::space_pin_lock::Entity")]
+    SpacePinLock,
     #[sea_orm(has_many = "super::space_request_attachment_span::Entity")]
     SpaceRequestAttachmentSpan,
     #[sea_orm(has_many = "super::space_request_hold::Entity")]
@@ -183,6 +187,18 @@ impl Related<super::space_personal_context::Entity> for Entity {
 impl Related<super::space_personal_context_proposal::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpacePersonalContextProposal.def()
+    }
+}
+
+impl Related<super::space_pin::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpacePin.def()
+    }
+}
+
+impl Related<super::space_pin_lock::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpacePinLock.def()
     }
 }
 

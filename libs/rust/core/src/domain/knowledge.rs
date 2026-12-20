@@ -5,6 +5,9 @@ use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use super::pins::remove_entry_pins;
+use crate::repository::PinLockRepository;
+
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
@@ -204,8 +207,14 @@ pub async fn delete_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let (space_id, role, entry) =
-        knowledge_write_entry(write, caller, space, &target.target, SpaceWriteLock::Share).await?;
+    let (space_id, role, entry) = knowledge_write_entry(
+        write,
+        caller,
+        space,
+        &target.target,
+        SpaceWriteLock::SharePins,
+    )
+    .await?;
     if role == SpaceRole::Contributor {
         return submit_in_space(
             write,
@@ -740,6 +749,7 @@ async fn delete_direct_entry(
         .build()
         .update(model)
         .await?;
+    remove_entry_pins(write.transaction(), &entry).await?;
     let version = append_version(write.transaction(), caller, &entry, None, None).await?;
     stale_open_proposals(
         write,
@@ -817,6 +827,7 @@ async fn apply_direct_change(
 pub(super) enum SpaceWriteLock {
     Exclusive,
     Share,
+    SharePins,
 }
 
 pub(super) async fn knowledge_write_entry(
@@ -852,11 +863,16 @@ async fn knowledge_write_space_with_lock<T>(
         .await
         .map_err(SpaceAccessError::from)?;
     let (space, _) = super::space_access::tenant_space(transaction, caller, space).await?;
+    if matches!(lock, SpaceWriteLock::SharePins) {
+        PinLockRepository(transaction)
+            .lock(space.tenant_id, space.id)
+            .await?;
+    }
     let id = space.id.to_string();
     let members = MemberRepository::builder().connection(transaction).build();
     match lock {
         SpaceWriteLock::Exclusive => members.lock_space(&id).await?,
-        SpaceWriteLock::Share => members.share_space(&id).await?,
+        SpaceWriteLock::Share | SpaceWriteLock::SharePins => members.share_space(&id).await?,
     }
     let role = super::space_access::role_in_space(transaction, caller, &id)
         .await?

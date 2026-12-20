@@ -19,7 +19,7 @@ mod mentions;
 mod purge;
 mod read;
 mod record;
-pub(super) use record::lock_task_comment_threads;
+pub(super) use record::lock_task_pins_and_comments;
 mod replay;
 mod write;
 

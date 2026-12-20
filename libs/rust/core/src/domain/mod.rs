@@ -51,6 +51,8 @@ pub use person_request_withdraw::*;
 pub use person_requests::*;
 pub use personal_context::*;
 pub use personal_context_erasure::*;
+mod pins;
+pub use pins::*;
 mod record_deletion;
 pub use record_deletion::record_deletion_purge_functions;
 mod request_ask;

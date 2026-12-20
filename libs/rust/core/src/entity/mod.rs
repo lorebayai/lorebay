@@ -28,6 +28,8 @@ pub mod space_person;
 pub mod space_person_request;
 pub mod space_personal_context;
 pub mod space_personal_context_proposal;
+pub mod space_pin;
+pub mod space_pin_lock;
 pub mod space_request_assignment;
 pub mod space_request_attachment_span;
 pub mod space_request_hold;

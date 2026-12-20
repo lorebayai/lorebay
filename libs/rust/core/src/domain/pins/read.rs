@@ -1,0 +1,381 @@
+use std::collections::{HashMap, HashSet};
+
+use chrono::Utc;
+use lorebay_http::ApiTime;
+use lorebay_storage::{ScopeKind, non_removal_tombstones};
+use lorebay_types::{CursorBinding, SortKey};
+use sea_orm::sea_query::{
+    Alias, Asterisk, CommonTableExpression, Expr, ExprTrait, Func, JoinType, Order, Query,
+    SelectStatement, WindowStatement,
+};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, FromQueryResult, QueryFilter,
+};
+use uuid::Uuid;
+
+use super::super::agent_files::file_display_name;
+use super::super::key::{KeyKind, format_key};
+use super::super::knowledge::resolved_display_name;
+use super::super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::super::space_access::{READ_ROLES, check_space, read_operation_allowed};
+use super::{PersonRef, Pin, PinError, PinPage, PinTarget, PinTargetKind, PinVersion};
+use crate::entity::{
+    space_agent_file as file, space_knowledge as entry, space_pin as pin, space_task as task,
+};
+use crate::repository::PinLockRepository;
+use crate::{
+    CallTarget, Caller, LibraryState, OperationAccess, PINS_SURFACE, PageOptions, people_names,
+};
+
+/// Lists readable pins in visible order, with the total before the kind filter.
+pub async fn list_pins(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    kind: Option<PinTargetKind>,
+    page: PageOptions,
+) -> Result<PinPage, PinError> {
+    if !state.settings().released.contains(PINS_SURFACE) {
+        return Err(PinError::Unsupported);
+    }
+    caller.person()?;
+    page.validate().map_err(|_| PinError::InvalidLimit)?;
+    state
+        .run_read(
+            caller,
+            "list_pins",
+            CallTarget::Space(space),
+            async |handle| {
+                let tx = handle.transaction();
+                let authorized =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                let space_id = authorized.space.id;
+                if PinLockRepository(tx)
+                    .scope_gone(authorized.space.tenant_id, space_id)
+                    .await
+                    .map_err(anyhow::Error::from)?
+                {
+                    return Err(PinError::NotFound);
+                }
+                let binding = cursor_binding(format!("pins:{space_id}:{kind:?}"), 1, caller);
+                let anchors = decode_anchors(&binding, page.cursor.as_deref())?;
+                let target = CallTarget::Space(space);
+                let mut readable = Vec::new();
+                for (operation, kinds) in [
+                    ("get_file", &["file", "link"][..]),
+                    ("get_knowledge", &["entry"][..]),
+                ] {
+                    if read_operation_allowed(tx, state, caller, target, operation).await? {
+                        readable.extend_from_slice(kinds);
+                    }
+                }
+                let visible = ranked_pins(space_id, &readable);
+                let (count, mut rows) =
+                    page_rows(tx, visible, kind, anchors, page.page_size).await?;
+                let next_cursor = next_cursor(&binding, &mut rows, page.page_size);
+                Ok(PinPage {
+                    count,
+                    items: hydrate(tx, caller, &rows).await?,
+                    next_cursor,
+                })
+            },
+        )
+        .await
+}
+
+fn decode_anchors(
+    binding: &CursorBinding,
+    encoded: Option<&str>,
+) -> Result<Option<(Uuid, Option<Uuid>)>, PinError> {
+    let Some(cursor) = decode_keyset(binding, encoded, PinError::InvalidCursor)? else {
+        return Ok(None);
+    };
+    let next = match cursor.sort_key {
+        SortKey::Integer(place) if place > 0 => None,
+        SortKey::Text(key) => {
+            let (place, id) = key.split_once(':').ok_or(PinError::InvalidCursor)?;
+            if !place.parse::<i64>().is_ok_and(|place| place > 0) {
+                return Err(PinError::InvalidCursor);
+            }
+            Some(Uuid::parse_str(id).map_err(|_| PinError::InvalidCursor)?)
+        }
+        _ => return Err(PinError::InvalidCursor),
+    };
+    Ok(Some((cursor.id, next)))
+}
+
+const VISIBLE_PLACE: &str = "visible_place";
+
+fn ranked_pins(space: Uuid, readable: &[&str]) -> SelectStatement {
+    use pin::{Column as P, Entity as Pins};
+
+    let keeps_scope =
+        |kind, column| Expr::not_exists(non_removal_tombstones(kind, Expr::col((Pins, column))));
+    Query::select()
+        .columns([P::Id, P::TargetKind])
+        .expr_window_as(
+            Func::cust(Alias::new("row_number")),
+            WindowStatement::new().order_by(P::Place, Order::Asc).take(),
+            Alias::new(VISIBLE_PLACE),
+        )
+        .from(Pins)
+        .and_where(P::SpaceId.eq(space))
+        .and_where(P::TargetKind.is_in(readable.iter().copied()))
+        .and_where(existing_target())
+        .and_where(keeps_scope(ScopeKind::Record, P::OuterId))
+        .and_where(
+            P::TargetKind
+                .eq("entry")
+                .or(keeps_scope(ScopeKind::File, P::TargetId)),
+        )
+        .and_where(keeps_scope(ScopeKind::Version, P::VersionId))
+        .to_owned()
+}
+
+fn existing_target() -> Expr {
+    use entry::Column as K;
+    use file::Column as F;
+    use pin::{Column as P, Entity as Pins};
+
+    let entry_exists = Query::select()
+        .column(K::Id)
+        .from(entry::Entity)
+        .and_where(Expr::col((entry::Entity, K::Id)).eq(Expr::col((Pins, P::TargetId))))
+        .and_where(Expr::col((entry::Entity, K::SpaceId)).eq(Expr::col((Pins, P::SpaceId))))
+        .and_where(K::LatestVersion.is_not_null())
+        .to_owned();
+    let file_exists = Query::select()
+        .column(F::Id)
+        .from(file::Entity)
+        .and_where(Expr::col((file::Entity, F::Id)).eq(Expr::col((Pins, P::TargetId))))
+        .and_where(Expr::col((file::Entity, F::SpaceId)).eq(Expr::col((Pins, P::SpaceId))))
+        .and_where(Expr::col((file::Entity, F::TaskId)).eq(Expr::col((Pins, P::OuterId))))
+        .and_where(F::CompletedAt.is_not_null())
+        .and_where(F::RefusedAt.is_null())
+        .and_where(F::LinkAddress.is_null().eq(P::TargetKind.eq("file")))
+        .and_where(
+            F::LinkAddress
+                .is_not_null()
+                .or(Expr::col((file::Entity, F::Id)).eq(Expr::col((Pins, P::VersionId)))),
+        )
+        .to_owned();
+    P::TargetKind
+        .eq("entry")
+        .and(Expr::exists(entry_exists))
+        .or(P::TargetKind
+            .is_in(["file", "link"])
+            .and(Expr::exists(file_exists)))
+}
+
+type PagePin = (i64, pin::Model);
+
+fn next_cursor(binding: &CursorBinding, rows: &mut Vec<PagePin>, limit: u64) -> Option<String> {
+    if rows.len() <= limit as usize {
+        return None;
+    }
+    let (_, next) = rows.pop()?;
+    let (place, pin) = rows.last()?;
+    Some(encode_keyset(
+        binding,
+        SortKey::Text(format!("{place}:{}", next.id)),
+        pin.id,
+    ))
+}
+
+async fn page_rows(
+    tx: &DatabaseTransaction,
+    visible: SelectStatement,
+    kind: Option<PinTargetKind>,
+    anchors: Option<(Uuid, Option<Uuid>)>,
+    limit: u64,
+) -> Result<(u64, Vec<PagePin>), PinError> {
+    let query = pin_page_query(visible, kind, anchors, limit);
+    let mut count = 0;
+    let mut rows = Vec::new();
+    for row in tx.query_all(&query).await? {
+        count = row.try_get::<i64>("", "total")? as u64;
+        if let Some(place) = row.try_get_by_index::<Option<i64>>(0)? {
+            rows.push((place, pin::Model::from_query_result(&row, "")?));
+        }
+    }
+    Ok((count, rows))
+}
+
+fn pin_page_query(
+    visible: SelectStatement,
+    kind: Option<PinTargetKind>,
+    anchors: Option<(Uuid, Option<Uuid>)>,
+    limit: u64,
+) -> SelectStatement {
+    use pin::{Column as P, Entity as Pins};
+
+    let ranked = Alias::new("ranked_pins");
+    let page = Alias::new("pin_page");
+    let place = Alias::new(VISIBLE_PLACE);
+    let totals = Alias::new("totals");
+    let total = Query::select()
+        .expr_as(Expr::col(Asterisk).count(), Alias::new("total"))
+        .from(ranked.clone())
+        .to_owned();
+    let mut slice = Query::select();
+    slice
+        .column(P::Id)
+        .column(place.clone())
+        .from(ranked.clone())
+        .order_by(place.clone(), Order::Asc)
+        .limit(limit + 1);
+    if let Some((after, next)) = anchors {
+        slice.and_where(Expr::col(place.clone()).gte(resume_place(&ranked, after, next)));
+    }
+    if let Some(kind) = kind {
+        slice.and_where(Expr::col(P::TargetKind).eq(kind_key(kind)));
+    }
+    // Keep the total even when the kind or cursor leaves the page empty.
+    Query::select()
+        .column((page.clone(), place.clone()))
+        .column((Pins, Asterisk))
+        .column((totals.clone(), Alias::new("total")))
+        .from_subquery(total, totals)
+        .join_subquery(JoinType::LeftJoin, slice, page.clone(), Expr::val(true))
+        .left_join(
+            Pins,
+            Expr::col((Pins, P::Id)).eq(Expr::col((page.clone(), P::Id))),
+        )
+        .order_by((page, place), Order::Asc)
+        .with_cte(
+            CommonTableExpression::new()
+                .table_name(ranked)
+                .query(visible)
+                .to_owned(),
+        )
+        .to_owned()
+}
+
+fn resume_place(ranked: &Alias, after: Uuid, next: Option<Uuid>) -> Expr {
+    let place = Expr::col(Alias::new(VISIBLE_PLACE));
+    let find_place = |id, expression| {
+        Expr::from(
+            Query::select()
+                .expr(expression)
+                .from(ranked.clone())
+                .and_where(Expr::col(pin::Column::Id).eq(id))
+                .to_owned(),
+        )
+    };
+    let mut choices = vec![find_place(after, place.clone().add(1))];
+    if let Some(next) = next {
+        choices.push(find_place(next, place));
+    }
+    // Restart if both anchors vanished, since an old rank can skip surviving pins.
+    choices.push(Expr::val(1));
+    Func::coalesce(choices).into()
+}
+
+fn kind_key(kind: PinTargetKind) -> &'static str {
+    match kind {
+        PinTargetKind::Entry => "entry",
+        PinTargetKind::File => "file",
+        PinTargetKind::Goal => "goal",
+        PinTargetKind::Link => "link",
+        PinTargetKind::LiveView => "live_view",
+    }
+}
+
+async fn hydrate(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    rows: &[PagePin],
+) -> Result<Vec<Pin>, PinError> {
+    let targets = |kind| {
+        rows.iter()
+            .filter(move |(_, row)| row.target_kind == kind_key(kind))
+            .map(|(_, row)| row.target_id)
+    };
+    let entries: HashMap<_, _> = entry::Entity::find()
+        .filter(entry::Column::Id.is_in(targets(PinTargetKind::Entry)))
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    let files: HashMap<_, _> = file::Entity::find()
+        .filter(
+            file::Column::Id
+                .is_in(targets(PinTargetKind::File).chain(targets(PinTargetKind::Link))),
+        )
+        .find_also_related(task::Entity)
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|(file, task)| (file.id, (file, task)))
+        .collect();
+    let ids: HashSet<_> = rows
+        .iter()
+        .map(|(_, row)| row.pinned_by.to_string())
+        .collect();
+    let names = people_names(tx, &caller.tenant_id, &ids.into_iter().collect::<Vec<_>>()).await?;
+    rows.iter()
+        .map(|(place, row)| {
+            let kind = match row.target_kind.as_str() {
+                "entry" => PinTargetKind::Entry,
+                "file" => PinTargetKind::File,
+                "link" => PinTargetKind::Link,
+                _ => return Err(anyhow::anyhow!("Unknown pin target kind").into()),
+            };
+            Ok(Pin {
+                place: *place,
+                target: render_target(kind, row.target_id, &entries, &files)?,
+                version: row.version_id.map(|id| PinVersion { id, number: 1 }),
+                // TODO(#757): Include the newer version when one exists.
+                newer: None,
+                pinned_by: PersonRef {
+                    id: row.pinned_by,
+                    name: names
+                        .get(&row.pinned_by.to_string())
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("Missing pin author"))?,
+                },
+                pinned_at: ApiTime(row.pinned_at.with_timezone(&Utc)),
+            })
+        })
+        .collect()
+}
+
+type FileTarget = (file::Model, Option<task::Model>);
+
+fn render_target(
+    kind: PinTargetKind,
+    id: Uuid,
+    entries: &HashMap<Uuid, entry::Model>,
+    files: &HashMap<Uuid, FileTarget>,
+) -> Result<PinTarget, PinError> {
+    let missing = || anyhow::anyhow!("Missing pin target");
+    let (key, path, name) = if kind == PinTargetKind::Entry {
+        let entry = entries.get(&id).ok_or_else(missing)?;
+        (
+            format_key(KeyKind::Knowledge, entry.number),
+            Some(entry.path.clone()),
+            resolved_display_name(entry),
+        )
+    } else {
+        let (file, task) = files.get(&id).ok_or_else(missing)?;
+        let path = task
+            .as_ref()
+            .zip(file.file_name.as_ref())
+            .map(|(task, name)| format!("{}/{name}", format_key(KeyKind::Task, task.number)));
+        (
+            format_key(KeyKind::File, file.number),
+            path,
+            file_display_name(file),
+        )
+    };
+    Ok(PinTarget {
+        kind,
+        id: id.to_string(),
+        key,
+        path,
+        // TODO(#1181): Read the target's short link.
+        short_link: None,
+        name,
+    })
+}

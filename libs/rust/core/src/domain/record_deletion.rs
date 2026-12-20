@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::agent_files::replay_file_deletion;
 use super::tasks::replay_task_deletion;
 use crate::Write;
-use crate::repository::lock_comments;
+use crate::repository::{PinLockRepository, lock_comments};
 
 const PART: &str = "core.record_deletion";
 
@@ -69,6 +69,10 @@ impl RecordDeletion {
             DeletedRecord::File { task_id, .. } => task_id,
             DeletedRecord::Task => self.id,
         };
+        // Replay may run after the space has been erased, so it only takes an existing pin lock.
+        PinLockRepository(tx)
+            .lock_existing(self.tenant_id, self.space_id)
+            .await?;
         lock_comments(tx, self.tenant_id, task_id).await?;
         match self.target {
             DeletedRecord::File { person_id, .. } => {
