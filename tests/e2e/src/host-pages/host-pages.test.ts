@@ -398,6 +398,8 @@ settingsTest.describe("Settings sections", () => {
             }),
           ).toBeFocused();
         }
+        const payload = page.locator("#fixture");
+        const renderedReads = await payload.getAttribute("data-page-reads");
         await shell.usePhone();
         await expect(page.locator("[data-compact] h1")).toHaveText(label);
         await shell.openSettingsIndex();
@@ -432,6 +434,11 @@ settingsTest.describe("Settings sections", () => {
           await expectGenericPage(page);
           await expect(page.getByRole("main")).toHaveCount(1);
         } else {
+          // The same-address refresh must finish before measuring reads for the revoked page.
+          await expect(payload).not.toHaveAttribute(
+            "data-page-reads",
+            renderedReads ?? "",
+          );
           const before = hostRun.backend.counts.payload;
           hostRun.backend.set({ page: false });
           await page.reload();
