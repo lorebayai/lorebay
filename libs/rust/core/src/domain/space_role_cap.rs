@@ -6,6 +6,7 @@ use serde_json::json;
 use thiserror::Error;
 use uuid::Uuid;
 
+use super::agent_departure::end_sponsored_work_in_spaces;
 use super::request_routing::{PlannedRoster, pass_ineligible_requests, preview_passing_requests};
 use super::stored::stored_time;
 use crate::entity::{member, space_person};
@@ -15,7 +16,7 @@ use crate::repository::{MemberRepository, PersonRepository, SpaceRepository};
 use crate::{
     AgentMembershipEffect, AgentRemovalPreview, CallerError, PassingRequestsPreview, Person,
     Preview, PreviewPerson, Refusal, SpaceRole, TenantError, TenantKind, Write, WriteAsk,
-    WriteOperation, WriteSubject, end_sponsored_agent_work, lock_tenant_for_person_change,
+    WriteOperation, WriteSubject, lock_tenant_for_person_change,
     preview_sponsored_agent_departures,
 };
 
@@ -408,48 +409,40 @@ async fn apply_change(
     change: &CapChange,
 ) -> Result<(), SpaceRoleCapError> {
     let now = stored_time(write.now_millis()?)?;
+    let mut updates = Vec::new();
+    let mut changed_spaces = Vec::new();
     let mut promotions = Vec::new();
     let mut lowered = Vec::new();
+    let mut viewer_spaces = BTreeMap::new();
     for space in &change.spaces {
         let space_id = space.member.space_id;
         if space.roles.authorized() != space.from {
-            let mut model = space.member.clone().into_active_model();
-            space.roles.set_on(&mut model);
-            model.updated_at = Set(now);
-            MemberRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .update(model)
-                .await?;
-            write.record(
-                WriteOperation::ChangeMember,
-                tenant,
-                vec![object_refs("person", person.id, Some(space_id))],
-            );
+            updates.push((space.member.id, space.roles));
+            changed_spaces.push(space_id);
         }
         promotions.extend(space.successors.iter().map(|&id| (space_id, id)));
         if space.lowered() {
             lowered.push(space_id);
+            if space.roles.authorized() == SpaceRole::Viewer {
+                viewer_spaces.insert(space_id, space.name.as_str());
+            }
         }
     }
-    assign_owners(write, tenant, &promotions, &change.roster, &change.people).await?;
-    let person_id = person.id.to_string();
-    for space in change
-        .spaces
-        .iter()
-        .filter(|space| space.lowered() && space.roles.authorized() == SpaceRole::Viewer)
-    {
-        let space_id = space.member.space_id;
-        let effects = end_sponsored_agent_work(
-            write,
-            tenant,
-            &person_id,
-            (Some(space_id), AgentMembershipEffect::Keep),
-            "sponsor_role_changed",
-        )
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update_person_roles(&updates, now)
         .await?;
-        write.record_member_departure(space_id, person.id, &effects)?;
+    for space in changed_spaces {
+        write.record(
+            WriteOperation::ChangeMember,
+            tenant,
+            vec![object_refs("person", person.id, Some(space))],
+        );
     }
+    assign_owners(write, tenant, &promotions, &change.roster, &change.people).await?;
+    let departures = end_sponsored_work_in_spaces(write, tenant, person, &viewer_spaces).await?;
+    write.record_member_departures(person.id, departures)?;
     if !lowered.is_empty() {
         pass_ineligible_requests(write, tenant, &lowered, person.id, ("role_changed", None))
             .await?;

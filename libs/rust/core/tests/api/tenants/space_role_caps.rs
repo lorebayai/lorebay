@@ -1,9 +1,9 @@
 use anyhow::Context;
 use lorebay_core::{
-    Caller, PersonDetails, Position, SpaceChanges, SpaceMemberFilters, SpaceRole,
-    SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult, TenantKind, add_person,
-    add_space_member, change_space, change_space_role_cap, list_space_members, read_events,
-    read_space,
+    Caller, CreatedTask, NewSpace, PersonDetails, Position, SpaceChanges, SpaceMemberFilters,
+    SpaceRole, SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult, TaskState, TenantKind,
+    add_person, add_space_member, change_space, change_space_role_cap, create_space, create_task,
+    list_space_members, read_events, read_space,
 };
 use lorebay_problem::PreviewItem;
 use serde_json::{Value, json};
@@ -29,11 +29,17 @@ async fn lowers_and_restores(fixture: &Fixture) -> anyhow::Result<()> {
     let state = &fixture.state;
     let owner = &fixture.person;
     let before = read_space(state, owner, SPACE).await?;
+    let task = fixture.task("Collect field notes").await;
+    let review_task = working_in_review(fixture, &admin).await?;
     let capped = set_cap(fixture, Some(SpaceRole::Viewer), true).await?;
-    assert_eq!(capped.spaces.len(), 1);
-    assert_eq!(capped.spaces[0].space_id, before.id);
-    assert_eq!(capped.spaces[0].role, SpaceRole::Owner);
-    assert_eq!(capped.spaces[0].capped, SpaceRole::Viewer);
+    assert_capped_roles(
+        &capped,
+        [
+            (&before.name, SpaceRole::Owner),
+            ("Review", SpaceRole::Admin),
+        ],
+    )?;
+    assert_canceled_work(fixture, [(SPACE, &task), ("review", &review_task)]).await?;
     let cap = capped
         .person
         .space_role_cap
@@ -74,7 +80,58 @@ async fn lowers_and_restores(fixture: &Fixture) -> anyhow::Result<()> {
         read_space(state, &admin, SPACE).await?.role,
         SpaceRole::Owner
     );
+    assert_eq!(
+        read_space(state, owner, "review").await?.role,
+        SpaceRole::Admin
+    );
     assert_cap_events(fixture).await
+}
+
+fn assert_capped_roles(
+    capped: &SpaceRoleCapResult,
+    expected: [(&str, SpaceRole); 2],
+) -> anyhow::Result<()> {
+    assert_eq!(capped.spaces.len(), expected.len());
+    for (name, role) in expected {
+        let space = capped
+            .spaces
+            .iter()
+            .find(|space| space.space_name == name)
+            .context("Missing lowered space")?;
+        assert_eq!(space.role, role);
+        assert_eq!(space.capped, SpaceRole::Viewer);
+    }
+    Ok(())
+}
+
+async fn working_in_review(fixture: &Fixture, owner: &Caller) -> anyhow::Result<CreatedTask> {
+    let state = &fixture.state;
+    state
+        .run_write(async |write| {
+            create_space(write, owner, NewSpace::new("Review".into(), None)?).await
+        })
+        .await?;
+    add_space_member(state, owner, "review", "alice", SpaceRole::Admin).await?;
+    fixture.join_agent(&fixture.agent, "review").await;
+    let title = "Review field notes".to_owned().try_into()?;
+    Ok(state
+        .run_write(async |write| create_task(write, &fixture.agent, "review", title).await)
+        .await?)
+}
+
+async fn assert_canceled_work(
+    fixture: &Fixture,
+    tasks: [(&str, &CreatedTask); 2],
+) -> anyhow::Result<()> {
+    let person = &fixture.person;
+    for (space, task) in tasks {
+        let task = fixture.read_in_space(space, task).await.task;
+        let space = read_space(&fixture.state, person, space).await?;
+        let reason = format!("alice became a Viewer of {}", space.name);
+        assert_eq!(task.state, TaskState::Canceled);
+        assert_eq!(task.state_reason.as_deref(), Some(reason.as_str()));
+    }
+    Ok(())
 }
 
 async fn previews_without_writing(fixture: &Fixture) -> anyhow::Result<()> {

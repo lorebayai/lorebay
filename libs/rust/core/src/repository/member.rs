@@ -491,7 +491,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn promote_owners(
+    pub async fn update_person_roles(
         &self,
         members: &[(Uuid, PersonMemberRoles)],
         now: DateTimeWithTimeZone,
@@ -566,17 +566,31 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         now: i64,
     ) -> Result<(), DbErr> {
         let time = stored_time(now)?;
-        // Each reactivated owner row receives its own distinct revision to isolate retired history.
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
         for &(id, roles) in members {
+            groups
+                .entry((roles.authorized().as_str(), roles.own().as_str()))
+                .or_default()
+                .push(id);
+        }
+        for ((authorized, own), ids) in groups {
+            // Each reactivated owner needs a fresh revision to isolate retired history.
+            let mut revisions = CaseStatement::new();
+            for &id in &ids {
+                revisions = revisions.case(Expr::col(Column::Id).eq(id), Uuid::now_v7());
+            }
             Entity::update_many()
                 .col_expr(Column::State, Expr::value("active"))
-                .col_expr(Column::OwnRole, Expr::value(roles.own().as_str()))
-                .col_expr(Column::Role, Expr::value(roles.authorized().as_str()))
+                .col_expr(Column::OwnRole, Expr::value(own))
+                .col_expr(Column::Role, Expr::value(authorized))
                 .col_expr(Column::CreatedAt, Expr::value(time))
                 .col_expr(Column::UpdatedAt, Expr::value(time))
                 .col_expr(Column::RemovedAt, Expr::value(None::<DateTimeWithTimeZone>))
-                .col_expr(Column::ContextRevision, Expr::value(Uuid::now_v7()))
-                .filter(Column::Id.eq(id))
+                .col_expr(
+                    Column::ContextRevision,
+                    revisions.finally(Expr::col(Column::ContextRevision)).into(),
+                )
+                .filter(Column::Id.is_in(ids))
                 .exec(self.connection)
                 .await?;
         }

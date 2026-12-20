@@ -15,11 +15,12 @@ use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::space_access::tenant_space;
 use super::stored::{require_stored_id, stored_id, stored_time};
-use crate::entity::{member, space_person_request, space_task};
+use crate::entity::{member, space_person, space_person_request, space_task};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
     AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
-    PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
+    PersonRepository, PersonRequestRepository, RequestHoldRepository, SpaceRepository,
+    TaskRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallOperation, CallTarget, Caller, CallerError, EventKind,
@@ -298,12 +299,22 @@ async fn apply_departure(
     write: &mut Write<'_>,
     tenant: &str,
     input: &AgentDepartureInput,
+    rows: DepartureRows,
+) -> Result<AgentDeparture, AgentMembershipError> {
+    apply_departure_with_reasons(write, tenant, input, rows, &BTreeMap::new()).await
+}
+
+async fn apply_departure_with_reasons(
+    write: &mut Write<'_>,
+    tenant: &str,
+    input: &AgentDepartureInput,
     mut rows: DepartureRows,
+    space_reasons: &BTreeMap<Uuid, String>,
 ) -> Result<AgentDeparture, AgentMembershipError> {
     take_back_departure_holds(write, &mut rows.requests).await?;
     let mut counts = rows.counts();
     counts.work_transitions = rows.transitions(&input.cause);
-    end_tasks(write, tenant, &rows, input).await?;
+    end_tasks(write, tenant, &rows, input, space_reasons).await?;
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
         .actor_id
@@ -330,7 +341,7 @@ async fn apply_departure(
         .build()
         .withdraw_requests(&requests, actor, input.now)
         .await?;
-    withdraw_departure_requests(write.transaction(), &rows, input, actor).await?;
+    withdraw_departure_requests(write.transaction(), &rows, input, actor, space_reasons).await?;
     end_memberships(write, tenant, input, &rows.members).await?;
     if input.membership == AgentMembershipEffect::Remove && !rows.members.is_empty() {
         withdraw_departing_host_joins(write, tenant, &rows, input, actor).await?;
@@ -451,23 +462,23 @@ async fn withdraw_departure_requests(
     rows: &DepartureRows,
     input: &AgentDepartureInput,
     actor: Option<Uuid>,
+    space_reasons: &BTreeMap<Uuid, String>,
 ) -> Result<(), AgentMembershipError> {
     let mut groups = BTreeMap::<&str, Vec<_>>::new();
     for row in &rows.requests {
         let reason = row
             .from_task_id
             .and_then(|id| rows.cascaded.get(&id))
+            .or_else(|| row.space_id.and_then(|space| space_reasons.get(&space)))
             .map_or(input.reason.as_str(), String::as_str);
         groups.entry(reason).or_default().push(row.id);
     }
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
-    for (reason, ids) in groups {
-        requests
-            .withdraw(&ids, actor, input.now, (&input.cause, Some(reason)))
-            .await?;
-    }
+    requests
+        .withdraw_with_reasons(&groups, actor, input.now, &input.cause)
+        .await?;
     Ok(())
 }
 
@@ -476,16 +487,27 @@ async fn take_back_departure_holds(
     requests: &mut Vec<space_person_request::Model>,
 ) -> Result<(), AgentMembershipError> {
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
-    // Knowledge proposals and joins cannot carry held decisions.
-    for request in requests
-        .iter_mut()
+    let ids: Vec<_> = requests
+        .iter()
         .filter(|row| matches!(row.kind.as_str(), "question" | "approval"))
+        .map(|row| row.id)
+        .collect();
+    let mut holds = RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_for_requests(&ids)
+        .await?;
+    // Settling a due hold runs that request's decision and host effects.
+    for (request, hold) in requests
+        .iter_mut()
+        .filter_map(|row| holds.remove(&row.id).map(|hold| (row, hold)))
     {
-        super::request_decide::settle_or_take_back(
+        super::request_decide::settle_or_take_back_hold(
             write,
             request,
             now,
             super::request_decide::HoldAction::TakeBack,
+            hold,
         )
         .await
         .map_err(anyhow::Error::from)?;
@@ -522,6 +544,72 @@ pub async fn end_sponsored_agent_work(
         membership: scope.1,
     };
     Ok(apply_departure(write, tenant, &input, rows).await?)
+}
+
+pub(super) async fn end_sponsored_work_in_spaces(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person: &space_person::Model,
+    space_names: &BTreeMap<Uuid, &str>,
+) -> anyhow::Result<BTreeMap<Uuid, Vec<WorkTransition>>> {
+    if space_names.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let transaction = write.transaction();
+    let spaces: Vec<_> = space_names.keys().copied().collect();
+    // The cap already holds the space locks, so the eligible memberships stay fixed.
+    let members = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .current_agents_in_spaces(&spaces, None, Some(person.id))
+        .await?;
+    let pairs: BTreeSet<_> = members
+        .iter()
+        .filter_map(|row| row.agent_id.map(|agent| (row.space_id, agent)))
+        .collect();
+    let agents: Vec<_> = pairs
+        .iter()
+        .map(|(_, agent)| *agent)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let Some(agent) = agents.first() else {
+        return Ok(BTreeMap::new());
+    };
+    let spaces = member_spaces(&members);
+    let in_scope = |space, agent| pairs.contains(&(space, agent));
+    lock_sponsor_work(transaction, (&spaces, &agents), &[], person.id, in_scope).await?;
+    let rows = departure_rows_in_spaces(
+        transaction,
+        &agents,
+        &spaces,
+        (members, AgentMembershipEffect::Keep),
+        in_scope,
+    )
+    .await?;
+    let reasons = space_names
+        .iter()
+        .map(|(&id, &name)| (id, agent_work_reason(&person.name, Some(name))))
+        .collect();
+    let input = AgentDepartureInput {
+        agent_id: agent.to_string(),
+        space_id: None,
+        cause: "sponsor_role_changed".into(),
+        reason: agent_work_reason(&person.name, None),
+        actor_id: write.caller().map(|caller| caller.person_id.clone()),
+        now: super::time::now_millis()?,
+        membership: AgentMembershipEffect::Keep,
+    };
+    let effects = apply_departure_with_reasons(write, tenant, &input, rows, &reasons).await?;
+    let mut by_space = BTreeMap::<_, Vec<_>>::new();
+    for transition in effects.work_transitions {
+        let space = transition
+            .refs
+            .space_id
+            .ok_or_else(|| anyhow::anyhow!("sponsored work transition is missing its space"))?;
+        by_space.entry(space).or_default().push(transition);
+    }
+    Ok(by_space)
 }
 
 async fn sponsored_members(
@@ -581,7 +669,14 @@ async fn locked_sponsored_rows(
         .filter(|_| scope.1 == AgentMembershipEffect::Remove)
         .map(|row| row.id)
         .collect::<Vec<_>>();
-    lock_sponsor_work(transaction, &spaces, &agents, &member_ids, person).await?;
+    lock_sponsor_work(
+        transaction,
+        (&spaces, &agents),
+        &member_ids,
+        require_stored_id(person)?,
+        |_, _| true,
+    )
+    .await?;
     Ok(departure_rows_for(transaction, tenant, &agents, scope).await?)
 }
 
@@ -849,15 +944,6 @@ impl DepartureRows {
         task.planner_person_id.is_some() && !self.cascaded.contains_key(&task.id)
     }
 
-    fn cancellations<'a>(&'a self, reason: &'a str) -> BTreeMap<&'a str, Vec<Uuid>> {
-        let mut groups = BTreeMap::<_, Vec<_>>::new();
-        for task in self.tasks.iter().filter(|task| !self.returns(task)) {
-            let reason = self.cascaded.get(&task.id).map_or(reason, String::as_str);
-            groups.entry(reason).or_default().push(task.id);
-        }
-        groups
-    }
-
     fn transitions(&self, cause: &str) -> Vec<WorkTransition> {
         let tasks = self
             .tasks
@@ -1034,6 +1120,7 @@ async fn end_tasks(
     tenant: &str,
     rows: &DepartureRows,
     input: &AgentDepartureInput,
+    space_reasons: &BTreeMap<Uuid, String>,
 ) -> Result<(), AgentMembershipError> {
     let transaction = write.transaction();
     let now = stored_time(input.now)?;
@@ -1054,26 +1141,31 @@ async fn end_tasks(
         state_changed_agent_id: Set(None),
         state_changed_at: Set(now),
         last_activity_at: Set(now),
-        state_reason: Set(Some(input.reason.clone())),
         state: Set("canceled".into()),
         ended_at: Set(Some(now)),
         ..Default::default()
     };
     let repo = TaskRepository::builder().connection(transaction).build();
-    for (reason, ids) in rows.cancellations(&input.reason) {
-        model.state_reason = Set(Some(reason.to_owned()));
-        repo.update_ids(&ids, model.clone()).await?;
+    let mut returned = BTreeMap::<_, Vec<_>>::new();
+    let mut canceled = BTreeMap::<_, Vec<_>>::new();
+    for task in &rows.tasks {
+        let reason = rows
+            .cascaded
+            .get(&task.id)
+            .or_else(|| space_reasons.get(&task.space_id))
+            .map_or(input.reason.as_str(), String::as_str);
+        let groups = if rows.returns(task) {
+            &mut returned
+        } else {
+            &mut canceled
+        };
+        groups.entry(reason).or_default().push(task.id);
     }
-    let returned = rows
-        .tasks
-        .iter()
-        .filter(|task| rows.returns(task))
-        .map(|task| task.id)
-        .collect::<Vec<_>>();
-    model.state_reason = Set(Some(input.reason.clone()));
+    repo.end_departed_tasks(&canceled, model.clone(), false)
+        .await?;
     model.state = Set("planned".into());
     model.ended_at = Set(None);
-    repo.return_to_planners(&returned, model).await?;
+    repo.end_departed_tasks(&returned, model, true).await?;
     record_departure_flags(write, tenant, &rows.tasks, input.now).await
 }
 
@@ -1143,27 +1235,31 @@ async fn departure_rows_for(
         .build()
         .current_agents_in_spaces(&spaces, Some(agents), None)
         .await?;
-    let tasks = TaskRepository::builder()
-        .connection(transaction)
-        .build()
-        .open_for_agents(agents, &spaces)
-        .await?;
-    let (tasks, cascaded) = cascade_departure_tasks(transaction, tasks, agents).await?;
+    departure_rows_in_spaces(
+        transaction,
+        agents,
+        &spaces,
+        (members, membership),
+        |_, _| true,
+    )
+    .await
+}
+
+async fn departure_rows_in_spaces(
+    transaction: &DatabaseTransaction,
+    agents: &[Uuid],
+    spaces: &[Uuid],
+    (members, membership): (Vec<member::Model>, AgentMembershipEffect),
+    in_scope: impl Fn(Uuid, Uuid) -> bool + Copy,
+) -> Result<DepartureRows, AgentMembershipError> {
+    let (tasks, cascaded) = departure_tasks(transaction, (spaces, agents), in_scope).await?;
     let member_ids = if membership == AgentMembershipEffect::Remove {
         members.iter().map(|row| row.id).collect::<Vec<_>>()
     } else {
         Vec::new()
     };
-    let all_requests = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .pending_for_departure(
-            &tasks.iter().map(|row| row.id).collect::<Vec<_>>(),
-            &member_ids,
-            agents,
-            &spaces,
-        )
-        .await?;
+    let all_requests =
+        departure_requests(transaction, &tasks, &member_ids, (spaces, agents), in_scope).await?;
     let (requests, host_joins): (Vec<_>, Vec<_>) = all_requests
         .into_iter()
         .partition(|row| row.space_id.is_some());
@@ -1176,10 +1272,57 @@ async fn departure_rows_for(
     })
 }
 
+async fn departure_tasks(
+    transaction: &DatabaseTransaction,
+    (spaces, agents): (&[Uuid], &[Uuid]),
+    in_scope: impl Fn(Uuid, Uuid) -> bool,
+) -> Result<(Vec<space_task::Model>, BTreeMap<Uuid, String>), AgentMembershipError> {
+    let mut tasks = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .open_for_agents(agents, spaces)
+        .await?;
+    tasks.retain(|row| {
+        row.holder
+            .is_some_and(|agent| in_scope(row.space_id, agent))
+    });
+    cascade_departure_tasks(transaction, tasks, agents, in_scope).await
+}
+
+async fn departure_requests(
+    transaction: &DatabaseTransaction,
+    tasks: &[space_task::Model],
+    member_ids: &[Uuid],
+    (spaces, agents): (&[Uuid], &[Uuid]),
+    in_scope: impl Fn(Uuid, Uuid) -> bool,
+) -> Result<Vec<space_person_request::Model>, DbErr> {
+    let mut requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_for_departure(
+            &tasks.iter().map(|task| task.id).collect::<Vec<_>>(),
+            member_ids,
+            agents,
+            spaces,
+        )
+        .await?;
+    // Requests attached to selected tasks and pending joins are already scoped by ID.
+    requests.retain(|row| {
+        row.from_task_id.is_some()
+            || row.kind == "agent_join"
+            || row
+                .space_id
+                .zip(row.requester_agent_id)
+                .is_some_and(|(space, agent)| in_scope(space, agent))
+    });
+    Ok(requests)
+}
+
 async fn cascade_departure_tasks(
     transaction: &DatabaseTransaction,
     mut tasks: Vec<space_task::Model>,
     agents: &[Uuid],
+    in_scope: impl Fn(Uuid, Uuid) -> bool,
 ) -> Result<(Vec<space_task::Model>, BTreeMap<Uuid, String>), AgentMembershipError> {
     let repository = TaskRepository::builder().connection(transaction).build();
     let parent_ids = tasks
@@ -1212,6 +1355,13 @@ async fn cascade_departure_tasks(
             .await?;
         let mut next = BTreeMap::new();
         for child in children {
+            if child.state != "planned"
+                && !child
+                    .holder
+                    .is_some_and(|agent| in_scope(child.space_id, agent))
+            {
+                continue;
+            }
             if !seen.insert(child.id) {
                 continue;
             }
@@ -1230,21 +1380,16 @@ async fn cascade_departure_tasks(
 
 async fn lock_sponsor_work(
     transaction: &DatabaseTransaction,
-    spaces: &[Uuid],
-    agents: &[Uuid],
+    (spaces, agents): (&[Uuid], &[Uuid]),
     member_ids: &[Uuid],
-    person: &str,
+    person: Uuid,
+    in_scope: impl Fn(Uuid, Uuid) -> bool + Copy,
 ) -> anyhow::Result<()> {
-    let tasks = TaskRepository::builder()
-        .connection(transaction)
-        .build()
-        .open_for_agents(agents, spaces)
-        .await?;
-    let (tasks, _) = cascade_departure_tasks(transaction, tasks, agents).await?;
+    let (tasks, _) = departure_tasks(transaction, (spaces, agents), in_scope).await?;
     let waiting = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
-        .pending_waiting_on(spaces, require_stored_id(person)?)
+        .pending_waiting_on(spaces, person)
         .await?;
     let task_ids = tasks
         .iter()
@@ -1258,16 +1403,8 @@ async fn lock_sponsor_work(
         .build()
         .lock_ids(&task_ids)
         .await?;
-    let requests = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .pending_for_departure(
-            &tasks.iter().map(|row| row.id).collect::<Vec<_>>(),
-            member_ids,
-            agents,
-            spaces,
-        )
-        .await?;
+    let requests =
+        departure_requests(transaction, &tasks, member_ids, (spaces, agents), in_scope).await?;
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()

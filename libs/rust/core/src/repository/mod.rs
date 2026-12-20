@@ -1,11 +1,26 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use sea_orm::sea_query::IntoColumnRef;
+use sea_orm::sea_query::{CaseStatement, Expr, IntoColumnRef};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Select,
 };
 use uuid::Uuid;
+
+fn grouped_reason(
+    id: impl ColumnTrait,
+    reason: impl ColumnTrait,
+    groups: &BTreeMap<&str, Vec<Uuid>>,
+) -> Expr {
+    if let Some((&reason, _)) = groups.first_key_value().filter(|_| groups.len() == 1) {
+        return Expr::value(reason);
+    }
+    let mut cases = CaseStatement::new();
+    for (&reason, ids) in groups {
+        cases = cases.case(id.is_in(ids.iter().copied()), reason);
+    }
+    cases.finally(Expr::col(reason)).into()
+}
 
 pub(crate) use agent_activity::AgentActivityRepository;
 pub(crate) use agent_approval::AgentApprovalRepository;

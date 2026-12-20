@@ -147,15 +147,18 @@ pub(crate) async fn assign_owners(
         .iter()
         .map(|member| ((member.space_id, member.account_id), member))
         .collect();
-    let removed = removed_owner_rows(write.transaction(), promotions).await?;
-    let mut reactivated = Vec::new();
-    let mut existing = Vec::new();
-    let mut additions = Vec::new();
+    let people: BTreeMap<_, _> = people.iter().map(|person| (person.id, person)).collect();
+    let missing: Vec<_> = promotions
+        .iter()
+        .copied()
+        .filter(|pair| !roster.contains_key(pair))
+        .collect();
+    let removed = removed_owner_rows(write.transaction(), &missing).await?;
+    let (mut reactivated, mut existing, mut additions) = (Vec::new(), Vec::new(), Vec::new());
     let mut records = Vec::new();
     for &(space, person) in promotions {
         let candidate = people
-            .iter()
-            .find(|candidate| candidate.id == person)
+            .get(&person)
             .ok_or_else(|| anyhow::anyhow!("Missing successor person"))?;
         let roles = PersonMemberRoles::of(candidate, SpaceRole::Owner)?;
         let operation = if let Some(member) = roster.get(&(space, person)) {
@@ -180,7 +183,7 @@ pub(crate) async fn assign_owners(
         .connection(write.transaction())
         .build();
     repository
-        .promote_owners(&existing, stored_time(lorebay_types::now_millis()?)?)
+        .update_person_roles(&existing, stored_time(lorebay_types::now_millis()?)?)
         .await?;
     repository
         .reactivate_owners(&reactivated, lorebay_types::now_millis()?)

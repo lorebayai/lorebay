@@ -1748,28 +1748,33 @@ impl Write<'_> {
         Ok(())
     }
 
-    pub(crate) fn record_member_departure(
+    pub(crate) fn record_member_departures(
         &mut self,
-        space: Uuid,
         person: Uuid,
-        effects: &crate::AgentDeparture,
+        mut departures: BTreeMap<Uuid, Vec<crate::WorkTransition>>,
     ) -> InterfaceResult<()> {
-        self.records
-            .iter_mut()
-            .rev()
-            .find(|record| {
-                record.operation == WriteOperation::ChangeMember
-                    && record.refs.iter().any(|refs| {
-                        refs.space_id == Some(space)
-                            && refs.record.as_ref().is_some_and(|target| {
-                                target.kind == "person" && target.id == person
-                            })
+        for record in self.records.iter_mut().rev() {
+            if departures.is_empty() {
+                return Ok(());
+            }
+            if record.operation == WriteOperation::ChangeMember {
+                let transitions = record
+                    .refs
+                    .iter()
+                    .filter(|refs| {
+                        refs.record
+                            .as_ref()
+                            .is_some_and(|target| target.kind == "person" && target.id == person)
                     })
-            })
-            .context("a sponsored departure must have a member change record")?
-            .work_transitions
-            .extend(effects.work_transitions.iter().cloned());
-        Ok(())
+                    .filter_map(|refs| departures.remove(&refs.space_id?))
+                    .flatten();
+                record.work_transitions.extend(transitions);
+            }
+        }
+        departures
+            .is_empty()
+            .then_some(())
+            .context("a sponsored departure must have a member change record")
     }
 
     pub fn record_metadata(

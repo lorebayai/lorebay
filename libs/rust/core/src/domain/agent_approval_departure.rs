@@ -145,14 +145,14 @@ pub(super) async fn pass_join_lead(
     parent: &space_person_request::Model,
     person: Uuid,
     roster: &[member::Model],
+    rows: &[space_agent_approval::Model],
 ) -> anyhow::Result<Option<(Option<Uuid>, Option<Uuid>)>> {
+    let Some(plan) = plan_join_lead_pass(rows, person, roster) else {
+        return Ok(None);
+    };
     let repo = AgentApprovalRepository::builder()
         .connection(write.transaction())
         .build();
-    let rows = repo.in_request(parent.id).await?;
-    let Some(plan) = plan_join_lead_pass(&rows, person, roster) else {
-        return Ok(None);
-    };
     let lead = rows
         .iter()
         .find(|row| row.id == plan.lead_id)
@@ -166,7 +166,11 @@ pub(super) async fn pass_join_lead(
         repo.update(row).await?;
     }
     if plan.admits {
-        let current = repo.in_request(parent.id).await?;
+        let current: Vec<_> = rows
+            .iter()
+            .filter(|row| row.id != plan.lead_id)
+            .cloned()
+            .collect();
         finish_join(write, parent, &current).await?;
         return Ok(None);
     }

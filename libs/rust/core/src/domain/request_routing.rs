@@ -11,8 +11,8 @@ use crate::entity::{
 use crate::operation::object_refs;
 use crate::repository::{
     AgentApprovalRepository, KnowledgeProposalRepository, MemberRepository, PersonRepository,
-    PersonRequestRepository, RequestAssignmentRepository, RequestRotationRepository,
-    TaskRepository,
+    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
+    RequestRotationRepository, TaskRepository,
 };
 use crate::{Caller, Refs, Write, WriteOperation};
 
@@ -143,6 +143,12 @@ pub(crate) async fn pass_ineligible_requests(
     let (mut changes, mut assignments) = (Vec::new(), Vec::new());
     let (pending, rosters, rule_requests) =
         pending_rosters(write.transaction(), tenant, spaces, person).await?;
+    let approvals = join_approvals(write.transaction(), pending.iter()).await?;
+    let mut holds = RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_for_requests(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
+        .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     for mut row in pending {
         let Some(space_id) = row.space_id else {
@@ -156,19 +162,23 @@ pub(crate) async fn pass_ineligible_requests(
             &row,
             roster,
             (person, removing_lead),
-            rule_requests.contains(&row.id),
+            (rule_requests.contains(&row.id), approvals.get(&row.id)),
         )
         .await?
         else {
             continue;
         };
-        super::request_decide::settle_or_take_back(
-            write,
-            &mut row,
-            now,
-            super::request_decide::HoldAction::TakeBack,
-        )
-        .await?;
+        if let Some(hold) = holds.remove(&row.id) {
+            super::request_decide::settle_or_take_back_hold(
+                write,
+                &mut row,
+                now,
+                super::request_decide::HoldAction::TakeBack,
+                hold,
+            )
+            .await?;
+        }
+        // A task can be shared by several requests and reconciliation sees prior settlements.
         super::task_leases::reconcile_request(write, &row).await?;
         if row.status != "pending" {
             continue;
@@ -199,14 +209,21 @@ pub(super) async fn pass_rule_requests(
         .build()
         .active_in_space(tenant, &space.to_string())
         .await?;
+    let approvals = join_approvals(write.transaction(), requests.iter().map(|row| &**row)).await?;
     let (mut changes, mut assignments, mut handoffs, mut arrivals) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for row in requests.iter_mut() {
         let Some(person) = row.waits_on else {
             continue;
         };
-        let Some((from, to, waiter)) =
-            next_waiter(write, row, &roster, (person, None), true).await?
+        let Some((from, to, waiter)) = next_waiter(
+            write,
+            row,
+            &roster,
+            (person, None),
+            (true, approvals.get(&row.id)),
+        )
+        .await?
         else {
             continue;
         };
@@ -304,20 +321,46 @@ async fn next_waiter(
     row: &space_person_request::Model,
     roster: &[member::Model],
     (person, removing_lead): (Uuid, Option<Uuid>),
-    rule_change: bool,
+    (rule_change, approvals): (bool, Option<&Vec<space_agent_approval::Model>>),
 ) -> anyhow::Result<Option<(Option<Uuid>, Option<Uuid>, Option<Uuid>)>> {
     if row.kind == "agent_join" {
-        return Ok(
-            super::agent_approval_departure::pass_join_lead(write, row, person, roster)
-                .await?
-                .map(|(owner, waiter)| (Some(person), owner, waiter)),
-        );
+        return Ok(super::agent_approval_departure::pass_join_lead(
+            write,
+            row,
+            person,
+            roster,
+            approvals.map_or(&[], Vec::as_slice),
+        )
+        .await?
+        .map(|(owner, waiter)| (Some(person), owner, waiter)));
     }
     let Some(successor) = planned_pass(row, roster, (person, removing_lead), &[], rule_change)
     else {
         return Ok(None);
     };
     Ok(Some((row.waits_on, successor, successor)))
+}
+
+async fn join_approvals<'a>(
+    transaction: &DatabaseTransaction,
+    pending: impl Iterator<Item = &'a space_person_request::Model>,
+) -> anyhow::Result<BTreeMap<Uuid, Vec<space_agent_approval::Model>>> {
+    let ids: Vec<_> = pending
+        .filter(|row| row.kind == "agent_join")
+        .map(|row| row.id)
+        .collect();
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    if !ids.is_empty() {
+        let rows = AgentApprovalRepository::builder()
+            .connection(transaction)
+            .build()
+            .for_requests(&ids)
+            .await?;
+        for row in rows {
+            groups.entry(row.request_id).or_default().push(row);
+        }
+    }
+    Ok(groups)
 }
 
 fn planned_pass(

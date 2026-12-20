@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use lorebay_database::cursor_timestamp;
@@ -9,7 +9,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    QueryFilter, QueryOrder, QuerySelect, UpdateMany,
 };
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -358,19 +358,46 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         at: i64,
         (cause, reason): (&str, Option<&str>),
     ) -> Result<(), DbErr> {
-        Entity::update_many()
+        Self::withdraw_query(actor, at, cause, Expr::value(reason))?
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn withdraw_with_reasons(
+        &self,
+        reasons: &BTreeMap<&str, Vec<Uuid>>,
+        actor: Option<Uuid>,
+        at: i64,
+        cause: &str,
+    ) -> Result<(), DbErr> {
+        if reasons.is_empty() {
+            return Ok(());
+        }
+        let reason = super::grouped_reason(Column::Id, Column::Reason, reasons);
+        Self::withdraw_query(actor, at, cause, reason)?
+            .filter(Column::Id.is_in(reasons.values().flatten().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    fn withdraw_query(
+        actor: Option<Uuid>,
+        at: i64,
+        cause: &str,
+        reason: Expr,
+    ) -> Result<UpdateMany<Entity>, DbErr> {
+        Ok(Entity::update_many()
             .col_expr(Column::Status, Expr::value("withdrawn"))
             .col_expr(Column::Cause, Expr::value(cause))
-            .col_expr(Column::Reason, Expr::value(reason))
+            .col_expr(Column::Reason, reason)
             .col_expr(Column::OpenTaskId, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::WaitsOn, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::DecidedBy, Expr::value(actor))
             .col_expr(Column::DecidedAt, Expr::value(stored_time(at)?))
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .filter(Column::Status.eq("pending"))
-            .exec(self.connection)
-            .await?;
-        Ok(())
+            .filter(Column::Status.eq("pending")))
     }
 
     pub async fn locked_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {

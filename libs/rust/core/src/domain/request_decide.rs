@@ -556,7 +556,7 @@ pub(super) async fn settle_or_take_back(
     now: DateTime<Utc>,
     action: HoldAction,
 ) -> Result<Option<space_request_hold::Model>, PersonRequestError> {
-    let Some(mut hold) = RequestHoldRepository::builder()
+    let Some(hold) = RequestHoldRepository::builder()
         .connection(write.transaction())
         .build()
         .active(row.id)
@@ -564,8 +564,20 @@ pub(super) async fn settle_or_take_back(
     else {
         return Ok(None);
     };
+    Ok(Some(
+        settle_or_take_back_hold(write, row, now, action, hold).await?,
+    ))
+}
+
+pub(super) async fn settle_or_take_back_hold(
+    write: &mut Write<'_>,
+    row: &mut space_person_request::Model,
+    now: DateTime<Utc>,
+    action: HoldAction,
+    mut hold: space_request_hold::Model,
+) -> Result<space_request_hold::Model, PersonRequestError> {
     if row.status != "pending" {
-        return Ok(Some(hold));
+        return Ok(hold);
     }
     if hold.deadline_at <= now {
         hold.state = if settle_hold(write, row, &hold, now).await? {
@@ -585,7 +597,7 @@ pub(super) async fn settle_or_take_back(
             .update(hold.clone().into_active_model().reset_all())
             .await?;
     }
-    Ok(Some(hold))
+    Ok(hold)
 }
 
 pub(super) fn is_task_holding_caller(caller: &Caller, task: &space_task::Model) -> bool {
