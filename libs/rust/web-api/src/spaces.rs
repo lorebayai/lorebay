@@ -698,7 +698,9 @@ pub(crate) async fn change<S: WebApiState>(
     Ok(Json(WriteResult::done(SpaceResponse::try_from(space)?)))
 }
 
-fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+pub(crate) fn present_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
     String::deserialize(deserializer).map(Some)
 }
 

@@ -610,9 +610,13 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn remove_person(&self, id: Uuid, now: i64) -> Result<(), DbErr> {
-        self.remove_people(Cond::all().add(Column::Id.eq(id)), now)
-            .await
+    pub async fn remove_person(&self, id: Uuid, now: i64, by_lead: bool) -> Result<(), DbErr> {
+        self.remove_people(
+            Cond::all().add(Column::Id.eq(id)),
+            now,
+            by_lead.then_some("lead_removed"),
+        )
+        .await
     }
 
     pub async fn any_by_space_and_account(
@@ -675,6 +679,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
                 .col_expr(Column::CreatedAt, Expr::value(time))
                 .col_expr(Column::UpdatedAt, Expr::value(time))
                 .col_expr(Column::RemovedAt, Expr::value(None::<DateTimeWithTimeZone>))
+                .col_expr(Column::RemovedCause, Expr::value(None::<String>))
                 .col_expr(
                     Column::ContextRevision,
                     revisions.finally(Expr::col(Column::ContextRevision)).into(),
@@ -893,6 +898,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         self.remove_people(
             Cond::all().add(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id)))),
             now,
+            None,
         )
         .await
     }
@@ -928,8 +934,17 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await?;
         Ok(row.and_then(|(_, space)| space))
     }
-    async fn remove_people(&self, condition: Condition, now: i64) -> Result<(), DbErr> {
-        Entity::update_many()
+    async fn remove_people(
+        &self,
+        condition: Condition,
+        now: i64,
+        cause: Option<&str>,
+    ) -> Result<(), DbErr> {
+        let mut update = Entity::update_many();
+        if let Some(cause) = cause {
+            update = update.col_expr(Column::RemovedCause, Expr::value(cause));
+        }
+        update
             .col_expr(Column::State, Expr::value("removed"))
             .col_expr(Column::RemovedAt, Expr::value(stored_time(now)?))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))

@@ -27,7 +27,7 @@ use crate::idempotency::{keyed_write, resolve_write_space, resolve_write_space_w
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
-use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse};
+use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse, present_string};
 use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -35,7 +35,13 @@ use crate::times::{api_time, optional_time};
 #[serde(deny_unknown_fields)]
 pub(crate) struct AddMemberRequest {
     person: String,
-    role: String,
+    #[builder(default = None)]
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    role: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -92,6 +98,8 @@ pub(crate) struct SpaceMemberResponse {
 pub(crate) struct SpaceMembersResponse {
     items: Vec<SpaceMemberGroupResponse>,
     counts: SpaceMemberCountsResponse,
+    #[schema(required = true)]
+    visibility: Option<&'static str>,
     next_cursor: Option<String>,
 }
 
@@ -255,6 +263,7 @@ pub(crate) async fn list<S: WebApiState>(
             .map(group_response)
             .collect::<Result<Vec<_>, _>>()?,
         counts: counts_response(page.counts),
+        visibility: page.visibility.map(lorebay_core::SpaceVisibility::as_str),
         next_cursor: page.next_cursor,
     }))
 }
@@ -352,12 +361,14 @@ pub(crate) async fn add<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<AddMemberRequest>,
 ) -> Result<(StatusCode, Json<WriteResult<SpaceMemberResponse>>), ApiProblem> {
-    let role = parse_role(&request.role)?;
+    let role = request.role.as_deref().map(parse_role).transpose()?;
     let operation = WriteOperation::AddMember;
     let space = if key.is_some() {
         let space =
             resolve_write_space_with_role(state.library(), &caller, &path.space, operation).await?;
-        check_space_member_add_role(space.role, role)?;
+        if let Some(role) = role {
+            check_space_member_add_role(space.role, role)?;
+        }
         space.id
     } else {
         path.space.clone()
