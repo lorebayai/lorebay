@@ -3318,6 +3318,7 @@ async fn private_allowance(
         kind: RefusalKind::Limit,
         code: "space.capacity",
         sentence: "There is no room for another Private space.".into(),
+        members: Default::default(),
     }))
 }
 
