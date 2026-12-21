@@ -2,9 +2,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{assert_problem, call, call_error, create_space, list_page, request};
+use crate::helpers::{assert_problem, call, call_error, create_space, list_page, login, request};
 use crate::idempotency::send;
-use crate::tasks::helpers::setup;
+use crate::tasks::helpers::{setup, space_member};
 
 const GOALS: &str = "/v1/namespaces/team/spaces/team/goals";
 
@@ -61,5 +61,17 @@ async fn keyed_set_goal_hides_a_private_space_from_an_outsider_agent() {
     )
     .await;
     assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
+    space_member(&server, &person, Method::POST, "viewer").await;
+    let viewer = login(&server, "bob").await;
+    for key in [None, Some(Uuid::now_v7().to_string())] {
+        let response = if let Some(key) = key {
+            send(&server, &viewer, (Method::POST, GOALS, &key), input()).await
+        } else {
+            request(&server, &viewer, Method::POST, GOALS, input()).await
+        };
+        let problem =
+            assert_problem(response, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
+        assert_eq!(problem["detail"], "Viewers in Team don't set goals.");
+    }
     server.stop().await;
 }

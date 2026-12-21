@@ -118,7 +118,7 @@ pub async fn list_goals(
                     (handle, state, caller),
                     &[authorized.space.id],
                     (query, page),
-                    ListScope::Space(authorized.role),
+                    ListScope::Space(authorized.space.id, authorized.role),
                 )
                 .await
             },
@@ -339,11 +339,14 @@ async fn list_in_spaces(
     scope: ListScope,
 ) -> Result<GoalPage, GoalError> {
     let namespace = matches!(scope, ListScope::Namespace);
-    let can_set =
-        !matches!(scope, ListScope::Space(SpaceRole::Viewer)) && (!namespace || !caller.is_agent());
+    let can_set = !matches!(scope, ListScope::Space(_, SpaceRole::Viewer)) && !caller.is_agent();
     validate_query(&query, &page)?;
     let tx = handle.transaction();
-    let binding = cursor_binding(format!("goals:{spaces:?}:{query:?}:{namespace}"), 1, caller);
+    let target = match scope {
+        ListScope::Namespace => format!("namespace:{}", caller.tenant_id),
+        ListScope::Space(id, _) => format!("space:{id}"),
+    };
+    let binding = cursor_binding(format!("goals:{target}:{query:?}"), 1, caller);
     let after = position(&binding, page.cursor.as_deref())?;
     let own = namespace || query.view.as_deref() == Some("mine");
     let owner = owner_filter(tx, caller, query.owner.as_deref()).await?;
@@ -517,7 +520,7 @@ async fn summaries(
 
 enum ListScope {
     Namespace,
-    Space(SpaceRole),
+    Space(Uuid, SpaceRole),
 }
 
 fn position(

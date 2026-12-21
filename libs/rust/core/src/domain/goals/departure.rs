@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
+use anyhow::Context;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -54,7 +55,9 @@ pub(crate) async fn pass_ineligible_goals(
             .pass_owner(ids, (to, person), cause, now)
             .await?;
     }
-    let operation = write.task_operation()?;
+    let operation = write
+        .current_operation()
+        .context("Missing write operation")?;
     for (row, to) in transfers {
         write.record_kind_metadata(
             operation,

@@ -1,9 +1,11 @@
+use std::collections::HashSet;
+
 use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, NewGoal,
-    NewGoalCheck, NewGoalTarget, PageOptions, RemovalConfirmation, SpaceRole, SpaceRoleCapInput,
-    TenantKind, add_space_member, archive_space, change_space_member_role, change_space_role_cap,
-    get_goal, list_goals, list_namespace_goals, remove_person, remove_space_member, restore_space,
-    set_goal,
+    NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, PageOptions, RemovalConfirmation,
+    SpaceRole, SpaceRoleCapInput, TenantKind, add_space_member, archive_space,
+    change_space_member_role, change_space_role_cap, get_goal, list_goals, list_namespace_goals,
+    remove_person, remove_space_member, restore_space, set_goal,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -38,6 +40,13 @@ fn input() -> NewGoal {
     }
 }
 
+fn judgment_goal(id: &str) -> NewGoal {
+    let mut value = input();
+    value.checks[0].kind = Some(GoalCheckKind::Judgment);
+    value.checks[0].decider = Some(id.into());
+    value
+}
+
 async fn set(
     fixture: &Fixture,
     caller: &Caller,
@@ -70,6 +79,15 @@ async fn set_goal_makes_active_goal_at_terms_v1_owned_by_caller() {
     databases(async |f| {
         f.space().await;
         let mut terms = input();
+        terms.budget = Some(NewGoalBudget {
+            amount: 100.0,
+            unit: "EUR".into(),
+            words: None,
+        });
+        terms.gates.push(NewGoalGate {
+            wording: "Ask before spending".into(),
+            person: f.person.person_id().into(),
+        });
         terms.checks.push(target_check(None));
         terms.checks.push(NewGoalCheck {
             kind: Some(GoalCheckKind::Judgment),
@@ -95,6 +113,7 @@ async fn set_goal_makes_active_goal_at_terms_v1_owned_by_caller() {
             .await
             .unwrap();
         assert_eq!(page.items[0].id, goal.id);
+        assert!(!page.can_set);
         let events = wait_for_events(&f.database, 1, |event| event.kind == "goal.set")
             .await
             .unwrap();
@@ -153,8 +172,9 @@ fn assert_record(value: &Value) {
     }
     assert_eq!(
         value["spend"],
-        json!({"budget":null,"total":null,"other_units":[],"figures":[],"coverage":null,"stopped":[],"bounds":null})
+        json!({"budget": value["terms"]["budget"],"total":null,"other_units":[],"figures":[],"coverage":null,"stopped":[],"bounds":null})
     );
+    assert_goal_optional_terms(value);
     assert_eq!(value["waiting"], json!([]));
     assert_eq!(
         value["work"],
@@ -166,6 +186,20 @@ fn assert_record(value: &Value) {
     );
     assert_eq!(value["no_agent"]["prompt"]["words"], "Work on G-1 in Team:");
     assert_eq!(value["no_agent"]["needs_connect"], false);
+}
+
+fn assert_goal_optional_terms(value: &Value) {
+    let budget = &value["terms"]["budget"];
+    assert_eq!(budget["amount"], 100.0);
+    assert_eq!(budget["unit"], "EUR");
+    assert_eq!(budget["words"]["parts"][0]["quoted"], "100 EUR");
+    assert_eq!(value["terms"]["gates"].as_array().unwrap().len(), 1);
+    assert!(value["terms"]["gates"][0]["id"].is_string());
+    assert_eq!(value["terms"]["gates"][0]["person"], value["owner"]);
+    assert_eq!(
+        value["terms"]["gates"][0]["wording"]["parts"][0]["quoted"],
+        "Ask before spending"
+    );
 }
 
 #[tokio::test]
@@ -187,43 +221,72 @@ async fn set_goal_refuses_each_documented_error() {
         empty.checks.clear();
         let mut target = input();
         target.checks[0] = target_check(Some("s"));
-        let judgment = |id: &str| {
-            let mut value = input();
-            value.checks[0].kind = Some(GoalCheckKind::Judgment);
-            value.checks[0].decider = Some(id.into());
-            value
-        };
-        for (input, code, field) in [
-            (bad, "validation.failed", Some("due")),
-            (empty, "validation.failed", Some("checks")),
-            (target, "goal.unit_mismatch", None),
+        for reference in [viewer.person_id(), outsider.person_id()] {
+            let mut gate = input();
+            gate.gates.push(NewGoalGate {
+                wording: "Ask first".into(),
+                person: reference.into(),
+            });
+            assert_goal_refusal(f, gate, ("validation.failed", None, Some("gates.person"))).await;
+        }
+        for (input, code, detail, field) in [
+            (bad, "validation.failed", None, Some("due")),
+            (empty, "validation.failed", None, Some("checks")),
             (
-                judgment(viewer.person_id()),
-                "goal.decider_not_allowed",
+                target,
+                "goal.unit_mismatch",
+                Some("Not recorded: the baseline of C-1 is in s, not ms."),
                 None,
             ),
             (
-                judgment(outsider.person_id()),
+                judgment_goal(viewer.person_id()),
                 "goal.decider_not_allowed",
+                Some("Not saved: Viewers in Team can't decide a check."),
+                None,
+            ),
+            (
+                judgment_goal(outsider.person_id()),
+                "goal.decider_not_allowed",
+                Some("Not saved: only people in Team can decide a check."),
+                None,
+            ),
+            (
+                judgment_goal(&f.agent.agent.as_ref().unwrap().id),
+                "goal.decider_not_allowed",
+                Some("Not saved: only a person can decide a check."),
                 None,
             ),
         ] {
-            let error = set(f, &f.person, SPACE, input).await.unwrap_err();
-            let problem = error.problem().unwrap();
-            assert_eq!(problem.code.code, code);
-            if let Some(field) = field {
-                assert_eq!(problem.errors[0].field, field);
-            }
-            assert!(
-                list_goals(&f.state, &f.person, SPACE, GoalQuery::default(), page())
-                    .await
-                    .unwrap()
-                    .items
-                    .is_empty()
-            );
+            assert_goal_refusal(f, input, (code, detail, field)).await;
         }
     })
     .await;
+}
+
+async fn assert_goal_refusal(
+    f: &Fixture,
+    input: NewGoal,
+    (code, detail, field): (&str, Option<&str>, Option<&str>),
+) {
+    let problem = set(f, &f.person, SPACE, input)
+        .await
+        .unwrap_err()
+        .problem()
+        .unwrap();
+    assert_eq!(problem.code.code, code);
+    if let Some(detail) = detail {
+        assert_eq!(problem.detail, detail);
+    }
+    if let Some(field) = field {
+        assert_eq!(problem.errors[0].field, field);
+    }
+    assert!(
+        list_goals(&f.state, &f.person, SPACE, GoalQuery::default(), page())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -386,6 +449,18 @@ async fn goal_stays_with_a_contributor_and_passes_from_a_viewer() {
             assert_eq!(result.goal.owner.id, uid(expected));
             assert_eq!(result.goal.passed_on.is_some(), mode != "contributor");
         }
+        let events = wait_for_events(&f.database, 3, |event| event.kind == "goal.owner_changed")
+            .await
+            .unwrap();
+        let operations: Vec<_> = events
+            .iter()
+            .filter(|event| event.kind == "goal.owner_changed")
+            .map(|event| event.operation.as_str())
+            .collect();
+        assert_eq!(
+            operations,
+            ["ChangeMember", "ChangeSpaceRoleCap", "ChangeSpaceRoleCap"]
+        );
     })
     .await;
 }
@@ -479,12 +554,17 @@ async fn assert_namespace_pages(f: &Fixture, first: uuid::Uuid) {
         .unwrap();
         ids.extend(result.items.iter().map(|goal| goal.id));
         cursor = result.next_cursor;
+        if ids.len() == 1 {
+            let space = make_space(f, "third-space").await;
+            set(f, &f.person, &space.id, input()).await.unwrap();
+        }
         if cursor.is_none() {
             break;
         }
     }
-    assert_eq!(ids.len(), 2);
-    assert_ne!(ids[0], ids[1]);
+    assert_eq!(ids.len(), 3);
+    let unique: HashSet<_> = ids.iter().collect();
+    assert_eq!(unique.len(), 3);
     assert!(ids.contains(&first));
 }
 

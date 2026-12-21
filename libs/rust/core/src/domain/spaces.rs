@@ -1194,6 +1194,12 @@ async fn authorize_roles_repeat(
     };
     if let Some(space) = space {
         let authorized = check_space(OperationAccess::Read(handle), caller, &space, roles).await?;
+        if operation == WriteOperation::SetGoal && authorized.role == SpaceRole::Viewer {
+            return Err(SpaceAccessError::GoalRoleRequired {
+                space: authorized.space.name,
+            }
+            .into());
+        }
         if operation == WriteOperation::RemoveComment {
             super::comments::require_removal_owner(&authorized)?;
         }
@@ -1536,8 +1542,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment,
         RemoveMember, RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask,
         RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         AddPin | MovePin | RemovePin => {
@@ -1573,7 +1579,6 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | OkAgent
         | ReturnTask
         | RollBackKnowledgeEntry
-        | SetGoal
         | RuleKnowledge => {
             caller.person()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
@@ -1583,7 +1588,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.agent()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
-        MarkInboxRead | MarkSeen | RemoveComment => {
+        MarkInboxRead | MarkSeen | RemoveComment | SetGoal => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
