@@ -77,6 +77,7 @@ pub(crate) struct ListQuery {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
+#[schema(as = GoalSetRequest)]
 pub(crate) struct SetRequest {
     /// The person's title, at most 200 characters.
     title: String,

@@ -15,6 +15,26 @@ fn input() -> Value {
 #[tokio::test]
 async fn goals_answer_the_same_through_web_api_and_mcp() {
     let (server, person, agent) = setup().await;
+    let document: Value = server
+        .internal(Method::GET, "/openapi.json", "127.0.0.1")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let goal_path = "/v1/namespaces/{namespace}/spaces/{space}/goals";
+    let context_path = "/v1/namespaces/{namespace}/spaces/{space}/personal-context";
+    for (path, schema) in [(goal_path, "GoalSetRequest"), (context_path, "SetRequest")] {
+        assert_eq!(
+            document["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+                ["$ref"],
+            format!("#/components/schemas/{schema}")
+        );
+    }
+    let schemas = &document["components"]["schemas"];
+    assert!(schemas["GoalSetRequest"]["properties"]["checks"].is_object());
+    assert!(schemas["SetRequest"]["properties"]["text"].is_object());
     let response = request(&server, &person, Method::POST, GOALS, input()).await;
     let status = response.status();
     let created: Value = response.json().await.unwrap();
