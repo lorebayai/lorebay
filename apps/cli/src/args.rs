@@ -199,7 +199,10 @@ pub(crate) struct GoalSet {
     pub cadence: Option<String>,
     #[arg(long, help = "Amount and unit, such as 400 usd or $400")]
     pub budget: Option<String>,
-    #[arg(long, help = "Judgment check; repeat for more checks")]
+    #[arg(
+        long,
+        help = "Pass/fail check; --decided-by makes it a judgment check; repeat for more checks"
+    )]
     pub check: Vec<String>,
     #[arg(
         long,

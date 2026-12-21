@@ -367,10 +367,7 @@ pub(super) fn version_query(query: &[(String, String)]) -> Result<Option<i64>> {
     {
         return Ok(Some(version));
     }
-    Err(Failure::local(
-        CLI_USAGE,
-        "Choose one positive file version.",
-    ))
+    Err(Failure::local(CLI_USAGE, "Choose one positive version."))
 }
 
 pub(super) fn request_key(query: &[(String, String)]) -> Result<Option<String>> {

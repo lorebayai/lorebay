@@ -65,7 +65,7 @@ pub(super) async fn read(space: &Space, goal: &str, version: Option<i64>) -> Res
         .authorized(&space.session, Method::GET, &path, None)
         .await?;
     let mut lines = goal_lines(&body);
-    no_agent_lines(&body["no_agent"], space, &mut lines);
+    no_agent_lines(&body, space, &mut lines);
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
@@ -340,13 +340,16 @@ fn checks(matches: &ArgMatches) -> Result<Vec<Value>> {
             if kind == "target" {
                 Ok(json!({"kind": "target", "target": parse_target(&value)?}))
             } else {
-                Ok(json!({"wording": value, "kind": "judgment"}))
+                Ok(json!({"wording": value, "kind": "pass_fail"}))
             }
         })
         .collect::<Result<Vec<_>>>()?;
     for (flag, field) in [("decided-by", "decider"), ("evidence", "evidence_needed")] {
         for (index, value) in bind_to_preceding(matches, flag, &["check", "target"])? {
             checks[index][field] = json!(value);
+            if flag == "decided-by" && checks[index]["kind"] == "pass_fail" {
+                checks[index]["kind"] = json!("judgment");
+            }
         }
     }
     Ok(checks)
@@ -431,6 +434,7 @@ fn measurement(text: &str) -> Result<(f64, &str)> {
 }
 
 fn outcome_title(text: &str) -> String {
+    let text = text.trim();
     let mut title: String = text.chars().take(TITLE_LIMIT).collect();
     if text.chars().count() > TITLE_LIMIT
         && text
@@ -555,7 +559,8 @@ fn goal_lines(body: &Value) -> Vec<String> {
     lines
 }
 
-fn no_agent_lines(no_agent: &Value, space: &Space, lines: &mut Vec<String>) {
+fn no_agent_lines(body: &Value, space: &Space, lines: &mut Vec<String>) {
+    let no_agent = &body["no_agent"];
     if no_agent.is_null() {
         return;
     }
@@ -577,7 +582,8 @@ fn no_agent_lines(no_agent: &Value, space: &Space, lines: &mut Vec<String>) {
     if no_agent["needs_connect"] == true {
         lines.push(format!(
             "Run lorebay space join-prompt {}/{} to connect an agent.",
-            space.session.sign_in.namespace, space.slug
+            space.session.sign_in.namespace,
+            body["space"]["slug"].as_str().unwrap_or(&space.slug)
         ));
     }
 }

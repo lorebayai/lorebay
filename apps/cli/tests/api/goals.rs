@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use std::process::Output;
 
 use crate::helpers::{
-    Server, assert_json_error, assert_success, body, create, knowledge_context, list_items,
-    space_path,
+    SECOND_USERNAME, Server, assert_json_error, assert_success, body, create, knowledge_context,
+    list_items, space_path,
 };
 
 #[tokio::test]
@@ -33,6 +33,8 @@ async fn goal_set_list_and_show_answer_as_the_web_api() {
     let path = format!("{}/goals/G-1", space_path(&space));
     let goal = get(&server, &path).await;
     assert_eq!(goal["terms"]["budget"]["unit"], "usd");
+    assert_eq!(goal["checks"][0]["kind"], "pass_fail");
+    assert!(goal["checks"][0]["decider"].is_null());
     let list = server
         .run(&["goal", "list", "--space", &space, "--json"])
         .await;
@@ -58,7 +60,10 @@ async fn goal_set_list_and_show_answer_as_the_web_api() {
 }
 
 async fn assert_goal_names(server: &Server, space: &str, goal: &Value) {
-    let human = server.run(&["goal", "show", "G-1", "--space", space]).await;
+    let space_id = goal["space"]["id"].as_str().unwrap_or_default();
+    let human = server
+        .run(&["goal", "show", "G-1", "--space", space_id])
+        .await;
     assert_success(&human);
     let text = String::from_utf8_lossy(&human.stdout);
     assert!(text.contains("No agent is working on this yet."));
@@ -117,7 +122,9 @@ async fn get(server: &Server, path: &str) -> Value {
 #[tokio::test]
 async fn goal_set_binds_deciders_targets_and_gates_to_their_flags() {
     let (server, space) = knowledge_context().await;
-    let username = &server.username;
+    let mut member = vec!["member", "add", SECOND_USERNAME, "--role", "contributor"];
+    member.extend(["--space", &space]);
+    assert_success(&server.run(&member).await);
     let output = set(
         &server,
         &space,
@@ -127,26 +134,28 @@ async fn goal_set_binds_deciders_targets_and_gates_to_their_flags() {
             "--check",
             "Reads right",
             "--decided-by",
-            &username.to_uppercase(),
+            &SECOND_USERNAME.to_uppercase(),
             "--evidence",
             "A review",
             "--gate",
             "Refunds over $500",
             "--person",
-            username,
+            SECOND_USERNAME,
             "--json",
         ],
     )
     .await;
     assert_success(&output);
     let goal = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
-    assert_eq!(goal["checks"][0]["target"]["baseline"], 180.0);
-    assert_eq!(goal["checks"][0]["target"]["unit"], "ms");
-    assert_eq!(goal["checks"][1]["decider"]["name"], username.as_str());
-    assert_eq!(
-        goal["terms"]["gates"][0]["person"]["name"],
-        username.as_str()
-    );
+    let checks = &goal["checks"];
+    assert_eq!(checks[0]["kind"], "target");
+    assert_eq!(checks[1]["kind"], "judgment");
+    assert_eq!(checks[0]["target"]["baseline"], 180.0);
+    assert_eq!(checks[0]["target"]["unit"], "ms");
+    assert_eq!(checks[1]["decider"]["name"], SECOND_USERNAME);
+    assert_eq!(goal["terms"]["gates"][0]["person"]["name"], SECOND_USERNAME);
+    let evidence = &checks[1]["evidence_needed"]["parts"][0]["quoted"];
+    assert_eq!(evidence, "A review");
     let mismatch = set(
         &server,
         &space,
@@ -187,7 +196,7 @@ async fn goal_flags_refuse_what_they_cannot_read() {
         flags.push("--json");
         assert_json_error(&set(&server, &space, &flags).await, 2, "cli.usage");
     }
-    assert_due_refusal(&server, &space).await;
+    assert_set_refusals(&server, &space).await;
     let address = format!("{}/team/{space}/goals/G-1", server.url);
     assert_json_error(
         &server
@@ -250,7 +259,7 @@ async fn set(server: &Server, space: &str, flags: &[&str]) -> Output {
     server.run(&args).await
 }
 
-async fn assert_due_refusal(server: &Server, space: &str) {
+async fn assert_set_refusals(server: &Server, space: &str) {
     assert_json_error(
         &server
             .run(&[
@@ -270,4 +279,24 @@ async fn assert_due_refusal(server: &Server, space: &str) {
         2,
         "cli.usage",
     );
+    assert_json_error(
+        &set(
+            server,
+            space,
+            &[
+                "--target",
+                "Load time at most 120 ms from 180 ms",
+                "--decided-by",
+                &server.username,
+                "--json",
+            ],
+        )
+        .await,
+        2,
+        "validation.failed",
+    );
+    let address = format!("{}/team/{space}/goals/G-1?v=0", server.url);
+    let invalid = server.run(&["goal", "show", &address, "--json"]).await;
+    assert_json_error(&invalid, 2, "cli.usage");
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("Choose one positive version."));
 }
