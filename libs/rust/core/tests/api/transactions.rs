@@ -161,7 +161,6 @@ async fn departure_rollback(fixture: &Fixture) {
         commit_error: Some("commit refused"),
         ..Gates::default()
     });
-    let transaction = fixture.database.begin().await.unwrap();
     let space = Uuid::parse_str(
         &read_space(&fixture.state, &fixture.person, SPACE)
             .await
@@ -169,6 +168,7 @@ async fn departure_rollback(fixture: &Fixture) {
             .id,
     )
     .unwrap();
+    let transaction = fixture.database.begin().await.unwrap();
     let preview = preview_sponsored_agent_departure(
         &transaction,
         &fixture.person.tenant_id,
