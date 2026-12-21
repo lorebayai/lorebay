@@ -143,6 +143,19 @@ pub(crate) enum AuditCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
+    /// Change a goal's terms and checks.
+    Change(Box<GoalChange>),
+    /// Drop a goal with a reason, keeping it read-only.
+    Drop {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long, help = "Why this goal is being dropped")]
+        reason: String,
+        #[arg(long, help = "Confirm dropping without a prompt")]
+        yes: bool,
+    },
+    /// Add, edit or remove ask-first gates.
+    Gate(GoalGate),
     /// List one page of goals in a space or namespace.
     List {
         #[arg(long, help = "Space slug or namespace/space")]
@@ -152,6 +165,8 @@ pub(crate) enum GoalCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// Reopen a dropped or achieved goal.
+    Reopen(GoalReference),
     /// Set a goal with its checks and deadline.
     Set(GoalSet),
     /// Read a goal at its current or selected terms version.
@@ -163,6 +178,91 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = "Positive terms version")]
         version: Option<i64>,
     },
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalChange {
+    #[command(flatten)]
+    pub target_goal: GoalReference,
+    #[arg(
+        long,
+        help = "Current terms version; otherwise read and bind it for retries"
+    )]
+    pub version: Option<i64>,
+    #[arg(long, help = "New title")]
+    pub title: Option<String>,
+    #[arg(long, help = "New outcome")]
+    pub outcome: Option<String>,
+    #[arg(long, help = "New constraints; empty text clears them")]
+    pub constraints: Option<String>,
+    #[arg(long, help = "Deadline in YYYY-MM-DD")]
+    pub due: Option<String>,
+    #[arg(long, help = "Update interval")]
+    pub cadence: Option<String>,
+    #[arg(
+        long,
+        conflicts_with = "no_budget",
+        help = "Amount and unit, such as 400 usd or $400"
+    )]
+    pub budget: Option<String>,
+    #[arg(long, help = "Clear the budget")]
+    pub no_budget: bool,
+    #[arg(long, help = "Add a pass/fail check; repeat for more checks")]
+    pub check: Vec<String>,
+    #[arg(
+        long,
+        help = "Measured check: name at most/at least number unit from baseline [unit]; edits the preceding --edit-check"
+    )]
+    pub target: Vec<String>,
+    #[arg(
+        long,
+        id = "edit-check",
+        help = "Check key or ID to edit with following flags"
+    )]
+    pub edit_check: Vec<String>,
+    #[arg(long, help = "New wording for the preceding --edit-check")]
+    pub wording: Vec<String>,
+    #[arg(
+        long,
+        help = "New kind for the preceding --edit-check: pass_fail, judgment or target"
+    )]
+    pub kind: Vec<String>,
+    #[arg(long, id = "decided-by", help = "Person deciding the preceding check")]
+    pub decided_by: Vec<String>,
+    #[arg(
+        long,
+        help = "Evidence needed by the preceding check; empty text clears it"
+    )]
+    pub evidence: Vec<String>,
+    #[arg(long, help = "Check key or ID to remove; repeat for more checks")]
+    pub remove: Vec<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalGate {
+    #[command(flatten)]
+    pub target: GoalReference,
+    #[arg(long, help = "Ask-first condition to add")]
+    pub add: Option<String>,
+    #[arg(long, help = "Gate number or ID to edit")]
+    pub edit: Option<String>,
+    #[arg(long, help = "New wording for the preceding --edit")]
+    pub wording: Vec<String>,
+    #[arg(long, help = "Person deciding the preceding --add or --edit")]
+    pub person: Vec<String>,
+    #[arg(long, help = "Gate number or ID to remove")]
+    pub remove: Option<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalReference {
+    #[arg(help = "Goal key, ID, text reference, address or short link")]
+    pub goal: String,
+    #[arg(long, help = "Space containing the goal")]
+    pub space: Option<String>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

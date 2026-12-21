@@ -334,3 +334,166 @@ async fn assert_set_refusals(server: &Server, space: &str) {
     assert_json_error(&invalid, 2, "cli.usage");
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("Choose one positive version."));
 }
+
+#[tokio::test]
+async fn goal_change_gate_drop_and_reopen_from_the_terminal() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--role",
+                "contributor",
+                "--space",
+                &space,
+            ])
+            .await,
+    );
+    let changed = goal_command(&server, &space, "change", &["--due", "2099-12-06"]).await;
+    assert_success(&changed);
+    assert!(
+        String::from_utf8_lossy(&changed.stdout)
+            .contains(&format!("Terms v2 · changed by {}", server.username))
+    );
+    assert_goal_current(&server, &space, 2, "active").await;
+    assert_json_error(
+        &goal_command(
+            &server,
+            &space,
+            "change",
+            &["--version", "1", "--due", "2099-12-07", "--json"],
+        )
+        .await,
+        1,
+        "goal.version_changed",
+    );
+    let gate = goal_command(
+        &server,
+        &space,
+        "gate",
+        &["--add", "Partner refunds", "--person", SECOND_USERNAME],
+    )
+    .await;
+    assert_success(&gate);
+    assert!(String::from_utf8_lossy(&gate.stdout).contains("1. Partner refunds · asks user-two"));
+    assert_goal_current(&server, &space, 3, "active").await;
+    assert_success(&goal_command(&server, &space, "gate", &["--remove", "1"]).await);
+    assert_goal_current(&server, &space, 4, "active").await;
+    assert_drop_confirmation(&server, &space).await;
+    let dropped = goal_command(
+        &server,
+        &space,
+        "drop",
+        &["--reason", "Partner pulled out", "--yes"],
+    )
+    .await;
+    assert_success(&dropped);
+    assert!(String::from_utf8_lossy(&dropped.stdout).contains("Dropped: 'Partner pulled out'"));
+    assert_goal_current(&server, &space, 4, "dropped").await;
+    let reopened = goal_command(&server, &space, "reopen", &[]).await;
+    assert_success(&reopened);
+    assert!(String::from_utf8_lossy(&reopened.stdout).contains(" · Active · "));
+    assert_goal_current(&server, &space, 5, "active").await;
+}
+
+async fn goal_command(server: &Server, space: &str, verb: &str, flags: &[&str]) -> Output {
+    let mut args = vec!["goal", verb, "G-1", "--space", space];
+    args.extend_from_slice(flags);
+    server.run(&args).await
+}
+
+async fn assert_goal_current(server: &Server, space: &str, version: i64, state: &str) {
+    let goal = get(server, &format!("{}/goals/G-1", space_path(space))).await;
+    assert_eq!(goal["terms"]["version"], version);
+    assert_eq!(goal["state"], state);
+    let shown = goal_command(server, space, "show", &["--json"]).await;
+    assert_success(&shown);
+    assert_eq!(body(&shown), goal);
+}
+
+async fn assert_drop_confirmation(server: &Server, space: &str) {
+    for json in [false, true] {
+        let mut flags = vec!["--reason", "Partner pulled out"];
+        if json {
+            flags.push("--json");
+        }
+        let refused = goal_command(server, space, "drop", &flags).await;
+        assert_eq!(refused.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains("This needs confirming. Run it again with --yes.")
+        );
+        if json {
+            let problem = assert_json_error(&refused, 2, "cli.cancelled");
+            assert_eq!(problem["preview"], json!([]));
+        }
+        assert_goal_current(server, space, 4, "active").await;
+    }
+}
+
+#[tokio::test]
+async fn goal_writes_refuse_a_person_who_is_not_the_owner() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--role",
+                "contributor",
+                "--space",
+                &space,
+            ])
+            .await,
+    );
+    server.login_as(SECOND_USERNAME).await;
+    let refused = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "goal",
+                "change",
+                "G-1",
+                "--space",
+                &space,
+                "--due",
+                "2099-12-06",
+                "--json",
+            ],
+        )
+        .await;
+    assert_json_error(&refused, 1, "access.role_not_allowed");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains(&format!(
+        "G-1 is not changed. Only {} can edit G-1.",
+        server.username
+    )));
+    assert_goal_current(&server, &space, 1, "active").await;
+}
+
+#[tokio::test]
+async fn open_goal_version_names_later_version() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    assert_success(&goal_command(&server, &space, "change", &["--due", "2099-12-06"]).await);
+    let address = format!("{}/team/{space}/goals/G-1?v=1", server.url);
+    let old = get(&server, &format!("{}/goals/G-1?v=1", space_path(&space))).await;
+    let human = server.run(&["open", &address]).await;
+    assert_success(&human);
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("Terms v1"));
+    assert!(text.contains("A later version exists: version 2."));
+    let opened = server.run(&["open", &address, "--json"]).await;
+    assert_success(&opened);
+    let mut expected = old.clone();
+    expected["notice"] = json!("A later version exists: version 2.");
+    expected["latest_version"] = json!(2);
+    assert_eq!(body(&opened), expected);
+    let shown = server.run(&["goal", "show", &address, "--json"]).await;
+    assert_success(&shown);
+    assert_eq!(body(&shown), old);
+}
