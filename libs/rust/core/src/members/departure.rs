@@ -33,7 +33,7 @@ pub(crate) async fn depart_memberships(
     tenant: &str,
     person: &str,
     cause: &str,
-) -> anyhow::Result<crate::AgentDeparture> {
+) -> Result<crate::AgentDeparture, crate::PersonError> {
     let repository = MemberRepository::builder()
         .connection(write.transaction())
         .build();
@@ -619,7 +619,7 @@ async fn pass_departed_records(
     spaces: &[Uuid],
     person: &str,
     cause: &str,
-) -> anyhow::Result<()> {
+) -> Result<(), crate::PersonError> {
     pass_ineligible_requests(
         write,
         tenant,

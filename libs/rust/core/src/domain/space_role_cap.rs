@@ -102,6 +102,8 @@ pub struct SpaceRoleCapPreview {
 #[derive(Debug, Error)]
 pub enum SpaceRoleCapError {
     #[error(transparent)]
+    Access(#[from] crate::SpaceAccessError),
+    #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),

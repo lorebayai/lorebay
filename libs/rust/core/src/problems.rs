@@ -208,6 +208,7 @@ impl SpaceAccessError {
             Self::AgentDisconnected { .. } => (self.code(), 403, "Agent membership refused", 3),
             Self::AgentJoinWaiting { .. } => (self.code(), 403, "Agent membership refused", 5),
             Self::Archived { .. } => (self.code(), 409, "Space archived", 1),
+            Self::GoalOwnerRequired => (self.code(), 409, "Goal owner required", 1),
             Self::Held { reason, .. } => return Some(held_problem(reason, self.to_string())),
             Self::NotFound | Self::Tenant(crate::TenantError::NotFound) => {
                 ("not_found.generic", 404, "Not found", 4)
@@ -232,6 +233,7 @@ impl SpaceRoleCapError {
     /// Maps the cap's preview and refusals for a Host's transport.
     pub fn problem(&self) -> Option<Problem> {
         match self {
+            Self::Access(error) => error.problem(),
             Self::Caller(error) | Self::Tenant(TenantError::Caller(error)) => Some(error.problem()),
             Self::Invalid { field, detail } => {
                 Some(join_validation(field, "invalid", (*detail).to_owned()))

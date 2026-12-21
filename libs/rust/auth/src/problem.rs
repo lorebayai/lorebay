@@ -486,6 +486,9 @@ pub(crate) fn person_only() -> ProblemResponse {
 
 pub(crate) fn person_problem(error: PersonError) -> ProblemResponse {
     match error {
+        PersonError::Access(error) => error
+            .problem()
+            .map_or_else(|| internal(&error, "people write"), Into::into),
         PersonError::Caller(CallerError::PersonRequired) => person_only(),
         PersonError::Caller(CallerError::Refused(refusal)) => refused(refusal),
         PersonError::Tenant(TenantError::NotFound) => not_found(),

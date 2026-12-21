@@ -8,7 +8,7 @@ use crate::domain::stored::stored_time;
 use crate::entity::member;
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, MemberRepository};
-use crate::{GOAL_OWNER_CHANGED, Write};
+use crate::{GOAL_OWNER_CHANGED, SpaceAccessError, Write};
 
 pub(crate) async fn pass_ineligible_goals(
     write: &mut Write<'_>,
@@ -16,7 +16,7 @@ pub(crate) async fn pass_ineligible_goals(
     spaces: &[Uuid],
     person: Uuid,
     (cause, removing_lead): (&str, Option<Uuid>),
-) -> anyhow::Result<()> {
+) -> Result<(), SpaceAccessError> {
     let roster = MemberRepository::builder()
         .connection(write.transaction())
         .build()
@@ -81,7 +81,7 @@ fn successor(
     roster: &[member::Model],
     space: Uuid,
     removing_lead: Option<Uuid>,
-) -> anyhow::Result<Uuid> {
+) -> Result<Uuid, SpaceAccessError> {
     removing_lead
         .or_else(|| {
             roster
@@ -89,5 +89,5 @@ fn successor(
                 .find(|member| member.space_id == space && member.role == "owner")
                 .map(|member| member.account_id)
         })
-        .ok_or_else(|| anyhow::anyhow!("A goal's space must retain an eligible Owner"))
+        .ok_or(SpaceAccessError::GoalOwnerRequired)
 }

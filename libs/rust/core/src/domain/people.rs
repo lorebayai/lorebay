@@ -38,6 +38,8 @@ pub const MAX_PEOPLE_FILTER_IDS: usize = 100;
 #[non_exhaustive]
 pub enum PersonError {
     #[error(transparent)]
+    Access(#[from] crate::SpaceAccessError),
+    #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
@@ -71,6 +73,7 @@ pub enum PersonError {
 impl PersonError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::IdTaken => "person.id_taken",

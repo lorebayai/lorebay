@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+mod departure;
+
 use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, NewGoal,
     NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, PageOptions, RemovalConfirmation,
