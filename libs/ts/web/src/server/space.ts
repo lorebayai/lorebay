@@ -7,7 +7,7 @@ import { call, WebApiError } from "./caller";
 
 export const readSpace = cache(async (namespace: string, space: string) => {
   const record = await call(getSpace, { namespace, space });
-  if ("visibility" in record)
+  if (!("caller_person" in record))
     throw new WebApiError(404, "not_found.generic", "problem");
   return record;
 });

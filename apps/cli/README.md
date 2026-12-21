@@ -19,14 +19,15 @@ cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
 cargo run -p lorebay-cli -- goal list --space acme/team
 cargo run -p lorebay-cli -- space list --json
-cargo run -p lorebay-cli -- space create Team
+cargo run -p lorebay-cli -- space create Team --visibility private
+cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-role viewer
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space show acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
 cargo run -p lorebay-cli -- member list --space acme/team
-cargo run -p lorebay-cli -- member add alice --role viewer --space acme/team
+cargo run -p lorebay-cli -- member add alice --space acme/team
 cargo run -p lorebay-cli -- member change alice --role contributor --space acme/team
 cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --state working --keyword review --space acme/team
@@ -67,8 +68,7 @@ cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 ```
 
-Use device codes to sign in per server and namespace (`--namespace`).
-The `--device` flag has no effect. Commands that need a fresh sign-in open the browser for confirmation and continue under the same sign-in and request key.
+Sign in per server and namespace (`--namespace`) with a device code. Commands that need fresh sign-in open the browser and keep the sign-in and request key.
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available. Multiple task continuations go to stderr.
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve`/`decline` decide Approvals or single Knowledge proposals;
@@ -83,12 +83,12 @@ Agent IDs survive renames/connections; `agent show` keeps history. `agent ok`
 `[--space] [--no-wait]` opens browser for a lead OK. Removal prompts unless
 `--yes`; last usable link is protected; `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives connection steps. Omit the tool to select a live one or prompt in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste. Nothing is remembered.
-Agents join through HTTP/MCP, consent and approvals. `space rotate-join-code` leaves members connected. `space change --agent-ok` and `--agent-role` set future joins.
+Org spaces default to Open. `member add` uses the joining role unless you supply `--role`.
+`space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
 Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash.
 Knowledge targets also take paths. `--name` sets the name and `move --to` sets the path.
-Move and restore read the current revision. Edit, remove and Rule use `--version`. Restore takes the prior revision. `--rule false` unmarks. Contributors propose and leads write.
-`proposals` lists open proposals; Rule approvals step up. `context` takes
-`--revision`; prefer `--body-file -`; `.lorebay` stores only IDs for retries.
+Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write.
+Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 
 ## Configuration
 

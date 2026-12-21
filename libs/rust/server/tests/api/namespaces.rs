@@ -581,6 +581,8 @@ fn assert_spaces_openapi(document: &Value) {
         "namespace",
         "name",
         "about",
+        "settings",
+        "visibility",
         "role",
         "caller_person",
         "agent_ok",
@@ -610,6 +612,16 @@ fn assert_spaces_openapi(document: &Value) {
 }
 
 fn assert_space_nested_openapi(schemas: &Value) {
+    assert_eq!(
+        schemas["SpaceVisibility"]["enum"],
+        json!(["open", "private"])
+    );
+    assert_eq!(
+        schemas["SpaceSettingsResponse"]["required"],
+        json!(["joining_role", "agent_ok", "agent_role"])
+    );
+    let roles = schemas["AddMemberRequest"]["required"].as_array().unwrap();
+    assert_eq!(roles, &[json!("person")]);
     let namespace = &schemas["SpaceNamespaceResponse"];
     for field in ["id", "slug"] {
         assert_eq!(namespace["properties"][field]["type"], "string");

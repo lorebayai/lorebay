@@ -152,7 +152,7 @@ impl SpaceInputError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SpaceVisibility {
     Open,
@@ -339,14 +339,19 @@ pub struct FoundSpace {
 }
 
 impl FoundSpace {
-    fn new((id, name, slug): (Uuid, String, String), namespace: SpaceNamespace) -> Self {
-        Self {
+    fn new(
+        (id, name, slug, visibility): (Uuid, String, String, Option<String>),
+        namespace: SpaceNamespace,
+    ) -> Result<Self, SpaceError> {
+        let visibility =
+            stored_visibility(visibility.as_deref())?.ok_or(SpaceAccessError::NotFound)?;
+        Ok(Self {
             id: id.to_string(),
             slug,
             namespace,
             name,
-            visibility: "private",
-        }
+            visibility: visibility.as_str(),
+        })
     }
 }
 
@@ -827,18 +832,19 @@ async fn found_space_page(
     let next_cursor = has_more.then(|| {
         let (key, id) = found.last().map_or_else(
             || (SortKey::Integer(0), Uuid::nil()),
-            |(id, name, _)| (SortKey::Text(name.clone()), *id),
+            |(id, name, _, _)| (SortKey::Text(name.clone()), *id),
         );
         encode_keyset(binding, key, id)
     });
     let mut items = Vec::new();
     if !found.is_empty() {
         let namespace = space_namespace(handle.transaction(), &caller.tenant_id).await?;
-        items.extend(
-            found
-                .into_iter()
-                .map(|space| ListedSpace::Found(FoundSpace::new(space, namespace.clone()))),
-        );
+        for space in found {
+            items.push(ListedSpace::Found(FoundSpace::new(
+                space,
+                namespace.clone(),
+            )?));
+        }
     }
     Ok(Page { items, next_cursor })
 }
@@ -1103,9 +1109,9 @@ pub async fn get_space_with_reach(
                 let (space, slug) = tenant_space(transaction, caller, slug).await?;
                 let namespace = space_namespace(transaction, &caller.tenant_id).await?;
                 Ok(ListedSpace::Found(FoundSpace::new(
-                    (space.id, space.name, slug),
+                    (space.id, space.name, slug, space.visibility),
                     namespace,
-                )))
+                )?))
             },
         )
         .await

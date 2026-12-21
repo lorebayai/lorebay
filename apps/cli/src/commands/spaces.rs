@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::addressing::{self, Space};
-use crate::args::{AddedRole, JOIN_PROMPT_TOOLS, OutputMode, Page, SpaceCommand, SpaceView};
+use crate::args::{
+    AddedRole, JOIN_PROMPT_TOOLS, JoiningRole, OutputMode, Page, SpaceCommand, SpaceView,
+    SpaceVisibility,
+};
 use crate::constants::{NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
 use crate::credentials::{CachedSpace, Store};
 use crate::error::{Failure, Result};
@@ -27,11 +30,18 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
             about,
             agent_ok,
             agent_role,
+            visibility,
+            joining_role,
         } => {
             change(
                 store,
                 &space,
-                space_request(name, about, agent_ok, agent_role),
+                space_request(
+                    name,
+                    about,
+                    (agent_ok, agent_role),
+                    (visibility, joining_role),
+                ),
             )
             .await
         }
@@ -39,7 +49,14 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
             name,
             agent_ok,
             agent_role,
-        } => create(store, space_request(Some(name), None, agent_ok, agent_role)).await,
+            visibility,
+        } => {
+            create(
+                store,
+                space_request(Some(name), None, (agent_ok, agent_role), (visibility, None)),
+            )
+            .await
+        }
         SpaceCommand::JoinAsOwner { space, yes } => join_as_owner(store, &space, yes, mode).await,
         SpaceCommand::JoinPrompt {
             space,
@@ -86,6 +103,10 @@ pub(super) async fn best_effort_get(space: &Space, path: Result<String>) -> Opti
 }
 
 pub(super) fn cached_space_from_value(body: &Value) -> Option<CachedSpace> {
+    match body["role"].as_str()? {
+        "admin" | "contributor" | "owner" | "viewer" => {}
+        _ => return None,
+    }
     let space_slug = body["slug"].as_str()?.to_owned();
     let namespace_id = Uuid::parse_str(body["namespace"]["id"].as_str()?).ok()?;
     let space_id = Uuid::parse_str(body["id"].as_str()?).ok()?;
@@ -146,11 +167,12 @@ fn space_list_field(item: &Value, field: &str) -> String {
     if field == "archive_mark" {
         return archive_mark(item).unwrap_or_default();
     }
-    if field == "role" && item["visibility"] == "private" && item["role"].is_null() {
-        "Private".to_owned()
-    } else {
-        super::display_field(item, field)
+    if field == "role"
+        && let Some(visibility) = reach_visibility(item)
+    {
+        return visibility.to_owned();
     }
+    super::display_field(item, field)
 }
 
 async fn join_as_owner(store: &Store, space: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
@@ -239,8 +261,8 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
 fn space_request(
     name: Option<String>,
     about: Option<String>,
-    agent_ok: Option<bool>,
-    agent_role: Option<AddedRole>,
+    (agent_ok, agent_role): (Option<bool>, Option<AddedRole>),
+    (visibility, joining_role): (Option<SpaceVisibility>, Option<JoiningRole>),
 ) -> Value {
     let mut request = json!({});
     if let Some(name) = name {
@@ -258,6 +280,12 @@ fn space_request(
     }
     if let Some(role) = agent_role {
         request["agent_role"] = json!(role.as_str());
+    }
+    if let Some(visibility) = visibility {
+        request["visibility"] = json!(visibility.as_str());
+    }
+    if let Some(role) = joining_role {
+        request["joining_role"] = json!(role.as_str());
     }
     request
 }
@@ -282,8 +310,28 @@ async fn show(store: &Store, space: &str) -> Result<Outcome> {
     read(&Space::resolve(store, space, SPACE_GROUP)?).await
 }
 
+fn visibility_label(body: &Value) -> Option<&'static str> {
+    match body["visibility"].as_str()? {
+        "open" => Some("Open"),
+        "private" => Some("Private"),
+        _ => None,
+    }
+}
+
+pub(super) fn reach_visibility(body: &Value) -> Option<&'static str> {
+    if !body["role"].is_null() || body.get("caller_person").is_some() {
+        return None;
+    }
+    Uuid::parse_str(body["id"].as_str()?).ok()?;
+    Uuid::parse_str(body["namespace"]["id"].as_str()?).ok()?;
+    body["namespace"]["slug"].as_str()?;
+    body["name"].as_str()?;
+    body["slug"].as_str()?;
+    visibility_label(body)
+}
+
 fn space_output(body: Value) -> Outcome {
-    if body["visibility"] == "private" && body["role"].is_null() {
+    if let Some(visibility) = reach_visibility(&body) {
         let name = super::display_field(&body, "name");
         let slug = super::display_field(&body, "slug");
         let namespace = super::display_field(&body["namespace"], "slug");
@@ -293,7 +341,7 @@ fn space_output(body: Value) -> Outcome {
             Fields::builder()
                 .values(vec![
                     Field::SingleLine("Name", name),
-                    Field::SingleLine("Visibility", "Private".to_owned()),
+                    Field::SingleLine("Visibility", visibility.to_owned()),
                     Field::SingleLine("Join", format!("lorebay space join-as-owner {address}")),
                 ])
                 .build(),
@@ -318,6 +366,12 @@ fn space_output(body: Value) -> Outcome {
         Field::SingleLine(label, value)
     })
     .collect();
+    if let Some(visibility) = visibility_label(&body) {
+        fields.push(Field::SingleLine("Visibility", visibility.to_owned()));
+    }
+    if let Some(role) = body["settings"]["joining_role"].as_str() {
+        fields.push(Field::SingleLine("Joining role", role.to_owned()));
+    }
     if let Some(mark) = archive_mark(&body) {
         fields.push(Field::SingleLine("Status", mark));
     }

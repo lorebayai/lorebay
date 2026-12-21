@@ -382,7 +382,13 @@ async fn ensure_cached_space(space: &Space) -> Result<CachedSpace> {
     let body = Http::new()?
         .authorized(&space.session, Method::GET, &space.path(&[])?, None)
         .await?;
-    let cached = spaces::cached_space_from_value(&body).ok_or_else(invalid_response)?;
+    let cached = spaces::cached_space_from_value(&body).ok_or_else(|| {
+        if spaces::reach_visibility(&body).is_some() {
+            Failure::not_found()
+        } else {
+            invalid_response()
+        }
+    })?;
     space
         .session
         .store

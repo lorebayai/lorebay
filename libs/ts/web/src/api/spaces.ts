@@ -13,6 +13,7 @@ const listedSpace = z.object({
   slug: z.string(),
   name: z.string(),
   role: role.nullish(),
+  visibility: z.enum(["open", "private"]).nullish(),
   about: z.string().nullish(),
   counts: spaceCounts.nullish(),
 });
@@ -30,8 +31,10 @@ export const listSpaces = {
     items: z
       .array(listedSpace)
       .transform((items) =>
-        items.flatMap(({ id, slug, name, role, about, counts }) =>
-          role == null ? [] : [{ id, slug, name, role, about, counts }],
+        items.flatMap(({ id, slug, name, role, about, counts, visibility }) =>
+          role == null
+            ? []
+            : [{ id, slug, name, role, about, counts, visibility }],
         ),
       ),
     next_cursor: z.string().nullable(),

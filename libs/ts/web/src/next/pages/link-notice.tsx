@@ -266,7 +266,7 @@ function spaceNotice(
     notFound();
   return {
     object: { kind: "space", key: space.slug, title: space.name },
-    join: space.role ? `${namespace}/${space.slug}` : undefined,
+    join: `${namespace}/${space.slug}`,
   };
 }
 

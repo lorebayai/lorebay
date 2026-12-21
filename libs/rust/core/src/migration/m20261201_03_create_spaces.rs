@@ -278,6 +278,14 @@ fn member() -> TableCreateStatement {
         .col(timestamp_with_time_zone(Member::CreatedAt))
         .col(timestamp_with_time_zone(Member::UpdatedAt))
         .col(uuid_null(Member::ContextRevision))
+        .check((
+            "member_lead_removed_check",
+            Expr::col(Member::RemovedCause)
+                .ne("lead_removed")
+                .or(Expr::col(Member::AgentId)
+                    .is_null()
+                    .and(Expr::col(Member::State).eq("removed"))),
+        ))
         .to_owned();
     member_checks_and_keys(&mut table);
     table
@@ -315,14 +323,6 @@ fn member_checks_and_keys(table: &mut TableCreateStatement) {
         .check((
             "member_removed_cause_check",
             Expr::col(Member::RemovedCause).is_in(MEMBER_REMOVED_CAUSES),
-        ))
-        .check((
-            "member_lead_removed_check",
-            Expr::col(Member::RemovedCause)
-                .ne("lead_removed")
-                .or(Expr::col(Member::AgentId)
-                    .is_null()
-                    .and(Expr::col(Member::State).eq("removed"))),
         ))
         .check((
             "member_context_revision_check",

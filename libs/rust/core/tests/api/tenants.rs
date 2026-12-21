@@ -16,13 +16,13 @@ use lorebay_core::{
     CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant, OrgRole, PageOptions,
     PeopleListOptions, PeopleSort, Person, PersonAddOffer, PersonAddVia, PersonChange,
     PersonDetails, PersonError, Refusal, RefusalKind, RoleChange, SpaceChanges, SpaceError,
-    SpaceInputError, SpaceRole, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind,
-    TenantSlug, Write, WriteOperation, WriteScope, add_person, add_person_from_setup_link,
-    add_space_member, change_person, change_person_as, change_space, change_tenant,
-    create_space_as_owner, create_task, create_tenant, default_entitlements, delete_tenant,
-    list_directory_people, list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename,
-    people_in_tenant, person_by_id, plan_task, read_namespace, read_role, read_space,
-    release_tenant_slug_reservations, remove_person, remove_person_as, resolve_space,
+    SpaceInputError, SpaceRole, SpaceVisibility, Tenant, TenantDetails, TenantError,
+    TenantInputError, TenantKind, TenantSlug, Write, WriteOperation, WriteScope, add_person,
+    add_person_from_setup_link, add_space_member, change_person, change_person_as, change_space,
+    change_tenant, create_space_as_owner, create_task, create_tenant, default_entitlements,
+    delete_tenant, list_directory_people, list_namespace_tasks, list_people, list_spaces,
+    lock_tenant_for_rename, people_in_tenant, person_by_id, plan_task, read_namespace, read_role,
+    read_space, release_tenant_slug_reservations, remove_person, remove_person_as, resolve_space,
     tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -3042,6 +3042,310 @@ async fn check_archive_codes(fixture: &Fixture, original: &str) -> anyhow::Resul
 }
 
 #[tokio::test]
+async fn entitlements_refusal_of_a_private_space_leaves_it_as_it_is() {
+    with_postgres(async |fixture| check_private_allowance(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_private_allowance(fixture).await.unwrap()).await;
+}
+
+async fn check_private_allowance(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::archive_space;
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let private =
+        NewSpace::new("Private plans".into(), None)?.with_visibility(SpaceVisibility::Private);
+    let used = create_space_as_owner(state, owner, private.clone()).await?;
+    let custom = fixture.state_with(Gates {
+        entitlements: Some(Arc::new(SpaceAllowance::Private {
+            existing: used.id.clone(),
+        })),
+        ..Gates::default()
+    });
+    let duplicate = access_change(Some(SpaceVisibility::Private), None)?;
+    change_access(&custom, owner, &used.id, duplicate.clone()).await?;
+    archive_space(state, owner, &used.id, true).await?;
+    change_access(
+        &custom,
+        owner,
+        SPACE,
+        access_change(None, Some(SpaceRole::Viewer))?,
+    )
+    .await?;
+    create_space_as_owner(&custom, owner, NewSpace::new("Open plans".into(), None)?).await?;
+    check_refused_private_writes(fixture, &custom, duplicate).await?;
+    let personal = Caller {
+        tenant_kind: TenantKind::Personal,
+        org_role: None,
+        ..owner.clone()
+    };
+    assert!(matches!(
+        create_space_as_owner(&custom, &personal, private).await,
+        Err(SpaceError::Input(SpaceInputError::PersonalVisibility))
+    ));
+    Ok(())
+}
+
+async fn check_refused_private_writes(
+    fixture: &Fixture,
+    custom: &LibraryState,
+    duplicate: SpaceChanges,
+) -> anyhow::Result<()> {
+    use lorebay_core::{count_private_spaces, head_position};
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let tenant = Uuid::parse_str(&owner.tenant_id)?;
+    let cursor = head_position(&fixture.database).await?;
+    let before = read_space(state, owner, SPACE).await?;
+    let create = create_space_as_owner(
+        custom,
+        owner,
+        NewSpace::new("Another private space".into(), None)?
+            .with_visibility(SpaceVisibility::Private),
+    )
+    .await
+    .err()
+    .context("expected a refusal")?;
+    let change = change_access(custom, owner, SPACE, duplicate)
+        .await
+        .err()
+        .context("expected a refusal")?;
+    for error in [create, change] {
+        assert_eq!(error.code(), "space.capacity");
+        assert_eq!(
+            error.to_string(),
+            "There is no room for another Private space."
+        );
+    }
+    assert_eq!(count_private_spaces(&fixture.database, tenant).await?, 1);
+    assert_eq!(
+        count_private_spaces(&fixture.database, Uuid::parse_str(FIRST_TENANT_ID)?).await?,
+        0
+    );
+    let after = read_space(state, owner, SPACE).await?;
+    assert_eq!(after.visibility, before.visibility);
+    assert_eq!(after.settings.joining_role, before.settings.joining_role);
+    assert!(
+        read_space(state, owner, "another-private-space")
+            .await
+            .is_err()
+    );
+    assert_eq!(head_position(&fixture.database).await?, cursor);
+    Ok(())
+}
+
+#[tokio::test]
+async fn visibility_and_joining_role_changes_leave_members_as_they_are() {
+    with_postgres(async |fixture| check_access_settings(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_access_settings(fixture).await.unwrap()).await;
+}
+
+async fn check_access_settings(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let state = &fixture.state;
+    let (member, admin) = check_access_settings_people(fixture).await?;
+    let records = Records::default();
+    let recording = fixture.recording_state(&records);
+    let change = access_change(Some(SpaceVisibility::Private), Some(SpaceRole::Admin))?;
+    assert_eq!(
+        change_access(&recording, &member, SPACE, change.clone())
+            .await
+            .err()
+            .context("expected a refusal")?
+            .code(),
+        "access.role_not_allowed"
+    );
+    assert!(matches!(
+        access_change(None, Some(SpaceRole::Owner)),
+        Err(SpaceInputError::InvalidJoiningRole)
+    ));
+    for _ in 0..2 {
+        let changed = change_access(&recording, &admin, SPACE, change.clone()).await?;
+        assert_eq!(changed.visibility, Some(SpaceVisibility::Private));
+        assert_eq!(changed.settings.joining_role, SpaceRole::Admin);
+    }
+    let capped = read_space(state, &member, SPACE).await?;
+    assert_eq!(capped.role, SpaceRole::Viewer);
+    assert_eq!(
+        capped.space_role_cap.context("expected a cap")?.role,
+        SpaceRole::Viewer
+    );
+    {
+        let committed = records.lock().map_err(|error| anyhow::anyhow!("{error}"))?;
+        assert_eq!(committed.len(), 2);
+        assert!(committed[1].is_empty());
+        assert_eq!(committed[0].len(), 1);
+        assert_eq!(committed[0][0].operation, WriteOperation::ChangeSpace);
+        assert_eq!(
+            json!(committed[0][0].metadata),
+            json!({
+                "before":{"visibility":"open","joining_role":"contributor"},
+                "after":{"visibility":"private","joining_role":"admin"}
+            })
+        );
+    }
+    check_held_access_change(fixture).await
+}
+
+async fn check_access_settings_people(fixture: &Fixture) -> anyhow::Result<(Caller, Caller)> {
+    use lorebay_core::{SpaceRoleCapInput, change_space_role_cap};
+    let state = &fixture.state;
+    let (member, _) = org_member(
+        state,
+        &Default::default(),
+        &fixture.person,
+        "member",
+        &[SPACE],
+    )
+    .await;
+    state
+        .run_write(async |write| {
+            change_space_role_cap(
+                write,
+                &member.tenant_id,
+                TenantKind::Org,
+                &member.person_id,
+                SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Space policy")?,
+                true,
+            )
+            .await
+        })
+        .await?;
+    let admin = org_member(
+        state,
+        &Default::default(),
+        &fixture.person,
+        "lead",
+        &[SPACE],
+    )
+    .await
+    .0;
+    lorebay_core::change_space_member_role(state, &fixture.person, SPACE, "lead", SpaceRole::Admin)
+        .await?;
+    Ok((member, admin))
+}
+
+async fn check_held_access_change(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{SpaceHoldScope, archive_space};
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let id = Uuid::parse_str(&read_space(state, owner, SPACE).await?.id)?;
+    for scope in [SpaceHoldScope::Space(id), SpaceHoldScope::Tenant] {
+        super::space_hold::hold_for_review(state, &owner.tenant_id, scope).await?;
+        for role in [Some(SpaceRole::Viewer), None] {
+            let change = access_change(
+                role.map(|_| SpaceVisibility::Open),
+                role.or(Some(SpaceRole::Admin)),
+            )?;
+            assert_eq!(
+                change_access(state, owner, SPACE, change)
+                    .await
+                    .err()
+                    .context("expected a refusal")?
+                    .code(),
+                "space.held"
+            );
+        }
+        let open = access_change(Some(SpaceVisibility::Open), None)?;
+        assert_eq!(
+            change_access(state, owner, SPACE, open.clone())
+                .await?
+                .visibility,
+            Some(SpaceVisibility::Open)
+        );
+        assert_eq!(
+            change_access(state, owner, SPACE, open)
+                .await
+                .err()
+                .context("expected a refusal")?
+                .code(),
+            "space.held"
+        );
+        lorebay_core::change_space_hold(state, &owner.tenant_id, scope, None).await?;
+        change_access(
+            state,
+            owner,
+            SPACE,
+            access_change(Some(SpaceVisibility::Private), None)?,
+        )
+        .await?;
+    }
+    archive_space(state, owner, SPACE, true).await?;
+    let open = access_change(Some(SpaceVisibility::Open), None)?;
+    assert_eq!(
+        change_access(state, owner, SPACE, open)
+            .await
+            .err()
+            .context("expected a refusal")?
+            .code(),
+        "space.archived"
+    );
+    Ok(())
+}
+
+fn access_change(
+    visibility: Option<SpaceVisibility>,
+    joining_role: Option<SpaceRole>,
+) -> Result<SpaceChanges, SpaceInputError> {
+    SpaceChanges::with_access(None, None, None, (None, None), (visibility, joining_role))
+}
+
+async fn change_access(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    change: SpaceChanges,
+) -> Result<lorebay_core::Space, SpaceError> {
+    state
+        .run_write(async |write| change_space(write, caller, space, change).await)
+        .await
+}
+
+async fn private_allowance(
+    tx: &DatabaseTransaction,
+    ask: &lorebay_core::WriteAsk<'_>,
+    existing: &str,
+) -> anyhow::Result<Allowance> {
+    use lorebay_core::{
+        WriteSubject, count_private_spaces, lock_tenant_for_person_change,
+        lock_tenant_for_space_state,
+    };
+    let caller = ask.caller.context("space settings require a caller")?;
+    match ask.operation {
+        WriteOperation::ChangeSpace => assert!(ask.space_id.is_some()),
+        WriteOperation::CreateSpace => assert!(ask.space_id.is_none()),
+        _ => anyhow::bail!("only space creation and settings ask this rule"),
+    }
+    if !matches!(
+        ask.subject,
+        Some(WriteSubject::SpaceVisibility(SpaceVisibility::Private))
+    ) {
+        assert!(matches!(
+            (ask.operation, ask.subject),
+            (WriteOperation::ChangeSpace, None)
+                | (
+                    WriteOperation::CreateSpace,
+                    Some(WriteSubject::SpaceVisibility(SpaceVisibility::Open))
+                )
+        ));
+        return Ok(Allowance::Allowed);
+    }
+    match ask.operation {
+        WriteOperation::ChangeSpace => lock_tenant_for_space_state(tx, &caller.tenant_id).await?,
+        WriteOperation::CreateSpace => {
+            lock_tenant_for_person_change(tx, &caller.tenant_id).await?;
+        }
+        _ => anyhow::bail!("only space creation and settings ask this rule"),
+    }
+    if ask.space_id == Some(existing)
+        || count_private_spaces(tx, Uuid::parse_str(&caller.tenant_id)?).await? == 0
+    {
+        return Ok(Allowance::Allowed);
+    }
+    Ok(Allowance::Refused(Refusal {
+        kind: RefusalKind::Limit,
+        code: "space.capacity",
+        sentence: "There is no room for another Private space.".into(),
+    }))
+}
+
+#[tokio::test]
 async fn archive_space_cannot_switch_targets_or_restore_without_allowance() {
     with_postgres(async |fixture| check_archive_allowance(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| check_archive_allowance(fixture).await.unwrap()).await;
@@ -3065,7 +3369,7 @@ async fn check_archive_allowance(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     let custom = fixture.state_with(Gates {
-        entitlements: Some(Arc::new(SpaceAllowance {
+        entitlements: Some(Arc::new(SpaceAllowance::Archive {
             original: Uuid::parse_str(&first.id)?,
             replacement: Uuid::parse_str(&second.id)?,
         })),
@@ -3157,9 +3461,9 @@ async fn archive_twice(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-struct SpaceAllowance {
-    original: Uuid,
-    replacement: Uuid,
+enum SpaceAllowance {
+    Archive { original: Uuid, replacement: Uuid },
+    Private { existing: String },
 }
 
 impl lorebay_core::Entitlements for SpaceAllowance {
@@ -3169,6 +3473,13 @@ impl lorebay_core::Entitlements for SpaceAllowance {
         ask: &'a lorebay_core::WriteAsk<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
         async move {
+            let (original, replacement) = match self {
+                Self::Archive {
+                    original,
+                    replacement,
+                } => (original, replacement),
+                Self::Private { existing } => return private_allowance(tx, ask, existing).await,
+            };
             if ask.operation == WriteOperation::RestoreSpace {
                 return Ok(Allowance::Refused(Refusal {
                     kind: RefusalKind::Limit,
@@ -3176,11 +3487,11 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                     sentence: "There is no room to restore the space.".into(),
                 }));
             }
-            assert_eq!(ask.space_id, Some(self.original.to_string().as_str()));
+            assert_eq!(ask.space_id, Some(original.to_string().as_str()));
             tx.execute(
                 &Query::update()
                     .table(Alias::new("space_slug"))
-                    .value(Alias::new("space_id"), self.replacement)
+                    .value(Alias::new("space_id"), *replacement)
                     .and_where(Expr::col(Alias::new("slug")).eq(SPACE))
                     .to_owned(),
             )
@@ -3192,7 +3503,12 @@ impl lorebay_core::Entitlements for SpaceAllowance {
 
     fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
         lorebay_core::EntitlementsCapabilities {
-            operations: &[WriteOperation::ArchiveSpace, WriteOperation::RestoreSpace],
+            operations: match self {
+                Self::Archive { .. } => {
+                    &[WriteOperation::ArchiveSpace, WriteOperation::RestoreSpace]
+                }
+                Self::Private { .. } => &[WriteOperation::ChangeSpace, WriteOperation::CreateSpace],
+            },
             ..lorebay_core::AllowAll.capabilities()
         }
     }

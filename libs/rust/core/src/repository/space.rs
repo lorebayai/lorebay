@@ -70,11 +70,12 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         after: Option<MembershipPosition<'_>>,
         limit: u64,
         q: Option<&TaskKeyword>,
-    ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
+    ) -> Result<Vec<(Uuid, String, String, Option<String>)>, DbErr> {
         let query = Entity::find()
             .select_only()
             .columns([Column::Id, Column::Name])
             .column(space_slug::Column::Slug)
+            .column(Column::Visibility)
             .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::State.eq("active"))

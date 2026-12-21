@@ -10,6 +10,7 @@ use crate::helpers::{
     create_space_with_slug, initialize, invoke, invoke_at, list_page, list_response, login, millis,
     namespace_path, namespace_space_path, request, task_key, two_people, with_millis,
 };
+use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 mod agent_files;
@@ -123,7 +124,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
 }
 
 async fn assert_get_space(server: &Server, person: &Value, agent: &Value) {
-    let private = create_space(server, person, "Private space").await;
+    let private = create_with_visibility(server, person, "Private space", "private").await;
     for id in [
         private["id"].as_str().unwrap(),
         "team",
@@ -271,7 +272,7 @@ async fn assert_member_refusals(
     )
     .await;
     assert_eq!(bad["code"], "validation.failed");
-    let private = create_space(server, person, "Private").await;
+    let private = create_with_visibility(server, person, "Private", "private").await;
     for id in [
         private["id"].as_str().unwrap(),
         "team",
@@ -1375,7 +1376,7 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     assert_no_part5(&after_create);
     assert_duplicate_space_slug(server, person, agent).await;
     assert_create_validation_and_unicode(server, person, agent).await;
-    assert_create_idempotency_and_org_visibility(server, person, agent).await;
+    assert_create_idempotency(server, person, agent).await;
 }
 
 async fn assert_created_session_start(server: &Server, person: &Value, created: &Value) {
@@ -1468,7 +1469,7 @@ async fn personal_space_count(server: &Server, bearer: &str) -> usize {
 }
 
 #[tokio::test]
-async fn create_space_refuses_explicit_visibility_in_personal_namespace() {
+async fn personal_namespace_space_refuses_a_visibility() {
     let server = Server::configured(|config| {
         config["release"]["personal_spaces"] = json!(true);
     })
@@ -1478,6 +1479,30 @@ async fn create_space_refuses_explicit_visibility_in_personal_namespace() {
     let bearer = alice["access_token"].as_str().unwrap();
     let before_count = personal_space_count(&server, bearer).await;
     let mcp = format!("/mcp/{TEST_USERNAME}");
+    assert_agent_refuses_personal_visibility(&server, &agent, &mcp).await;
+    assert_eq!(personal_space_count(&server, bearer).await, before_count);
+    let ok = invoke_at(
+        (&server, &mcp),
+        &agent,
+        "create_space",
+        json!({"name":"Personal ok"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(ok["isError"], false, "{ok}");
+    assert_eq!(
+        ok["structuredContent"]["space"].get("visibility"),
+        Some(&Value::Null)
+    );
+    assert_personal_visibility(&server, bearer).await;
+    assert_eq!(
+        personal_space_count(&server, bearer).await,
+        before_count + 2
+    );
+    server.stop().await;
+}
+
+async fn assert_agent_refuses_personal_visibility(server: &Server, agent: &Value, mcp: &str) {
     for (arguments, field) in [
         (
             json!({"name":"Personal vis","visibility":"private"}),
@@ -1497,8 +1522,8 @@ async fn create_space_refuses_explicit_visibility_in_personal_namespace() {
         ),
     ] {
         let rejected = invoke_at(
-            (&server, &mcp),
-            &agent,
+            (server, mcp),
+            agent,
             "create_space",
             arguments,
             NEWEST_VERSION,
@@ -1510,21 +1535,48 @@ async fn create_space_refuses_explicit_visibility_in_personal_namespace() {
         assert_eq!(sc["errors"][0]["field"], field, "{sc}");
         assert_eq!(sc["errors"][0]["code"], "invalid", "{sc}");
     }
-    assert_eq!(personal_space_count(&server, bearer).await, before_count);
-    let ok = invoke_at(
-        (&server, &mcp),
-        &agent,
-        "create_space",
-        json!({"name":"Personal ok"}),
-        NEWEST_VERSION,
-    )
-    .await;
-    assert_eq!(ok["isError"], false, "{ok}");
-    assert_eq!(
-        personal_space_count(&server, bearer).await,
-        before_count + 1
-    );
-    server.stop().await;
+}
+
+async fn assert_personal_visibility(server: &Server, bearer: &str) {
+    let path = format!("/v1/namespaces/{TEST_USERNAME}/spaces");
+    let create = server
+        .internal(Method::POST, &path, "127.0.0.1")
+        .bearer_auth(bearer)
+        .json(&json!({"name":"Personal notes"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(create.status(), StatusCode::CREATED);
+    let created: Value = create.json().await.unwrap();
+    assert_eq!(created.get("visibility"), Some(&Value::Null));
+    for (method, path, body) in [
+        (
+            Method::POST,
+            path.clone(),
+            json!({"name":"Personal plan","visibility":"private"}),
+        ),
+        (
+            Method::PATCH,
+            format!("{path}/personal-notes"),
+            json!({"visibility":"open"}),
+        ),
+    ] {
+        let response = server
+            .internal(method, &path, "127.0.0.1")
+            .bearer_auth(bearer)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let problem = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], "visibility");
+        assert_eq!(problem["exit_code"], 2);
+    }
 }
 
 async fn assert_duplicate_space_slug(server: &Server, person: &Value, agent: &Value) {
@@ -1793,11 +1845,7 @@ async fn assert_create_unknown_field_name_cap(server: &Server, agent: &Value) {
     }
 }
 
-async fn assert_create_idempotency_and_org_visibility(
-    server: &Server,
-    person: &Value,
-    agent: &Value,
-) {
+async fn assert_create_idempotency(server: &Server, person: &Value, agent: &Value) {
     let before_count = list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
         .as_array()
         .unwrap()

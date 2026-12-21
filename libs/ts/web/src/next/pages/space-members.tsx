@@ -64,7 +64,7 @@ async function readSpaceMembers(
   }
 
   const personal = page.namespace.kind === "personal";
-  const availableRoles = addRolesFor(page.space.role ?? undefined, {
+  const availableRoles = addRolesFor(page.space.role, {
     personal,
   });
   const spaceScope = {
@@ -144,7 +144,7 @@ export default async function SpaceMembersPage({
 
   const rows = rosterRows(current, former, {
     reader: namespace.person_id,
-    role: space.role ?? undefined,
+    role: space.role,
     timeZone,
     clock,
   });

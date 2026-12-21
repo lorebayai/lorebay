@@ -8,10 +8,10 @@ use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
-    FoundSpace, ListedSpace, NewSpace, Page as CorePage, Space, SpaceChanges, SpaceRole,
-    SpaceRoleCap, SpaceView, TaskKeyword, change_space, create_space_as_owner_in,
-    get_space_with_reach, join_space_as_owner_in, list_spaces_in, list_spaces_with_reach,
-    read_space, resolve_reach_space,
+    FoundSpace, ListedSpace, NewSpace, Page as CorePage, Space, SpaceChanges, SpaceInputError,
+    SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space,
+    create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in, list_spaces_in,
+    list_spaces_with_reach, read_space, resolve_reach_space,
 };
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
@@ -43,6 +43,14 @@ pub(crate) struct CreateSpaceRequest {
     agent_ok: Option<bool>,
     #[serde(default)]
     agent_role: Option<String>,
+    /// Open or private. Omit in a Personal namespace.
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, value_type = Option<SpaceVisibility>)]
+    visibility: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -63,6 +71,22 @@ pub(crate) struct ChangeSpaceRequest {
     agent_ok: Option<bool>,
     #[serde(default)]
     agent_role: Option<String>,
+    /// Open or private. Omit in a Personal namespace.
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, value_type = Option<SpaceVisibility>)]
+    visibility: Option<String>,
+    /// Admin, contributor or viewer.
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    joining_role: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -126,6 +150,9 @@ pub(crate) struct SpaceResponse {
     /// The About line, at most 120 characters, or null.
     #[schema(required = true)]
     about: Option<String>,
+    #[schema(required = true, value_type = Option<SpaceVisibility>)]
+    visibility: Option<&'static str>,
+    settings: SpaceSettingsResponse,
     /// The space's short link, `/s/<token>` under the web base, or null where short links aren't released.
     #[schema(required = true)]
     short_link: Option<String>,
@@ -142,13 +169,21 @@ pub(crate) struct SpaceResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceSettingsResponse {
+    joining_role: &'static str,
+    agent_ok: bool,
+    agent_role: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct FoundSpaceResponse {
     id: String,
     slug: String,
     namespace: SpaceNamespaceResponse,
     name: String,
     /// The visibility of spaces found through reach.
-    #[schema(example = "private")]
+    #[schema(value_type = SpaceVisibility)]
     visibility: &'static str,
 }
 
@@ -222,6 +257,12 @@ impl TryFrom<Space> for SpaceResponse {
             .hold(space.hold)
             .held(space.held)
             .about(space.about)
+            .visibility(space.visibility.map(SpaceVisibility::as_str))
+            .settings(SpaceSettingsResponse {
+                joining_role: space.settings.joining_role.as_str(),
+                agent_ok: space.settings.agent_ok,
+                agent_role: space.settings.agent_role,
+            })
             .short_link(space.short_link)
             .role(space.role.as_str())
             .space_role_cap(space.space_role_cap.map(Into::into))
@@ -254,12 +295,19 @@ impl TryFrom<CreateSpaceRequest> for NewSpace {
     type Error = ApiProblem;
 
     fn try_from(request: CreateSpaceRequest) -> Result<Self, Self::Error> {
-        Self::new(request.name, request.slug)?
-            .agent_joining(
-                request.agent_ok.unwrap_or(false),
-                agent_role(request.agent_role.as_deref())?.unwrap_or(SpaceRole::Contributor),
-            )
-            .map_err(Into::into)
+        let input = Self::new(request.name, request.slug)?.agent_joining(
+            request.agent_ok.unwrap_or(false),
+            agent_role(request.agent_role.as_deref())?.unwrap_or(SpaceRole::Contributor),
+        )?;
+        let visibility = request
+            .visibility
+            .as_deref()
+            .map(SpaceVisibility::try_from)
+            .transpose()?;
+        Ok(match visibility {
+            Some(visibility) => input.with_visibility(visibility),
+            None => input,
+        })
     }
 }
 
@@ -267,12 +315,24 @@ impl TryFrom<ChangeSpaceRequest> for SpaceChanges {
     type Error = ApiProblem;
 
     fn try_from(request: ChangeSpaceRequest) -> Result<Self, Self::Error> {
-        Self::new(
+        let visibility = request
+            .visibility
+            .as_deref()
+            .map(SpaceVisibility::try_from)
+            .transpose()?;
+        let joining_role = request
+            .joining_role
+            .as_deref()
+            .map(|value| {
+                SpaceRole::try_from(value).map_err(|_| SpaceInputError::InvalidJoiningRole)
+            })
+            .transpose()?;
+        Self::with_access(
             request.name,
             request.about,
             request.slug,
-            request.agent_ok,
-            agent_role(request.agent_role.as_deref())?,
+            (request.agent_ok, agent_role(request.agent_role.as_deref())?),
+            (visibility, joining_role),
         )
         .map_err(Into::into)
     }

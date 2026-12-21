@@ -342,6 +342,86 @@ async fn add_space_member_fails_when_caller_is_contributor() {
 }
 
 #[tokio::test]
+async fn member_added_with_no_role_gets_the_joining_role() {
+    let (server, owner) = setup().await;
+    let input = json!({"person":"bob"});
+    let path = members_path();
+    let (first, key) = idempotency::replay(
+        &server,
+        &owner,
+        (Method::POST, &path),
+        (
+            input.clone(),
+            Some(json!({"person":"bob","role":"contributor"})),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(first["role"], "contributor");
+    let changed = request(
+        &server,
+        &owner,
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"visibility":"private","joining_role":"admin"}),
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    let replayed =
+        idempotency::send(&server, &owner, (Method::POST, &path, &key), input.clone()).await;
+    assert_eq!(replayed.status(), StatusCode::CREATED);
+    assert_eq!(replayed.json::<Value>().await.unwrap(), first);
+    let active = request(&server, &owner, Method::POST, &path, input.clone()).await;
+    assert_eq!(active.status(), StatusCode::OK);
+    assert_eq!(active.json::<Value>().await.unwrap(), first);
+    assert_eq!(
+        list_page(&server, &owner, &path, &[]).await["visibility"],
+        "private"
+    );
+    let removed = mutation(&server, &owner, Method::DELETE, "bob", "").await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    cap_readmitted_bob(&server, &owner).await;
+    let bob = login(&server, "bob").await;
+    let added = request(&server, &owner, Method::POST, &path, input).await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let added: Value = added.json().await.unwrap();
+    assert_eq!(added["role"], "admin");
+    assert_eq!(
+        added["space_role_cap"],
+        json!({"role":"viewer","set_by":"Space policy"})
+    );
+    assert_role(&server, &bob, "viewer").await;
+    add(&server, &owner, "carol", "contributor").await;
+    assert_target_role(&server, &owner, "carol", "contributor").await;
+    server.stop().await;
+}
+
+async fn cap_readmitted_bob(server: &Server, owner: &Value) {
+    let namespace = list_page(server, owner, &namespace_path("/people"), &[]).await;
+    let bob_id = namespace["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == "bob")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let database = server.directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_person"))
+                .value(Alias::new("space_role_cap"), "viewer")
+                .value(Alias::new("space_role_cap_set_by"), "Space policy")
+                .and_where(Expr::col(Alias::new("id")).eq(uuid::Uuid::parse_str(bob_id).unwrap()))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    drop(database);
+}
+
+#[tokio::test]
 async fn add_space_member_accepts_roles_allowed_for_lead() {
     let (server, owner) = setup().await;
     for (name, role) in [("bob", "admin"), ("carol", "owner")] {

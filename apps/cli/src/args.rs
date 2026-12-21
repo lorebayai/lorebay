@@ -640,14 +640,18 @@ pub(crate) enum OutputMode {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum MemberCommand {
-    /// Add a person with a space role.
+    /// Add a person to a space.
     Add {
         #[arg(long, help = "Space to add the person to")]
         space: String,
         #[arg(help = "Username of the person to add")]
         username: String,
-        #[arg(long, value_enum, help = "Space role for the person")]
-        role: Role,
+        #[arg(
+            long,
+            value_enum,
+            help = "Space role for the person. Defaults to the space's joining role"
+        )]
+        role: Option<Role>,
     },
     /// Change a person or sponsored agent's role.
     Change {
@@ -843,6 +847,38 @@ pub(crate) enum SpaceView {
     Archived,
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum SpaceVisibility {
+    Open,
+    Private,
+}
+
+impl SpaceVisibility {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Private => "private",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum JoiningRole {
+    Admin,
+    Contributor,
+    Viewer,
+}
+
+impl JoiningRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Contributor => "contributor",
+            Self::Viewer => "viewer",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum SpaceCommand {
     /// Archive a space and end its agents' work and open requests.
@@ -852,8 +888,8 @@ pub(crate) enum SpaceCommand {
         #[arg(long, help = "Confirm the archive without a prompt")]
         yes: bool,
     },
-    /// Change a space's name, About line or agent settings.
-    #[command(group(ArgGroup::new("space_changes").required(true).multiple(true).args(["name","about","agent_ok","agent_role"])))]
+    /// Change a space's name, About line or settings.
+    #[command(group(ArgGroup::new("space_changes").required(true).multiple(true).args(["name","about","agent_ok","agent_role","visibility","joining_role"])))]
     Change {
         #[arg(help = "Space slug, such as team")]
         space: String,
@@ -868,6 +904,10 @@ pub(crate) enum SpaceCommand {
         agent_ok: Option<bool>,
         #[arg(long, value_enum, help = "Default role for joining agents")]
         agent_role: Option<AddedRole>,
+        #[arg(long, value_enum, help = "Who can find the space in an org")]
+        visibility: Option<SpaceVisibility>,
+        #[arg(long, value_enum, help = "Default role for joining people")]
+        joining_role: Option<JoiningRole>,
     },
     /// Create a space you own.
     Create {
@@ -877,6 +917,8 @@ pub(crate) enum SpaceCommand {
         agent_ok: Option<bool>,
         #[arg(long, value_enum, help = "Default role for joining agents")]
         agent_role: Option<AddedRole>,
+        #[arg(long, value_enum, help = "Who can find the space in an org")]
+        visibility: Option<SpaceVisibility>,
     },
     /// Join a space as an Owner through reach.
     JoinAsOwner {
