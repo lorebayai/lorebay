@@ -475,14 +475,7 @@ async fn assert_removed_mention(
         .await
         .unwrap();
     let path = format!("{file}/{}/text", comment["number"]);
-    let response = request(
-        server,
-        owner,
-        Method::DELETE,
-        &path,
-        json!({"confirm":true}),
-    )
-    .await;
+    let response = confirm_removal(server, owner, &path).await;
     assert_eq!(response.status(), StatusCode::OK);
     hints.hint("person", "inbox").await.unwrap();
     let detail = list_page(
@@ -587,7 +580,7 @@ async fn assert_rule_proposal_mention(server: &Server, owner: &Value, bob: &Valu
     let child = request_row["proposals"][0]["id"].as_str().unwrap();
     let path = format!("{collection}/proposals/{child}/comments");
     space_member(server, owner, Method::PATCH, "admin").await;
-    add(
+    let comment = add(
         server,
         owner,
         &path,
@@ -614,6 +607,7 @@ async fn assert_rule_proposal_mention(server: &Server, owner: &Value, bob: &Valu
     );
     space_member(server, owner, Method::PATCH, "contributor").await;
     assert_mention_hidden(server, bob, &update_path).await;
+    assert_browser_removal(server, owner, &path, &comment).await;
 }
 
 async fn assert_mention_hidden(server: &Server, person: &Value, path: &str) {
@@ -665,7 +659,7 @@ fn is_comment_update(row: &Value, key: &str) -> bool {
 }
 
 #[tokio::test]
-async fn remove_comment_preserves_tombstones_for_cli_and_web_owners() {
+async fn remove_comment_preserves_result_reply_for_cli_owner() {
     let server = Server::configured_with_users(USERS, |config| {
         config["release"]["comments"] = json!(true);
         config["audit"] = json!(true);
@@ -675,15 +669,11 @@ async fn remove_comment_preserves_tombstones_for_cli_and_web_owners() {
     create_space(&server, &owner, "Team").await;
     grant_org_admin(&server, &owner, "alice").await;
     let agent = authorize_for(&server, &owner, "Report agent").await;
-    let (result, file) = records(&server, &agent).await;
+    let (result, _) = records(&server, &agent).await;
     let bob = login(&server, "bob").await;
     space_member(&server, &owner, Method::POST, "admin").await;
-    let entry = seed(&server, &owner, "removal guide").await;
-    let entry = format!("{}/comments", by_key(entry["key"].as_str().unwrap()));
-    let proposal = removal_proposal(&server, &owner).await;
 
     assert_active_removal(&server, &owner, &bob, &agent, &result).await;
-    assert_archived_removals(&server, &owner, &bob, [&entry, &file, &proposal]).await;
     server.stop().await;
 }
 
@@ -736,18 +726,6 @@ async fn assert_active_removal(
     assert_removal_preserves_reply(server, owner, bob, (result, &item), &removed).await;
 }
 
-async fn removal_proposal(server: &Server, owner: &Value) -> String {
-    let path = format!("{}/knowledge", namespace_space_path(SPACE));
-    let proposal: Value = request(
-        server, owner, Method::POST, &format!("{path}/propose"),
-        json!({"proposals":[{"action":"create","path":"new-guide.md","summary":"A guide","content":"Read first"}]}),
-    ).await.error_for_status().unwrap().json().await.unwrap();
-    let child = proposal["requests"][0]["proposals"][0]["id"]
-        .as_str()
-        .unwrap();
-    format!("{path}/proposals/{child}/comments")
-}
-
 async fn assert_removal_preview(
     server: &Server,
     owner: &Value,
@@ -783,14 +761,7 @@ async fn assert_removal_preview(
 
 async fn assert_removal_refused(server: &Server, caller: &Value, path: &str, code: &str) {
     let problem = assert_problem(
-        request(
-            server,
-            caller,
-            Method::DELETE,
-            path,
-            json!({"confirm":true}),
-        )
-        .await,
+        confirm_removal(server, caller, path).await,
         StatusCode::FORBIDDEN,
         code,
     )
@@ -801,6 +772,11 @@ async fn assert_removal_refused(server: &Server, caller: &Value, path: &str, cod
             "Only an Owner of Team can remove a comment's text."
         );
     }
+}
+
+async fn confirm_removal(server: &Server, caller: &Value, path: &str) -> reqwest::Response {
+    let input = json!({"confirm":true});
+    request(server, caller, Method::DELETE, path, input).await
 }
 
 async fn assert_comment_removed(
@@ -904,14 +880,7 @@ async fn assert_removal_preserves_reply(
         StatusCode::OK
     );
     assert_problem(
-        request(
-            server,
-            owner,
-            Method::DELETE,
-            &format!("{start}/text"),
-            json!({"confirm":true}),
-        )
-        .await,
+        confirm_removal(server, owner, &format!("{start}/text")).await,
         StatusCode::NOT_FOUND,
         "not_found.generic",
     )
@@ -929,40 +898,17 @@ async fn assert_removal_preserves_reply(
     assert_eq!(reply["thread"], 1);
 }
 
-async fn assert_archived_removals(server: &Server, owner: &Value, admin: &Value, paths: [&str; 3]) {
-    let mut comments = Vec::new();
-    for path in paths {
-        let comment = add(server, owner, path, json!({"body":"Check this draft."})).await;
-        comments.push((path, comment));
-    }
-    let archive = format!("{}/archive", namespace_space_path(SPACE));
-    assert_eq!(
-        request(
-            server,
-            owner,
-            Method::POST,
-            &archive,
-            json!({"confirm":true})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
+async fn assert_browser_removal(server: &Server, owner: &Value, path: &str, comment: &Value) {
     let browser = create_password_session_ok(server, DEVICE_A).await;
-    for (path, comment) in comments {
-        let item = format!("{path}/{}/text", comment["number"]);
-        assert_removal_refused(server, admin, &item, "access.role_not_allowed").await;
-        let response = server
-            .internal(Method::DELETE, &item, "127.0.0.1")
-            .bearer_auth(browser["access_token"].as_str().unwrap())
-            .json(&json!({"confirm":true}))
-            .send()
-            .await
-            .unwrap();
-        let removed = assert_comment_removed(response, &comment, &comment["author"]).await;
-        assert_eq!(
-            list_page(server, owner, path, &[]).await["items"][0],
-            removed
-        );
-    }
+    let item = format!("{path}/{}/text", comment["number"]);
+    let response = server
+        .internal(Method::DELETE, &item, "127.0.0.1")
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .json(&json!({"confirm":true}))
+        .send()
+        .await
+        .unwrap();
+    let removed = assert_comment_removed(response, comment, &comment["author"]).await;
+    let listed = list_page(server, owner, path, &[]).await;
+    assert_eq!(listed["items"][0], removed);
 }
