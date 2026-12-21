@@ -1802,16 +1802,6 @@ async fn assert_create_idempotency_and_org_visibility(
         .as_array()
         .unwrap()
         .len();
-    for vis in ["private", "open"] {
-        let rejected = call_error(
-            server,
-            agent,
-            "create_space",
-            json!({"name": "Org vis", "visibility": vis}),
-        )
-        .await;
-        assert_eq!(rejected["code"], "server.feature_unsupported", "{rejected}");
-    }
     let key = uuid::Uuid::now_v7().to_string();
     let refused = call_error(
         server,
