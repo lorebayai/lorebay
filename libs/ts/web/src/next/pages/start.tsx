@@ -4,12 +4,14 @@ import { redirect } from "next/navigation";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
+import { redirectWithPageQuery } from "../../server/page-routes";
 import { readDiscovery } from "../../server/discovery";
 import {
   lostNamespaceMove,
   readNamespaceResolution,
 } from "../../server/namespace";
 import { endSessionOnRefusal, getViewer } from "../../server/session";
+import { slotContext } from "../../slots";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { namespaceNotice } from "./notice-namespace";
 
@@ -32,54 +34,46 @@ export default async function StartPage() {
       endSessionOnRefusal(error, address);
       throw error;
     });
-    if (move) redirect(move);
+    if (move) redirectWithPageQuery(host.bases.web, move, query);
   }
 
-  const released = releasedSurfaces(await readDiscovery());
+  const discovery = await readDiscovery();
+  const released = releasedSurfaces(discovery);
   const destination = isReleased("home", released)
     ? "home"
     : isReleased("inbox", released)
       ? "inbox"
       : null;
-  if (destination) {
-    const next = webAddress(host.bases, routePath(destination));
-    for (const name of ["namespace", "notice", "org"]) {
-      const value = query.get(name);
-      if (value !== null) next.searchParams.set(name, value);
-    }
-    redirect(next.href);
-  }
+  if (destination)
+    redirectWithPageQuery(
+      host.bases.web,
+      webAddress(host.bases, routePath(destination)).href,
+      query,
+    );
 
   const resolution = await readNamespaceResolution().catch((error: unknown) => {
     endSessionOnRefusal(error, address);
     throw error;
   });
-  if (resolution.kind === "move") redirect(resolution.address);
-  if (resolution.kind === "current") {
-    const notice = namespaceNotice(resolution.namespace);
-    return (
-      <LinkNoticeView
-        {...notice}
-        frame="standalone"
-        back={{
-          href: notice.address,
-          label: `Open ${resolution.namespace.name}`,
-        }}
-      />
-    );
-  }
+  if (resolution.kind === "move")
+    redirectWithPageQuery(host.bases.web, resolution.address, query);
+  const namespace =
+    resolution.kind === "current" ? resolution.namespace : undefined;
+  const notice = namespace
+    ? namespaceNotice(namespace)
+    : { address: start.href };
+  const back = namespace
+    ? { href: notice.address, label: `Open ${namespace.name}` }
+    : isReleased("sign_in", released)
+      ? {
+          href: webAddress(host.bases, routePath("sign_in")).href,
+          label: "Sign in",
+        }
+      : undefined;
   return (
-    <LinkNoticeView
-      address={start.href}
-      frame="standalone"
-      back={
-        isReleased("sign_in", released)
-          ? {
-              href: webAddress(host.bases, routePath("sign_in")).href,
-              label: "Sign in",
-            }
-          : undefined
-      }
-    />
+    <>
+      {host.slots.pageBanner?.(slotContext(discovery, null, null))}
+      <LinkNoticeView {...notice} frame="standalone" back={back} />
+    </>
   );
 }

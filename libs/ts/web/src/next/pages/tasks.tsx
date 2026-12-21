@@ -61,7 +61,7 @@ export default async function TasksPage({
   if (result.value.kind === "notice") return <LinkNoticePage />;
   const { namespace, space, query, answer, members, navigation, readAt } =
     result.value;
-  redirectToCurrentSpace(address, "tasks", await params, space.slug);
+  redirectToCurrentSpace(address, "tasks", await params, space);
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />

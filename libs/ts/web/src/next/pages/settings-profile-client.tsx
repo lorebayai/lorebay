@@ -10,6 +10,7 @@ import type {
   ProfileSave,
 } from "../../views/account/accounts/profile/model";
 import { ProfileView } from "../../views/account/accounts/profile/profile-view";
+import { withPageQuery } from "../../routes/web-address";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { updateProfileAction } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
@@ -149,11 +150,15 @@ export function SettingsProfileClient({
                     currentUrl.searchParams.get("namespace") ===
                       previousUsername
                   ) {
-                    currentUrl.searchParams.set(
-                      "namespace",
-                      result.value.username,
+                    const target = new URL(currentUrl.href);
+                    target.search = "";
+                    target.searchParams.set("namespace", result.value.username);
+                    const href = withPageQuery(
+                      webBase,
+                      target.href,
+                      currentUrl.searchParams,
                     );
-                    router.replace(currentUrl.href);
+                    router.replace(href);
                   } else {
                     router.refresh();
                   }

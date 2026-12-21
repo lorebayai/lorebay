@@ -20,3 +20,27 @@ export function navigationTarget(base: string, href: string, current: string) {
     ? target
     : undefined;
 }
+
+export function withPageQuery(
+  base: string,
+  destination: string,
+  incoming: URLSearchParams,
+  consumed: readonly string[] = [],
+): string {
+  const configured = new URL(base);
+  const target = new URL(destination, configured);
+  const prefix = configured.pathname.replace(/\/+$/u, "");
+  if (
+    target.origin !== configured.origin ||
+    !withinBasePath(target.pathname, prefix)
+  )
+    return destination;
+
+  const owned = new Set(target.searchParams.keys());
+  const dropped = new Set(["next", "fresh", "lost", ...consumed]);
+  for (const [name, value] of incoming) {
+    if (!owned.has(name) && !dropped.has(name))
+      target.searchParams.append(name, value);
+  }
+  return target.href;
+}

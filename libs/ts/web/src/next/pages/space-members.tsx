@@ -60,7 +60,7 @@ async function readSpaceMembers(
 ) {
   const page = await readSpacePage(scope);
   if (page.space.slug !== scope.space) {
-    return { kind: "redirect", slug: page.space.slug } as const;
+    return { kind: "redirect", space: page.space } as const;
   }
 
   const personal = page.namespace.kind === "personal";
@@ -123,7 +123,7 @@ export default async function SpaceMembersPage({
       address,
       "space_members",
       await params,
-      result.value.slug,
+      result.value.space,
     );
     return null;
   }

@@ -1,16 +1,20 @@
 import { host } from "@host";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { isRouteId, matchRoute, pageRoute } from "../../routes";
 import { settingsRouteScope } from "../../routes/settings";
-import { readPageRoutes } from "../../server/page-routes";
+import {
+  redirectWithPageQuery,
+  readPageRoutes,
+} from "../../server/page-routes";
 import {
   readInboxDocumentRestriction,
   requestAddress,
   webAddress,
   type InboxDocumentRestriction,
 } from "../../server/address";
+import { readDiscovery } from "../../server/discovery";
 import { WebApiError } from "../../server/caller";
 import { readFrame } from "../../server/frame";
 import { gate, isInboxScopeDenial, readInboxAccess } from "../../server/gate";
@@ -21,6 +25,7 @@ import {
   requireViewer,
   getViewer,
 } from "../../server/session";
+import { slotContext } from "../../slots";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { saveSingleKeyShortcutsAction, signOutAction } from "../actions/shell";
 import NotFoundPage from "../not-found";
@@ -84,10 +89,21 @@ export default async function AppLayout({
     );
 
   const { frame, namespace } = result;
+  const { id, slug, permissions } = namespace;
+  const fill = host.slots.pageBanner;
+  const discovery = fill ? await readDiscovery() : undefined;
   return (
     <FrameRoute
       frame={frame}
-      namespace={namespace}
+      namespace={{ id, slug, permissions }}
+      namespaceBanner={
+        fill && discovery
+          ? fill(slotContext(discovery, namespace, null))
+          : undefined
+      }
+      personalBanner={
+        fill && discovery ? fill(slotContext(discovery, null, null)) : undefined
+      }
       webBase={host.bases.web}
       signOut={signOutAction}
       saveShortcuts={saveSingleKeyShortcutsAction}
@@ -121,12 +137,10 @@ async function readAppFrame(
   await requireViewer(address);
   if (restriction === "denied") {
     const selection = await readNamespaceResolution();
-    if (selection.kind === "move") redirect(selection.address);
+    if (selection.kind === "move")
+      redirectWithPageQuery(host.bases.web, selection.address, address);
     if (selection.kind === "unknown") return { scopeDenied: true };
   }
-  const [frame, { id, slug, permissions }] = await Promise.all([
-    readFrame(),
-    pageNamespace(),
-  ]);
-  return { frame, namespace: { id, slug, permissions } };
+  const [frame, namespace] = await Promise.all([readFrame(), pageNamespace()]);
+  return { frame, namespace };
 }

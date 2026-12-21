@@ -1,9 +1,10 @@
 import { host } from "@host";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 import { getKnowledgeRequest } from "../../api/knowledge";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
+import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
@@ -22,6 +23,7 @@ import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import {
   readSpacePage,
+  noteMovedSpace,
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
@@ -42,6 +44,8 @@ function singleQuery(value: string | string[] | undefined): string | undefined {
 async function redirectUnpublishedProposal(
   scope: { namespace: string; space: string },
   requestKey: string,
+  requestedSpace: string,
+  space: { id: string; slug: string },
 ) {
   let detail;
   try {
@@ -61,7 +65,10 @@ async function redirectUnpublishedProposal(
   const target = webAddress(host.bases, routePath("knowledge", scope));
   target.searchParams.set("view", "review");
   target.searchParams.set("request", detail.key ?? detail.id);
-  redirect(target.href);
+  noteMovedSpace(target, requestedSpace, space);
+  redirectWithPageQuery(host.bases.web, target.href, await requestAddress(), [
+    "r",
+  ]);
 }
 
 async function readKnowledgePage(params: Params, search: Search) {
@@ -88,7 +95,12 @@ async function readKnowledgePage(params: Params, search: Search) {
       error instanceof WebApiError &&
       error.code === "not_found.generic"
     ) {
-      await redirectUnpublishedProposal(scope, requestKey);
+      await redirectUnpublishedProposal(
+        scope,
+        requestKey,
+        params.space,
+        page.space,
+      );
     }
     throw error;
   }
@@ -196,7 +208,7 @@ export default async function KnowledgePage({
           namespace: resolvedParams.namespace,
           space: resolvedParams.space,
         },
-    space.slug,
+    space,
   );
 
   const personalContext:

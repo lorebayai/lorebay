@@ -1,8 +1,9 @@
 import { host } from "@host";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 import { getLink } from "../../api/keys";
 import { requestAddress } from "../../server/address";
+import { redirectWithPageQuery } from "../../server/page-routes";
 import { call } from "../../server/caller";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -32,5 +33,7 @@ export default async function SpaceLinkPage({
     );
   if (result.value.kind === "notice")
     return <LinkNoticeView address={href} frame="shell" />;
-  redirect(result.value.address);
+  redirectWithPageQuery(host.bases.web, result.value.address, href, [
+    "namespace",
+  ]);
 }

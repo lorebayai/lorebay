@@ -36,7 +36,7 @@ async function readFeedLocation(route: Params, address: string) {
       address,
       "space_feed",
       { namespace: namespace.slug, space: route.space },
-      space.slug,
+      space,
     );
     return { namespace, space, navigation };
   }

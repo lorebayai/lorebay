@@ -2,6 +2,7 @@ import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 
 import { routePath } from "../../routes";
+import { withPageQuery } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
 import { frameAvailability } from "../../server/frame-counts";
@@ -46,15 +47,19 @@ export default async function NamespaceSettingsPage() {
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
   const { namespace, start } = result.value;
-  if (namespace.kind === "personal")
-    redirect(start ?? webAddress(host.bases, routePath("settings")).href);
-  if (!start) notFound();
+  const destination =
+    start ??
+    (namespace.kind === "personal"
+      ? webAddress(host.bases, routePath("settings")).href
+      : notFound());
+  const href = withPageQuery(host.bases.web, destination, full.searchParams);
+  if (namespace.kind === "personal") redirect(href);
 
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
       <NamespaceSettingsEntry
-        start={start}
+        start={href}
         title={`${namespace.name} settings`}
       />
     </>

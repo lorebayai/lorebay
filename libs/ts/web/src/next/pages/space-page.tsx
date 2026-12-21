@@ -1,10 +1,10 @@
 import "server-only";
 
 import { host } from "@host";
-import { redirect } from "next/navigation";
 
 import { routePath, type RouteId } from "../../routes";
 import { webAddress } from "../../server/address";
+import { redirectWithPageQuery } from "../../server/page-routes";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameProjection } from "../../server/frame";
 import { visibleModeEntries } from "../../server/frame-counts";
@@ -56,20 +56,29 @@ export async function readSpacePage(scope: {
   return { namespace, space, navigation };
 }
 
-/** Sends an address with the space's old slug to its current one, keeping the query. */
+type SpaceAddress = { id: string; slug: string };
+
+export function noteMovedSpace(
+  target: URL,
+  requested: string,
+  space: SpaceAddress,
+) {
+  if (requested !== space.slug && requested.toLowerCase() !== space.id)
+    target.searchParams.set("notice", "moved");
+}
 export function redirectToCurrentSpace(
   address: string,
   route: RouteId,
   params: Readonly<Record<string, string>> & { space: string },
-  slug: string,
+  space: SpaceAddress,
 ) {
-  if (slug === params.space) return;
+  if (space.slug === params.space) return;
   const target = webAddress(
     host.bases,
-    routePath(route, { ...params, space: slug }),
+    routePath(route, { ...params, space: space.slug }),
   );
-  target.search = new URL(address, host.bases.web).search;
-  redirect(target.href);
+  noteMovedSpace(target, params.space, space);
+  redirectWithPageQuery(host.bases.web, target.href, address);
 }
 
 export function SpacePageFailure({

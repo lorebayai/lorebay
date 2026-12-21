@@ -5,8 +5,11 @@ import {
 } from "../../shell/settings-section";
 import { settingsRouteScope } from "../../routes/settings";
 import { host } from "@host";
-import { readPageRoutes } from "../../server/page-routes";
-import { notFound, redirect } from "next/navigation";
+import {
+  redirectWithPageQuery,
+  readPageRoutes,
+} from "../../server/page-routes";
+import { notFound } from "next/navigation";
 
 import { getLink } from "../../api/keys";
 import { fileVersionParam, getSpaceFile } from "../../api/files";
@@ -48,6 +51,7 @@ import { readCheckFile } from "./notice-files";
 import { namespaceNotice, noticeWayBack } from "./notice-namespace";
 import { isDeletedVersion } from "../handlers/file-content";
 import { FileNoticeClient } from "./file-notice-client";
+import { noteMovedSpace } from "./space-page";
 import { guardedRead } from "./read-guard";
 
 type Scope = { namespace: string; space: string };
@@ -118,8 +122,8 @@ async function currentSpace(
         readPageRoutes(),
       ),
     );
-    target.search = query.toString();
-    redirect(target.href);
+    noteMovedSpace(target, scope.space, space);
+    redirectWithPageQuery(host.bases.web, target.href, query);
   }
   return space;
 }

@@ -407,6 +407,7 @@ export function SettingsFrame({
             typeof children === "function" ? children({ compact }) : children;
           return (
             <>
+              {controller?.pageBanner}
               {unavailable ? (
                 page
               ) : (

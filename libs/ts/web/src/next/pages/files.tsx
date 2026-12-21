@@ -52,7 +52,7 @@ export default async function FilesPage({
 
   const { namespace, space, navigation, query, readAt, timeZone } =
     result.value;
-  redirectToCurrentSpace(address, "files", await params, space.slug);
+  redirectToCurrentSpace(address, "files", await params, space);
 
   return (
     <>
