@@ -28,6 +28,7 @@ pub(crate) const EXIT_CODE: &str = "exit_code";
 pub(crate) const FAILURE_EXIT: u8 = 1;
 pub(crate) const FEATURE_UNSUPPORTED: &str = "server.feature_unsupported";
 pub(crate) const FILE_GROUP: &str = "file";
+pub(crate) const GOAL_GROUP: &str = "goal";
 pub(crate) const KNOWLEDGE_GROUP: &str = "knowledge";
 pub(crate) const KNOWLEDGE_PATH_TAKEN: &str = "knowledge.path_taken";
 pub(crate) const REQUEST_GROUP: &str = "request";
@@ -59,10 +60,11 @@ pub(crate) const PIN_GROUP: &str = "pin";
 pub(crate) const PIN_TARGETS: &str =
     "Pins hold goals, Knowledge entries, live views, files and links.";
 pub(crate) const PINS_SURFACE: &str = "pins";
-pub(crate) const WEB_API_GROUPS: [&str; 12] = [
+pub(crate) const WEB_API_GROUPS: [&str; 13] = [
     AGENT_GROUP,
     AUDIT_GROUP,
     CONTEXT_GROUP,
+    GOAL_GROUP,
     KNOWLEDGE_GROUP,
     REQUEST_GROUP,
     FILE_GROUP,

@@ -8,10 +8,11 @@ use crate::links::{self, Address, Given, Link, ShortLink};
 use crate::output::Outcome;
 
 use super::records::{
-    LINK_WITH_SPACE, Target, address_parts, canonical_address, link_space, positive, read_short,
-    refuse_versions, request_key, revision, target,
+    CHECK_FILES, GOAL_HISTORY, LINK_WITH_SPACE, Target, address_parts, canonical_address,
+    link_space, positive, read_short, refuse_versions, request_key, revision, target,
+    version_query,
 };
-use super::{agent_files, knowledge, person_requests, spaces, tasks, unsupported};
+use super::{agent_files, goals, knowledge, person_requests, spaces, tasks, unsupported};
 
 pub(super) async fn run(store: &Store, link: &str, supplied: Option<&str>) -> Result<Outcome> {
     match links::given(link)? {
@@ -30,7 +31,6 @@ pub(super) async fn run(store: &Store, link: &str, supplied: Option<&str>) -> Re
 }
 
 const DECISION: &str = "decision";
-const GOAL: &str = "goal";
 const LATEST_VERSION: &str = "latest_version";
 const METHOD_NOT_ALLOWED: &str = "validation.method_not_allowed";
 const REFERENCE_LETTERS: &str = "DFGKRST";
@@ -41,12 +41,12 @@ async fn open_reference(store: &Store, supplied: Option<&str>, reference: &str) 
     let letter = key_letter(key).ok_or_else(invalid_reference)?;
     match letter {
         'D' => return Err(unsupported(&[DECISION.to_owned()])),
-        'G' => return Err(unsupported(&[GOAL.to_owned()])),
         'S' => return Err(unsupported(&[SUGGESTION.to_owned()])),
         _ => {}
     }
     let (space, key) = Space::item(store, supplied, reference, OPEN_COMMAND)?;
     match letter {
+        'G' => goal_record(&space, &key, None).await,
         'F' => agent_files::read(&space, &key).await,
         'K' => knowledge::read(&space, &key, None).await,
         'R' => request_and_target(&space, &key).await,
@@ -56,19 +56,28 @@ async fn open_reference(store: &Store, supplied: Option<&str>, reference: &str) 
 }
 
 async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Outcome> {
-    refuse_versions(&address.query)?;
-    let revision = revision(&address.query)?;
-    let request = request_key(&address.query)?;
     let parts: Vec<&str> = address.segments.iter().map(String::as_str).collect();
     let (namespace, slug, rest) = address_parts(&parts)?;
     let target = target(rest)?;
-    if matches!(target, Target::Goal) {
-        return Err(unsupported(&[GOAL.to_owned()]));
+    let version = if matches!(target, Target::Goal(_)) {
+        version_query(&address.query)?
+    } else {
+        refuse_versions(&address.query)?;
+        None
+    };
+    match target {
+        Target::GoalHistory => return Err(unsupported(&[GOAL_HISTORY.to_owned()])),
+        Target::CheckFile => return Err(unsupported(&[CHECK_FILES.to_owned()])),
+        _ => {}
     }
+    let revision = revision(&address.query)?;
+    let request = request_key(&address.query)?;
     let space = link_space(store, namespace, slug, api, OPEN_COMMAND)?;
     let object = match target {
         Target::File(file) => agent_files::read(&space, &file).await?,
-        Target::Goal => return Err(unsupported(&[GOAL.to_owned()])),
+        Target::Goal(goal) => goal_record(&space, &goal, version).await?,
+        Target::GoalHistory => return Err(unsupported(&[GOAL_HISTORY.to_owned()])),
+        Target::CheckFile => return Err(unsupported(&[CHECK_FILES.to_owned()])),
         Target::Knowledge(path) => knowledge_entry(&space, &path, revision).await?,
         Target::Request(key) => return request_and_target(&space, &key).await,
         Target::Space => spaces::read(&space).await?,
@@ -91,7 +100,7 @@ async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> R
                 format!("Open this link in a browser to continue: {raw}"),
             ));
         }
-        "g" => return Err(unsupported(&[GOAL.to_owned()])),
+        "g" => "goal",
         "n" => return Err(unsupported(&[SUGGESTION.to_owned()])),
         "f" => "file",
         "k" => "knowledge",
@@ -118,14 +127,35 @@ async fn knowledge_entry(space: &Space, path: &str, revision: Option<i64>) -> Re
         return Ok(entry);
     };
     let current = entry_only(knowledge::read(space, path, None).await)?;
-    match current.body["version"].as_i64() {
-        Some(latest) if latest > revision => {
-            let mut entry =
-                entry.with_notice(&format!("A later version exists: version {latest}."));
-            entry.body[LATEST_VERSION] = json!(latest);
-            Ok(entry)
+    Ok(later_version(
+        entry,
+        current.body["version"].as_i64(),
+        revision,
+    ))
+}
+
+async fn goal_record(space: &Space, goal: &str, version: Option<i64>) -> Result<Outcome> {
+    let outcome = goals::read(space, goal, version).await?;
+    let Some(version) = version else {
+        return Ok(outcome);
+    };
+    let current = goals::read(space, goal, None).await?;
+    Ok(later_version(
+        outcome,
+        current.body["terms"]["version"].as_i64(),
+        version,
+    ))
+}
+
+fn later_version(outcome: Outcome, latest: Option<i64>, requested: i64) -> Outcome {
+    match latest {
+        Some(latest) if latest > requested => {
+            let mut outcome =
+                outcome.with_notice(&format!("A later version exists: version {latest}."));
+            outcome.body[LATEST_VERSION] = json!(latest);
+            outcome
         }
-        _ => Ok(entry),
+        _ => outcome,
     }
 }
 

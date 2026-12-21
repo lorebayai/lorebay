@@ -1,5 +1,3 @@
-use std::slice;
-
 use clap::ValueEnum;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -119,7 +117,9 @@ async fn add(input: &PinInput, mode: OutputMode) -> Result<Outcome> {
         Record::Address(Target::TaskFile { task, name }) => {
             address_path(space, FILES, &format!("{task}/{name}"))?
         }
-        Record::Address(Target::Space | Target::Goal) => return Err(wrong_kind()),
+        Record::Address(
+            Target::Space | Target::Goal(_) | Target::GoalHistory | Target::CheckFile,
+        ) => return Err(wrong_kind()),
     };
     let body = Http::new()?
         .authorized(
@@ -138,7 +138,7 @@ async fn add(input: &PinInput, mode: OutputMode) -> Result<Outcome> {
         label.push_str(&format!(" v{version}"));
     }
     let place = display_value(&pin["place"]);
-    let name = space_name(space).await;
+    let name = spaces::space_name(space).await;
     Ok(Outcome::sentence(
         body,
         format!("Pinned {label} in {name}, place {place}."),
@@ -155,7 +155,7 @@ async fn edit(input: &PinInput, edit: Edit, mode: OutputMode) -> Result<Outcome>
     if matches!(mode, OutputMode::Json) {
         return Ok(Outcome::sentence(body, ""));
     }
-    let name = space_name(space).await;
+    let name = spaces::space_name(space).await;
     let line = match edit {
         Edit::Move(_) => {
             let label = target_label(&body["pin"]["target"]);
@@ -268,7 +268,9 @@ async fn resolve(
         None => records::target(rest)?,
     };
     let record = match target {
-        Target::Goal => Record::Goal(web_path(&parts)?),
+        Target::Goal(_) | Target::GoalHistory | Target::CheckFile => {
+            Record::Goal(web_path(&parts)?)
+        }
         other => Record::Address(other),
     };
     Ok(PinInput {
@@ -413,7 +415,7 @@ async fn removed_label(space: &Space, target: EditTarget<'_>) -> String {
     };
     if !matches!(target, EditTarget::Entry(_))
         && !key.starts_with("K-")
-        && let Some(file) = best_effort_get(space, space.path(&[FILES, key])).await
+        && let Some(file) = spaces::best_effort_get(space, space.path(&[FILES, key])).await
     {
         let label = if file["kind"] == "link" {
             &file["key"]
@@ -424,37 +426,12 @@ async fn removed_label(space: &Space, target: EditTarget<'_>) -> String {
     }
     if !matches!(target, EditTarget::FileId(_))
         && !key.starts_with("F-")
-        && let Some(entry) = best_effort_get(space, space.knowledge_path(key, None)).await
+        && let Some(entry) = spaces::best_effort_get(space, space.knowledge_path(key, None)).await
         && let Some(path) = entry["path"].as_str()
     {
         return path.to_owned();
     }
     key.to_owned()
-}
-
-async fn space_name(space: &Space) -> String {
-    let store = &space.session.store;
-    let id = space.session.sign_in.id;
-    if let Ok(Some(cached)) = store.cached_space(id, &space.slug)
-        && let Some(name) = cached.space_name
-    {
-        return name;
-    }
-    if let Some(body) = best_effort_get(space, space.path(&[])).await
-        && let Some(cached) = spaces::cached_space_from_value(&body)
-    {
-        let _ = store.cache_spaces(id, slice::from_ref(&cached)).await;
-        return cached.space_name.unwrap_or_else(|| space.slug.clone());
-    }
-    space.slug.clone()
-}
-
-async fn best_effort_get(space: &Space, path: Result<String>) -> Option<Value> {
-    Http::new()
-        .ok()?
-        .authorized(&space.session, Method::GET, &path.ok()?, None)
-        .await
-        .ok()
 }
 
 fn require_pins(space: &Space) -> Result<()> {

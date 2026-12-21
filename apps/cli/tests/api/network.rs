@@ -1240,7 +1240,7 @@ async fn assert_context_refusals(proxy: &Proxy, space: &str, agent: &Value) {
     let calls = proxy.calls.load(Ordering::SeqCst);
     assert_reference_refusals(proxy, space).await;
     assert_link_refusals(proxy, space).await;
-    assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
+    assert_eq!(proxy.calls.load(Ordering::SeqCst), calls + 2);
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_namespace_context(proxy, space).await;
     let calls = proxy.calls.load(Ordering::SeqCst);
@@ -1331,18 +1331,15 @@ async fn assert_local_link_answers(proxy: &Proxy, space: &str) {
     ] {
         assert_usage(&proxy.server.run(&["open", &link, "--json"]).await);
     }
+    let mut answers = Vec::new();
     for (link, exit, code) in [
-        (format!("{base}/goals/G-1"), 7, "server.feature_unsupported"),
+        (format!("{base}/goals/G-1"), 4, "not_found.generic"),
         (
             format!("{base}/files/F-1?v=2"),
             7,
             "server.feature_unsupported",
         ),
-        (
-            format!("{}/g/3vb8yt6c", proxy.url),
-            7,
-            "server.feature_unsupported",
-        ),
+        (format!("{}/g/3vb8yt6c", proxy.url), 4, "not_found.generic"),
         (
             format!("{}/settings/profile", proxy.url),
             4,
@@ -1356,10 +1353,21 @@ async fn assert_local_link_answers(proxy: &Proxy, space: &str) {
         (format!("{}/u/7hq2xk4p", proxy.url), 5, "cli.browser_step"),
     ] {
         let refused = proxy.server.run(&["open", &link, "--json"]).await;
-        assert_eq!(refused.status.code(), Some(exit), "{link}");
         let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
-        assert_eq!(error["code"], code);
+        answers.push((
+            link,
+            refused.status.code(),
+            error["code"].clone(),
+            exit,
+            code,
+        ));
     }
+    assert!(
+        answers
+            .iter()
+            .all(|(_, actual, code, exit, expected)| *actual == Some(*exit) && code == expected),
+        "{answers:#?}"
+    );
 }
 
 async fn assert_reference_refusals(proxy: &Proxy, space: &str) {

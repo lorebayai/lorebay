@@ -1,0 +1,273 @@
+use reqwest::Method;
+use serde_json::{Value, json};
+use std::process::Output;
+
+use crate::helpers::{
+    Server, assert_json_error, assert_success, body, create, knowledge_context, list_items,
+    space_path,
+};
+
+#[tokio::test]
+async fn goal_set_list_and_show_answer_as_the_web_api() {
+    let (server, space) = knowledge_context().await;
+    let empty = server.run(&["goal", "list", "--space", &space]).await;
+    assert_success(&empty);
+    assert!(String::from_utf8_lossy(&empty.stdout).contains("Set one with lorebay goal set."));
+    let set = set(
+        &server,
+        &space,
+        &[
+            "--check",
+            "10 partners live",
+            "--check",
+            "Support ready",
+            "--budget",
+            "$400",
+        ],
+    )
+    .await;
+    assert_success(&set);
+    let text = String::from_utf8_lossy(&set.stdout);
+    assert!(text.contains("G-1 · Launch the partner program · Active · "));
+    assert!(text.contains("Work on G-1 in Team: "));
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let goal = get(&server, &path).await;
+    assert_eq!(goal["terms"]["budget"]["unit"], "usd");
+    let list = server
+        .run(&["goal", "list", "--space", &space, "--json"])
+        .await;
+    assert_success(&list);
+    assert_eq!(
+        json!(list_items(&list)),
+        get(&server, &format!("{}/goals", space_path(&space))).await["items"]
+    );
+    let human = server.run(&["goal", "list", "--space", &space]).await;
+    assert!(String::from_utf8_lossy(&human.stdout).contains("New · no agent yet"));
+    let namespace = server.run(&["goal", "list", "--json"]).await;
+    assert_success(&namespace);
+    assert_eq!(
+        json!(list_items(&namespace)),
+        get(&server, "/v1/namespaces/team/goals").await["items"]
+    );
+    assert_goal_names(&server, &space, &goal).await;
+    assert_json_error(
+        &server.run(&["goal", "show", "G-1", "--json"]).await,
+        2,
+        "cli.usage",
+    );
+}
+
+async fn assert_goal_names(server: &Server, space: &str, goal: &Value) {
+    let human = server.run(&["goal", "show", "G-1", "--space", space]).await;
+    assert_success(&human);
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("No agent is working on this yet."));
+    assert!(text.contains(&format!(
+        "Run lorebay space join-prompt team/{space} to connect an agent."
+    )));
+    let opened = server.run(&["open", &format!("team/{space}#G-1")]).await;
+    assert_success(&opened);
+    assert!(
+        String::from_utf8_lossy(&opened.stdout)
+            .contains("G-1 · Launch the partner program · Active · ")
+    );
+    let address = format!("{}/team/{space}/goals/G-1", server.url);
+    for args in [
+        vec!["goal", "show", "G-1", "--space", space, "--json"],
+        vec![
+            "goal",
+            "show",
+            goal["id"].as_str().unwrap_or_default(),
+            "--space",
+            space,
+            "--json",
+        ],
+        vec!["goal", "show", &address, "--json"],
+    ] {
+        let output = server.run(&args).await;
+        assert_success(&output);
+        assert_eq!(body(&output), *goal);
+    }
+    let version = format!("{address}?v=1");
+    let reference = format!("team/{space}#G-1");
+    for named in [&version, &reference] {
+        let shown = server.run(&["goal", "show", named, "--json"]).await;
+        assert_success(&shown);
+        assert_eq!(body(&shown), *goal);
+    }
+    for named in [&address, &reference, &version] {
+        let opened = server.run(&["open", named, "--json"]).await;
+        assert_success(&opened);
+        assert_eq!(body(&opened), *goal);
+    }
+}
+
+async fn get(server: &Server, path: &str) -> Value {
+    let credentials = server.credentials();
+    server
+        .json(
+            Method::GET,
+            path,
+            json!(null),
+            credentials["access_token"].as_str(),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn goal_set_binds_deciders_targets_and_gates_to_their_flags() {
+    let (server, space) = knowledge_context().await;
+    let username = &server.username;
+    let output = set(
+        &server,
+        &space,
+        &[
+            "--target",
+            "Load time at most 120 ms from 180 ms",
+            "--check",
+            "Reads right",
+            "--decided-by",
+            &username.to_uppercase(),
+            "--evidence",
+            "A review",
+            "--gate",
+            "Refunds over $500",
+            "--person",
+            username,
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&output);
+    let goal = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    assert_eq!(goal["checks"][0]["target"]["baseline"], 180.0);
+    assert_eq!(goal["checks"][0]["target"]["unit"], "ms");
+    assert_eq!(goal["checks"][1]["decider"]["name"], username.as_str());
+    assert_eq!(
+        goal["terms"]["gates"][0]["person"]["name"],
+        username.as_str()
+    );
+    let mismatch = set(
+        &server,
+        &space,
+        &["--target", "Load time at most 120 ms from 180 s", "--json"],
+    )
+    .await;
+    assert_json_error(&mismatch, 1, "goal.unit_mismatch");
+    assert!(
+        String::from_utf8_lossy(&mismatch.stderr)
+            .contains("Not recorded: the baseline of C-1 is in s, not ms.")
+    );
+    let unknown = set(
+        &server,
+        &space,
+        &[
+            "--check",
+            "Reads right",
+            "--decided-by",
+            "Nobody here",
+            "--json",
+        ],
+    )
+    .await;
+    assert_json_error(&unknown, 2, "cli.usage");
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("Nobody here"));
+}
+
+#[tokio::test]
+async fn goal_flags_refuse_what_they_cannot_read() {
+    let (server, space) = knowledge_context().await;
+    for flags in [
+        vec!["--check", "Ready", "--budget", "400"],
+        vec!["--target", "load 120 ms"],
+        vec!["--target", "Load time at most 120 ms"],
+        vec!["--decided-by", "someone", "--check", "Ready"],
+    ] {
+        let mut flags = flags;
+        flags.push("--json");
+        assert_json_error(&set(&server, &space, &flags).await, 2, "cli.usage");
+    }
+    assert_due_refusal(&server, &space).await;
+    let address = format!("{}/team/{space}/goals/G-1", server.url);
+    assert_json_error(
+        &server
+            .run(&[
+                "goal",
+                "show",
+                &format!("{address}?v=2"),
+                "--version",
+                "1",
+                "--json",
+            ])
+            .await,
+        2,
+        "cli.usage",
+    );
+    for command in [vec!["goal", "show"], vec!["open"]] {
+        let unknown = format!("{address}/anything");
+        let mut args = command;
+        args.extend([&unknown, "--json"]);
+        assert_json_error(&server.run(&args).await, 4, "not_found.generic");
+    }
+    assert_json_error(
+        &server
+            .run(&["open", &format!("{address}/history"), "--json"])
+            .await,
+        7,
+        "server.feature_unsupported",
+    );
+    let made = set(&server, &space, &["--check", "Ready", "--json"]).await;
+    assert_success(&made);
+    let other = create(&server, "Other").await;
+    assert_json_error(
+        &server
+            .run(&[
+                "goal",
+                "show",
+                body(&made)["id"].as_str().unwrap_or_default(),
+                "--space",
+                &other,
+                "--json",
+            ])
+            .await,
+        4,
+        "not_found.generic",
+    );
+}
+
+async fn set(server: &Server, space: &str, flags: &[&str]) -> Output {
+    let mut args = vec![
+        "goal",
+        "set",
+        "--space",
+        space,
+        "--outcome",
+        "Launch the partner program",
+        "--due",
+        "2099-12-05",
+    ];
+    args.extend_from_slice(flags);
+    server.run(&args).await
+}
+
+async fn assert_due_refusal(server: &Server, space: &str) {
+    assert_json_error(
+        &server
+            .run(&[
+                "goal",
+                "set",
+                "--space",
+                space,
+                "--outcome",
+                "Launch",
+                "--check",
+                "Ready",
+                "--due",
+                "2026-13-01",
+                "--json",
+            ])
+            .await,
+        2,
+        "cli.usage",
+    );
+}

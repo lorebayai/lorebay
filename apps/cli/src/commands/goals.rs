@@ -1,0 +1,587 @@
+use chrono::NaiveDate;
+use clap::ArgMatches;
+use reqwest::Method;
+use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::addressing::{Space, resolve_sign_in};
+use crate::args::{GoalCommand, GoalFilters, GoalSet, Page};
+use crate::constants::{CLI_USAGE, GOAL_GROUP, NAMESPACES};
+use crate::credentials::Store;
+use crate::error::{Failure, Result};
+use crate::http::Http;
+use crate::output::{self, Outcome, Render};
+
+use super::records::{self, RecordKind};
+use super::{Listing, api_path, display_value, page_outcome, read_page, spaces};
+
+pub(super) async fn run(
+    command: GoalCommand,
+    store: &Store,
+    matches: &ArgMatches,
+) -> Result<Outcome> {
+    match command {
+        GoalCommand::List {
+            space,
+            filters,
+            page,
+        } => list(store, space.as_deref(), filters, page).await,
+        GoalCommand::Set(options) => {
+            let matches = matches
+                .subcommand_matches(GOAL_GROUP)
+                .and_then(|matches| matches.subcommand_matches("set"))
+                .ok_or_else(|| usage("Could not read the goal flags."))?;
+            set(store, options, matches).await
+        }
+        GoalCommand::Show {
+            goal,
+            space,
+            version,
+        } => {
+            let named = records::named(store, space.as_deref(), &goal, RecordKind::Goal).await?;
+            if let (Some(link), Some(flag)) = (named.revision, version)
+                && link != flag
+            {
+                return Err(usage(format!(
+                    "The link names version {link}, and --version names {flag}."
+                )));
+            }
+            let (space, key) = Space::item(store, named.space.as_deref(), &named.item, GOAL_GROUP)?;
+            read(&space, &key, version.or(named.revision)).await
+        }
+    }
+}
+
+pub(super) async fn read(space: &Space, goal: &str, version: Option<i64>) -> Result<Outcome> {
+    let mut path = space.path(&[GOALS, goal])?;
+    if let Some(version) = version {
+        if version <= 0 {
+            return Err(usage("Choose one positive goal version."));
+        }
+        path.push_str(&format!("?v={version}"));
+    }
+    let body = Http::new()?
+        .authorized(&space.session, Method::GET, &path, None)
+        .await?;
+    let mut lines = goal_lines(&body);
+    no_agent_lines(&body["no_agent"], space, &mut lines);
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+const GOALS: &str = "goals";
+const MEMBERS: &str = "members";
+const TITLE_LIMIT: usize = 200;
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct GoalLines {
+    lines: Vec<String>,
+}
+
+impl Render for GoalLines {
+    fn human(&self) -> String {
+        self.lines
+            .iter()
+            .map(|line| output::safe(line))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct People {
+    #[builder(default = None)]
+    members: Option<Vec<Value>>,
+}
+
+impl People {
+    async fn resolve(&mut self, space: &Space, text: &str) -> Result<String> {
+        if Uuid::parse_str(text).is_ok() {
+            return Ok(text.to_owned());
+        }
+        if self.members.is_none() {
+            self.members = Some(member_pages(space).await?);
+        }
+        let members = self.members.as_deref().unwrap_or_default();
+        if let Some(person) = members.iter().find(|person| person["username"] == text) {
+            return Ok(display_value(&person["id"]));
+        }
+        let matching: Vec<_> = members
+            .iter()
+            .filter(|person| {
+                person["name"]
+                    .as_str()
+                    .is_some_and(|name| name.to_lowercase() == text.to_lowercase())
+            })
+            .collect();
+        match matching.as_slice() {
+            [person] => Ok(display_value(&person["id"])),
+            [] => Err(usage(format!(
+                "No one in {} is called '{text}'. Use their username.",
+                space.slug
+            ))),
+            _ => Err(usage(format!(
+                "More than one person in {} is called '{text}'. Use their username.",
+                space.slug
+            ))),
+        }
+    }
+}
+
+async fn member_pages(space: &Space) -> Result<Vec<Value>> {
+    let listing = Listing::builder()
+        .path(space.path(&[MEMBERS])?)
+        .command(String::new())
+        .columns(Vec::new())
+        .fields(Vec::new())
+        .build();
+    let mut page = Page { after: None };
+    let mut members = Vec::new();
+    loop {
+        let body = read_page(&space.session, &page, &listing).await?;
+        members.extend(
+            body["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|member| member["former"].is_null())
+                .map(|member| member["person"].clone()),
+        );
+        page.after = body["next_cursor"].as_str().map(str::to_owned);
+        if page.after.is_none() {
+            return Ok(members);
+        }
+    }
+}
+
+async fn list(
+    store: &Store,
+    supplied: Option<&str>,
+    filters: GoalFilters,
+    page: Page,
+) -> Result<Outcome> {
+    let space = supplied
+        .map(|space| Space::resolve(store, space, GOAL_GROUP))
+        .transpose()?;
+    let session = match &space {
+        Some(space) => space.session.clone(),
+        None => resolve_sign_in(store, GOAL_GROUP)?,
+    };
+    let query = list_query(space.as_ref(), filters).await?;
+    let mut command = format!(
+        "goal list --namespace {}",
+        output::shell_word(&session.sign_in.namespace)
+    );
+    let (path, columns, fields) = if let Some(space) = &space {
+        command.push_str(&format!(" --space {}", space.argument()));
+        (
+            space.path(&[GOALS])?,
+            vec!["Goal", "Title", "Health", "Link"],
+            vec!["key", "title", "health", "short_link"],
+        )
+    } else {
+        (
+            api_path(&[NAMESPACES, &session.sign_in.namespace, GOALS])?,
+            vec!["Space", "Goal", "Title", "Health", "Link"],
+            vec!["space", "key", "title", "health", "short_link"],
+        )
+    };
+    for (name, value) in &query {
+        command.push_str(&format!(" --{name} {}", output::shell_word(value)));
+    }
+    let listing = Listing::builder()
+        .path(path)
+        .command(command)
+        .columns(columns)
+        .fields(fields)
+        .query(query)
+        .display_field(goal_field as fn(&Value, &str) -> String)
+        .build();
+    let body = read_page(&session, &page, &listing).await?;
+    let mut outcome = page_outcome(&listing, &body)?;
+    if let Some(empty) = body["empty"].as_str() {
+        outcome.human = Outcome::plain(empty.to_owned()).human;
+        if body["can_set"] == true {
+            outcome = outcome.with_human_footer("Set one with lorebay goal set.".into());
+        }
+    }
+    Ok(outcome)
+}
+
+async fn list_query(
+    space: Option<&Space>,
+    filters: GoalFilters,
+) -> Result<Vec<(&'static str, String)>> {
+    let mut query = Vec::new();
+    for (name, value) in [
+        ("view", filters.view),
+        ("state", filters.state),
+        ("health", filters.health),
+        ("owner", filters.owner),
+        ("pursuer", filters.pursuer),
+        ("order", filters.order),
+    ] {
+        if let Some(mut value) = value {
+            if name == "owner"
+                && let Some(space) = &space
+            {
+                value = People::builder().build().resolve(space, &value).await?;
+            }
+            query.push((name, value));
+        }
+    }
+    Ok(query)
+}
+
+async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Outcome> {
+    parse_due(&options.due)?;
+    let budget = options.budget.as_deref().map(parse_budget).transpose()?;
+    let space = Space::resolve(store, &options.space, GOAL_GROUP)?;
+    let mut people = People::builder().build();
+    let mut checks = checks(matches)?;
+    bind_people(&space, &mut people, &mut checks).await?;
+    let mut gates = gates(matches)?;
+    for gate in &mut gates {
+        let person = people
+            .resolve(&space, gate["person"].as_str().unwrap_or_default())
+            .await?;
+        gate["person"] = json!(person);
+    }
+    let title = options
+        .title
+        .unwrap_or_else(|| outcome_title(&options.outcome));
+    let request = json!({"title": title, "outcome": options.outcome, "due": options.due,
+        "constraints": options.constraints, "cadence": options.cadence, "budget": budget,
+        "checks": checks, "gates": gates});
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[GOALS])?,
+            Some(&request),
+        )
+        .await?;
+    let name = spaces::space_name(&space).await;
+    let lines = vec![
+        record_line(&body),
+        format!(
+            "Work on {} in {name}: {}",
+            display_value(&body["key"]),
+            display_value(&body["short_link"])
+        ),
+    ];
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+async fn bind_people(space: &Space, people: &mut People, checks: &mut [Value]) -> Result<()> {
+    for check in checks {
+        if let Some(text) = check["decider"].as_str() {
+            check["decider"] = json!(people.resolve(space, text).await?);
+        }
+    }
+    Ok(())
+}
+
+fn positioned(matches: &ArgMatches, names: &[&str]) -> Vec<(usize, String, String)> {
+    let mut values: Vec<_> = names
+        .iter()
+        .flat_map(|name| {
+            matches
+                .indices_of(name)
+                .into_iter()
+                .flatten()
+                .zip(matches.get_many::<String>(name).into_iter().flatten())
+                .map(|(index, value)| (index, (*name).to_owned(), value.clone()))
+        })
+        .collect();
+    values.sort_by_key(|(index, _, _)| *index);
+    values
+}
+
+fn bind_to_preceding(
+    matches: &ArgMatches,
+    flag: &str,
+    preceding: &[&str],
+) -> Result<Vec<(usize, String)>> {
+    let parents = positioned(matches, preceding);
+    positioned(matches, &[flag])
+        .into_iter()
+        .map(|(index, _, value)| {
+            parents
+                .iter()
+                .rposition(|(parent, _, _)| *parent < index)
+                .map(|parent| (parent, value))
+                .ok_or_else(|| {
+                    usage(format!(
+                        "Give --{flag} after {}.",
+                        preceding
+                            .iter()
+                            .map(|name| format!("--{name}"))
+                            .collect::<Vec<_>>()
+                            .join(" or ")
+                    ))
+                })
+        })
+        .collect()
+}
+
+fn checks(matches: &ArgMatches) -> Result<Vec<Value>> {
+    let mut checks = positioned(matches, &["check", "target"])
+        .into_iter()
+        .map(|(_, kind, value)| {
+            if kind == "target" {
+                Ok(json!({"kind": "target", "target": parse_target(&value)?}))
+            } else {
+                Ok(json!({"wording": value, "kind": "judgment"}))
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for (flag, field) in [("decided-by", "decider"), ("evidence", "evidence_needed")] {
+        for (index, value) in bind_to_preceding(matches, flag, &["check", "target"])? {
+            checks[index][field] = json!(value);
+        }
+    }
+    Ok(checks)
+}
+
+fn gates(matches: &ArgMatches) -> Result<Vec<Value>> {
+    let mut gates: Vec<_> = positioned(matches, &["gate"])
+        .into_iter()
+        .map(|(_, _, wording)| json!({"wording": wording}))
+        .collect();
+    for (index, value) in bind_to_preceding(matches, "person", &["gate"])? {
+        gates[index]["person"] = json!(value);
+    }
+    if gates.iter().any(|gate| gate["person"].is_null()) {
+        return Err(usage("Give --person after each --gate."));
+    }
+    Ok(gates)
+}
+
+fn parse_due(text: &str) -> Result<()> {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .ok()
+        .filter(|date| date.format("%Y-%m-%d").to_string() == text)
+        .map(|_| ())
+        .ok_or_else(|| usage("Give the due date as YYYY-MM-DD."))
+}
+
+fn parse_budget(text: &str) -> Result<Value> {
+    let invalid = || usage("Give the budget with its unit, such as --budget \"400 usd\".");
+    let (amount, unit) = if let Some(amount) = text.strip_prefix('$') {
+        (amount.trim(), "usd")
+    } else {
+        text.trim()
+            .split_once(char::is_whitespace)
+            .map(|(amount, unit)| (amount, unit.trim()))
+            .ok_or_else(invalid)?
+    };
+    if unit.is_empty() {
+        return Err(invalid());
+    }
+    Ok(json!({"amount": finite(amount)?, "unit": unit, "words": text}))
+}
+
+fn finite(text: &str) -> Result<f64> {
+    text.parse::<f64>()
+        .ok()
+        .filter(|number| number.is_finite())
+        .ok_or_else(|| usage("Give a finite number for the amount or measurement."))
+}
+
+fn parse_target(text: &str) -> Result<Value> {
+    let (index, direction, marker) = [("at_most", " at most "), ("at_least", " at least ")]
+        .into_iter()
+        .filter_map(|(direction, marker)| {
+            text.rfind(marker).map(|index| (index, direction, marker))
+        })
+        .max_by_key(|(index, _, _)| *index)
+        .ok_or_else(|| {
+            usage("Give the target as name at most/at least number unit from baseline [unit].")
+        })?;
+    let name = text[..index].trim();
+    let (threshold, baseline) = text[index + marker.len()..]
+        .rsplit_once(" from ")
+        .ok_or_else(|| {
+            usage("Give the target's baseline, such as \"Load time at most 120 ms from 180 ms\".")
+        })?;
+    let (target, unit) = measurement(threshold)?;
+    let (baseline, baseline_unit) = measurement(baseline)?;
+    if name.is_empty() || unit.is_empty() {
+        return Err(usage("Give the target's name and unit."));
+    }
+    Ok(
+        json!({"name": name, "unit": unit, "direction": direction, "target": target,
+        "baseline": baseline, "baseline_unit": if baseline_unit.is_empty() { None } else { Some(baseline_unit) }}),
+    )
+}
+
+fn measurement(text: &str) -> Result<(f64, &str)> {
+    let text = text.trim();
+    let (number, unit) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    Ok((finite(number)?, unit.trim()))
+}
+
+fn outcome_title(text: &str) -> String {
+    let mut title: String = text.chars().take(TITLE_LIMIT).collect();
+    if text.chars().count() > TITLE_LIMIT
+        && text
+            .chars()
+            .nth(TITLE_LIMIT)
+            .is_some_and(|ch| !ch.is_whitespace())
+        && let Some(boundary) = title.rfind(char::is_whitespace)
+    {
+        title.truncate(boundary);
+    }
+    title.trim_end().to_owned()
+}
+
+fn goal_field(item: &Value, field: &str) -> String {
+    match field {
+        "space" => display_value(&item["space"]["slug"]),
+        "health" => health_line(&item["health"]),
+        _ => display_value(&item[field]),
+    }
+}
+
+fn health_line(health: &Value) -> String {
+    match health["health"].as_str() {
+        Some(name) => format!(
+            "{}: {}",
+            state_words(name),
+            display_value(&health["reason"])
+        ),
+        None => display_value(&health["reason"]),
+    }
+}
+
+fn state_words(state: &str) -> String {
+    let text = state.replace('_', " ");
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+fn record_line(body: &Value) -> String {
+    format!(
+        "{} · {} · {} · {}",
+        display_value(&body["key"]),
+        display_value(&body["title"]),
+        state_words(body["state"].as_str().unwrap_or_default()),
+        display_value(&body["short_link"])
+    )
+}
+
+fn attributed_text(value: &Value) -> String {
+    value["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|part| {
+            part["quoted"]
+                .as_str()
+                .or_else(|| part["inferred"].as_str())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+fn goal_lines(body: &Value) -> Vec<String> {
+    let terms = &body["terms"];
+    let mut lines = vec![
+        record_line(body),
+        format!(
+            "Terms v{} · made by {} · {}",
+            display_value(&terms["version"]),
+            display_value(&terms["made"]["by"]["name"]),
+            display_value(&terms["made"]["at"])
+        ),
+    ];
+    lines.push(attributed_text(&terms["outcome"]));
+    if !terms["constraints"].is_null() {
+        lines.push(attributed_text(&terms["constraints"]));
+    }
+    if let Some(due) = terms["deadline"].as_str() {
+        lines.push(format!("Due {due}"));
+    }
+    lines.push(format!("Cadence {}", display_value(&terms["cadence"])));
+    if !terms["budget"].is_null() {
+        lines.push(attributed_text(&terms["budget"]["words"]));
+    }
+    for check in terms["checks"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "{} · {} · {}",
+            display_value(&check["key"]),
+            attributed_text(&check["wording"]),
+            display_value(&check["state_line"])
+        ));
+    }
+    for (index, gate) in terms["gates"].as_array().into_iter().flatten().enumerate() {
+        lines.push(format!(
+            "{}. {} · asks {}",
+            index + 1,
+            attributed_text(&gate["wording"]),
+            display_value(&gate["person"]["name"])
+        ));
+    }
+    lines.push(health_line(&body["health"]));
+    for fired in body["health"]["fired"].as_array().into_iter().flatten() {
+        lines.push(health_line(fired));
+    }
+    if !body["passed_on"].is_null() {
+        lines.push(display_value(&body["passed_on"]["words"]));
+    }
+    if !body["finished"].is_null() {
+        let finished = &body["finished"];
+        lines.push(format!(
+            "Finished by {} · {}",
+            display_value(&finished["by"]["name"]),
+            display_value(&finished["at"])
+        ));
+        if let Some(reason) = finished["reason"].as_str() {
+            lines.push(reason.to_owned());
+        }
+    }
+    lines
+}
+
+fn no_agent_lines(no_agent: &Value, space: &Space, lines: &mut Vec<String>) {
+    if no_agent.is_null() {
+        return;
+    }
+    lines.push(display_value(&no_agent["line"]));
+    if !no_agent["prompt"].is_null() {
+        lines.push(format!(
+            "{} {}",
+            display_value(&no_agent["prompt"]["words"]),
+            display_value(&no_agent["prompt"]["short_link"])
+        ));
+    }
+    lines.extend(
+        no_agent["read_only"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(display_value),
+    );
+    if no_agent["needs_connect"] == true {
+        lines.push(format!(
+            "Run lorebay space join-prompt {}/{} to connect an agent.",
+            space.session.sign_in.namespace, space.slug
+        ));
+    }
+}
+
+fn usage(text: impl Into<String>) -> Failure {
+    Failure::local(CLI_USAGE, text)
+}

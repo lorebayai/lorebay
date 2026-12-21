@@ -13,6 +13,7 @@ mod audit;
 mod content;
 mod context;
 mod exports;
+mod goals;
 mod knowledge;
 mod knowledge_proposals;
 mod knowledge_rules;
@@ -34,6 +35,7 @@ pub(crate) async fn run(
     command: Command,
     namespace: Option<String>,
     json: bool,
+    matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
     let mut store = Store::from_environment()?;
     store.namespace = namespace;
@@ -49,6 +51,7 @@ pub(crate) async fn run(
         Command::Export { space, to, .. } => {
             exports::run(&store, space.as_deref(), &to, mode).await
         }
+        Command::Goal { command } => goals::run(command, &store, matches).await,
         Command::Knowledge { command } => knowledge::run(command, &store).await,
         Command::Login {
             server,

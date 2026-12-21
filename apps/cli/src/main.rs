@@ -32,11 +32,11 @@ async fn main() -> ExitCode {
     } else {
         OutputMode::Human
     };
-    let cli = match Cli::command()
+    let (cli, matches) = match Cli::command()
         .try_get_matches_from(arguments.clone())
-        .and_then(|matches| Cli::from_arg_matches(&matches))
+        .and_then(|matches| Cli::from_arg_matches(&matches).map(|cli| (cli, matches)))
     {
-        Ok(cli) => cli,
+        Ok(parsed) => parsed,
         Err(error) if error.kind() == ErrorKind::DisplayHelp => {
             let error = match help_command().try_get_matches_from(arguments) {
                 Err(help_error) => help_error,
@@ -60,7 +60,7 @@ async fn main() -> ExitCode {
         Some(Command::Unsupported(arguments)) => {
             return finish(fallback, Err(commands::unsupported(&arguments)));
         }
-        Some(command) => commands::run(command, cli.namespace, cli.json)
+        Some(command) => commands::run(command, cli.namespace, cli.json, &matches)
             .await
             .and_then(|outcome| output::success(mode, outcome)),
         None => output::help(&help_command().render_help().to_string()).map(|()| 0),
