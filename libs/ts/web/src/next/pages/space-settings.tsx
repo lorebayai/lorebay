@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { requestAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
+import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { readJoinPrompt } from "../../server/join-prompt";
 import { viewStateKey } from "../../shell/route-navigation";
@@ -39,9 +40,12 @@ export default async function SpaceSettingsPage({
       return { kind: "redirect" as const, space: page.space };
     }
 
-    const [joinPrompt, discovery] = await Promise.all([
-      readJoinPrompt(page.namespace.slug, page.space.slug),
+    const [joinPrompt, discovery, timeZone] = await Promise.all([
+      page.space.state === "archived"
+        ? null
+        : readJoinPrompt(page.namespace.slug, page.space.slug),
       readDiscovery(),
+      readFrameTimeZone(),
     ]);
 
     return {
@@ -49,6 +53,7 @@ export default async function SpaceSettingsPage({
       ...page,
       joinPrompt,
       discovery,
+      timeZone,
     };
   });
 
@@ -67,7 +72,8 @@ export default async function SpaceSettingsPage({
     return null;
   }
 
-  const { namespace, space, navigation, joinPrompt, discovery } = result.value;
+  const { namespace, space, navigation, joinPrompt, discovery, timeZone } =
+    result.value;
   const ctx = slotContext(discovery, namespace, {
     id: space.id,
     slug: space.slug,
@@ -89,14 +95,23 @@ export default async function SpaceSettingsPage({
           slug: space.slug,
           name: space.name,
           about: space.about ?? null,
+          visibility: space.visibility,
+          joiningRole: space.settings?.joining_role ?? "contributor",
+          state: space.state,
+          held: space.held ?? false,
+          hold: space.hold ?? null,
+          archivedBy: space.archived_by ?? null,
+          archivedAt: space.archived_at ?? null,
           agentOk: space.agent_ok ?? false,
           agentRole: space.agent_role === "viewer" ? "viewer" : "contributor",
         }}
         joinPrompt={joinPrompt}
         navigation={navigation}
         webBase={host.bases.web}
+        timeZone={timeZone}
         personal={namespace.kind === "personal"}
         spaceBanner={host.slots.spaceBanner?.(ctx)}
+        visibilityConfirmNotice={host.slots.visibilityConfirmNotice?.(ctx)}
         spaceAdvancedSettings={host.slots.spaceAdvancedSettings?.(ctx)}
       />
     </>

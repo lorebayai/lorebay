@@ -125,6 +125,7 @@ export interface MembersViewProps {
     ComponentProps<typeof AddPeople>,
     | "candidates"
     | "availableRoles"
+    | "defaultRole"
     | "initialId"
     | "initialName"
     | "searchLabel"
@@ -145,7 +146,7 @@ export interface MembersViewProps {
   onAddress: (address: MembersAddress) => void;
   onDialog: (dialog?: MemberDialog) => void;
   onRole: (record: RosterPerson | RosterAgent, role: SpaceRole) => void;
-  onAdd: (person: AddPersonCandidate, role: SpaceRole) => void;
+  onAdd: (person: AddPersonCandidate, role?: SpaceRole) => void;
   onChange: (
     change: MemberChange,
     recipients: Readonly<Record<string, string>>,

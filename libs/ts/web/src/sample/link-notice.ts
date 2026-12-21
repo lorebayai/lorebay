@@ -355,6 +355,23 @@ export const spaceWithJoin = {
   appFrame: readerFrame(opsRead.id, true, 0),
 } satisfies LinkNoticeSample;
 
+const joinedSpaces = defaultNoticeFrame.spaces.filter(
+  ({ id }) => id !== opsRead.id,
+);
+export const openSpaceNotice = {
+  object: spaceWithJoin.object,
+  address: spaceWithJoin.address,
+  frame: "shell",
+  joinSpace: `${world.org.slug}/${opsRead.slug}`,
+  membershipRequired: true,
+  appFrame: {
+    ...defaultNoticeFrame,
+    spaces: joinedSpaces,
+    counts: sampleCounts(0, joinedSpaces),
+    spaceId: undefined,
+  },
+} satisfies LinkNoticeSample;
+
 export const startPage = {
   ...namespaceNotice,
   frame: "standalone",

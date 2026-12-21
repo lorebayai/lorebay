@@ -14,6 +14,7 @@ import {
   namespaceNotice,
   noObject,
   oneKnowledgeChange,
+  openSpaceNotice,
   removedEntry,
   requestShortLink,
   spaceWithJoin,
@@ -127,6 +128,28 @@ export const UnassignedKnowledgeBatch: Story = {
 export const Space: Story = {
   name: "Link notice for a space",
   args: spaceWithJoin,
+};
+
+export const OpenSpace: Story = {
+  name: "Link notice for an Open space you can join",
+  args: openSpaceNotice,
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText("You're not in this space yet."),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText("To join it, use the Lorebay CLI:"),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByText(/Read it through your agent/),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const OpenSpacePhone: Story = {
+  ...OpenSpace,
+  name: "Link notice for an Open space you can join on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const AgentJoinRequest: Story = {

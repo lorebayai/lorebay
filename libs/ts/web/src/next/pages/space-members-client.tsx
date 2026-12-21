@@ -81,6 +81,7 @@ export function SpaceMembersClient({
     id: string;
     slug: string;
     name: string;
+    visibility?: "Open" | "Private";
   };
   reader?: string;
   navigation: RouteNavigation;
@@ -90,6 +91,7 @@ export function SpaceMembersClient({
   add?: {
     candidates: readonly AddPersonCandidate[];
     availableRoles: readonly SpaceRole[];
+    defaultRole?: SpaceRole;
     searchLabel: string;
   };
   spaceBanner?: ReactNode;
@@ -293,7 +295,7 @@ export function SpaceMembersClient({
     setDialog(next);
   }
 
-  async function handleAdd(person: AddPersonCandidate, role: SpaceRole) {
+  async function handleAdd(person: AddPersonCandidate, role?: SpaceRole) {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     setReceipt(undefined);
@@ -303,7 +305,7 @@ export function SpaceMembersClient({
         namespace: namespace.slug,
         space: space.slug,
         person: person.email,
-        role: apiRole(role),
+        ...(role === undefined ? {} : { role: apiRole(role) }),
         idempotencyKey: newIdempotencyKey(),
       });
       if (!answer.ok) {
@@ -504,6 +506,7 @@ export function SpaceMembersClient({
       spaceId={space.id}
       spaceSlug={space.slug}
       space={space.name}
+      visibility={space.visibility}
       organization={namespace.name}
       personal={
         namespace.kind === "personal" && reader

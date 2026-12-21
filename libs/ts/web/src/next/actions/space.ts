@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 
-import { createSpace } from "../../api/spaces";
+import { createSpace, joinSpace, spaceVisibility } from "../../api/spaces";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -15,8 +15,28 @@ const createSchema = z.strictObject({
   namespace: liveSlug,
   name: z.string().trim().min(1),
   slug: z.string().trim().min(1),
+  visibility: spaceVisibility.optional(),
   idempotencyKey: z.uuidv7(),
 });
+
+const joinSchema = joinSpace.input.extend({
+  namespace: liveSlug,
+  idempotencyKey: z.uuidv7(),
+});
+
+const unavailable =
+  "Lorebay couldn’t get the result of this change. Try again.";
+
+async function requireNamespacePage() {
+  await requireViewer(await requestAddress());
+  if (!isReleased("namespace_page", await readReleasedSurfaces()))
+    throw new WebApiError(
+      403,
+      "access.denied",
+      "problem",
+      "This page is unavailable.",
+    );
+}
 
 type CreateSpaceAnswer =
   | { ok: true; value: { slug: string } }
@@ -35,17 +55,10 @@ export async function createSpaceAction(
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...spaceInput } = checked.data;
   const result = await answerAction(async () => {
-    await requireViewer(await requestAddress());
-    if (!isReleased("namespace_page", await readReleasedSurfaces()))
-      throw new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This page is unavailable.",
-      );
+    await requireNamespacePage();
     const space = await call(createSpace, spaceInput, { idempotencyKey });
     return { slug: space.slug };
-  }, "Lorebay couldn’t get the result of this change. Try again.");
+  }, unavailable);
   if (result.ok) return result;
   if (result.code === "space.slug_taken")
     return {
@@ -71,4 +84,14 @@ export async function createSpaceAction(
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
   };
+}
+
+export async function joinSpaceAction(input: z.input<typeof joinSchema>) {
+  const checked = joinSchema.safeParse(input);
+  if (!checked.success) return { ok: false as const, code: "rejected" };
+  const { idempotencyKey, ...scope } = checked.data;
+  return answerAction(async () => {
+    await requireNamespacePage();
+    await call(joinSpace, scope, { idempotencyKey });
+  }, unavailable);
 }

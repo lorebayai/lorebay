@@ -1,11 +1,13 @@
 import type { DirectorySpace } from "@lorebay/ui/space-card";
 
-import type { MemberSpace } from "../../api/spaces";
-import { pageNumber, type Search, words } from "./query-values";
+import { isMemberSpace, type ListedSpace } from "../../api/spaces";
+import { oneOf, pageNumber, type Search, words } from "./query-values";
 
 export interface NamespaceQuery {
   q?: string;
   page: number;
+  morePage: number;
+  visibility?: "open" | "private";
   request?: string;
 }
 
@@ -13,6 +15,8 @@ export function namespaceQuery(search: Search): NamespaceQuery {
   return {
     q: words(search.q),
     page: pageNumber(search.page),
+    morePage: pageNumber(search.more),
+    visibility: oneOf(search.visibility, ["open", "private"]),
     request: words(search.request),
   };
 }
@@ -20,34 +24,41 @@ export function namespaceQuery(search: Search): NamespaceQuery {
 export function namespaceSearch({
   q,
   page,
+  morePage,
+  visibility,
   request,
 }: NamespaceQuery): URLSearchParams {
   const params = new URLSearchParams();
   if (q !== undefined) params.set("q", q);
   if (page > 1) params.set("page", String(page));
+  if (morePage > 1) params.set("more", String(morePage));
+  if (visibility !== undefined) params.set("visibility", visibility);
   if (request !== undefined) params.set("request", request);
   return params;
 }
 
 export function directorySpace(
-  space: MemberSpace,
+  space: ListedSpace,
   waiting: number,
   href: string,
 ): DirectorySpace {
+  const member = isMemberSpace(space);
+  const counts = "counts" in space ? space.counts : undefined;
   return {
     id: space.id,
-    href,
+    href: member ? href : "",
     name: space.name,
     icon: "layers",
     tint: 1,
-    about: space.about ?? undefined,
+    about: "about" in space ? (space.about ?? undefined) : undefined,
     visibility: space.visibility === "private" ? "Private" : "Open",
-    joined: true,
-    people: space.counts.people,
-    agents: space.counts.agents,
-    entries: space.counts.knowledge,
+    joined: member,
+    joinable: !member && counts !== undefined,
+    people: counts?.people,
+    agents: counts?.agents,
+    entries: member ? space.counts.knowledge : undefined,
     goals: [],
-    waiting,
+    waiting: member ? waiting : 0,
     changed: false,
   };
 }

@@ -59,6 +59,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { filled } from "../../../../slots";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
@@ -122,8 +123,9 @@ type SpaceSettingsSection = {
 };
 export type SpaceSettingsConfirmation =
   | { kind: "danger"; dialog: ConfirmDialogProps }
-  | {
-      kind: "action";
+  | ((
+      { kind: "action" } | { kind: "visibility"; value: "Open" | "Private" }
+    ) & {
       title: string;
       description: ReactNode;
       children?: ReactNode;
@@ -132,7 +134,7 @@ export type SpaceSettingsConfirmation =
       onConfirm: () => void;
       pending?: boolean;
       error?: string;
-    };
+    });
 export type SpaceSettingsViewProps = {
   navigation: RouteNavigation;
   webBase?: string;
@@ -144,10 +146,14 @@ export type SpaceSettingsViewProps = {
   personal?: boolean;
   phone: boolean;
   state: "ready" | "loading" | "unknown" | "no-access";
+  held?: boolean;
   pending?: boolean;
   general: readonly SpaceSetting[];
   access?: {
     visibility: "Open" | "Private";
+    saved?: boolean;
+    error?: string;
+    pending?: boolean;
     onSave?: (value: "Open" | "Private") => string | undefined;
     privateLimit?: { line: string };
     rows?: readonly SpaceSetting[];
@@ -202,7 +208,7 @@ export type SpaceAdvancedSettings = {
   agentApproval?: AdvancedChoice & {
     value: "Joins at once" | "Waits for a lead’s OK";
   };
-  joinCode: {
+  joinCode?: {
     value: string;
     defaultValue?: string;
     saved?: boolean;
@@ -299,10 +305,9 @@ function advancedRows(
       "Joins at once",
       "Waits for a lead’s OK",
     ]);
-  return [
-    role,
-    ...(!personal && approval ? [approval] : []),
-    {
+  const rows = [role, ...(!personal && approval ? [approval] : [])];
+  if (settings.joinCode) {
+    rows.push({
       id: "join-code",
       label: "Join code",
       value: settings.joinCode.value,
@@ -319,8 +324,9 @@ function advancedRows(
           Make a new join code
         </Button>
       ),
-    },
-  ];
+    });
+  }
+  return rows;
 }
 
 function healthSection({
@@ -367,6 +373,7 @@ function accessRows(
   organization: string,
   access: NonNullable<SpaceSettingsViewProps["access"]>,
   limitLineEnd: ReactNode,
+  onlyOpen: boolean,
 ): SpaceSetting[] {
   const descriptions = {
     Open: `anyone in ${organization} can find and join it`,
@@ -377,6 +384,7 @@ function accessRows(
   return [
     {
       id: "visibility",
+      saved: access.saved,
       label: "Who can find the space",
       value: `${access.visibility}${separator}${descriptions[access.visibility]}.`,
       hint: access.privateLimit && (
@@ -388,6 +396,8 @@ function accessRows(
       ),
       edit: save && {
         label: "Edit who can find the space",
+        error: access.error,
+        pending: access.pending,
         field: {
           kind: "cards",
           label: "Who can find the space",
@@ -398,17 +408,22 @@ function accessRows(
               value: "Private",
               icon: LockKeyhole,
               description: descriptions.Private,
-              disabled: Boolean(access.privateLimit),
+              disabled: onlyOpen || Boolean(access.privateLimit),
             },
           ],
         },
         onSave: (value) =>
-          value === "Open" || (value === "Private" && !access.privateLimit)
+          value === "Open" ||
+          (value === "Private" && !onlyOpen && !access.privateLimit)
             ? save(value)
             : access.privateLimit?.line,
       },
     },
-    ...(access.rows ?? []),
+    ...(access.rows ?? []).map((row) =>
+      onlyOpen
+        ? { ...row, edit: undefined, action: undefined, reset: undefined }
+        : row,
+    ),
   ];
 }
 
@@ -416,11 +431,13 @@ function Editor({
   edit,
   cancel,
   confirmNotice,
+  saveRef,
   locked = false,
 }: {
   edit: NonNullable<SpaceSetting["edit"]>;
   cancel: () => void;
   confirmNotice?: ReactNode;
+  saveRef?: RefObject<HTMLButtonElement | null>;
   locked?: boolean;
 }) {
   const { field, onSave, verb = "Save", pending = false } = edit;
@@ -537,6 +554,7 @@ function Editor({
       {field.initial === "Open" && value === "Private" && confirmNotice}
       <div className={css.actions}>
         <Button
+          ref={saveRef}
           variant="primary"
           size="page-action"
           type="submit"
@@ -581,6 +599,8 @@ function Section({
   editable,
   locked = false,
   visibilityConfirmNotice,
+  visibilityRow,
+  visibilitySave,
   hideHeading = false,
 }: {
   section: SpaceSettingsSection;
@@ -589,6 +609,8 @@ function Section({
   editable: boolean;
   locked?: boolean;
   visibilityConfirmNotice?: ReactNode;
+  visibilityRow?: RefObject<HTMLDivElement | null>;
+  visibilitySave?: RefObject<HTMLButtonElement | null>;
   hideHeading?: boolean;
 }) {
   const resetAction = editable &&
@@ -614,6 +636,8 @@ function Section({
         {section.rows.map((row) => (
           <Fragment key={row.id}>
             <SettingsRow
+              ref={row.id === "visibility" ? visibilityRow : undefined}
+              tabIndex={row.id === "visibility" ? -1 : undefined}
               variant="profile"
               label={row.label}
               value={row.value}
@@ -664,6 +688,7 @@ function Section({
               <Editor
                 key={editorKey(row.id, row.edit)}
                 edit={row.edit}
+                saveRef={row.id === "visibility" ? visibilitySave : undefined}
                 cancel={() => {
                   onEdit();
                 }}
@@ -732,6 +757,29 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   );
   const indexRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<PhoneSection | undefined>(undefined);
+  const visibilityRow = useRef<HTMLDivElement>(null);
+  const visibilitySave = useRef<HTMLButtonElement>(null);
+  const visibilityConfirming = props.confirmation?.kind === "visibility";
+  const wasConfirming = useRef(false);
+  const visibilitySaved = props.access?.saved;
+  useLayoutEffect(() => {
+    const dismissed = wasConfirming.current && !visibilityConfirming;
+    wasConfirming.current = visibilityConfirming;
+    const target =
+      dismissed && props.edit === "visibility"
+        ? visibilitySave.current
+        : visibilitySaved && props.edit !== "visibility"
+          ? visibilityRow.current
+          : null;
+    if (!target) return;
+    // Let the confirmation release its focus scope before focusing the setting.
+    const frame = requestAnimationFrame(() => {
+      target.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [visibilityConfirming, visibilitySaved, props.edit]);
   useLayoutEffect(() => {
     if (!props.phone || phoneSection !== undefined || !returnFocus.current)
       return;
@@ -773,17 +821,24 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
       />
     );
   }
-  const editable =
+  const readyToWrite =
     props.state === "ready" &&
     !props.notice &&
-    !props.archive &&
     Boolean(navigation.permissions?.has("write_content"));
-  const mayChangeArchive =
-    props.state === "ready" &&
-    !props.notice &&
-    !!navigation.permissions?.has("write_content");
+  const mayChangeArchive = readyToWrite && !props.held;
+  const editable = mayChangeArchive && !props.archive;
+  const mayOpenHeld =
+    readyToWrite &&
+    !props.archive &&
+    !props.personal &&
+    props.held === true &&
+    props.access?.visibility === "Private";
   const confirmation =
-    mayChangeArchive && (editable || props.confirmation?.kind === "danger")
+    editable ||
+    (mayChangeArchive && props.confirmation?.kind === "danger") ||
+    (mayOpenHeld &&
+      props.confirmation?.kind === "visibility" &&
+      props.confirmation.value === "Open")
       ? props.confirmation
       : undefined;
   const generalRows = props.general.filter(
@@ -793,7 +848,12 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   );
   const accessList =
     !props.personal && props.access
-      ? accessRows(props.organization, props.access, props.limitLineEnd)
+      ? accessRows(
+          props.organization,
+          props.access,
+          props.limitLineEnd,
+          mayOpenHeld,
+        )
       : undefined;
   const dangerRows = props.danger.map((row) =>
     row.id === "delete" && !props.archive
@@ -815,8 +875,9 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   );
   const confirmationPresentation = (dialog: ConfirmDialogProps) =>
     props.phone ? "full" : dialog.presentation;
-  const confirmationPending =
-    confirmation?.kind === "action" && Boolean(confirmation.pending);
+  const actionConfirmation =
+    confirmation?.kind === "danger" ? undefined : confirmation;
+  const confirmationPending = Boolean(actionConfirmation?.pending);
   const locked = Boolean(props.pending) || editPending || confirmationPending;
   const sections: readonly {
     id: Exclude<PhoneSection, "advanced">;
@@ -841,7 +902,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
               icon: Shield,
               rows: accessList,
             },
-            editable,
+            editable: editable || mayOpenHeld,
           },
         ]
       : []),
@@ -991,6 +1052,8 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                     editable={activePhone.editable}
                     locked={locked}
                     visibilityConfirmNotice={props.visibilityConfirmNotice}
+                    visibilityRow={visibilityRow}
+                    visibilitySave={visibilitySave}
                     hideHeading
                   />
                 </div>
@@ -1026,6 +1089,8 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                   editable={editable}
                   locked={locked}
                   visibilityConfirmNotice={props.visibilityConfirmNotice}
+                  visibilityRow={visibilityRow}
+                  visibilitySave={visibilitySave}
                 />
               ))}
             {(props.advanced || filled(props.spaceAdvancedSettings)) && (
@@ -1076,50 +1141,51 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
             />
           )}
         </ConfirmDialogPresence>
-        {confirmation?.kind === "action" && (
+        {actionConfirmation && (
           <ActionDialog
-            title={confirmation.title}
+            title={actionConfirmation.title}
             backLabel="Back to space settings"
-            description={confirmation.description}
+            description={actionConfirmation.description}
             phone={props.phone}
             full
             onClose={() => {
-              if (!confirmation.pending) props.onCloseConfirmation();
+              if (!actionConfirmation.pending) props.onCloseConfirmation();
             }}
             actions={
               <>
                 <Button
                   size="page-action"
-                  disabled={confirmation.pending}
+                  disabled={actionConfirmation.pending}
                   onClick={props.onCloseConfirmation}
                 >
-                  {confirmation.cancelLabel ?? "Keep it as it is"}
+                  {actionConfirmation.cancelLabel ?? "Keep it as it is"}
                 </Button>
                 <Button
                   variant="primary"
                   size="page-action"
-                  loading={confirmation.pending}
-                  loadingLabel={confirmation.label}
+                  loading={actionConfirmation.pending}
+                  loadingLabel={actionConfirmation.label}
                   onClick={() => {
-                    if (!confirmation.pending) confirmation.onConfirm();
+                    if (!actionConfirmation.pending)
+                      actionConfirmation.onConfirm();
                   }}
                 >
-                  {confirmation.label}
+                  {actionConfirmation.label}
                 </Button>
               </>
             }
           >
-            {(confirmation.error || confirmation.children) && (
+            {(actionConfirmation.error || actionConfirmation.children) && (
               <div
                 className={css.confirmationBody}
-                data-follows={confirmation.description ? "" : undefined}
+                data-follows={actionConfirmation.description ? "" : undefined}
               >
-                {confirmation.error && (
+                {actionConfirmation.error && (
                   <Notice tone="danger" role="alert">
-                    {confirmation.error}
+                    {actionConfirmation.error}
                   </Notice>
                 )}
-                {confirmation.children}
+                {actionConfirmation.children}
               </div>
             )}
           </ActionDialog>

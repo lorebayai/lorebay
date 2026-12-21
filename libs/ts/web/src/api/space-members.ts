@@ -139,7 +139,7 @@ export const addMember = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/members",
   input: scope.extend({
     person: z.string(),
-    role: spaceRole,
+    role: spaceRole.optional(),
   }),
   answer: memberWriteAnswer,
   surface: "web_api",

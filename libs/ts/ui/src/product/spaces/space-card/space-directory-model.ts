@@ -35,6 +35,7 @@ export interface DirectorySpace {
   visibility: "Open" | "Private";
   archived?: { by: string; date: string };
   joined: boolean;
+  joinable?: boolean;
   people?: number;
   agents?: number;
   faces?: readonly string[];

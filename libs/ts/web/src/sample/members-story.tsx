@@ -364,6 +364,7 @@ function MembersScenario({
   const canAdd =
     !personal &&
     (lead || (readerRole === "Contributor" && state === "delegated-add"));
+  const defaultRole = "Contributor";
   const addRoles: readonly SpaceRole[] = owner
     ? roles
     : lead
@@ -1640,6 +1641,7 @@ function MembersScenario({
                 ? {
                     candidates: people,
                     availableRoles: addRoles,
+                    defaultRole,
                     searchLabel: asServed ? "Name or username" : undefined,
                     initialName:
                       state === "add" || state === "delegated-add"
@@ -1695,7 +1697,8 @@ function MembersScenario({
               setDialog(next);
             }}
             onRole={changeRole}
-            onAdd={(person, role) => {
+            onAdd={(person, chosenRole) => {
+              const role = chosenRole ?? defaultRole;
               if (
                 !writable ||
                 !canAdd ||
