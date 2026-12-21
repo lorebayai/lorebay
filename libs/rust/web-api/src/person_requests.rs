@@ -141,6 +141,8 @@ pub(crate) struct ListQuery {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RejectRequest {
     #[serde(default)]
+    quote: Option<String>,
+    #[serde(default)]
     #[schema(required = true)]
     hash: String,
     #[serde(default, deserialize_with = "present_string")]
@@ -1488,7 +1490,7 @@ impl From<anyhow::Error> for ApproveExit {
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "knowledge.proposal_changed; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1510,7 +1512,6 @@ pub(crate) async fn decline<S: WebApiState>(
     let rejection = request.rejection()?;
     let space = if key.is_some() {
         let space = read_space(state.library(), &caller, &path.space).await?;
-        caller.person()?;
         space.id
     } else {
         path.space.clone()
@@ -2048,6 +2049,10 @@ impl RejectRequest {
             .transpose()
             .map_err(|_| PersonRequestError::InvalidDuplicateOf)?;
         PersonRequestRejection::new(self.hash.clone(), reason, duplicate, self.text.clone())
+            .map(|mut rejection| {
+                rejection.quote = self.quote.clone();
+                rejection
+            })
             .map_err(ApiProblem::from)
     }
 }

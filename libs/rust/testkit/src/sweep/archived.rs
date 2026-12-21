@@ -83,6 +83,7 @@ const AGENT_WRITES: &[&str] = &[
     "get_space",
     "accept_task",
     "decline_task",
+    "decline_knowledge",
     "verify_task",
     "add_checkpoint",
     "ask_approval",
@@ -295,6 +296,12 @@ async fn refused_decisions(
     for (operation, action, request, body) in [
         ("ApproveRequest", "approve", approval, json!({})),
         ("DeclineRequest", "decline", approval, json!({})),
+        (
+            "NotMeRequest",
+            "not-me",
+            person_request,
+            json!({"decision":"01900000-0000-7000-8000-000000000001"}),
+        ),
         (
             "AnswerRequest",
             "answer",
@@ -749,7 +756,8 @@ macro_rules! __archived_write_cases {
             RecordSpaceContextDelivery => Refused(Case("archived_RecordSpaceContextDelivery")); held,
             RefuseAgentFile => Refused(Library("agent_file_stores archive scenario")),
             RegisterAgentFile => Refused(Case("archived_upload_file")),
-            RejectPersonRequest => Refused(Case("archived_RejectPersonRequest")),
+            NotMeRequest => Refused(Case("archived_NotMeRequest")); held,
+            RejectPersonRequest => Refused(Case("archived_RejectPersonRequest")); held,
             RemoveAgent => Refused(Case("archived_RemoveAgent")),
             RemoveComment => Allowed(Case("archived_RemoveComment")); held,
             RemoveMember => Refused(Case("archived_RemoveMember")); held,

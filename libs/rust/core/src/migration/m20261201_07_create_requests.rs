@@ -39,6 +39,7 @@ impl MigrationTrait for Migration {
             ))
             .await?;
         manager.create_table(knowledge_proposal()).await?;
+        create_request_relay(manager).await?;
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
         manager.create_table(rotation()).await?;
@@ -367,6 +368,13 @@ fn knowledge_proposal() -> TableCreateStatement {
 }
 
 fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
+    table.index(
+        Index::create()
+            .name("space_knowledge_proposal_tenant_id_id_key")
+            .unique()
+            .col(SpaceKnowledgeProposal::TenantId)
+            .col(SpaceKnowledgeProposal::Id),
+    );
     table
         .check((
             "space_knowledge_proposal_new_path_check",
@@ -730,7 +738,7 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpacePersonRequest::DecidedChannel))
         .check((
             "space_person_request_decided_channel_check",
-            Expr::col(SpacePersonRequest::DecidedChannel).is_in(["web", "cli"]),
+            Expr::col(SpacePersonRequest::DecidedChannel).is_in(["web", "cli", "relay"]),
         ))
         .col(text_null(SpacePersonRequest::ResolutionDecision))
         .check((
@@ -1366,4 +1374,118 @@ fn knowledge_proposal_state() -> Cond {
                 )
                 .add(Expr::col(SpaceKnowledgeProposal::DecidedAt).is_not_null()),
         )
+}
+
+fn request_relay() -> TableCreateStatement {
+    use SpaceRequestRelay as R;
+    let mut table = Table::create()
+        .table(R::Table)
+        .col(uuid(R::Id).primary_key())
+        .col(uuid(R::TenantId))
+        .col(uuid(R::SpaceId))
+        .col(uuid(R::RequestId))
+        .col(uuid(R::ProposalId))
+        .col(text(R::Operation))
+        .col(uuid(R::PersonId))
+        .col(uuid(R::AgentId))
+        .col(uuid(R::SignInId))
+        .col(text(R::ToolName))
+        .col(text_null(R::ToolVersion))
+        .col(text_null(R::VendorCode))
+        .col(text(R::VendorName))
+        .col(text(R::VendorStrength))
+        .col(boolean(R::ViaChat))
+        .col(text(R::Quote))
+        .col(uuid_null(R::VoidedBy))
+        .col(timestamp_with_time_zone_null(R::VoidedAt))
+        .col(timestamp_with_time_zone(R::CreatedAt))
+        .col(timestamp_with_time_zone(R::UpdatedAt))
+        .index(
+            Index::create()
+                .name("space_request_relay_tenant_id_id_key")
+                .unique()
+                .col(R::TenantId)
+                .col(R::Id),
+        )
+        .check((
+            "space_request_relay_operation_check",
+            Expr::col(R::Operation).is_in(["decline_knowledge"]),
+        ))
+        .check((
+            "space_request_relay_vendor_strength_check",
+            Expr::col(R::VendorStrength).is_in(["verified", "declared", "self_described"]),
+        ))
+        .check((
+            "space_request_relay_quote_check",
+            length(R::Quote).between(1, 20000),
+        ))
+        .check((
+            "space_request_relay_voided_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(R::VoidedBy).is_null())
+                        .add(Expr::col(R::VoidedAt).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(R::VoidedBy).is_not_null())
+                        .add(Expr::col(R::VoidedAt).is_not_null()),
+                ),
+        ))
+        .to_owned();
+    request_relay_foreign_keys(&mut table);
+    table
+}
+
+fn request_relay_foreign_keys(table: &mut TableCreateStatement) {
+    use SpaceRequestRelay as R;
+    table
+        .foreign_key(&mut composite_fk(
+            "space_request_relay_tenant_id_space_id_fkey",
+            R::Table,
+            (R::TenantId, R::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_relay_tenant_id_request_id_fkey",
+            R::Table,
+            (R::TenantId, R::RequestId),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_relay_tenant_id_proposal_id_fkey",
+            R::Table,
+            (R::TenantId, R::ProposalId),
+            SpaceKnowledgeProposal::Table,
+            (SpaceKnowledgeProposal::TenantId, SpaceKnowledgeProposal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_relay_tenant_id_person_id_fkey",
+            R::Table,
+            (R::TenantId, R::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_relay_tenant_id_voided_by_fkey",
+            R::Table,
+            (R::TenantId, R::VoidedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
+}
+
+async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.create_table(request_relay()).await?;
+    manager
+        .create_index(index(
+            "space_request_relay_request_id_idx",
+            SpaceRequestRelay::Table,
+            [SpaceRequestRelay::RequestId],
+        ))
+        .await?;
+    Ok(())
 }

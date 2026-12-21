@@ -362,6 +362,7 @@ async fn read_notifications_on<C: ConnectionTrait + Sync>(
     if !open.is_empty()
         && let Some(person_id) = r.person_id
     {
+        let relay_spaces = relaying_request_spaces(conn, r, &open).await?;
         let agent_ids: Vec<_> = open
             .values()
             .filter_map(|facts| facts.asker_agent_id)
@@ -371,14 +372,42 @@ async fn read_notifications_on<C: ConnectionTrait + Sync>(
             let Some(decision) = dec.remove(&candidate_id) else {
                 continue;
             };
-            if let Some(current) = map_request_current(facts, decision, &extra, &vendors, person_id)
-            {
+            if let Some(current) = map_request_current(
+                facts,
+                decision,
+                &extra,
+                &vendors,
+                (person_id, &relay_spaces),
+            ) {
                 out.insert(candidate_id, current);
             }
         }
     }
     out.extend(map_decisions(dec, &extra));
     Ok(out)
+}
+
+async fn relaying_request_spaces(
+    conn: &impl ConnectionTrait,
+    reader: &NotificationReader,
+    requests: &HashMap<Uuid, RequestNotificationFacts>,
+) -> Result<HashSet<Uuid>> {
+    let spaces: Vec<_> = requests
+        .values()
+        .filter(|facts| facts.relayable)
+        .filter_map(|facts| facts.space_id)
+        .collect();
+    let Some((tenant, person)) = reader
+        .tenant_id
+        .zip(reader.person_id)
+        .filter(|_| !spaces.is_empty())
+    else {
+        return Ok(HashSet::new());
+    };
+    let agents =
+        lorebay_auth::relaying_agents_in(conn, tenant, person, lorebay_types::now_millis()?)
+            .await?;
+    Ok(lorebay_core::relaying_agent_spaces_in(conn, tenant, person, &agents, &spaces).await?)
 }
 
 async fn prepare_requests_on<C: ConnectionTrait + Sync>(
@@ -463,7 +492,7 @@ fn map_request_current(
     decision: NotificationReadDecision,
     extra: &BTreeMap<Uuid, String>,
     vendors: &BTreeMap<Uuid, String>,
-    reader_person_id: Uuid,
+    (reader_person_id, relay_spaces): (Uuid, &HashSet<Uuid>),
 ) -> Option<CurrentNotification> {
     let NotificationReadDecision::Ready {
         mut names,
@@ -491,7 +520,7 @@ fn map_request_current(
         blocking_since: facts.blocking_since,
         waiting_since: facts.waiting_since,
         link,
-        has_chat: false, // TODO(#600): set has_chat once the reader's agent can relay
+        has_chat: facts.relayable && facts.space_id.is_some_and(|id| relay_spaces.contains(&id)),
         passed_from: facts.passed_from,
     };
     Some(CurrentNotification::Ready(

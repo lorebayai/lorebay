@@ -195,3 +195,25 @@ fn display_name() -> Value {
     json!({"type":["string", "null"], "minLength":1, "maxLength":KNOWLEDGE_NAME_MAX_CHARACTERS,
         "description":"Display name override. Null clears the override."})
 }
+
+pub(super) fn decline_knowledge() -> (ToolName, Tool) {
+    with_request_card(tool(
+        ToolName::DeclineKnowledge,
+        "Record your person's own decline of a Knowledge proposal in their name, with their exact words in quote. Never use this for your own judgment. Read the proposal and send its current hash.",
+        json!({"space_id":space_id(), "proposal_id":{"type":"string","format":"uuid"},
+            "hash":{"type":"string"}, "reason":{"type":"string","enum":["duplicate","not_true","wrong_place","not_needed"]},
+            "duplicate_of":{"type":"string"}, "text":{"type":"string"}, "quote":{"type":"string"}}),
+        &["space_id", "proposal_id", "hash"],
+        false,
+    ))
+}
+
+pub(super) fn not_me_request() -> (ToolName, Tool) {
+    with_request_card(tool(
+        ToolName::NotMeRequest,
+        "Take back a decision recorded in your person's name, on their word. Send the exact decision ID and their words in quote. The request reopens for them to decide.",
+        json!({"request_id":request_id(), "decision":{"type":"string","format":"uuid"}, "quote":{"type":"string"}}),
+        &["request_id", "decision"],
+        false,
+    ))
+}

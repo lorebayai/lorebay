@@ -41,6 +41,8 @@ pub enum RequestNotificationRead {
 /// Facts of one open request waiting on a reader.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RequestNotificationFacts {
+    pub space_id: Option<Uuid>,
+    pub relayable: bool,
     pub asker_agent_id: Option<Uuid>,
     pub asker_person_id: Uuid,
     pub kind: String,
@@ -388,6 +390,8 @@ fn build_open_facts(
         1
     };
     Some(RequestNotificationFacts {
+        space_id: row.space_id,
+        relayable: row.kind == "knowledge" && row.space_id.is_some(),
         asker_agent_id: row.requester_agent_id,
         asker_person_id: row.requested_by,
         kind: row.kind.clone(),
@@ -454,4 +458,42 @@ fn unique_ids(ids: &[Uuid]) -> Vec<Uuid> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+/// Returns the spaces in which the person's live agents may relay a decision.
+pub async fn relaying_agent_spaces_in(
+    connection: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    person_id: Uuid,
+    agents: &[Uuid],
+    spaces: &[Uuid],
+) -> Result<HashSet<Uuid>, DbErr> {
+    let repository = crate::repository::MemberRepository::builder()
+        .connection(connection)
+        .build();
+    let mut result = HashSet::new();
+    for chunk in spaces.chunks(READ_BATCH) {
+        let sponsors: HashSet<_> = repository
+            .active_sponsors_in_spaces(chunk, &[person_id])
+            .await?
+            .into_iter()
+            .filter(|row| row.tenant_id == tenant_id && row.role != "viewer")
+            .map(|row| row.space_id)
+            .collect();
+        for agents in agents.chunks(READ_BATCH) {
+            result.extend(
+                repository
+                    .active_for_agents(chunk, agents)
+                    .await?
+                    .into_iter()
+                    .filter(|row| {
+                        row.tenant_id == tenant_id
+                            && row.role != "viewer"
+                            && sponsors.contains(&row.space_id)
+                    })
+                    .map(|row| row.space_id),
+            );
+        }
+    }
+    Ok(result)
 }

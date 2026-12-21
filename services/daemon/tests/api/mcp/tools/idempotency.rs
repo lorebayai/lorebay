@@ -73,6 +73,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     .await;
     assert_eq!(revised["proposals"][0]["revision"], 2);
     assert_withdraw_replay(&server, &agent, &request).await;
+    assert_relay_replays(&server, &person, &agent).await;
     let finished = resend(
         &server,
         &agent,
@@ -105,7 +106,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     )
     .await;
     let requests = requests["items"].as_array().unwrap();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
     assert_eq!(
         requests
             .iter()
@@ -124,6 +125,27 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     let outline = tasks::outline(&server, &person, task["key"].as_str().unwrap()).await;
     assert_eq!(outline.as_array().unwrap().len(), 1);
     server.stop().await;
+}
+
+async fn assert_relay_replays(server: &Server, person: &Value, agent: &Value) {
+    let pending =
+        person_requests::submit(server, person, person_requests::creation("Relay replay")).await;
+    let declined = resend(
+        server,
+        agent,
+        "decline_knowledge",
+        json!({
+            "space_id":server.space_id(), "proposal_id":pending["proposals"][0]["id"],
+            "hash":pending["proposals"][0]["hash"], "quote":"Decline this change."
+        }),
+    )
+    .await;
+    assert_eq!(declined["state"], "resolved");
+    let declined = person_requests::read(server, person, pending["id"].as_str().unwrap()).await;
+    let reopened = resend(server, agent, "not_me_request", json!({"request_id":pending["id"],
+        "decision":declined["resolution"]["not_me"]["decision"], "quote":"That was not my decision."
+    })).await;
+    assert_eq!(reopened["state"], "open");
 }
 
 async fn assert_withdraw_replay(server: &Server, agent: &Value, request: &Value) {

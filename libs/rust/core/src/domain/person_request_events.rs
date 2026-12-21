@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::entity::space_person_request::Model;
 use crate::events::{
-    EventKind, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_CREATED, REQUEST_STALE,
-    REQUEST_WAITS_ON_AFTER,
+    EventKind, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_CREATED, REQUEST_DECISION_VOIDED,
+    REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
 };
 
 pub(super) fn request_event_metadata(
@@ -15,11 +15,20 @@ pub(super) fn request_event_metadata(
 ) -> BTreeMap<String, Value> {
     let (before, after) = if kind == REQUEST_CREATED {
         (None, parent.waits_on)
+    } else if kind == REQUEST_DECISION_VOIDED {
+        (
+            (parent.status == "pending")
+                .then_some(parent.waits_on)
+                .flatten(),
+            parent.waits_on,
+        )
     } else {
         (parent.waits_on, None)
     };
     let (before_state, after_state) = if kind == REQUEST_CREATED {
         ("", "pending")
+    } else if kind == REQUEST_DECISION_VOIDED {
+        (parent.status.as_str(), "pending")
     } else if kind == REQUEST_STALE {
         ("pending", "stale")
     } else {

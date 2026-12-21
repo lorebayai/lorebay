@@ -12,7 +12,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::agent_names::agent_names;
+use super::agent_names::{agent_name, agent_names};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -31,7 +31,8 @@ use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version, space_person_request,
-    space_request_assignment as assignment, space_request_hold, space_task, space_task_verdict,
+    space_request_assignment as assignment, space_request_hold, space_request_relay as relay,
+    space_task, space_task_verdict,
 };
 use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
@@ -149,9 +150,35 @@ pub struct RequestResolution {
     pub version: i64,
     pub bound: DecisionBound,
     #[schema(required = true)]
-    pub relay: Option<Value>,
+    pub relay: Option<RequestRelay>,
     #[schema(required = true)]
-    pub not_me: Option<Value>,
+    pub not_me: Option<super::NotMe>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct RequestRelay {
+    pub agent: PersonRequestPerson,
+    pub sponsor: PersonRequestPerson,
+    pub vendor: crate::RelayVendor,
+    pub sign_in: RelaySignInRef,
+    pub quote: String,
+    #[schema(required = true)]
+    pub mapped_option: Option<String>,
+    #[schema(required = true)]
+    pub attribution: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct RelaySignInRef {
+    pub id: String,
+    pub tool: RelayTool,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct RelayTool {
+    pub name: String,
+    #[schema(required = true)]
+    pub version: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -499,6 +526,7 @@ pub(super) async fn project_requests_at(
     let (children, assignments, approvals, versions, duplicates) =
         projection_history(handle, rows, &ids).await?;
     let (verdicts, decline_tasks) = result_verdicts(handle, rows).await?;
+    let (relays, not_me) = projection_relays(handle, tenant, caller, rows).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     people.extend(
         rows.iter()
@@ -507,12 +535,15 @@ pub(super) async fn project_requests_at(
             .chain(verdicts.values().map(|verdict| verdict.decided_by))
             .map(|id| id.to_string()),
     );
+    people.extend(relays.values().map(|relay| relay.person_id.to_string()));
     let names = people_names(handle.transaction(), tenant, &people).await?;
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
     let agents = request_agents(handle, tenant, rows).await?;
     let vendor_marks = join_vendor_marks(handle, state, tenant, rows, now).await?;
     let projection = RequestProjection {
+        relays: &relays,
+        not_me: &not_me,
         kinds: &state.settings().request_kinds,
         holds: &holds,
         picks: &picks,
@@ -536,6 +567,52 @@ pub(super) async fn project_requests_at(
         mode,
     };
     rows.iter().map(|row| projection.parent(row)).collect()
+}
+
+type RelayedRequests = (
+    HashMap<Uuid, relay::Model>,
+    HashMap<super::DecisionTarget, super::NotMeRead>,
+);
+
+async fn projection_relays(
+    handle: OperationHandle<'_>,
+    tenant: &str,
+    caller: Option<&Caller>,
+    rows: &[space_person_request::Model],
+) -> Result<RelayedRequests, PersonRequestError> {
+    let relay_ids: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "knowledge" && row.status == "resolved")
+        .filter_map(|row| row.decision_id)
+        .collect();
+    let relays: HashMap<_, _> = crate::repository::RequestRelayRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_ids(&relay_ids)
+        .await?
+        .into_iter()
+        .map(|relay| (relay.id, relay))
+        .collect();
+    let not_me = if let Some(reader) = caller.filter(|caller| !caller.is_agent()) {
+        let targets: Vec<_> = relays
+            .values()
+            .filter(|relay| Some(relay.person_id) == stored_id(reader.person_id()))
+            .map(|relay| super::DecisionTarget::Request {
+                request_id: relay.request_id,
+                decision_id: relay.id,
+            })
+            .collect();
+        super::read_not_me_states(
+            handle.transaction(),
+            stored_id(tenant).ok_or(PersonRequestError::NotFound)?,
+            stored_id(reader.person_id()).ok_or(PersonRequestError::NotFound)?,
+            &targets,
+        )
+        .await?
+    } else {
+        HashMap::new()
+    };
+    Ok((relays, not_me))
 }
 
 async fn project_picks(
@@ -638,6 +715,8 @@ fn projection_people(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RequestProjection<'a> {
+    relays: &'a HashMap<Uuid, relay::Model>,
+    not_me: &'a HashMap<super::DecisionTarget, super::NotMeRead>,
     kinds: &'a crate::RequestKinds,
     holds: &'a [space_request_hold::Model],
     picks: &'a HashMap<Uuid, EffectivePick>,
@@ -966,7 +1045,32 @@ impl RequestProjection<'_> {
             (None, Some((_, outcome))) => outcome,
             (None, None) => decision_outcome(row),
         };
-        let bound = if row.kind == "agent_join" {
+        Ok(Some(RequestResolution {
+            by: person(self.names, by)?,
+            resolved_at: ApiTime(at.with_timezone(&Utc)),
+            channel: self.relay_channel(row)?,
+            decision: decision.to_owned(),
+            outcome,
+            version: row.target_version,
+            bound: self.resolution_bound(row),
+            relay: self.relay(row)?,
+            not_me: row
+                .decision_id
+                .and_then(|id| {
+                    self.not_me.get(&super::DecisionTarget::Request {
+                        request_id: row.id,
+                        decision_id: id,
+                    })
+                })
+                .and_then(|state| match state {
+                    super::NotMeRead::State(state) => Some(state.clone()),
+                    _ => None,
+                }),
+        }))
+    }
+
+    fn resolution_bound(&self, row: &space_person_request::Model) -> DecisionBound {
+        if row.kind == "agent_join" {
             agent_bound(row)
         } else if row.kind == "result" {
             row.from_task_id.and_then(|id| self.tasks.get(&id)).map_or(
@@ -982,17 +1086,58 @@ impl RequestProjection<'_> {
             DecisionBound::Version {
                 version: row.target_version,
             }
+        }
+    }
+
+    fn relay_channel(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<String, PersonRequestError> {
+        let Some(relay) = row.decision_id.and_then(|id| self.relays.get(&id)) else {
+            return Ok(decision_channel(row));
         };
-        Ok(Some(RequestResolution {
-            by: person(self.names, by)?,
-            resolved_at: ApiTime(at.with_timezone(&Utc)),
-            channel: decision_channel(row),
-            decision: decision.to_owned(),
-            outcome,
-            version: row.target_version,
-            bound,
-            relay: None,
-            not_me: None,
+        let agent = agent_name(self.agents, relay.agent_id)?;
+        Ok(format!(
+            "{}relayed by {agent} ({})",
+            if relay.via_chat { "in chat, " } else { "" },
+            relay.vendor_name
+        ))
+    }
+
+    fn relay(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<Option<RequestRelay>, PersonRequestError> {
+        let Some(relay) = row.decision_id.and_then(|id| self.relays.get(&id)) else {
+            return Ok(None);
+        };
+        let name = agent_name(self.agents, relay.agent_id)?;
+        Ok(Some(RequestRelay {
+            agent: PersonRequestPerson {
+                id: relay.agent_id.to_string(),
+                name: name.clone(),
+            },
+            sponsor: person(self.names, relay.person_id)?,
+            vendor: crate::RelayVendor {
+                code: relay.vendor_code.clone(),
+                name: relay.vendor_name.clone(),
+                strength: relay.vendor_strength.clone(),
+            },
+            sign_in: RelaySignInRef {
+                id: relay.sign_in_id.to_string(),
+                tool: RelayTool {
+                    name: relay.tool_name.clone(),
+                    version: relay.tool_version.clone(),
+                },
+            },
+            quote: relay.quote.clone(),
+            mapped_option: None,
+            attribution: (row.requester_agent_id == Some(relay.agent_id)).then(|| {
+                format!(
+                    "relayed by {name}, which raised {}",
+                    format_key(KeyKind::Request, row.number.unwrap_or_default())
+                )
+            }),
         }))
     }
 
@@ -1436,7 +1581,6 @@ fn format_vendor_mark(mark: &AgentVendorMark) -> String {
     }
 }
 
-// A Knowledge request resolves on its last proposal's decision, which only the proposal stores.
 fn knowledge_resolution(
     row: &space_person_request::Model,
     proposals: &[KnowledgeProposal],

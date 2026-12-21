@@ -25,7 +25,7 @@ use crate::AuthState;
 use crate::caller::bearer;
 use crate::domain::access::{
     AccessError, PersonSignIn, read_caller_in_transaction, refresh_caller_in_transaction,
-    request_audience_in_transaction,
+    request_audience_in_transaction, verified_agent_sign_in,
 };
 use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
@@ -463,6 +463,39 @@ impl CallerResolver for SignInResolver {
                 }
             }
             Ok(false)
+        })
+    }
+
+    fn relay_sign_in_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Option<lorebay_core::RelaySignIn>>> {
+        Box::pin(async move {
+            match verified_agent_sign_in(
+                transaction,
+                caller,
+                self.clock.as_ref(),
+                &self.agent_timers,
+                &self.server_words,
+            )
+            .await
+            {
+                Ok(row) => Ok(Some(lorebay_core::RelaySignIn {
+                    posts: row.posts,
+                    tool_name: row.tool_name,
+                    tool_version: row.software_version,
+                    vendor: lorebay_core::RelayVendor {
+                        code: row.vendor_code,
+                        name: row.vendor_name,
+                        strength: row.vendor_strength,
+                    },
+                })),
+                Err(error) => match error.downcast::<AccessError>() {
+                    Ok(error) => map_verification_refusal(error),
+                    Err(error) => Err(error),
+                },
+            }
         })
     }
 

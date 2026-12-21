@@ -1,0 +1,93 @@
+use sea_orm::sea_query::LockType;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    IntoActiveModel, QueryFilter, QuerySelect, QueryTrait, Set,
+};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::member::reader_active_spaces;
+use crate::domain::stored::stored_time;
+use crate::entity::space_person_request as request;
+use crate::entity::space_request_relay::{ActiveModel, Column, Entity, Model};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RequestRelayRepository<'a, C> {
+    pub connection: &'a C,
+}
+
+impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
+    pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
+        model.insert(self.connection).await
+    }
+
+    pub async fn peek(&self, request: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id)
+            .filter(Column::RequestId.eq(request))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn locked(&self, request: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(id).filter(Column::RequestId.eq(request));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Update);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
+    pub async fn for_reader(
+        &self,
+        reader: Uuid,
+        targets: &[(Uuid, Uuid)],
+    ) -> Result<Vec<Model>, DbErr> {
+        let visible = request::Entity::find()
+            .select_only()
+            .column(request::Column::Id)
+            .filter(request::Column::SpaceId.in_subquery(reader_active_spaces(reader)))
+            .into_query();
+        let mut rows = Vec::new();
+        for chunk in targets.chunks(super::RESULT_BATCH) {
+            let mut exact = Condition::any();
+            for &(request, id) in chunk {
+                exact = exact.add(
+                    Condition::all()
+                        .add(Column::RequestId.eq(request))
+                        .add(Column::Id.eq(id)),
+                );
+            }
+            rows.extend(
+                Entity::find()
+                    .filter(exact)
+                    .filter(Column::RequestId.in_subquery(visible.clone()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
+    pub async fn void(&self, row: Model, person: Uuid, now: i64) -> Result<(), DbErr> {
+        let mut model = row.into_active_model();
+        let at = stored_time(now)?;
+        model.voided_by = Set(Some(person));
+        model.voided_at = Set(Some(at));
+        model.updated_at = Set(at);
+        model.update(self.connection).await?;
+        Ok(())
+    }
+}

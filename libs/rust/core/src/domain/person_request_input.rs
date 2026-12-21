@@ -180,6 +180,7 @@ impl TryFrom<&str> for DeclineReason {
 
 #[derive(Clone, Debug)]
 pub struct PersonRequestRejection {
+    pub quote: Option<String>,
     pub(super) hash: String,
     pub(super) reason: Option<DeclineReason>,
     pub(super) duplicate_of: Option<KnowledgeTarget>,
@@ -205,6 +206,7 @@ impl PersonRequestRejection {
             return Err(PersonRequestError::InvalidReason);
         }
         Ok(Self {
+            quote: None,
             hash,
             reason,
             duplicate_of,
@@ -284,6 +286,8 @@ pub enum PersonRequestError {
     ProposalChanged { proposal: Box<KnowledgeProposal> },
     #[error("Entry was removed.")]
     ProposalStale,
+    #[error("{0}")]
+    RelayNotAllowed(String),
     #[error("The request’s attached spaces changed while the operation was being planned")]
     StalePlan,
     #[error(transparent)]
@@ -309,6 +313,7 @@ impl PersonRequestError {
             Self::AlreadyStale(_) => "request.already_stale",
             Self::BrowserOnly => "caller.browser_only",
             Self::NotDecider(_) => "request.not_decider",
+            Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::TooManyCharacters { .. } | Self::Validation { .. } => "validation.failed",
             Self::VersionChanged(_) => "request.version_changed",
             Self::InvalidProposal => "validation.failed",

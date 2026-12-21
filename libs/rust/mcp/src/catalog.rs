@@ -25,6 +25,7 @@ pub(crate) enum ToolName {
     ChangeTask,
     ClaimTask,
     CreateTask,
+    DeclineKnowledge,
     DeclineTask,
     FinishTask,
     GetAgentFileUrl,
@@ -44,6 +45,7 @@ pub(crate) enum ToolName {
     ListPersonRequests,
     ListSpaces,
     ListTasks,
+    NotMeRequest,
     ProposeKnowledge,
     ProposePersonalContext,
     ReturnTask,
@@ -68,6 +70,8 @@ impl ToolName {
             Self::ClaimTask => "claim_task",
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
+            Self::DeclineKnowledge => "decline_knowledge",
+            Self::NotMeRequest => "not_me_request",
             Self::FinishTask => "finish_task",
             Self::GetAgentFileUrl => "get_file_url",
             Self::GetFile => "get_file",
@@ -131,7 +135,8 @@ pub(crate) fn tool_target(
             .map(str::to_owned)
     };
     match name {
-        ToolName::AskApproval
+        ToolName::DeclineKnowledge
+        | ToolName::AskApproval
         | ToolName::AskQuestion
         | ToolName::CreateTask
         | ToolName::GetPersonalContext
@@ -169,7 +174,10 @@ pub(crate) fn tool_target(
         ToolName::UploadAgentFile => arg("store_id")
             .map(|id| OwnedCallTarget::Object(TargetKind::File, id))
             .or_else(|| arg("task_id").map(|id| OwnedCallTarget::Object(TargetKind::Task, id))),
-        ToolName::GetPersonRequest | ToolName::RevisePersonRequest | ToolName::WithdrawRequest => {
+        ToolName::NotMeRequest
+        | ToolName::GetPersonRequest
+        | ToolName::RevisePersonRequest
+        | ToolName::WithdrawRequest => {
             arg("request_id").map(|id| OwnedCallTarget::Object(TargetKind::Request, id))
         }
         ToolName::ListPeople | ToolName::ListSpaces | ToolName::ListArrivals => {
@@ -229,6 +237,8 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::get_person_request(),
         knowledge::revise_person_request(),
         knowledge::withdraw_request(),
+        knowledge::decline_knowledge(),
+        knowledge::not_me_request(),
         knowledge::get_personal_context(),
         knowledge::set_personal_context(),
         knowledge::propose_personal_context(),

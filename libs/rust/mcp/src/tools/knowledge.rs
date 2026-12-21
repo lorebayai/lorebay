@@ -278,3 +278,104 @@ fn request_result(
     }
     Ok(CallToolResult::structured(content))
 }
+
+pub(super) async fn decline(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let space = arguments.id("space_id")?;
+    let proposal = arguments.id("proposal_id")?;
+    let reason = arguments
+        .optional_string("reason")
+        .as_deref()
+        .map(lorebay_core::DeclineReason::try_from)
+        .transpose()?;
+    let duplicate = arguments
+        .optional_string("duplicate_of")
+        .map(lorebay_core::KnowledgeTarget::from_reference)
+        .transpose()
+        .map_err(|_| lorebay_core::PersonRequestError::InvalidDuplicateOf)?;
+    let mut rejection = lorebay_core::PersonRequestRejection::new(
+        arguments.string("hash")?,
+        reason,
+        duplicate,
+        arguments.optional_string("text"),
+    )?;
+    rejection.quote = arguments.optional_string("quote");
+    let call = arguments.write_call(
+        caller,
+        WriteOperation::RejectPersonRequest,
+        CallTarget::Space(&space),
+    );
+    let written = write_once(state, call, async |write| {
+        let result =
+            lorebay_core::reject_person_request(write, caller, &space, &proposal, rejection)
+                .await?;
+        let id = record_id(&proposal)?;
+        Ok::<_, ToolError>((result, recorded(id)))
+    })
+    .await?;
+    let result = match written {
+        Written::First(result) => result,
+        Written::Repeated(outcome) => {
+            let (request, _) =
+                read_person_request_by_proposal_id(state, caller, &first_id(&outcome)?.to_string())
+                    .await?;
+            lorebay_core::PersonRequestWrite {
+                request,
+                removed: Vec::new(),
+            }
+        }
+    };
+    let mut body = value(WriteResult::done(result.request))?;
+    if !result.removed.is_empty() {
+        body["removed"] = json!(result.removed);
+    }
+    request_result(body, None)
+}
+
+pub(super) async fn not_me(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let request_id = arguments.id("request_id")?;
+    let input = lorebay_core::NotMeRequestInput {
+        decision: arguments.string("decision")?,
+        quote: arguments.optional_string("quote"),
+    };
+    let call = arguments.write_call(
+        caller,
+        WriteOperation::NotMeRequest,
+        CallTarget::Object(TargetKind::Request, &request_id),
+    );
+    let written = write_once(state, call, async |write| {
+        let result = lorebay_core::not_me_request(
+            write,
+            caller,
+            PersonRequestTarget::Id(&request_id),
+            input,
+        )
+        .await?;
+        let id = record_id(&result.request.details.id)?;
+        Ok::<_, ToolError>((result, recorded(id)))
+    })
+    .await?;
+    let result = match written {
+        Written::First(result) => result,
+        Written::Repeated(outcome) => {
+            let (request, _) =
+                read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
+            lorebay_core::DecidedRequest {
+                request,
+                removed: Vec::new(),
+            }
+        }
+    };
+    let mut body = value(WriteResult::done(result.request))?;
+    if !result.removed.is_empty() {
+        body["removed"] = json!(result.removed);
+    }
+    request_result(body, None)
+}

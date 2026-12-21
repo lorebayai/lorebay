@@ -222,6 +222,8 @@ async fn refused_mcp(
     for (name, operation) in [
         ("join_space", "JoinSpace"),
         ("change_task", "ChangeTask"),
+        ("decline_knowledge", "RejectPersonRequest"),
+        ("not_me_request", "NotMeRequest"),
         ("set_personal_context", "SetPersonalContext"),
     ] {
         let (token, args) = if name == "join_space" {

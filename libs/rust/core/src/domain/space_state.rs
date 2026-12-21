@@ -293,6 +293,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | RefuseAgentFile
         | RegisterAgentFile
         | RejectPersonRequest
+        | NotMeRequest
         | RemoveAgent
         | RemoveMember
         | ReturnTask
@@ -421,6 +422,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | RefuseAgentFile
         | RegisterAgentFile
         | RejectPersonRequest
+        | NotMeRequest
         | RemoveAgent
         | RemovePin
         | RestoreSpace

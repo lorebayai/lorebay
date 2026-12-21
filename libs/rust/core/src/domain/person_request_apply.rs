@@ -78,17 +78,20 @@ pub async fn approve_person_request(
         )
         .await??;
     validate_proposal_hash(&hash)?;
-    let LockedProposalChild {
-        parent,
-        proposal: model,
-        entry,
-        ..
-    } = decision_person_request(
+    let (
+        LockedProposalChild {
+            parent,
+            proposal: model,
+            entry,
+            ..
+        },
+        _,
+    ) = decision_person_request(
         write,
         caller,
         space,
         proposal_id,
-        (WriteOperation::ApprovePersonRequest, None),
+        (WriteOperation::ApprovePersonRequest, None, None),
     )
     .await?;
     let entry = match apply_bound_proposal(write, caller, (&parent, &model), entry, &hash).await? {
@@ -113,6 +116,7 @@ pub async fn approve_person_request(
         caller,
         parent,
         (WriteOperation::ApprovePersonRequest, None, decision, None),
+        false,
     )
     .await?;
     Ok(ApprovePersonRequestOutcome::Done(Box::new(request)))
@@ -164,30 +168,75 @@ pub async fn reject_person_request(
     caller: &Caller,
     space: &str,
     proposal_id: &str,
-    rejection: PersonRequestRejection,
+    mut rejection: PersonRequestRejection,
 ) -> Result<PersonRequestWrite, PersonRequestError> {
     let operation = WriteOperation::RejectPersonRequest;
     write
         .begin_operation(caller, operation, CallTarget::Space(space))
         .await??;
-    let LockedProposalChild {
-        parent,
-        proposal: mut model,
-        entry,
-        duplicate: duplicate_entry,
-        ..
-    } = decision_person_request(
+    let (locked, relay) = decision_person_request(
         write,
         caller,
         space,
         proposal_id,
-        (operation, rejection.duplicate_of.as_ref()),
+        (
+            operation,
+            rejection.duplicate_of.as_ref(),
+            rejection.quote.take(),
+        ),
     )
     .await?;
+    let parent = locked.parent;
+    let (model, rejection, mut removed) = prepare_rejection(
+        write,
+        caller,
+        &parent,
+        (locked.proposal, locked.entry, locked.duplicate),
+        rejection,
+    )
+    .await?;
+    let proposal_id = model.id;
+    let decision = save_decision(
+        write.transaction(),
+        caller,
+        model,
+        "rejected",
+        rejection.text,
+    )
+    .await?;
+    if let Some(relay) = &relay {
+        relay
+            .record(write, caller, &parent, (proposal_id, decision.0))
+            .await?;
+        removed.extend(relay.removed.iter().cloned());
+    }
+    let request = finish_decision(
+        write,
+        caller,
+        parent,
+        (
+            operation,
+            Some(KNOWLEDGE_DECLINED),
+            decision,
+            rejection.reason,
+        ),
+        relay.is_some(),
+    )
+    .await?;
+    Ok(PersonRequestWrite { request, removed })
+}
+
+async fn prepare_rejection(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    (mut model, entry, duplicate_entry): (proposal::Model, entry::Model, Option<entry::Model>),
+    rejection: PersonRequestRejection,
+) -> Result<(proposal::Model, PersonRequestRejection, Vec<String>), PersonRequestError> {
     let number = parent
         .number
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no key number"))?;
-    check_hash(write, caller, &parent, &model, &rejection.hash).await?;
+    check_hash(write, caller, parent, &model, &rejection.hash).await?;
     let duplicate = validate_duplicate_entry(
         model.space_id,
         rejection.duplicate_of.as_ref(),
@@ -203,27 +252,7 @@ pub async fn reject_person_request(
             .release_unpublished(&[entry.id], now_millis()?)
             .await?;
     }
-    let decision = save_decision(
-        write.transaction(),
-        caller,
-        model,
-        "rejected",
-        rejection.text,
-    )
-    .await?;
-    let request = finish_decision(
-        write,
-        caller,
-        parent,
-        (
-            operation,
-            Some(KNOWLEDGE_DECLINED),
-            decision,
-            rejection.reason,
-        ),
-    )
-    .await?;
-    Ok(PersonRequestWrite { request, removed })
+    Ok((model, rejection, removed))
 }
 
 async fn finish_decision(
@@ -236,11 +265,19 @@ async fn finish_decision(
         (Uuid, DateTimeWithTimeZone),
         Option<super::DeclineReason>,
     ),
+    relayed: bool,
 ) -> Result<PersonRequest, PersonRequestError> {
     let parent_space_id = parent
         .space_id
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
-    let resolved = close_if_decided(write.transaction(), caller, parent.clone()).await?;
+    let resolved = close_if_decided(
+        write.transaction(),
+        caller,
+        parent.clone(),
+        decision,
+        relayed,
+    )
+    .await?;
     let result = person_request_result(
         &caller.tenant_id,
         Some(caller),
@@ -260,6 +297,9 @@ async fn finish_decision(
             BTreeMap::new()
         };
         metadata.insert("decision".into(), json!(decision));
+        if resolved && relayed {
+            metadata.insert("recipients".into(), json!([caller.person_id()]));
+        }
         if operation == WriteOperation::RejectPersonRequest {
             metadata.insert("request".into(), json!(parent.id));
             if let Some(reason) = reason {
@@ -289,10 +329,22 @@ async fn decision_person_request(
     caller: &Caller,
     space: &str,
     proposal_id: &str,
-    (operation, duplicate_of): (WriteOperation, Option<&super::KnowledgeTarget>),
-) -> Result<LockedProposalChild, PersonRequestError> {
+    (operation, duplicate_of, quote): (
+        WriteOperation,
+        Option<&super::KnowledgeTarget>,
+        Option<String>,
+    ),
+) -> Result<
+    (
+        LockedProposalChild,
+        Option<super::request_relays::RelayContext>,
+    ),
+    PersonRequestError,
+> {
     let space = check_space_membership(write.access(), caller, space, READ_ROLES, true).await?;
-    caller.person()?;
+    if operation == WriteOperation::ApprovePersonRequest {
+        caller.person()?;
+    }
     let observed = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -302,14 +354,46 @@ async fn decision_person_request(
         .ok_or(PersonRequestError::NotFound)?;
     let duplicate_id =
         resolve_candidate_duplicate_id(write.transaction(), space.space.id, duplicate_of).await?;
-    lock_parent_child(
+    let (locked, space) = lock_proposal_rows(
         write,
         caller,
         &space.space.id.to_string(),
         ItemRef::Id(&observed.request_id.to_string()),
         (&observed.id.to_string(), operation, duplicate_id),
     )
-    .await
+    .await?;
+    let relay = if operation == WriteOperation::RejectPersonRequest {
+        super::request_relays::relay_context(
+            write,
+            caller,
+            &locked.parent,
+            &locked.entry,
+            (quote, false),
+        )
+        .await?
+    } else {
+        None
+    };
+    let decider_role = if relay.is_some() {
+        crate::read_role(
+            write.transaction(),
+            caller.person_id(),
+            &space.space.id.to_string(),
+        )
+        .await?
+        .ok_or(SpaceAccessError::PermissionRequired)?
+    } else {
+        space.role
+    };
+    check_parent_child_state(
+        write,
+        caller,
+        (&space, &locked.parent, &locked.proposal, &locked.entry),
+        operation,
+        decider_role,
+    )
+    .await?;
+    Ok((locked, relay))
 }
 
 pub(super) async fn lock_parent_child(
@@ -319,6 +403,26 @@ pub(super) async fn lock_parent_child(
     item: ItemRef<'_>,
     (child, operation, duplicate_id): (&str, WriteOperation, Option<Uuid>),
 ) -> Result<LockedProposalChild, PersonRequestError> {
+    let (locked, space) =
+        lock_proposal_rows(write, caller, space, item, (child, operation, duplicate_id)).await?;
+    check_parent_child_state(
+        write,
+        caller,
+        (&space, &locked.parent, &locked.proposal, &locked.entry),
+        operation,
+        space.role,
+    )
+    .await?;
+    Ok(locked)
+}
+
+pub(super) async fn lock_proposal_rows(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    item: ItemRef<'_>,
+    (child, operation, duplicate_id): (&str, WriteOperation, Option<Uuid>),
+) -> Result<(LockedProposalChild, super::space_access::AuthorizedSpace), PersonRequestError> {
     let tx = write.transaction();
     let proposals = KnowledgeProposalRepository::builder()
         .connection(tx)
@@ -365,14 +469,16 @@ pub(super) async fn lock_parent_child(
         .locked(parent.id, child)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    check_parent_child_state(write, caller, (&space, &parent, &child, &entry), operation).await?;
-    Ok(LockedProposalChild {
-        parent,
-        proposal: child,
-        identity: space.identity(write.transaction()).await?,
-        entry,
-        duplicate,
-    })
+    Ok((
+        LockedProposalChild {
+            parent,
+            proposal: child,
+            identity: space.identity(write.transaction()).await?,
+            entry,
+            duplicate,
+        },
+        space,
+    ))
 }
 
 async fn lock_delete_proposal_pins(
@@ -395,17 +501,18 @@ async fn check_parent_child_state(
         &entry::Model,
     ),
     operation: WriteOperation,
+    decider_role: SpaceRole,
 ) -> Result<(), PersonRequestError> {
     if matches!(
         operation,
         WriteOperation::ApprovePersonRequest | WriteOperation::RejectPersonRequest
     ) && super::knowledge_rules::is_rule_change(entry, child)
-        && space.role == SpaceRole::Contributor
+        && decider_role == SpaceRole::Contributor
     {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
     if operation == WriteOperation::ApprovePersonRequest
-        && space.role == SpaceRole::Contributor
+        && decider_role == SpaceRole::Contributor
         && Some(child.requested_by) == stored_id(&caller.person_id)
     {
         return Err(PersonRequestError::OwnParty {
@@ -462,6 +569,8 @@ async fn close_if_decided(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     parent: person_request::Model,
+    decision: Uuid,
+    relayed: bool,
 ) -> Result<bool, PersonRequestError> {
     let children = KnowledgeProposalRepository::builder()
         .connection(transaction)
@@ -477,8 +586,9 @@ async fn close_if_decided(
     model.open_task_id = Set(None);
     model.decided_by = Set(Some(require_stored_id(&caller.person_id)?));
     model.decided_at = Set(Some(stored_time(now_millis()?)?));
-    model.decided_channel = Set(Some(channel.into()));
-    model.decided_device = Set(device);
+    model.decision_id = Set(Some(decision));
+    model.decided_channel = Set(Some(if relayed { "relay" } else { channel }.into()));
+    model.decided_device = Set(if relayed { None } else { device });
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()

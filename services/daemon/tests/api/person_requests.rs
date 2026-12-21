@@ -18,6 +18,7 @@ use helpers::*;
 mod batches;
 pub(crate) mod helpers;
 mod knowledge_proposals;
+mod relays;
 mod revisions;
 mod waiting;
 
@@ -764,11 +765,7 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
                 StatusCode::FORBIDDEN,
                 json!("caller.person_only")
             ),
-            (
-                "decline",
-                StatusCode::FORBIDDEN,
-                json!("caller.person_only")
-            ),
+            ("decline", StatusCode::NOT_FOUND, json!("not_found.generic")),
         ]
     );
     let proposed = submit(&server, &bob, creation("Guide")).await;
@@ -904,24 +901,19 @@ async fn approve_person_request_fails_when_caller_is_agent() {
     let (server, owner) = setup().await;
     submit(&server, &owner, creation("Guide")).await;
     let agent = authorize_for(&server, &owner, "Writer").await;
-    for (action, body) in [
-        ("approve", json!({"hash":"unread"})),
-        ("decline", json!({"hash":"unread","text":"Denied"})),
-    ] {
-        assert_problem(
-            request(
-                &server,
-                &agent,
-                Method::POST,
-                &format!("{}/{action}", proposal_path(&server, &request_key(1)).await),
-                body,
-            )
-            .await,
-            StatusCode::FORBIDDEN,
-            "caller.person_only",
+    assert_problem(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!("{}/approve", proposal_path(&server, &request_key(1)).await),
+            json!({"hash":"unread"}),
         )
-        .await;
-    }
+        .await,
+        StatusCode::FORBIDDEN,
+        "caller.person_only",
+    )
+    .await;
     assert_eq!(
         read(&server, &owner, &request_key(1)).await["status"],
         "pending"

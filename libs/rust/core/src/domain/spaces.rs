@@ -1530,7 +1530,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
         DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn,
         EditComment, EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile,
-        MarkInboxRead, MarkUnusedAgentSignIn, MovePin, OkAgent, PassPersonRequest,
+        MarkInboxRead, MarkUnusedAgentSignIn, MovePin, NotMeRequest, OkAgent, PassPersonRequest,
         ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile,
         RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment, RemoveMember,
         RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
@@ -1569,7 +1569,6 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | DeleteKnowledgeEntry
         | EditComment
         | OkAgent
-        | RejectPersonRequest
         | ReturnTask
         | RollBackKnowledgeEntry
         | RuleKnowledge => {
@@ -1652,6 +1651,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | RevisePersonRequest
         | SubmitPersonRequest
         | VerifyTask
+        | RejectPersonRequest
+        | NotMeRequest
         | WithdrawPersonRequest => Ok(RepeatAccess::Roles(WRITE_ROLES)),
     }
 }

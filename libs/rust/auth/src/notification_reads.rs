@@ -418,3 +418,20 @@ async fn live_account_status(
         time_zone: account.time_zone,
     })
 }
+
+/// Returns connected agents with a live sign-in that posts only to its person.
+pub async fn relaying_agents_in(
+    connection: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    person_id: Uuid,
+    now: i64,
+) -> Result<Vec<Uuid>, DbErr> {
+    Ok(AgentRepository::builder()
+        .connection(connection)
+        .build()
+        .relaying_for(tenant_id, person_id, now)
+        .await?
+        .into_iter()
+        .map(|agent| agent.id)
+        .collect())
+}

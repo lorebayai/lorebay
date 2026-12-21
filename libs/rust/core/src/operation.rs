@@ -57,6 +57,22 @@ pub enum RequestAudience {
     SharedChannel,
 }
 
+#[derive(Clone, Debug)]
+pub struct RelaySignIn {
+    pub posts: bool,
+    pub tool_name: String,
+    pub tool_version: Option<String>,
+    pub vendor: RelayVendor,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct RelayVendor {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    pub name: String,
+    pub strength: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonalContextVendor {
@@ -239,6 +255,15 @@ pub trait CallerResolver: Send + Sync {
         headers: &'a HeaderMap,
         extensions: &'a Extensions,
     ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>>;
+    /// Returns a verified live sign-in snapshot, or refuses relaying by default.
+    fn relay_sign_in_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, InterfaceResult<Option<RelaySignIn>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Reads the current sign-in's audience in the operation's transaction.
     /// Defaults to direct answers. Hosts supporting shared-channel sign-ins must
     /// override this using trusted sign-in state to suppress request details.
@@ -597,6 +622,16 @@ impl LibraryState {
     ) -> InterfaceResult<Option<Caller>> {
         self.caller
             .read_caller_in_transaction(transaction, caller)
+            .await
+    }
+
+    pub(crate) async fn relay_sign_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<Option<RelaySignIn>> {
+        self.caller
+            .relay_sign_in_in_transaction(transaction, caller)
             .await
     }
 
@@ -2489,6 +2524,7 @@ pub enum WriteOperation {
     MarkInboxRead,
     MarkUnusedAgentSignIn,
     MovePin,
+    NotMeRequest,
     OkAgent,
     PassPersonRequest,
     ProposePersonalContext,
