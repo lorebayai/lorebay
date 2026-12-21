@@ -9,6 +9,7 @@ dependsOn:
   - "lorebay-database"
   - "lorebay-http"
   - "lorebay-jobs"
+  - "lorebay-renderer"
   - "lorebay-storage"
   - "lorebay-testkit"
   - "lorebay-types"

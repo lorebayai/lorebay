@@ -63,7 +63,7 @@ moon run root:entities-check-server
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
 | `identity` | 900s access tokens, 2592000s refresh tokens | Required `hash_key` (64 lowercase hex characters, shared across processes); token lifetimes, sign-in and registration limits |
 | `bot_check.provider`, `bot_check.site_key`, `bot_check.secret_key`, `bot_check.verify_url` | `none`, unset keys and URL | `turnstile` and `hcaptcha` both require a site key and secret key. A custom verification URL uses HTTPS or loopback HTTP. The server logs invalid settings and disables bot checks. |
-| `release.<surface>` | On, except the surfaces listed below | Overrides for Core and host surfaces. With `release.pins = false` pin routes answer `501 server.feature_unsupported` and discovery and OpenAPI omit them. Unknown names are ignored and logged |
+| `release.<surface>` | Surface default | Overrides for Core and host surfaces. Default-off surfaces include `comments`, `personal_spaces`, `previews` and `rich_previews`; enable previews with `release.previews`/`release.rich_previews`. With `release.pins = false` pin routes answer `501 server.feature_unsupported` and discovery and OpenAPI omit them. Unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
 | `live.bus` | `in_process` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database; single-role Postgres with `in_process` refuses start, naming `live.bus` ([live](../live/README.md)) |
@@ -73,8 +73,8 @@ moon run root:entities-check-server
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 
-Default-off surfaces are `comments` and `personal_spaces`.
-Previews stay off discovery (`release.*previews` warn); public paths 501 without `exit_code`.
+`GET …/versions/<version>/preview` is Internal only (Public 404).
+Public `/previews/…` paths answer 501 without `exit_code`.
 
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points refuse non-HTTPS bases outside loopback, unreserved first

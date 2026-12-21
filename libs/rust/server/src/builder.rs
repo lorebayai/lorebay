@@ -1,3 +1,4 @@
+use lorebay_renderer::PreviewRenderer;
 use std::env;
 use std::future::{Future, ready};
 use std::io::{self, Write};
@@ -24,6 +25,7 @@ use lorebay_core::{
     default_entitlements, export_location_owners, export_purge_functions, file_location_owners,
     file_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
     pin_purge_functions, record_deletion_purge_functions, register_positions,
+    render_job_purge_functions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -582,7 +584,17 @@ impl ServerBuilder {
         let notification_log_consumers =
             notification_consumers(&self.parts, &self.config, bus, directory, &instances)?;
         let consumers = [
-            oss_consumers(&self.config, bus, &entitlements, &clock),
+            oss_consumers(
+                &self.config,
+                bus,
+                &entitlements,
+                &clock,
+                &self
+                    .parts
+                    .get::<Arc<dyn PreviewRenderer>>()
+                    .context("missing PreviewRenderer")?
+                    .kinds(),
+            ),
             notification_log_consumers,
             take(&mut self.consumers),
         ]
@@ -636,6 +648,7 @@ impl ServerBuilder {
                 account_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
+                render_job_purge_functions(),
                 file_purge_functions(entitlements.clone()),
                 record_deletion_purge_functions(entitlements),
                 export_purge_functions(),
@@ -977,6 +990,11 @@ impl ServerBuilder {
         self.parts.insert(token_verifier(&self.parts)?);
         let bases = self.parts.get::<Bases>().context("missing Bases")?;
         let mut settings = library_settings(&bases, &self.mcp_server_name);
+        settings.preview_kinds = self
+            .parts
+            .get::<Arc<dyn PreviewRenderer>>()
+            .context("missing PreviewRenderer")?
+            .kinds();
         settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
         settings.task_timers = self
             .parts

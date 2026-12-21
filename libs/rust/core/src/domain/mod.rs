@@ -61,6 +61,8 @@ pub use personal_context_erasure::*;
 mod goals;
 pub use goals::*;
 pub(crate) use goals::{goal_successor, pass_ineligible_goals};
+mod previews;
+pub use previews::*;
 mod pins;
 pub use pins::*;
 mod record_deletion;

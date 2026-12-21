@@ -28,6 +28,8 @@ mod pagination;
 mod person_requests;
 mod personal_context;
 mod pins;
+mod previews;
+pub use previews::preview_routes;
 mod problems;
 mod routes;
 mod seen_state;

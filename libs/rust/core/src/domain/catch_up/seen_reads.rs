@@ -2,13 +2,13 @@ use std::cmp::{Reverse, max};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
+use crate::domain::previews::browser_only_refusal;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Cond, Expr, ExprTrait, Order};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select};
 use serde::{Deserialize, Serialize};
-use url::{Position, Url};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -235,13 +235,7 @@ pub fn require_seen_state(state: &LibraryState, caller: &Caller) -> Result<(), F
         return Err(FeedError::SeenStateUnsupported);
     }
     if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
-        let web = Url::parse(&state.settings().web_base).ok();
-        let host = web.as_ref().map_or("this host", |url| {
-            &url[Position::BeforeHost..Position::AfterPort]
-        });
-        return Err(FeedError::BrowserOnly(lorebay_http::browser_only_detail(
-            host,
-        )));
+        return Err(FeedError::BrowserOnly(browser_only_refusal(state)));
     }
     Ok(())
 }

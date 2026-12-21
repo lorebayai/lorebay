@@ -1,0 +1,41 @@
+pub use consumer::previews_consumer;
+pub use kinds::PREVIEW_SIZE_LIMIT;
+pub use purge::render_job_purge_functions;
+pub use read::*;
+
+mod consumer;
+mod kinds;
+mod purge;
+mod read;
+
+#[derive(Clone, Copy)]
+enum RenditionState {
+    Failed,
+    Pending,
+    Recorded,
+}
+
+impl RenditionState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Failed => "failed",
+            Self::Pending => "pending",
+            Self::Recorded => "recorded",
+        }
+    }
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "failed" => Some(Self::Failed),
+            "pending" => Some(Self::Pending),
+            "recorded" => Some(Self::Recorded),
+            _ => None,
+        }
+    }
+    fn preview_state(self) -> &'static str {
+        match self {
+            Self::Failed => "failed",
+            Self::Pending => "preparing",
+            Self::Recorded => "ready",
+        }
+    }
+}

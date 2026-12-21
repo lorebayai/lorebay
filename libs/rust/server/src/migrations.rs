@@ -66,6 +66,7 @@ pub const OSS_TABLES: &[&str] = &[
     "purge_rows",
     "rate_limit",
     "refresh_token_history",
+    "render_job",
     "scope_keys",
     "seen_change",
     "seen_position",

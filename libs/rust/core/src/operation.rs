@@ -16,6 +16,7 @@ use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
     RateLimitStore, RouteCall, TransactionHit,
 };
+use lorebay_renderer::PreviewKind;
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
 use lorebay_types::{Clock, HashKey, Released, Surface, SystemClock};
@@ -419,11 +420,15 @@ pub const INBOX_SURFACE: Surface = Surface("inbox");
 pub const SHORT_LINKS_SURFACE: Surface = Surface("short_links");
 pub const COMMENTS_SURFACE: Surface = Surface("comments");
 pub const PINS_SURFACE: Surface = Surface("pins");
+pub const PREVIEWS_SURFACE: Surface = Surface("previews");
+pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[non_exhaustive]
 pub struct LibrarySettings {
+    #[builder(default = Vec::new())]
+    pub preview_kinds: Vec<PreviewKind>,
     #[builder(default = crate::TaskTimers::default())]
     pub task_timers: crate::TaskTimers,
     #[builder(default = Duration::from_secs(14_400))]

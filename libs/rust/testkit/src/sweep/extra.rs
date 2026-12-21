@@ -206,7 +206,10 @@ pub async fn previews(
                 if let Some(bearer) = bearer {
                     request = request.bearer_auth(bearer);
                 }
-                let (status, code) = if bearer == Some("invalid") {
+                let (status, code) = if base == &server.public_api && template.ends_with("/preview")
+                {
+                    (StatusCode::NOT_FOUND, "not_found.generic")
+                } else if bearer == Some("invalid") {
                     (StatusCode::UNAUTHORIZED, "auth.unauthorized")
                 } else {
                     (StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")

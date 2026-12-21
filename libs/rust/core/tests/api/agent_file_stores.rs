@@ -43,6 +43,7 @@ use support::{
     erase_with_cause, listing, live, put, registry, report, start, start_named,
 };
 
+mod previews;
 pub(crate) mod support;
 
 const MIB: usize = 1024 * 1024;

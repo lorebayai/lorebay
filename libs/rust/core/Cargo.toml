@@ -29,6 +29,7 @@ lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
 lorebay-problem.workspace = true
+lorebay-renderer.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true
 regex = { workspace = true }

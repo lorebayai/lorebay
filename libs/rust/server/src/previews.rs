@@ -1,15 +1,15 @@
 use axum::Router;
 use axum::routing::any;
 use lorebay_auth::WEB_API_SURFACE;
+use lorebay_core::PREVIEWS_SURFACE;
 use lorebay_database::RetentionRule;
 use lorebay_http::{ProblemResponse, ProblemSettings, apply_problems, feature_unsupported};
 use lorebay_problem::ExitCodes;
 use lorebay_renderer::Config;
-use lorebay_types::Surface;
 use lorebay_web_api::WebApiState;
 
 use crate::AppState;
-use crate::release_gate::gate;
+use crate::release_gate::closed;
 
 pub(crate) fn operation_routes(state: &AppState) -> Router<AppState> {
     let routes = Router::new()
@@ -18,11 +18,6 @@ pub(crate) fn operation_routes(state: &AppState) -> Router<AppState> {
         // TODO(#589): renew preview grants.
         .route(
             "/namespaces/{namespace}/preview-grants/renewals",
-            any(unsupported),
-        )
-        // TODO(#589): read preview metadata.
-        .route(
-            "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview",
             any(unsupported),
         )
         // TODO(#589): read preview text.
@@ -35,7 +30,7 @@ pub(crate) fn operation_routes(state: &AppState) -> Router<AppState> {
             "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/listing",
             any(unsupported),
         );
-    gate(routes, state, Surface("previews"), Some(WEB_API_SURFACE))
+    closed(routes, state, PREVIEWS_SURFACE, Some(WEB_API_SURFACE))
 }
 
 pub(crate) fn retention_rules(_config: &Config) -> Vec<RetentionRule> {

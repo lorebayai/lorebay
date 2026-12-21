@@ -63,9 +63,6 @@ async fn default_release_set_holds_released_surfaces() {
     assert_eq!(actual, expected);
     for overrides in [
         json!({"figures": true}),
-        json!({"previews": true}),
-        json!({"rich_previews": true}),
-        json!({"previews": true, "rich_previews": true}),
         Value::Object(
             ABSENT_SURFACES
                 .split_whitespace()
@@ -87,11 +84,13 @@ async fn release_override_turns_a_default_off_surface_on() {
     let fixture = Fixture::new().await;
     let sources = configuration_sources(
         &fixture,
-        json!({"personal_spaces": true, "inbox": false, "web_api": false}),
+        json!({"personal_spaces": true, "inbox": false, "web_api": false, "previews": true, "rich_previews": true}),
     );
     let config = ServerConfig::load(&sources).unwrap();
     let actual = reported(config, &[]).await;
     assert!(actual["personal_spaces"]);
+    assert!(actual["previews"]);
+    assert!(actual["rich_previews"]);
     assert!(!actual["inbox"]);
     assert!(!actual["web_api"]);
     assert!(actual["mcp"]);
@@ -340,12 +339,12 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     sign_in sign_up recovery social_sign_in second_step sign_in_security
     profile notifications unsubscribe inbox me_tab
     live presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
-    agent_view agent_registry connector space_pages files_page space_settings comments pins personal_spaces feed activity seen_state";
-pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
+    agent_view agent_registry connector space_pages files_page space_settings comments pins personal_spaces feed activity seen_state previews rich_previews";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces previews rich_previews";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
-    previews rich_previews knowledge_search file_search space_looks
+    knowledge_search file_search space_looks
     knowledge_view library_view web_uploads trim figures
     home overview live_view goal_page goals_timeline goal_check_forms
     copy_done_condition achievement_requests template_suggestions step_up
@@ -980,6 +979,7 @@ const PREVIEW_OPERATIONS: &[&str] = &[
 ];
 
 async fn assert_preview_operations(overrides: Value) {
+    let previews_released = overrides["previews"] == true;
     let fixture = Fixture::new().await;
     let sources = configuration_sources(&fixture, overrides);
     let mut config = ServerConfig::load(&sources).unwrap();
@@ -999,7 +999,8 @@ async fn assert_preview_operations(overrides: Value) {
         (public, "/api", "127.0.0.1:8080".to_owned()),
         (internal, "", internal.to_string()),
     ] {
-        assert_preview_operation_listener(address, prefix, &authority, bearer).await;
+        assert_preview_operation_listener(address, prefix, &authority, bearer, previews_released)
+            .await;
     }
     serving.abort();
     let _ = serving.await;
@@ -1011,6 +1012,7 @@ async fn assert_preview_operation_listener(
     prefix: &str,
     authority: &str,
     bearer: &str,
+    previews_released: bool,
 ) {
     for path in PREVIEW_OPERATIONS {
         let response = mounted_request_at(
@@ -1025,8 +1027,35 @@ async fn assert_preview_operation_listener(
             ),
         )
         .await;
-        assert_preview_problem(&response, "previews", Some(7));
+        if path.ends_with("/preview") && prefix == "/api" {
+            assert_eq!(mounted_body(&response, 404)["code"], "not_found.generic");
+        } else if path.ends_with("/preview") && previews_released {
+            assert_eq!(
+                mounted_body(&response, 405)["code"],
+                "validation.method_not_allowed"
+            );
+        } else {
+            assert_preview_problem(&response, "previews", Some(7));
+        }
     }
+    if previews_released && prefix.is_empty() {
+        let response = mounted_request_at(
+            address,
+            authority,
+            ("GET", PREVIEW_OPERATIONS[2], Some(bearer), "", ""),
+        )
+        .await;
+        assert_eq!(mounted_body(&response, 403)["code"], "caller.browser_only");
+    }
+    assert_preview_grant_bearers(address, prefix, authority, bearer).await;
+}
+
+async fn assert_preview_grant_bearers(
+    address: SocketAddr,
+    prefix: &str,
+    authority: &str,
+    bearer: &str,
+) {
     let path = format!("{prefix}{}", PREVIEW_OPERATIONS[0]);
     for token in ["bad", bearer] {
         let response = mounted_request_at(
@@ -1357,6 +1386,7 @@ async fn assert_release_documents() {
         json!({"feed":false}),
         json!({"activity":false}),
         json!({"seen_state":false}),
+        json!({"previews":true}),
         json!({"audit_log":false}),
         json!({"live":false}),
         json!({"presence":false}),
@@ -1753,6 +1783,7 @@ fn assert_document_schemas(document: &Value) {
 }
 
 const DOCUMENTED_ROUTES: &str = "get /v1/namespaces/{namespace}/changes web_api,live internal-only
+get /v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview web_api,previews internal-only
 get /v1/namespaces/{namespace}/feed web_api,feed|activity public
 get /v1/namespaces/{namespace}/spaces/{space}/changes web_api,live internal-only
 get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers web_api,presence internal-only

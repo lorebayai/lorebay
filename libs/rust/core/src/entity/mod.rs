@@ -18,6 +18,7 @@ pub mod member;
 pub mod moment_fact;
 pub mod moment_fact_scope;
 pub mod parked_event;
+pub mod render_job;
 pub mod seen_change;
 pub mod seen_position;
 pub mod short_link;

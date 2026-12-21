@@ -192,7 +192,10 @@ fn attach_delivery_schemas(document: &mut OpenApi, routes: &[HostRoute]) {
                 continue;
             };
             let surfaces = core_surfaces(path, method);
-            if !surfaces.contains(&"web_api") || surfaces.contains(&"pins") {
+            if !surfaces.contains(&"web_api")
+                || surfaces.contains(&"pins")
+                || surfaces.contains(&"previews")
+            {
                 continue;
             }
             attach_operation_delivery(operation, &object_schemas);
@@ -268,6 +271,9 @@ fn narrow_one_of(schema: &mut RefOr<Schema>, index: usize) {
 
 fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview" => {
+            &["web_api", "previews"]
+        }
         "/v1/namespaces/{namespace}/changes"
         | "/v1/namespaces/{namespace}/spaces/{space}/changes" => &["web_api", "live"],
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers"
