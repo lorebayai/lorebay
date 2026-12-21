@@ -3,7 +3,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
-use lorebay_core::{Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy};
+use lorebay_core::{
+    Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, WriteOperation,
+};
 use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -116,7 +118,7 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     assert_namespace(&answer, "team", ADMIN);
     assert_eq!(answer["person_id"], alice["id"]);
     create_team_spaces(internal, &token).await;
-    assert_private_limit_access((public, internal), &token).await;
+    assert_private_limit_access((public, internal), &token, &policy).await;
     assert_openapi(internal).await;
     policy
         .inner
@@ -348,9 +350,13 @@ async fn create_team_spaces(internal: SocketAddr, token: &str) {
     }
 }
 
-async fn assert_private_limit_access((public, internal): (SocketAddr, SocketAddr), owner: &str) {
+async fn assert_private_limit_access(
+    (public, internal): (SocketAddr, SocketAddr),
+    owner: &str,
+    policy: &RecordingNamespacePolicy,
+) {
     add_space_member(public, owner, "team", "bob", "contributor").await;
-    let agent = connect_agent((public, internal), "alice", "at-capacity", "Planner").await;
+    let agent = connect_agent((public, internal), "alice", "team", "Planner").await;
     let outsider = browser_session(internal, "carol").await;
     let contributor = browser_session(internal, "bob").await;
     let change =
@@ -370,6 +376,48 @@ async fn assert_private_limit_access((public, internal): (SocketAddr, SocketAddr
     ] {
         assert_eq!(change(entry, "team", caller, status).await["code"], code);
     }
+    assert_no_agent_member_policy_call(public, &agent, policy).await;
+}
+
+async fn assert_no_agent_member_policy_call(
+    public: SocketAddr,
+    agent: &str,
+    policy: &RecordingNamespacePolicy,
+) {
+    policy.calls.lock().unwrap().clear();
+    for (method, tail, body) in [
+        ("POST", "members", json!({"person":"bob"})),
+        ("PATCH", "members/bob", json!({"role":"viewer"})),
+        (
+            "PATCH",
+            "members/Planner",
+            json!({"role":"viewer","sponsor":"alice"}),
+        ),
+        ("DELETE", "members/bob", json!({"confirm":true})),
+    ] {
+        let path = format!("/api{SPACES}/at-capacity/{tail}");
+        for keyed in [false, true] {
+            let mut headers =
+                format!("Authorization: Bearer {agent}\r\nContent-Type: application/json\r\n");
+            if keyed {
+                headers.push_str(&format!("Idempotency-Key: {}\r\n", Uuid::now_v7()));
+            }
+            let response =
+                request_headers(public, method, &path, &body.to_string(), &headers).await;
+            assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+            assert_eq!(self::body(&response)["code"], "caller.person_only");
+        }
+    }
+    assert!(policy.calls.lock().unwrap().iter().all(|(operation, _)| {
+        !matches!(
+            operation,
+            CallOperation::Write(
+                WriteOperation::AddMember
+                    | WriteOperation::ChangeMember
+                    | WriteOperation::RemoveMember
+            )
+        )
+    }));
 }
 
 #[expect(
@@ -380,6 +428,7 @@ async fn assert_openapi(address: SocketAddr) {
     let response = request(address, "GET", "/openapi.json", "").await;
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     let document = body(&response);
+    assert_person_join_openapi(&document);
     for path in [
         "/v1/namespaces/{namespace}/spaces",
         "/v1/me/username/accept",
@@ -477,6 +526,32 @@ async fn assert_openapi(address: SocketAddr) {
         );
     }
     assert_spaces_openapi(&body(&public_response));
+}
+
+fn assert_person_join_openapi(document: &Value) {
+    let path = "/v1/namespaces/{namespace}/spaces/{space}/join";
+    let join = &document["paths"][path]["post"];
+    assert_eq!(join["operationId"], "join_space");
+    let schemas = &document["components"]["schemas"];
+    for (schema, person, agent) in [
+        ("JoinBody", "PersonJoinRequest", "JoinRequest"),
+        ("JoinedSpace", "PersonJoinResponse", "JoinResponse"),
+    ] {
+        let alternatives = schemas[schema]["oneOf"].as_array().unwrap();
+        assert_eq!(alternatives.len(), 2);
+        for variant in [person, agent] {
+            assert!(
+                alternatives.contains(&json!({"$ref":format!("#/components/schemas/{variant}")}))
+            );
+        }
+    }
+    assert_eq!(join["responses"]["404"]["description"], "not_found.generic");
+    assert!(
+        join["responses"]["409"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("space.archived")
+    );
 }
 
 fn assert_goal_write_openapi(document: &Value) {

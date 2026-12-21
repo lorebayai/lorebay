@@ -939,19 +939,18 @@ impl LibraryState {
     ) -> Result<T, E> {
         self.run_read_after(
             caller,
-            operation,
-            target,
+            (operation, target),
             async |_| Ok(()),
             async |handle, ()| read(handle).await,
         )
         .await
     }
 
+    /// Performs an operation's privacy check in the same read snapshot before asking policy.
     pub(crate) async fn run_read_after<T, P, E: From<anyhow::Error> + From<CallerError>>(
         &self,
         caller: &Caller,
-        operation: impl Into<CallOperation>,
-        target: CallTarget<'_>,
+        (operation, target): (impl Into<CallOperation>, CallTarget<'_>),
         prepare: impl AsyncFnOnce(OperationHandle<'_>) -> Result<P, E>,
         read: impl AsyncFnOnce(OperationHandle<'_>, P) -> Result<T, E>,
     ) -> Result<T, E> {

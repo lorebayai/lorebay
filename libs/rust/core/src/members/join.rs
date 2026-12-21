@@ -24,8 +24,7 @@ pub async fn resolve_person_join_space(
     state
         .run_read_after(
             caller,
-            WriteOperation::JoinSpace,
-            CallTarget::Space(space),
+            (WriteOperation::JoinSpace, CallTarget::Space(space)),
             async |handle| {
                 person_join_target(handle, caller, space)
                     .await

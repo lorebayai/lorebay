@@ -3,6 +3,7 @@ use crate::helpers::done_result;
 use crate::helpers::promote_person_admin;
 use crate::idempotency;
 use crate::person_requests::helpers as requests;
+use crate::spaces::create_with_visibility;
 use crate::tasks::helpers as tasks;
 use crate::users::rename_person;
 use reqwest::{Method, StatusCode};
@@ -18,6 +19,83 @@ use api_helpers::{join_agent_in_space, named_agent_id};
 use helpers::*;
 
 pub(super) mod helpers;
+
+#[tokio::test]
+async fn joining_a_private_space_is_refused() {
+    let server = api_helpers::two_people().await;
+    let owner = server.tokens().await;
+    create_with_visibility(&server, &owner, "Team", "private").await;
+    let bob = login(&server, "bob").await;
+    let target = namespace_space_path("team");
+    let path = format!("{target}/join");
+    let missing_path = format!("{}/join", namespace_space_path("missing"));
+    let missing =
+        join_not_found(request(&server, &bob, Method::POST, &missing_path, json!({})).await).await;
+    let owner_repeat = request(&server, &owner, Method::POST, &path, json!({})).await;
+    assert_eq!(owner_repeat.status(), StatusCode::OK);
+    assert_eq!(owner_repeat.headers()["cache-control"], "private, no-store");
+    assert_eq!(
+        owner_repeat.json::<Value>().await.unwrap(),
+        json!({
+            "outcome":"done", "type":"human", "username":"alice", "name":"alice",
+            "role":"owner", "space_role_cap":null, "through_reach":false
+        })
+    );
+
+    let space = list_page(&server, &owner, &target, &[]).await;
+    let id = uuid::Uuid::parse_str(space["id"].as_str().unwrap()).unwrap();
+    for held in [false, true] {
+        if held {
+            server
+                .set_test_space_hold(
+                    space["namespace"]["id"].as_str().unwrap(),
+                    Some(id),
+                    Some(("review_required", "Space under review.")),
+                )
+                .await
+                .unwrap();
+        }
+        let key = uuid::Uuid::now_v7().to_string();
+        for attempt in [
+            request(&server, &bob, Method::POST, &path, json!({})).await,
+            idempotency::send(&server, &bob, (Method::POST, &path, &key), json!({})).await,
+        ] {
+            assert_eq!(join_not_found(attempt).await, missing);
+        }
+    }
+    api_helpers::grant_reach(&server, &owner, "bob").await;
+    assert_eq!(
+        join_not_found(request(&server, &bob, Method::POST, &path, json!({})).await).await,
+        missing
+    );
+    assert_only_owner(&server, &owner, &members_path()).await;
+    assert_foreign_join_denial(&server, &bob, &missing).await;
+    server.stop().await;
+}
+
+async fn join_not_found(response: reqwest::Response) -> Value {
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await
+}
+
+async fn assert_foreign_join_denial(server: &Server, person: &Value, expected: &Value) {
+    for namespace in ["unknown", "alice"] {
+        for body in ["{}", "{", r#"{"code":"agent-only"}"#] {
+            let response = server
+                .client
+                .post(format!(
+                    "{}/v1/namespaces/{namespace}/spaces/team/join",
+                    server.api_base()
+                ))
+                .bearer_auth(person["access_token"].as_str().unwrap())
+                .header("Content-Type", "application/json")
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(&join_not_found(response).await, expected);
+        }
+    }
+}
 
 #[tokio::test]
 async fn add_space_member_fails_when_caller_is_agent() {

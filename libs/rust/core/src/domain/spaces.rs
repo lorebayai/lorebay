@@ -32,7 +32,7 @@ use super::tenants::{TenantError, tenants_by_id};
 use super::time::now_millis;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{member, space, space_person};
-use crate::members::PersonMemberRoles;
+use crate::members::{PersonMemberRoles, person_join_target};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
@@ -1344,60 +1344,68 @@ pub async fn authorize_repeat(
     operation: WriteOperation,
     target: CallTarget<'_>,
 ) -> Result<(), SpaceError> {
-    if operation == WriteOperation::ChangeSpace {
+    if matches!(
+        operation,
+        WriteOperation::AddMember
+            | WriteOperation::ChangeMember
+            | WriteOperation::ChangeSpace
+            | WriteOperation::RemoveMember
+            | WriteOperation::RotateJoinCode
+    ) {
         caller.person()?;
     }
     state
         .run_read_after(
             caller,
-            operation,
-            target,
+            (operation, target),
             async |handle| {
                 if operation == WriteOperation::JoinSpace && !caller.is_agent() {
                     let CallTarget::Space(space) = target else {
                         return Err(SpaceAccessError::NotFound.into());
                     };
-                    crate::members::person_join_target(handle, caller, space).await?;
+                    person_join_target(handle, caller, space).await?;
                 }
                 Ok(())
             },
-            async |handle, ()| {
-                let roles = match repeat_roles(caller, operation)? {
-                    RepeatAccess::Roles(roles) => roles,
-                    RepeatAccess::Reach => {
-                        let CallTarget::Space(slug) = target else {
-                            return Err(SpaceAccessError::NotFound.into());
-                        };
-                        reach_space(handle, caller, slug).await?;
-                        return Ok(());
-                    }
-                    RepeatAccess::GoalOwner => {
-                        return super::goals::authorize_owner_repeat(handle, caller, target).await;
-                    }
-                    RepeatAccess::Pin => {
-                        let CallTarget::Space(space) = target else {
-                            return Err(SpaceAccessError::NotFound.into());
-                        };
-                        super::pins::authorize_pin_write(handle, caller, space).await?;
-                        return Ok(());
-                    }
-                    RepeatAccess::Export => {
-                        return super::exports::authorize_export_repeat(
-                            state, handle, caller, target,
-                        )
-                        .await;
-                    }
-                    RepeatAccess::PersonalContext(action) => {
-                        return authorize_personal_context_repeat(
-                            state, handle, caller, action, target,
-                        )
-                        .await;
-                    }
-                };
-                authorize_repeat_target(handle, caller, operation, target, roles).await
-            },
+            async |handle, ()| authorize_repeat_in(state, handle, caller, operation, target).await,
         )
         .await
+}
+
+async fn authorize_repeat_in(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    target: CallTarget<'_>,
+) -> Result<(), SpaceError> {
+    let roles = match repeat_roles(caller, operation)? {
+        RepeatAccess::Roles(roles) => roles,
+        RepeatAccess::Reach => {
+            let CallTarget::Space(slug) = target else {
+                return Err(SpaceAccessError::NotFound.into());
+            };
+            reach_space(handle, caller, slug).await?;
+            return Ok(());
+        }
+        RepeatAccess::GoalOwner => {
+            return super::goals::authorize_owner_repeat(handle, caller, target).await;
+        }
+        RepeatAccess::Pin => {
+            let CallTarget::Space(space) = target else {
+                return Err(SpaceAccessError::NotFound.into());
+            };
+            super::pins::authorize_pin_write(handle, caller, space).await?;
+            return Ok(());
+        }
+        RepeatAccess::Export => {
+            return super::exports::authorize_export_repeat(state, handle, caller, target).await;
+        }
+        RepeatAccess::PersonalContext(action) => {
+            return authorize_personal_context_repeat(state, handle, caller, action, target).await;
+        }
+    };
+    authorize_repeat_target(handle, caller, operation, target, roles).await
 }
 
 async fn authorize_repeat_target(
@@ -1811,9 +1819,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.person()?;
             Ok(RepeatAccess::Export)
         }
-        ChangeSpace => Ok(RepeatAccess::Roles(CHANGE_ROLES)),
-        AddMember | ChangeMember | RemoveMember | RotateJoinCode => {
-            caller.person()?;
+        AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
         AcceptTask

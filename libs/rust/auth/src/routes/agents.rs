@@ -9,8 +9,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use lorebay_core::{
-    AgentDeparture, AgentDepartureKey, CallTarget, SpaceAccessError, TaskAccessError, TaskError,
-    WriteCall, WriteOperation, Written, write_once,
+    AgentDeparture, AgentDepartureKey, CallTarget, Caller, SpaceAccessError, TaskAccessError,
+    TaskError, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
     AgentMembershipError, ArrivalsList, KnowledgeError, KnowledgeMap, KnowledgeMapItem,
@@ -34,6 +34,7 @@ use uuid::Uuid;
 
 use crate::AuthState;
 use crate::caller::bearer;
+use crate::domain::access::AgentCaller;
 use crate::domain::agents::{
     self, Agent, AgentConnection, AgentDetail, AgentError, AgentListOptions, AgentListPage,
     AgentPromptKind, AgentPromptResponse, AgentSort, AgentStatus,
@@ -954,7 +955,7 @@ enum JoinBody {
 #[derive(Serialize, ToSchema)]
 #[serde(untagged)]
 enum JoinedSpace {
-    Agent(JoinResponse),
+    Agent(Box<JoinResponse>),
     Person(PersonJoinResponse),
 }
 
@@ -982,16 +983,16 @@ pub(crate) async fn join(
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
-    read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
+    let library_caller = caller.library_caller();
+    read_namespace(&state.library, &library_caller, &path.namespace).await?;
     match &caller {
-        VerifiedCaller::Agent(_) => {
+        VerifiedCaller::Agent(agent) => {
             let request = read_json::<JoinRequest>(request, &state).await?;
-            join_agent(&state, &caller, &path, key, request).await
+            join_agent(&state, (&library_caller, agent), &path.space, key, request).await
         }
         VerifiedCaller::Person(_) => {
             let request = read_json::<PersonJoinRequest>(request, &state).await?;
-            let member =
-                join_person(&state, &caller.library_caller(), &path.space, key, &request).await?;
+            let member = join_person(&state, &library_caller, &path.space, key, &request).await?;
             Ok((
                 StatusCode::OK,
                 no_store_header(),
@@ -1004,21 +1005,18 @@ pub(crate) async fn join(
 
 async fn join_agent(
     state: &AuthState,
-    caller: &VerifiedCaller,
-    path: &JoinPath,
+    (caller, agent): (&Caller, &AgentCaller),
+    space: &str,
     key: Option<IdempotencyKey>,
     request: JoinRequest,
 ) -> Result<Response, AuthProblem> {
-    let VerifiedCaller::Agent(agent) = caller else {
-        return Err(lorebay_core::CallerError::AgentRequired.into());
-    };
     let transaction = state
         .database
         .connection()
         .begin()
         .await
         .map_err(|error| internal_problem(&error, "join target read"))?;
-    let target = lorebay_core::resolve_space(&transaction, &caller.library_caller(), &path.space)
+    let target = lorebay_core::resolve_space(&transaction, caller, space)
         .await
         .map_err(|error| named_problem(NamedAgentError::Membership(error.into())))?;
     transaction
@@ -1036,7 +1034,7 @@ async fn join_agent(
     let keyed = key
         .map(|key| {
             named_agents::join_space_key(
-                &caller.library_caller(),
+                caller,
                 &input,
                 key,
                 RouteCall::builder()
@@ -1065,7 +1063,7 @@ async fn join_agent(
     Ok((
         status,
         no_store_header(),
-        Json(JoinedSpace::Agent(join_response(answer)?)),
+        Json(JoinedSpace::Agent(Box::new(join_response(answer)?))),
     )
         .into_response())
 }
