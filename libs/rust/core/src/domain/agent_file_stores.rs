@@ -1321,7 +1321,7 @@ async fn purge_versions(
         return Ok(0);
     }
     let now = purge_time(tx).await?;
-    cleanup_versions(tx, settlement, &rows, request.class, now.into())
+    cleanup_versions(tx, settlement, &rows, request.class, (now.into(), now))
         .await
         .map_err(|error| StorageError::Other(error.into()))?;
     if request.scope.kind != ScopeKind::Version {
@@ -1510,6 +1510,9 @@ pub(super) async fn cleanup_file_versions(
     class: PurgeClass,
     deadline: SystemTime,
 ) -> Result<(), AgentFileError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
     cleanup_versions(
         tx,
         &StorageSettlement {
@@ -1518,7 +1521,7 @@ pub(super) async fn cleanup_file_versions(
         },
         rows,
         class,
-        deadline,
+        (deadline, purge_time(tx).await?),
     )
     .await
 }
@@ -1528,7 +1531,7 @@ async fn cleanup_versions(
     settlement: &StorageSettlement<'_>,
     rows: &[version::Model],
     class: PurgeClass,
-    deadline: SystemTime,
+    (deadline, now): (SystemTime, DateTime<FixedOffset>),
 ) -> Result<(), AgentFileError> {
     RenderJobRepository::builder()
         .connection(tx)
@@ -1538,7 +1541,6 @@ async fn cleanup_versions(
     if rows.is_empty() {
         return Ok(());
     }
-    let now = purge_time(tx).await?;
     settlement
         .settle_versions(tx, rows, now.with_timezone(&Utc))
         .await?;

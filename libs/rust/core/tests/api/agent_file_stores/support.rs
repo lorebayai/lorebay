@@ -336,6 +336,16 @@ pub async fn start_named(
     name: &str,
     size: u64,
 ) -> Result<AgentFileStore, AgentFileError> {
+    start_named_as(store, (state, &store.fixture.agent), task, name, size).await
+}
+
+pub(super) async fn start_named_as(
+    store: &StoreFixture,
+    (state, caller): (&LibraryState, &Caller),
+    task: &CreatedTask,
+    name: &str,
+    size: u64,
+) -> Result<AgentFileStore, AgentFileError> {
     let mut file = agent_file_input();
     file.file_name = name.to_owned().try_into().unwrap();
     state
@@ -343,7 +353,7 @@ pub async fn start_named(
             start_agent_file_store(
                 write,
                 &store.streams,
-                &store.fixture.agent,
+                caller,
                 target(task),
                 NewAgentFileStore { file, size },
             )
@@ -358,13 +368,23 @@ pub async fn put(
     offset: u64,
     bytes: Vec<u8>,
 ) -> Result<StoreProgress, AgentFileError> {
+    put_as(store, (&store.fixture.agent, SPACE), file, offset, bytes).await
+}
+
+pub(super) async fn put_as(
+    store: &StoreFixture,
+    (caller, space): (&Caller, &str),
+    file: &AgentFileStore,
+    offset: u64,
+    bytes: Vec<u8>,
+) -> Result<StoreProgress, AgentFileError> {
     put_agent_file_part(
         &store.fixture.state,
         &store.streams,
-        &store.fixture.agent,
+        caller,
         StorePart {
             at: FileAt {
-                space: SPACE,
+                space,
                 file: &file.file_id,
             },
             store: &file.id,
@@ -381,13 +401,23 @@ pub async fn report(
     file: &AgentFileStore,
     sent: u64,
 ) -> Result<AgentFileCompleted, AgentFileError> {
+    report_as(store, state, (&store.fixture.agent, SPACE), file, sent).await
+}
+
+pub(super) async fn report_as(
+    store: &StoreFixture,
+    state: &LibraryState,
+    (caller, space): (&Caller, &str),
+    file: &AgentFileStore,
+    sent: u64,
+) -> Result<AgentFileCompleted, AgentFileError> {
     report_agent_file(
         state,
         &store.streams,
-        &store.fixture.agent,
+        caller,
         StoreReport {
             at: Some(FileAt {
-                space: SPACE,
+                space,
                 file: &file.file_id,
             }),
             store: &file.id,

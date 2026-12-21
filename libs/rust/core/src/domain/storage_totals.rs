@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use lorebay_storage::{ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{
-    Alias, CommonTableExpression, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement,
-    WithClause,
+    Alias, CommonTableExpression, DynIden, Expr, ExprTrait, Func, IntoIden, JoinType, Order, Query,
+    SelectStatement, WithClause,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, QueryResult};
 use typed_builder::TypedBuilder;
@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::stored::stored_id;
 use crate::entity::{event, space, space_agent_file_version as version, space_tenant as tenant};
 use crate::events::prefix_edge;
-use crate::{Position, SpaceAccessError};
+use crate::{FILE_BYTES_FREED, Position, SpaceAccessError};
 
 /// A tenant's held bytes and the committed event position included in the recount.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -259,7 +259,7 @@ fn free_after_cut(backend: DbBackend) -> Expr {
     if backend != DbBackend::Postgres {
         return Expr::val(false);
     }
-    let position = |table: Alias| {
+    let position = |table: DynIden| {
         Expr::tuple([
             Expr::col((table.clone(), E::Xid)),
             Expr::col((table, E::Seq)),
@@ -270,8 +270,10 @@ fn free_after_cut(backend: DbBackend) -> Expr {
             .expr(Expr::val(1))
             .from(event::Entity)
             .and_where(Expr::col(E::TenantId).eq(Expr::col((Alias::new(CUT), tenant::Column::Id))))
-            .and_where(Expr::col(E::Kind).eq(crate::FILE_BYTES_FREED.name))
-            .and_where(position(Alias::new("event")).gt(position(Alias::new(CUT))))
+            .and_where(Expr::col(E::Kind).eq(FILE_BYTES_FREED.name))
+            .and_where(
+                position(event::Entity.into_iden()).gt(position(Alias::new(CUT).into_iden())),
+            )
             .to_owned(),
     )
 }
