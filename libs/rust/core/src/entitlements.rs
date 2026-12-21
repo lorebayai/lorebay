@@ -442,6 +442,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::CreateCliSignIn
         | WriteOperation::AddComment
         | WriteOperation::AddPin
+        | WriteOperation::SetGoal
         | WriteOperation::MovePin
         | WriteOperation::RemovePin
         | WriteOperation::RemoveComment

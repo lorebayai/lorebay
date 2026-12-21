@@ -1,0 +1,561 @@
+use lorebay_types::CursorBinding;
+use std::collections::HashMap;
+use std::slice::from_ref;
+
+use lorebay_types::SortKey;
+use sea_orm::DatabaseTransaction;
+use uuid::Uuid;
+
+use super::input::invalid;
+use super::words::{self, enum_value};
+use super::*;
+use crate::domain::key::{KeyKind, format_key};
+use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use crate::domain::space_access::{
+    AuthorizedSpace, READ_ROLES, check_active_person, check_caller_namespace, check_space,
+    read_operation_allowed,
+};
+use crate::domain::stored::require_stored_id;
+use crate::entity::{space_goal, space_goal_terms};
+use crate::repository::{
+    GoalCheckRepository, GoalPageQuery, GoalRepository, GoalTermCheckRepository,
+    GoalTermsRepository, MemberRepository, SpaceSlugRepository,
+};
+use crate::{
+    CallTarget, Caller, LibraryState, LinkKind, OperationAccess, OperationHandle, PageOptions,
+    SpaceRole, TargetKind, person_by_username, short_link_address,
+};
+
+/// Reads one goal by its space-local key or ID, optionally at earlier terms.
+pub async fn get_goal(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    goal: &str,
+    version: Option<i64>,
+) -> Result<GoalRead, GoalError> {
+    state
+        .run_read(
+            caller,
+            "get_goal",
+            CallTarget::Space(space),
+            async |handle| {
+                let authorized =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                let row = GoalRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_space_and_number(authorized.space.id, goal)
+                    .await?
+                    .ok_or(GoalError::NotFound)?;
+                read_record(
+                    (handle.transaction(), state, caller),
+                    row,
+                    &authorized,
+                    version,
+                )
+                .await
+            },
+        )
+        .await
+}
+
+/// Reads a goal by ID without accepting a space-local key.
+pub async fn get_goal_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    id: &str,
+    version: Option<i64>,
+) -> Result<GoalRead, GoalError> {
+    state
+        .run_read(
+            caller,
+            "get_goal",
+            CallTarget::Object(TargetKind::Goal, id),
+            async |handle| {
+                let row = GoalRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(id)
+                    .await?
+                    .ok_or(GoalError::NotFound)?;
+                let authorized = check_space(
+                    OperationAccess::Read(handle),
+                    caller,
+                    &row.space_id.to_string(),
+                    READ_ROLES,
+                )
+                .await?;
+                read_record(
+                    (handle.transaction(), state, caller),
+                    row,
+                    &authorized,
+                    version,
+                )
+                .await
+            },
+        )
+        .await
+}
+
+/// Lists goals in one readable space with a bound keyset cursor.
+pub async fn list_goals(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    query: GoalQuery,
+    page: PageOptions,
+) -> Result<GoalPage, GoalError> {
+    state
+        .run_read(
+            caller,
+            "list_goals",
+            CallTarget::Space(space),
+            async |handle| {
+                let authorized =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                list_in_spaces(
+                    (handle, state, caller),
+                    &[authorized.space.id],
+                    (query, page),
+                    ListScope::Space(authorized.space.id, authorized.role),
+                )
+                .await
+            },
+        )
+        .await
+}
+
+/// Lists the caller's own goals; MCP omits the routing namespace.
+pub async fn list_namespace_goals(
+    state: &LibraryState,
+    caller: &Caller,
+    namespace: Option<&str>,
+    query: GoalQuery,
+    page: PageOptions,
+) -> Result<GoalPage, GoalError> {
+    state
+        .run_read(caller, "list_goals", CallTarget::None, async |handle| {
+            if let Some(namespace) = namespace {
+                check_caller_namespace(handle.transaction(), caller, namespace).await?;
+            } else {
+                check_active_person(handle, caller).await?;
+            }
+            let candidates = GoalRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .namespace_spaces(
+                    require_stored_id(&caller.tenant_id)?,
+                    require_stored_id(caller.person_id())?,
+                )
+                .await?;
+            let mut spaces = Vec::new();
+            // Host policy accepts one space target at a time; exclude denied spaces before paging.
+            for id in candidates {
+                if read_operation_allowed(
+                    handle.transaction(),
+                    state,
+                    caller,
+                    CallTarget::Space(&id.to_string()),
+                    "list_goals",
+                )
+                .await?
+                {
+                    spaces.push(id);
+                }
+            }
+            spaces.sort_unstable();
+            list_in_spaces(
+                (handle, state, caller),
+                &spaces,
+                (query, page),
+                ListScope::Namespace,
+            )
+            .await
+        })
+        .await
+}
+
+async fn read_record(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: space_goal::Model,
+    authorized: &AuthorizedSpace,
+    version: Option<i64>,
+) -> Result<GoalRead, GoalError> {
+    let goal = render((tx, state, caller), row, authorized, version).await?;
+    let no_agent = no_agent(tx, caller, authorized, &goal).await?;
+    Ok(GoalRead {
+        checks: goal.terms.checks.clone(),
+        goal,
+        no_agent,
+        work: GoalWork {
+            counts: GoalWorkCounts::default(),
+            questions: Vec::new(),
+            results: Vec::new(),
+        },
+        latest_update: None,
+        doing_now: None,
+    })
+}
+
+pub(super) async fn render(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: space_goal::Model,
+    space: &AuthorizedSpace,
+    version: Option<i64>,
+) -> Result<Goal, GoalError> {
+    let terms = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(row.id, version.unwrap_or(row.terms_version))
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let checks = GoalTermCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(row.id, terms.version)
+        .await?;
+    let identities = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(row.id)
+        .await?;
+    let names = words::names(
+        tx,
+        &caller.tenant_id,
+        from_ref(&row),
+        from_ref(&terms),
+        &checks,
+    )
+    .await?;
+    let checks = words::checks(&identities, &checks, &names)?;
+    let terms = words::terms(&terms, checks, &names)?;
+    Ok(Goal {
+        id: row.id,
+        key: format_key(KeyKind::Goal, row.number),
+        short_link: short_link_address(&state.settings().web_base, LinkKind::Goal, &row.link_token),
+        space: GoalSpace {
+            id: row.space_id,
+            slug: space.slug.clone(),
+        },
+        title: row.title.clone(),
+        state: enum_value(&row.state)?,
+        kind: enum_value(&row.kind)?,
+        owner: words::person(&names, row.owner_person_id)?,
+        checks_passed: format!("Checks 0 of {}", terms.checks.len()),
+        spend: words::spend(terms.budget.clone()),
+        terms,
+        health: words::health(&row)?,
+        pursuer: None,
+        next_update_due: None,
+        waiting: Vec::new(),
+        changes_waiting: None,
+        confirmation: None,
+        finished: None,
+        passed_on: words::passed_on(&row, &names)?,
+        created_at: words::api_time(row.created_at),
+        updated_at: words::api_time(row.updated_at),
+        revision: row.revision,
+    })
+}
+
+async fn no_agent(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    goal: &Goal,
+) -> Result<Option<GoalNoAgent>, GoalError> {
+    if space.role == SpaceRole::Viewer {
+        return Ok(None);
+    }
+    let agents = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .active_agents_for_sponsor(space.space.id, require_stored_id(caller.person_id())?)
+        .await?;
+    let needs_connect = !agents.iter().any(|agent| {
+        SpaceRole::try_from(agent.role.as_str())
+            .is_ok_and(|role| role.for_agent() != SpaceRole::Viewer)
+    });
+    let read_only = if needs_connect {
+        agents
+            .iter()
+            .filter_map(|agent| agent.agent_name.as_ref())
+            .map(|name| format!("{name} can only read in {}.", space.space.name))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(Some(GoalNoAgent {
+        line: "No agent is working on this yet.".into(),
+        prompt: Some(GoalPrompt {
+            words: format!("Work on {} in {}:", goal.key, space.space.name),
+            short_link: goal.short_link.clone(),
+        }),
+        needs_connect,
+        read_only,
+    }))
+}
+
+fn validate_query(query: &GoalQuery, page: &PageOptions) -> Result<(), GoalError> {
+    page.validate()
+        .map_err(|error| invalid("limit", error.to_string()))?;
+    for (field, value, allowed) in [
+        (
+            "view",
+            query.view.as_deref(),
+            &["active", "waiting", "mine", "repeating", "finished"][..],
+        ),
+        (
+            "state",
+            query.state.as_deref(),
+            &["proposed", "active", "achieved", "dropped", "declined"][..],
+        ),
+        (
+            "health",
+            query.health.as_deref(),
+            &[
+                "off_track",
+                "blocked_goal",
+                "at_risk",
+                "update_missing",
+                "on_track",
+                "proposed",
+            ][..],
+        ),
+        ("order", query.order.as_deref(), &["health", "deadline"][..]),
+    ] {
+        if value.is_some_and(|value| !allowed.contains(&value)) {
+            return Err(invalid(field, "Choose a supported value."));
+        }
+    }
+    Ok(())
+}
+
+async fn list_in_spaces(
+    (handle, state, caller): (OperationHandle<'_>, &LibraryState, &Caller),
+    spaces: &[Uuid],
+    (query, page): (GoalQuery, PageOptions),
+    scope: ListScope,
+) -> Result<GoalPage, GoalError> {
+    let namespace = matches!(scope, ListScope::Namespace);
+    let can_set = !matches!(scope, ListScope::Space(_, SpaceRole::Viewer)) && !caller.is_agent();
+    validate_query(&query, &page)?;
+    let tx = handle.transaction();
+    let target = match scope {
+        ListScope::Namespace => format!("namespace:{}", caller.tenant_id),
+        ListScope::Space(id, _) => format!("space:{id}"),
+    };
+    let binding = cursor_binding(format!("goals:{target}:{query:?}"), 1, caller);
+    let after = position(&binding, page.cursor.as_deref())?;
+    let own = namespace || query.view.as_deref() == Some("mine");
+    let owner = owner_filter(tx, caller, query.owner.as_deref()).await?;
+    let empty_filter = query.view.as_deref() == Some("waiting")
+        || query.pursuer.is_some()
+        || (own && caller.is_agent())
+        || (own
+            && owner
+                .is_some_and(|id| id != Uuid::parse_str(caller.person_id()).unwrap_or_default()));
+    let empty = Vec::new();
+    let states = states(&query);
+    let mut rows = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .page(GoalPageQuery {
+            spaces: if empty_filter { &empty } else { spaces },
+            states: &states,
+            owner: if own {
+                Some(require_stored_id(caller.person_id())?)
+            } else {
+                owner
+            },
+            health: query.health.as_deref(),
+            standing: query.view.as_deref() == Some("repeating"),
+            deadline: query.order.as_deref() == Some("deadline"),
+            after,
+            limit: page.page_size + 1,
+        })
+        .await?;
+    let more = rows.len() as u64 > page.page_size;
+    rows.truncate(page.page_size as usize);
+    let pairs: Vec<_> = rows.iter().map(|row| (row.id, row.terms_version)).collect();
+    let terms = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .current_for(&pairs)
+        .await?;
+    let next_cursor = page_cursor(&binding, &rows, &terms, (more, query.order.as_deref()))?;
+    let items = summaries(tx, state, caller, rows, terms).await?;
+    Ok(GoalPage {
+        empty: (items.is_empty() && query.view.is_none()).then(|| "No goals yet".into()),
+        items,
+        next_cursor,
+        can_set,
+    })
+}
+
+async fn owner_filter(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    owner: Option<&str>,
+) -> Result<Option<Uuid>, GoalError> {
+    let Some(owner) = owner else {
+        return Ok(None);
+    };
+    if let Ok(id) = Uuid::parse_str(owner) {
+        return Ok(Some(id));
+    }
+    Ok(Some(
+        person_by_username(tx, &caller.tenant_id, owner)
+            .await?
+            .and_then(|person| Uuid::parse_str(&person.id).ok())
+            .unwrap_or(Uuid::nil()),
+    ))
+}
+
+fn states(query: &GoalQuery) -> Vec<&str> {
+    let allowed = match query.view.as_deref() {
+        Some("active") => vec!["active", "proposed"],
+        Some("finished") => vec!["achieved", "dropped"],
+        _ => vec!["active", "proposed", "achieved", "dropped"],
+    };
+    match query.state.as_deref() {
+        Some(state) if allowed.contains(&state) => vec![state],
+        Some(_) => Vec::new(),
+        None => allowed,
+    }
+}
+
+fn cursor_sort(
+    row: &space_goal::Model,
+    terms: &[space_goal_terms::Model],
+    order: Option<&str>,
+) -> Result<String, GoalError> {
+    let sort = if order == Some("deadline") {
+        terms
+            .iter()
+            .find(|terms| terms.goal_id == row.id)
+            .and_then(|terms| terms.deadline.clone())
+            .unwrap_or_else(|| "9999-12-31".into())
+    } else {
+        match row.health.as_deref() {
+            Some("off_track") => "0",
+            Some("blocked_goal") => "1",
+            Some("at_risk") => "2",
+            Some("update_missing") => "3",
+            Some("proposed") => "5",
+            _ => "4",
+        }
+        .into()
+    };
+    serde_json::to_string(&(sort, row.number)).map_err(|error| anyhow::Error::from(error).into())
+}
+
+async fn summaries(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    caller: &Caller,
+    rows: Vec<space_goal::Model>,
+    terms: Vec<space_goal_terms::Model>,
+) -> Result<Vec<GoalSummary>, GoalError> {
+    let pairs: Vec<_> = rows.iter().map(|row| (row.id, row.terms_version)).collect();
+    let checks = GoalTermCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_versions(&pairs)
+        .await?;
+    let names = words::names(tx, &caller.tenant_id, &rows, &terms, &checks).await?;
+    let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
+    let slugs: HashMap<_, _> = SpaceSlugRepository::builder()
+        .connection(tx)
+        .build()
+        .current_of(&spaces)
+        .await?
+        .into_iter()
+        .map(|row| (row.space_id, row.slug))
+        .collect();
+    let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
+    rows.into_iter()
+        .map(|row| {
+            let terms = terms
+                .get(&row.id)
+                .ok_or_else(|| anyhow::anyhow!("Missing current goal terms"))?;
+            Ok(GoalSummary {
+                id: row.id,
+                key: format_key(KeyKind::Goal, row.number),
+                short_link: short_link_address(
+                    &state.settings().web_base,
+                    LinkKind::Goal,
+                    &row.link_token,
+                ),
+                space: GoalSpace {
+                    id: row.space_id,
+                    slug: slugs
+                        .get(&row.space_id)
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("Missing goal space slug"))?,
+                },
+                title: row.title.clone(),
+                state: enum_value(&row.state)?,
+                kind: enum_value(&row.kind)?,
+                owner: words::person(&names, row.owner_person_id)?,
+                health: words::health(&row)?,
+                checks_passed: format!(
+                    "Checks 0 of {}",
+                    checks
+                        .iter()
+                        .filter(|check| check.goal_id == row.id)
+                        .count()
+                ),
+                spend: words::spend(words::budget(terms, &names)?),
+                pursuer: None,
+                update_age: None,
+                confirmation: None,
+                finished: None,
+                passed_on: words::passed_on(&row, &names)?,
+            })
+        })
+        .collect()
+}
+
+enum ListScope {
+    Namespace,
+    Space(Uuid, SpaceRole),
+}
+
+fn position(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+) -> Result<Option<(String, i64, Uuid)>, GoalError> {
+    decode_keyset(
+        binding,
+        cursor,
+        invalid("cursor", "Send a cursor this list returned."),
+    )?
+    .map(|position| {
+        let SortKey::Text(value) = position.sort_key else {
+            return Err(invalid("cursor", "Invalid goal cursor."));
+        };
+        let (sort, number): (String, i64) =
+            serde_json::from_str(&value).map_err(|_| invalid("cursor", "Invalid goal cursor."))?;
+        Ok((sort, number, position.id))
+    })
+    .transpose()
+}
+
+fn page_cursor(
+    binding: &CursorBinding,
+    rows: &[space_goal::Model],
+    terms: &[space_goal_terms::Model],
+    (more, order): (bool, Option<&str>),
+) -> Result<Option<String>, GoalError> {
+    Ok(if more {
+        rows.last()
+            .map(|row| cursor_sort(row, terms, order))
+            .transpose()?
+            .zip(rows.last())
+            .map(|(sort, row)| encode_keyset(binding, SortKey::Text(sort), row.id))
+    } else {
+        None
+    })
+}

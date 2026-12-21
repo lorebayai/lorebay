@@ -599,6 +599,8 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("get_file", true),
     ("get_file_url", true),
     ("list_knowledge", true),
+    ("get_goal", true),
+    ("list_goals", true),
     ("get_knowledge", true),
     ("propose_knowledge", false),
     ("list_requests", true),
@@ -740,6 +742,7 @@ fn assert_paged_tool(tool: &Value, name: &str) {
             | "list_spaces"
             | "list_tasks"
             | "list_files"
+            | "list_goals"
             | "list_knowledge"
             | "list_requests"
             | "get_task"

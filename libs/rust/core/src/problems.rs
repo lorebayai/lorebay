@@ -208,12 +208,14 @@ impl SpaceAccessError {
             Self::AgentDisconnected { .. } => (self.code(), 403, "Agent membership refused", 3),
             Self::AgentJoinWaiting { .. } => (self.code(), 403, "Agent membership refused", 5),
             Self::Archived { .. } => (self.code(), 409, "Space archived", 1),
+            Self::GoalOwnerRequired => (self.code(), 409, "Goal owner required", 1),
             Self::Held { reason, .. } => return Some(held_problem(reason, self.to_string())),
             Self::NotFound | Self::Tenant(crate::TenantError::NotFound) => {
                 ("not_found.generic", 404, "Not found", 4)
             }
             Self::PermissionRequired
             | Self::PinRoleRequired { .. }
+            | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => (self.code(), 403, "Role not allowed", 1),
             Self::SponsorRemoved(_) => (self.code(), 403, "Agent membership refused", 1),
             Self::StalePlan => {
@@ -231,6 +233,7 @@ impl SpaceRoleCapError {
     /// Maps the cap's preview and refusals for a Host's transport.
     pub fn problem(&self) -> Option<Problem> {
         match self {
+            Self::Access(error) => error.problem(),
             Self::Caller(error) | Self::Tenant(TenantError::Caller(error)) => Some(error.problem()),
             Self::Invalid { field, detail } => {
                 Some(join_validation(field, "invalid", (*detail).to_owned()))
@@ -497,4 +500,40 @@ fn withdrawn_request(detail: &str) -> Problem {
         1,
         detail.to_owned(),
     )
+}
+
+impl crate::GoalError {
+    /// Maps goal refusals while leaving internal failures to the Host.
+    pub fn problem(&self) -> Option<Problem> {
+        Some(match self {
+            Self::Access(error) => return error.problem(),
+            Self::Caller(error) => error.problem(),
+            Self::Tenant(TenantError::Caller(error)) => error.problem(),
+            Self::NotFound | Self::Tenant(TenantError::NotFound) => {
+                refusal("not_found.generic", 404, "Not found", 4, self.to_string())
+            }
+            Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
+                InvalidField::builder()
+                    .field(field.clone())
+                    .code("invalid")
+                    .detail(detail.clone())
+                    .build(),
+            ]),
+            Self::UnitMismatch { .. } => refusal(
+                "goal.unit_mismatch",
+                409,
+                "Unit mismatch",
+                1,
+                self.to_string(),
+            ),
+            Self::DeciderNotAllowed(_) => refusal(
+                "goal.decider_not_allowed",
+                409,
+                "Decider not allowed",
+                1,
+                self.to_string(),
+            ),
+            _ => return None,
+        })
+    }
 }

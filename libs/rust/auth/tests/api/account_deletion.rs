@@ -19,12 +19,12 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     ActorChannel, Allowance, Caller, CallerError, CliSignInEndReason, Entitlements,
-    EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, NewSpace, OperationWriteRecord,
-    PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
-    SetPersonalContextInput, SpaceRole, StoreAsk, TenantError, TenantSlug, WriteAsk,
-    WriteOperation, WriteScope, WriteSubject, add_space_member, create_space_as_owner,
-    get_personal_context, list_space_members, person_by_id, read_space, resolve_tenant_slug,
-    set_personal_context, tenants_by_id,
+    EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, NewGoal, NewGoalCheck, NewSpace,
+    OperationWriteRecord, PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
+    SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantError, TenantSlug,
+    WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member, change_space_member_role,
+    create_space_as_owner, get_goal, get_personal_context, list_space_members, person_by_id,
+    read_space, resolve_tenant_slug, set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -56,6 +56,203 @@ const LONG_WAIT: Duration = Duration::from_secs(10);
 const WAKE_WAIT: Duration = Duration::from_secs(5);
 const TEST_ISSUER: &str = "https://issuer.example";
 const TEST_SUBJECT: &str = "alice-outside-id";
+
+#[tokio::test]
+async fn delete_account_refuses_goal_without_successor() -> Result<()> {
+    with_database(async |db| {
+        let h = AuthHarness::new(db).await?;
+        let (state, caller, _) = seed_org_goal(&h).await?;
+        let account = Uuid::parse_str(caller.account_id.as_deref().context("account")?)?;
+        h.take_records();
+        let result = delete_account(&state, account).await;
+        let live = account_is_live(&state, account).await?;
+        let records = h.take_records();
+        assert!(
+            result.is_err(),
+            "result: {result:?}, account live: {live}, records: {records:?}"
+        );
+        let Err(AccountDeletionError::Access(error)) = result else {
+            anyhow::bail!("expected goal succession refusal");
+        };
+        assert!(matches!(error, SpaceAccessError::GoalOwnerRequired));
+        let problem = error.problem().context("goal problem")?;
+        assert_eq!(
+            (
+                problem.code.code,
+                problem.code.status,
+                problem.code.exit_code
+            ),
+            ("goal.owner_required", 409, 1)
+        );
+        assert!(live);
+        assert!(records.is_empty());
+        create_browser_session(&state, "alice").await?;
+        Ok(())
+    })
+    .await
+}
+
+pub(super) async fn seed_org_goal(h: &AuthHarness) -> Result<(AuthState, Caller, String)> {
+    let org = past_org_id(1);
+    h.create_org(org, "goal-org").await?;
+    let (state, _) = h.apply_org(org, "goal-org", &["alice"]).await?;
+    let session = create_browser_session(&state, "alice").await?;
+    let caller = org_person_caller(&state, token(&session)?, "goal-org").await?;
+    let space = create_space_as_owner(
+        &state.library,
+        &caller,
+        NewSpace::new("Goals".into(), None)?,
+    )
+    .await?;
+    let input = NewGoal {
+        title: "Launch".into(),
+        outcome: "People can use the release".into(),
+        constraints: None,
+        checks: vec![NewGoalCheck {
+            wording: Some("The release is usable".into()),
+            evidence_needed: None,
+            kind: None,
+            target: None,
+            decider: None,
+        }],
+        due: "2099-12-31".into(),
+        cadence: None,
+        budget: None,
+        gates: Vec::new(),
+    };
+    state
+        .library
+        .run_write(async |write| set_goal(write, &caller, &space.slug, input).await)
+        .await?;
+    Ok((state, caller, space.slug))
+}
+
+async fn pending_deletion_goal(
+    h: &AuthHarness,
+    owners: &[&str],
+) -> Result<(AuthState, Caller, String, Value)> {
+    let (_, alice, space) = seed_org_goal(h).await.context("seed org goal")?;
+    let mut names = vec!["alice"];
+    names.extend_from_slice(owners);
+    let (state, _) = h
+        .apply_org(Uuid::parse_str(&alice.tenant_id)?, "goal-org", &names)
+        .await
+        .context("add owners to org")?;
+    let session = create_browser_session(&state, "bob").await?;
+    let bob = org_person_caller(&state, token(&session)?, "goal-org").await?;
+    for owner in owners {
+        add_space_member(&state.library, &alice, &space, owner, SpaceRole::Owner).await?;
+    }
+    delete_account(
+        &state,
+        Uuid::parse_str(alice.account_id.as_deref().context("alice account")?)?,
+    )
+    .await
+    .context("accept alice deletion")?;
+    Ok((state, bob, space, session))
+}
+
+#[tokio::test]
+async fn pending_deletion_goal_refuses_successor_org_departure() -> Result<()> {
+    with_database(async |db| {
+        let h = AuthHarness::new(db).await?;
+        let (state, bob, space, session) = pending_deletion_goal(&h, &["bob"]).await?;
+        let before = get_goal(&state.library, &bob, &space, "G-1", None).await?;
+        h.take_records();
+        let response = auth_request(
+            &state,
+            Method::DELETE,
+            &format!("/namespaces/goal-org/people/{}", bob.person_id()),
+            json!({"confirm": true}),
+            Some(token(&session)?),
+        )
+        .await?;
+        let problem = response_json(response, StatusCode::CONFLICT).await?;
+        assert_eq!(problem["code"], "goal.owner_required");
+        assert_eq!(problem["exit_code"], 1);
+        assert!(h.take_records().is_empty());
+        let after = get_goal(&state.library, &bob, &space, "G-1", None).await?;
+        assert_eq!(serde_json::to_value(after)?, serde_json::to_value(before)?);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn pending_deletion_goal_refuses_successor_demotion() -> Result<()> {
+    with_database(async |db| {
+        let h = AuthHarness::new(db).await?;
+        let (state, bob, space, _) = pending_deletion_goal(&h, &["bob"]).await?;
+        let before = get_goal(&state.library, &bob, &space, "G-1", None).await?;
+        for role in [SpaceRole::Contributor, SpaceRole::Viewer] {
+            h.take_records();
+            let error = change_space_member_role(&state.library, &bob, &space, "bob", role)
+                .await
+                .expect_err("pending goal needs its successor");
+            let lorebay_core::SpaceMemberError::Access(error) = error else {
+                anyhow::bail!("expected goal succession refusal: {error}");
+            };
+            let problem = error.problem().context("goal problem")?;
+            assert_eq!(problem.code.code, "goal.owner_required");
+            assert_eq!(problem.code.status, 409);
+            assert!(h.take_records().is_empty());
+            assert_eq!(
+                read_space(&state.library, &bob, &space).await?.role,
+                SpaceRole::Owner
+            );
+        }
+        let after = get_goal(&state.library, &bob, &space, "G-1", None).await?;
+        assert_eq!(serde_json::to_value(after)?, serde_json::to_value(before)?);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn pending_deletion_goal_refuses_successor_account_deletion() -> Result<()> {
+    with_database(async |db| {
+        let h = AuthHarness::new(db).await?;
+        let (state, bob, _, _) = pending_deletion_goal(&h, &["bob"]).await?;
+        let account = Uuid::parse_str(bob.account_id.as_deref().context("bob account")?)?;
+        h.take_records();
+        let error = delete_account(&state, account)
+            .await
+            .expect_err("pending goal needs its successor");
+        assert!(matches!(
+            error,
+            AccountDeletionError::Access(SpaceAccessError::GoalOwnerRequired)
+        ));
+        assert!(account_is_live(&state, account).await?);
+        assert!(h.take_records().is_empty());
+        create_browser_session(&state, "bob").await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn pending_deletion_goal_allows_departure_with_another_successor() -> Result<()> {
+    with_database(async |db| {
+        let h = AuthHarness::new(db).await?;
+        let (state, bob, space, session) = pending_deletion_goal(&h, &["bob", "charlie"]).await?;
+        let charlie_session = create_browser_session(&state, "charlie").await?;
+        let charlie = org_person_caller(&state, token(&charlie_session)?, "goal-org").await?;
+        let before = get_goal(&state.library, &charlie, &space, "G-1", None).await?;
+        let response = auth_request(
+            &state,
+            Method::DELETE,
+            &format!("/namespaces/goal-org/people/{}", bob.person_id()),
+            json!({"confirm": true}),
+            Some(token(&session)?),
+        )
+        .await?;
+        response_json(response, StatusCode::OK).await?;
+        let after = get_goal(&state.library, &charlie, &space, "G-1", None).await?;
+        assert_eq!(serde_json::to_value(after)?, serde_json::to_value(before)?);
+        Ok(())
+    })
+    .await
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

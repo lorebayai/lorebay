@@ -458,6 +458,7 @@ fn expected_migrations() -> Vec<String> {
         "16_create_sign_up",
         "18_create_server",
         "19_create_catch_up",
+        "20_create_goals",
     ]
     .map(|suffix| format!("m20261201_{suffix}"))
     .to_vec()

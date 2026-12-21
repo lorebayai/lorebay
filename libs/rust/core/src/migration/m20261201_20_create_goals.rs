@@ -1,0 +1,404 @@
+use sea_orm_migration::prelude::Table as TableBuilder;
+use sea_orm_migration::prelude::*;
+use sea_orm_migration::schema::*;
+
+use super::identifiers::*;
+use super::{composite_fk, index, length};
+
+#[derive(DeriveMigrationName)]
+pub(crate) struct Migration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.create_table(goal()).await?;
+        manager.create_table(terms()).await?;
+        manager.create_table(check()).await?;
+        manager.create_table(term_check()).await?;
+        manager
+            .create_index(index(
+                "space_goal_tenant_id_owner_person_id_idx",
+                SpaceGoal::Table,
+                [SpaceGoal::TenantId, SpaceGoal::OwnerPersonId],
+            ))
+            .await?;
+        manager
+            .create_index(index(
+                "space_goal_space_id_state_idx",
+                SpaceGoal::Table,
+                [SpaceGoal::SpaceId, SpaceGoal::State],
+            ))
+            .await?;
+        Ok(())
+    }
+}
+
+fn goal() -> TableCreateStatement {
+    use SpaceGoal::*;
+    let mut table = TableBuilder::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(SpaceId))
+        .col(big_integer(Number))
+        .col(text_uniq(LinkToken))
+        .col(text(Title))
+        .col(text(State))
+        .col(text(Kind))
+        .col(uuid(OwnerPersonId))
+        .col(big_integer(TermsVersion))
+        .col(big_integer(Revision))
+        .col(big_integer(NextCheckNumber).default(1))
+        .col(text_null(Health))
+        .col(timestamp_with_time_zone(ActiveSince))
+        .col(uuid_null(PassedFromPersonId))
+        .col(text_null(PassedCause))
+        .col(timestamp_with_time_zone_null(PassedAt))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .col(timestamp_with_time_zone(UpdatedAt))
+        .to_owned();
+    goal_constraints(&mut table);
+    table
+}
+
+fn goal_constraints(table: &mut TableCreateStatement) {
+    use SpaceGoal::*;
+    table
+        .index(
+            Index::create()
+                .name("space_goal_tenant_id_id_key")
+                .unique()
+                .col(TenantId)
+                .col(Id),
+        )
+        .index(
+            Index::create()
+                .name("space_goal_space_id_number_key")
+                .unique()
+                .col(SpaceId)
+                .col(Number),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_tenant_id_space_id_fkey",
+            SpaceGoal::Table,
+            (TenantId, SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_tenant_id_owner_person_id_fkey",
+            SpaceGoal::Table,
+            (TenantId, OwnerPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_tenant_id_passed_from_person_id_fkey",
+            SpaceGoal::Table,
+            (TenantId, PassedFromPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
+    goal_checks(table);
+}
+
+fn terms() -> TableCreateStatement {
+    use SpaceGoalTerms::*;
+    let mut table = TableBuilder::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(GoalId))
+        .col(big_integer(Version))
+        .col(json_binary(Outcome))
+        .col(json_binary_null(Constraints))
+        .col(text_null(Deadline))
+        .col(text_null(Period))
+        .col(text(Cadence))
+        .col(double_null(BudgetAmount))
+        .col(text_null(BudgetUnit))
+        .col(json_binary_null(BudgetWords))
+        .col(json_binary(Gates))
+        .col(uuid(MadeByPersonId))
+        .col(text(MadeChannel))
+        .col(timestamp_with_time_zone(MadeAt))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .to_owned();
+    terms_constraints(&mut table);
+    table
+}
+
+fn terms_constraints(table: &mut TableCreateStatement) {
+    use SpaceGoalTerms::*;
+    table
+        .index(
+            Index::create()
+                .name("space_goal_terms_tenant_id_id_key")
+                .unique()
+                .col(TenantId)
+                .col(Id),
+        )
+        .index(
+            Index::create()
+                .name("space_goal_terms_goal_id_version_key")
+                .unique()
+                .col(GoalId)
+                .col(Version),
+        )
+        .index(
+            Index::create()
+                .name("space_goal_terms_tenant_id_goal_id_version_key")
+                .unique()
+                .col(TenantId)
+                .col(GoalId)
+                .col(Version),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_terms_tenant_id_goal_id_fkey",
+            SpaceGoalTerms::Table,
+            (TenantId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_terms_tenant_id_made_by_person_id_fkey",
+            SpaceGoalTerms::Table,
+            (TenantId, MadeByPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
+    terms_checks(table);
+}
+
+fn check() -> TableCreateStatement {
+    use SpaceGoalCheck::*;
+    let mut table = TableBuilder::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(GoalId))
+        .col(big_integer(Number))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .to_owned();
+    check_constraints(&mut table);
+    table
+}
+
+fn check_constraints(table: &mut TableCreateStatement) {
+    use SpaceGoalCheck::*;
+    table
+        .index(
+            Index::create()
+                .name("space_goal_check_tenant_id_id_key")
+                .unique()
+                .col(TenantId)
+                .col(Id),
+        )
+        .index(
+            Index::create()
+                .name("space_goal_check_goal_id_number_key")
+                .unique()
+                .col(GoalId)
+                .col(Number),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_check_tenant_id_goal_id_fkey",
+            SpaceGoalCheck::Table,
+            (TenantId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::Id),
+        ));
+}
+
+fn term_check() -> TableCreateStatement {
+    use SpaceGoalTermCheck::*;
+    let mut table = TableBuilder::create()
+        .table(Table)
+        .col(uuid(GoalId))
+        .col(big_integer(Version))
+        .col(uuid(CheckId))
+        .col(uuid(TenantId))
+        .col(integer(Position))
+        .col(json_binary(Wording))
+        .col(big_integer(WordingVersion))
+        .col(json_binary_null(EvidenceNeeded))
+        .col(text(Kind))
+        .col(text_null(TargetName))
+        .col(text_null(TargetUnit))
+        .col(text_null(TargetDirection))
+        .col(double_null(TargetBaseline))
+        .col(double_null(TargetValue))
+        .col(uuid_null(DeciderPersonId))
+        .primary_key(
+            Index::create()
+                .name("space_goal_term_check_pkey")
+                .col(GoalId)
+                .col(Version)
+                .col(CheckId),
+        )
+        .to_owned();
+    term_check_constraints(&mut table);
+    table
+}
+
+fn term_check_constraints(table: &mut TableCreateStatement) {
+    use SpaceGoalTermCheck::*;
+    table
+        .foreign_key(&mut composite_fk(
+            "space_goal_term_check_tenant_id_goal_id_fkey",
+            SpaceGoalTermCheck::Table,
+            (TenantId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_term_check_tenant_id_decider_person_id_fkey",
+            SpaceGoalTermCheck::Table,
+            (TenantId, DeciderPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_term_check_tenant_id_goal_id_version_fkey",
+            SpaceGoalTermCheck::Table,
+            (TenantId, GoalId, Version),
+            SpaceGoalTerms::Table,
+            (
+                SpaceGoalTerms::TenantId,
+                SpaceGoalTerms::GoalId,
+                SpaceGoalTerms::Version,
+            ),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_term_check_tenant_id_check_id_fkey",
+            SpaceGoalTermCheck::Table,
+            (TenantId, CheckId),
+            SpaceGoalCheck::Table,
+            (SpaceGoalCheck::TenantId, SpaceGoalCheck::Id),
+        ));
+    term_check_checks(table);
+}
+
+fn goal_checks(table: &mut TableCreateStatement) {
+    use SpaceGoal::*;
+    table
+        .check((
+            "space_goal_state_check",
+            Expr::col(State).is_in(["proposed", "active", "achieved", "dropped", "declined"]),
+        ))
+        .check((
+            "space_goal_kind_check",
+            Expr::col(Kind).is_in(["finite", "standing"]),
+        ))
+        .check((
+            "space_goal_health_check",
+            Expr::col(Health).is_in([
+                "off_track",
+                "blocked_goal",
+                "at_risk",
+                "update_missing",
+                "on_track",
+                "proposed",
+            ]),
+        ))
+        .check(("space_goal_link_token_check", length(LinkToken).eq(8)))
+        .check(("space_goal_title_check", length(Title).between(1, 200)))
+        .check((
+            "space_goal_passed_cause_check",
+            length(PassedCause).between(1, 32),
+        ));
+}
+
+fn terms_checks(table: &mut TableCreateStatement) {
+    use SpaceGoalTerms::*;
+    table
+        .check((
+            "space_goal_terms_period_check",
+            Expr::col(Period).is_in(["day", "week", "two_weeks", "month"]),
+        ))
+        .check((
+            "space_goal_terms_cadence_check",
+            Expr::col(Cadence).is_in(["daily", "weekly", "two_weeks", "monthly"]),
+        ))
+        .check((
+            "space_goal_terms_made_channel_check",
+            Expr::col(MadeChannel).is_in(["web", "cli", "chat"]),
+        ))
+        .check(("space_goal_terms_deadline_check", length(Deadline).eq(10)))
+        .check((
+            "space_goal_terms_budget_unit_check",
+            length(BudgetUnit).between(1, 32),
+        ))
+        .check((
+            "space_goal_terms_budget_amount_check",
+            Expr::col(BudgetAmount).gte(0),
+        ))
+        .check((
+            "space_goal_terms_budget_check",
+            Expr::col(BudgetAmount)
+                .is_null()
+                .eq(Expr::col(BudgetUnit).is_null())
+                .and(
+                    Expr::col(BudgetAmount)
+                        .is_null()
+                        .eq(Expr::col(BudgetWords).is_null()),
+                ),
+        ));
+}
+
+fn term_check_checks(table: &mut TableCreateStatement) {
+    use SpaceGoalTermCheck::*;
+    table
+        .check((
+            "space_goal_term_check_kind_check",
+            Expr::col(Kind).is_in(["pass_fail", "target", "judgment"]),
+        ))
+        .check((
+            "space_goal_term_check_target_direction_check",
+            Expr::col(TargetDirection).is_in(["at_most", "at_least"]),
+        ))
+        .check((
+            "space_goal_term_check_target_name_check",
+            length(TargetName).between(1, 200),
+        ))
+        .check((
+            "space_goal_term_check_target_unit_check",
+            length(TargetUnit).between(1, 32),
+        ))
+        .check((
+            "space_goal_term_check_kind_fields_check",
+            Expr::col(Kind)
+                .eq("target")
+                .and(
+                    Expr::col(TargetName)
+                        .is_not_null()
+                        .and(Expr::col(TargetUnit).is_not_null())
+                        .and(Expr::col(TargetDirection).is_not_null())
+                        .and(Expr::col(TargetBaseline).is_not_null())
+                        .and(Expr::col(TargetValue).is_not_null()),
+                )
+                .and(Expr::col(DeciderPersonId).is_null())
+                .or(Expr::col(Kind)
+                    .eq("judgment")
+                    .and(
+                        Expr::col(TargetName)
+                            .is_null()
+                            .and(Expr::col(TargetUnit).is_null())
+                            .and(Expr::col(TargetDirection).is_null())
+                            .and(Expr::col(TargetBaseline).is_null())
+                            .and(Expr::col(TargetValue).is_null()),
+                    )
+                    .and(Expr::col(DeciderPersonId).is_not_null()))
+                .or(Expr::col(Kind)
+                    .eq("pass_fail")
+                    .and(
+                        Expr::col(TargetName)
+                            .is_null()
+                            .and(Expr::col(TargetUnit).is_null())
+                            .and(Expr::col(TargetDirection).is_null())
+                            .and(Expr::col(TargetBaseline).is_null())
+                            .and(Expr::col(TargetValue).is_null()),
+                    )
+                    .and(Expr::col(DeciderPersonId).is_null())),
+        ));
+}

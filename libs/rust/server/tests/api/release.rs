@@ -1793,6 +1793,7 @@ get /v1/namespaces/{namespace}/exports web_api public
 post /v1/namespaces/{namespace}/exports web_api public
 get /v1/namespaces/{namespace}/exports/{export} web_api public
 get /v1/namespaces/{namespace}/exports/{export}/content web_api public
+get /v1/namespaces/{namespace}/goals web_api public
 get /v1/namespaces/{namespace}/inbox web_api,inbox public
 get /v1/namespaces/{namespace}/inbox/counts web_api,inbox internal-only
 post /v1/namespaces/{namespace}/inbox/mark-read web_api,inbox internal-only
@@ -1828,6 +1829,9 @@ get /v1/namespaces/{namespace}/spaces/{space}/files web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/files/{file} web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/files/{file}/content web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/goals web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/goals web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/goals/{goal} web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/join web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/join-as-owner web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/join-prompt web_api public

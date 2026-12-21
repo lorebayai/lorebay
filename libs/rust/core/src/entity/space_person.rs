@@ -42,6 +42,10 @@ pub enum Relation {
     SpaceAgentFile,
     #[sea_orm(has_many = "super::space_agent_file_version::Entity")]
     SpaceAgentFileVersion,
+    #[sea_orm(has_many = "super::space_goal_term_check::Entity")]
+    SpaceGoalTermCheck,
+    #[sea_orm(has_many = "super::space_goal_terms::Entity")]
+    SpaceGoalTerms,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
     #[sea_orm(has_many = "super::space_personal_context_proposal::Entity")]
@@ -85,6 +89,18 @@ impl Related<super::space_agent_file::Entity> for Entity {
 impl Related<super::space_agent_file_version::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceAgentFileVersion.def()
+    }
+}
+
+impl Related<super::space_goal_term_check::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalTermCheck.def()
+    }
+}
+
+impl Related<super::space_goal_terms::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalTerms.def()
     }
 }
 

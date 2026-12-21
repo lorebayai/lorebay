@@ -1,0 +1,34 @@
+use sea_orm::sea_query::ExprTrait;
+use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::entity::space_goal_terms::{ActiveModel, Column, Entity, Model};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalTermsRepository<'a, C> {
+    pub connection: &'a C,
+}
+
+impl<C: ConnectionTrait> GoalTermsRepository<'_, C> {
+    pub async fn insert(&self, row: ActiveModel) -> Result<Model, DbErr> {
+        row.insert(self.connection).await
+    }
+
+    pub async fn at_version(&self, goal: Uuid, version: i64) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::Version.eq(version))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn current_for(&self, goals: &[(Uuid, i64)]) -> Result<Vec<Model>, DbErr> {
+        let mut condition = sea_orm::Condition::any();
+        for &(goal, version) in goals {
+            condition = condition.add(Column::GoalId.eq(goal).and(Column::Version.eq(version)));
+        }
+        Entity::find().filter(condition).all(self.connection).await
+    }
+}

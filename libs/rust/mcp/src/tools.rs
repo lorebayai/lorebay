@@ -21,6 +21,7 @@ use super::error::ToolError;
 use super::idempotency::{Written, first_id, record_id, recorded, recorded_ids, write_once};
 
 mod files;
+mod goals;
 mod knowledge;
 mod personal_context;
 
@@ -32,6 +33,8 @@ pub(super) async fn call(
     arguments: Arguments,
 ) -> Result<CallToolResult, ToolError> {
     let result = match name {
+        ToolName::GetGoal => goals::read(state, caller, &arguments).await,
+        ToolName::ListGoals => goals::list(state, caller, &arguments).await,
         ToolName::ListSpaces => spaces(state, caller, &arguments).await,
         ToolName::GetSpace => space(state, caller, &arguments).await,
         ToolName::ListMembers => members(state, caller, &arguments).await,

@@ -265,6 +265,7 @@ impl ToolError {
 impl From<PersonError> for ToolError {
     fn from(error: PersonError) -> Self {
         match &error {
+            PersonError::Access(error) => Self::from_space_access(error),
             PersonError::Caller(error) => Self::from_caller(error),
             PersonError::Tenant(error) => Self::from_tenant(error),
             PersonError::InvalidCursor => Self::invalid_cursor(),
@@ -594,5 +595,13 @@ impl From<PersonalContextError> for ToolError {
             }
             PersonalContextError::ConfirmRequired(_) | _ => Self::internal(),
         }
+    }
+}
+
+impl From<lorebay_core::GoalError> for ToolError {
+    fn from(error: lorebay_core::GoalError) -> Self {
+        error
+            .problem()
+            .map_or_else(|| Self::unexpected(&error), Self::from_problem)
     }
 }

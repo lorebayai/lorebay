@@ -1,0 +1,417 @@
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::get;
+use axum::{Json, Router};
+use lorebay_core::{
+    CallTarget, Goal, GoalCheckKind, GoalDirection, GoalPage, GoalQuery, GoalRead, NewGoal,
+    NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, WriteCall, WriteOperation, Written,
+    write_once,
+};
+use lorebay_http::{IdempotencyKey, PageQuery, RecordedOutcome, WriteResult};
+use lorebay_problem::ProblemDocument;
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::WebApiState;
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::idempotency::keyed_write;
+use crate::pagination::page_options;
+use crate::problems::ApiProblem;
+use crate::spaces::SpacePath;
+
+const GOALS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals";
+const GOAL_BODY_LIMIT: usize = 1_048_576;
+
+pub(crate) fn routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))
+        .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}",
+            get(read::<S>),
+        )
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct NamespacePath {
+    /// The namespace's current slug.
+    namespace: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalPath {
+    /// The containing space, with its current slug.
+    space: String,
+    /// The goal record at the selected terms version.
+    goal: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalVersion {
+    /// An earlier terms version to read; omission reads the current version.
+    v: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ListQuery {
+    /// The list view: active, waiting, mine, repeating, or finished.
+    view: Option<String>,
+    /// The lifecycle or evidence state of this record.
+    state: Option<String>,
+    /// The goal's health or its explanation; null before a health rule fires.
+    health: Option<String>,
+    /// The accountable person, whose effective space role is Contributor or higher.
+    owner: Option<String>,
+    /// The agent holding the pursuit, or null while nobody pursues the goal.
+    pursuer: Option<String>,
+    /// The ordering: health by default, or nearest deadline.
+    order: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+#[schema(as = GoalSetRequest)]
+pub(crate) struct SetRequest {
+    /// The person's title, at most 200 characters.
+    title: String,
+    /// The outcome the person wants to achieve, at most 2,000 characters.
+    outcome: String,
+    /// Limits on how to pursue the outcome, or null when omitted.
+    constraints: Option<String>,
+    /// The checks in their terms order.
+    checks: Vec<CheckRequest>,
+    /// The deadline in YYYY-MM-DD, judged against today in UTC.
+    due: String,
+    /// The update interval; weekly when omitted at creation.
+    cadence: Option<String>,
+    /// The allowed amount with its unit and attributed words, or null.
+    budget: Option<BudgetRequest>,
+    /// Ask-first conditions and their deciding people.
+    #[serde(default)]
+    gates: Vec<GateRequest>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CheckRequest {
+    /// The words describing what this check or gate requires.
+    wording: Option<String>,
+    /// The required evidence; null asks for a link or a note.
+    evidence_needed: Option<String>,
+    /// The contract kind of this record.
+    kind: Option<GoalCheckKind>,
+    /// The finite numeric threshold and its measurement details, or null.
+    target: Option<TargetRequest>,
+    /// The judgment check's deciding person; defaults to the caller when setting it.
+    decider: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TargetRequest {
+    /// The current display name, or the name of the measured quantity.
+    name: String,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    unit: String,
+    /// Whether a measurement passes at or above, or at or below, the target.
+    direction: GoalDirection,
+    /// The finite starting measurement in the target's unit.
+    baseline: f64,
+    /// The baseline's unit, defaulting to the target's unit.
+    baseline_unit: Option<String>,
+    /// The finite numeric threshold and its measurement details, or null.
+    target: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BudgetRequest {
+    /// A finite numeric amount in the accompanying unit.
+    amount: f64,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    unit: String,
+    /// The human-readable statement accompanying this record.
+    words: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GateRequest {
+    /// The words describing what this check or gate requires.
+    wording: String,
+    /// The active, non-Viewer person who decides this gate.
+    person: String,
+}
+
+impl From<ListQuery> for GoalQuery {
+    fn from(value: ListQuery) -> Self {
+        Self {
+            view: value.view,
+            state: value.state,
+            health: value.health,
+            owner: value.owner,
+            pursuer: value.pursuer,
+            order: value.order,
+        }
+    }
+}
+
+impl From<SetRequest> for NewGoal {
+    fn from(value: SetRequest) -> Self {
+        Self {
+            title: value.title,
+            outcome: value.outcome,
+            constraints: value.constraints,
+            checks: value.checks.into_iter().map(Into::into).collect(),
+            due: value.due,
+            cadence: value.cadence,
+            budget: value.budget.map(Into::into),
+            gates: value.gates.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<CheckRequest> for NewGoalCheck {
+    fn from(value: CheckRequest) -> Self {
+        Self {
+            wording: value.wording,
+            evidence_needed: value.evidence_needed,
+            kind: value.kind,
+            target: value.target.map(Into::into),
+            decider: value.decider,
+        }
+    }
+}
+
+impl From<TargetRequest> for NewGoalTarget {
+    fn from(value: TargetRequest) -> Self {
+        Self {
+            name: value.name,
+            unit: value.unit,
+            direction: value.direction,
+            baseline: value.baseline,
+            baseline_unit: value.baseline_unit,
+            target: value.target,
+        }
+    }
+}
+
+impl From<BudgetRequest> for NewGoalBudget {
+    fn from(value: BudgetRequest) -> Self {
+        Self {
+            amount: value.amount,
+            unit: value.unit,
+            words: value.words,
+        }
+    }
+}
+
+impl From<GateRequest> for NewGoalGate {
+    fn from(value: GateRequest) -> Self {
+        Self {
+            wording: value.wording,
+            person: value.person,
+        }
+    }
+}
+
+#[utoipa::path(
+    get, path = "/v1/namespaces/{namespace}/spaces/{space}/goals", operation_id = "list_goals",
+    params(("namespace" = String, Path, description = "The namespace slug"),
+        ("space" = String, Path, description = "The space slug or ID"),
+        ("view" = Option<String>, Query, description = "view filter"),
+        ("state" = Option<String>, Query, description = "state filter"),
+        ("health" = Option<String>, Query, description = "health filter"),
+        ("owner" = Option<String>, Query, description = "owner filter"),
+        ("pursuer" = Option<String>, Query, description = "pursuer filter"),
+        ("order" = Option<String>, Query, description = "order filter"),
+        PageQuery),
+    responses(
+        (status = 200, body = GoalPage),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "agent.no_space; agent.disconnected; agent.declined; agent.join_waiting; space.sponsor_removed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn list<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    ApiQuery(query): ApiQuery<ListQuery>,
+    page: PageQuery,
+) -> Result<Json<GoalPage>, ApiProblem> {
+    Ok(Json(
+        lorebay_core::list_goals(
+            state.library(),
+            &caller,
+            &path.space,
+            query.into(),
+            page_options(&page),
+        )
+        .await?,
+    ))
+}
+
+#[utoipa::path(
+    get, path = "/v1/namespaces/{namespace}/goals", operation_id = "list_namespace_goals",
+    params(("namespace" = String, Path, description = "The namespace slug"),
+        ("view" = Option<String>, Query, description = "view filter"),
+        ("state" = Option<String>, Query, description = "state filter"),
+        ("health" = Option<String>, Query, description = "health filter"),
+        ("owner" = Option<String>, Query, description = "owner filter"),
+        ("pursuer" = Option<String>, Query, description = "pursuer filter"),
+        ("order" = Option<String>, Query, description = "order filter"),
+        PageQuery),
+    responses(
+        (status = 200, body = GoalPage),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "agent.no_space; agent.disconnected; agent.declined; agent.join_waiting; space.sponsor_removed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn list_namespace<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<NamespacePath>,
+    ApiQuery(query): ApiQuery<ListQuery>,
+    page: PageQuery,
+) -> Result<Json<GoalPage>, ApiProblem> {
+    Ok(Json(
+        lorebay_core::list_namespace_goals(
+            state.library(),
+            &caller,
+            Some(&path.namespace),
+            query.into(),
+            page_options(&page),
+        )
+        .await?,
+    ))
+}
+
+#[utoipa::path(
+    get, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}", operation_id = "get_goal",
+    params(("namespace" = String, Path, description = "The namespace slug"),
+        ("space" = String, Path, description = "The space slug or ID"),
+        ("goal" = String, Path, description = "The goal key or ID"),
+        ("v" = Option<i64>, Query, description = "An earlier terms version")),
+    responses(
+        (status = 200, body = GoalRead),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "agent.no_space; agent.disconnected; agent.declined; agent.join_waiting; space.sponsor_removed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn read<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    ApiQuery(query): ApiQuery<GoalVersion>,
+) -> Result<Json<GoalRead>, ApiProblem> {
+    Ok(Json(
+        lorebay_core::get_goal(state.library(), &caller, &path.space, &path.goal, query.v).await?,
+    ))
+}
+
+#[utoipa::path(
+    post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals", operation_id = "set_goal",
+    request_body = SetRequest,
+    params(("namespace" = String, Path, description = "The namespace slug"),
+        ("space" = String, Path, description = "The space slug or ID"),
+        ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 201, body = WriteResult<Goal>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.held; space.archived; goal.unit_mismatch; goal.decider_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn set<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<SetRequest, GOAL_BODY_LIMIT>,
+) -> Result<(StatusCode, Json<WriteResult<Goal>>), ApiProblem> {
+    let space = if key.is_some() {
+        lorebay_core::read_space(state.library(), &caller, &path.space)
+            .await?
+            .id
+    } else {
+        path.space
+    };
+    let ids = if key.is_some() {
+        vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?]
+    } else {
+        Vec::new()
+    };
+    let keyed = keyed_write(&caller, key, ("POST", GOALS_ROUTE, ids), Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::SetGoal,
+        target: CallTarget::Space(&space),
+    };
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let result = write_once(state.library(), call, async |write| {
+        let goal = lorebay_core::set_goal(write, &caller, &space, request.into()).await?;
+        let outcome = RecordedOutcome::builder()
+            .status(201_u16)
+            .result_ids(vec![goal.id])
+            .build();
+        Ok::<_, ApiProblem>((goal, outcome))
+    })
+    .await?;
+    let goal = match result {
+        Written::First(goal) => goal,
+        Written::Repeated(outcome) => {
+            let id = outcome
+                .result_ids
+                .first()
+                .ok_or_else(|| anyhow::anyhow!("Missing recorded goal ID"))?;
+            lorebay_core::get_goal(state.library(), &caller, &space, &id.to_string(), None)
+                .await?
+                .goal
+        }
+    };
+    Ok((StatusCode::CREATED, Json(WriteResult::done(goal))))
+}

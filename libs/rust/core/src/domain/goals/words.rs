@@ -1,0 +1,286 @@
+use std::collections::{HashMap, HashSet};
+
+use lorebay_http::ApiTime;
+use sea_orm::{ConnectionTrait, prelude::DateTimeWithTimeZone};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::*;
+use crate::domain::key::{KeyKind, format_key};
+use crate::entity::{
+    space_goal as goal, space_goal_check as check, space_goal_term_check as term_check,
+    space_goal_terms as terms,
+};
+use crate::people_names;
+
+pub(super) type Names = HashMap<String, String>;
+
+pub(super) async fn names<C: ConnectionTrait>(
+    tx: &C,
+    tenant: &str,
+    rows: &[goal::Model],
+    terms: &[terms::Model],
+    checks: &[term_check::Model],
+) -> Result<Names, GoalError> {
+    let mut ids = HashSet::new();
+    for row in rows {
+        ids.insert(row.owner_person_id.to_string());
+        ids.extend(row.passed_from_person_id.map(|id| id.to_string()));
+    }
+    for row in terms {
+        ids.insert(row.made_by_person_id.to_string());
+        collect_text_ids(&row.outcome, &mut ids);
+        for value in [&row.constraints, &row.budget_words].into_iter().flatten() {
+            collect_text_ids(value, &mut ids);
+        }
+        collect_text_ids(&row.gates, &mut ids);
+    }
+    for check in checks {
+        ids.extend(check.decider_person_id.map(|id| id.to_string()));
+        collect_text_ids(&check.wording, &mut ids);
+        if let Some(value) = &check.evidence_needed {
+            collect_text_ids(value, &mut ids);
+        }
+    }
+    Ok(people_names(tx, tenant, &ids.into_iter().collect::<Vec<_>>()).await?)
+}
+
+fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
+    match value {
+        Value::Array(values) => {
+            for value in values {
+                collect_text_ids(value, ids);
+            }
+        }
+        Value::Object(object) => {
+            for (key, value) in object {
+                if matches!(key.as_str(), "by" | "person_id")
+                    && let Some(id) = value.as_str()
+                {
+                    ids.insert(id.into());
+                }
+                collect_text_ids(value, ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn person(names: &Names, id: Uuid) -> Result<PersonRef, GoalError> {
+    Ok(PersonRef {
+        id,
+        name: names
+            .get(&id.to_string())
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Missing goal person"))?,
+    })
+}
+
+pub(super) fn enum_value<T: DeserializeOwned>(value: &str) -> Result<T, GoalError> {
+    serde_json::from_value(Value::String(value.into()))
+        .map_err(|error| anyhow::Error::from(error).into())
+}
+
+pub(super) fn health(row: &goal::Model) -> Result<GoalHealth, GoalError> {
+    Ok(GoalHealth {
+        health: row.health.as_deref().map(enum_value).transpose()?,
+        reason: "New · no agent yet".into(),
+        stated: None,
+        fired: Vec::new(),
+        history: Vec::new(),
+    })
+}
+
+pub(super) fn spend(budget: Option<GoalBudget>) -> GoalSpend {
+    GoalSpend {
+        budget,
+        total: None,
+        other_units: Vec::new(),
+        figures: Vec::new(),
+        coverage: None,
+        stopped: Vec::new(),
+        bounds: None,
+    }
+}
+
+pub(super) fn text(value: &Value, names: &Names) -> Result<GoalText, GoalError> {
+    let parts = value
+        .get("parts")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("Invalid goal text"))?;
+    let parts = parts
+        .iter()
+        .map(|part| {
+            if let Some(inferred) = part.get("inferred").and_then(Value::as_str) {
+                return Ok(GoalTextPart::Inferred {
+                    inferred: inferred.into(),
+                });
+            }
+            let quoted = part
+                .get("quoted")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("Missing quoted words"))?;
+            let by = part
+                .get("by")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("Missing quoted author"))?;
+            Ok(GoalTextPart::Quoted {
+                quoted: quoted.into(),
+                by: person(names, Uuid::parse_str(by).map_err(anyhow::Error::from)?)?,
+            })
+        })
+        .collect::<Result<_, GoalError>>()?;
+    Ok(GoalText { parts })
+}
+
+pub(super) fn budget(row: &terms::Model, names: &Names) -> Result<Option<GoalBudget>, GoalError> {
+    Ok(
+        match (row.budget_amount, &row.budget_unit, &row.budget_words) {
+            (Some(amount), Some(unit), Some(words)) => Some(GoalBudget {
+                amount,
+                unit: unit.clone(),
+                words: text(words, names)?,
+            }),
+            (None, None, None) => None,
+            _ => return Err(anyhow::anyhow!("Incomplete stored goal budget").into()),
+        },
+    )
+}
+
+pub(super) fn checks(
+    identities: &[check::Model],
+    rows: &[term_check::Model],
+    names: &Names,
+) -> Result<Vec<GoalCheck>, GoalError> {
+    let numbers: HashMap<_, _> = identities.iter().map(|row| (row.id, row.number)).collect();
+    rows.iter()
+        .map(|row| {
+            let number = numbers
+                .get(&row.check_id)
+                .ok_or_else(|| anyhow::anyhow!("Missing goal check identity"))?;
+            Ok(GoalCheck {
+                id: row.check_id,
+                key: format_key(KeyKind::Check, *number),
+                wording: text(&row.wording, names)?,
+                wording_version: row.wording_version,
+                evidence_needed: row
+                    .evidence_needed
+                    .as_ref()
+                    .map(|value| text(value, names))
+                    .transpose()?,
+                kind: enum_value(&row.kind)?,
+                target: target(row)?,
+                decider: row
+                    .decider_person_id
+                    .map(|id| person(names, id))
+                    .transpose()?,
+                state: "not_checked".into(),
+                state_line: "Not checked".into(),
+                reset: None,
+                findings: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+fn target(row: &term_check::Model) -> Result<Option<GoalTarget>, GoalError> {
+    if row.kind != "target" {
+        return Ok(None);
+    }
+    match (
+        &row.target_name,
+        &row.target_unit,
+        &row.target_direction,
+        row.target_baseline,
+        row.target_value,
+    ) {
+        (Some(name), Some(unit), Some(direction), Some(baseline), Some(target)) => {
+            Ok(Some(GoalTarget {
+                name: name.clone(),
+                unit: unit.clone(),
+                direction: enum_value(direction)?,
+                baseline,
+                target,
+            }))
+        }
+        _ => Err(anyhow::anyhow!("Missing goal target fields").into()),
+    }
+}
+
+pub(super) fn terms(
+    row: &terms::Model,
+    checks: Vec<GoalCheck>,
+    names: &Names,
+) -> Result<GoalTerms, GoalError> {
+    let gates = row
+        .gates
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Invalid goal gates"))?
+        .iter()
+        .map(|gate| {
+            let id = serde_json::from_value(gate["id"].clone()).map_err(anyhow::Error::from)?;
+            let person_id =
+                serde_json::from_value(gate["person_id"].clone()).map_err(anyhow::Error::from)?;
+            Ok(GoalGate {
+                id,
+                wording: text(&gate["wording"], names)?,
+                person: person(names, person_id)?,
+            })
+        })
+        .collect::<Result<_, GoalError>>()?;
+    Ok(GoalTerms {
+        version: row.version,
+        outcome: text(&row.outcome, names)?,
+        constraints: row
+            .constraints
+            .as_ref()
+            .map(|value| text(value, names))
+            .transpose()?,
+        checks,
+        deadline: row.deadline.clone(),
+        period: row.period.clone(),
+        cadence: row.cadence.clone(),
+        budget: budget(row, names)?,
+        gates,
+        made: GoalMade {
+            by: person(names, row.made_by_person_id)?,
+            at: api_time(row.made_at),
+            channel: row.made_channel.clone(),
+            relayed: None,
+            edited: None,
+        },
+    })
+}
+
+pub(super) fn passed_on(
+    row: &goal::Model,
+    names: &Names,
+) -> Result<Option<GoalPassedOn>, GoalError> {
+    let (Some(from), Some(cause), Some(at)) =
+        (row.passed_from_person_id, &row.passed_cause, row.passed_at)
+    else {
+        return Ok(None);
+    };
+    let to = person(names, row.owner_person_id)?;
+    let from = person(names, from)?;
+    let reason = match cause.as_str() {
+        "member_left" => format!("{} left the space", from.name),
+        "member_removed" => format!("{} was removed from the space", from.name),
+        "person_left" => format!("{} left the organization", from.name),
+        "person_removed" => format!("{} was removed from the organization", from.name),
+        _ => format!("{} became a Viewer", from.name),
+    };
+    let words = format!("passed to {} from {} · {reason}", to.name, from.name);
+    Ok(Some(GoalPassedOn {
+        to,
+        from,
+        cause: cause.clone(),
+        at: api_time(at),
+        words,
+    }))
+}
+
+pub(super) fn api_time(time: DateTimeWithTimeZone) -> ApiTime {
+    ApiTime(time.with_timezone(&chrono::Utc))
+}

@@ -1194,6 +1194,12 @@ async fn authorize_roles_repeat(
     };
     if let Some(space) = space {
         let authorized = check_space(OperationAccess::Read(handle), caller, &space, roles).await?;
+        if operation == WriteOperation::SetGoal && authorized.role == SpaceRole::Viewer {
+            return Err(SpaceAccessError::GoalRoleRequired {
+                space: authorized.space.name,
+            }
+            .into());
+        }
         if operation == WriteOperation::RemoveComment {
             super::comments::require_removal_owner(&authorized)?;
         }
@@ -1303,6 +1309,7 @@ async fn insert_space(
             agent_ok: Set(input.agent_ok),
             agent_role: Set(input.agent_role.as_str().to_owned()),
             next_task_number: Set(1),
+            next_goal_number: Set(1),
             next_knowledge_number: Set(1),
             next_agent_file_number: Set(1),
             next_person_request_number: Set(1),
@@ -1535,8 +1542,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment,
         RemoveMember, RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask,
         RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         AddPin | MovePin | RemovePin => {
@@ -1581,7 +1588,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.agent()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
-        MarkInboxRead | MarkSeen | RemoveComment => {
+        MarkInboxRead | MarkSeen | RemoveComment | SetGoal => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

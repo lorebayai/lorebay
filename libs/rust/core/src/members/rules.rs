@@ -1,3 +1,4 @@
+use crate::domain::pass_ineligible_goals;
 use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, SortKey, now_millis, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -410,6 +411,16 @@ pub async fn change_space_member_role_in(
         ("role_changed", None),
     )
     .await?;
+    if roles.authorized() != SpaceRole::Owner {
+        pass_ineligible_goals(
+            write,
+            &caller.tenant_id,
+            &[affected_space],
+            changed_person,
+            ("role_changed", None),
+        )
+        .await?;
+    }
     write.record(WriteOperation::ChangeMember, &caller.tenant_id, vec![refs]);
     write.record_departure(&effects)?;
     Ok(person_member(account, role, roles.through_reach()))
@@ -609,6 +620,21 @@ async fn apply_member_removal(
     )
     .await?;
     pass_ineligible_requests(
+        write,
+        &caller.tenant_id,
+        &[affected_space],
+        changed_person,
+        (
+            if removing_lead.is_some() {
+                "member_removed"
+            } else {
+                "member_left"
+            },
+            removing_lead,
+        ),
+    )
+    .await?;
+    pass_ineligible_goals(
         write,
         &caller.tenant_id,
         &[affected_space],

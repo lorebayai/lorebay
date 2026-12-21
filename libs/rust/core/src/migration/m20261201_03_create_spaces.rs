@@ -65,7 +65,7 @@ fn short_link() -> TableCreateStatement {
         .col(text(ShortLink::Kind))
         .check((
             "short_link_kind_check",
-            Expr::col(ShortLink::Kind).is_in(["c", "s"]),
+            Expr::col(ShortLink::Kind).is_in(["c", "s", "g"]),
         ))
         .to_owned()
 }
@@ -88,6 +88,7 @@ fn space() -> TableCreateStatement {
             Expr::col(Space::AgentRole).is_in(["contributor", "viewer"]),
         ))
         .col(big_integer(Space::NextTaskNumber).default(1))
+        .col(big_integer(Space::NextGoalNumber).default(1))
         .col(big_integer(Space::NextKnowledgeNumber).default(1))
         .col(big_integer(Space::NextAgentFileNumber).default(1))
         .col(big_integer(Space::NextPersonRequestNumber).default(1))

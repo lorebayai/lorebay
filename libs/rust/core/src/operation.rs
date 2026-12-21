@@ -215,6 +215,15 @@ impl Caller {
 pub type PersonIdentities = HashMap<Uuid, (Uuid, Option<OrgRole>)>;
 
 pub trait CallerResolver: Send + Sync {
+    /// People whose account deletion has been accepted are ineligible goal successors.
+    fn pending_account_deletion_people_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+    ) -> BoxFuture<'a, InterfaceResult<Vec<Uuid>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// Holds the display account live through the write. Hosts without account rows may use the default.
     fn lock_display_account_in_transaction<'a>(
         &'a self,
@@ -885,6 +894,16 @@ impl LibraryState {
 
     pub(crate) fn tenant_roles_select(&self, tenant_id: Uuid) -> Option<SelectStatement> {
         self.caller.tenant_roles_select(tenant_id)
+    }
+
+    pub(crate) async fn pending_account_deletion_people_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> InterfaceResult<Vec<Uuid>> {
+        self.caller
+            .pending_account_deletion_people_in_transaction(transaction, tenant_id)
+            .await
     }
 
     pub(crate) async fn person_identities_in(
@@ -2600,6 +2619,7 @@ pub enum WriteOperation {
     RollBackKnowledgeEntry,
     RotateJoinCode,
     RuleKnowledge,
+    SetGoal,
     SetPersonalContext,
     StartTask,
     SubmitPersonRequest,

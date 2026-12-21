@@ -38,7 +38,7 @@ use crate::notification_reads::{
     LiveAccountStatus, lock_notification_account_in, person_identities_in,
     raise_display_revision_in,
 };
-use crate::repository::account_person::tenant_roles_select;
+use crate::repository::account_person::{AccountPersonRepository, tenant_roles_select};
 use crate::repository::session::SessionRepository;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
 use crate::{AgentSignInTimers, Config, Identity, OrgTenant, VerifiedCaller};
@@ -357,6 +357,24 @@ impl Debug for SignInResolver {
 }
 
 impl CallerResolver for SignInResolver {
+    fn pending_account_deletion_people_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>>> {
+        Box::pin(async move {
+            Ok(AccountPersonRepository {
+                connection: transaction,
+            }
+            .active_members(tenant_id)
+            .await?
+            .into_iter()
+            .filter(|person| person.deleting)
+            .map(|person| person.person_id)
+            .collect())
+        })
+    }
+
     fn lock_display_account_in_transaction<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,

@@ -11,6 +11,7 @@ use crate::{CallTarget, Caller, LibraryState, Space, SpaceAccessError, SpaceErro
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LinkKind {
     ConsentHandOff,
+    Goal,
     Space,
 }
 
@@ -121,6 +122,7 @@ impl LinkKind {
     const fn letter(self) -> &'static str {
         match self {
             Self::ConsentHandOff => "c",
+            Self::Goal => "g",
             Self::Space => "s",
         }
     }

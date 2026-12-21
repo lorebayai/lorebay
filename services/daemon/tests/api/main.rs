@@ -8,6 +8,7 @@ mod comments;
 mod device_sign_in;
 mod exports;
 mod feed;
+mod goals;
 mod health;
 mod helpers;
 mod hosted_sessions;

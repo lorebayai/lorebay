@@ -18,6 +18,7 @@ mod exports;
 mod extract;
 mod feed;
 mod files;
+mod goals;
 mod idempotency;
 mod knowledge;
 mod namespaces;

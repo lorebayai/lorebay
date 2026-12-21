@@ -6,7 +6,8 @@ pub use crate::repository::SpaceMemberCounts;
 pub use create_space::{create_space_as_owner, create_space_as_owner_in};
 pub use departure::{
     PersonDeparturePreview, PrivateAgentWorkPreview, PrivateRequestsPreview,
-    SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, preview_person_departure,
+    SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, check_person_goal_departure,
+    preview_person_departure,
 };
 pub use reach::{ReachJoin, join_space_as_owner_in};
 pub use rules::{
@@ -61,5 +62,7 @@ mod reach;
 mod rules;
 
 mod departure;
-pub(crate) use departure::{assign_owners, depart_memberships, successor_people};
+pub(crate) use departure::{
+    assign_owners, depart_memberships, goal_departure_roster, successor_people,
+};
 pub(crate) use person_roles::{PersonMemberRoles, parse_role};
