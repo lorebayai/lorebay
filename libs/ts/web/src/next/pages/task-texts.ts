@@ -1,42 +1,77 @@
 "use client";
 
-import type { ReadingFile } from "./task-reading";
+import type { TaskResult } from "../../api/tasks";
+import type { TaskFilesRead } from "../handlers/task-results";
+import { readingFiles } from "./task-reading";
 import type { TaskSource } from "./task-session";
 import { useFreshRead } from "./use-fresh-read";
 
-export function useResultTexts(
-  { webBase, namespace, space, task }: TaskSource,
-  files: readonly ReadingFile[],
+export function taskFileContentUrl(
+  { webBase, namespace, space }: TaskSource,
+  file: string,
+  version: number,
+): URL {
+  const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-content`);
+  url.search = new URLSearchParams({
+    namespace,
+    space,
+    file,
+    v: String(version),
+  }).toString();
+  return url;
+}
+
+export function useTaskFiles(
+  source: TaskSource,
+  version: number | undefined,
   revision: unknown,
 ) {
-  const keys = files.map(({ id, version }) => `${id}:${String(version)}`);
-  const key = keys.length
-    ? JSON.stringify([webBase, namespace, space, task, keys])
-    : undefined;
-  const texts = useFreshRead(key, revision, async (signal) => {
-    const read = await Promise.all(
-      files.map(async ({ id, version }) => {
-        const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-content`);
-        url.search = new URLSearchParams({
-          namespace,
-          space,
-          file: id,
-          v: String(version),
-        }).toString();
-        const text = await fetch(url, { cache: "no-store", signal })
-          .then((response) => (response.ok ? response.text() : null))
-          .catch(() => null);
-        return [`${id}:${String(version)}`, text] as const;
+  const { webBase, ...scope } = source;
+  const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/task-results`);
+  url.search = new URLSearchParams({
+    ...scope,
+    view: "files",
+    ...(version !== undefined && { version: String(version) }),
+  }).toString();
+  return useFreshRead(url.href, revision, async (signal) => {
+    const response = await fetch(url, { signal, cache: "no-store" });
+    if (!response.ok) throw new Error("Couldn’t read task files.");
+    const { files, result } = (await response.json()) as TaskFilesRead;
+    const texts = new Map<string, string>();
+    const refused = new Map<string, number>();
+    if (!result || version === undefined) return { files, result, texts };
+
+    await Promise.all(
+      readingFiles(result).map(async ({ id, version }) => {
+        const file = await fetch(taskFileContentUrl(source, id, version), {
+          signal,
+          cache: "no-store",
+        });
+        if (file.ok) texts.set(`${id}:${String(version)}`, await file.text());
+        else if ([401, 403, 404, 409].includes(file.status))
+          refused.set(id, file.status);
       }),
     );
-    return new Map(
-      read.flatMap(([key, text]) =>
-        text === null ? [] : [[key, text] as const],
-      ),
+    const deliverables = result.deliverables.flatMap(
+      (item): TaskResult["deliverables"] => {
+        if (!("id" in item)) return [item];
+        const status = refused.get(item.id);
+        if (status === undefined) return [item];
+        return status === 409
+          ? [
+              {
+                key: item.key,
+                name: "File",
+                role: item.role ?? "supporting",
+                tombstone: "File version deleted.",
+              },
+            ]
+          : [];
+      },
     );
+    const open = result.open.filter(
+      ({ passage }) => !passage || !refused.has(passage.file.id),
+    );
+    return { files, result: { deliverables, open }, texts };
   });
-  return {
-    texts: texts ?? new Map<string, string>(),
-    pending: key !== undefined && texts === undefined,
-  };
 }

@@ -221,7 +221,15 @@ export async function TaskRoute({
         webBase={host.bases.web}
         reader={namespace.person_id}
         space={{ role: space.role }}
-        first={task}
+        first={{
+          ...task,
+          files: [],
+          result: task.result && {
+            ...task.result,
+            deliverables: [],
+            open: task.result.open.filter(({ passage }) => !passage),
+          },
+        }}
         waitingRequest={waitingRequest}
         waitingRequests={waitingRequests}
         focusedRequest={focusedRequest}

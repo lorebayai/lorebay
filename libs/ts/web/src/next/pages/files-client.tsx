@@ -28,6 +28,7 @@ import {
   sceneRouteHref,
   type RouteNavigation,
 } from "../../shell/route-navigation";
+import { AddressStateView } from "../../shell/not-found/address-state-view";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
 import { ageText } from "../../views/spaces/requests/request";
@@ -53,10 +54,12 @@ import {
   spaceFileRoleLabel,
   type FilesAnswer,
   type FilesQuery,
-  type LatestDelivery,
 } from "./files-data";
 import { useSpacePanelKept } from "../layouts/space-panel";
+import FilesLoading from "./files-loading";
+import type { readFiles } from "./files-read";
 import { canActInSpace, type TaskSpaceAccess } from "./task-projection";
+import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
 
 const noop = () => {};
@@ -181,8 +184,6 @@ export function FilesClient({
   reader,
   space,
   query,
-  first,
-  deliveries = [],
   readAt,
   timeZone,
 }: {
@@ -196,8 +197,6 @@ export function FilesClient({
   reader: string;
   space: { name: string; role: TaskSpaceAccess["role"] };
   query: FilesQuery;
-  first: FilesAnswer;
-  deliveries?: readonly LatestDelivery[];
   readAt: number;
   timeZone: string;
 }) {
@@ -208,11 +207,26 @@ export function FilesClient({
     else router.push(href, { scroll: false });
   };
   const phone = usePhone();
-
-  const [stored, setWindow] = useState(() => initialWindow(first, readAt));
+  const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/files`);
+  url.search = new URLSearchParams({
+    namespace: scene.namespace,
+    space: scene.spaceSlug,
+    ...(query.task && { task: query.task }),
+    ...(query.name && { name: query.name }),
+    ...(!query.all && { latest: "1" }),
+  }).toString();
+  const first = useFreshRead(url.href, readAt, async (signal) => {
+    const response = await fetch(url, { signal, cache: "no-store" });
+    if (!response.ok) throw new Error("Couldn’t load files.");
+    return (await response.json()) as Awaited<ReturnType<typeof readFiles>>;
+  });
+  const [stored, setWindow] = useState<FilesWindow>();
   const pending = useRef<FilesAnswer | undefined>(undefined);
-  const current =
-    stored.source === first ? stored : initialWindow(first, readAt);
+  const current = first
+    ? stored?.source === first
+      ? stored
+      : initialWindow(first, first.readAt)
+    : undefined;
   if (current !== stored) setWindow(current);
 
   const [expanded, setExpanded] = useState<Readonly<Record<string, boolean>>>(
@@ -226,12 +240,24 @@ export function FilesClient({
     if (
       query.all &&
       search.trim() &&
+      current &&
       current.nextCursor !== null &&
       !current.paging
     ) {
       autoSearchDrain();
     }
-  }, [query.all, search, current.nextCursor, current.paging]);
+  }, [query.all, search, current]);
+  if (first === undefined) return <FilesLoading />;
+  if (!first || !current)
+    return (
+      <AddressStateView
+        state="error"
+        phone={phone}
+        onRetry={() => {
+          router.refresh();
+        }}
+      />
+    );
   const filesHref = spaceFilesHref(webBase, scene) ?? "";
   const spaceHref = sceneRouteHref(webBase, scene, "space");
 
@@ -254,29 +280,24 @@ export function FilesClient({
   }
 
   async function onMoreFiles() {
+    if (!current) return;
     const cursor = current.nextCursor;
     const { source } = current;
     if (!cursor || pending.current === source) return;
     pending.current = source;
     setWindow({ ...current, paging: "loading" });
 
-    const url = new URL(webBase.replace(/\/+$/u, "") + "/web/files");
-    const search = new URLSearchParams({
-      namespace: scene.namespace,
-      space: scene.spaceSlug,
-      cursor,
-    });
-    if (query.task) search.set("task", query.task);
-    if (query.name) search.set("name", query.name);
-    url.search = search.toString();
+    const pageUrl = new URL(url);
+    pageUrl.searchParams.delete("latest");
+    pageUrl.searchParams.set("cursor", cursor);
 
     try {
-      const response = await fetch(url);
+      const response = await fetch(pageUrl, { cache: "no-store" });
       if (!response.ok) throw new Error("Couldn’t load more files.");
       const page = listSpaceFiles.answer.parse(await response.json());
       const now = Date.now();
       setWindow((value) => {
-        if (value.source !== source) return value;
+        if (value?.source !== source) return value;
         return {
           ...value,
           groups: mergeGroups(value.groups, page.items),
@@ -288,14 +309,14 @@ export function FilesClient({
     } catch {
       const paging = navigator.onLine ? "failed" : "offline";
       setWindow((value) =>
-        value.source === source ? { ...value, paging } : value,
+        value?.source === source ? { ...value, paging } : value,
       );
     } finally {
       if (pending.current === source) pending.current = undefined;
     }
   }
 
-  const latestCards: LatestResult[] = deliveries
+  const latestCards: LatestResult[] = first.deliveries
     .flatMap((delivery) => {
       const { task, file: chosen } = delivery;
       const href = spaceFileHref(webBase, scene, chosen.key, chosen.version);

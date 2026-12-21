@@ -715,6 +715,7 @@ export function projectTask(
     requestHref,
     downloadUrl,
     placedNotes,
+    files = task.files,
   }: {
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
@@ -731,12 +732,13 @@ export function projectTask(
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
     placedNotes?: ReadonlySet<number>;
+    files?: readonly TaskFile[];
   } & TaskFileOptions,
 ) {
   const isSponsor = isTaskSponsor(task, reader);
   const completed = selectedRow !== undefined || task.state === "done";
   const duplicateNames = duplicateStoredFileNames(
-    task.files.map((file) =>
+    files.map((file) =>
       "link" in file
         ? { name: "", link: file.link }
         : { name: `${task.key}/${file.file_name}` },
@@ -759,7 +761,7 @@ export function projectTask(
       clock,
       taskHref,
     });
-    const completedResult = selectedRow ? selectedRow.result : result;
+    const completedResult = result;
     const earlierVerdicts = mergeEarlierVerdicts(
       task,
       selectedRow,
@@ -845,12 +847,7 @@ export function projectTask(
         ),
       },
       files: completedResult
-        ? deliverableFiles(
-            completedResult.deliverables,
-            task.files,
-            task,
-            fileOptions,
-          )
+        ? deliverableFiles(completedResult.deliverables, task, fileOptions)
         : [],
       tested: completedResult
         ? projectTested(completedResult.verified, review.maker, clock)
@@ -937,7 +934,7 @@ export function projectTask(
       ...taskContent(task, checkpoints, resultText(result)),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
-    files: task.files.map((file) => taskFile(file, task, fileOptions)),
+    files: files.map((file) => taskFile(file, task, fileOptions)),
     tested: [] as readonly Tested[],
     verifiedCount: undefined,
     confidence: undefined,
@@ -1022,11 +1019,9 @@ function projectHistoryLocations(
 
 export function deliverableFiles(
   deliverables: TaskResult["deliverables"],
-  taskFiles: readonly TaskFile[],
   task: TaskDetail,
   options: TaskFileOptions = {},
 ): FileRecord[] {
-  const byId = new Map(taskFiles.map((file) => [file.id, file]));
   return deliverables.map((item) => {
     if ("tombstone" in item) {
       const link = item.role === "link";
@@ -1047,10 +1042,6 @@ export function deliverableFiles(
         preview: "none",
         tombstone: item.tombstone,
       };
-    }
-    const existing = byId.get(item.id);
-    if (existing && item.version === undefined) {
-      return taskFile(existing, task, options);
     }
     if ("link" in item && item.link) {
       const { address, title } = item.link;
@@ -1077,9 +1068,12 @@ export function deliverableFiles(
       taskId: task.task_id,
       title: item.title,
       filename: item.title,
-      href: options.fileHref?.(targetPath, item.version),
+      href:
+        item.version === undefined
+          ? undefined
+          : options.fileHref?.(targetPath, item.version),
       thumbnail:
-        kind === "image"
+        kind === "image" && item.version !== undefined
           ? options.fileThumbnail?.({
               id: item.id,
               key: item.key,
@@ -1093,7 +1087,10 @@ export function deliverableFiles(
       version: item.version,
       summary: item.summary ?? "",
       extracted: item.scanned,
-      download: options.downloadUrl?.(item.id, item.version),
+      download:
+        item.version === undefined
+          ? undefined
+          : options.downloadUrl?.(item.id, item.version),
     };
   });
 }

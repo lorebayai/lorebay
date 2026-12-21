@@ -105,7 +105,7 @@ const spaceIdentitySchema = z.object({
   name: z.string(),
 });
 
-const erasedVersionSchema = z.object({
+export const erasedVersionSchema = z.object({
   number: z.number().int().positive(),
   tombstone: z.string(),
 });

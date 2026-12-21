@@ -9,7 +9,7 @@ import { readPageRoutes } from "../../server/page-routes";
 import { notFound, redirect } from "next/navigation";
 
 import { getLink } from "../../api/keys";
-import { fileVersionParam } from "../../api/files";
+import { fileVersionParam, getSpaceFile } from "../../api/files";
 import { getNamespace } from "../../api/namespaces";
 import {
   getFile,
@@ -44,16 +44,34 @@ import {
 } from "../../tables/notice-change";
 import { requestNotice as noticeForRequest } from "../../tables/request-notice";
 import { DrawnNamespace } from "../layouts/current-namespace";
-import { readCheckFile, readFilePath } from "./notice-files";
+import { readCheckFile } from "./notice-files";
 import { namespaceNotice, noticeWayBack } from "./notice-namespace";
+import { isDeletedVersion } from "../handlers/file-content";
+import { FileNoticeClient } from "./file-notice-client";
 import { guardedRead } from "./read-guard";
 
 type Scope = { namespace: string; space: string };
 type SpaceRead = Awaited<ReturnType<typeof readSpace>>;
 type RouteMatch = NonNullable<ReturnType<typeof matchRoute>>;
-type Notice = Partial<
+export type Notice = Partial<
   Pick<LinkNoticeViewProps, "object" | "decide" | "change" | "join" | "address">
 >;
+
+function fileNotice(
+  file: { key: string; title?: string; name: string } | { tombstone: string },
+  space: string,
+): Notice {
+  return "tombstone" in file
+    ? { change: serverChange(file.tombstone) }
+    : {
+        object: {
+          kind: "file",
+          key: file.key,
+          title: file.title ?? file.name,
+          space,
+        },
+      };
+}
 
 function numberParam(query: URLSearchParams, name: string): number | undefined {
   const text = query.get(name);
@@ -234,14 +252,7 @@ async function readObject(
         file: ref,
         v: noticeFileVersion(query),
       });
-      return {
-        object: {
-          kind,
-          key: file.key,
-          title: file.title ?? file.name,
-          space: spaceName,
-        },
-      };
+      return fileNotice(file, spaceName);
     }
   }
 }
@@ -330,7 +341,21 @@ async function shortNotice(
   }
   const space = await readSpace(scope.namespace, scope.space);
   if (link.kind === "space") return spaceNotice(scope.namespace, space);
-  // A link the server explains may name a version that's gone, so the object is read as it is now.
+  if (link.kind === "file") {
+    const fileQuery = new URLSearchParams(query);
+    if (!fileQuery.has("v") && link.version !== undefined) {
+      fileQuery.set("v", String(link.version));
+    }
+    const notice = await readObject(
+      "file",
+      scope,
+      space.name,
+      link.key ?? link.id,
+      fileQuery,
+    );
+    return { ...notice, change: notice.change ?? shortChange(link, undefined) };
+  }
+  // Other explained links may name a version that's gone.
   const read = link.notice ? new URLSearchParams() : query;
   const notice =
     link.kind === "task"
@@ -381,37 +406,28 @@ async function resolveNotice(
         : spaceNotice(namespace, read);
     case "file": {
       if (!path) notFound();
-      const file = await readFilePath(scope, path, noticeFileVersion(query));
-      return {
-        object: {
-          kind: "file",
-          key: file.key,
-          title: file.title ?? file.name,
-          space: read.name,
-        },
-      };
+      const file = await call(getSpaceFile, {
+        ...scope,
+        file: path,
+        v: noticeFileVersion(query),
+      });
+      return fileNotice(file, read.name);
     }
     case "goal_check_file": {
       if (!key || !check || !name) notFound();
-      const file = await readCheckFile(
-        scope,
-        key,
-        check,
-        name,
-        noticeFileVersion(query),
+      return fileNotice(
+        await readCheckFile(scope, key, check, name, noticeFileVersion(query)),
+        read.name,
       );
-      return {
-        object: {
-          kind: "file",
-          key: file.key,
-          title: file.title ?? file.name,
-          space: read.name,
-        },
-      };
     }
     default:
       return spaceNotice(namespace, read, leadRequired);
   }
+}
+
+async function readFileNoticeFrame(frame: LinkNoticeViewProps["frame"]) {
+  const namespace = frame === "shell" ? await pageNamespace() : undefined;
+  return { namespace, readAt: Date.now() };
 }
 
 export default async function LinkNoticePage({
@@ -439,6 +455,49 @@ export default async function LinkNoticePage({
     parsed.pathname + parsed.search,
     new URL(host.bases.web).origin,
   );
+  if (
+    !requestRef &&
+    ["file", "file_link", "goal_check_file"].includes(match.id)
+  ) {
+    await requireViewer(address);
+    await gate(match.id);
+    noticeFileVersion(parsed.searchParams);
+    const { namespace, readAt } = await readFileNoticeFrame(frame);
+    const pathname = parsed.pathname;
+    const search = parsed.search;
+    async function readFileNotice(): Promise<Notice> {
+      "use server";
+
+      await requireViewer(address);
+      const current = matchRoute(relativePath(pathname), readPageRoutes());
+      if (!current) notFound();
+      const access = await gate(current.id);
+      return resolveNotice(
+        current,
+        new URLSearchParams(search),
+        access.kind === "open" && audience === "space_lead",
+      ).catch((error: unknown) => {
+        if (isDeletedVersion(error))
+          return {
+            change: serverChange(error.detail ?? "File version deleted."),
+          };
+        throw error;
+      });
+    }
+    return (
+      <>
+        {namespace && <DrawnNamespace id={namespace.id} address={address} />}
+        <FileNoticeClient
+          address={full.href}
+          {...(frame === "shell"
+            ? { frame }
+            : { frame, back: noticeWayBack() })}
+          readAt={readAt}
+          readNotice={readFileNotice}
+        />
+      </>
+    );
+  }
   const page = await guardedRead(address, async () => {
     await requireViewer(address);
     const access = await gate(match.id);

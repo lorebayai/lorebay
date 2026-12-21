@@ -23,11 +23,7 @@ import type {
   Verdict,
 } from "../../views/spaces/tasks/task-page/use-task";
 import { useSpacePanelKept } from "../layouts/space-panel";
-import {
-  isSameSpacePanelHref,
-  spaceFileDownloadHref,
-  spaceFileHref,
-} from "./files-data";
+import { isSameSpacePanelHref, spaceFileHref } from "./files-data";
 import { FocusedRequestClient } from "./focused-request-client";
 import type { FocusedRequestModel } from "./request-projection";
 import {
@@ -45,9 +41,9 @@ import {
   useTaskDecision,
   useTaskOutline,
 } from "./task-session";
-import { projectReading, readingFiles } from "./task-reading";
+import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
-import { useResultTexts } from "./task-texts";
+import { taskFileContentUrl, useTaskFiles } from "./task-texts";
 import { useTaskReview } from "./use-task-review";
 import { usePhone } from "./use-phone";
 
@@ -163,16 +159,23 @@ export function TaskClient({
     applyVerifiedItem,
   } = useResultVersions(source, task, detailsOpen ? "details" : tab);
   const completed = selectedRow !== undefined || task.state === "done";
-  const shown = completed ? (selectedRow?.result ?? result) : null;
-  const files = shown ? readingFiles(shown) : [];
-  const { texts, pending } = useResultTexts(source, files, task);
-  const read = shown
-    ? projectReading({
-        result: shown,
-        texts,
-        agent: selectedRow?.agent_name ?? task.agent_name ?? task.person,
-      })
-    : undefined;
+  const shown = result;
+  const fileVersion = version > 0 ? version : undefined;
+  const fileData = useTaskFiles(source, fileVersion, task);
+  const shownResult = shown && {
+    ...shown,
+    deliverables: fileData?.result?.deliverables ?? [],
+    open:
+      fileData?.result?.open ?? shown.open.filter(({ passage }) => !passage),
+  };
+  const read =
+    completed && shownResult && fileData
+      ? projectReading({
+          result: shownResult,
+          texts: fileData.texts,
+          agent: selectedRow?.agent_name ?? task.agent_name ?? task.person,
+        })
+      : undefined;
   const permissions = scene.navigation.permissions;
   const writable = permissions?.has("write_content") ?? false;
   const canAct = writable && canActInSpace(space);
@@ -276,14 +279,9 @@ export function TaskClient({
         }
       : scene.navigation;
   const downloadUrl = (fileId: string, version?: number) => {
-    const base = webBase.replace(/\/+$/u, "");
-    const params = new URLSearchParams({
-      namespace: scene.namespace,
-      space: scene.spaceSlug,
-      file: fileId,
-    });
-    if (version !== undefined) params.set("v", String(version));
-    return { url: `${base}/web/file-content?${params.toString()}` };
+    return version === undefined
+      ? undefined
+      : { url: taskFileContentUrl(source, fileId, version).href };
   };
   const requestHref =
     isReleased("focused_view", navigation.released) && fullTaskHref
@@ -300,17 +298,15 @@ export function TaskClient({
     writable,
     clock,
     checkpoints,
-    result,
+    result: shownResult,
     selectedRow,
     historyRows,
+    files: completed || version === 0 ? (fileData?.files ?? []) : [],
     waitingRequest: activeWaitingRequest,
     taskHref: fullTaskHref,
     requestHref,
     fileHref: (name, version) => spaceFileHref(webBase, scene, name, version),
-    fileThumbnail: (file) =>
-      file.version === undefined
-        ? spaceFileDownloadHref(webBase, scene, file.id)
-        : downloadUrl(file.id, file.version).url,
+    fileThumbnail: (file) => downloadUrl(file.id, file.version)?.url,
     downloadUrl,
     placedNotes: read?.placed,
   });
@@ -368,7 +364,7 @@ export function TaskClient({
         taskHref={taskHref}
         layout={layout}
         device={phone ? "phone" : "desktop"}
-        availability={pending ? "loading" : "ready"}
+        availability={fileData === undefined ? "loading" : "ready"}
         version={version}
         latestVersion={latestVersion}
         resultVersions={

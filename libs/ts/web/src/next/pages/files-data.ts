@@ -138,10 +138,14 @@ export function spaceFileHref(
   return allowedRouteHref(
     base,
     scene.navigation,
-    version === undefined ? href : `${href}?v=${String(version)}`,
+    fileVersionHref(href, version),
     "file",
     { spaceId: scene.spaceId },
   );
+}
+
+export function fileVersionHref(href: string, version?: number): string {
+  return version === undefined ? href : `${href}?v=${String(version)}`;
 }
 
 export function calendarDayInZone(iso: string, timeZone: string): string {
@@ -203,10 +207,7 @@ export function taskDeliveryFromRecord(
   task: Pick<
     TaskSummary,
     "state" | "group" | "review" | "review_request" | "state_changed_at"
-  > & {
-    readonly result?: TaskDetail["result"];
-    readonly ended_at?: string | null;
-  },
+  > & { readonly ended_at?: string | null },
 ): TaskDelivery | undefined {
   const deliveredAt = task.ended_at ?? task.state_changed_at;
   if (task.group === "to_review") {
@@ -225,7 +226,7 @@ export function taskDeliveryFromRecord(
   if (task.review === "declined") {
     return { review: "declined", deliveredAt: task.state_changed_at };
   }
-  if (task.state === "done" || task.result != null) {
+  if (task.state === "done") {
     return { review: "delivered", deliveredAt };
   }
   return undefined;
@@ -302,17 +303,22 @@ export type LatestDelivery = TaskDelivery & {
 };
 
 export function latestDelivery(task: TaskDetail): LatestDelivery | undefined {
-  const delivery = taskDeliveryFromRecord(task);
-  const result = task.result ?? task.results?.items[0]?.result;
-  const file = result?.deliverables.find(
+  const saved = task.results?.items.find(({ version }) => version > 0);
+  if (!saved) return;
+  const delivery =
+    taskDeliveryFromRecord(task) ??
+    ({
+      review: "delivered",
+      deliveredAt: saved.created_at,
+    } as const);
+  const file = saved.result.deliverables.find(
     (item) =>
       "id" in item &&
       item.role === "requested" &&
       !item.link &&
       item.version !== undefined,
   );
-  if (!delivery || !file || !("id" in file) || file.version === undefined)
-    return;
+  if (!file || !("id" in file) || file.version === undefined) return;
   const { id, key, title, size, kind, agent_name, version } = file;
   return {
     ...delivery,

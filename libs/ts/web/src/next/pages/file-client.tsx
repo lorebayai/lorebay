@@ -29,6 +29,7 @@ import { sizeText } from "../../views/spaces/tasks/task-page/files-model";
 import {
   duplicateStoredFileNames,
   fileBasename,
+  fileVersionHref,
   isSameSpacePanelHref,
   linkAudienceText,
   spaceActor,
@@ -102,7 +103,7 @@ function versionCopy(
   readAt: number,
 ): FileCopy {
   const { number } = version;
-  const address = `${href}?v=${String(number)}`;
+  const address = fileVersionHref(href, number);
   if ("tombstone" in version) {
     return {
       number,
@@ -170,8 +171,10 @@ export function FileClient({
 }) {
   const currentPath = usePathname();
   const selector = fileVersionParam(useSearchParams());
+  const { panelOpen } = useSpacePanelKept();
   const active =
-    currentPath === path && selector?.success && selector.data === version;
+    (props.layout === "page" && panelOpen) ||
+    (currentPath === path && selector?.success && selector.data === version);
   const { scene, webBase, readAt } = props;
   const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-detail`);
   url.search = new URLSearchParams({

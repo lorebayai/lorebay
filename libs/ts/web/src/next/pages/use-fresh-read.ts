@@ -3,6 +3,26 @@
 import { useEffectEvent, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
+export function watchReadReturn(hide: () => void, resume: () => void) {
+  const restore = (event: PageTransitionEvent) => {
+    if (event.persisted) resume();
+  };
+  const visibility = () => {
+    if (document.visibilityState === "hidden") hide();
+    else resume();
+  };
+  window.addEventListener("popstate", resume);
+  window.addEventListener("pagehide", hide);
+  window.addEventListener("pageshow", restore);
+  document.addEventListener("visibilitychange", visibility);
+  return () => {
+    window.removeEventListener("popstate", resume);
+    window.removeEventListener("pagehide", hide);
+    window.removeEventListener("pageshow", restore);
+    document.removeEventListener("visibilitychange", visibility);
+  };
+}
+
 export function useFreshRead<T>(
   key: string | undefined,
   revision: unknown,
@@ -43,20 +63,11 @@ export function useFreshRead<T>(
       hide();
       start();
     };
-    const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) resume();
-    };
     start();
-    window.addEventListener("popstate", resume);
-    window.addEventListener("pagehide", hide);
-    window.addEventListener("pageshow", restore);
-    document.addEventListener("visibilitychange", resume);
+    const unwatch = watchReadReturn(hide, resume);
     return () => {
       stop();
-      window.removeEventListener("popstate", resume);
-      window.removeEventListener("pagehide", hide);
-      window.removeEventListener("pageshow", restore);
-      document.removeEventListener("visibilitychange", resume);
+      unwatch();
     };
   }, [key, revision]);
   return stored?.key === key && stored?.revision === revision

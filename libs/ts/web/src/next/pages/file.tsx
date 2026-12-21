@@ -8,7 +8,7 @@ import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { readFileView } from "../handlers/file-detail";
 import { DrawnNamespace } from "../layouts/current-namespace";
-import { FileClient, FileUnavailable } from "./file-client";
+import { FileClient } from "./file-client";
 import { FilePanelFailure } from "./file-panel-error";
 import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import LinkNoticePage from "./link-notice";
@@ -109,27 +109,17 @@ export async function FileRoute({
       {layout === "page" && (
         <DrawnNamespace id={namespace.id} address={address} />
       )}
-      {detail.kind === "erased" ? (
-        <FileUnavailable
-          scene={scene}
-          webBase={host.bases.web}
-          layout={layout}
-          version={"number" in detail ? String(detail.number) : v}
-          tombstone={detail.tombstone}
-        />
-      ) : (
-        <FileClient
-          scene={scene}
-          webBase={host.bases.web}
-          reader={namespace.person_id ?? space.caller_person}
-          path={url.pathname}
-          filePath={rawPath}
-          version={v}
-          readAt={readAt}
-          timeZone={timeZone}
-          layout={layout}
-        />
-      )}
+      <FileClient
+        scene={scene}
+        webBase={host.bases.web}
+        reader={namespace.person_id ?? space.caller_person}
+        path={url.pathname}
+        filePath={rawPath}
+        version={v}
+        readAt={readAt}
+        timeZone={timeZone}
+        layout={layout}
+      />
     </>
   );
 }
