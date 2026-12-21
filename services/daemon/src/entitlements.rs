@@ -1,6 +1,7 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
+use lorebay_core::StorageOrigin;
 use lorebay_core::{
     Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, Preview,
     StoreAsk, Unlimited, WriteAsk, WriteOperation, WriteSubject, person_by_id,
@@ -87,15 +88,17 @@ impl Entitlements for DaemonEntitlements {
         transaction: &'a DatabaseTransaction,
         store_id: Uuid,
         size: Option<u64>,
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
-        self.0.settle_store(transaction, store_id, size)
+        self.0.settle_store(transaction, store_id, size, origin)
     }
 
     fn free_bytes<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
         freed: &'a [FreedBytes],
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
-        self.0.free_bytes(transaction, freed)
+        self.0.free_bytes(transaction, freed, origin)
     }
 }

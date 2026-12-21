@@ -112,7 +112,10 @@ async fn erase_version(server: &Server, id: &str) {
         .await
         .unwrap();
     let registry = ErasureRegistry::new(
-        file_purge_functions(Arc::new(AllowAll)),
+        file_purge_functions(
+            Arc::new(AllowAll),
+            lorebay_core::EventLog::new(vec![], lorebay_core::EventWake::default()),
+        ),
         file_location_owners(),
     )
     .unwrap();

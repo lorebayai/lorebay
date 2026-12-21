@@ -23,6 +23,7 @@ const IGNORED: &[&str] = &[
     "comment.deleted",
     "comment.edited",
     "export.created",
+    "file.bytes_freed",
     "file.linked",
     "file.store_ended",
     "file.uploaded",

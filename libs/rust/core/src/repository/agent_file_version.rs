@@ -256,7 +256,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         from: Option<Uuid>,
         to: Option<Uuid>,
         limit: u64,
-    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+    ) -> Result<Vec<(Uuid, Uuid, Uuid, Uuid)>, DbErr> {
         let column = match scope.kind {
             ScopeKind::Tenant => Column::TenantId,
             ScopeKind::Space => Column::SpaceId,
@@ -274,7 +274,12 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         }
         query
             .select_only()
-            .columns([Column::Id, Column::FileId])
+            .columns([
+                Column::Id,
+                Column::FileId,
+                Column::TenantId,
+                Column::SpaceId,
+            ])
             .order_by_asc(Column::Id)
             .limit(limit)
             .into_tuple()

@@ -1550,6 +1550,12 @@ pub async fn with_blob_stores(run: impl AsyncFn(&StoreFixture)) {
     }
 }
 
+pub async fn with_postgres_blob_store(run: impl AsyncFn(&StoreFixture)) {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
+        with_blob_store("postgres", "local", &run).await;
+    }
+}
+
 async fn with_blob_store(backend: &str, kind: &str, run: &impl AsyncFn(&StoreFixture)) {
     let _slot = DATABASE_SLOTS.acquire().await.unwrap();
     let postgres = if backend == "postgres" {

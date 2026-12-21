@@ -1,12 +1,17 @@
 use crate::space_hold::{hold_for_review, review_hold};
+use std::collections::BTreeMap;
 use std::env;
 use std::iter::once;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
-use futures_util::TryStreamExt;
-use lorebay_core::AGENT_WRITE_WINDOW;
+use futures_util::{TryStreamExt, future::BoxFuture};
+use lorebay_core::{
+    AGENT_WRITE_WINDOW, ChangeConsumer, Event, EventLog, EventWake, FILE_BYTES_FREED,
+    FILE_STORE_ENDED, Position, SpaceAccessError, SpaceHoldScope, StorageOrigin, StorageTotals,
+    archive_space, read_events, remove_agent, remove_person, space_storage_in, tenant_storage_in,
+};
 use lorebay_core::{
     AgentFile, AgentFileError, AgentFileName, AgentFileRead, AgentFileRole, AgentFileStore,
     AgentFileSummary, AgentFileText, AgentFileTextError, ByteRange, CallTarget, Caller, Comment,
@@ -29,18 +34,23 @@ use lorebay_storage::{
     Scope, ScopeKind, erase, sealed_len,
 };
 use lorebay_types::{Parts, Sha256};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
+use serde_json::{Value, json};
+use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
 use super::helpers::{
     Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, add_test_comment, assert_read_refusal,
-    new_task, page, target, test_comment_count, with_blob_stores, with_postgres, with_sqlite,
+    new_task, page, target, test_comment_count, wait_for_events, with_blob_stores, with_postgres,
+    with_postgres_blob_store, with_sqlite,
 };
 use super::task_claims::StepClock;
 use support::{
-    FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, data, download, erase_scope,
-    erase_with_cause, listing, live, put, registry, report, start, start_named,
+    FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, create_receipts, data,
+    download, erase_scope, erase_with_cause, listing, live, put, registry, report, start,
+    start_named, storage_receipts, store_registry,
 };
 
 mod previews;
@@ -1749,10 +1759,13 @@ async fn purge_file_scope(
     scope: &Scope,
     cause: ErasureCause,
 ) {
-    let function = lorebay_core::file_purge_functions(entitlements.clone())
-        .into_iter()
-        .find(|function| function.scope_kind() == scope.kind && function.cause() == cause)
-        .unwrap();
+    let function = lorebay_core::file_purge_functions(
+        entitlements.clone(),
+        store.fixture.state.events().clone(),
+    )
+    .into_iter()
+    .find(|function| function.scope_kind() == scope.kind && function.cause() == cause)
+    .unwrap();
     let mut cursor: Option<String> = None;
     loop {
         let tx = store.fixture.database.begin().await.unwrap();
@@ -3218,4 +3231,653 @@ async fn assert_archive_file_removal(
         .await
         .unwrap();
     assert!(fixture.read(task).await.files.is_empty());
+}
+
+#[tokio::test]
+async fn tenant_storage_totals_match_space_split_by_person_and_agent() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let space = read_space(&fixture.state, &fixture.person, SPACE)
+            .await
+            .unwrap();
+        let other = super::isolation::other_tenant(fixture).await;
+        let second = fixture.agent_named(&fixture.person, "Second agent").await;
+        let task = fixture.task("Version history").await;
+        uploaded(store, &task, &[b'a'; 40]).await;
+        uploaded(store, &task, b"").await;
+        let second_file = stored_in_space(store, &second, SPACE, 60).await;
+        let side = create_space_as_owner(
+            &fixture.state,
+            &fixture.person,
+            NewSpace::new("Side room".into(), None).unwrap(),
+        )
+        .await
+        .unwrap();
+        fixture.join_agent(&fixture.agent, &side.id).await;
+        let tx = fixture.database.begin().await.unwrap();
+        assert_eq!(
+            space_storage_in(&tx, TENANT_ID, &side.id).await.unwrap(),
+            StorageTotals::default()
+        );
+        let totals = space_storage_in(&tx, TENANT_ID, &space.id).await.unwrap();
+        assert_split(&totals, fixture, &second, 40, 100);
+        for (tenant, id) in [
+            (other.tenant_id.as_str(), space.id.as_str()),
+            (TENANT_ID, "unknown"),
+        ] {
+            assert_missing(space_storage_in(&tx, tenant, id).await.unwrap_err());
+        }
+        tx.commit().await.unwrap();
+        stored_in_space(store, &fixture.agent, &side.id, 20).await;
+        assert_storage_after_departure(store, &space, &side, &second, &second_file).await;
+    })
+    .await;
+}
+
+async fn assert_storage_after_departure(
+    store: &StoreFixture,
+    space: &Space,
+    side: &Space,
+    second: &Caller,
+    second_file: &AgentFileStore,
+) {
+    let fixture = &store.fixture;
+    let task = fixture.task("Uncommitted stores").await;
+    start_named(store, &fixture.state, &task, "pending.bin", 15)
+        .await
+        .unwrap();
+    refused_for_scan(store, &fixture.state, &task).await;
+    remove_agent(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        second.agent().unwrap(),
+        true,
+    )
+    .await
+    .unwrap();
+    archive_space(&fixture.state, &fixture.person, &space.id, true)
+        .await
+        .unwrap();
+    hold_for_review(
+        &fixture.state,
+        TENANT_ID,
+        SpaceHoldScope::Space(side.id.parse().unwrap()),
+    )
+    .await
+    .unwrap();
+    let scope = version_scope(second_file);
+    erase_with_cause(store, scope, ErasureCause::Removal).await;
+    let tx = fixture.database.begin().await.unwrap();
+    assert_split(
+        &tenant_storage_in(&tx, TENANT_ID).await.unwrap().totals,
+        fixture,
+        second,
+        60,
+        120,
+    );
+    tx.commit().await.unwrap();
+    purge_file_scope(
+        store,
+        &Arc::new(StoresRecorded::default()),
+        &scope,
+        ErasureCause::Removal,
+    )
+    .await;
+    wait_for_events(&fixture.database, 1, |event| {
+        event.kind == FILE_BYTES_FREED.name
+    })
+    .await
+    .unwrap();
+    assert_storage_scope_deletion(fixture, space, side).await;
+}
+
+async fn assert_storage_scope_deletion(fixture: &Fixture, space: &Space, side: &Space) {
+    let tx = fixture.database.begin().await.unwrap();
+    let totals = tenant_storage_in(&tx, TENANT_ID).await.unwrap().totals;
+    assert_eq!(totals.held_bytes, 60);
+    erase_storage_scope(&tx, storage_scope(ScopeKind::Space, &space.id)).await;
+    assert_missing(
+        space_storage_in(&tx, TENANT_ID, &space.id)
+            .await
+            .unwrap_err(),
+    );
+    let totals = tenant_storage_in(&tx, TENANT_ID).await.unwrap().totals;
+    assert_eq!(totals.held_bytes, 20);
+    erase_storage_scope(&tx, storage_scope(ScopeKind::Tenant, TENANT_ID)).await;
+    assert_missing(
+        space_storage_in(&tx, TENANT_ID, &side.id)
+            .await
+            .unwrap_err(),
+    );
+    assert_missing(tenant_storage_in(&tx, TENANT_ID).await.unwrap_err());
+    tx.rollback().await.unwrap();
+}
+
+fn assert_split(
+    totals: &StorageTotals,
+    fixture: &Fixture,
+    second: &Caller,
+    first: u64,
+    total: u64,
+) {
+    assert_eq!(totals.held_bytes, total);
+    let person_id: Uuid = fixture.person.person_id.parse().unwrap();
+    assert!(matches!(totals.by_person.as_slice(), [person]
+        if person.person_id == person_id && person.held_bytes == total));
+    let expected = BTreeMap::from([
+        (
+            fixture.agent.agent().unwrap().parse::<Uuid>().unwrap(),
+            first,
+        ),
+        (second.agent().unwrap().parse::<Uuid>().unwrap(), 60),
+    ]);
+    let agents: Vec<_> = totals
+        .by_agent
+        .iter()
+        .map(|row| {
+            assert_eq!(row.person_id, person_id);
+            (row.agent_id, row.held_bytes)
+        })
+        .collect();
+    assert_eq!(agents, expected.into_iter().collect::<Vec<_>>());
+}
+
+async fn stored_in_space(
+    store: &StoreFixture,
+    agent: &Caller,
+    space: &str,
+    size: usize,
+) -> AgentFileStore {
+    let state = &store.fixture.state;
+    let task = state
+        .run_write(async |write| {
+            create_task(
+                write,
+                agent,
+                space,
+                "Upload file".to_owned().try_into().unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let file = state
+        .run_write(async |write| {
+            start_agent_file_store(
+                write,
+                &store.streams,
+                agent,
+                target(&task),
+                NewAgentFileStore {
+                    file: super::helpers::agent_file_input(),
+                    size: size as u64,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    put_agent_file_part(
+        state,
+        &store.streams,
+        agent,
+        StorePart {
+            at: FileAt {
+                space,
+                file: &file.file_id,
+            },
+            store: &file.id,
+            offset: 0,
+        },
+        body(vec![b'x'; size]),
+    )
+    .await
+    .unwrap();
+    report_agent_file(
+        state,
+        &store.streams,
+        agent,
+        StoreReport {
+            at: None,
+            store: &file.id,
+            sent: size as u64,
+        },
+    )
+    .await
+    .unwrap();
+    file
+}
+
+async fn refused_for_scan(
+    store: &StoreFixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+) -> AgentFileStore {
+    let (name, bytes, code, _) = SCAN_REFUSALS[0];
+    let file = start_named(store, state, task, name, bytes.len() as u64)
+        .await
+        .unwrap();
+    put(store, task, &file, 0, bytes.to_vec()).await.unwrap();
+    let error = report(store, state, task, &file, bytes.len() as u64)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), code);
+    file
+}
+
+fn assert_missing(error: SpaceAccessError) {
+    assert!(matches!(error, SpaceAccessError::NotFound));
+    assert_eq!(error.problem().unwrap().code.code, "not_found.generic");
+}
+
+fn storage_scope(kind: ScopeKind, id: &str) -> Scope {
+    Scope {
+        kind,
+        id: id.parse().unwrap(),
+    }
+}
+
+fn version_scope(file: &AgentFileStore) -> Scope {
+    storage_scope(ScopeKind::Version, &file.id)
+}
+
+async fn erase_storage_scope(tx: &DatabaseTransaction, scope: Scope) {
+    erase(
+        tx,
+        &registry(),
+        &[Erasure {
+            scope,
+            tenant_id: Some(if scope.kind == ScopeKind::Tenant {
+                scope.id
+            } else {
+                TENANT_ID.parse().unwrap()
+            }),
+            space_id: (scope.kind == ScopeKind::Space).then_some(scope.id),
+            cause: ErasureCause::Deletion,
+            class: PurgeClass::Hour,
+        }],
+        &ErasureParts::new(),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn tenant_storage_totals_ask_for_retry_when_a_free_is_past_their_position() {
+    with_postgres_blob_store(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let file = uploaded(store, &fixture.task("Prefix gap").await, b"held").await;
+        let other = super::isolation::other_tenant(fixture).await;
+        let pending = start(store, &fixture.state, &fixture.task("Uncommitted").await, 9)
+            .await
+            .unwrap();
+        let ended = version_scope(&pending);
+        let freed = version_scope(&file);
+        for scope in [ended, freed] {
+            erase_with_cause(store, scope, ErasureCause::Removal).await;
+        }
+        let older = fixture.database.begin().await.unwrap();
+        older
+            .query_one(
+                &Query::select()
+                    .expr(Func::cust(Alias::new("pg_current_xact_id")))
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+        let port = Arc::new(StoresRecorded::default());
+        purge_file_scope(store, &port, &ended, ErasureCause::Removal).await;
+        let read = store.runtime.connection().begin().await.unwrap();
+        let visible = tenant_storage_in(&read, TENANT_ID).await.unwrap();
+        assert_eq!(visible.totals.held_bytes, 4);
+        read.rollback().await.unwrap();
+        purge_file_scope(store, &port, &freed, ErasureCause::Removal).await;
+        let read = store.runtime.connection().begin().await.unwrap();
+        assert!(matches!(
+            tenant_storage_in(&read, TENANT_ID).await,
+            Err(SpaceAccessError::StalePlan)
+        ));
+        assert_eq!(
+            tenant_storage_in(&read, &other.tenant_id)
+                .await
+                .unwrap()
+                .totals,
+            StorageTotals::default()
+        );
+        read.rollback().await.unwrap();
+        older.rollback().await.unwrap();
+        let events = wait_for_events(&fixture.database, 1, |event| {
+            event.kind == FILE_BYTES_FREED.name
+        })
+        .await
+        .unwrap();
+        let position = events
+            .iter()
+            .find(|event| event.kind == FILE_BYTES_FREED.name)
+            .unwrap()
+            .position;
+        let read = fixture.database.begin().await.unwrap();
+        let result = tenant_storage_in(&read, TENANT_ID).await.unwrap();
+        assert_eq!(result.totals, StorageTotals::default());
+        assert!(result.through >= position);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn purge_calls_free_bytes_with_kept_attribution_after_restart() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let file = uploaded(store, &fixture.task("Kept attribution").await, b"saved").await;
+        fixture
+            .state
+            .run_write(async |write| {
+                remove_person(write, TENANT_ID, &fixture.person.person_id).await
+            })
+            .await
+            .unwrap();
+        create_receipts(&fixture.database).await;
+        let scope = version_scope(&file);
+        erase_with_cause(store, scope, ErasureCause::Removal).await;
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        for loss in [false, true] {
+            fail_purge_batch(store, scope, &clock, loss).await;
+            clock.advance(21);
+        }
+        let port = Arc::new(StoresRecorded::durable());
+        let runner = run_purges(store, port.clone(), fixture.state.events().clone(), clock).await;
+        let events = wait_for_events(&fixture.database, 1, |event| {
+            event.kind == FILE_BYTES_FREED.name
+        })
+        .await
+        .unwrap();
+        runner.stop().await;
+        assert_free_event(
+            store,
+            &file,
+            &events,
+            (StorageOrigin::DeletePurgeScopes, None, 5),
+        )
+        .await;
+        assert_eq!(
+            *port.origins.lock().unwrap(),
+            [(scope.id, StorageOrigin::DeletePurgeScopes)]
+        );
+        assert!(version_value(store, scope.id, "erased_at").await.is_some());
+    })
+    .await;
+    with_blob_stores(async |store| {
+        assert_covering_purge(store).await;
+    })
+    .await;
+}
+
+struct InterruptPurge {
+    attempted: Arc<Notify>,
+    expire: Option<Arc<StepClock>>,
+}
+
+impl ChangeConsumer for InterruptPurge {
+    fn name(&self) -> &str {
+        "interrupt_purge"
+    }
+
+    fn in_write<'a>(
+        &'a self,
+        _: &'a DatabaseTransaction,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            if events
+                .iter()
+                .any(|event| event.kind == FILE_BYTES_FREED.name)
+            {
+                if let Some(clock) = &self.expire {
+                    clock.advance(21);
+                    self.attempted.notify_one();
+                } else {
+                    self.attempted.notify_one();
+                    anyhow::bail!("consumer interrupted the purge batch");
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+async fn fail_purge_batch(store: &StoreFixture, scope: Scope, clock: &Arc<StepClock>, loss: bool) {
+    let port = Arc::new(StoresRecorded::durable());
+    let attempted = Arc::new(Notify::new());
+    let log = EventLog::new(
+        vec![Arc::new(InterruptPurge {
+            attempted: attempted.clone(),
+            expire: loss.then(|| clock.clone()),
+        })],
+        EventWake::default(),
+    );
+    let runner = run_purges(store, port.clone(), log, clock.clone()).await;
+    timeout(Duration::from_secs(20), attempted.notified())
+        .await
+        .unwrap();
+    runner.stop().await;
+    assert_eq!(
+        *port.origins.lock().unwrap(),
+        [(scope.id, StorageOrigin::DeletePurgeScopes)]
+    );
+    let database = &store.fixture.database;
+    assert!(storage_receipts(database).await.is_empty());
+    assert!(
+        read_events(database, Position::START, 1_000)
+            .await
+            .unwrap()
+            .iter()
+            .all(|e| e.kind != FILE_BYTES_FREED.name)
+    );
+    assert!(version_value(store, scope.id, "erased_at").await.is_none());
+    let row = database
+        .query_one(
+            &Query::select()
+                .column(Alias::new("progress"))
+                .from(Alias::new("purge_rows"))
+                .and_where(Expr::col(Alias::new("scope_id")).eq(scope.id))
+                .to_owned(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let progress = row.try_get_by_index::<Option<Value>>(0).unwrap();
+    assert!(progress.is_none_or(|value| value.get("core.files").is_none()));
+}
+
+async fn run_purges(
+    store: &StoreFixture,
+    port: Arc<StoresRecorded>,
+    log: EventLog,
+    clock: Arc<StepClock>,
+) -> lorebay_jobs::RunningJobs {
+    run_jobs(
+        store,
+        &store.fixture.state,
+        lorebay_storage::jobs(
+            store.blobs.clone(),
+            store_registry(port, log),
+            Root::new("lorebay").unwrap(),
+            clock,
+        ),
+    )
+    .await
+}
+
+async fn assert_covering_purge(store: &StoreFixture) {
+    let fixture = &store.fixture;
+    fixture.space().await;
+    let file = uploaded(store, &fixture.task("Space deletion").await, b"space").await;
+    let other = super::isolation::other_tenant(fixture).await;
+    let other_agent = fixture.agent_named(&other, "Tenant agent").await;
+    let other_file = stored_in_space(store, &other_agent, SPACE, 7).await;
+    create_receipts(&fixture.database).await;
+    for (row, owner) in [
+        (&file, storage_scope(ScopeKind::Space, &file.space_id)),
+        (
+            &other_file,
+            storage_scope(ScopeKind::Tenant, &other.tenant_id),
+        ),
+    ] {
+        erase_with_cause(store, version_scope(row), ErasureCause::Removal).await;
+        let tx = fixture.database.begin().await.unwrap();
+        erase_storage_scope(&tx, owner).await;
+        tx.commit().await.unwrap();
+    }
+    let port = Arc::new(StoresRecorded::durable());
+    let runner = run_purges(
+        store,
+        port,
+        fixture.state.events().clone(),
+        Arc::new(StepClock::at(SystemTime::now())),
+    )
+    .await;
+    let events = wait_for_events(&fixture.database, 2, |event| {
+        event.kind == FILE_BYTES_FREED.name
+    })
+    .await
+    .unwrap();
+    runner.stop().await;
+    assert_free_event(
+        store,
+        &file,
+        &events,
+        (StorageOrigin::DeleteSpaceRows, Some(&file.space_id), 5),
+    )
+    .await;
+    assert_free_event(
+        store,
+        &other_file,
+        &events,
+        (StorageOrigin::DeleteTenantRows, None, 7),
+    )
+    .await;
+}
+
+async fn assert_free_event(
+    store: &StoreFixture,
+    file: &AgentFileStore,
+    events: &[Event],
+    (origin, space, bytes): (StorageOrigin, Option<&str>, u64),
+) {
+    let selected: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == FILE_BYTES_FREED.name && event.metadata["id"] == json!(file.id)
+        })
+        .collect();
+    assert_eq!(selected.len(), 1, "each object has one settlement event");
+    let event = selected[0];
+    assert_eq!(event.schema_version, 1);
+    assert_eq!(event.id.get_version_num(), 7);
+    assert_eq!(event.operation, format!("{origin:?}"));
+    assert_eq!(event.metadata["bytes"], bytes);
+    assert_eq!(event.refs.space_id, space.map(|id| id.parse().unwrap()));
+    assert!(
+        event.refs.record.is_none()
+            && event.refs.outermost.is_none()
+            && event.refs.version.is_none()
+    );
+    assert!(
+        event.account_id.is_none()
+            && event.actor.is_none()
+            && event.states.is_none()
+            && event.recipients.is_empty()
+    );
+    if origin == StorageOrigin::DeletePurgeScopes {
+        assert_eq!(event.metadata["person_id"], store.fixture.agent.person_id);
+        assert_eq!(
+            event.metadata["agent_id"],
+            store.fixture.agent.agent().unwrap()
+        );
+    }
+    let receipts = storage_receipts(&store.fixture.database).await;
+    assert!(receipts.contains(&json!({"origin": event.operation, "effect": event.metadata})));
+}
+
+async fn version_value(store: &StoreFixture, id: Uuid, field: &str) -> Option<String> {
+    store
+        .fixture
+        .database
+        .query_one(
+            &Query::select()
+                .expr(Expr::col(Alias::new(field)).cast_as(Alias::new("text")))
+                .from(Alias::new("space_agent_file_version"))
+                .and_where(Expr::col(Alias::new("id")).eq(id))
+                .to_owned(),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn abandoned_store_releases_reservation_without_free() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Reservation ending").await;
+        create_receipts(&fixture.database).await;
+        let entitlements = Arc::new(StoresRecorded::durable());
+        let state = fixture.state_with(Gates { entitlements: Some(entitlements.clone()), ..Default::default() });
+        let expired = start_named(store, &state, &task, "expire.bin", 4).await.unwrap();
+        expire_store(store, &state, &expired, &entitlements).await;
+        let pending = start_named(store, &state, &task, "purge.bin", 4).await.unwrap();
+        let refused = refused_for_scan(store, &state, &task).await;
+        for file in [&expired, &pending, &refused] {
+            let scope = version_scope(file);
+            erase_with_cause(store, scope, ErasureCause::Removal).await;
+            purge_file_scope(store, &entitlements, &scope, ErasureCause::Removal).await;
+            purge_file_scope(store, &entitlements, &scope, ErasureCause::Removal).await;
+        }
+        let events = wait_for_events(&fixture.database, 3, |e| e.kind == FILE_STORE_ENDED.name).await.unwrap();
+        assert_eq!(*entitlements.origins.lock().unwrap(), [
+            (version_scope(&expired).id, StorageOrigin::EndAbandonedStores),
+            (version_scope(&refused).id, StorageOrigin::Inline),
+            (version_scope(&pending).id, StorageOrigin::DeletePurgeScopes),
+        ]);
+        assert_eq!(storage_receipts(&fixture.database).await.len(), 3);
+        assert!(entitlements.freed.lock().unwrap().is_empty());
+        for (file, operation) in [(&expired, "EndAbandonedStores"), (&pending, "DeletePurgeScopes")] {
+            let ends: Vec<_> = events.iter().filter(|e| e.operation == operation && e.kind == FILE_STORE_ENDED.name).collect();
+            assert!(matches!(ends.as_slice(), [end] if end.metadata["store_id"] == json!(file.id) && end.actor.is_none() && end.refs.record.is_some()));
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn purge_of_already_freed_bytes_frees_nothing_again_on_replay() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Single debit").await;
+        let file = uploaded(store, &task, b"stored bytes").await;
+        create_receipts(&fixture.database).await;
+        let port = Arc::new(StoresRecorded::durable());
+        let state = fixture.state_with(Gates {
+            entitlements: Some(port.clone()),
+            personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
+            ..Default::default()
+        });
+        state.run_write(async |write| delete_agent_file(write, &fixture.person, target(&task), &file.key).await).await.unwrap();
+        let scope = Scope { kind: ScopeKind::File, id: file.file_id.parse().unwrap() };
+        for _ in 0..2 {
+            purge_file_scope(store, &port, &scope, ErasureCause::Deletion).await;
+            purge_prefix_and_wait(store, &format!("lorebay/tenants/{TENANT_ID}/versions/")).await;
+        }
+        assert_eq!(*port.origins.lock().unwrap(), [(version_scope(&file).id, StorageOrigin::Inline)]);
+        let receipts = storage_receipts(&fixture.database).await;
+        assert!(matches!(receipts.as_slice(), [receipt] if receipt["origin"] == "Inline" && receipt["effect"]["bytes"] == 12));
+        assert!(read_events(&fixture.database, Position::START, 1_000).await.unwrap().iter().all(|e| e.kind != FILE_BYTES_FREED.name));
+    }).await;
 }

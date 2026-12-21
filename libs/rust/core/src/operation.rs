@@ -1,3 +1,4 @@
+use crate::StorageOrigin;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::take;
@@ -2353,10 +2354,11 @@ impl<'a> Write<'a> {
         &self,
         store_id: Uuid,
         size: Option<u64>,
+        origin: StorageOrigin,
     ) -> InterfaceResult<()> {
         self.state
             .entitlements
-            .settle_store(self.transaction, store_id, size)
+            .settle_store(self.transaction, store_id, size, origin)
             .await
     }
 

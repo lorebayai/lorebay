@@ -141,9 +141,14 @@ pub const FILE_LINKED: EventKind = EventKind {
     name: "file.linked",
     version: 1,
 };
-/// `RefuseAgentFile`: a store that ended with nothing committed.
+/// A storage job or caller write ended a store with nothing committed.
 pub const FILE_STORE_ENDED: EventKind = EventKind {
     name: "file.store_ended",
+    version: 1,
+};
+/// A storage job released a committed object's bytes.
+pub const FILE_BYTES_FREED: EventKind = EventKind {
+    name: "file.bytes_freed",
     version: 1,
 };
 /// `CompleteAgentFile`: a file committed.
@@ -391,6 +396,7 @@ const CORE_KINDS: &[EventKind] = &[
     COMMENT_DELETED,
     COMMENT_EDITED,
     COMMENT_REMOVED,
+    FILE_BYTES_FREED,
     FILE_LINKED,
     FILE_STORE_ENDED,
     FILE_UPLOADED,

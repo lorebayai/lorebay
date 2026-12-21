@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::{self, Debug, Formatter};
 use std::ops::Range;
 use std::slice::from_ref;
@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::agent_files::{
-    agent_file_refs, completed, file_agent, insert_registration, path_file, record_file_work,
+    agent_file_refs, completed, insert_registration, path_file, record_file_work,
 };
 use super::file_scan::{self, ScanPath};
 use super::id::encode_task_id;
@@ -36,21 +36,21 @@ use super::pins::purge_file_version_pins;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
 use super::space_files::{ErasedFileVersion, FileDetailBody, file_detail, space_file_at};
 use super::space_state::{SpaceEntry, open_space};
+use super::storage_events::{PurgeEvents, StorageSettlement, ended_store_refs};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_file_report, check_task};
 use super::tenants::lock_live_job_tenant;
 use super::time::now_millis;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version, space_task};
-use crate::operation::{OperationAccess, object_ref, object_refs};
+use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, MemberRepository, RESULT_BATCH,
-    RenderJobRepository, TaskRepository, TaskResultDeliverableRepository, TenantRepository,
-    active_space_holds,
+    AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, RenderJobRepository,
+    TaskRepository, TaskResultDeliverableRepository, TenantRepository, active_space_holds,
 };
 use crate::{
-    AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, FileStreams,
-    FileVersionState, FreedBytes, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
-    PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, TargetKind, TaskTarget, Write,
+    AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, EventLog, FileStreams,
+    FileVersionState, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
+    PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, StorageOrigin, TargetKind, TaskTarget, Write,
     WriteOperation, lock_tenant_for_write,
 };
 
@@ -529,7 +529,9 @@ pub async fn complete_agent_file(
         persist_completed_file(write.transaction(), parent, row, time, content).await?;
     let task_id = encode_task_id(task.random_id);
     let title = record_file_work(write, task, time).await?;
-    write.settle_store(id, Some(size)).await?;
+    write
+        .settle_store(id, Some(size), StorageOrigin::Inline)
+        .await?;
     record_file_uploaded(write, caller, &parent, row.version_number, size);
     completed(write.transaction(), parent, &row, task_id, title).await
 }
@@ -657,7 +659,12 @@ pub async fn read_agent_file_content(
 pub fn file_location_owners() -> Vec<Arc<dyn LocationOwner>> {
     vec![Arc::new(FileLocations)]
 }
-pub fn file_purge_functions(entitlements: Arc<dyn Entitlements>) -> Vec<Arc<dyn PurgeFunction>> {
+/// Registers file purge jobs with the same event log used by ordinary writes.
+/// Settlement, event consumers and purge progress share the supplied job transaction.
+pub fn file_purge_functions(
+    entitlements: Arc<dyn Entitlements>,
+    events: EventLog,
+) -> Vec<Arc<dyn PurgeFunction>> {
     [
         ScopeKind::Tenant,
         ScopeKind::Space,
@@ -668,6 +675,7 @@ pub fn file_purge_functions(entitlements: Arc<dyn Entitlements>) -> Vec<Arc<dyn 
     .into_iter()
     .flat_map(|kind| {
         let entitlements = &entitlements;
+        let events = &events;
         [
             ErasureCause::Deletion,
             ErasureCause::Erasure,
@@ -679,6 +687,7 @@ pub fn file_purge_functions(entitlements: Arc<dyn Entitlements>) -> Vec<Arc<dyn 
                 kind,
                 cause,
                 entitlements: entitlements.clone(),
+                events: events.clone(),
             }) as Arc<dyn PurgeFunction>
         })
     })
@@ -1021,20 +1030,27 @@ struct FilePurge {
     kind: ScopeKind,
     cause: ErasureCause,
     entitlements: Arc<dyn Entitlements>,
+    events: EventLog,
+}
+
+struct PurgeKey {
+    cursor: FileCursor,
+    file: Uuid,
+    owner: (Uuid, Uuid),
 }
 
 #[derive(Clone, Copy)]
-enum PurgeKey {
+enum FileCursor {
     File(Uuid),
-    Version(Uuid, Uuid),
+    Version(Uuid),
 }
 
-impl PurgeKey {
+impl FileCursor {
     fn parse(value: &str) -> Result<Self, StorageError> {
         let (prefix, id) = value.rsplit_once(':').ok_or(StorageError::Corrupt)?;
         let id = Uuid::parse_str(id).map_err(|_| StorageError::Corrupt)?;
         match prefix {
-            "0:version" => Ok(Self::Version(id, Uuid::nil())),
+            "0:version" => Ok(Self::Version(id)),
             "1:file" => Ok(Self::File(id)),
             _ => Err(StorageError::Corrupt),
         }
@@ -1042,7 +1058,7 @@ impl PurgeKey {
 
     fn encode(self) -> String {
         match self {
-            Self::Version(id, _) => format!("0:version:{id}"),
+            Self::Version(id) => format!("0:version:{id}"),
             Self::File(id) => format!("1:file:{id}"),
         }
     }
@@ -1095,7 +1111,7 @@ impl PurgeFunction for FilePurge {
             }
             Ok(vec![KeyRange {
                 from: after.map(str::to_owned),
-                to: (keys.len() as u64 > limit).then(|| keys[limit as usize - 1].encode()),
+                to: (keys.len() as u64 > limit).then(|| keys[limit as usize - 1].cursor.encode()),
             }])
         }
         .boxed()
@@ -1120,9 +1136,10 @@ impl PurgeFunction for FilePurge {
                     .await?;
             let more = keys.len() as u64 > STEP_ROWS;
             keys.truncate(STEP_ROWS as usize);
+            let origins = purge_origins(tx, request.scope, self.cause, &keys).await?;
             let versions = keys
                 .iter()
-                .take_while(|key| matches!(key, PurgeKey::Version(..)))
+                .take_while(|key| matches!(key.cursor, FileCursor::Version(_)))
                 .count();
             if versions > 0
                 && request.scope.kind == ScopeKind::Version
@@ -1141,7 +1158,13 @@ impl PurgeFunction for FilePurge {
                     request,
                     &keys[..versions],
                     self.cause,
-                    self.entitlements.as_ref(),
+                    &StorageSettlement {
+                        entitlements: self.entitlements.as_ref(),
+                        job: Some(PurgeEvents {
+                            log: &self.events,
+                            origins: &origins,
+                        }),
+                    },
                 )
                 .await?
             } else {
@@ -1149,7 +1172,7 @@ impl PurgeFunction for FilePurge {
             };
             Ok(PurgeStep {
                 done: !more && processed == keys.len(),
-                last_key: keys[..processed].last().map(|key| key.encode()),
+                last_key: keys[..processed].last().map(|key| key.cursor.encode()),
             })
         }
         .boxed()
@@ -1163,16 +1186,16 @@ async fn ranged_file_keys(
     to: Option<&str>,
     limit: u64,
 ) -> Result<Vec<PurgeKey>, StorageError> {
-    let from = from.map(PurgeKey::parse).transpose()?;
-    let to = to.map(PurgeKey::parse).transpose()?;
+    let from = from.map(FileCursor::parse).transpose()?;
+    let to = to.map(FileCursor::parse).transpose()?;
     let mut keys = Vec::new();
-    if !matches!(from, Some(PurgeKey::File(_))) {
+    if !matches!(from, Some(FileCursor::File(_))) {
         let from = from.and_then(|key| match key {
-            PurgeKey::Version(id, _) => Some(id),
+            FileCursor::Version(id) => Some(id),
             _ => None,
         });
         let to = to.and_then(|key| match key {
-            PurgeKey::Version(id, _) => Some(id),
+            FileCursor::Version(id) => Some(id),
             _ => None,
         });
         keys.extend(
@@ -1183,19 +1206,23 @@ async fn ranged_file_keys(
                 .await
                 .map_err(storage_db)?
                 .into_iter()
-                .map(|(id, parent)| PurgeKey::Version(id, parent)),
+                .map(|(id, file, tenant, space)| PurgeKey {
+                    cursor: FileCursor::Version(id),
+                    file,
+                    owner: (tenant, space),
+                }),
         );
     }
     if scope.kind != ScopeKind::Version
-        && !matches!(to, Some(PurgeKey::Version(..)))
+        && !matches!(to, Some(FileCursor::Version(_)))
         && (keys.len() as u64) < limit
     {
         let from = from.and_then(|key| match key {
-            PurgeKey::File(id) => Some(id),
+            FileCursor::File(id) => Some(id),
             _ => None,
         });
         let to = to.and_then(|key| match key {
-            PurgeKey::File(id) => Some(id),
+            FileCursor::File(id) => Some(id),
             _ => None,
         });
         keys.extend(
@@ -1206,10 +1233,60 @@ async fn ranged_file_keys(
                 .await
                 .map_err(storage_db)?
                 .into_iter()
-                .map(PurgeKey::File),
+                .map(|(id, tenant, space)| PurgeKey {
+                    cursor: FileCursor::File(id),
+                    file: id,
+                    owner: (tenant, space),
+                }),
         );
     }
     Ok(keys)
+}
+
+async fn purge_origins(
+    tx: &DatabaseTransaction,
+    scope: &Scope,
+    cause: ErasureCause,
+    keys: &[PurgeKey],
+) -> Result<BTreeMap<(Uuid, Uuid), StorageOrigin>, StorageError> {
+    let owners: BTreeSet<_> = keys.iter().map(|key| key.owner).collect();
+    let tenants: BTreeSet<_> = owners.iter().map(|&(tenant, _)| tenant).collect();
+    for &tenant in &tenants {
+        lock_live_job_tenant(tx, tenant)
+            .await
+            .map_err(anyhow::Error::from)?;
+    }
+    let scopes: Vec<_> = tenants
+        .into_iter()
+        .map(|id| Scope {
+            kind: ScopeKind::Tenant,
+            id,
+        })
+        .chain(owners.iter().map(|&(_, id)| Scope {
+            kind: ScopeKind::Space,
+            id,
+        }))
+        .collect();
+    let tombstones = covering_tombstones(tx, &scopes).await?;
+    let deletions: HashSet<_> = tombstones
+        .into_iter()
+        .filter(|tombstone| tombstone.cause == ErasureCause::Deletion)
+        .map(|tombstone| (tombstone.scope.kind.as_str(), tombstone.scope.id))
+        .chain((cause == ErasureCause::Deletion).then_some((scope.kind.as_str(), scope.id)))
+        .collect();
+    Ok(owners
+        .into_iter()
+        .map(|(tenant, space)| {
+            let origin = if deletions.contains(&(ScopeKind::Tenant.as_str(), tenant)) {
+                StorageOrigin::DeleteTenantRows
+            } else if deletions.contains(&(ScopeKind::Space.as_str(), space)) {
+                StorageOrigin::DeleteSpaceRows
+            } else {
+                StorageOrigin::DeletePurgeScopes
+            };
+            ((tenant, space), origin)
+        })
+        .collect())
 }
 
 async fn purge_versions(
@@ -1217,23 +1294,24 @@ async fn purge_versions(
     request: &PurgeRequest<'_>,
     keys: &[PurgeKey],
     cause: ErasureCause,
-    entitlements: &dyn Entitlements,
+    settlement: &StorageSettlement<'_>,
 ) -> Result<usize, StorageError> {
-    let mut ids = Vec::new();
-    let mut parents = BTreeSet::new();
-    for key in keys {
-        if let PurgeKey::Version(id, parent) = *key {
-            ids.push(id);
-            parents.insert(parent);
-        }
-    }
+    let ids = keys
+        .iter()
+        .filter_map(|key| match key.cursor {
+            FileCursor::Version(id) => Some(id),
+            FileCursor::File(_) => None,
+        })
+        .collect();
+    let parent_ids: BTreeSet<_> = keys.iter().map(|key| key.file).collect();
     let files = AgentFileRepository::builder().connection(tx).build();
     let parents = files
-        .lock_by_ids_asc(&parents.into_iter().collect::<Vec<_>>())
+        .lock_by_ids_asc(&parent_ids.into_iter().collect::<Vec<_>>())
         .await
         .map_err(storage_db)?;
     let versions = AgentFileVersionRepository::builder().connection(tx).build();
     let rows = versions.lock_ids(ids).await.map_err(storage_db)?;
+    check_version_owners(keys, &parents, &rows)?;
     if request.scope.kind == ScopeKind::Version
         && let (Some(row), Some(parent)) = (rows.first(), parents.into_iter().next())
         && row.completed_at.is_some()
@@ -1243,7 +1321,7 @@ async fn purge_versions(
         return Ok(0);
     }
     let now = purge_time(tx).await?;
-    cleanup_file_versions(tx, entitlements, &rows, request.class, now.into())
+    cleanup_versions(tx, settlement, &rows, request.class, now.into())
         .await
         .map_err(|error| StorageError::Other(error.into()))?;
     if request.scope.kind != ScopeKind::Version {
@@ -1272,6 +1350,33 @@ async fn purge_versions(
             .map_err(storage_db)?;
     }
     Ok(keys.len())
+}
+
+fn check_version_owners(
+    keys: &[PurgeKey],
+    parents: &[file::Model],
+    rows: &[version::Model],
+) -> Result<(), StorageError> {
+    let owners: BTreeMap<_, _> = parents
+        .iter()
+        .map(|parent| (parent.id, (parent.tenant_id, parent.space_id)))
+        .collect();
+    let planned: BTreeMap<_, _> = keys
+        .iter()
+        .filter_map(|key| match key.cursor {
+            FileCursor::Version(id) => Some((id, (key.file, key.owner))),
+            FileCursor::File(_) => None,
+        })
+        .collect();
+    for row in rows {
+        let owner = (row.tenant_id, row.space_id);
+        if planned.get(&row.id) != Some(&(row.file_id, owner))
+            || owners.get(&row.file_id) != Some(&owner)
+        {
+            return Err(StorageError::Corrupt);
+        }
+    }
+    Ok(())
 }
 
 async fn prepare_version_scrub(
@@ -1312,15 +1417,14 @@ async fn purge_file_parents(
     if keys.is_empty() {
         return Ok(0);
     }
-    let ids: Vec<_> = keys
-        .iter()
-        .filter_map(|key| match *key {
-            PurgeKey::File(id) => Some(id),
-            _ => None,
-        })
-        .collect();
+    let planned: BTreeMap<_, _> = keys.iter().map(|key| (key.file, key.owner)).collect();
+    let ids: Vec<_> = keys.iter().map(|key| key.file).collect();
     let files = AgentFileRepository::builder().connection(tx).build();
-    files.lock_by_ids_asc(&ids).await.map_err(storage_db)?;
+    for row in files.lock_by_ids_asc(&ids).await.map_err(storage_db)? {
+        if planned.get(&row.id) != Some(&(row.tenant_id, row.space_id)) {
+            return Err(StorageError::Corrupt);
+        }
+    }
     let held = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
@@ -1406,36 +1510,50 @@ pub(super) async fn cleanup_file_versions(
     class: PurgeClass,
     deadline: SystemTime,
 ) -> Result<(), AgentFileError> {
+    cleanup_versions(
+        tx,
+        &StorageSettlement {
+            entitlements,
+            job: None,
+        },
+        rows,
+        class,
+        deadline,
+    )
+    .await
+}
+
+async fn cleanup_versions(
+    tx: &DatabaseTransaction,
+    settlement: &StorageSettlement<'_>,
+    rows: &[version::Model],
+    class: PurgeClass,
+    deadline: SystemTime,
+) -> Result<(), AgentFileError> {
     RenderJobRepository::builder()
         .connection(tx)
         .build()
         .delete_for_versions(&rows.iter().map(|row| row.id).collect::<Vec<_>>())
         .await?;
-    let rows: Vec<_> = rows.iter().filter(|row| row.erased_at.is_none()).collect();
     if rows.is_empty() {
         return Ok(());
     }
-    let committed: Vec<_> = rows
-        .iter()
-        .copied()
-        .filter(|row| row.completed_at.is_some())
-        .collect();
-    free_version_bytes(tx, entitlements, &committed).await?;
+    let now = purge_time(tx).await?;
+    settlement
+        .settle_versions(tx, rows, now.with_timezone(&Utc))
+        .await?;
     let mut locations = Vec::new();
-    for row in rows {
+    for row in rows.iter().filter(|row| row.erased_at.is_none()) {
         let original = row
             .storage_key
             .as_deref()
             .map(version_location)
             .transpose()?
             .flatten();
-        if row.completed_at.is_none() {
-            if let Some(location) = &original {
-                take_bytes(tx, location).await?;
-            }
-            if row.refused_at.is_none() {
-                entitlements.settle_store(tx, row.id, None).await?;
-            }
+        if row.completed_at.is_none()
+            && let Some(location) = &original
+        {
+            take_bytes(tx, location).await?;
         }
         locations.extend(original);
         locations.extend(
@@ -1446,50 +1564,9 @@ pub(super) async fn cleanup_file_versions(
                 .flatten(),
         );
     }
-    let now = purge_time(tx).await?;
     for chunk in locations.chunks(RESULT_BATCH) {
         record_bytes_many(tx, chunk, class, deadline, now).await?;
     }
-    Ok(())
-}
-
-async fn free_version_bytes(
-    tx: &DatabaseTransaction,
-    entitlements: &dyn Entitlements,
-    committed: &[&version::Model],
-) -> Result<(), AgentFileError> {
-    if committed.is_empty() {
-        return Ok(());
-    }
-    // TODO(#1184): Expose the space's version storage totals.
-    let pairs = committed
-        .iter()
-        .map(|row| Ok((row.space_id, file_agent(row.agent_id)?)))
-        .collect::<Result<BTreeSet<_>, DbErr>>()?;
-    let sponsors: HashMap<_, _> = MemberRepository::builder()
-        .connection(tx)
-        .build()
-        .by_space_agents(&pairs.into_iter().collect::<Vec<_>>())
-        .await?
-        .into_iter()
-        .filter_map(|member| Some(((member.space_id, member.agent_id?), member.account_id)))
-        .collect();
-    let freed = committed
-        .iter()
-        .map(|row| {
-            let agent = file_agent(row.agent_id)?;
-            let person = sponsors
-                .get(&(row.space_id, agent))
-                .ok_or_else(|| anyhow::anyhow!("Missing agent sponsor"))?;
-            Ok(FreedBytes::builder()
-                .id(row.id)
-                .person_id(person.to_string())
-                .agent_id(Some(agent))
-                .bytes(row.size.ok_or(StorageError::Corrupt)? as u64)
-                .build())
-        })
-        .collect::<Result<Vec<_>, AgentFileError>>()?;
-    entitlements.free_bytes(tx, &freed).await?;
     Ok(())
 }
 
@@ -2220,10 +2297,18 @@ async fn end_store(
         .build()
         .update(model)
         .await?;
-    write.settle_store(row.id, None).await?;
-    let mut refs = object_refs("file", row.file_id, Some(row.space_id));
-    refs.outermost = Some(object_ref("task", row.task_id));
-    write.record(operation, tenant, vec![refs]);
+    let origin = if operation == WriteOperation::EndAbandonedStores {
+        StorageOrigin::EndAbandonedStores
+    } else {
+        StorageOrigin::Inline
+    };
+    write.settle_store(row.id, None, origin).await?;
+    write.record_metadata(
+        operation,
+        tenant,
+        vec![ended_store_refs(row)],
+        BTreeMap::from([("store_id".to_owned(), json!(row.id))]),
+    );
     Ok(())
 }
 

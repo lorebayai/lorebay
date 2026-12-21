@@ -1,3 +1,4 @@
+use lorebay_core::StorageOrigin;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::slice::from_ref;
@@ -2273,6 +2274,7 @@ impl Entitlements for PeopleEntitlements {
         _transaction: &'a DatabaseTransaction,
         _store_id: Uuid,
         _size: Option<u64>,
+        _origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
@@ -2281,6 +2283,7 @@ impl Entitlements for PeopleEntitlements {
         &'a self,
         _transaction: &'a DatabaseTransaction,
         _freed: &'a [FreedBytes],
+        _origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }

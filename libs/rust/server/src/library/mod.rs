@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{Identity, MCP_SURFACE, caller_resolver};
 use lorebay_core::{
-    CallerPolicy, ChangeConsumer, Entitlements, EventLog, EventWake, LibraryInterfaces,
-    LibrarySettings, LibraryState, LiveBus, PersonalContextJournal,
+    CallerPolicy, Entitlements, EventLog, LibraryInterfaces, LibrarySettings, LibraryState,
+    LiveBus, PersonalContextJournal,
 };
 use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
@@ -58,12 +58,7 @@ pub(crate) fn library_state(
                     .get::<Arc<dyn Entitlements>>()
                     .context("missing Entitlements")?,
             )
-            .events(EventLog::new(
-                parts
-                    .get::<Vec<Arc<dyn ChangeConsumer>>>()
-                    .context("missing change consumers")?,
-                parts.get::<EventWake>().context("missing EventWake")?,
-            ))
+            .events(parts.get::<EventLog>().context("missing EventLog")?)
             .live_bus(
                 parts
                     .get::<Arc<dyn LiveBus>>()

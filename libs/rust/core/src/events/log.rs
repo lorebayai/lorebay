@@ -3,7 +3,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use chrono::{DateTime, FixedOffset, Utc};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, FunctionCall, Order, Query};
+use sea_orm::sea_query::{
+    Alias, Expr, ExprTrait, Func, FunctionCall, Order, Query, SelectStatement,
+};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect,
@@ -184,7 +186,7 @@ pub(super) async fn events_by_id(
         .collect()
 }
 
-pub(super) fn committed_prefix(backend: DbBackend) -> Condition {
+pub(crate) fn committed_prefix(backend: DbBackend) -> Condition {
     let condition = Condition::all();
     if backend == DbBackend::Postgres {
         // Transactions older than the snapshot's xmin have all ended, so no event can land behind this cut.
@@ -317,14 +319,25 @@ async fn edge_position(
     connection: &impl ConnectionTrait,
     order: Order,
 ) -> Result<Option<Position>, DbErr> {
-    let edge = Entity::find()
-        .select_only()
+    connection
+        .query_one(&prefix_edge(connection.get_database_backend(), order))
+        .await?
+        .map(|row| {
+            Ok(Position {
+                xid: row.try_get_by_index(0)?,
+                seq: row.try_get_by_index(1)?,
+            })
+        })
+        .transpose()
+}
+
+pub(crate) fn prefix_edge(backend: DbBackend, order: Order) -> SelectStatement {
+    Query::select()
         .columns([Column::Xid, Column::Seq])
-        .filter(committed_prefix(connection.get_database_backend()))
+        .from(Entity)
+        .cond_where(committed_prefix(backend))
         .order_by(Column::Xid, order.clone())
         .order_by(Column::Seq, order)
-        .into_tuple::<(i64, i64)>()
-        .one(connection)
-        .await?;
-    Ok(edge.map(|(xid, seq)| Position { xid, seq }))
+        .limit(1)
+        .to_owned()
 }

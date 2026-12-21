@@ -121,7 +121,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         from: Option<Uuid>,
         to: Option<Uuid>,
         limit: u64,
-    ) -> Result<Vec<Uuid>, DbErr> {
+    ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr> {
         let column = match scope.kind {
             ScopeKind::Tenant => Column::TenantId,
             ScopeKind::Space => Column::SpaceId,
@@ -131,7 +131,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         };
         Entity::find()
             .select_only()
-            .column(Column::Id)
+            .columns([Column::Id, Column::TenantId, Column::SpaceId])
             .filter(column.eq(scope.id))
             .apply_if(from, |query, id| query.filter(Column::Id.gt(id)))
             .apply_if(to, |query, id| query.filter(Column::Id.lte(id)))
