@@ -63,6 +63,10 @@ pub(super) async fn decline(state: &LibraryState, caller: &Caller, space: &str, 
 }
 
 pub(super) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
+    decision_nth(fixture, request, 1).await
+}
+
+async fn decision_nth(fixture: &Fixture, request: &str, minimum: usize) -> Uuid {
     let request = Uuid::parse_str(request).unwrap();
     let is_decision = |event: &Event| {
         matches!(
@@ -74,7 +78,7 @@ pub(super) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
             .as_ref()
             .is_some_and(|record| record.id == request)
     };
-    wait_for_events(&fixture.database, 1, is_decision)
+    wait_for_events(&fixture.database, minimum, is_decision)
         .await
         .unwrap()
         .into_iter()
@@ -200,7 +204,7 @@ async fn exact_states(fixture: &Fixture) {
     assert!(matches!(states[&targets[4]], NotMeRead::NotFound));
     assert_own_decline_refused(&state, &fixture.person, &own, own_decision).await;
     decline(&state, &agent, SPACE, &second.details.id).await;
-    let latest = decision(fixture, &second.details.id).await;
+    let latest = decision_nth(fixture, &second.details.id, 2).await;
     let targets = [target(&second, voided), target(&second, latest)];
     let states = read_not_me_states(&fixture.database, tenant, reader, &targets)
         .await
@@ -389,6 +393,7 @@ async fn relay_events(fixture: &Fixture) {
         .unwrap()
         .person_request;
     decline(&state, &fixture.person, SPACE, &own.details.id).await;
+    self::decision(fixture, &own.details.id).await;
     let events = read_events(&fixture.database, Position::START, 1_000)
         .await
         .unwrap();
