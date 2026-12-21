@@ -5,8 +5,8 @@ use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_storage::{
-    ScopeKind, StoredTombstone, TombstoneCursor, erase_export_keys, matching_tombstone_up_to,
-    next_tombstone_before, queue_erased_bytes, tombstone_watermark,
+    ScopeKind, StoredTombstone, TombstoneCursor, advance_tombstone_cutoff, erase_export_keys,
+    matching_tombstone_up_to, next_tombstone_before, queue_erased_bytes,
 };
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType};
@@ -17,7 +17,7 @@ use super::export_storage::location;
 use super::request_decide::database_now;
 use crate::entity::{export, export_revocation_position as position};
 use crate::operation::object_refs;
-use crate::repository::{ExportRepository, REVOCATION_LAG, contents_match};
+use crate::repository::{ExportRepository, contents_match};
 use crate::{LibraryState, Write, WriteOperation};
 
 pub const REVOKE_EXPORTS_LEASE: LeaseKey = LeaseKey::new(19);
@@ -52,16 +52,11 @@ async fn tick(context: &JobContext) -> Result<()> {
         .parts()
         .get::<LibraryState>()
         .context("Core state is missing")?;
-    let watermark = context
-        .step(state.run_write(async |write| {
-            write.begin_server_operation_as(WriteOperation::RevokeExports)?;
-            let watermark = tombstone_watermark(write.transaction()).await?;
-            write.finish_without_record();
-            Ok::<_, anyhow::Error>(watermark)
-        }))
+    let cutoff = context
+        .step(advance_tombstone_cutoff(context.database()))
         .await?;
-    if let Some(watermark) = watermark {
-        drain_tombstones(context, &state, watermark - REVOCATION_LAG).await?;
+    if let Some(cutoff) = cutoff {
+        drain_tombstones(context, &state, cutoff).await?;
     }
     while !context.is_stopping() {
         let next = context

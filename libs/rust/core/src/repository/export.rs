@@ -1,4 +1,4 @@
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use lorebay_storage::{
     ReadGuard, ScopeKind, StoredTombstone, TombstoneCols, matching_tombstone_exists,
 };
@@ -15,8 +15,6 @@ use crate::entity::{
     export::{ActiveModel, Column, Entity, Model},
     export_contents as contents, export_revocation_position as position,
 };
-
-pub(crate) const REVOCATION_LAG: TimeDelta = TimeDelta::seconds(2);
 
 #[derive(TypedBuilder)]
 pub(crate) struct ExportRepository<'a, C> {

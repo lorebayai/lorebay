@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
+use chrono::TimeDelta;
+use lorebay_database::Database;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, OnConflict, Query, SelectStatement};
 use sea_orm::{
@@ -12,7 +14,10 @@ use uuid::Uuid;
 use super::journal::check_entry_size;
 use super::purge_rows::new_row;
 use super::{database_error, database_time, scope_kind};
-use crate::entity::{erasure_entries, erasure_tombstones as tombstones, purge_rows, scope_keys};
+use crate::entity::{
+    erasure_entries, erasure_journal_mark as mark, erasure_tombstones as tombstones, purge_rows,
+    scope_keys,
+};
 use crate::{
     Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, PurgeClass, Scope,
     ScopeChain, ScopeKind, StorageError, Tombstone,
@@ -20,6 +25,7 @@ use crate::{
 
 const TOMBSTONE_ORDER_LOCK: i64 = 0x4c4f_5245_544f_4d42;
 const PURGE_DELAY: Duration = Duration::from_secs(3);
+const TOMBSTONE_SCAN_LAG: TimeDelta = TimeDelta::seconds(2);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -421,56 +427,84 @@ impl TryFrom<tombstones::Model> for StoredTombstone {
     }
 }
 
-/// Samples a closed prefix of tombstone timestamps, or returns none while an erasure is in flight.
-pub async fn tombstone_watermark(
-    tx: &impl ConnectionTrait,
+/// Commits an exclusive scan cutoff before returning it, or skips an in-flight erasure.
+pub async fn advance_tombstone_cutoff(
+    database: &Database,
 ) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
-    if tx.get_database_backend() == DbBackend::Postgres {
-        // Erasing writes stamp after taking the shared lock and hold it through commit.
-        let locked = tx
-            .query_one(Query::select().expr_as(
-                Func::cust(Alias::new("pg_try_advisory_xact_lock")).arg(TOMBSTONE_ORDER_LOCK),
-                Alias::new("locked"),
-            ))
-            .await
-            .map_err(database_error)?
-            .ok_or(StorageError::Corrupt)?;
-        if !locked
-            .try_get::<bool>("", "locked")
-            .map_err(database_error)?
-        {
-            return Ok(None);
-        }
-    }
-    Ok(Some(tombstone_time(tx).await?))
+    database
+        .write_with_transaction_timeout(async |tx| {
+            let Some(now) = sample_tombstone_clock(tx).await? else {
+                return Ok(None);
+            };
+            let cutoff = now - TOMBSTONE_SCAN_LAG;
+            mark::Entity::update_many()
+                .filter(mark::Column::Id.eq(true))
+                .filter(
+                    mark::Column::TombstoneCutoff
+                        .is_null()
+                        .or(mark::Column::TombstoneCutoff.lt(cutoff)),
+                )
+                .col_expr(mark::Column::TombstoneCutoff, Expr::val(cutoff))
+                .exec(tx)
+                .await
+                .map_err(database_error)?;
+            Ok(Some(cutoff))
+        })
+        .await
+        .map_err(StorageError::from)
 }
 
 async fn erasure_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone, StorageError> {
-    if tx.get_database_backend() == DbBackend::Postgres {
+    let postgres = tx.get_database_backend() == DbBackend::Postgres;
+    if postgres {
         tx.query_one(Query::select().expr(
             Func::cust(Alias::new("pg_advisory_xact_lock_shared")).arg(TOMBSTONE_ORDER_LOCK),
         ))
         .await
         .map_err(database_error)?;
     }
-    tombstone_time(tx).await
-}
-
-async fn tombstone_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone, StorageError> {
-    if tx.get_database_backend() != DbBackend::Postgres {
-        return database_time(tx).await;
-    }
+    // A fresh snapshot after the shared lock sees every issued cutoff.
+    let clock = if postgres {
+        Func::cust(Alias::new("clock_timestamp")).into()
+    } else {
+        Expr::current_timestamp()
+    };
     let row = tx
         .query_one(
-            Query::select().expr_as(Func::cust(Alias::new("clock_timestamp")), Alias::new("now")),
+            Query::select()
+                .expr(clock)
+                .column(mark::Column::TombstoneCutoff)
+                .from(mark::Entity)
+                .and_where(mark::Column::Id.eq(true)),
         )
         .await
         .map_err(database_error)?
         .ok_or(StorageError::Corrupt)?;
-    Ok(row
-        .try_get::<DateTimeUtc>("", "now")
+    let now: DateTimeWithTimeZone = row.try_get_by_index(0).map_err(database_error)?;
+    let cutoff: Option<DateTimeWithTimeZone> = row.try_get_by_index(1).map_err(database_error)?;
+    Ok(cutoff.map_or(now, |cutoff| Ord::max(now, cutoff)))
+}
+
+async fn sample_tombstone_clock(
+    tx: &impl ConnectionTrait,
+) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
+    if tx.get_database_backend() != DbBackend::Postgres {
+        return database_time(tx).await.map(Some);
+    }
+    let lock = Func::cust(Alias::new("pg_try_advisory_xact_lock")).arg(TOMBSTONE_ORDER_LOCK);
+    let clock = Func::cust(Alias::new("clock_timestamp"));
+    let row = tx
+        .query_one(Query::select().expr_as(
+            Expr::case(Expr::expr(lock), clock).finally(Expr::val(Option::<DateTimeUtc>::None)),
+            Alias::new("now"),
+        ))
+        .await
         .map_err(database_error)?
-        .into())
+        .ok_or(StorageError::Corrupt)?;
+    Ok(row
+        .try_get::<Option<DateTimeUtc>>("", "now")
+        .map_err(database_error)?
+        .map(Into::into))
 }
 
 /// Finds the next committed tombstone older than the caller's cutoff.

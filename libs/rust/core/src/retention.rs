@@ -1,22 +1,137 @@
-use std::time::Duration;
-
-use lorebay_database::{RetentionChild, RetentionRule};
+use anyhow::Result;
+use futures_util::future::BoxFuture;
+use lorebay_database::RetentionRule;
+use lorebay_jobs::{
+    Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RETENTION_INTERVAL, RunMode, every,
+};
+use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, Order, Query};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr};
+use uuid::Uuid;
 
 use crate::Config;
+use crate::domain::live_database_now;
+use crate::entity::{export, export_contents as contents};
 
-const EXPORT_CHILDREN: &[RetentionChild] = &[RetentionChild {
-    table: "export_contents",
-    foreign_key: "export_id",
-    parent_key: "id",
-}];
+const EXPORT_RETENTION_LEASE: LeaseKey = LeaseKey::new(20);
 
+/// Core's export retention runs in its own job so it can retire a build with its index.
 pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
-    vec![
-        RetentionRule::builder()
-            .table("export")
-            .age_column("retain_until")
-            .window(Duration::ZERO)
-            .children(EXPORT_CHILDREN)
-            .build(),
-    ]
+    Vec::new()
+}
+
+pub(crate) struct ExportRetentionJob;
+
+impl Job for ExportRetentionJob {
+    fn key(&self) -> &str {
+        "core.retain_exports"
+    }
+
+    fn role(&self) -> ProcessRole {
+        ProcessRole::Work
+    }
+
+    fn mode(&self) -> RunMode {
+        RunMode::Leased(EXPORT_RETENTION_LEASE)
+    }
+
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        let tick = context.clone();
+        Box::pin(every(context, RETENTION_INTERVAL, async move || {
+            sweep(&tick).await
+        }))
+    }
+}
+
+async fn sweep(context: &JobContext) -> Result<()> {
+    let database = context.database();
+    while !context.is_stopping()
+        && context.step(database.write(remove_contents)).await? >= RETENTION_BATCH
+    {}
+    while !context.is_stopping()
+        && context.step(database.write(remove_exports)).await? >= RETENTION_BATCH
+    {}
+    Ok(())
+}
+
+async fn remove_contents(tx: &DatabaseTransaction) -> Result<u64, DbErr> {
+    use contents::Column as C;
+    use export::Column as E;
+    let now = live_database_now(tx).await?;
+    let key = [C::TenantId, C::ExportId, C::ScopeKind, C::ScopeId];
+    let mut rows = Query::select();
+    rows.columns(key.map(|column| (contents::Entity, column)))
+        .from(export::Entity)
+        .inner_join(
+            contents::Entity,
+            Expr::col((export::Entity, E::Id)).eq(Expr::col((contents::Entity, C::ExportId))),
+        )
+        .and_where(E::RetainUntil.lt(now.fixed_offset()))
+        .order_by(E::RetainUntil, Order::Asc)
+        .limit(RETENTION_BATCH);
+    if tx.get_database_backend() == DbBackend::Postgres {
+        rows.lock_with_tables_behavior(
+            LockType::Update,
+            [export::Entity],
+            LockBehavior::SkipLocked,
+        );
+    }
+    let rows = tx
+        .query_all(
+            Query::delete()
+                .from_table(contents::Entity)
+                .and_where(Expr::tuple(key.map(Expr::col)).in_subquery(rows))
+                .returning_col(C::ExportId),
+        )
+        .await?;
+    let mut ids = rows
+        .iter()
+        .map(|row| row.try_get_by_index::<Uuid>(0))
+        .collect::<Result<Vec<_>, _>>()?;
+    ids.sort_unstable();
+    ids.dedup();
+    if !ids.is_empty() {
+        // The parent lock fences publication even if the clock moves back after this batch.
+        tx.execute(
+            Query::update()
+                .table(export::Entity)
+                .value(E::RunningScope, None::<String>)
+                .and_where(E::Id.is_in(ids))
+                .and_where(E::RunningScope.is_not_null()),
+        )
+        .await?;
+    }
+    Ok(rows.len() as u64)
+}
+
+async fn remove_exports(tx: &DatabaseTransaction) -> Result<u64, DbErr> {
+    use contents::Column as C;
+    use export::Column as E;
+    let now = live_database_now(tx).await?;
+    let mut parents = Query::select();
+    parents
+        .column(E::Id)
+        .from(export::Entity)
+        .and_where(E::RetainUntil.lt(now.fixed_offset()))
+        .and_where(
+            Expr::exists(
+                Query::select()
+                    .expr(Expr::val(1))
+                    .from(contents::Entity)
+                    .and_where(Expr::col(C::ExportId).eq(Expr::col((export::Entity, E::Id))))
+                    .take(),
+            )
+            .not(),
+        )
+        .limit(RETENTION_BATCH);
+    if tx.get_database_backend() == DbBackend::Postgres {
+        parents.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
+    }
+    Ok(tx
+        .execute(
+            Query::delete()
+                .from_table(export::Entity)
+                .and_where(E::Id.in_subquery(parents)),
+        )
+        .await?
+        .rows_affected())
 }

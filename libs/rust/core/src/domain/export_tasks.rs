@@ -30,8 +30,8 @@ use crate::repository::{
     TaskVerdictRepository,
 };
 use crate::{
-    Checkpoint, LibraryState, OperationHandle, ParentTask, Task, TaskResult, TaskResultVersion,
-    TaskState, TaskVerdict,
+    Checkpoint, LibraryState, OperationHandle, ParentTask, ResultDeliverable, Task, TaskResult,
+    TaskResultVersion, TaskState, TaskVerdict, TombstoneDeliverableRole,
 };
 
 pub(super) struct ExportTask {
@@ -236,7 +236,7 @@ impl TaskResults {
             .await?;
         let tenant = tenant.to_string();
         let mut deliverables = HashMap::<_, Vec<_>>::new();
-        let hydrated = hydrate_results_for_tasks(
+        let mut hydrated = hydrate_results_for_tasks(
             tx,
             (&tenant, space),
             (&task_numbers, agents),
@@ -249,6 +249,7 @@ impl TaskResults {
             },
         )
         .await?;
+        name_deleted_links(&mut hydrated);
         let result_versions: HashMap<_, _> = rows.iter().map(|row| (row.id, row.version)).collect();
         let verdict_rows = TaskVerdictRepository::builder()
             .connection(tx)
@@ -400,5 +401,18 @@ impl TaskResults {
             apply_returned_task_reason(task, latest)?;
         }
         Ok(())
+    }
+}
+
+fn name_deleted_links(hydrated: &mut HashMap<Uuid, TaskResult>) {
+    for deliverable in hydrated
+        .values_mut()
+        .flat_map(|result| &mut result.deliverables)
+    {
+        if let ResultDeliverable::Tombstone(deleted) = deliverable
+            && deleted.role == TombstoneDeliverableRole::Link
+        {
+            deleted.name = "Deleted link".to_owned();
+        }
     }
 }

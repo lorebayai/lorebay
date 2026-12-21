@@ -1007,26 +1007,8 @@ async fn exports_refuse_erased_knowledge_before_revocation_and_allow_fresh_downl
 #[tokio::test]
 async fn exports_refuse_deleted_link_in_task_result() {
     let (server, owner, agent) = setup_exports().await;
-    let task = create(&server, &agent, SPACE, "Write report").await;
-    let task_id = task["task_id"].as_str().unwrap();
-    let task_path = format!("{}/tasks/{task_id}", namespace_space_path(SPACE));
     let address = "https://example.com/report";
-    let link = record(
-        &server,
-        &agent,
-        (Method::POST, &format!("{task_path}/link")),
-        json!({"address":address, "role":"produced"}),
-        StatusCode::CREATED,
-    )
-    .await;
-    record(
-        &server,
-        &agent,
-        (Method::POST, &format!("{task_path}/finish")),
-        json!({"state":"done","result":{"headline":"Report ready"}}),
-        StatusCode::OK,
-    )
-    .await;
+    let file = finish_task_with_link(&server, &agent, address).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let path = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
     ready_export(&server, &owner, &path).await;
@@ -1034,13 +1016,10 @@ async fn exports_refuse_deleted_link_in_task_result() {
 
     let db = server.open_database().await;
     let scopes = export_scopes(&db, export_id(&path)).await;
-    let file = Scope {
-        kind: ScopeKind::File,
-        id: Uuid::parse_str(link["id"].as_str().unwrap()).unwrap(),
-    };
-    if db.get_database_backend() == DbBackend::Postgres {
-        let tx = db.begin().await.unwrap();
-        stage_export_erasure(&tx, file, scopes).await;
+    let tx = db.begin().await.unwrap();
+    stage_export_erasure(&tx, file, scopes).await;
+    store_deleted_link_deliverable(&tx, file.id, address).await;
+    let overlapping = if db.get_database_backend() == DbBackend::Postgres {
         let concurrent = server.open_database().await;
         erase_export_source(
             &concurrent,
@@ -1057,17 +1036,83 @@ async fn exports_refuse_deleted_link_in_task_result() {
         let overlapping = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
         ready_export(&server, &owner, &overlapping).await;
         assert_exported_link(&server, &browser, &overlapping, address).await;
-        tx.commit().await.unwrap();
-        assert_voided_export(&server, &browser, &overlapping, "Team").await;
+        Some(overlapping)
     } else {
-        erase_export_source(&db, file, scopes).await;
+        None
+    };
+    tx.commit().await.unwrap();
+    for path in once(&path).chain(overlapping.as_ref()) {
+        assert_voided_export(&server, &browser, path, "Team").await;
     }
-    assert_voided_export(&server, &browser, &path, "Team").await;
+    let fresh = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
+    ready_export(&server, &owner, &fresh).await;
+    assert_exported_deleted_link(&server, &browser, &fresh, address).await;
     db.close().await.unwrap();
     server.stop().await;
 }
 
+async fn finish_task_with_link(server: &Server, agent: &Value, address: &str) -> Scope {
+    let task = create(server, agent, SPACE, "Write report").await;
+    let task_id = task["task_id"].as_str().unwrap();
+    let task_path = format!("{}/tasks/{task_id}", namespace_space_path(SPACE));
+    let link = record(
+        server,
+        agent,
+        (Method::POST, &format!("{task_path}/link")),
+        json!({"address":address, "role":"produced"}),
+        StatusCode::CREATED,
+    )
+    .await;
+    record(
+        server,
+        agent,
+        (Method::POST, &format!("{task_path}/finish")),
+        json!({"state":"done","result":{"headline":"Report ready"}}),
+        StatusCode::OK,
+    )
+    .await;
+    Scope {
+        kind: ScopeKind::File,
+        id: Uuid::parse_str(link["id"].as_str().unwrap()).unwrap(),
+    }
+}
+
+async fn store_deleted_link_deliverable(db: &impl ConnectionTrait, file: Uuid, address: &str) {
+    db.execute(
+        Query::update()
+            .table(Alias::new("space_task_result_deliverable"))
+            .value(Alias::new("file_id"), None::<Uuid>)
+            .value(Alias::new("tombstone_line"), "Deleted by a member")
+            .value(Alias::new("deleted_name"), address)
+            .value(Alias::new("deleted_role"), "link")
+            .and_where(field("file_id").eq(file)),
+    )
+    .await
+    .unwrap();
+}
+
+async fn assert_exported_deleted_link(server: &Server, browser: &Value, path: &str, address: &str) {
+    let (result, markdown) = exported_task(server, browser, path).await;
+    for deliverable in [
+        &result["task"]["result"]["deliverables"][0],
+        &result["results"][0]["result"]["deliverables"][0],
+    ] {
+        assert_eq!(deliverable["name"], "Deleted link");
+    }
+    assert!(!result.to_string().contains(address));
+    assert!(markdown.contains("Deliverable: Deleted link"));
+    assert!(!markdown.contains(address));
+}
+
 async fn assert_exported_link(server: &Server, browser: &Value, path: &str, address: &str) {
+    let (result, _) = exported_task(server, browser, path).await;
+    assert_eq!(
+        result["results"][0]["result"]["deliverables"][0]["link"]["address"],
+        address
+    );
+}
+
+async fn exported_task(server: &Server, browser: &Value, path: &str) -> (Value, String) {
     let zip = browser_request(server, browser, Method::GET, &format!("{path}/content"))
         .send()
         .await
@@ -1079,12 +1124,13 @@ async fn assert_exported_link(server: &Server, browser: &Value, path: &str, addr
         .unwrap();
     let mut zip = ZipArchive::new(Cursor::new(zip.as_ref())).unwrap();
     let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
-    let task = manifest["spaces"][0]["tasks"][0]["path"].as_str().unwrap();
-    let result: Value = serde_json::from_slice(&entry(&mut zip, task)).unwrap();
-    assert_eq!(
-        result["results"][0]["result"]["deliverables"][0]["link"]["address"],
-        address
-    );
+    let task = &manifest["spaces"][0]["tasks"][0];
+    let data = entry(&mut zip, task["path"].as_str().unwrap());
+    let markdown = entry(&mut zip, task["markdown_path"].as_str().unwrap());
+    (
+        serde_json::from_slice(&data).unwrap(),
+        String::from_utf8(markdown).unwrap(),
+    )
 }
 
 async fn erase_export_knowledge(
@@ -1170,6 +1216,7 @@ async fn exports_resume_revocation_after_a_committed_batch_and_purge_by_scope() 
     let db = directory.open_database().await;
     resume_export_revocation(&db).await;
     let expired = seed_expired_exports(&db, id, scopes).await;
+    require_retired_export_before_delete(&db).await;
     let server = Server::restart_configured(directory, |config| {
         config["identity"]["fresh_sign_in_for"] = json!("15m")
     })
@@ -1199,6 +1246,26 @@ async fn check_expired_exports(db: &impl ConnectionTrait, expired: [Uuid; 2]) {
             0
         );
     }
+}
+
+#[expect(clippy::disallowed_methods, reason = "SeaQuery has no trigger builder")]
+async fn require_retired_export_before_delete(db: &impl ConnectionTrait) {
+    let trigger = if db.get_database_backend() == DbBackend::Postgres {
+        db.execute_unprepared(
+            "CREATE FUNCTION require_retired_export() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN RAISE EXCEPTION 'export can still publish'; END; $$",
+        )
+        .await
+        .unwrap();
+        "CREATE TRIGGER require_retired_export BEFORE DELETE ON export FOR EACH ROW
+         WHEN (OLD.progress_total = -1 AND OLD.running_scope IS NOT NULL)
+         EXECUTE FUNCTION require_retired_export()"
+    } else {
+        "CREATE TRIGGER require_retired_export BEFORE DELETE ON export
+         WHEN OLD.progress_total = -1 AND OLD.running_scope IS NOT NULL
+         BEGIN SELECT RAISE(ABORT, 'export can still publish'); END"
+    };
+    db.execute_unprepared(trigger).await.unwrap();
 }
 
 async fn check_export_catch_up(
@@ -1601,6 +1668,10 @@ async fn seed_expired_exports(
         )
         .await
         .unwrap();
+        if !ready {
+            update_export(db, id, "running_scope", Expr::val("expired")).await;
+            update_export(db, id, "progress_total", Expr::val(-1_i64)).await;
+        }
         index_test_export(
             db,
             tenant,

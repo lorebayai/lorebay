@@ -272,6 +272,26 @@ async fn write_commits_postgres_when_deferred_trigger_runs_past_bound() {
         child.is_some_and(|child| child.parent_id == id),
         "the deferred trigger and parent insert commit together"
     );
+
+    let bounded_id = Uuid::now_v7();
+    let result = test
+        .database
+        .write_with_transaction_timeout(async |transaction| {
+            parent::Entity::insert(parent::ActiveModel {
+                id: Set(bounded_id),
+            })
+            .exec(transaction)
+            .await
+        })
+        .await;
+    assert!(matches!(result, Err(WriteError::Timeout(_))));
+    assert!(
+        parent::Entity::find_by_id(bounded_id)
+            .one(test.database.connection())
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use lorebay_jobs::Job;
 use lorebay_types::SystemClock;
 
+use crate::retention::ExportRetentionJob;
 use crate::{
     BuildExportsJob, EndAbandonedStoresJob, EventRetentionJob, RequestRemindersJob,
     RevokeExportsJob, SettleHeldDecisionsJob,
@@ -12,6 +13,7 @@ pub fn jobs() -> Vec<Arc<dyn Job>> {
     let mut jobs: Vec<Arc<dyn Job>> = vec![
         Arc::new(SettleHeldDecisionsJob),
         Arc::new(BuildExportsJob),
+        Arc::new(ExportRetentionJob),
         Arc::new(RevokeExportsJob),
         Arc::new(RequestRemindersJob),
         Arc::new(EventRetentionJob::new(Arc::new(SystemClock))),
