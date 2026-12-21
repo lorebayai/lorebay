@@ -17,7 +17,7 @@ use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
 use crate::knowledge::present_string;
-use crate::nullable::present_nullable_string;
+use crate::nullable::present_nullable;
 use crate::problems::ApiProblem;
 
 const GOAL_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}";
@@ -28,26 +28,31 @@ const REOPEN_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
+#[schema(as = GoalChangeRequest)]
 pub(crate) struct ChangeRequest {
     /// The current terms version against which this change was made.
     version: i64,
     /// The new title, at most 200 characters; cannot be null.
     #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
     title: Option<String>,
     /// The new outcome, at most 2,000 characters; cannot be null.
     #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
     outcome: Option<String>,
     /// Omission preserves constraints; null or empty text clears them.
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present_nullable")]
     constraints: Option<Option<String>>,
     /// The deadline in YYYY-MM-DD, today or later in UTC; cannot be null.
     #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
     due: Option<String>,
     /// Daily, weekly, two_weeks or monthly; cannot be null.
     #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
     cadence: Option<String>,
     /// Omission preserves the budget; null clears it.
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present_nullable")]
     budget: Option<Option<BudgetRequest>>,
     /// Checks to edit by key or ID, or add when check is omitted.
     #[serde(default)]
@@ -66,7 +71,7 @@ pub(crate) struct CheckChangeRequest {
     /// New check words, at most 2,000 characters.
     wording: Option<String>,
     /// Omission preserves the evidence requirement; null or empty text clears it.
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present_nullable")]
     evidence_needed: Option<Option<String>>,
     /// The check's evaluation kind.
     kind: Option<GoalCheckKind>,
@@ -180,9 +185,25 @@ impl GoalAction {
     }
 }
 
-#[utoipa::path(patch, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}", operation_id = "change_goal", tag = "goals", request_body = ChangeRequest,
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID")),
-    responses((status = 200, body = WriteResult<Goal>), (status = 400, description = "validation.malformed", body = ProblemDocument), (status = 401, description = "auth.unauthorized", body = ProblemDocument), (status = 403, description = "access.role_not_allowed; caller.person_only", body = ProblemDocument), (status = 404, description = "not_found.generic", body = ProblemDocument), (status = 409, description = "goal.version_changed; goal.state_invalid; goal.unit_mismatch; goal.decider_not_allowed; space.held; space.archived; idempotency.key_reused", body = ProblemDocument), (status = 422, description = "validation.failed", body = ProblemDocument), (status = 429, description = "rate_limit.exceeded", body = ProblemDocument), (status = 501, description = "server.feature_unsupported", body = ProblemDocument), (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument)))]
+#[utoipa::path(patch, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}", operation_id = "change_goal", request_body = ChangeRequest,
+    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<Goal>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.version_changed; goal.state_invalid; goal.unit_mismatch; goal.decider_not_allowed; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "rate_limit.exceeded", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
 pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -200,9 +221,25 @@ pub(crate) async fn change<S: WebApiState>(
     .await
 }
 
-#[utoipa::path(patch, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates", operation_id = "change_goal_gates", tag = "goals", request_body = GateChangesRequest,
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID")),
-    responses((status = 200, body = WriteResult<Goal>), (status = 400, description = "validation.malformed", body = ProblemDocument), (status = 401, description = "auth.unauthorized", body = ProblemDocument), (status = 403, description = "access.role_not_allowed; caller.person_only", body = ProblemDocument), (status = 404, description = "not_found.generic", body = ProblemDocument), (status = 409, description = "goal.state_invalid; space.held; space.archived; idempotency.key_reused", body = ProblemDocument), (status = 422, description = "validation.failed", body = ProblemDocument), (status = 429, description = "rate_limit.exceeded", body = ProblemDocument), (status = 501, description = "server.feature_unsupported", body = ProblemDocument), (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument)))]
+#[utoipa::path(patch, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates", operation_id = "change_goal_gates", request_body = GateChangesRequest,
+    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<Goal>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "rate_limit.exceeded", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
 pub(crate) async fn gates<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -213,9 +250,25 @@ pub(crate) async fn gates<S: WebApiState>(
     write_goal(&state, caller, path, key, GoalAction::Gates(request.into())).await
 }
 
-#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop", operation_id = "drop_goal", tag = "goals", request_body = DropRequest,
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID")),
-    responses((status = 200, body = WriteResult<Goal>), (status = 400, description = "validation.malformed", body = ProblemDocument), (status = 401, description = "auth.unauthorized", body = ProblemDocument), (status = 403, description = "access.role_not_allowed; caller.person_only", body = ProblemDocument), (status = 404, description = "not_found.generic", body = ProblemDocument), (status = 409, description = "goal.state_invalid; space.held; space.archived; idempotency.key_reused", body = ProblemDocument), (status = 422, description = "validation.failed; unconfirmed preview is empty", body = ProblemDocument), (status = 429, description = "rate_limit.exceeded", body = ProblemDocument), (status = 501, description = "server.feature_unsupported", body = ProblemDocument), (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument)))]
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop", operation_id = "drop_goal", request_body = DropRequest,
+    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<Goal>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; unconfirmed preview is empty; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "rate_limit.exceeded", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
 pub(crate) async fn drop<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -236,9 +289,22 @@ pub(crate) async fn drop<S: WebApiState>(
     .await
 }
 
-#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen", operation_id = "reopen_goal", tag = "goals",
-    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID")),
-    responses((status = 200, body = WriteResult<Goal>), (status = 401, description = "auth.unauthorized", body = ProblemDocument), (status = 403, description = "access.role_not_allowed; caller.person_only", body = ProblemDocument), (status = 404, description = "not_found.generic", body = ProblemDocument), (status = 409, description = "goal.state_invalid; space.held; space.archived; idempotency.key_reused", body = ProblemDocument), (status = 429, description = "rate_limit.exceeded", body = ProblemDocument), (status = 501, description = "server.feature_unsupported", body = ProblemDocument), (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument)))]
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen", operation_id = "reopen_goal",
+    params(("namespace" = String, Path, description = "Namespace slug"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<Goal>),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "rate_limit.exceeded", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
 pub(crate) async fn reopen<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
