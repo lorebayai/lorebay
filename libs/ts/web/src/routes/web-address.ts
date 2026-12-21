@@ -28,9 +28,10 @@ export function withPageQuery(
   consumed: readonly string[] = [],
 ): string {
   const configured = new URL(base);
-  const target = new URL(destination, configured);
+  const target = navigationTarget(base, destination, base);
   const prefix = configured.pathname.replace(/\/+$/u, "");
   if (
+    !target ||
     target.origin !== configured.origin ||
     !withinBasePath(target.pathname, prefix)
   )
