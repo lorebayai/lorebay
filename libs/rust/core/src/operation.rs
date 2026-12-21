@@ -1066,7 +1066,8 @@ impl LibraryState {
             operation: WriteOperation::CreateSpace,
             caller: Some(&sponsor),
             space_id: None,
-            subject: None,
+            subject: crate::resolve_visibility(caller.tenant_kind, None)?
+                .map(WriteSubject::SpaceVisibility),
         };
         Ok(self
             .entitlements
@@ -1637,9 +1638,10 @@ impl<'a> Write<'a> {
     }
 
     /// Starts a space-creation write on behalf of an already verified named agent.
-    pub async fn begin_space_for_agent(
+    pub(crate) async fn begin_space_for_agent(
         &mut self,
         caller: &Caller,
+        visibility: Option<crate::SpaceVisibility>,
     ) -> InterfaceResult<Result<(), CallerError>> {
         let sponsor = Caller {
             agent: None,
@@ -1647,7 +1649,12 @@ impl<'a> Write<'a> {
             ..caller.clone()
         };
         let result = self
-            .begin_operation(&sponsor, WriteOperation::CreateSpace, CallTarget::None)
+            .begin_operation_on(
+                &sponsor,
+                WriteOperation::CreateSpace,
+                CallTarget::None,
+                visibility.map(WriteSubject::SpaceVisibility),
+            )
             .await?;
         self.caller = Some(caller.clone());
         if result.is_ok()

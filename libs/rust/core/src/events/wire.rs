@@ -281,7 +281,7 @@ pub const REQUEST_WITHDRAWN: EventKind = EventKind {
     name: "request.withdrawn",
     version: 1,
 };
-/// `ChangeSpace`.
+/// `ChangeSpace`, with before and after values for the settings that changed.
 pub const SPACE_CHANGED: EventKind = EventKind {
     name: "space.changed",
     version: 1,

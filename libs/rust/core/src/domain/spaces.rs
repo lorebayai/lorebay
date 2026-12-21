@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, sha256_hex};
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
 use serde::Serialize;
+use serde_json::{Map, Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -20,11 +21,12 @@ use super::personal_context::authorize_personal_context_repeat;
 use super::short_links::{LinkKind, reserve_link_token, short_link_address};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
-    check_space, roles_in_spaces, tenant_space,
+    check_space, check_space_membership, roles_in_spaces, tenant_space,
 };
 use super::space_slug::{
     SETTINGS_SLUG, checked_slug, claim_space_slug, rename_space_slug, slug_from_name,
 };
+use super::space_state::{SpaceEntry, open_space, open_space_for_visibility_change};
 use super::tenant_input::TENANT_SLUG_MAX_BYTES;
 use super::tenants::{TenantError, tenants_by_id};
 use super::time::now_millis;
@@ -39,8 +41,8 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
-    MembershipPosition, OperationHandle, SpaceRoleCap, Write, WriteOperation, read_memberships,
-    space_of_target,
+    MembershipPosition, OperationHandle, SpaceRoleCap, TenantKind, Write, WriteOperation,
+    WriteSubject, lock_tenant_for_space_state, read_memberships, space_of_target,
 };
 
 pub const SPACE_NAME_MAX_CHARS: usize = 100;
@@ -100,14 +102,20 @@ pub enum SpaceInputError {
     InvalidHoldReason,
     #[error("Must not contain control characters.")]
     InvalidHoldSentence,
+    #[error("A person joins as admin, contributor or viewer.")]
+    InvalidJoiningRole,
     #[error(
         "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG}."
     )]
     InvalidSlug,
-    #[error("Provide a name, slug, about, agent_ok or agent_role.")]
+    #[error("Use open or private.")]
+    InvalidVisibility,
+    #[error("Provide a name, slug, about, visibility, joining_role, agent_ok or agent_role.")]
     NoChanges,
     #[error("Must not contain NUL bytes.")]
     NulByte(&'static str),
+    #[error("Spaces in a Personal namespace don't have visibility.")]
+    PersonalVisibility,
     #[error("Give a slug: the name has no letters or digits to make one.")]
     SlugRequired,
     #[error("Must be at most {1} characters.")]
@@ -122,6 +130,8 @@ impl SpaceInputError {
             Self::InvalidAgentRole => "agent_role",
             Self::InvalidHoldReason => "reason",
             Self::InvalidHoldSentence => "sentence",
+            Self::InvalidJoiningRole => "joining_role",
+            Self::InvalidVisibility | Self::PersonalVisibility => "visibility",
             Self::NoChanges => "body",
         }
     }
@@ -132,11 +142,65 @@ impl SpaceInputError {
             Self::InvalidAgentRole
             | Self::InvalidHoldReason
             | Self::InvalidHoldSentence
+            | Self::InvalidJoiningRole
             | Self::InvalidSlug
-            | Self::NulByte(_) => "invalid",
+            | Self::InvalidVisibility
+            | Self::NulByte(_)
+            | Self::PersonalVisibility => "invalid",
             Self::TooManyChars(_, _) => "too_long",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpaceVisibility {
+    Open,
+    Private,
+}
+
+impl SpaceVisibility {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Private => "private",
+        }
+    }
+}
+
+impl TryFrom<&str> for SpaceVisibility {
+    type Error = SpaceInputError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "open" => Ok(Self::Open),
+            "private" => Ok(Self::Private),
+            _ => Err(SpaceInputError::InvalidVisibility),
+        }
+    }
+}
+
+pub(crate) fn resolve_visibility(
+    kind: TenantKind,
+    visibility: Option<SpaceVisibility>,
+) -> Result<Option<SpaceVisibility>, SpaceInputError> {
+    match (kind, visibility) {
+        (TenantKind::Org, visibility) => Ok(Some(visibility.unwrap_or(SpaceVisibility::Open))),
+        (TenantKind::Personal, None) => Ok(None),
+        (TenantKind::Personal, Some(_)) => Err(SpaceInputError::PersonalVisibility),
+    }
+}
+
+/// Counts all Private spaces in a tenant, including archived ones.
+pub async fn count_private_spaces<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+) -> Result<u64, DbErr> {
+    SpaceRepository::builder()
+        .connection(connection)
+        .build()
+        .count_private(tenant_id)
+        .await
 }
 
 #[derive(Clone, Debug)]
@@ -145,6 +209,7 @@ pub struct NewSpace {
     slug: String,
     agent_ok: bool,
     agent_role: SpaceRole,
+    visibility: Option<SpaceVisibility>,
 }
 
 impl NewSpace {
@@ -157,7 +222,20 @@ impl NewSpace {
             slug,
             agent_ok: false,
             agent_role: SpaceRole::Contributor,
+            visibility: None,
         })
+    }
+
+    pub fn with_visibility(mut self, visibility: SpaceVisibility) -> Self {
+        self.visibility = Some(visibility);
+        self
+    }
+
+    pub fn resolved_visibility(
+        &self,
+        kind: TenantKind,
+    ) -> Result<Option<SpaceVisibility>, SpaceInputError> {
+        resolve_visibility(kind, self.visibility)
     }
 
     pub fn agent_joining(
@@ -203,12 +281,22 @@ pub struct SpaceCounts {
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct SpaceSettings {
+    pub joining_role: SpaceRole,
+    pub agent_ok: bool,
+    pub agent_role: String,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct Space {
     pub id: String,
     pub slug: String,
     pub namespace: SpaceNamespace,
     pub name: String,
     pub about: Option<String>,
+    pub visibility: Option<SpaceVisibility>,
+    pub settings: SpaceSettings,
     pub short_link: Option<String>,
     pub role: SpaceRole,
     pub space_role_cap: Option<SpaceRoleCap>,
@@ -314,6 +402,12 @@ async fn build_spaces(
                 namespace: namespace.clone(),
                 name: authorized.space.name,
                 about: authorized.space.about,
+                visibility: stored_visibility(authorized.space.visibility.as_deref())?,
+                settings: SpaceSettings {
+                    joining_role: stored_joining_role(&authorized.space.joining_role)?,
+                    agent_ok: authorized.space.agent_ok,
+                    agent_role: authorized.space.agent_role.clone(),
+                },
                 short_link: settings
                     .released
                     .contains(crate::SHORT_LINKS_SURFACE)
@@ -339,6 +433,17 @@ async fn build_spaces(
             })
         })
         .collect()
+}
+
+pub(crate) fn stored_visibility(value: Option<&str>) -> Result<Option<SpaceVisibility>, DbErr> {
+    value
+        .map(SpaceVisibility::try_from)
+        .transpose()
+        .map_err(|error| DbErr::Type(error.to_string()))
+}
+
+pub(crate) fn stored_joining_role(value: &str) -> Result<SpaceRole, DbErr> {
+    SpaceRole::try_from(value).map_err(|error| DbErr::Type(error.to_string()))
 }
 
 async fn space_namespace(
@@ -448,6 +553,8 @@ pub struct SpaceChanges {
     slug: Option<String>,
     agent_ok: Option<bool>,
     agent_role: Option<SpaceRole>,
+    visibility: Option<SpaceVisibility>,
+    joining_role: Option<SpaceRole>,
 }
 
 impl SpaceChanges {
@@ -459,11 +566,23 @@ impl SpaceChanges {
         agent_ok: Option<bool>,
         agent_role: Option<SpaceRole>,
     ) -> Result<Self, SpaceInputError> {
+        Self::with_access(name, about, slug, (agent_ok, agent_role), (None, None))
+    }
+
+    pub fn with_access(
+        name: Option<String>,
+        about: Option<Option<String>>,
+        slug: Option<String>,
+        (agent_ok, agent_role): (Option<bool>, Option<SpaceRole>),
+        (visibility, joining_role): (Option<SpaceVisibility>, Option<SpaceRole>),
+    ) -> Result<Self, SpaceInputError> {
         if name.is_none()
             && about.is_none()
             && slug.is_none()
             && agent_ok.is_none()
             && agent_role.is_none()
+            && visibility.is_none()
+            && joining_role.is_none()
         {
             return Err(SpaceInputError::NoChanges);
         }
@@ -478,6 +597,9 @@ impl SpaceChanges {
         {
             return Err(SpaceInputError::InvalidAgentRole);
         }
+        if joining_role == Some(SpaceRole::Owner) {
+            return Err(SpaceInputError::InvalidJoiningRole);
+        }
         let slug = slug.map(checked_slug).transpose()?;
         Ok(Self {
             name,
@@ -485,8 +607,37 @@ impl SpaceChanges {
             slug,
             agent_ok,
             agent_role,
+            visibility,
+            joining_role,
         })
     }
+
+    fn only_open_visibility(&self) -> bool {
+        self.visibility == Some(SpaceVisibility::Open)
+            && self.name.is_none()
+            && self.about.is_none()
+            && self.slug.is_none()
+            && self.agent_ok.is_none()
+            && self.agent_role.is_none()
+            && self.joining_role.is_none()
+    }
+}
+
+pub(crate) async fn begin_space_creation(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut input: NewSpace,
+) -> Result<NewSpace, SpaceError> {
+    input.visibility = input.resolved_visibility(caller.tenant_kind)?;
+    write
+        .begin_operation_on(
+            caller,
+            WriteOperation::CreateSpace,
+            CallTarget::None,
+            input.visibility.map(WriteSubject::SpaceVisibility),
+        )
+        .await??;
+    Ok(input)
 }
 
 /// Creates the space with the caller's person as its Owner.
@@ -495,9 +646,7 @@ pub async fn create_space(
     caller: &Caller,
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
-    write
-        .begin_operation(caller, WriteOperation::CreateSpace, CallTarget::None)
-        .await??;
+    let input = begin_space_creation(write, caller, input).await?;
     let (authorized, caller_person, reference) = create_begun_space(write, caller, input).await?;
     let space = build_space(
         write.transaction(),
@@ -1018,34 +1167,32 @@ pub async fn change_space(
     slug: &str,
     changes: SpaceChanges,
 ) -> Result<Space, SpaceError> {
+    let subject = changes
+        .visibility
+        .filter(|_| caller.tenant_kind == TenantKind::Org);
     write
-        .begin_operation(caller, WriteOperation::ChangeSpace, CallTarget::Space(slug))
+        .begin_operation_on(
+            caller,
+            WriteOperation::ChangeSpace,
+            CallTarget::Space(slug),
+            subject.map(WriteSubject::SpaceVisibility),
+        )
         .await??;
     caller.person()?;
-    let authorized = check_space(write.access(), caller, slug, CHANGE_ROLES).await?;
+    let locked = lock_space_for_change(write, caller, slug, &changes).await?;
     let caller_person = person_for(write.handle(), caller).await?;
-    // The row lock makes concurrent changes of one space read and rename its slug one at a time.
-    let locked = lock_space(write.transaction(), authorized).await?;
-    let new_slug = changes.slug.filter(|slug| *slug != locked.slug);
-    let model = space_change_model(
-        &locked.space,
-        changes.name,
-        changes.about,
-        changes.agent_ok,
-        changes.agent_role,
-    );
-    if new_slug.is_none() && model.clone().try_into_model()? == locked.space {
+    let new_slug = changes
+        .slug
+        .as_ref()
+        .filter(|slug| **slug != locked.slug)
+        .cloned();
+    let model = space_change_model(&locked.space, changes);
+    let updated = if new_slug.is_none() && model.clone().try_into_model()? == locked.space {
         write.finish_without_record();
-        return build_space(
-            write.transaction(),
-            write.state().settings(),
-            &caller.tenant_id,
-            locked,
-            caller_person,
-        )
-        .await;
-    }
-    let updated = persist_space_change(write, caller, model, locked, new_slug).await?;
+        locked
+    } else {
+        persist_space_change(write, caller, model, locked, new_slug).await?
+    };
     build_space(
         write.transaction(),
         write.state().settings(),
@@ -1056,27 +1203,94 @@ pub async fn change_space(
     .await
 }
 
-fn space_change_model(
-    space: &space::Model,
-    name: Option<String>,
-    about: Option<Option<String>>,
-    agent_ok: Option<bool>,
-    agent_role: Option<SpaceRole>,
-) -> space::ActiveModel {
+async fn lock_space_for_change(
+    write: &Write<'_>,
+    caller: &Caller,
+    slug: &str,
+    changes: &SpaceChanges,
+) -> Result<AuthorizedSpace, SpaceError> {
+    if changes.visibility.is_none() && changes.joining_role.is_none() {
+        let authorized = check_space(write.access(), caller, slug, CHANGE_ROLES).await?;
+        return lock_space(write.transaction(), authorized).await;
+    }
+    lock_tenant_for_space_state(write.transaction(), &caller.tenant_id).await?;
+    let authorized =
+        check_space_membership(write.access(), caller, slug, CHANGE_ROLES, false).await?;
+    if caller.tenant_kind == TenantKind::Personal && changes.visibility.is_some() {
+        return Err(SpaceInputError::PersonalVisibility.into());
+    }
+    write.check_planned_space(authorized.space.id)?;
+    if changes.only_open_visibility() {
+        let locked = lock_space(write.transaction(), authorized).await?;
+        open_space_for_visibility_change(write, caller, &locked).await?;
+        return Ok(locked);
+    }
+    open_space(
+        write,
+        authorized.space.id,
+        SpaceEntry::Target(authorized.role),
+    )
+    .await?;
+    lock_space(write.transaction(), authorized).await
+}
+
+fn space_change_model(space: &space::Model, changes: SpaceChanges) -> space::ActiveModel {
     let mut model = space.clone().into_active_model();
-    if let Some(name) = name {
+    if let Some(name) = changes.name {
         model.name = Set(name);
     }
-    if let Some(about) = about {
+    if let Some(about) = changes.about {
         model.about = Set(about);
     }
-    if let Some(approval) = agent_ok {
+    if let Some(approval) = changes.agent_ok {
         model.agent_ok = Set(approval);
     }
-    if let Some(role) = agent_role {
+    if let Some(role) = changes.agent_role {
         model.agent_role = Set(role.as_str().into());
     }
+    if let Some(visibility) = changes.visibility {
+        model.visibility = Set(Some(visibility.as_str().into()));
+    }
+    if let Some(role) = changes.joining_role {
+        model.joining_role = Set(role.as_str().into());
+    }
     model
+}
+
+fn space_setting_changes(before: &space::Model, after: &space::Model) -> BTreeMap<String, Value> {
+    let mut from = Map::new();
+    let mut to = Map::new();
+    for (field, old, new) in [
+        (
+            "visibility",
+            json!(before.visibility),
+            json!(after.visibility),
+        ),
+        (
+            "joining_role",
+            json!(before.joining_role),
+            json!(after.joining_role),
+        ),
+        ("agent_ok", json!(before.agent_ok), json!(after.agent_ok)),
+        (
+            "agent_role",
+            json!(before.agent_role),
+            json!(after.agent_role),
+        ),
+    ] {
+        if old != new {
+            from.insert(field.into(), old);
+            to.insert(field.into(), new);
+        }
+    }
+    if from.is_empty() {
+        return BTreeMap::new();
+    }
+    [
+        ("before".into(), Value::Object(from)),
+        ("after".into(), Value::Object(to)),
+    ]
+    .into()
 }
 
 async fn persist_space_change(
@@ -1104,10 +1318,11 @@ async fn persist_space_change(
         )
         .await?;
     }
-    write.record(
+    write.record_metadata(
         WriteOperation::ChangeSpace,
         &space.tenant_id.to_string(),
         vec![object_refs("space", space.id, Some(space.id))],
+        space_setting_changes(&locked.space, &space),
     );
     Ok(AuthorizedSpace {
         space,
@@ -1307,6 +1522,10 @@ async fn insert_space(
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             name: Set(input.name.clone()),
             about: Set(None),
+            visibility: Set(input
+                .visibility
+                .map(|visibility| visibility.as_str().into())),
+            joining_role: Set(SpaceRole::Contributor.as_str().into()),
             link_token: Set(link_token),
             join_code: Set(Uuid::now_v7().simple().to_string()),
             agent_ok: Set(input.agent_ok),
@@ -1459,12 +1678,17 @@ pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
     format!("{}/{namespace}/{slug}", web_base.trim_end_matches('/'))
 }
 
-/// Creates a space inside a started write after `Write::begin_space_for_agent` checks caller identity and entitlements.
-pub async fn create_begun_space_for_agent(
+/// Creates a space and admits an already verified agent in the same write.
+pub async fn create_space_for_agent_in(
     write: &mut Write<'_>,
     caller: &Caller,
-    input: NewSpace,
+    mut input: NewSpace,
 ) -> Result<CreatedAgentSpace, SpaceError> {
+    caller.agent()?;
+    input.visibility = input.resolved_visibility(caller.tenant_kind)?;
+    write
+        .begin_space_for_agent(caller, input.visibility)
+        .await??;
     let (authorized, caller_person, _) = create_begun_space(write, caller, input).await?;
     super::agent_members::admit_created_agent(write, caller, authorized.space.clone())
         .await
@@ -1503,10 +1727,7 @@ pub async fn create_space_for_agent(
         return Err(SpaceError::FeatureUnsupported);
     }
     state
-        .run_write(async |write| {
-            write.begin_space_for_agent(caller).await??;
-            create_begun_space_for_agent(write, caller, input).await
-        })
+        .run_write(async |write| create_space_for_agent_in(write, caller, input).await)
         .await
 }
 

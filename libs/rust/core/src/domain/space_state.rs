@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use uuid::Uuid;
 
+use super::space_access::AuthorizedSpace;
 use crate::domain::stored::stored_id;
 use crate::entity::space;
 use crate::repository::{SpaceRepository, active_space_holds};
@@ -59,6 +60,29 @@ pub async fn open_space(
     let hold = space_hold_at(write.transaction(), &space).await?;
     open_locked_space(write, &tenant, &space, hold.as_ref(), entry)?;
     Ok(space)
+}
+
+/// A lead can switch a held Private space to Open to bring it within a limit.
+pub(super) async fn open_space_for_visibility_change(
+    write: &Write<'_>,
+    caller: &Caller,
+    locked: &AuthorizedSpace,
+) -> Result<(), SpaceAccessError> {
+    let space = &locked.space;
+    let hold = if write.current_operation() == Some(WriteOperation::ChangeSpace)
+        && space.visibility.as_deref() == Some(crate::SpaceVisibility::Private.as_str())
+    {
+        None
+    } else {
+        space_hold_at(write.transaction(), space).await?
+    };
+    open_locked_space(
+        write,
+        &caller.tenant_id,
+        space,
+        hold.as_ref(),
+        SpaceEntry::Target(locked.role),
+    )
 }
 
 pub(crate) async fn space_hold_at<C: sea_orm::ConnectionTrait>(

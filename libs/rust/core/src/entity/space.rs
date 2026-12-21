@@ -35,6 +35,10 @@ pub struct Model {
     pub state: String,
     pub archived_by: Option<Uuid>,
     pub archived_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub visibility: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub joining_role: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

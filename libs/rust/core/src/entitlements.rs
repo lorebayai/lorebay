@@ -228,6 +228,8 @@ pub enum WriteSubject<'a> {
         person_id: &'a str,
         cap: Option<SpaceRole>,
     },
+    /// The resolved create visibility or an explicit visibility change in an org.
+    SpaceVisibility(crate::SpaceVisibility),
     /// The tenant `DeleteTenant` deletes, by its ID.
     Tenant(&'a str),
 }

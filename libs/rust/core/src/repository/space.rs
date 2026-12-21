@@ -7,8 +7,8 @@ use sea_orm::sea_query::{
     Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Query, SelectStatement,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, RelationTrait, Select,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -41,6 +41,14 @@ pub(crate) struct SpaceRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> SpaceRepository<'_, C> {
+    pub async fn count_private(&self, tenant: Uuid) -> Result<u64, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Visibility.eq(crate::SpaceVisibility::Private.as_str()))
+            .count(self.connection)
+            .await
+    }
+
     pub async fn by_join_code(&self, tenant: Uuid, code: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::TenantId.eq(tenant))

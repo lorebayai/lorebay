@@ -380,6 +380,7 @@ pub(super) enum Space {
     CreatedAt,
     Id,
     JoinCode,
+    JoiningRole,
     LinkToken,
     Name,
     NextAgentFileNumber,
@@ -391,6 +392,7 @@ pub(super) enum Space {
     Table,
     TenantId,
     UpdatedAt,
+    Visibility,
 }
 
 #[derive(DeriveIden)]

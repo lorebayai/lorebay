@@ -14,8 +14,7 @@ handles departures. Hosts supply `reach`, `takes_ownerless` and Space-role caps.
 | `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP |
 | `lorebay-server` | The complete OSS migrator and server builder | Your Host applies the OSS set or builds on the server |
 
-Core uses `lorebay-types`, `lorebay-http` and `lorebay-storage`. Pin all `rev`s
-to one full commit SHA; enable database features on driver crates. For Postgres:
+Pin all `rev`s to one full commit SHA and enable database features on driver crates:
 
 ```toml
 [dependencies]
@@ -26,12 +25,11 @@ lorebay-server = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>
 lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>" }
 ```
 
-Use `sqlite` for SQLite. Build with pinned Rust 1.100 or later and the root
-[Cargo.toml](../../../Cargo.toml) `[workspace.dependencies]`.
+Use `sqlite` for SQLite and Rust 1.100 or later. See the root [workspace manifest](../../../Cargo.toml).
 
-Construct `LibraryState` with `LibraryState::new(...)?` for handed-write operations.
-`NewTenant` requires ID, kind and optional creator person/account IDs.
-`CreateTenant` names its account subject; `tenant.created` records account/kind; writes take an optional caller.
+Construct `LibraryState` with `LibraryState::new(...)?`. `NewTenant` takes ID,
+kind and optional creator IDs. `CreateTenant` carries the account subject
+and records the account and kind. Server writes may omit the caller.
 Host-only `delete_tenant` takes an `ErasureRegistry` as its entry's sole
 operation, erases the tenant's root scope key and re-erases deleted tenants;
 `delete_personal_namespace` also frees its slugs for account deletion. Tenant
@@ -43,6 +41,14 @@ resolution until Auth finishes profile propagation. Hosts pass the actual
 `lorebay-server` and register their migrator with `HostMigrations::of::<M>()`
 on `ServerBuilder::migrations`, or call `lorebay_database::migrate` with both
 before operations. The runner owns locking, commit and rollback.
+
+A host that limits Private spaces enables Entitlements for `CreateSpace` and
+`ChangeSpace` and matches `WriteSubject::SpaceVisibility`. Creates carry the
+resolved org visibility. Edits carry the supplied visibility. Personal writes
+and edits without visibility omit the subject. Call `count_private_spaces`
+on the write transaction after serializing the count for the tenant. It
+includes archived Private spaces. For a change, check the target's current
+visibility before charging for a transition to Private.
 
 `run_write` forwards ordered records. Handed transactions call `finish_write`
 with records and reservation, or empty records and `None` without Core changes.
@@ -68,21 +74,13 @@ A personal namespace keeps one person ID, even after removal. Hosts take
 person writers hold that same lock through commit. Tenant-scoped access requires
 a live tenant; ordinary child writes hold its key-share lock through commit.
 
-The OSS migrator creates event log/job tables; call `register_positions` before
-writes or roles. `EventLog::append` writes tenant/account events and calls
-in-write consumers (positions, timestamps, ascending unique recipients); errors
-roll back. Read from pool or tx without pending appends. `LogConsumerJob` runs
-`ChangeConsumer`/`LogHandler` from its saved position under lease/key, fencing
-stale epochs/versions while idle; data errors retry/park, DB outages stop.
-Handlers publish post-commit and rebuild scoped resyncs under lease; new holders
-recover inherited log/parked publication first. Backlog skips call
-`event_scopes` (resyncing streams on `TooMany`). `jobs()` includes
-`EventRetentionJob` (key 8), keeping 90+ days behind applied/published/parked
-floors, and the job that builds one export at a time. Use `keep_moment_facts`
-to keep moment names (`FactName`). Register `moment_fact_purge_functions()` and
-read `moment_facts`. `read_notifications_in`, `notification_names_in` and
-`namespace_slugs_in` recheck access, resolve names and read active slugs.
-Server alone registers Personal context purge.
+The OSS migrator creates event log and job tables. Call `register_positions`
+before writes. `EventLog::append` records events and runs consumers in the write
+transaction. Read committed events from the pool or a read transaction.
+`LogConsumerJob` resumes its saved position under a lease and publishes after
+commit. `jobs()` includes event retention and export generation. Use
+`keep_moment_facts`, `moment_facts` and `moment_fact_purge_functions()` for
+historical names. Server registers Personal context purge.
 
 Core exports `VENDORS` and `derive_vendor_mark` for client vendor marks;
 `Caller` carries stable `AgentIdentity` independently of its connection.
@@ -91,12 +89,10 @@ Names and attribution need no Auth tables; pending joins retain approvals.
 Space Owners and Admins decide pending joins; the assigned lead keeps waits
 and notices. Host approvals are independent; each person gives at most one OK.
 `ServerWords` replaces or suppresses six Host instruction places.
-`create_space_for_agent` makes the sponsor Owner and admits the named agent;
-`remove_agent_for_sponsor` requires `manage_agents` when naming a sponsor.
-Apply authorized access changes with `end_sponsored_agent_work` in the same
-transaction; call `record_departure` after the outer record, then `finish_write`.
-`withdraw_person_request` takes a request target and optional proposal ID.
-`LibraryState::permissions` reads the Host's hook in an existing transaction.
+`create_space_for_agent` makes the sponsor Owner and admits the named agent.
+To remove another sponsor's agent, `remove_agent_for_sponsor` requires
+`manage_agents`. Apply `end_sponsored_agent_work` in the same transaction and
+record the departure after the enclosing operation.
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 and `moon run root:crate-layers`, `libs/rust/core:integration` or
 `:integration-postgres` (Docker), and `moon run root:generate-entities-core`.
