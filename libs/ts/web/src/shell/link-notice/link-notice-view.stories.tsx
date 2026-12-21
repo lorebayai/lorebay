@@ -14,6 +14,7 @@ import {
   namespaceNotice,
   noObject,
   oneKnowledgeChange,
+  openSpaceNotice,
   removedEntry,
   requestShortLink,
   spaceWithJoin,
@@ -127,6 +128,11 @@ export const UnassignedKnowledgeBatch: Story = {
 export const Space: Story = {
   name: "Link notice for a space",
   args: spaceWithJoin,
+};
+
+export const OpenSpace: Story = {
+  name: "Link notice for an Open space you can join",
+  args: openSpaceNotice,
 };
 
 export const AgentJoinRequest: Story = {

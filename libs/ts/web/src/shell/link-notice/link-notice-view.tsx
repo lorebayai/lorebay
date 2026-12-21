@@ -65,6 +65,7 @@ export type LinkNoticeViewProps = {
   decide?: { verb?: string; commands: readonly string[] };
   change?: NoticeChange;
   join?: string;
+  joinSpace?: string;
   settings?: boolean;
 } & (
   | { frame: "shell"; back?: never }
@@ -110,6 +111,7 @@ export function LinkNoticeView({
   decide,
   change,
   join,
+  joinSpace,
   frame,
   back,
   settings = false,
@@ -142,7 +144,13 @@ export function LinkNoticeView({
       commands: decide.commands,
     });
   }
-  if (object?.kind === "space" && join) {
+  if (object?.kind === "space" && joinSpace) {
+    groups.push({
+      id: "join",
+      sentence: "To join it, use the Lorebay CLI:",
+      commands: [`lorebay space join ${quoteCliArgument(joinSpace)}`],
+    });
+  } else if (object?.kind === "space" && join) {
     groups.push({
       id: "join",
       sentence:

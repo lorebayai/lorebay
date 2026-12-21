@@ -34,7 +34,11 @@ import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
-import { readSpace } from "../../server/space";
+import {
+  isBareSpaceRoute,
+  readSpace,
+  readSpaceAddress,
+} from "../../server/space";
 import {
   LinkNoticeView,
   type LinkNoticeViewProps,
@@ -55,10 +59,13 @@ import { noteMovedSpace } from "./space-page";
 import { guardedRead } from "./read-guard";
 
 type Scope = { namespace: string; space: string };
-type SpaceRead = Awaited<ReturnType<typeof readSpace>>;
+type SpaceRead = Awaited<ReturnType<typeof readSpaceAddress>>;
 type RouteMatch = NonNullable<ReturnType<typeof matchRoute>>;
 export type Notice = Partial<
-  Pick<LinkNoticeViewProps, "object" | "decide" | "change" | "join" | "address">
+  Pick<
+    LinkNoticeViewProps,
+    "object" | "decide" | "change" | "join" | "joinSpace" | "address"
+  >
 >;
 
 function fileNotice(
@@ -111,8 +118,13 @@ async function currentSpace(
   match: RouteMatch,
   scope: Scope,
   query: URLSearchParams,
+  requestRef?: string,
 ): Promise<SpaceRead> {
-  const space = await readSpace(scope.namespace, scope.space);
+  const space = await readSpaceAddress(
+    scope.namespace,
+    scope.space,
+    !requestRef && isBareSpaceRoute(match.id, query),
+  );
   if (space.slug !== scope.space) {
     const target = webAddress(
       host.bases,
@@ -266,12 +278,12 @@ function spaceNotice(
   space: SpaceRead,
   leadRequired = false,
 ): Notice {
+  const object = { kind: "space", key: space.slug, title: space.name } as const;
+  const argument = `${namespace}/${space.slug}`;
+  if ("joinable" in space) return { object, joinSpace: argument };
   if (leadRequired && space.role !== "owner" && space.role !== "admin")
     notFound();
-  return {
-    object: { kind: "space", key: space.slug, title: space.name },
-    join: `${namespace}/${space.slug}`,
-  };
+  return { object, join: argument };
 }
 
 /** The server's sentence wins, then a removal, then a newer version than the link names. */
@@ -332,6 +344,14 @@ async function shortNotice(
     );
   }
   if (!scope) notFound();
+  if (link.kind === "space") {
+    const space = await readSpaceAddress(
+      scope.namespace,
+      link.space.id,
+      !query.has("request"),
+    );
+    return spaceNotice(scope.namespace, space);
+  }
   if (link.kind === "suggestion") {
     return {
       object: {
@@ -344,7 +364,6 @@ async function shortNotice(
     };
   }
   const space = await readSpace(scope.namespace, scope.space);
-  if (link.kind === "space") return spaceNotice(scope.namespace, space);
   if (link.kind === "file") {
     const fileQuery = new URLSearchParams(query);
     if (!fileQuery.has("v") && link.version !== undefined) {
@@ -387,7 +406,12 @@ async function resolveNotice(
 
   if (!namespace || !space) return {};
 
-  const read = await currentSpace(match, { namespace, space }, query);
+  const read = await currentSpace(
+    match,
+    { namespace, space },
+    query,
+    requestRef,
+  );
   const scope = { namespace, space: read.slug };
   if (requestRef)
     return requestNotice(namespace, read.slug, requestRef, undefined, read.id);
