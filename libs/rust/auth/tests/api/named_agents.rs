@@ -1734,7 +1734,7 @@ struct SponsoredControlSeed {
     stale_member_bob: VerifiedCaller,
 }
 
-async fn seed_org_admin(harness: &AuthHarness, person_id: &str) -> Result<()> {
+pub(super) async fn seed_org_admin(harness: &AuthHarness, person_id: &str) -> Result<()> {
     let tx = harness.state.database.begin_write().await?;
     tx.execute(
         &Query::update()

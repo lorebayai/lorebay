@@ -15,10 +15,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, aligned_now, auth_json, cli_sign_in, past_org_id, register_and_authorize,
-    resolve_agent, response_json, token, token_sid, wait_for_events, with_database,
+    AuthHarness, OAUTH_REDIRECT, aligned_now, auth_json, cli_sign_in, past_org_id,
+    register_and_authorize, register_and_authorize_with, resolve_agent, response_json, token,
+    token_sid, wait_for_events, with_database,
 };
-use super::named_agents::{advance_person, join};
+use super::named_agents::{advance_person, join, seed_org_admin};
 use super::tokens::{exchange_code_response, refresh_oauth_response, run_cleanup, token_caller};
 
 #[tokio::test]
@@ -66,6 +67,51 @@ async fn mark_sign_in_unused_records_one_moment_for_sponsor() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn mark_sign_in_unused_records_only_known_tool_codes() -> Result<()> {
+    for (software_id, expected) in [
+        ("acme-custom-workbench", Value::Null),
+        ("claude-code", json!("claude-code")),
+    ] {
+        with_database(async |db| {
+            let harness = AuthHarness::new(db).await?;
+            harness.clock.set(aligned_now()?);
+            let org = past_org_id(1);
+            harness.create_org(org, "org-a").await?;
+            let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+            let mut person = cli_sign_in(&auth, "alice").await?;
+            let (client, code) = register_and_authorize_with(
+                &auth,
+                token(&person)?,
+                json!({"client_name":"Workbench", "software_id":software_id,
+                    "redirect_uris":[OAUTH_REDIRECT], "token_endpoint_auth_method":"none"}),
+            )
+            .await?;
+            let tool = response_json(
+                exchange_code_response(&auth, &client, &code).await?,
+                StatusCode::OK,
+            )
+            .await?;
+            let unused_at = auth.clock.now() + Duration::from_secs(45 * 86_400);
+            advance_person(&harness, &auth, &mut person, unused_at).await?;
+            run_cleanup(&auth).await?;
+            let events = wait_for_events(auth.database.connection(), 1, |event| {
+                event.kind == "agent_sign_in.unused"
+            })
+            .await?;
+            assert_eq!(events.len(), 1);
+            assert_eq!(
+                events[0].refs.record.as_ref().context("sign-in")?.id,
+                token_sid(&tool)?
+            );
+            assert_eq!(events[0].metadata.get("tool"), Some(&expected));
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -195,6 +241,51 @@ async fn disconnect_agent_omits_effect_keys_when_no_work_exists() -> Result<()> 
         assert_eq!(events.len(), 1);
         for key in ["canceled_tasks", "returned_tasks", "withdrawn_requests"] {
             assert!(!events[0].metadata.contains_key(key), "{key}");
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn disconnect_agent_omits_effect_keys_when_other_person_ends_active_work() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let (auth, _, _, _, agent) = joined_agent(&harness).await?;
+        own_agent_work(&auth, &agent).await?;
+        let (auth, _) = harness
+            .apply_org(
+                Uuid::parse_str(&agent.tenant_id)?,
+                "org-a",
+                &["alice", "bob"],
+            )
+            .await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let actor = token_caller(&auth, token(&bob)?, "org-a").await?;
+        seed_org_admin(&harness, actor.person_id()).await?;
+        let path = format!("/namespaces/org-a/agents/{}/disconnect", agent.agent()?);
+        auth_json(
+            &auth,
+            (Method::POST, &path),
+            json!({"confirm":true, "sponsor":"alice"}),
+            Some(token(&bob)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let events = wait_for_events(auth.database.connection(), 1, |event| {
+            event.kind == "agent.disconnected"
+        })
+        .await?;
+        assert_eq!(events.len(), 1);
+        let event = &events[0];
+        assert_eq!(
+            event.actor.as_ref().context("actor")?.person_id.to_string(),
+            actor.person_id()
+        );
+        assert_eq!(event.recipients, [Uuid::parse_str(agent.person_id())?]);
+        assert_ne!(event.recipients, [Uuid::parse_str(actor.person_id())?]);
+        for key in ["canceled_tasks", "returned_tasks", "withdrawn_requests"] {
+            assert!(!event.metadata.contains_key(key), "{key}");
         }
         Ok(())
     })

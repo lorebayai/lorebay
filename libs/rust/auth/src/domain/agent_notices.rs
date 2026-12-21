@@ -136,9 +136,11 @@ pub(super) async fn append_unused_notice(
     let ending = super::agent_ending::AgentEnding::new(now, "unused_marked", None);
     let (mut event, names) = connection_moment(transaction, connection, &agents, &ending).await?;
     event.recipients = vec![connection.sponsor_person_id];
-    event
-        .metadata
-        .insert("tool".into(), json!(connection.tool_code));
+    let tool = connection
+        .tool_code
+        .as_deref()
+        .filter(|code| lorebay_core::JOIN_PROMPT_TOOLS.contains(code));
+    event.metadata.insert("tool".into(), json!(tool));
     let deadline = DateTime::from_timestamp_millis(disconnects_at)
         .ok_or_else(|| anyhow::anyhow!("invalid disconnect deadline"))?;
     event.metadata.insert(
