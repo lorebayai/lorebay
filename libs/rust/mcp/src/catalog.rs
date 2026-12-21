@@ -133,12 +133,7 @@ pub(crate) fn tool_target(
     let ToolHandler::Core(name) = tool.handler else {
         return None;
     };
-    let arg = |key: &str| {
-        arguments
-            .and_then(|map| map.get(key))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
+    let arg = |key: &str| tool_argument(arguments, key);
     match name {
         ToolName::GetGoal => arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id)),
         ToolName::ListGoals => {
@@ -193,6 +188,13 @@ pub(crate) fn tool_target(
             Some(OwnedCallTarget::None)
         }
     }
+}
+
+fn tool_argument(arguments: Option<&JsonObject>, key: &str) -> Option<String> {
+    arguments
+        .and_then(|map| map.get(key))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
