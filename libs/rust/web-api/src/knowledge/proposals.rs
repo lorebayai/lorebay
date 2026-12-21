@@ -122,6 +122,11 @@ pub(crate) enum KnowledgeProposalProposerResponse {
         for_person: KnowledgeProposalActorResponse,
         at: ApiTime,
     },
+    Lorebay {
+        #[serde(rename = "for")]
+        for_person: KnowledgeProposalActorResponse,
+        at: ApiTime,
+    },
     Person {
         id: String,
         name: String,
@@ -399,6 +404,10 @@ impl From<KnowledgeProposalProposer> for KnowledgeProposalProposerResponse {
                 id,
                 name,
                 vendor: vendor.map(Into::into),
+                for_person: for_person.into(),
+                at,
+            },
+            KnowledgeProposalProposer::Lorebay { for_person, at } => Self::Lorebay {
                 for_person: for_person.into(),
                 at,
             },

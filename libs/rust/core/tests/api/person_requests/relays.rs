@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use lorebay_core::{
@@ -429,4 +430,363 @@ async fn relay_events(fixture: &Fixture) {
     for event in [relayed, voided] {
         assert!(!serde_json::to_string(event).unwrap().contains(WORDS));
     }
+}
+
+#[tokio::test]
+async fn read_not_me_states_answers_knowledge_targets() {
+    with_sqlite(async |fixture, _| knowledge_states(fixture).await).await;
+    with_postgres(knowledge_states).await;
+}
+
+async fn approval_batch(fixture: &Fixture, state: &LibraryState) -> PersonRequest {
+    let harbor = fixture.agent_named(&fixture.person, "Harbor").await;
+    state
+        .run_write(async |write| {
+            lorebay_core::submit_person_requests(
+                write,
+                &harbor,
+                lorebay_core::PersonRequestSource::Space(SPACE),
+                vec![
+                    super::writes::create("Relayed entry").unwrap(),
+                    super::writes::create("Direct entry").unwrap(),
+                ],
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .remove(0)
+        .person_request
+}
+
+async fn relay_approval(
+    state: &LibraryState,
+    caller: &Caller,
+    pending: &PersonRequest,
+    index: usize,
+) -> PersonRequest {
+    let proposal = &pending.details.proposals[index];
+    let outcome = state
+        .run_write(async |write| {
+            lorebay_core::approve_person_request(
+                write,
+                caller,
+                SPACE,
+                &proposal.id,
+                (
+                    proposal.hash.clone(),
+                    caller
+                        .is_agent()
+                        .then(|| "Please approve this change.".to_owned()),
+                ),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    match outcome {
+        lorebay_core::ApprovePersonRequestOutcome::Done { request, .. } => Some(*request),
+        _ => None,
+    }
+    .unwrap()
+}
+
+async fn take_back_approval(
+    state: &LibraryState,
+    caller: &Caller,
+    entry: &str,
+    version: i64,
+) -> lorebay_core::KnowledgeTakenBack {
+    state
+        .run_write(async |write| {
+            lorebay_core::not_me_knowledge(
+                write,
+                caller,
+                SPACE,
+                lorebay_core::KnowledgeTarget::from_reference(entry.to_owned()).unwrap(),
+                lorebay_core::NotMeKnowledgeInput {
+                    version,
+                    confirm: true,
+                    quote: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+}
+
+async fn approval_decision(fixture: &Fixture, pending: &PersonRequest) -> Uuid {
+    wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "knowledge.approved"
+            && event.metadata["request"] == pending.details.id
+            && event.metadata["relayed"] == true
+    })
+    .await
+    .unwrap()
+    .into_iter()
+    .find(|event| {
+        event.kind == "knowledge.approved"
+            && event.metadata["request"] == pending.details.id
+            && event.metadata["relayed"] == true
+    })
+    .map(|event| serde_json::from_value(event.metadata["decision"].clone()).unwrap())
+    .unwrap()
+}
+
+async fn knowledge_states(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = approval_batch(fixture, &state).await;
+    relay_approval(&state, &agent, &pending, 0).await;
+    relay_approval(&state, &fixture.person, &pending, 1).await;
+    let available = approval_decision(fixture, &pending).await;
+    let voided = super::submit(&state, &fixture.person, "Voided approval")
+        .await
+        .unwrap()
+        .person_request;
+    relay_approval(&state, &agent, &voided, 0).await;
+    let voided_entry = voided.details.proposals[0].target.id.as_str();
+    take_back_approval(&state, &fixture.person, voided_entry, 1).await;
+    let first_entry = Uuid::parse_str(&pending.details.proposals[0].target.id).unwrap();
+    let direct_entry = Uuid::parse_str(&pending.details.proposals[1].target.id).unwrap();
+    let targets = [
+        DecisionTarget::Knowledge {
+            entry_id: first_entry,
+            version: 1,
+        },
+        target(&pending, available),
+        DecisionTarget::Knowledge {
+            entry_id: Uuid::parse_str(voided_entry).unwrap(),
+            version: 1,
+        },
+        DecisionTarget::Knowledge {
+            entry_id: direct_entry,
+            version: 1,
+        },
+        DecisionTarget::Knowledge {
+            entry_id: first_entry,
+            version: 99,
+        },
+        inaccessible_knowledge(fixture, &state).await,
+    ];
+    let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
+    let reader = Uuid::parse_str(fixture.person.person_id()).unwrap();
+    let states = read_not_me_states(&fixture.database, tenant, reader, &targets)
+        .await
+        .unwrap();
+    assert_knowledge_states(&states, &targets, fixture.person.person_id());
+    let dana = super::writes::person(fixture, "dana").await.unwrap();
+    super::writes::member(fixture, "dana", SpaceRole::Owner)
+        .await
+        .unwrap();
+    let states = read_not_me_states(
+        &fixture.database,
+        tenant,
+        Uuid::parse_str(dana.person_id()).unwrap(),
+        &targets[..1],
+    )
+    .await
+    .unwrap();
+    assert!(matches!(states[&targets[0]], NotMeRead::Hidden));
+}
+
+async fn inaccessible_knowledge(fixture: &Fixture, state: &LibraryState) -> DecisionTarget {
+    let dana = super::writes::person(fixture, "hidden-owner")
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| super::super::helpers::new_space(write, &dana, "hidden").await)
+        .await
+        .unwrap();
+    let input = lorebay_core::NewKnowledgeEntry::new(
+        "Hidden".into(),
+        None,
+        "Summary".into(),
+        "Body".into(),
+    )
+    .unwrap();
+    let entry = state
+        .run_write(async |write| {
+            lorebay_core::create_knowledge_entry(write, &dana, "hidden", input).await
+        })
+        .await
+        .unwrap();
+    let entry = match entry {
+        lorebay_core::KnowledgeWriteOutcome::Direct(entry) => Some(entry),
+        _ => None,
+    }
+    .unwrap();
+    DecisionTarget::Knowledge {
+        entry_id: Uuid::parse_str(&entry.entry.id).unwrap(),
+        version: 1,
+    }
+}
+
+#[tokio::test]
+async fn relayed_approval_records_moment_and_not_me_records_taken_back() {
+    with_sqlite(async |fixture, _| approval_events(fixture).await).await;
+    with_postgres(approval_events).await;
+}
+
+async fn approval_events(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = super::submit(&state, &fixture.person, "Relayed create")
+        .await
+        .unwrap()
+        .person_request;
+    relay_approval(&state, &agent, &pending, 0).await;
+    let decision = approval_decision(fixture, &pending).await;
+    take_back_approval(
+        &state,
+        &fixture.person,
+        &pending.details.proposals[0].target.id,
+        1,
+    )
+    .await;
+    wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "knowledge.taken_back"
+    })
+    .await
+    .unwrap();
+    let events = read_events(&fixture.database, Position::START, 1_000)
+        .await
+        .unwrap();
+    let approved = events
+        .iter()
+        .find(|event| event.kind == "knowledge.approved")
+        .unwrap();
+    assert_eq!(approved.metadata["relayed"], true);
+    let resolved = events
+        .iter()
+        .find(|event| {
+            event.kind == "request.resolved" && event.metadata["decision"] == json!(decision)
+        })
+        .unwrap();
+    assert_eq!(
+        resolved.recipients,
+        vec![Uuid::parse_str(fixture.person.person_id()).unwrap()]
+    );
+    let restored = events
+        .iter()
+        .find(|event| event.kind == "knowledge.taken_back")
+        .unwrap();
+    assert_eq!(restored.metadata["decision"], json!(decision));
+    assert_eq!(restored.metadata["version"], 1);
+    assert_eq!(restored.metadata["restored_version"], 2);
+    assert!(events.iter().all(|event| {
+        !serde_json::to_string(event)
+            .unwrap()
+            .contains("Please approve this change.")
+    }));
+    assert_dismissal_events(fixture, &state, &agent).await;
+}
+
+async fn assert_dismissal_events(fixture: &Fixture, state: &LibraryState, agent: &Caller) {
+    let reversal = reversing_approval(fixture, state, agent).await;
+    let request_id = &reversal.request.details.id;
+    state
+        .run_write(async |write| {
+            lorebay_core::dismiss_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &reversal.request.details.proposals[0].id,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "request.resolved"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id.to_string() == *request_id)
+    })
+    .await
+    .unwrap();
+    let events = read_events(&fixture.database, Position::START, 1_000)
+        .await
+        .unwrap();
+    let kinds: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event
+                .metadata
+                .get("request")
+                .is_some_and(|request| request == request_id)
+                || event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id.to_string() == *request_id)
+        })
+        .map(|event| event.kind.as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["request.created", "knowledge.dismissed", "request.resolved"]
+    );
+}
+
+fn assert_knowledge_states(
+    states: &HashMap<DecisionTarget, NotMeRead>,
+    targets: &[DecisionTarget],
+    person: &str,
+) {
+    assert_state(&states[&targets[0]], "available", None);
+    assert_eq!(
+        json!(match &states[&targets[0]] {
+            NotMeRead::State(s) => Some(s),
+            _ => None,
+        }),
+        json!(match &states[&targets[1]] {
+            NotMeRead::State(s) => Some(s),
+            _ => None,
+        })
+    );
+    assert_state(&states[&targets[2]], "voided", Some(person));
+    assert!(matches!(states[&targets[3]], NotMeRead::Hidden));
+    assert!(matches!(states[&targets[4]], NotMeRead::NotFound));
+    assert!(matches!(states[&targets[5]], NotMeRead::NotFound));
+}
+
+async fn reversing_approval(
+    fixture: &Fixture,
+    state: &LibraryState,
+    agent: &Caller,
+) -> lorebay_core::KnowledgeTakenBack {
+    let pending = super::submit(state, &fixture.person, "Reversing create")
+        .await
+        .unwrap()
+        .person_request;
+    relay_approval(state, agent, &pending, 0).await;
+    let entry = &pending.details.proposals[0].target.id;
+    let changes = lorebay_core::KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        Some("Later summary".into()),
+        None,
+        None,
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                lorebay_core::VersionedKnowledgeTarget::new(
+                    lorebay_core::KnowledgeTarget::from_reference(entry.clone()).unwrap(),
+                    1,
+                )
+                .unwrap(),
+                changes,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    take_back_approval(state, &fixture.person, entry, 1).await
 }

@@ -146,6 +146,13 @@ async fn assert_relay_replays(server: &Server, person: &Value, agent: &Value) {
         "decision":declined["resolution"]["not_me"]["decision"], "quote":"That was not my decision."
     })).await;
     assert_eq!(reopened["state"], "open");
+    let approved = resend(server, agent, "approve_knowledge", json!({"space_id":server.space_id(),
+        "proposal_id":reopened["proposals"][0]["id"], "hash":reopened["proposals"][0]["hash"], "quote":"Approve this change."})).await;
+    assert_eq!(approved["state"], "resolved");
+    let taken_back = resend(server, agent, "not_me_knowledge", json!({"space_id":server.space_id(),
+        "entry_id":approved["target"]["id"], "version":1, "confirm":true, "quote":"That was not my approval."})).await;
+    assert_eq!(taken_back["entry"]["version"], 2);
+    assert_eq!(taken_back["entry"]["kind"], "deletion");
 }
 
 async fn assert_withdraw_replay(server: &Server, agent: &Value, request: &Value) {

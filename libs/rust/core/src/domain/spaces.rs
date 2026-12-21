@@ -1540,14 +1540,14 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
         DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
         DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn,
-        EditComment, EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile,
-        MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeRequest, OkAgent,
-        PassPersonRequest, ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery,
-        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment,
-        RemoveMember, RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask,
-        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
-        WithdrawPersonRequest, WithdrawRequest,
+        DismissKnowledge, EditComment, EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner,
+        LinkFile, MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge,
+        NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext, RecordRequestPickup,
+        RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
+        RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreSpace,
+        ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry,
+        RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
+        VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -1574,7 +1574,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         AcceptTask
         | AddComment
         | AnswerRequest
-        | ApprovePersonRequest
+        | DismissKnowledge
         | ApproveRequest
         | ChangeKnowledgeEntry
         | CreateKnowledgeEntry
@@ -1669,6 +1669,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | SubmitPersonRequest
         | VerifyTask
         | RejectPersonRequest
+        | ApprovePersonRequest
+        | NotMeKnowledge
         | NotMeRequest
         | WithdrawPersonRequest => Ok(RepeatAccess::Roles(WRITE_ROLES)),
     }

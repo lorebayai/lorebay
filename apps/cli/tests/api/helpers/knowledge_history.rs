@@ -54,7 +54,7 @@ pub async fn read_entry_version(server: &Server, space: &str, entry: &str, versi
 pub async fn assert_history_pages(server: &Server, space: &str, entry: &str, versions: &[Value]) {
     let expected: Vec<_> = versions.iter().rev().map(|version| json!({
         "version":version["version"],"kind":version["kind"],"rule":version["rule"],"applied_by":version["applied_by"],
-        "applied_at":version["applied_at"],"request_key":null,
+        "applied_at":version["applied_at"],"request_key":null,"not_me":null,
     })).collect();
     for mode in ["human", "json"] {
         let mut output = server

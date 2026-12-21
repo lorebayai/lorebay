@@ -117,7 +117,7 @@ async fn revise_in_space(
         (&proposal_id, WriteOperation::RevisePersonRequest, None),
     )
     .await?;
-    check_revision_target(caller, &proposal, changes.as_ref())?;
+    check_revision_target(caller, &parent, (&proposal, changes.as_ref()))?;
     let (parent_space_id, number) = parent_space_and_number(&parent)?;
     let mut sanitizer = TextSanitizer::new();
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
@@ -196,9 +196,12 @@ fn parent_space_and_number(
 
 fn check_revision_target(
     caller: &Caller,
-    proposal: &space_knowledge_proposal::Model,
-    changes: Option<&KnowledgeChanges>,
+    parent: &space_person_request::Model,
+    (proposal, changes): (&space_knowledge_proposal::Model, Option<&KnowledgeChanges>),
 ) -> Result<(), PersonRequestError> {
+    if parent.reverses_decision.is_some() {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
     if Some(proposal.requested_by) != stored_id(&caller.person_id)
         || proposal.requester_agent_id != caller.agent_id()
     {

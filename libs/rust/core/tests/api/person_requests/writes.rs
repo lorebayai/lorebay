@@ -652,7 +652,10 @@ async fn refuse_stale_and_wrong_child(
                 &fixture.person,
                 SPACE,
                 &submitted.proposal_ids[1],
-                submitted.person_request.details.proposals[1].hash.clone(),
+                (
+                    submitted.person_request.details.proposals[1].hash.clone(),
+                    None,
+                ),
             )
             .await
         })
@@ -1312,9 +1315,11 @@ async fn decide(
         .unwrap()
         .hash
         .clone();
-    let ApprovePersonRequestOutcome::Done(request) = fixture
+    let ApprovePersonRequestOutcome::Done { request, .. } = fixture
         .state
-        .run_write(async |write| approve_person_request(write, caller, SPACE, proposal, hash).await)
+        .run_write(async |write| {
+            approve_person_request(write, caller, SPACE, proposal, (hash, None)).await
+        })
         .await?
     else {
         return Err(anyhow::anyhow!("expected done approval").into());
@@ -2406,7 +2411,7 @@ async fn assert_withdrawn_proposal(
             .state
             .run_write(async |write| match action {
                 "approve" => {
-                    approve_person_request(write, caller, SPACE, proposal, "unread".into())
+                    approve_person_request(write, caller, SPACE, proposal, ("unread".into(), None))
                         .await
                         .map(|_| ())
                 }

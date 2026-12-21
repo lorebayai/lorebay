@@ -31,6 +31,10 @@ pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
             text,
             hash,
         } => decline_proposal(store, (space, proposal), hash, (reason, duplicate_of, text)).await,
+        Command::Dismiss { space, proposal } => {
+            let (space, key) = Space::item(store, space.as_deref(), &proposal, KNOWLEDGE_GROUP)?;
+            decide_proposal(&space, &key, "dismiss", json!({})).await
+        }
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
         command => run_entry_command(command, store).await,
     }
@@ -81,9 +85,10 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
             entry,
             version,
         } => show(store, space.as_deref(), &entry, version).await,
-        Command::Approve { .. } | Command::Decline { .. } | Command::Proposals(_) => {
-            Err(Failure::local(CLI_USAGE, "Unexpected knowledge command."))
-        }
+        Command::Approve { .. }
+        | Command::Decline { .. }
+        | Command::Dismiss { .. }
+        | Command::Proposals(_) => Err(Failure::local(CLI_USAGE, "Unexpected knowledge command.")),
     }
 }
 

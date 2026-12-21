@@ -176,7 +176,7 @@ pub async fn change_knowledge_entry(
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(changes, &mut sanitizer, &entry.path)?;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
+    let entry = apply_changes(write.transaction(), caller, entry, changes, (None, None)).await?;
     let after = EntrySnapshot::read(write.transaction(), &entry).await?;
     rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
     let version = latest(write.transaction(), &entry).await?;
@@ -447,6 +447,7 @@ pub async fn resolve_knowledge_target_id(
     operation: impl Into<CallOperation>,
     target: &KnowledgeTarget,
 ) -> Result<Option<Uuid>, KnowledgeError> {
+    let operation: CallOperation = operation.into();
     state
         .run_read(
             caller,
@@ -459,6 +460,16 @@ pub async fn resolve_knowledge_target_id(
                 let repository = KnowledgeRepository::builder()
                     .connection(handle.transaction())
                     .build();
+                if matches!(
+                    operation,
+                    CallOperation::Write(WriteOperation::NotMeKnowledge)
+                ) {
+                    return Ok(repository
+                        .target(&space_id, target, false)
+                        .await?
+                        .filter(|entry| entry.latest_version.is_some())
+                        .map(|entry| entry.id));
+                }
                 visible_entry(&repository, &space_id, target, caller).await
             },
         )
@@ -502,7 +513,7 @@ pub(super) async fn named_entry(
             .build()
             .by_id(&req_id.to_string())
             .await?;
-        req.filter(|row| row.requested_by == version.applied_by)
+        req.filter(|row| row.reverses_decision.is_none() && row.requested_by == version.applied_by)
             .map(|row| own_party_approval_mark(&applied_by, row.requester_agent_id.is_some()))
     } else {
         None
@@ -598,7 +609,7 @@ pub(super) async fn apply_changes(
     caller: &Caller,
     entry: entry::Model,
     mut changes: KnowledgeChanges,
-    person_request_id: Option<&str>,
+    (person_request_id, takes_back): (Option<&str>, Option<i64>),
 ) -> Result<entry::Model, KnowledgeError> {
     let content = changed_content(transaction, &entry, &mut changes).await?;
     if let Some((_, body)) = &content {
@@ -637,7 +648,7 @@ pub(super) async fn apply_changes(
             caller,
             &entry,
             Some(content),
-            person_request_id,
+            (person_request_id, takes_back),
         )
         .await?;
     }
@@ -649,7 +660,7 @@ pub(super) async fn append_version(
     caller: &Caller,
     entry: &entry::Model,
     content: Option<(String, String)>,
-    person_request_id: Option<&str>,
+    (person_request_id, takes_back): (Option<&str>, Option<i64>),
 ) -> Result<version::Model, KnowledgeError> {
     let (kind, summary, content) = match content {
         Some((summary, content)) => ("content", Some(summary), Some(content)),
@@ -666,6 +677,7 @@ pub(super) async fn append_version(
                 .latest_version
                 .ok_or_else(|| anyhow::anyhow!("Knowledge has no effective version"))?),
             kind: Set(kind.to_owned()),
+            takes_back: Set(takes_back),
             rule: Set(entry.rule),
             content: Set(content),
             summary: Set(summary),
@@ -719,7 +731,7 @@ async fn create_direct_entry(
         caller,
         &entry,
         Some((input.summary, input.content)),
-        None,
+        (None, None),
     )
     .await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
@@ -754,7 +766,7 @@ async fn delete_direct_entry(
         .update(model)
         .await?;
     remove_entry_pins(write.transaction(), &entry).await?;
-    let version = append_version(write.transaction(), caller, &entry, None, None).await?;
+    let version = append_version(write.transaction(), caller, &entry, None, (None, None)).await?;
     stale_open_proposals(
         write,
         caller,
@@ -819,7 +831,7 @@ async fn apply_direct_change(
     changes: KnowledgeChanges,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
+    let entry = apply_changes(write.transaction(), caller, entry, changes, (None, None)).await?;
     let after = EntrySnapshot::read(write.transaction(), &entry).await?;
     rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
     let version = latest(write.transaction(), &entry).await?;
@@ -1070,4 +1082,45 @@ pub(super) fn clean_changes(
         changes.content,
         changes.rule,
     )
+}
+
+pub(super) async fn restore_version(
+    write: &Write<'_>,
+    caller: &Caller,
+    entry: entry::Model,
+    changes: Option<KnowledgeChanges>,
+    takes_back: i64,
+) -> Result<entry::Model, KnowledgeError> {
+    if let Some(changes) = changes {
+        return apply_changes(
+            write.transaction(),
+            caller,
+            entry,
+            changes,
+            (None, Some(takes_back)),
+        )
+        .await;
+    }
+    append_removal(write.transaction(), caller, entry, (None, Some(takes_back))).await
+}
+
+pub(super) async fn append_removal(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    entry: entry::Model,
+    source: (Option<&str>, Option<i64>),
+) -> Result<entry::Model, KnowledgeError> {
+    let number = next_version(entry.latest_version)?;
+    let at = stored_time(now_millis()?)?;
+    let mut model = entry.into_active_model();
+    model.latest_version = Set(Some(number));
+    model.deleted_at = Set(Some(at));
+    model.updated_at = Set(at);
+    let entry = KnowledgeRepository::builder()
+        .connection(transaction)
+        .build()
+        .update(model)
+        .await?;
+    append_version(transaction, caller, &entry, None, source).await?;
+    Ok(entry)
 }

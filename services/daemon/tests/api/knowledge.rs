@@ -1016,18 +1016,18 @@ async fn assert_contributor_restore_and_delete(
             bob,
             Method::POST,
             &resource(entry_path, "restore"),
-            json!({"from":1, "version":2}),
+            json!({"from":1, "version":3}),
         )
         .await,
         "change",
     )
     .await;
     assert_eq!(live_restore["proposals"][0]["new_content"], "Content");
-    assert_eq!(read(server, owner, entry_path).await["version"], 2);
+    assert_eq!(read(server, owner, entry_path).await["version"], 3);
     request_helpers::approve(server, owner, live_restore["key"].as_str().unwrap()).await;
-    let v3 = read(server, owner, entry_path).await;
-    assert_eq!(v3["version"], 3);
-    assert_eq!(v3["content"], "Content");
+    let v4 = read(server, owner, entry_path).await;
+    assert_eq!(v4["version"], 4);
+    assert_eq!(v4["content"], "Content");
 
     let deleted = assert_contributor_proposal(
         server,
@@ -1036,7 +1036,7 @@ async fn assert_contributor_restore_and_delete(
             server,
             bob,
             Method::DELETE,
-            &format!("{entry_path}?version=3"),
+            &format!("{entry_path}?version=4"),
             Value::Null,
         )
         .await,
@@ -1045,9 +1045,9 @@ async fn assert_contributor_restore_and_delete(
     .await;
     assert_eq!(read(server, owner, entry_path).await["kind"], "content");
     request_helpers::approve(server, owner, deleted["key"].as_str().unwrap()).await;
-    let v4 = read(server, owner, entry_path).await;
-    assert_eq!(v4["version"], 4);
-    assert_eq!(v4["kind"], "deletion");
+    let v5 = read(server, owner, entry_path).await;
+    assert_eq!(v5["version"], 5);
+    assert_eq!(v5["kind"], "deletion");
 
     assert_contributor_deleted_restore(server, owner, bob, entry_path).await;
 }
@@ -1066,18 +1066,18 @@ async fn assert_contributor_deleted_restore(
             bob,
             Method::POST,
             &resource(entry_path, "restore"),
-            json!({"from":2, "version":4}),
+            json!({"from":2, "version":5}),
         )
         .await,
         "change",
     )
     .await;
-    assert_eq!(deleted_restore["proposals"][0]["base_version"], 4);
+    assert_eq!(deleted_restore["proposals"][0]["base_version"], 5);
     request_helpers::approve(server, owner, deleted_restore["key"].as_str().unwrap()).await;
-    let v5 = read(server, owner, entry_path).await;
-    assert_eq!(v5["version"], 5);
-    assert_eq!(v5["kind"], "content");
-    assert_eq!(v5["content"], "password=[secret removed by Lorebay]");
+    let v6 = read(server, owner, entry_path).await;
+    assert_eq!(v6["version"], 6);
+    assert_eq!(v6["kind"], "content");
+    assert_eq!(v6["content"], "password=[secret removed by Lorebay]");
 }
 
 async fn assert_contributor_refusals(server: &Server, owner: &Value, bob: &Value) {
@@ -1117,7 +1117,7 @@ async fn assert_contributor_refusals(server: &Server, owner: &Value, bob: &Value
             bob,
             Method::POST,
             &resource(&entry_path, "restore"),
-            json!({"from":4, "version":5}),
+            json!({"from":5, "version":6}),
         )
         .await,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -1139,7 +1139,7 @@ async fn assert_contributor_move_path_taken(
             bob,
             Method::POST,
             &resource(entry_path, "move"),
-            json!({"version":5, "to":"KeyedProposal"}),
+            json!({"version":6, "to":"KeyedProposal"}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -1154,7 +1154,7 @@ async fn assert_contributor_move_path_taken(
             bob,
             Method::POST,
             &resource(entry_path, "move"),
-            json!({"version":5, "to":"DeletedTarget"}),
+            json!({"version":6, "to":"DeletedTarget"}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -1195,22 +1195,22 @@ async fn assert_viewer_knowledge_refusals(server: &Server, owner: &Value, bob: &
         (
             Method::PATCH,
             entry_path.clone(),
-            json!({"version":5, "summary":"Blocked"}),
+            json!({"version":6, "summary":"Blocked"}),
         ),
         (
             Method::DELETE,
-            format!("{entry_path}?version=5"),
+            format!("{entry_path}?version=6"),
             Value::Null,
         ),
         (
             Method::POST,
             resource(&entry_path, "restore"),
-            json!({"from":1, "version":5}),
+            json!({"from":1, "version":6}),
         ),
         (
             Method::POST,
             resource(&entry_path, "move"),
-            json!({"version":5, "to":"BlockedMove"}),
+            json!({"version":6, "to":"BlockedMove"}),
         ),
     ] {
         assert_problem(

@@ -9,6 +9,37 @@ use crate::entity::{space_knowledge, space_person_request, space_request_relay};
 use crate::repository::{PersonRepository, RequestRelayRepository};
 use crate::{ActorChannel, Caller, CallerError, RelaySignIn, TextSanitizer, Write};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RelayAct {
+    Approve,
+    Decline,
+    TakeBack,
+}
+
+impl RelayAct {
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Approve => "approved",
+            Self::Decline => "declined",
+            Self::TakeBack => "taken back",
+        }
+    }
+    fn does(self) -> &'static str {
+        match self {
+            Self::Approve => "approves it",
+            Self::Decline => "declines it",
+            Self::TakeBack => "takes it back",
+        }
+    }
+    fn operation(self) -> Option<&'static str> {
+        match self {
+            Self::Approve => Some("approve_knowledge"),
+            Self::Decline => Some("decline_knowledge"),
+            Self::TakeBack => None,
+        }
+    }
+}
+
 pub(super) struct RelayContext {
     pub sign_in: RelaySignIn,
     pub quote: String,
@@ -27,10 +58,21 @@ pub(super) async fn relay_context(
     caller: &Caller,
     parent: &space_person_request::Model,
     entry: &space_knowledge::Model,
-    (quote, taking_back): (Option<String>, bool),
+    (quote, act): (Option<String>, RelayAct),
 ) -> Result<Option<RelayContext>, PersonRequestError> {
+    let sign_in = relay_gate(write, caller, parent, entry, (quote.is_some(), act)).await?;
+    relay_words(write, caller, parent, entry, (sign_in, quote, act)).await
+}
+
+pub(super) async fn relay_gate(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &space_person_request::Model,
+    entry: &space_knowledge::Model,
+    (has_quote, act): (bool, RelayAct),
+) -> Result<Option<RelaySignIn>, PersonRequestError> {
     if !caller.is_agent() {
-        if quote.is_some() {
+        if has_quote {
             return Err(invalid(
                 "quote",
                 "quote is only for an agent relaying its person's words.",
@@ -44,17 +86,26 @@ pub(super) async fn relay_context(
         .await?
         .ok_or(CallerError::AgentNotFound)?;
     if sign_in.posts {
-        let words = refusal_words(write, caller, parent, entry, taking_back).await?;
-        let action = if taking_back {
-            "takes it back"
-        } else {
-            "declines it"
-        };
+        let words = refusal_words(write, caller, parent, entry, act).await?;
+        let action = act.does();
         return Err(PersonRequestError::RelayNotAllowed(format!(
             "{} {} posts in a shared channel, so {} {action} at {}.",
             words.prefix, words.agent, words.person, words.link
         )));
     }
+    Ok(Some(sign_in))
+}
+
+pub(super) async fn relay_words(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &space_person_request::Model,
+    entry: &space_knowledge::Model,
+    (sign_in, quote, act): (Option<RelaySignIn>, Option<String>, RelayAct),
+) -> Result<Option<RelayContext>, PersonRequestError> {
+    let Some(sign_in) = sign_in else {
+        return Ok(None);
+    };
     let key = format_key(
         KeyKind::Request,
         parent
@@ -66,7 +117,7 @@ pub(super) async fn relay_context(
     let mut quote = quote;
     cleaner.clean_optional(&mut quote, &location);
     let Some(mut quote) = quote.filter(|quote| !quote.trim().is_empty()) else {
-        let words = refusal_words(write, caller, parent, entry, taking_back).await?;
+        let words = refusal_words(write, caller, parent, entry, act).await?;
         return Err(invalid(
             "quote",
             &format!(
@@ -94,7 +145,7 @@ async fn refusal_words(
     caller: &Caller,
     parent: &space_person_request::Model,
     entry: &space_knowledge::Model,
-    taking_back: bool,
+    act: RelayAct,
 ) -> Result<RelayWords, PersonRequestError> {
     let people = PersonRepository::builder()
         .connection(write.transaction())
@@ -115,20 +166,20 @@ async fn refusal_words(
             .ok_or_else(|| anyhow::anyhow!("Missing relay person name"))
     };
     let agents = super::agent_names::agent_names(write.transaction(), &[entry.space_id]).await?;
-    let asker = match parent.requester_agent_id {
-        Some(id) => super::agent_names::agent_name(&agents, id)?,
-        None => name(parent.requested_by)?.to_owned(),
+    let asker = if parent.reverses_decision.is_some() {
+        "Lorebay".to_owned()
+    } else {
+        match parent.requester_agent_id {
+            Some(id) => super::agent_names::agent_name(&agents, id)?,
+            None => name(parent.requested_by)?.to_owned(),
+        }
     };
     let person = name(require_stored_id(caller.person_id())?)?.to_owned();
     let number = parent
         .number
         .ok_or_else(|| anyhow::anyhow!("Missing request number"))?;
     let key = format_key(KeyKind::Request, number);
-    let verb = if taking_back {
-        "taken back"
-    } else {
-        "declined"
-    };
+    let verb = act.verb();
     let prefix = format!(
         "{asker}'s change to {} isn't {verb} yet ({key}).",
         entry.path
@@ -159,7 +210,7 @@ impl RelayContext {
         write: &Write<'_>,
         caller: &Caller,
         parent: &space_person_request::Model,
-        (proposal, decision): (Uuid, Uuid),
+        (proposal, decision, act, approved): (Uuid, Uuid, RelayAct, Option<(Uuid, i64)>),
     ) -> Result<(), PersonRequestError> {
         let at = stored_time(write.now_millis()?)?;
         RequestRelayRepository::builder()
@@ -171,7 +222,12 @@ impl RelayContext {
                 space_id: Set(parent.space_id.ok_or(PersonRequestError::NotFound)?),
                 request_id: Set(parent.id),
                 proposal_id: Set(proposal),
-                operation: Set("decline_knowledge".into()),
+                operation: Set(act
+                    .operation()
+                    .ok_or_else(|| anyhow::anyhow!("Take back records no relay"))?
+                    .into()),
+                knowledge_id: Set(approved.map(|(entry, _)| entry)),
+                version: Set(approved.map(|(_, version)| version)),
                 person_id: Set(require_stored_id(caller.person_id())?),
                 agent_id: Set(caller.agent_id().ok_or(CallerError::AgentNotFound)?),
                 sign_in_id: Set(require_stored_id(
@@ -195,4 +251,26 @@ impl RelayContext {
             .await?;
         Ok(())
     }
+}
+
+pub(super) async fn kept_from_relay(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &space_person_request::Model,
+    entry: &space_knowledge::Model,
+    rule: bool,
+) -> Result<PersonRequestError, PersonRequestError> {
+    let words = refusal_words(write, caller, parent, entry, RelayAct::Approve).await?;
+    let detail = if rule {
+        format!(
+            "The change to {} isn't approved yet. It changes a Rule, so {} approves it at {}.",
+            entry.path, words.person, words.link
+        )
+    } else {
+        format!(
+            "{} {} raised it, so {} approves it at {} or through another of their agents.",
+            words.prefix, words.agent, words.person, words.link
+        )
+    };
+    Ok(PersonRequestError::RelayNotAllowed(detail))
 }

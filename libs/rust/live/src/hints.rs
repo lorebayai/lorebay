@@ -91,6 +91,9 @@ impl LogHandler for LiveHintConsumer {
         Box::pin(async move {
             let kind = hint_kind(event.object());
             let mut kinds = BTreeSet::from([kind.to_owned()]);
+            if event.kind == "knowledge.taken_back" {
+                kinds.insert("requests".to_owned());
+            }
             if event.kind == "tenant.deleted" {
                 kinds.insert(crate::ACCESS_KIND.to_owned());
             }

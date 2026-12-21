@@ -20,6 +20,7 @@ mod knowledge;
 pub(crate) enum ToolName {
     AcceptTask,
     AddCheckpoint,
+    ApproveKnowledge,
     AskApproval,
     AskQuestion,
     CancelTask,
@@ -48,6 +49,7 @@ pub(crate) enum ToolName {
     ListPersonRequests,
     ListSpaces,
     ListTasks,
+    NotMeKnowledge,
     NotMeRequest,
     ProposeKnowledge,
     ProposePersonalContext,
@@ -66,6 +68,8 @@ impl ToolName {
         match self {
             Self::AcceptTask => "accept_task",
             Self::AddCheckpoint => "add_checkpoint",
+            Self::ApproveKnowledge => "approve_knowledge",
+            Self::NotMeKnowledge => "not_me_knowledge",
             Self::AskApproval => "ask_approval",
             Self::AskQuestion => "ask_question",
             Self::CancelTask => "cancel_task",
@@ -139,7 +143,9 @@ pub(crate) fn tool_target(
         ToolName::ListGoals => {
             Some(arg("space_id").map_or(OwnedCallTarget::None, OwnedCallTarget::Space))
         }
-        ToolName::DeclineKnowledge
+        ToolName::ApproveKnowledge
+        | ToolName::NotMeKnowledge
+        | ToolName::DeclineKnowledge
         | ToolName::AskApproval
         | ToolName::AskQuestion
         | ToolName::CreateTask
@@ -250,6 +256,8 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::get_person_request(),
         knowledge::revise_person_request(),
         knowledge::withdraw_request(),
+        knowledge::approve_knowledge(),
+        knowledge::not_me_knowledge(),
         knowledge::decline_knowledge(),
         knowledge::not_me_request(),
         knowledge::get_personal_context(),

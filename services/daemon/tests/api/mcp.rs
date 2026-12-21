@@ -607,6 +607,8 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("get_request", true),
     ("revise_request", false),
     ("withdraw_request", false),
+    ("approve_knowledge", false),
+    ("not_me_knowledge", false),
     ("decline_knowledge", false),
     ("not_me_request", false),
     ("get_personal_context", true),
@@ -681,6 +683,7 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
             | "get_request"
             | "revise_request"
             | "list_requests"
+            | "approve_knowledge"
             | "decline_knowledge"
             | "not_me_request"
     ) {

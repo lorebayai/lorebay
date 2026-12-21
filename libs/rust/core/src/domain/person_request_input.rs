@@ -29,6 +29,7 @@ pub enum PersonRequestAction {
 #[serde(rename_all = "lowercase")]
 pub enum PersonRequestStatus {
     Approved,
+    Dismissed,
     Pending,
     Rejected,
     Resolved,
@@ -40,6 +41,7 @@ impl PersonRequestStatus {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Approved => "approved",
+            Self::Dismissed => "dismissed",
             Self::Pending => "pending",
             Self::Rejected => "rejected",
             Self::Resolved => "resolved",
@@ -55,6 +57,7 @@ impl TryFrom<&str> for PersonRequestStatus {
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         match value {
             "approved" => Ok(Self::Approved),
+            "dismissed" => Ok(Self::Dismissed),
             "pending" => Ok(Self::Pending),
             "rejected" => Ok(Self::Rejected),
             "resolved" => Ok(Self::Resolved),
@@ -237,6 +240,8 @@ pub enum PersonRequestError {
     BrowserOnly,
     #[error(transparent)]
     Caller(#[from] CallerError),
+    #[error("Read what taking back the approval does, then confirm.")]
+    ConfirmRequired { preview: String },
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("Request is already decided")]
@@ -309,6 +314,7 @@ pub enum PersonRequestError {
 impl PersonRequestError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::ConfirmRequired { .. } => "validation.failed",
             Self::AlreadyDecided(_) => "request.already_decided",
             Self::AlreadyStale(_) => "request.already_stale",
             Self::BrowserOnly => "caller.browser_only",

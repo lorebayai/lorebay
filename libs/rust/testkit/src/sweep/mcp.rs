@@ -19,6 +19,8 @@ pub const TOOLS: &[&str] = &[
     "create_space",
     "create_task",
     "decline_task",
+    "approve_knowledge",
+    "not_me_knowledge",
     "decline_knowledge",
     "not_me_request",
     "finish_task",
@@ -231,9 +233,12 @@ fn request_arguments(name: &str, target: &Target) -> Option<Value> {
             json!({"rationale":"Improve the guide","task_id":target.task["task_id"], "action":"create",
             "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"})
         }
-        "decline_knowledge" => {
+        "approve_knowledge" | "decline_knowledge" => {
             json!({"space_id":target.space["id"],"proposal_id":target.request["proposals"][0]["id"],
             "hash":target.request["proposals"][0]["hash"],"quote":"Please decline this change."})
+        }
+        "not_me_knowledge" => {
+            json!({"space_id":target.space["id"],"entry_id":target.entry["id"],"version":1})
         }
         "not_me_request" => {
             json!({"request_id":target.request["id"],"decision":"01900000-0000-7000-8000-000000000001", "quote":"That was not my decision."})

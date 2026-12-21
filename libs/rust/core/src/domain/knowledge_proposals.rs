@@ -186,6 +186,11 @@ pub enum KnowledgeProposalProposer {
         for_person: KnowledgeProposalActor,
         at: ApiTime,
     },
+    Lorebay {
+        #[serde(rename = "for")]
+        for_person: KnowledgeProposalActor,
+        at: ApiTime,
+    },
     Person {
         id: String,
         name: String,
@@ -507,7 +512,7 @@ fn classify_rows(
         let dest_path_key = dest_path.to_lowercase();
         let flags = RoleFlags {
             rule_change: meta.entry_rule || meta.new_rule.is_some(),
-            own_party: meta.requested_by == reader_id,
+            own_party: meta.reverses_decision.is_none() && meta.requested_by == reader_id,
             waits_on_reader: meta.request_waits_on == Some(reader_id),
         };
         match classify_role(role, flags) {
@@ -997,6 +1002,9 @@ fn proposer_label(
     meta: &OpenProposalMeta,
     lookups: &HydrateLookups,
 ) -> Result<String, PersonRequestError> {
+    if meta.reverses_decision.is_some() {
+        return Ok("Lorebay".into());
+    }
     if let Some(agent_id) = meta.requester_agent_id
         && let Some(name) = lookups.agents.get(&agent_id)
     {
@@ -1119,6 +1127,7 @@ fn build_review(
     } else {
         ApprovalRights::DeclineOnly
     };
+    let reverses = row.meta.reverses_decision;
     let parts = ReviewParts {
         title: resolved.title,
         rule_change,
@@ -1126,8 +1135,8 @@ fn build_review(
         effects,
         change,
         delivered_whole,
-        proposed_by: build_proposer(child, lookups)?,
-        decisions: build_decisions(child, &hash, rights, lookups.held),
+        proposed_by: build_proposer(child, lookups, reverses)?,
+        decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
     assemble_review(row, child, entry, parts)
 }
@@ -1177,6 +1186,7 @@ fn assemble_review(
 fn build_proposer(
     child: &proposal::Model,
     lookups: &HydrateLookups,
+    reverses: Option<Uuid>,
 ) -> Result<KnowledgeProposalProposer, PersonRequestError> {
     let person_name = lookups
         .people
@@ -1188,6 +1198,9 @@ fn build_proposer(
         name: person_name.clone(),
     };
     let at = ApiTime(wire_time_dt(child.created_at));
+    if reverses.is_some() {
+        return Ok(KnowledgeProposalProposer::Lorebay { for_person, at });
+    }
     if let Some(agent_id) = child.requester_agent_id {
         let name = lookups
             .agents
@@ -1412,6 +1425,7 @@ fn build_decisions(
     hash: &str,
     rights: ApprovalRights,
     held: bool,
+    reverses: Option<Uuid>,
 ) -> Vec<RequestDecision> {
     if held {
         return Vec::new();
@@ -1427,8 +1441,16 @@ fn build_decisions(
         ));
     }
     decisions.push(proposal_decision(
-        "decline_knowledge",
-        "Decline",
+        if reverses.is_some() {
+            "dismiss_knowledge"
+        } else {
+            "decline_knowledge"
+        },
+        if reverses.is_some() {
+            "Dismiss"
+        } else {
+            "Decline"
+        },
         child,
         hash,
         false,

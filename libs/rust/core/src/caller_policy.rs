@@ -324,6 +324,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::RefuseAgentFile
             | WriteOperation::RegisterAgentFile
             | WriteOperation::RejectPersonRequest
+            | WriteOperation::DismissKnowledge
+            | WriteOperation::NotMeKnowledge
             | WriteOperation::NotMeRequest
             | WriteOperation::RemoveMember
             | WriteOperation::RemovePerson

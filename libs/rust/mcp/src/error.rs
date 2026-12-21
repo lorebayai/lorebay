@@ -13,10 +13,11 @@ use lorebay_http::{
     NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_TIMEOUT, server_timeout,
     validation_failed,
 };
-use lorebay_problem::{InvalidField, Problem};
+use lorebay_problem::{InvalidField, PreviewItem, Problem};
 use lorebay_types::Surface;
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
 
 #[derive(Debug)]
 pub(super) struct ToolError {
@@ -27,12 +28,19 @@ pub(super) struct ToolError {
     suggestion: Option<Box<str>>,
     notice: Option<Box<str>>,
     reason: Option<Box<str>>,
+    context: Box<ToolErrorContext>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ToolErrorContext {
+    preview: Option<Vec<PreviewItem>>,
     stale_plan: bool,
 }
 
 impl ToolError {
     pub(super) fn is_stale_plan(&self) -> bool {
-        self.stale_plan
+        self.context.stale_plan
     }
 
     pub fn is_timeout(&self) -> bool {
@@ -75,7 +83,10 @@ impl ToolError {
                 suggestion: None,
                 notice: error.notice.clone().map(String::into_boxed_str),
                 reason: error.reason.clone().map(String::into_boxed_str),
-                stale_plan: false,
+                context: Box::new(ToolErrorContext {
+                    preview: None,
+                    stale_plan: false,
+                }),
             };
         }
         if let Some(error) = error.downcast_ref::<SpaceError>() {
@@ -128,7 +139,10 @@ impl ToolError {
             suggestion: None,
             notice: None,
             reason: None,
-            stale_plan: false,
+            context: Box::new(ToolErrorContext {
+                preview: None,
+                stale_plan: false,
+            }),
         }
     }
 
@@ -168,6 +182,9 @@ impl ToolError {
         if let Some(reason) = self.reason {
             value["reason"] = json!(reason);
         }
+        if let Some(preview) = self.context.preview {
+            value["preview"] = json!(preview);
+        }
         CallToolResult::structured_error(value)
     }
 
@@ -180,7 +197,10 @@ impl ToolError {
             suggestion: None,
             notice: None,
             reason: None,
-            stale_plan: false,
+            context: Box::new(ToolErrorContext {
+                preview: None,
+                stale_plan: false,
+            }),
         }
     }
 
@@ -197,7 +217,10 @@ impl ToolError {
             suggestion: None,
             notice: None,
             reason: problem.reason,
-            stale_plan: false,
+            context: Box::new(ToolErrorContext {
+                preview: problem.preview,
+                stale_plan: false,
+            }),
         }
     }
 
@@ -356,11 +379,20 @@ impl From<KnowledgeError> for ToolError {
 impl From<PersonRequestError> for ToolError {
     fn from(error: PersonRequestError) -> Self {
         match error {
+            error @ PersonRequestError::ConfirmRequired { .. } => error
+                .problem()
+                .map_or_else(Self::internal, Self::from_problem),
+            error @ PersonRequestError::OwnParty { .. } => {
+                Self::operation("access.role_not_allowed", error.to_string())
+            }
             PersonRequestError::Access(error @ SpaceAccessError::Held { .. }) => {
                 Self::from_space_access(&error)
             }
             PersonRequestError::StalePlan => Self {
-                stale_plan: true,
+                context: Box::new(ToolErrorContext {
+                    preview: None,
+                    stale_plan: true,
+                }),
                 ..Self::from_problem(server_timeout())
             },
             PersonRequestError::Task(TaskAccessError::Space(

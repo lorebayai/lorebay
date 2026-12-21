@@ -19,6 +19,7 @@ pub struct Model {
     pub number: Option<i64>,
     pub requested_by: Uuid,
     pub requester_agent_id: Option<Uuid>,
+    pub reverses_decision: Option<Uuid>,
     pub from_task_id: Option<Uuid>,
     #[sea_orm(unique)]
     pub open_task_id: Option<Uuid>,

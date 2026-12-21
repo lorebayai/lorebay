@@ -15,6 +15,7 @@ use task_helpers::{create as create_task, space_member, tasks_path};
 
 use helpers::*;
 
+mod approval_relays;
 mod batches;
 pub(crate) mod helpers;
 mod knowledge_proposals;
@@ -760,11 +761,7 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
     assert_eq!(
         observed,
         [
-            (
-                "approve",
-                StatusCode::FORBIDDEN,
-                json!("caller.person_only")
-            ),
+            ("approve", StatusCode::NOT_FOUND, json!("not_found.generic")),
             ("decline", StatusCode::NOT_FOUND, json!("not_found.generic")),
         ]
     );
@@ -910,8 +907,8 @@ async fn approve_person_request_fails_when_caller_is_agent() {
             json!({"hash":"unread"}),
         )
         .await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
     assert_eq!(
@@ -1502,10 +1499,9 @@ async fn propose_create_refuses_name_of_live_or_deleted_entry() {
 }
 
 #[tokio::test]
-async fn approve_person_request_renames_entry_without_version() {
+async fn approve_person_request_renames_entry_with_version() {
     let (server, owner) = setup().await;
     let original = seed(&server, &owner, "Guide").await;
-    let before = versions(&server, &owner, &knowledge_key(1)).await;
     submit(
         &server,
         &owner,
@@ -1515,26 +1511,14 @@ async fn approve_person_request_renames_entry_without_version() {
     approve(&server, &owner, &request_key(1)).await;
     let renamed = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(renamed["path"], "docs/Guide");
-    for field in [
-        "key",
-        "version",
-        "content",
-        "summary",
-        "applied_by",
-        "applied_at",
-    ] {
+    assert_eq!(renamed["version"], 2);
+    for field in ["key", "content", "summary", "applied_by"] {
         assert_eq!(renamed[field], original[field]);
     }
-    assert_eq!(versions(&server, &owner, &knowledge_key(1)).await, before);
-    let page = list_page(
-        &server,
-        &owner,
-        &format!("{}/{}/history", knowledge_path(), knowledge_key(1)),
-        &[],
-    )
-    .await;
-    assert_eq!(page["items"], before);
-    assert_version(&page["items"][0], 1, "content", "alice", None);
+    let history = versions(&server, &owner, &knowledge_key(1)).await;
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    assert_version(&history[0], 2, "content", "alice", Some(&request_key(1)));
+    assert_version(&history[1], 1, "content", "alice", None);
 }
 
 #[tokio::test]

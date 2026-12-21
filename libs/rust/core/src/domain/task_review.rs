@@ -587,6 +587,7 @@ async fn insert_result_request(
         number: Some(number),
         requested_by: task.person_id,
         requester_agent_id: caller.agent_id(),
+        reverses_decision: None,
         from_task_id: Some(task.id),
         open_task_id: None,
         waits_on: Some(reviewer_id),

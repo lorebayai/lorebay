@@ -566,3 +566,16 @@ impl crate::GoalError {
         })
     }
 }
+
+impl crate::PersonRequestError {
+    /// Preview of the effect of taking back a relayed approval.
+    pub fn problem(&self) -> Option<Problem> {
+        if let Self::ConfirmRequired { preview } = self {
+            let mut problem = join_validation("confirm", "required", self.to_string());
+            problem.preview = Some(vec![PreviewItem::Line(preview.clone())]);
+            Some(problem)
+        } else {
+            None
+        }
+    }
+}

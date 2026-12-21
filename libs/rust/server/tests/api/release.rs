@@ -1713,11 +1713,22 @@ fn assert_document_schemas(document: &Value) {
                     .contains(&format!("#/components/schemas/{schema}"))
             );
         }
-        for schema in ["RejectRequest", "NotMeRequestInput", "RequestRelay"] {
+        for schema in [
+            "RejectRequest",
+            "NotMeRequestInput",
+            "NotMeKnowledgeInput",
+            "KnowledgeProposalDecisionRequest",
+            "RequestRelay",
+        ] {
             assert!(
                 schemas[schema]["properties"]["quote"].is_object(),
                 "{schema}"
             );
+        }
+    }
+    if schemas["NotMe"].is_object() {
+        for field in ["entry", "version"] {
+            assert!(schemas["NotMe"]["properties"][field].is_object());
         }
     }
     let mut pending = vec![&document["paths"]];
@@ -1845,6 +1856,7 @@ get /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/knowledge/rules web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge/propose web_api public
 delete /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry} web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry} web_api public
@@ -1852,6 +1864,7 @@ patch /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry} web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/not-me web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/members web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/members web_api public

@@ -1,0 +1,765 @@
+use std::collections::BTreeMap;
+
+use sea_orm::{Set, TryIntoModel};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::key::{ItemRef, KeyKind, format_key};
+use super::knowledge::{named_entry, restore_version};
+use super::knowledge_rebase::{
+    EntrySnapshot, rebase_open_proposals, rebased, stale_open_proposals,
+};
+use super::person_request_apply::{LockedProposalChild, lock_proposal_rows};
+use super::person_request_events::request_event_metadata;
+use super::person_requests::{PreparedBatch, new_parent, persist_batches, person_request_result};
+use super::request_ask::invalid;
+use super::request_not_me::{
+    check_reopened_waiter, not_me_space, reopen_parent, reopened_proposal,
+};
+use super::request_relays::{RelayAct, relay_gate, relay_words};
+use super::space_access::{READ_ROLES, check_space};
+use super::stored::{require_stored_id, stored_time};
+use super::time::now_millis;
+use super::{
+    DisplayNameChange, KnowledgeChanges, KnowledgeEntry, KnowledgeTarget, PersonRequest,
+    PersonRequestError, SpaceAccessError, SpaceRole,
+};
+use crate::entity::{
+    space, space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_knowledge_version as version, space_person_request as request,
+    space_request_relay as relay,
+};
+use crate::events::{KNOWLEDGE_TAKEN_BACK, REQUEST_CREATED};
+use crate::operation::object_refs;
+use crate::repository::{
+    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, PersonRepository,
+    RequestRelayRepository, SpaceRepository,
+};
+use crate::{CallTarget, Caller, LibraryState, OperationAccess, Write, WriteOperation};
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct NotMeKnowledgeInput {
+    pub version: i64,
+    #[serde(default)]
+    #[builder(default = false)]
+    pub confirm: bool,
+    #[serde(default)]
+    #[builder(default = None)]
+    pub quote: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeTakenBack {
+    pub entry: KnowledgeEntry,
+    pub request: PersonRequest,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TakeBackPath {
+    InForce,
+    Removed,
+    Reversing,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TakeBackContext {
+    locked: LockedProposalChild,
+    relay: relay::Model,
+    path: TakeBackPath,
+    version: version::Model,
+    previous: Option<version::Model>,
+    old_path_free: bool,
+}
+
+pub async fn not_me_knowledge(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    target: KnowledgeTarget,
+    input: NotMeKnowledgeInput,
+) -> Result<KnowledgeTakenBack, PersonRequestError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::NotMeKnowledge,
+            CallTarget::Space(space),
+        )
+        .await??;
+    if input.version < 1 {
+        return Err(invalid("version", "Provide a positive version."));
+    }
+    let context = take_back_context(write, caller, space, &target, input.version).await?;
+    let sign_in = relay_gate(
+        write,
+        caller,
+        &context.locked.parent,
+        &context.locked.entry,
+        (input.quote.is_some(), RelayAct::TakeBack),
+    )
+    .await?;
+    if !input.confirm {
+        return Err(PersonRequestError::ConfirmRequired {
+            preview: take_back_preview(write, &context).await?,
+        });
+    }
+    let words = relay_words(
+        write,
+        caller,
+        &context.locked.parent,
+        &context.locked.entry,
+        (sign_in, input.quote, RelayAct::TakeBack),
+    )
+    .await?;
+    let removed = words.map_or_else(Vec::new, |words| words.removed);
+    apply_take_back(write, caller, context, removed).await
+}
+
+pub async fn read_knowledge_taken_back(
+    state: &LibraryState,
+    caller: &Caller,
+    entry_id: &str,
+    request_id: &str,
+) -> Result<KnowledgeTakenBack, PersonRequestError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::NotMeKnowledge,
+            CallTarget::None,
+            async |handle| {
+                let repository = KnowledgeRepository::builder()
+                    .connection(handle.transaction())
+                    .build();
+                let space = repository
+                    .space_of(&caller.tenant_id, entry_id, false)
+                    .await?
+                    .ok_or(PersonRequestError::NotFound)?;
+                check_space(
+                    OperationAccess::Read(handle),
+                    caller,
+                    &space.to_string(),
+                    READ_ROLES,
+                )
+                .await?;
+                let entry = repository
+                    .by_ids(&[require_stored_id(entry_id)?])
+                    .await?
+                    .into_iter()
+                    .find(|row| row.latest_version.is_some())
+                    .ok_or(PersonRequestError::NotFound)?;
+                let version = super::knowledge::latest(handle.transaction(), &entry).await?;
+                let entry = named_entry(&caller.tenant_id, handle, entry, version).await?;
+                let request = person_request_result(
+                    &caller.tenant_id,
+                    Some(caller),
+                    (handle, state),
+                    Some(&space.to_string()),
+                    ItemRef::Id(request_id),
+                )
+                .await?;
+                Ok(KnowledgeTakenBack {
+                    entry,
+                    request,
+                    removed: Vec::new(),
+                })
+            },
+        )
+        .await
+}
+
+async fn take_back_context(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    target: &KnowledgeTarget,
+    number: i64,
+) -> Result<TakeBackContext, PersonRequestError> {
+    let space = not_me_space(write, caller, space).await?;
+    let entry = KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .target(&space.space.id.to_string(), target, false)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let (version, relay) = observed_approval(write, caller, &entry, number).await?;
+    let (locked, relay) = lock_approval_target(write, caller, relay).await?;
+    let versions = KnowledgeVersionRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let latest = versions
+        .by_number(
+            &entry.id.to_string(),
+            locked
+                .entry
+                .latest_version
+                .ok_or(PersonRequestError::NotFound)?,
+        )
+        .await?;
+    let path = if latest.version == number
+        && matches!(locked.parent.status.as_str(), "pending" | "resolved")
+    {
+        TakeBackPath::InForce
+    } else if latest.kind == "deletion" && latest.version != number {
+        TakeBackPath::Removed
+    } else {
+        TakeBackPath::Reversing
+    };
+    check_take_back_waiter(write, caller, &locked, path).await?;
+    let previous = if number > 1 {
+        versions
+            .by_pairs(&[(entry.id, number - 1)])
+            .await?
+            .into_iter()
+            .filter(|row| row.kind == "content" && row.version < number)
+            .max_by_key(|row| row.version)
+    } else {
+        None
+    };
+    let old_path_free = restore_path_available(write, &locked, path).await?;
+    Ok(TakeBackContext {
+        locked,
+        relay,
+        path,
+        version,
+        previous,
+        old_path_free,
+    })
+}
+
+async fn check_take_back_waiter(
+    write: &Write<'_>,
+    caller: &Caller,
+    locked: &LockedProposalChild,
+    path: TakeBackPath,
+) -> Result<(), PersonRequestError> {
+    if path == TakeBackPath::InForce {
+        return check_reopened_waiter(write, caller, locked).await;
+    }
+    if path == TakeBackPath::Removed {
+        return Ok(());
+    }
+    let role = crate::read_role(
+        write.transaction(),
+        caller.person_id(),
+        &locked.entry.space_id.to_string(),
+    )
+    .await?;
+    if matches!(role, Some(SpaceRole::Owner | SpaceRole::Admin))
+        || (role == Some(SpaceRole::Contributor) && !locked.entry.rule)
+    {
+        return Ok(());
+    }
+    Err(SpaceAccessError::PermissionRequired.into())
+}
+
+async fn restore_path_available(
+    write: &Write<'_>,
+    locked: &LockedProposalChild,
+    path: TakeBackPath,
+) -> Result<bool, PersonRequestError> {
+    if path != TakeBackPath::InForce || locked.proposal.action == "create" {
+        return Ok(true);
+    }
+    let Some(path) = locked.proposal.base_path.as_ref() else {
+        return Ok(true);
+    };
+    SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_by_id(&locked.entry.space_id.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    Ok(KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .path_conflicts(&locked.entry.space_id.to_string(), &path.to_lowercase())
+        .await?
+        .iter()
+        .all(|other| other.id == locked.entry.id))
+}
+
+async fn take_back_preview(
+    write: &Write<'_>,
+    context: &TakeBackContext,
+) -> Result<String, PersonRequestError> {
+    let TakeBackContext {
+        locked,
+        version,
+        path,
+        ..
+    } = context;
+    let name = super::knowledge::resolved_display_name(&locked.entry);
+    let number = version.version;
+    let latest = locked
+        .entry
+        .latest_version
+        .ok_or(PersonRequestError::NotFound)?;
+    let asker = if locked.parent.reverses_decision.is_some() {
+        "Lorebay".to_owned()
+    } else if let Some(id) = locked.parent.requester_agent_id {
+        let agents =
+            super::agent_names::agent_names(write.transaction(), &[locked.entry.space_id]).await?;
+        super::agent_names::agent_name(&agents, id)?
+    } else {
+        person_name(write, locked.parent.tenant_id, locked.parent.requested_by).await?
+    };
+    let mut preview = match path {
+        TakeBackPath::InForce if locked.proposal.action == "create" => {
+            format!("Removes {name} and reopens {asker}'s change")
+        }
+        TakeBackPath::InForce => format!(
+            "Restores v{} of {name} and reopens {asker}'s change",
+            context
+                .previous
+                .as_ref()
+                .ok_or(PersonRequestError::NotFound)?
+                .version
+        ),
+        TakeBackPath::Removed => format!(
+            "{name} was removed since; takes back v{number}'s approval and changes nothing else"
+        ),
+        TakeBackPath::Reversing if locked.parent.status == "withdrawn" => format!(
+            "Keeps v{latest} of {name} and opens a Proposal reversing it, since {} was withdrawn",
+            format_key(
+                KeyKind::Request,
+                locked.parent.number.ok_or(PersonRequestError::NotFound)?
+            )
+        ),
+        TakeBackPath::Reversing => {
+            format!("Keeps v{latest} of {name} and opens a Proposal reversing v{number}'s change")
+        }
+    };
+    if !context.old_path_free {
+        preview.push_str(&format!(
+            "; keeps its path, since {} is taken",
+            locked.proposal.base_path.as_deref().unwrap_or_default()
+        ));
+    }
+    Ok(preview)
+}
+
+async fn apply_take_back(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    context: TakeBackContext,
+    removed: Vec<String>,
+) -> Result<KnowledgeTakenBack, PersonRequestError> {
+    let original = context.locked.parent.clone();
+    let relay = context.relay.clone();
+    let (entry, request) = match context.path {
+        TakeBackPath::InForce => restore_in_force(write, caller, &context).await?,
+        TakeBackPath::Reversing => (
+            context.locked.entry.clone(),
+            open_reversal(write, caller, &context).await?,
+        ),
+        TakeBackPath::Removed => (context.locked.entry.clone(), original.clone()),
+    };
+    RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .void(
+            relay.clone(),
+            require_stored_id(caller.person_id())?,
+            write.now_millis()?,
+        )
+        .await?;
+    record_take_back(write, caller, &context, &entry, &request);
+    let version = super::knowledge::latest(write.transaction(), &entry).await?;
+    let entry = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    let request = person_request_result(
+        &caller.tenant_id,
+        Some(caller),
+        (write.handle(), write.state()),
+        Some(&entry.space.as_ref().ok_or(PersonRequestError::NotFound)?.id),
+        ItemRef::Id(&request.id.to_string()),
+    )
+    .await?;
+    Ok(KnowledgeTakenBack {
+        entry,
+        request,
+        removed,
+    })
+}
+
+async fn restore_in_force(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    context: &TakeBackContext,
+) -> Result<(entry::Model, request::Model), PersonRequestError> {
+    let locked = &context.locked;
+    let before = EntrySnapshot::read(write.transaction(), &locked.entry).await?;
+    let changes = if locked.proposal.action == "create" {
+        None
+    } else {
+        Some(restore_changes(context)?)
+    };
+    let entry = restore_version(
+        write,
+        caller,
+        locked.entry.clone(),
+        changes,
+        context.version.version,
+    )
+    .await?;
+    if locked.proposal.action == "create" {
+        super::pins::remove_entry_pins(write.transaction(), &entry).await?;
+        stale_open_proposals(
+            write,
+            caller,
+            WriteOperation::NotMeKnowledge,
+            entry.id,
+            Some((locked.proposal.id, locked.parent.id)),
+        )
+        .await?;
+    } else {
+        let after = EntrySnapshot::read(write.transaction(), &entry).await?;
+        rebase_open_proposals(
+            write.transaction(),
+            entry.id,
+            &before,
+            &after,
+            Some(locked.proposal.id),
+        )
+        .await?;
+    }
+    let mut proposal = reopened_proposal(locked.proposal.clone());
+    if locked.proposal.action != "create" {
+        proposal.base_version = Set(entry.latest_version);
+        proposal.base_path = Set(Some(entry.path.clone()));
+        proposal.base_display_name = Set(entry.display_name.clone());
+    }
+    KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(proposal)
+        .await?;
+    let parent = reopen_parent(write, locked.parent.clone(), context.relay.person_id).await?;
+    Ok((entry, parent))
+}
+
+fn restore_changes(context: &TakeBackContext) -> Result<KnowledgeChanges, PersonRequestError> {
+    let previous = context
+        .previous
+        .as_ref()
+        .ok_or(PersonRequestError::NotFound)?;
+    let proposal = &context.locked.proposal;
+    let path = context
+        .old_path_free
+        .then(|| proposal.base_path.clone())
+        .flatten();
+    let name = if context.old_path_free {
+        proposal
+            .base_display_name
+            .clone()
+            .map_or(DisplayNameChange::Clear, DisplayNameChange::Set)
+    } else {
+        DisplayNameChange::Keep
+    };
+    Ok(KnowledgeChanges::new(
+        path,
+        name,
+        previous.summary.clone(),
+        previous.content.clone(),
+        None,
+    )?)
+}
+
+async fn open_reversal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    context: &TakeBackContext,
+) -> Result<request::Model, PersonRequestError> {
+    let relay = &context.relay;
+    let mut parent = new_parent(
+        (&caller.tenant_id, &relay.person_id.to_string(), None),
+        &relay.space_id.to_string(),
+        None,
+        Some(relay.person_id),
+        write.now_millis()?,
+    )?;
+    parent.number = Some(
+        SpaceRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .take_number(
+                &relay.space_id.to_string(),
+                space::Column::NextPersonRequestNumber,
+            )
+            .await?,
+    );
+    parent.reverses_decision = Some(relay.id);
+    parent.prompt = Some(format!(
+        "v{}'s change was taken back by {} (Not me); review it.",
+        context.version.version,
+        person_name(write, relay.tenant_id, relay.person_id).await?
+    ));
+    let (proposal, before) = reversal_proposal(context, parent.id)?;
+    let after = EntrySnapshot::read(write.transaction(), &context.locked.entry).await?;
+    let proposal = rebased(proposal.clone(), &before, &after).unwrap_or(proposal);
+    persist_batches(
+        write,
+        &[PreparedBatch {
+            parent: parent.clone(),
+            proposals: vec![proposal],
+            removed: Vec::new(),
+            opened: true,
+            rule_change: false,
+        }],
+    )
+    .await?;
+    let metadata = request_event_metadata(&parent, REQUEST_CREATED, false);
+    write.record_kind_metadata(
+        WriteOperation::NotMeKnowledge,
+        REQUEST_CREATED,
+        &caller.tenant_id,
+        (
+            vec![object_refs("request", parent.id, parent.space_id)],
+            metadata,
+        ),
+    );
+    Ok(parent)
+}
+
+fn reversal_proposal(
+    context: &TakeBackContext,
+    parent: Uuid,
+) -> Result<(proposal::Model, EntrySnapshot), PersonRequestError> {
+    let original = &context.locked.proposal;
+    let before = reversal_snapshot(context);
+    let mut proposal = original.clone();
+    proposal.id = Uuid::now_v7();
+    proposal.request_id = parent;
+    proposal.requested_by = context.relay.person_id;
+    proposal.requester_agent_id = None;
+    proposal.action = if original.action == "create" {
+        "delete"
+    } else {
+        "change"
+    }
+    .into();
+    proposal.base_version = before.version;
+    proposal.base_path = Some(before.path.clone());
+    proposal.base_display_name = before.display_name.clone();
+    proposal.new_path = None;
+    proposal.new_display_name = None;
+    proposal.clear_display_name = false;
+    proposal.new_rule = None;
+    proposal.new_summary = None;
+    proposal.new_content = None;
+    proposal.rationale = None;
+    proposal.revision = 1;
+    proposal.revised_at = None;
+    proposal.revised_by = None;
+    proposal.reviser_agent_id = None;
+    proposal.created_at = stored_time(now_millis()?)?;
+    if original.action != "create" {
+        fill_reversal_content(&mut proposal, context)?;
+    }
+    let proposal = reopened_proposal(proposal)
+        .try_into_model()
+        .map_err(anyhow::Error::from)?;
+    Ok((proposal, before))
+}
+
+fn fill_reversal_content(
+    proposal: &mut proposal::Model,
+    context: &TakeBackContext,
+) -> Result<(), PersonRequestError> {
+    let original = &context.locked.proposal;
+    let previous = context
+        .previous
+        .as_ref()
+        .ok_or(PersonRequestError::NotFound)?;
+    proposal.new_summary = (original.action == "delete"
+        || previous.summary != context.version.summary)
+        .then(|| previous.summary.clone())
+        .flatten();
+    proposal.new_content = (original.action == "delete"
+        || previous.content != context.version.content)
+        .then(|| previous.content.clone())
+        .flatten();
+    if original.new_path.is_some() {
+        proposal.new_path = original.base_path.clone();
+    }
+    if original.new_display_name.is_some() || original.clear_display_name {
+        proposal.new_display_name = original.base_display_name.clone();
+        proposal.clear_display_name = original.base_display_name.is_none();
+    }
+    if proposal.new_summary.is_none()
+        && proposal.new_content.is_none()
+        && proposal.new_path.is_none()
+        && proposal.new_display_name.is_none()
+        && !proposal.clear_display_name
+    {
+        proposal.new_summary = previous.summary.clone();
+    }
+    Ok(())
+}
+
+async fn person_name(
+    write: &Write<'_>,
+    tenant: Uuid,
+    person: Uuid,
+) -> Result<String, PersonRequestError> {
+    PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&tenant.to_string(), &[person.to_string()])
+        .await?
+        .into_iter()
+        .next()
+        .map(|person| person.name)
+        .ok_or_else(|| anyhow::anyhow!("Missing Not me person").into())
+}
+
+async fn observed_approval(
+    write: &Write<'_>,
+    caller: &Caller,
+    entry: &entry::Model,
+    number: i64,
+) -> Result<(version::Model, relay::Model), PersonRequestError> {
+    let versions = KnowledgeVersionRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let version = versions
+        .find_by_number(&entry.id.to_string(), number)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let relay = RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_knowledge_pairs(&[(entry.id, number)])
+        .await?
+        .into_iter()
+        .next();
+    let relay = match relay {
+        Some(relay)
+            if Some(relay.person_id) == super::stored::stored_id(caller.person_id())
+                && relay.voided_at.is_none() =>
+        {
+            relay
+        }
+        None if Some(version.applied_by) == super::stored::stored_id(caller.person_id()) => {
+            return Err(invalid(
+                "version",
+                "That approval was yours; Not me takes back only a decision recorded in your name.",
+            ));
+        }
+        _ => return Err(PersonRequestError::NotFound),
+    };
+    Ok((version, relay))
+}
+
+async fn lock_approval_target(
+    write: &Write<'_>,
+    caller: &Caller,
+    relay: relay::Model,
+) -> Result<(LockedProposalChild, relay::Model), PersonRequestError> {
+    let (locked, _) = lock_proposal_rows(
+        write,
+        caller,
+        &relay.space_id.to_string(),
+        ItemRef::Id(&relay.request_id.to_string()),
+        (
+            &relay.proposal_id.to_string(),
+            WriteOperation::NotMeKnowledge,
+            None,
+        ),
+    )
+    .await?;
+    let relay = RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked(relay.request_id, relay.id)
+        .await?
+        .filter(|row| row.voided_at.is_none() && row.person_id == relay.person_id)
+        .ok_or(PersonRequestError::NotFound)?;
+    if locked.proposal.status != "approved" || locked.proposal.decision_id != Some(relay.id) {
+        return Err(PersonRequestError::NotFound);
+    }
+    Ok((locked, relay))
+}
+
+fn record_take_back(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    context: &TakeBackContext,
+    entry: &entry::Model,
+    request: &request::Model,
+) {
+    let mut knowledge_ref = object_refs("knowledge", entry.id, Some(entry.space_id));
+    knowledge_ref.version = entry.latest_version;
+    let mut metadata = BTreeMap::from([
+        ("decision".into(), json!(context.relay.id)),
+        ("request".into(), json!(context.locked.parent.id)),
+        ("version".into(), json!(context.relay.version)),
+    ]);
+    match context.path {
+        TakeBackPath::InForce => {
+            metadata.insert("restored_version".into(), json!(entry.latest_version));
+            metadata.insert("waits_on_after".into(), json!(request.waits_on));
+        }
+        TakeBackPath::Reversing => {
+            metadata.insert("reversing_request".into(), json!(request.id));
+            metadata.insert("waits_on_after".into(), json!(request.waits_on));
+        }
+        TakeBackPath::Removed => {}
+    }
+    write.record_kind_metadata(
+        WriteOperation::NotMeKnowledge,
+        KNOWLEDGE_TAKEN_BACK,
+        &caller.tenant_id,
+        (
+            vec![
+                knowledge_ref,
+                object_refs(
+                    "request",
+                    context.locked.parent.id,
+                    context.locked.parent.space_id,
+                ),
+            ],
+            metadata,
+        ),
+    );
+}
+
+fn reversal_snapshot(context: &TakeBackContext) -> EntrySnapshot {
+    let original = &context.locked.proposal;
+    EntrySnapshot {
+        version: Some(context.version.version),
+        path: original
+            .new_path
+            .clone()
+            .or_else(|| original.base_path.clone())
+            .unwrap_or_else(|| context.locked.entry.path.clone()),
+        display_name: if original.clear_display_name {
+            None
+        } else {
+            original
+                .new_display_name
+                .clone()
+                .or_else(|| original.base_display_name.clone())
+        },
+        summary: context.version.summary.clone().or_else(|| {
+            context
+                .previous
+                .as_ref()
+                .and_then(|row| row.summary.clone())
+        }),
+        content: context.version.content.clone().or_else(|| {
+            context
+                .previous
+                .as_ref()
+                .and_then(|row| row.content.clone())
+        }),
+        rule: context.version.rule,
+    }
+}

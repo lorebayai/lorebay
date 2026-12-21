@@ -492,6 +492,13 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, help = "Proposal hash you read")]
         hash: String,
     },
+    /// Dismiss a reversing Knowledge proposal without changing the entry.
+    Dismiss {
+        #[arg(long, help = "Space containing the proposal")]
+        space: Option<String>,
+        #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
+        proposal: String,
+    },
     /// Change an entry's name, summary or content.
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)
         .args(["name", "summary", "content", "content_file"])))]

@@ -71,12 +71,13 @@ async fn approve_req(
     let out = h
         .state
         .run_write(async |w| {
-            lorebay_core::approve_person_request(w, caller, SPACE, &p.id, p.hash.clone()).await
+            lorebay_core::approve_person_request(w, caller, SPACE, &p.id, (p.hash.clone(), None))
+                .await
         })
         .await
         .unwrap();
     match out {
-        ApprovePersonRequestOutcome::Done(req) => Some(*req),
+        ApprovePersonRequestOutcome::Done { request: req, .. } => Some(*req),
         _ => None,
     }
     .unwrap()
@@ -90,7 +91,8 @@ async fn approve_err(
     let p = &sub.person_request.details.proposals[0];
     h.state
         .run_write(async |w| {
-            lorebay_core::approve_person_request(w, caller, SPACE, &p.id, p.hash.clone()).await
+            lorebay_core::approve_person_request(w, caller, SPACE, &p.id, (p.hash.clone(), None))
+                .await
         })
         .await
         .unwrap_err()

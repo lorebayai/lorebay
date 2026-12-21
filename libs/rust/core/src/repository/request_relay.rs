@@ -81,6 +81,28 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         Ok(rows)
     }
 
+    pub async fn by_knowledge_pairs(&self, pairs: &[(Uuid, i64)]) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in pairs.chunks(super::RESULT_BATCH) {
+            let mut exact = Condition::any();
+            for &(entry, version) in chunk {
+                exact = exact.add(
+                    Condition::all()
+                        .add(Column::KnowledgeId.eq(entry))
+                        .add(Column::Version.eq(version)),
+                );
+            }
+            rows.extend(
+                Entity::find()
+                    .filter(Column::Operation.eq("approve_knowledge"))
+                    .filter(exact)
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn void(&self, row: Model, person: Uuid, now: i64) -> Result<(), DbErr> {
         let mut model = row.into_active_model();
         let at = stored_time(now)?;

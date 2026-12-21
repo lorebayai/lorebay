@@ -379,3 +379,95 @@ pub(super) async fn not_me(
     }
     request_result(body, None)
 }
+
+pub(super) async fn approve(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let space = arguments.id("space_id")?;
+    let proposal = arguments.id("proposal_id")?;
+    let input = (
+        arguments.string("hash")?,
+        arguments.optional_string("quote"),
+    );
+    let call = arguments.write_call(
+        caller,
+        WriteOperation::ApprovePersonRequest,
+        CallTarget::Space(&space),
+    );
+    let written = write_once(state, call, async |write| {
+        let lorebay_core::ApprovePersonRequestOutcome::Done { request, removed } =
+            lorebay_core::approve_person_request(write, caller, &space, &proposal, input).await?
+        else {
+            return Err(ToolError::internal());
+        };
+        let result = lorebay_core::PersonRequestWrite {
+            request: *request,
+            removed,
+        };
+        Ok::<_, ToolError>((result, recorded(record_id(&proposal)?)))
+    })
+    .await?;
+    let result = match written {
+        Written::First(result) => result,
+        Written::Repeated(outcome) => {
+            let (request, _) =
+                read_person_request_by_proposal_id(state, caller, &first_id(&outcome)?.to_string())
+                    .await?;
+            lorebay_core::PersonRequestWrite {
+                request,
+                removed: Vec::new(),
+            }
+        }
+    };
+    let mut body = value(WriteResult::done(result.request))?;
+    if !result.removed.is_empty() {
+        body["removed"] = json!(result.removed);
+    }
+    request_result(body, None)
+}
+
+pub(super) async fn take_back(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let space = arguments.id("space_id")?;
+    let entry = arguments.id("entry_id")?;
+    let input = lorebay_core::NotMeKnowledgeInput {
+        version: arguments
+            .optional_i64("version")
+            .ok_or_else(ToolError::internal)?,
+        confirm: arguments.optional_bool("confirm")?.unwrap_or(false),
+        quote: arguments.optional_string("quote"),
+    };
+    let call = arguments.write_call(
+        caller,
+        WriteOperation::NotMeKnowledge,
+        CallTarget::Space(&space),
+    );
+    let written = write_once(state, call, async |write| {
+        let target = lorebay_core::KnowledgeTarget::from_reference(entry.clone())?;
+        let result = lorebay_core::not_me_knowledge(write, caller, &space, target, input).await?;
+        let mut outcome = recorded(record_id(&result.entry.id)?);
+        outcome
+            .result_ids
+            .push(record_id(&result.request.details.id)?);
+        Ok::<_, ToolError>((result, outcome))
+    })
+    .await?;
+    let result = match written {
+        Written::First(result) => result,
+        Written::Repeated(outcome) => {
+            lorebay_core::read_knowledge_taken_back(
+                state,
+                caller,
+                &outcome.result_ids[0].to_string(),
+                &outcome.result_ids[1].to_string(),
+            )
+            .await?
+        }
+    };
+    request_result(WriteResult::done(result), None)
+}

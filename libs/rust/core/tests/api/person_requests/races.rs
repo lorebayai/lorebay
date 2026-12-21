@@ -646,7 +646,7 @@ fn mutate(
                     &caller,
                     SPACE,
                     &request.proposal_ids[0],
-                    submitted_hash(&request, 0),
+                    (submitted_hash(&request, 0), None),
                 )
                 .await
                 .map(|_| ()),
@@ -1151,7 +1151,7 @@ async fn concurrent_disjoint_approvals_rebase_and_refuse_the_old_hash() {
         let applying = tokio::spawn(async move {
             first_state
                 .run_write(async |write| {
-                    approve_person_request(write, &owner, SPACE, &first, first_hash).await
+                    approve_person_request(write, &owner, SPACE, &first, (first_hash, None)).await
                 })
                 .await
         });
@@ -1161,7 +1161,7 @@ async fn concurrent_disjoint_approvals_rebase_and_refuse_the_old_hash() {
         let deciding = tokio::spawn(async move {
             second_state
                 .run_write(async |write| {
-                    approve_person_request(write, &owner, SPACE, &second_id, old_hash).await
+                    approve_person_request(write, &owner, SPACE, &second_id, (old_hash, None)).await
                 })
                 .await
         });
@@ -1190,7 +1190,7 @@ async fn concurrent_disjoint_approvals_rebase_and_refuse_the_old_hash() {
                     &fixture.person,
                     SPACE,
                     &summary.proposal_ids[0],
-                    rebased.details.proposals[0].hash.clone(),
+                    (rebased.details.proposals[0].hash.clone(), None),
                 )
                 .await
             })
@@ -1443,7 +1443,17 @@ async fn member_order_subject(
             .await
             .unwrap();
         Some(
-            Uuid::parse_str(&current.details.resolution.unwrap().not_me.unwrap().decision).unwrap(),
+            Uuid::parse_str(
+                &current
+                    .details
+                    .resolution
+                    .unwrap()
+                    .not_me
+                    .unwrap()
+                    .decision
+                    .unwrap(),
+            )
+            .unwrap(),
         )
     } else {
         None

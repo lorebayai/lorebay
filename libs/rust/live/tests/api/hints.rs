@@ -60,6 +60,7 @@ async fn live_hint_consumer_publishes_kinds_to_related_scopes() -> Result<()> {
     );
     let mut events: Vec<_> = events.into_iter().chain(tenant_events).collect();
     add_deleted_tenant_event(&mut events, &mut expected);
+    add_taken_back_event(&mut events, &mut expected);
     db.database
         .write(async |tx| {
             let read = Parts::default();
@@ -444,4 +445,13 @@ fn task_consumer(bus: Arc<dyn LiveBus>) -> Arc<dyn ChangeConsumer> {
         bus,
         BTreeMap::from([("task.created".into(), vec![1])]),
     ))
+}
+
+fn add_taken_back_event(events: &mut Vec<Event>, expected: &mut BTreeMap<Scope, BTreeSet<String>>) {
+    let tenant = Uuid::now_v7();
+    events.push(event("knowledge.taken_back", Some(tenant), Utc::now()));
+    expected.insert(
+        Scope::Tenant { tenant_id: tenant },
+        ["knowledge".into(), "requests".into()].into(),
+    );
 }

@@ -108,6 +108,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::PassPersonRequest
         | WriteOperation::RefuseAgentFile
         | WriteOperation::RejectPersonRequest
+        | WriteOperation::DismissKnowledge
+        | WriteOperation::NotMeKnowledge
         | WriteOperation::NotMeRequest
         | WriteOperation::RemoveAgent
         | WriteOperation::RemoveMember

@@ -16,6 +16,10 @@ pub struct Model {
     pub space_id: Uuid,
     pub request_id: Uuid,
     pub proposal_id: Uuid,
+    #[sea_orm(unique_key = "space_request_relay_knowledge_id_version_key")]
+    pub knowledge_id: Option<Uuid>,
+    #[sea_orm(unique_key = "space_request_relay_knowledge_id_version_key")]
+    pub version: Option<i64>,
     #[sea_orm(column_type = "Text")]
     pub operation: String,
     pub person_id: Uuid,
@@ -50,6 +54,14 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(
+        belongs_to = "super::space_knowledge::Entity",
+        from = "(Column::TenantId, Column::KnowledgeId)",
+        to = "(super::space_knowledge::Column::TenantId, super::space_knowledge::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceKnowledge,
     #[sea_orm(
         belongs_to = "super::space_knowledge_proposal::Entity",
         from = "(Column::TenantId, Column::ProposalId)",
@@ -87,6 +99,12 @@ pub enum Relation {
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
+    }
+}
+
+impl Related<super::space_knowledge::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledge.def()
     }
 }
 

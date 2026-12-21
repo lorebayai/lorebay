@@ -25,12 +25,12 @@ const MAX_DIFF_EDIT_DISTANCE: usize = 2_000;
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct EntrySnapshot {
-    version: Option<i64>,
-    path: String,
-    display_name: Option<String>,
-    summary: Option<String>,
-    content: Option<String>,
-    rule: bool,
+    pub version: Option<i64>,
+    pub path: String,
+    pub display_name: Option<String>,
+    pub summary: Option<String>,
+    pub content: Option<String>,
+    pub rule: bool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -78,43 +78,16 @@ pub(super) async fn rebase_open_proposals(
     let repository = KnowledgeProposalRepository::builder()
         .connection(tx)
         .build();
-    for mut proposal in repository.pending_for_entry_locked(entry_id).await? {
-        if Some(proposal.id) == exclude
-            || proposal.action != "change"
-            || proposal.base_version != before.version
-            || proposal.base_path.as_ref() != Some(&before.path)
-            || proposal.base_display_name != before.display_name
-        {
+    for proposal in repository.pending_for_entry_locked(entry_id).await? {
+        if Some(proposal.id) == exclude {
             continue;
         }
-        if (after.path != before.path && proposal.new_path.is_some())
-            || (after.display_name != before.display_name
-                && (proposal.clear_display_name || proposal.new_display_name.is_some()))
-            || (after.summary != before.summary && proposal.new_summary.is_some())
-            || (after.rule != before.rule && proposal.new_rule.is_some())
-        {
-            continue;
+        if let Some(proposal) = rebased(proposal, before, after) {
+            // Each proposal has its own merged body and base.
+            repository
+                .update(proposal.into_active_model().reset_all())
+                .await?;
         }
-        if after.content != before.content
-            && let Some(body) = &proposal.new_content
-        {
-            let Some(merged) = merge_body_passages(
-                before.content.as_deref().unwrap_or_default(),
-                after.content.as_deref().unwrap_or_default(),
-                body,
-            )
-            .filter(|merged| merged.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS) else {
-                continue;
-            };
-            proposal.new_content = Some(merged);
-        }
-        proposal.base_version = after.version;
-        proposal.base_path = Some(after.path.clone());
-        proposal.base_display_name = after.display_name.clone();
-        // Each proposal may have a different merged body and base; one bulk assignment cannot express them.
-        repository
-            .update(proposal.into_active_model().reset_all())
-            .await?;
     }
     Ok(())
 }
@@ -337,4 +310,41 @@ pub(super) fn matching_lines(
     }
     matches.reverse();
     matches
+}
+
+pub(super) fn rebased(
+    mut proposal: proposal::Model,
+    before: &EntrySnapshot,
+    after: &EntrySnapshot,
+) -> Option<proposal::Model> {
+    if proposal.action != "change"
+        || proposal.base_version != before.version
+        || proposal.base_path.as_ref() != Some(&before.path)
+        || proposal.base_display_name != before.display_name
+    {
+        return None;
+    }
+    if (after.path != before.path && proposal.new_path.is_some())
+        || (after.display_name != before.display_name
+            && (proposal.clear_display_name || proposal.new_display_name.is_some()))
+        || (after.summary != before.summary && proposal.new_summary.is_some())
+        || (after.rule != before.rule && proposal.new_rule.is_some())
+    {
+        return None;
+    }
+    if after.content != before.content
+        && let Some(body) = &proposal.new_content
+    {
+        let merged = merge_body_passages(
+            before.content.as_deref().unwrap_or_default(),
+            after.content.as_deref().unwrap_or_default(),
+            body,
+        )
+        .filter(|merged| merged.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS)?;
+        proposal.new_content = Some(merged);
+    }
+    proposal.base_version = after.version;
+    proposal.base_path = Some(after.path.clone());
+    proposal.base_display_name = after.display_name.clone();
+    Some(proposal)
 }

@@ -553,6 +553,9 @@ async fn check_withdrawal_access(
     caller: &Caller,
     parent: &request::Model,
 ) -> Result<(), SpaceAccessError> {
+    if parent.reverses_decision.is_some() {
+        return Err(SpaceAccessError::PermissionRequired);
+    }
     if asking_join(caller, parent) {
         check_join_withdrawal_access(access, caller, parent).await?;
     } else if let Some(space) = parent.space_id {

@@ -164,6 +164,9 @@ pub(crate) struct DecisionRequest {
     #[serde(default)]
     #[schema(required = true)]
     hash: String,
+    #[serde(default)]
+    #[builder(default = None)]
+    quote: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -200,6 +203,7 @@ pub(crate) enum ApiPersonRequestAction {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ApiPersonRequestStatus {
     Approved,
+    Dismissed,
     Pending,
     Rejected,
     Resolved,
@@ -615,6 +619,7 @@ impl From<PersonRequestStatus> for ApiPersonRequestStatus {
     fn from(status: PersonRequestStatus) -> Self {
         match status {
             PersonRequestStatus::Approved => Self::Approved,
+            PersonRequestStatus::Dismissed => Self::Dismissed,
             PersonRequestStatus::Pending => Self::Pending,
             PersonRequestStatus::Rejected => Self::Rejected,
             PersonRequestStatus::Resolved => Self::Resolved,
@@ -1352,7 +1357,6 @@ pub(crate) async fn approve<S: WebApiState>(
     }
     let space = if key.is_some() {
         let space = read_space(state.library(), &caller, &path.space).await?;
-        caller.person()?;
         space.id
     } else {
         path.space.clone()
@@ -1372,14 +1376,17 @@ pub(crate) async fn approve<S: WebApiState>(
             &caller,
             &space,
             &path.proposal,
-            request.hash,
+            (request.hash, request.quote),
         )
         .await
         .map_err(ApiProblem::from)
         .map_err(ApproveExit::Problem)?
         {
-            ApprovePersonRequestOutcome::Done(request) => Ok((
-                request,
+            ApprovePersonRequestOutcome::Done { request, removed } => Ok((
+                PersonRequestWrite {
+                    request: *request,
+                    removed,
+                },
                 RecordedOutcome {
                     status: 200_u16,
                     result_ids: vec![
@@ -1426,10 +1433,10 @@ fn keyed_approve(
 async fn finish_approve<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
-    written: Result<Written<Box<PersonRequest>>, ApproveExit>,
+    written: Result<Written<PersonRequestWrite>, ApproveExit>,
 ) -> Result<Response, ApiProblem> {
-    let response: PersonRequestResponse = match written {
-        Ok(Written::First(request)) => (*request).try_into()?,
+    let response: DeclinedRequestResponse = match written {
+        Ok(Written::First(request)) => request.try_into()?,
         Ok(Written::Repeated(outcome)) => {
             let (request, _) = read_person_request_by_proposal_id(
                 state.library(),
@@ -1437,7 +1444,11 @@ async fn finish_approve<S: WebApiState>(
                 &outcome.result_ids[0].to_string(),
             )
             .await?;
-            request.try_into()?
+            PersonRequestWrite {
+                request,
+                removed: Vec::new(),
+            }
+            .try_into()?
         }
         Err(ApproveExit::Waiting(wait)) => {
             return Ok((
@@ -1448,7 +1459,7 @@ async fn finish_approve<S: WebApiState>(
         }
         Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
-    Ok((StatusCode::OK, Json(WriteResult::done(response))).into_response())
+    Ok((StatusCode::OK, Json(response)).into_response())
 }
 
 pub(crate) enum ApproveExit {
@@ -1538,6 +1549,97 @@ pub(crate) async fn decline<S: WebApiState>(
     let response = match write_once(state.library(), call, async |write| {
         let request =
             reject_person_request(write, &caller, &space, &path.proposal, rejection).await?;
+        let id = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
+        Ok::<_, ApiProblem>((
+            request,
+            RecordedOutcome::builder()
+                .status(200_u16)
+                .result_ids(vec![id])
+                .build(),
+        ))
+    })
+    .await?
+    {
+        Written::First(request) => request.try_into()?,
+        Written::Repeated(outcome) => {
+            let (request, _) = read_person_request_by_proposal_id(
+                state.library(),
+                &caller,
+                &outcome.result_ids[0].to_string(),
+            )
+            .await?;
+            DeclinedRequestResponse {
+                outcome: WriteOutcome::Done,
+                request: request.try_into()?,
+                removed: Vec::new(),
+            }
+        }
+    };
+    Ok(Json(response))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss",
+    operation_id = "dismiss_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("proposal" = String, Path, description = "The proposal UUID"),
+    ),
+    responses(
+        (status = 200, body = DeclinedRequestResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.proposal_changed; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn dismiss<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ProposalPath>,
+    key: Option<IdempotencyKey>,
+) -> Result<Json<DeclinedRequestResponse>, ApiProblem> {
+    caller.person()?;
+    let space = if key.is_some() {
+        let space = read_space(state.library(), &caller, &path.space).await?;
+        space.id
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss",
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, None::<&RejectRequest>)?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::DismissKnowledge,
+        target: CallTarget::Space(&space),
+    };
+    let response = match write_once(state.library(), call, async |write| {
+        let request =
+            lorebay_core::dismiss_person_request(write, &caller, &space, &path.proposal).await?;
         let id = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
         Ok::<_, ApiProblem>((
             request,
@@ -1897,6 +1999,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline",
             post(decline::<S>).fallback(static_method_refusal),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss",
+            post(dismiss::<S>).fallback(static_method_refusal),
         )
 }
 
