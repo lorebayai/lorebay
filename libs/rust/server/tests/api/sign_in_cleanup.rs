@@ -881,7 +881,8 @@ async fn set_table_time(
 
 async fn verify_after_sweep(auth: &AuthState, seed: &AgentRetentionSeed) -> Result<()> {
     let bearer = log_in(auth).await?;
-    timeout(Duration::from_secs(10), async {
+    // Another scenario's transaction on the shared Postgres server can hold back the audit projection.
+    timeout(Duration::from_secs(60), async {
         loop {
             let response = credential_request(
                 auth,

@@ -8,7 +8,7 @@ use crate::{RunningServer, TwoTenants};
 
 use super::mcp::{arguments, rpc, tool};
 use super::routes::{Target, problem, read};
-use super::{Ledger, WriteDriver, text};
+use super::{AUDIT_WAIT, Ledger, WriteDriver, text};
 
 const SPACE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
 
@@ -645,7 +645,7 @@ async fn snapshot(server: &RunningServer, target: &Target) -> Result<Vec<Value>>
 }
 
 async fn archived_audit_page(server: &RunningServer, target: &Target, path: &str) -> Result<Value> {
-    timeout(Duration::from_secs(10), async {
+    timeout(AUDIT_WAIT, async {
         loop {
             let page = read(server, path, &target.owner.browser).await?;
             // The archive event follows its cascade in the log consumed by the audit projection.

@@ -882,9 +882,10 @@ async fn previous_handler_version_takeover_preserves_export_for_current_consumer
     old_runner.stop().await;
 
     let resumed = fixture.run(current, wake, Utc::now()).await?;
+    // Another scenario's transaction on the shared Postgres server can hold back the audit projection.
     let found = timeout(
-        Duration::from_secs(5),
-        eventually(Duration::from_secs(5), async || {
+        Duration::from_secs(60),
+        eventually(Duration::from_secs(60), async || {
             tenant_audit_entries(fixture.database.connection(), tenant, 10)
                 .await
                 .is_ok_and(|entries| {

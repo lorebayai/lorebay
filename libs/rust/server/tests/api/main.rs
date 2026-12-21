@@ -13,7 +13,8 @@ use listeners::{configure, request, request_headers, serve};
 
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+// Startup migrates a fresh database on the Postgres server every scenario shares, slow on a loaded runner.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
 mod audit_events;
 mod auth_boundary;

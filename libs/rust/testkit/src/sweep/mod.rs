@@ -1,6 +1,7 @@
 //! Shared HTTP/MCP isolation scenarios, instantiated in a host's API suite.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use reqwest::{Method, StatusCode};
@@ -25,6 +26,10 @@ pub use archived::ArchivedWriteCase;
 pub use mcp::tool as call_isolation_tool;
 pub use routes::{problem as assert_isolation_problem, read as read_isolation_json};
 pub use writes::*;
+
+// The audit projection reads only the committed log prefix, which an open transaction anywhere on a
+// shared Postgres server holds back, such as another scenario's `DROP DATABASE`.
+const AUDIT_WAIT: Duration = Duration::from_secs(60);
 
 /// Only successful assertions enter this set; registrations are not executions.
 pub type Ledger = BTreeSet<String>;

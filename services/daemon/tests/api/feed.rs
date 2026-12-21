@@ -289,7 +289,8 @@ async fn await_unseen_task(
     halos: &str,
     task: &str,
 ) -> anyhow::Result<()> {
-    timeout(Duration::from_secs(10), async {
+    // Another scenario's transaction on the shared Postgres server can hold back catch-up projection.
+    timeout(Duration::from_secs(60), async {
         loop {
             let state: Value = internal_seen(server, browser, halos)
                 .await

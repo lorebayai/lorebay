@@ -543,7 +543,8 @@ async fn request_audit_keeps_decision_facts_and_omits_private_words() {
         200,
     )
     .await;
-    let page = timeout(Duration::from_secs(10), async {
+    // Another scenario's transaction on the shared Postgres server can hold back the audit projection.
+    let page = timeout(Duration::from_secs(60), async {
         loop {
             let page = json_get(world.internal, "/v1/namespaces/team/audit-events?kind=request.created&kind=request.resolved&kind=request.stale&kind=task.finished&limit=100", &world.alice).await;
             if page["items"].as_array().unwrap().len() == 7 { break page; }

@@ -9,9 +9,9 @@ use uuid::Uuid;
 
 use crate::{OrgHandle, PersonHandle, RunningServer, TokenHandle, TwoTenants};
 
-use super::Ledger;
 use super::routes::{Target, problem, provision_agent, read};
 use super::text;
+use super::{AUDIT_WAIT, Ledger};
 
 pub async fn run(
     server: &RunningServer,
@@ -494,7 +494,7 @@ async fn verify_shared_events(
         org.slug
     );
     let mut last_page = Value::Null;
-    let matched = timeout(Duration::from_secs(10), async {
+    let matched = timeout(AUDIT_WAIT, async {
         loop {
             let page = read(server, &audit_path, &fixture.alice.browser)
                 .await
