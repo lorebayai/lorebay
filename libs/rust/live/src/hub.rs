@@ -11,13 +11,15 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::presence::Announcements;
-use self::registry::Registry;
+use self::registry::{Registered, Registry};
 use self::worker::{Worker, wait_until};
+use crate::DisplayRevisions;
+use crate::revisions::poll;
 use crate::stream::{Mailbox, SWITCHER_LIMIT};
 use crate::{EndReason, LiveStream, PageScope, ScopeCheck, StreamPresence, StreamScopes};
 
 mod presence;
-mod registry;
+pub(crate) mod registry;
 mod worker;
 
 /// A process's registry of open streams by scope.
@@ -53,6 +55,22 @@ impl Hub {
         Ok(Self { state })
     }
 
+    /// Starts a hub that checks its streams' account revisions every five seconds.
+    pub async fn start_with_revisions(
+        bus: Arc<dyn LiveBus>,
+        wake: EventWake,
+        stop: CancellationToken,
+        revisions: Arc<dyn DisplayRevisions>,
+    ) -> Result<Self> {
+        let hub = Self::start(bus, wake, stop).await?;
+        tokio::spawn(poll(
+            Arc::downgrade(&hub.state),
+            hub.state.stop.clone(),
+            revisions,
+        ));
+        Ok(hub)
+    }
+
     /// Registers the page immediately. Tenant-owned scopes require a tenant ID.
     pub fn open(
         &self,
@@ -65,13 +83,16 @@ impl Hub {
         let view = scopes.live_view.filter(|_| {
             held.contains_key(&PageScope::LiveView) && scopes.presence == StreamPresence::Announced
         });
-        let mailbox = Arc::new(Mailbox::new(held.clone()));
+        let mailbox = Arc::new(Mailbox::new(held.clone(), scopes.initial_display_revision));
         self.state.edit(|registry| {
             registry.register(
                 id,
-                held,
-                view.as_ref().map(|view| view.object_id),
-                mailbox.clone(),
+                Registered {
+                    scopes: held.into_values().collect(),
+                    view: view.as_ref().map(|view| view.object_id),
+                    mailbox: mailbox.clone(),
+                    account: scopes.account_id,
+                },
             )
         });
         let lifetime = Lifetime {
@@ -169,14 +190,14 @@ impl Lifetime {
     }
 }
 
-struct State {
+pub(crate) struct State {
     bus: Arc<dyn LiveBus>,
     registry: Mutex<Registry>,
     stop: CancellationToken,
 }
 
 impl State {
-    fn edit<T>(&self, edit: impl FnOnce(&mut Registry) -> T) -> T {
+    pub(crate) fn edit<T>(&self, edit: impl FnOnce(&mut Registry) -> T) -> T {
         edit(&mut self.registry.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
@@ -246,7 +267,6 @@ async fn listen(
     wake: EventWake,
     stop: CancellationToken,
 ) {
-    // TODO(#423): read held display revisions and resync when they advance.
     loop {
         let next_expiry = state
             .upgrade()
@@ -275,7 +295,7 @@ async fn listen(
     }
 }
 
-fn wake_mailboxes(mailboxes: Vec<Arc<Mailbox>>) {
+pub(crate) fn wake_mailboxes(mailboxes: Vec<Arc<Mailbox>>) {
     // Reader wakers can reenter the Hub. Notify only after the registry edit ends.
     for mailbox in mailboxes {
         mailbox.wake();

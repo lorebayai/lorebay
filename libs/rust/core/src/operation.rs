@@ -215,6 +215,24 @@ impl Caller {
 pub type PersonIdentities = HashMap<Uuid, (Uuid, Option<OrgRole>)>;
 
 pub trait CallerResolver: Send + Sync {
+    /// Holds the display account live through the write. Hosts without account rows may use the default.
+    fn lock_display_account_in_transaction<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _account: Uuid,
+    ) -> BoxFuture<'a, InterfaceResult<Result<(), CallerError>>> {
+        Box::pin(async { Ok(Ok(())) })
+    }
+
+    /// Advances the display revision in the display-state write transaction.
+    fn raise_display_revision_in_transaction<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _account: Uuid,
+    ) -> BoxFuture<'a, InterfaceResult<Option<i64>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Supplies directory roles; without an override roles are null and role filters match no one.
     fn tenant_roles_select(&self, _tenant_id: Uuid) -> Option<SelectStatement> {
         None
@@ -423,6 +441,7 @@ pub struct LibraryState {
     database: Arc<dyn DatabaseTransactions>,
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
+    pub(crate) live_bus: Option<Arc<dyn crate::LiveBus>>,
     personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
     clock: Arc<dyn Clock>,
     rate_limits: Arc<dyn RateLimitStore>,
@@ -500,6 +519,7 @@ impl LibraryState {
             database: interfaces.database,
             entitlements: interfaces.entitlements,
             events: interfaces.events,
+            live_bus: interfaces.live_bus,
             personal_context_erasure: interfaces.personal_context_erasure,
         })
     }
@@ -578,6 +598,10 @@ impl LibraryState {
 
     pub(crate) fn read_time(&self) -> DateTime<Utc> {
         self.clock.now().into()
+    }
+
+    pub(crate) fn display_accounts(&self) -> &dyn CallerResolver {
+        self.caller.as_ref()
     }
 
     pub(crate) fn as_of_key(&self) -> [u8; 32] {
@@ -1163,6 +1187,8 @@ pub struct LibraryInterfaces {
     pub entitlements: Arc<dyn Entitlements>,
     #[builder(default = EventLog::new(Vec::new(), EventWake::default()))]
     pub events: EventLog,
+    #[builder(default = None, setter(strip_option))]
+    pub live_bus: Option<Arc<dyn crate::LiveBus>>,
     #[builder(default = None, setter(strip_option))]
     pub personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
 }
@@ -1787,7 +1813,7 @@ impl Write<'_> {
         Ok(allowed)
     }
 
-    async fn allow_write(
+    pub(crate) async fn allow_write(
         &self,
         caller: &Caller,
         operation: WriteOperation,
@@ -2522,6 +2548,7 @@ pub enum WriteOperation {
     JoinSpaceAsOwner,
     LinkFile,
     MarkInboxRead,
+    MarkSeen,
     MarkUnusedAgentSignIn,
     MovePin,
     NotMeRequest,

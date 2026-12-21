@@ -5,7 +5,7 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{Identity, MCP_SURFACE, caller_resolver};
 use lorebay_core::{
     CallerPolicy, ChangeConsumer, Entitlements, EventLog, EventWake, LibraryInterfaces,
-    LibrarySettings, LibraryState, PersonalContextJournal,
+    LibrarySettings, LibraryState, LiveBus, PersonalContextJournal,
 };
 use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
@@ -64,6 +64,11 @@ pub(crate) fn library_state(
                     .context("missing change consumers")?,
                 parts.get::<EventWake>().context("missing EventWake")?,
             ))
+            .live_bus(
+                parts
+                    .get::<Arc<dyn LiveBus>>()
+                    .context("missing live bus")?,
+            )
             .personal_context_erasure(Arc::new(PersonalContextErasure {
                 blobs: parts
                     .get::<Arc<dyn BlobStore>>()

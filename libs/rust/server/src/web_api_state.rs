@@ -1,10 +1,11 @@
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{WEB_API_SURFACE, caller_resolver};
-use lorebay_core::{CallerResolver, FileStreams, LibraryState};
+use lorebay_core::{CallerResolver, FileStreams, LibraryState, LiveBus};
 use lorebay_types::Parts;
 use lorebay_web_api::{UploadSlots, WebApiState};
 
@@ -15,6 +16,7 @@ pub(crate) struct WebApiParts {
     library: LibraryState,
     database: lorebay_database::Database,
     caller: Arc<dyn CallerResolver>,
+    live_bus: Arc<dyn LiveBus>,
     streams: FileStreams,
     slots: Arc<UploadSlots>,
     clock: Arc<dyn lorebay_types::Clock>,
@@ -30,6 +32,9 @@ impl WebApiParts {
             library: parts
                 .get::<LibraryState>()
                 .context("missing LibraryState")?,
+            live_bus: parts
+                .get::<Arc<dyn LiveBus>>()
+                .context("missing live bus")?,
             caller: caller_resolver(parts, WEB_API_SURFACE)?,
             streams: parts.get::<FileStreams>().context("missing FileStreams")?,
             slots: Arc::new(UploadSlots::default()),
@@ -54,6 +59,15 @@ impl fmt::Debug for WebApiParts {
 impl WebApiState for AppState {
     fn library(&self) -> &LibraryState {
         &self.web_api.library
+    }
+
+    fn drain_live_bus(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {
+            let web = &self.web_api;
+            if let Err(error) = web.live_bus.drain(&web.database, Duration::ZERO).await {
+                tracing::warn!(%error, "Could not drain committed display hints");
+            }
+        })
     }
 
     fn live_agent_tools(

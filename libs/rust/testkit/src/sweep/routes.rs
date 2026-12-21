@@ -14,6 +14,11 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/namespaces/{namespace}/changes"),
     ("GET", "/v1/namespaces/{namespace}/feed"),
     ("GET", "/v1/namespaces/{namespace}/since-you-looked"),
+    ("POST", "/v1/namespaces/{namespace}/mark-seen"),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/mark-seen",
+    ),
     ("POST", "/v1/namespaces/{namespace}/exports"),
     ("GET", "/v1/namespaces/{namespace}/exports"),
     ("GET", "/v1/namespaces/{namespace}/exports/{export}"),
@@ -678,6 +683,8 @@ fn namespace_payload(
         request.json(&json!({"reviewer": target.person_id}))
     } else if template.ends_with("/verify") {
         request.json(&json!({"pass":true,"note":"foreign verify"}))
+    } else if template.ends_with("/mark-seen") {
+        request.json(&json!({"mark":{"kind":"records","records":[target.task["task_id"]]}}))
     } else if template.ends_with("/inbox/mark-read") {
         request.json(&json!({"update":"up_7k2m","read":true}))
     } else if *method == Method::POST && template.ends_with("/pins") {
@@ -951,7 +958,7 @@ fn namespace_problem(
     if public && (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read")) {
         return Some((StatusCode::NOT_FOUND, "not_found.generic"));
     }
-    if template.ends_with("/since-you-looked") {
+    if template.ends_with("/since-you-looked") || template.ends_with("/mark-seen") {
         return match (public, seen_released, kind) {
             (true, _, _) => Some((StatusCode::NOT_FOUND, "not_found.generic")),
             (_, false, _) => Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")),

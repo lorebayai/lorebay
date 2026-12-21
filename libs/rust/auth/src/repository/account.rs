@@ -156,16 +156,18 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn raise_display_revision(&self, id: Uuid) -> Result<(), DbErr> {
-        Entity::update_many()
+    pub async fn raise_display_revision(&self, id: Uuid) -> Result<Option<i64>, DbErr> {
+        Ok(Entity::update_many()
             .col_expr(
                 Column::DisplayRevision,
                 Expr::col(Column::DisplayRevision).add(1),
             )
             .filter(Column::Id.eq(id))
-            .exec(self.connection)
-            .await?;
-        Ok(())
+            .exec_with_returning(self.connection)
+            .await?
+            .into_iter()
+            .next()
+            .map(|account| account.display_revision))
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {

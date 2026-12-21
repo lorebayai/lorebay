@@ -119,7 +119,11 @@ pub(crate) fn merge_hints(hints: impl IntoIterator<Item = Hint>) -> Vec<Hint> {
     }
     by_scope
         .into_iter()
-        .map(|(scope, kinds)| Hint::builder().scope(scope).kinds(kinds).build())
+        .map(|(scope, kinds)| {
+            let mut hint = Hint::builder().scope(scope).kinds(kinds).build();
+            let revision = hint.take_display_revision();
+            hint.with_display_revision(revision)
+        })
         .collect()
 }
 

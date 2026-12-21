@@ -236,6 +236,7 @@ pub(crate) async fn list<S: WebApiState>(
 pub(crate) fn feed_problem(error: FeedError) -> ApiProblem {
     match error {
         FeedError::BrowserOnly(detail) => ApiProblem::new(CALLER_BROWSER_ONLY, detail),
+        FeedError::Timeout => lorebay_http::server_timeout().into(),
         FeedError::SeenStateUnsupported => lorebay_http::feature_unsupported("seen_state").into(),
         FeedError::PersonOnly(_) => {
             let mut problem = CallerError::PersonRequired.problem();

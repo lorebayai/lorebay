@@ -1797,6 +1797,8 @@ get /v1/namespaces/{namespace}/inbox/counts web_api,inbox internal-only
 post /v1/namespaces/{namespace}/inbox/mark-read web_api,inbox internal-only
 get /v1/namespaces/{namespace}/inbox/{update} web_api,inbox public
 get /v1/namespaces/{namespace}/since-you-looked web_api,seen_state internal-only
+post /v1/namespaces/{namespace}/mark-seen web_api,seen_state internal-only
+post /v1/namespaces/{namespace}/spaces/{space}/mark-seen web_api,seen_state internal-only
 get /v1/namespaces/{namespace}/links/{token} web_api,short_links public
 get /v1/namespaces/{namespace}/people web_api public
 post /v1/namespaces/{namespace}/people web_api internal

@@ -18,7 +18,9 @@ use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::tombstones::{TombstoneStamp, erase_key, lock_order, record_tombstone};
+use super::tombstones::{
+    TombstoneStamp, erase_key, lock_erasure_scopes, lock_order, record_tombstone,
+};
 use super::{database_error, database_time, scope_kind};
 use crate::entity::{
     erasure_entries as entries, erasure_journal_mark as marks, erasure_tombstones as tombstones,
@@ -550,6 +552,7 @@ async fn apply_entry(
         }
         replay_part(tx, registry, name, part).await?;
     }
+    lock_erasure_scopes(tx, erasures.iter().map(|(_, erasure)| erasure.scope), false).await?;
     // Each tombstone locks its key root to leaf before recording the dependent purge row.
     for (id, erasure) in erasures {
         if erasure.scope.kind != ScopeKind::PersonalContext {

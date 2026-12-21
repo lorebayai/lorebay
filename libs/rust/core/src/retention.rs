@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_database::RetentionRule;
@@ -16,7 +18,18 @@ const EXPORT_RETENTION_LEASE: LeaseKey = LeaseKey::new(20);
 
 /// Core's export retention runs in its own job so it can retire a build with its index.
 pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
-    Vec::new()
+    vec![
+        RetentionRule::builder()
+            .table("seen_change")
+            .age_column("event_time")
+            .window(Duration::from_secs(14 * 24 * 60 * 60))
+            .build(),
+        RetentionRule::builder()
+            .table("last_look")
+            .age_column("looked_at")
+            .window(Duration::from_secs(14 * 24 * 60 * 60))
+            .build(),
+    ]
 }
 
 pub(crate) struct ExportRetentionJob;

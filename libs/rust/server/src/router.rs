@@ -141,6 +141,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "feed",
     "inbox",
     "links",
+    "mark-seen",
     "people",
     "preview-grants",
     "requests",
@@ -359,6 +360,14 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             .route(
                 "/namespaces/{namespace}/since-you-looked",
                 any(fallback::not_found),
+            )
+            .route(
+                "/namespaces/{namespace}/mark-seen",
+                any(fallback::not_found),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/mark-seen",
+                any(fallback::not_found),
             );
     }
     v1
@@ -493,10 +502,15 @@ fn private_headers(router: Router) -> Router {
 async fn private_route_headers(request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let mut segments = path.rsplit('/');
-    let seen_state = matches!(
-        (segments.next(), segments.nth(1), segments.next()),
-        (Some("since-you-looked"), Some("namespaces"), Some("v1"))
-    );
+    let seen_state = match (segments.next(), segments.nth(1)) {
+        (Some("mark-seen" | "since-you-looked"), Some("namespaces")) => {
+            segments.next() == Some("v1")
+        }
+        (Some("mark-seen"), Some("spaces")) => {
+            segments.nth(1) == Some("namespaces") && segments.next() == Some("v1")
+        }
+        _ => false,
+    };
     let private = seen_state || path.split('/').any(|segment| segment == "personal-context");
     let mut response = next.run(request).await;
     if private {

@@ -164,9 +164,13 @@ const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
             ("card", &[InstanceNumber, CardId, EventTime, ChangeId]),
             (
                 "object",
-                &[InstanceNumber, TenantId, ObjectKind, ObjectId, EventTime],
+                &[InstanceNumber, TenantId, SpaceId, ObjectId, EventTime],
             ),
-            ("request", &[InstanceNumber, TenantId, RequestId]),
+            (
+                "task",
+                &[InstanceNumber, TenantId, SpaceId, TaskId, EventTime],
+            ),
+            ("request", &[InstanceNumber, TenantId, RequestId, EventTime]),
             ("record", &[RecordId, InstanceNumber, ChangeId]),
             ("outermost", &[OutermostId, InstanceNumber, ChangeId]),
             ("version", &[VersionId, InstanceNumber, ChangeId]),

@@ -1,5 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::pin::{Pin, pin};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc as sync_channel};
 use std::task::{Context as PollContext, Poll};
 use std::thread;
@@ -18,18 +19,86 @@ use lorebay_core::{
 };
 use lorebay_database::Database;
 use lorebay_live::{
-    EndReason, Frame, Hub, InProcessLiveBus, LiveStream, LiveViewScope, PageScope, QUEUE_LIMIT,
-    ScopeCheck, StreamPresence, StreamScopes,
+    DisplayRevisions, EndReason, Frame, Hub, InProcessLiveBus, LiveStream, LiveViewScope,
+    PageScope, QUEUE_LIMIT, ScopeCheck, StreamPresence, StreamScopes,
 };
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 use tokio::task::yield_now;
 use tokio::time::{Instant, advance, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::helpers::{AllowAll, WAIT, message, next_frame, sse_event, sse_frame};
+
+#[tokio::test(start_paused = true)]
+async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() -> Result<()> {
+    let bus = Arc::new(SignalBus::new());
+    let revisions = Arc::new(TestRevisions {
+        value: AtomicI64::new(8),
+        polled: Notify::new(),
+    });
+    let stop = CancellationToken::new();
+    let hub = Hub::start_with_revisions(
+        bus.clone(),
+        EventWake::default(),
+        stop.clone(),
+        revisions.clone(),
+    )
+    .await?;
+    let account = Uuid::now_v7();
+    let scopes = StreamScopes::builder()
+        .account_id(account)
+        .initial_display_revision(8)
+        .build();
+    let mut existing = hub.open(scopes, Arc::new(AllowAll), expiry());
+    revisions.value.store(9, Ordering::Release);
+    let delivered = hint(
+        Scope::Account {
+            account_id: account,
+        },
+        "display",
+    )
+    .with_display_revision(Some(9));
+    bus.send(LiveMessage::Hints(vec![delivered]))?;
+    assert_eq!(
+        next_frame(&mut existing).await,
+        Frame::Hints(vec![named(PageScope::Person, "display")])
+    );
+    advance(Duration::from_secs(5)).await;
+    revisions.polled.notified().await;
+    assert!(existing.next().now_or_never().is_none());
+
+    revisions.value.store(10, Ordering::Release);
+    let scopes = StreamScopes::builder()
+        .account_id(account)
+        .initial_display_revision(10)
+        .build();
+    let mut fresh = hub.open(scopes, Arc::new(AllowAll), expiry());
+    let connected = Instant::now();
+    assert_eq!(
+        next_frame(&mut existing).await,
+        Frame::Resync(Some(vec![PageScope::Person]))
+    );
+    assert_timer(connected, Duration::from_secs(5));
+    assert!(fresh.next().now_or_never().is_none());
+    stop.cancel();
+    Ok(())
+}
+
+struct TestRevisions {
+    value: AtomicI64,
+    polled: Notify,
+}
+
+impl DisplayRevisions for TestRevisions {
+    fn read<'a>(&'a self, accounts: &'a [Uuid]) -> BoxFuture<'a, Result<HashMap<Uuid, i64>>> {
+        let revision = self.value.load(Ordering::Acquire);
+        self.polled.notify_one();
+        ready(Ok(accounts.iter().map(|&id| (id, revision)).collect())).boxed()
+    }
+}
 
 #[tokio::test(start_paused = true)]
 async fn stream_rechecks_access_and_drops_scopes_in_switcher_order() -> Result<()> {

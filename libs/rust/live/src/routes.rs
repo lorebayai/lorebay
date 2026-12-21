@@ -195,8 +195,13 @@ async fn watch(
         })
         .transpose()?;
     let ends_at = stream_expiry(&auth, person.expires_at);
+    let account = parse_id(&person.account_id)?;
+    let revisions = lorebay_auth::display_revisions_in(auth.database.connection(), &[account])
+        .await
+        .map_err(|error| internal(&error, "read display revision"))?;
     let scopes = StreamScopes::builder()
-        .account_id(parse_id(&person.account_id)?)
+        .account_id(account)
+        .initial_display_revision(revisions.get(&account).copied().unwrap_or_default())
         .tenant_id(Some(parse_id(&person.tenant_id)?))
         .space_id(open.space_id)
         .live_view(view)

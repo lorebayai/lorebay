@@ -7,7 +7,7 @@ use anyhow::{Context, Error, Result};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Backend, RetentionChild, RetentionRule, WRITE_BOUND, WriteError};
-use lorebay_types::{Clock, retention_cutoff_millis};
+use lorebay_types::Clock;
 use sea_orm::sea_query::{
     Alias, Asterisk, Condition, Expr, ExprTrait, Func, JoinType, LockBehavior, LockType, Order,
     Query, SelectStatement,
@@ -92,9 +92,10 @@ async fn sweep(context: &JobContext, rules: &[RetentionRule], clock: &dyn Clock)
 }
 
 async fn sweep_rule(context: &JobContext, rule: &RetentionRule, clock: &dyn Clock) -> Result<()> {
-    let cutoff_ms = retention_cutoff_millis(clock.now(), rule.window)
-        .context("retention cutoff is outside the timestamp range")?;
-    let cutoff = DateTime::from_timestamp_millis(cutoff_ms)
+    let cutoff = clock
+        .now()
+        .checked_sub(rule.window)
+        .map(DateTime::<Utc>::from)
         .context("retention cutoff is outside the timestamp range")?;
     for target in validate_targets(context, rule, cutoff).await? {
         delete_batches(context, rule, target, cutoff).await?;

@@ -483,6 +483,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::JoinSpaceAsOwner => "JoinSpaceAsOwner",
         WriteOperation::LinkFile => "LinkFile",
         WriteOperation::MarkInboxRead => "MarkInboxRead",
+        WriteOperation::MarkSeen => "MarkSeen",
         WriteOperation::MarkUnusedAgentSignIn => "MarkUnusedAgentSignIn",
         WriteOperation::OkAgent => "OkAgent",
         WriteOperation::WithdrawPersonRequest => "WithdrawPersonRequest",
@@ -587,7 +588,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::JoinSpace => None,
         WriteOperation::JoinSpaceAsOwner => None,
         WriteOperation::LinkFile => Some(FILE_LINKED),
-        WriteOperation::MarkInboxRead => None,
+        WriteOperation::MarkInboxRead | WriteOperation::MarkSeen => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {
@@ -761,6 +762,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::JoinSpaceAsOwner
         | WriteOperation::LinkFile
         | WriteOperation::MarkInboxRead
+        | WriteOperation::MarkSeen
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext

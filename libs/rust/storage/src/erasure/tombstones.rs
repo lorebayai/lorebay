@@ -6,7 +6,8 @@ use lorebay_database::Database;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, OnConflict, Query, SelectStatement};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set, Statement,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -57,6 +58,7 @@ pub async fn erase<C: ConnectionTrait>(
     check_entry_size(tx, entry_id, now, erasures).await?;
     let mut ordered: Vec<_> = erasures.iter().collect();
     ordered.sort_by_key(|erasure| (lock_order(erasure.scope.kind), erasure.scope.id));
+    lock_erasure_scopes(tx, ordered.iter().map(|erasure| erasure.scope), false).await?;
     let mut ids = BTreeMap::new();
     // Erased keys lock root to leaf, matching publishers; private scopes hold no key row.
     for erasure in ordered {
@@ -97,6 +99,50 @@ pub async fn erase<C: ConnectionTrait>(
             })
             .collect::<Result<_, _>>()?,
     })
+}
+
+/// Holds the named scopes against new tombstones until this write commits.
+pub async fn guard_tombstones(
+    tx: &DatabaseTransaction,
+    scopes: impl IntoIterator<Item = Scope>,
+) -> Result<(), StorageError> {
+    lock_erasure_scopes(tx, scopes, true).await
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The query builder cannot bind a PostgreSQL array to unnest."
+)]
+pub(super) async fn lock_erasure_scopes<C: ConnectionTrait>(
+    tx: &C,
+    scopes: impl IntoIterator<Item = Scope>,
+    shared: bool,
+) -> Result<(), StorageError> {
+    if tx.get_database_backend() != DbBackend::Postgres {
+        return Ok(());
+    }
+    let names = scopes
+        .into_iter()
+        .map(|scope| format!("erasure/{}/{}", scope.kind.as_str(), scope.id))
+        .collect::<Vec<_>>();
+    let lock = if shared {
+        "pg_advisory_xact_lock_shared"
+    } else {
+        "pg_advisory_xact_lock"
+    };
+    // Lock even scopes without a key row. Sort the lock keys themselves, including collisions.
+    let sql = format!(
+        "SELECT {lock}(key) FROM (SELECT DISTINCT hashtextextended(name, 0) AS key \
+         FROM unnest($1::text[]) AS name ORDER BY key) AS keys"
+    );
+    tx.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        sql,
+        [names.into()],
+    ))
+    .await
+    .map_err(database_error)?;
+    Ok(())
 }
 
 /// Before saving and `take_bytes`, locks chain keys root to leaf; SQLite callers use an immediate write.

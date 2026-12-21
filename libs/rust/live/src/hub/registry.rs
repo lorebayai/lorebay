@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -7,11 +7,10 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::presence::Viewers;
-use crate::PageScope;
 use crate::stream::{Mailbox, Queue};
 
 #[derive(Default)]
-pub(super) struct Registry {
+pub(crate) struct Registry {
     by_scope: HashMap<Scope, BTreeSet<Uuid>>,
     by_view: HashMap<Uuid, BTreeSet<Uuid>>,
     streams: HashMap<Uuid, Registered>,
@@ -51,28 +50,37 @@ impl Registry {
         }
     }
 
-    pub(super) fn register(
-        &mut self,
-        id: Uuid,
-        scopes: BTreeMap<PageScope, Scope>,
-        view: Option<Uuid>,
-        mailbox: Arc<Mailbox>,
-    ) {
-        let scopes = scopes.into_values().collect::<BTreeSet<_>>();
-        for scope in &scopes {
+    pub(super) fn register(&mut self, id: Uuid, stream: Registered) {
+        for scope in &stream.scopes {
             self.by_scope.entry(*scope).or_default().insert(id);
         }
-        if let Some(view) = view {
+        if let Some(view) = stream.view {
             self.by_view.entry(view).or_default().insert(id);
         }
-        self.streams.insert(
-            id,
-            Registered {
-                mailbox,
-                scopes,
-                view,
-            },
-        );
+        self.streams.insert(id, stream);
+    }
+
+    pub(crate) fn accounts(&self) -> Vec<Uuid> {
+        self.by_scope
+            .keys()
+            .filter_map(|scope| match scope {
+                Scope::Account { account_id } => Some(*account_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn advance(&self, revisions: &HashMap<Uuid, i64>) -> Vec<Arc<Mailbox>> {
+        self.streams
+            .values()
+            .filter_map(|stream| {
+                let &revision = revisions.get(&stream.account)?;
+                let changed = stream
+                    .mailbox
+                    .edit(|queue| queue.recover_display_revision(revision));
+                changed.then(|| stream.mailbox.clone())
+            })
+            .collect()
     }
 
     fn hear(&mut self, presence: Presence) -> Vec<Arc<Mailbox>> {
@@ -132,10 +140,11 @@ impl Registry {
     }
 }
 
-struct Registered {
-    mailbox: Arc<Mailbox>,
-    scopes: BTreeSet<Scope>,
-    view: Option<Uuid>,
+pub(super) struct Registered {
+    pub(super) mailbox: Arc<Mailbox>,
+    pub(super) scopes: BTreeSet<Scope>,
+    pub(super) view: Option<Uuid>,
+    pub(super) account: Uuid,
 }
 
 fn unindex<K: Eq + Hash + Copy>(index: &mut HashMap<K, BTreeSet<Uuid>>, key: K, id: Uuid) {

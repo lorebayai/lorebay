@@ -3,7 +3,9 @@ use std::fmt::{self, Debug, Formatter};
 
 use lorebay_core::{OrgRole, PersonIdentities};
 use lorebay_types::Secret;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -90,16 +92,37 @@ pub async fn lock_notification_account_in(
     live_account_status(tx, account).await
 }
 
-/// Bumps the account's Inbox display revision inside an open write transaction.
+/// Bumps the account's display revision inside an open write transaction.
 pub async fn raise_display_revision_in(
     tx: &DatabaseTransaction,
     account_id: Uuid,
-) -> Result<(), DbErr> {
+) -> Result<Option<i64>, DbErr> {
     AccountRepository::builder()
         .connection(tx)
         .build()
         .raise_display_revision(account_id)
         .await
+}
+
+/// Reads display revisions for existing accounts by ID.
+pub async fn display_revisions_in(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, i64>, DbErr> {
+    use account::Column as C;
+    let mut revisions = HashMap::new();
+    for batch in ids.chunks(READ_BATCH) {
+        revisions.extend(
+            account::Entity::find()
+                .select_only()
+                .columns([C::Id, C::DisplayRevision])
+                .filter(C::Id.is_in(batch.iter().copied()))
+                .into_tuple::<(Uuid, i64)>()
+                .all(connection)
+                .await?,
+        );
+    }
+    Ok(revisions)
 }
 
 /// Reads a single account's live status and time zone without row locks (safe in read transactions).
