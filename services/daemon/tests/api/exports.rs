@@ -1,5 +1,5 @@
 use std::io::{Cursor, Read};
-use std::slice;
+use std::slice::from_ref;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{Method, RequestBuilder, StatusCode};
@@ -24,6 +24,7 @@ use super::tasks::helpers::{SPACE, append, create, space_member};
 const KNOWLEDGE: &str = "# Release notes\n\nRecord the verified choices.\n";
 const CONTEXT: &str = "Only in my context";
 const PROPOSAL: &str = "Only in the proposal";
+const REMOVED_COMMENT_TEXT: &str = "The previous estimate was obsolete.";
 const PART: usize = 8 * 1024 * 1024;
 
 #[tokio::test]
@@ -723,14 +724,9 @@ async fn create_export_includes_record_comments() {
     let (knowledge, task, file) = seed_export(&server, &owner, &agent, b"Release report").await;
     let history = seed_comment_history(&server, &owner, &knowledge).await;
     let space = namespace_space_path(SPACE);
-    let task_path = format!("{space}/tasks/{}", task["key"].as_str().unwrap());
-    let result_comment = add(
-        &server,
-        &owner,
-        &format!("{task_path}/comments"),
-        json!({"body":"Verified."}),
-    )
-    .await;
+    let task_path = format!("{space}/tasks/{}/comments", task["key"].as_str().unwrap());
+    let (result_comments, removed_mention) =
+        seed_result_comments(&server, &owner, &task_path).await;
     let file_path = format!("{space}/files/{}/comments", file["key"].as_str().unwrap());
     let file_comment = add(
         &server,
@@ -744,8 +740,8 @@ async fn create_export_includes_record_comments() {
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let expected = [
         ("entries", history.as_slice()),
-        ("tasks", slice::from_ref(&result_comment)),
-        ("files", slice::from_ref(&file_comment)),
+        ("tasks", result_comments.as_slice()),
+        ("files", from_ref(&file_comment)),
     ];
     for (body, prefix) in [(json!({"space":SPACE}), ""), (json!({"org":true}), "team/")] {
         let path = start_keyed_export(&server, &browser, body).await;
@@ -759,9 +755,44 @@ async fn create_export_includes_record_comments() {
             .bytes()
             .await
             .unwrap();
-        assert_export_comments(&bytes, prefix, &expected);
+        assert_export_comments(&bytes, prefix, &expected, &removed_mention);
     }
     server.stop().await;
+}
+
+async fn seed_result_comments(server: &Server, owner: &Value, path: &str) -> ([Value; 3], String) {
+    let starter = add(server, owner, path, json!({"body":"Review the result."})).await;
+    let bob = login(server, "bob").await;
+    let original = add(
+        server,
+        &bob,
+        path,
+        json!({"body":format!("@alice {REMOVED_COMMENT_TEXT}"),"reply_to":starter["number"]}),
+    )
+    .await;
+    let reply = add(
+        server,
+        owner,
+        path,
+        json!({"body":"Verified.","reply_to":original["number"]}),
+    )
+    .await;
+    let removed = record(
+        server,
+        owner,
+        (
+            Method::DELETE,
+            &format!("{path}/{}/text", original["number"]),
+        ),
+        json!({"confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+    let mention = original["mentions"][0]["id"].as_str().unwrap();
+    (
+        [starter, removed["comment"].clone(), reply],
+        format!("@{{person:{mention}}}"),
+    )
 }
 
 async fn seed_comment_history(server: &Server, owner: &Value, knowledge: &Value) -> [Value; 2] {
@@ -843,8 +874,14 @@ async fn seed_excluded_comments(server: &Server, owner: &Value, agent: &Value) {
     .await;
 }
 
-fn assert_export_comments(bytes: &[u8], prefix: &str, expected: &[(&str, &[Value])]) {
+fn assert_export_comments(
+    bytes: &[u8],
+    prefix: &str,
+    expected: &[(&str, &[Value])],
+    removed_mention: &str,
+) {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    assert_removed_comment_text_excluded(&mut zip, removed_mention);
     let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
     let spaces = manifest["spaces"].as_array().unwrap();
     let space = spaces.iter().find(|space| space["slug"] == SPACE).unwrap();
@@ -886,6 +923,11 @@ fn assert_export_comments(bytes: &[u8], prefix: &str, expected: &[(&str, &[Value
             .cloned()
             .map(|mut comment| {
                 comment.as_object_mut().unwrap().remove("mentions");
+                for field in ["removed_by", "removed_at"] {
+                    if comment[field] == Value::Null {
+                        comment.as_object_mut().unwrap().remove(field);
+                    }
+                }
                 comment["version"]
                     .as_object_mut()
                     .unwrap()
@@ -896,5 +938,23 @@ fn assert_export_comments(bytes: &[u8], prefix: &str, expected: &[(&str, &[Value
             .collect();
         let document: Value = serde_json::from_slice(&entry(&mut zip, &path)).unwrap();
         assert_eq!(document, json!({"record":record,"comments":comments}));
+    }
+}
+
+fn assert_removed_comment_text_excluded(zip: &mut ZipArchive<Cursor<&[u8]>>, mention: &str) {
+    for index in 0..zip.len() {
+        let mut file = zip.by_index(index).unwrap();
+        let mut data = Vec::new();
+        file.read_to_end(&mut data).unwrap();
+        let name = file.name().unwrap();
+        for removed in [REMOVED_COMMENT_TEXT, mention] {
+            assert!(
+                !name.contains(removed)
+                    && !data
+                        .windows(removed.len())
+                        .any(|window| window == removed.as_bytes()),
+                "Removed text must stay out of the archive"
+            );
+        }
     }
 }

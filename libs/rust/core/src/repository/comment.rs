@@ -161,7 +161,7 @@ impl<C: ConnectionTrait> CommentRepository<'_, C> {
         record_ids: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
         let query = in_space(tenant_id, space_id, kind)
-            .filter(Column::State.eq("live"))
+            .filter(Column::State.is_in(["live", "text_removed"]))
             .order_by_asc(Column::RecordId)
             .order_by_asc(Column::Number);
         let mut rows = Vec::new();

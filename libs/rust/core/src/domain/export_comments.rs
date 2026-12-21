@@ -54,6 +54,10 @@ pub(super) struct ExportedComment {
     body: Option<String>,
     created_at: ApiTime,
     edited_at: Option<ApiTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    removed_by: Option<PersonRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    removed_at: Option<ApiTime>,
 }
 
 pub(super) async fn read_record_comments(
@@ -133,7 +137,8 @@ async fn read_kind<'a>(
             &tenant_id.to_string(),
             &rows
                 .iter()
-                .map(|row| row.author_id.to_string())
+                .flat_map(|row| [Some(row.author_id), row.removed_by].into_iter().flatten())
+                .map(|id| id.to_string())
                 .collect::<Vec<_>>(),
         )
         .await?
@@ -263,9 +268,11 @@ async fn retain_visible(
         !erased.contains(&tenant)
             && !erased.contains(&space)
             && comment_scopes(kind, row).all(|scope| {
-                let checks_removal = scope.id == row.id
-                    || (kind == "file"
-                        && matches!(scope.kind, ScopeKind::File | ScopeKind::Version));
+                let checks_removal = match scope.kind {
+                    ScopeKind::Record => scope.id == row.id && row.state == "live",
+                    ScopeKind::File | ScopeKind::Version => kind == "file",
+                    _ => false,
+                };
                 !erased.contains(&scope) && !(checks_removal && removed.contains(&scope))
             })
     });
@@ -301,6 +308,7 @@ fn export_comment(
     starters: &HashMap<Uuid, i64>,
     people: &HashMap<Uuid, String>,
 ) -> ExportedComment {
+    let live = row.state == "live";
     ExportedComment {
         id: row.id,
         number: row.number,
@@ -310,16 +318,26 @@ fn export_comment(
             .version_id
             .zip(row.version_number)
             .map(|(id, number)| ExportCommentVersion { id, number }),
-        author: PersonRef {
-            id: row.author_id,
-            name: people
-                .get(&row.author_id)
-                .cloned()
-                .unwrap_or_else(|| "a former member".to_owned()),
+        author: export_person(row.author_id, people),
+        state: if live {
+            CommentState::Live
+        } else {
+            CommentState::TextRemoved
         },
-        state: CommentState::Live,
-        body: row.body,
+        body: if live { row.body } else { None },
         created_at: ApiTime(row.created_at.with_timezone(&Utc)),
         edited_at: row.edited_at.map(|time| ApiTime(time.with_timezone(&Utc))),
+        removed_by: row.removed_by.map(|id| export_person(id, people)),
+        removed_at: row.removed_at.map(|time| ApiTime(time.with_timezone(&Utc))),
+    }
+}
+
+fn export_person(id: Uuid, people: &HashMap<Uuid, String>) -> PersonRef {
+    PersonRef {
+        id,
+        name: people
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| "a former member".to_owned()),
     }
 }
