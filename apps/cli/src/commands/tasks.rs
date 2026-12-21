@@ -1,6 +1,7 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::io::{IsTerminal, stdin};
+use typed_builder::TypedBuilder;
 
 use crate::addressing::Space;
 use crate::args::{Page, TaskCommand, TaskFilters};
@@ -470,7 +471,9 @@ async fn result_versions(space: &Space, task: &str, page: Page) -> Result<Outcom
         .ok_or_else(http::invalid_response)?;
     let mut outcome = Outcome::list(
         items.clone(),
-        ResultVersions(items.iter().map(version_fields).collect()),
+        ResultVersions::builder()
+            .versions(items.iter().map(version_fields).collect::<Vec<_>>())
+            .build(),
     );
     if let Some(cursor) = body["results"]["next_cursor"]
         .as_str()
@@ -482,12 +485,15 @@ async fn result_versions(space: &Space, task: &str, page: Page) -> Result<Outcom
     Ok(outcome)
 }
 
-#[derive(Debug)]
-struct ResultVersions(Vec<(String, Fields)>);
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ResultVersions {
+    versions: Vec<(String, Fields)>,
+}
 
 impl Render for ResultVersions {
     fn human(&self) -> String {
-        self.0
+        self.versions
             .iter()
             .map(|(head, fields)| format!("{}\n{}", output::safe(head), fields.human()))
             .collect::<Vec<_>>()
