@@ -11,9 +11,9 @@ use futures_util::future::{BoxFuture, join_all, pending};
 use lorebay_storage::{
     Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, GeneratedKey, KeyMaterial,
     KeyProvider, KeyProviderCapabilities, KeyProviderError, LocalKeyFile, Location, PurgeClass,
-    PurgeJob, RootCache, Scope, ScopeChain, ScopeKey, ScopeKeys, ScopeKind, StorageError,
-    TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, erase, lock_scope_for_publish, open,
-    purge_functions, seal,
+    PurgeJob, ReadGuard, RootCache, Scope, ScopeChain, ScopeKey, ScopeKeys, ScopeKind,
+    StorageError, TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, erase,
+    lock_scope_for_publish, open, purge_functions, seal,
 };
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
@@ -949,4 +949,42 @@ async fn scope_chain_refuses_personal_context_scopes() {
             Err(StorageError::InvalidScope(_))
         ));
     }
+}
+
+#[tokio::test]
+async fn guarded_key_release_checks_refusal_before_opening_and_respects_ancestors() {
+    let fixture = KeyDatabase::new().await;
+    let scopes = version_scopes();
+    let scope_chain = chain(&scopes);
+    let clock = Arc::new(TestClock::new());
+    let seed = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock.clone());
+    let original = seed.for_write(&scope_chain).await.unwrap();
+    let provider = Arc::new(CountingProvider::new(fixture.provider(), Failure::None));
+    let keys = ScopeKeys::new(fixture.runtime.clone(), provider.clone(), clock);
+    let guard = |live, refuse| ReadGuard {
+        live: Expr::val(live),
+        refuse: Expr::val(refuse),
+    };
+    assert!(matches!(
+        keys.for_read_guarded(&scope_chain, guard(true, true)).await,
+        Err(StorageError::GuardRefused)
+    ));
+    assert!(matches!(
+        keys.for_read_guarded(&scope_chain, guard(false, false))
+            .await,
+        Err(StorageError::NotFound)
+    ));
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    let opened = keys
+        .for_read_guarded(&scope_chain, guard(true, false))
+        .await
+        .unwrap();
+    assert_same_keys(&[original, opened]).await;
+
+    erase_scope(&fixture, scopes[1]).await;
+    assert!(matches!(
+        keys.for_read_guarded(&scope_chain, guard(true, true)).await,
+        Err(StorageError::ScopeErased(scope)) if scope == scopes[1]
+    ));
+    fixture.close().await;
 }

@@ -758,6 +758,7 @@ macro_rules! __archived_write_cases {
             RestoreSpace => Allowed(Case("archived_RestoreSpace")),
             ReturnTask => Refused(Case("archived_return_task")),
             ReviewTask => Refused(Case("archived_review_task")),
+            RevokeExports => Unscoped("revokes exports across spaces and namespaces"),
             RevisePersonRequest => Refused(Case("archived_revise_request")),
             RollBackKnowledgeEntry => Refused(Case("archived_RollBackKnowledgeEntry")),
             RotateJoinCode => Refused(Case("archived_RotateJoinCode")); held,

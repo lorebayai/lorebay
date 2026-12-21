@@ -26,6 +26,8 @@ mod export_storage;
 mod export_tasks;
 mod exports;
 pub use export_build::BuildExportsJob;
+mod export_revocation;
+pub use export_revocation::{REVOKE_EXPORTS_LEASE, RevokeExportsJob};
 pub use export_storage::{export_location_owners, export_purge_functions};
 pub use exports::*;
 pub use id::{decode_task_id, encode_task_id};

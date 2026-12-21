@@ -1,11 +1,16 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
+use lorebay_storage::ScopeKind;
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::sea_query::Expr;
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 use uuid::Uuid;
 
 use super::agent_names::agent_names;
+use super::export_build::exportable;
 use super::live_database_now;
 use super::people::people_names;
 use super::space_hold::HoldEpisodes;
@@ -48,7 +53,6 @@ pub(super) async fn read_tasks(
     limit: u64,
 ) -> Result<(Vec<ExportTask>, Option<Uuid>)> {
     let tx = handle.transaction();
-    let now = state.now_millis()?;
     let db_now = live_database_now(tx).await?;
     let snapshot = TaskSnapshot::for_spaces(
         tx,
@@ -69,6 +73,38 @@ pub(super) async fn read_tasks(
     };
     let next = last.id;
     let tenant = last.tenant_id;
+    let live_ids = task::Entity::find()
+        .filter(task::Column::Id.is_in(rows.iter().map(|row| row.id)))
+        .filter(exportable(
+            ScopeKind::Record,
+            Expr::col((task::Entity, task::Column::Id)),
+        ))
+        .select_only()
+        .column(task::Column::Id)
+        .into_tuple::<Uuid>()
+        .all(tx)
+        .await?
+        .into_iter()
+        .collect::<HashSet<_>>();
+    let rows = rows
+        .into_iter()
+        .filter(|row| live_ids.contains(&row.id))
+        .collect::<Vec<_>>();
+    if rows.is_empty() {
+        return Ok((Vec::new(), Some(next)));
+    }
+    project_tasks(handle, state, (tenant, space), rows, next).await
+}
+
+async fn project_tasks(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    (tenant, space): (Uuid, Uuid),
+    rows: Vec<task::Model>,
+    next: Uuid,
+) -> Result<(Vec<ExportTask>, Option<Uuid>)> {
+    let tx = handle.transaction();
+    let now = state.now_millis()?;
     let agents = agent_names(tx, &[space]).await?;
     let mut results = TaskResults::load(tx, (tenant, space), &rows, &agents).await?;
     let people = load_people(tx, tenant, &rows, &results).await?;
@@ -192,6 +228,10 @@ impl TaskResults {
         let task_numbers: HashMap<_, _> = tasks.iter().map(|row| (row.id, row.number)).collect();
         let rows = result::Entity::find()
             .filter(result::Column::TaskId.is_in(tasks.iter().map(|row| row.id)))
+            .filter(exportable(
+                ScopeKind::Version,
+                Expr::col((result::Entity, result::Column::Id)),
+            ))
             .order_by_asc(result::Column::Version)
             .all(tx)
             .await?;

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Context;
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
 use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -17,7 +17,7 @@ use super::space_access::{READ_ROLES, check_active_person, check_space};
 use super::stored::{require_stored_id, stored_id};
 use crate::entity::export::{ActiveModel, Model};
 use crate::operation::object_refs;
-use crate::repository::{ExportRepository, PersonRepository, TenantRepository};
+use crate::repository::{ExportRepository, PersonRepository, TenantRepository, export_read_guard};
 use crate::{
     AgentFileContent, AgentFileError, ByteRange, CallTarget, Caller, CallerError, FileStreams,
     FreshAction, FreshAsk, FreshNeed, LibraryState, OperationAccess, OperationHandle, Refusal,
@@ -69,6 +69,7 @@ pub enum ExportScopeKind {
 pub enum ExportState {
     Ready,
     Running,
+    Voided,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -124,6 +125,10 @@ pub enum ExportError {
     Storage(#[from] StorageError),
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error(
+        "Content was removed from {name} since this export was made. Run lorebay export again for a fresh one."
+    )]
+    Voided { name: String },
 }
 
 struct ScopeAccess {
@@ -138,7 +143,7 @@ impl ScopeAccess {
         self.space.as_ref().map(|(id, _, _)| *id)
     }
 
-    fn answer(self, row: Model) -> Export {
+    fn answer(self, row: Model, voided: bool) -> Export {
         Export {
             id: row.id,
             scope: if row.space_id.is_some() {
@@ -149,15 +154,20 @@ impl ScopeAccess {
             namespace: self.namespace,
             space: self.space.map(|(_, slug, _)| slug),
             name: self.name,
-            state: if row.ready_at.is_some() {
+            state: if voided {
+                ExportState::Voided
+            } else if row.ready_at.is_some() {
                 ExportState::Ready
             } else {
                 ExportState::Running
             },
-            progress: row
-                .progress_done
-                .zip(row.progress_total)
-                .map(|(done, total)| ExportProgress { done, total }),
+            progress: if voided {
+                None
+            } else {
+                row.progress_done
+                    .zip(row.progress_total)
+                    .map(|(done, total)| ExportProgress { done, total })
+            },
             started_by: row.started_by,
             started_at: ApiTime(row.started_at.with_timezone(&Utc)),
             ready_at: row.ready_at.map(|time| ApiTime(time.with_timezone(&Utc))),
@@ -230,6 +240,9 @@ async fn insert_export(
         size: None,
         storage_key: None,
         retain_until: (now + RUNNING_LIFETIME).fixed_offset(),
+        revoked_at: None,
+        revoked_by_tombstone_id: None,
+        caught_up_at: None,
     };
     let repository = ExportRepository::builder()
         .connection(write.transaction())
@@ -248,7 +261,7 @@ async fn insert_export(
             name: access.name,
         });
     }
-    let answer = access.answer(row);
+    let answer = access.answer(row, false);
     write.record_metadata(
         WriteOperation::CreateExport,
         &caller.tenant_id,
@@ -363,8 +376,20 @@ pub async fn get_export(
     caller: &Caller,
     read: ExportRead<'_>,
 ) -> Result<Export, ExportError> {
-    let (row, access) = read_export(state, caller, read, false).await?;
-    Ok(access.answer(row))
+    let ReadExport {
+        row,
+        access,
+        voided,
+        ..
+    } = read_export(state, caller, read, false).await?;
+    Ok(access.answer(row, voided))
+}
+
+struct ReadExport {
+    row: Model,
+    access: ScopeAccess,
+    voided: bool,
+    now: DateTime<Utc>,
 }
 
 async fn read_export(
@@ -372,7 +397,7 @@ async fn read_export(
     caller: &Caller,
     read: ExportRead<'_>,
     content: bool,
-) -> Result<(Model, ScopeAccess), ExportError> {
+) -> Result<ReadExport, ExportError> {
     caller.person()?;
     let target = match read {
         ExportRead::Id(_) => CallTarget::None,
@@ -390,29 +415,8 @@ async fn read_export(
             let tenant = require_stored_id(&caller.tenant_id)?;
             let person = require_stored_id(caller.person_id())?;
             let now = database_now(tx).await?;
-            let (row, access) = match read {
-                ExportRead::Id(id) => {
-                    let row = connection
-                        .by_id(tenant, stored_id(id).ok_or(ExportError::NotFound)?)
-                        .await?
-                        .filter(|row| row.expires_at.unwrap_or(row.retain_until) > now)
-                        .ok_or(ExportError::NotFound)?;
-                    let space = row.space_id.map(|id| id.to_string());
-                    let scope = space
-                        .as_deref()
-                        .map_or(ExportScope::Namespace, ExportScope::Space);
-                    let access = scope_access(OperationAccess::Read(handle), caller, scope).await?;
-                    (row, access)
-                }
-                ExportRead::Scope(scope) => {
-                    let access = scope_access(OperationAccess::Read(handle), caller, scope).await?;
-                    let row = connection
-                        .newest(tenant, person, access.space_id(), now)
-                        .await?
-                        .ok_or(ExportError::NotFound)?;
-                    (row, access)
-                }
-            };
+            let (row, access) =
+                export_for_read(handle, caller, read, (tenant, person), now).await?;
             if row.started_by != person {
                 return Err(ExportError::NotStarter {
                     starter: starter_name(tx, &row).await?,
@@ -427,9 +431,50 @@ async fn read_export(
             if content {
                 require_fresh_content(state, tx, caller, &row, &access.name).await?;
             }
-            Ok((row, access))
+            let voided = matches!(read, ExportRead::Id(_)) && connection.is_voided(&row).await?;
+            Ok(ReadExport {
+                row,
+                access,
+                voided,
+                now,
+            })
         })
         .await
+}
+
+async fn export_for_read(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    read: ExportRead<'_>,
+    (tenant, person): (Uuid, Uuid),
+    now: DateTime<Utc>,
+) -> Result<(Model, ScopeAccess), ExportError> {
+    let connection = ExportRepository::builder()
+        .connection(handle.transaction())
+        .build();
+    match read {
+        ExportRead::Id(id) => {
+            let row = connection
+                .by_id(tenant, stored_id(id).ok_or(ExportError::NotFound)?)
+                .await?
+                .filter(|row| row.expires_at.unwrap_or(row.retain_until) > now)
+                .ok_or(ExportError::NotFound)?;
+            let space = row.space_id.map(|id| id.to_string());
+            let scope = space
+                .as_deref()
+                .map_or(ExportScope::Namespace, ExportScope::Space);
+            let access = scope_access(OperationAccess::Read(handle), caller, scope).await?;
+            Ok((row, access))
+        }
+        ExportRead::Scope(scope) => {
+            let access = scope_access(OperationAccess::Read(handle), caller, scope).await?;
+            let row = connection
+                .newest(tenant, person, access.space_id(), now)
+                .await?
+                .ok_or(ExportError::NotFound)?;
+            Ok((row, access))
+        }
+    }
 }
 
 async fn require_fresh_content(
@@ -477,17 +522,35 @@ pub async fn read_export_content(
     id: &str,
     range: Option<ByteRange>,
 ) -> Result<AgentFileContent, ExportError> {
-    let (row, access) = read_export(state, caller, ExportRead::Id(id), true).await?;
+    let ReadExport {
+        row,
+        access,
+        voided,
+        now,
+    } = read_export(state, caller, ExportRead::Id(id), true).await?;
+    let Some(ready) = row.ready_at else {
+        return Err(if voided {
+            ExportError::Voided { name: access.name }
+        } else {
+            ExportError::NotFound
+        });
+    };
+    let key = match streams
+        .keys
+        .for_read_guarded(
+            &ScopeChain::new(export_scopes(&row))?,
+            export_read_guard(&row, now),
+        )
+        .await
+    {
+        Err(StorageError::GuardRefused) => return Err(ExportError::Voided { name: access.name }),
+        result => result?,
+    };
     let stored = row.storage_key.as_deref().ok_or(ExportError::NotFound)?;
     let location = object_location(stored, lorebay_storage::ObjectKind::Exports)?
         .ok_or(StorageError::Corrupt)?;
-    let ready = row.ready_at.ok_or(StorageError::Corrupt)?;
     let size =
         u64::try_from(row.size.ok_or(StorageError::Corrupt)?).map_err(|_| StorageError::Corrupt)?;
-    let key = streams
-        .keys
-        .for_read(&ScopeChain::new(export_scopes(&row))?)
-        .await?;
     let range = range.and_then(|range| range.resolve(size));
     let bytes = content_bytes(streams, &key, &location, sealed_len(size), range.clone()).await?;
     let name = match &access.space {

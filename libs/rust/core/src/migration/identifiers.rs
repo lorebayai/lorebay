@@ -2,12 +2,15 @@ use sea_orm_migration::prelude::*;
 
 #[derive(DeriveIden)]
 pub(super) enum Export {
+    CaughtUpAt,
     ExpiresAt,
     Id,
     ProgressDone,
     ProgressTotal,
     ReadyAt,
     RetainUntil,
+    RevokedAt,
+    RevokedByTombstoneId,
     RunningScope,
     Size,
     SpaceId,
@@ -16,6 +19,25 @@ pub(super) enum Export {
     StorageKey,
     Table,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum ExportContents {
+    ExportId,
+    ScopeId,
+    ScopeKind,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum ExportRevocationPosition {
+    CreatedAt,
+    Id,
+    Table,
+    TombstoneCreatedAt,
+    TombstoneId,
+    UpdatedAt,
 }
 
 #[derive(DeriveIden)]

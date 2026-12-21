@@ -1534,7 +1534,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         MarkInboxRead, MarkUnusedAgentSignIn, MovePin, OkAgent, PassPersonRequest,
         ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile,
         RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment, RemoveMember,
-        RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
+        RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
         RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetPersonalContext, StartTask,
         SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
@@ -1640,6 +1640,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | EndAbandonedStores
         | AddExportContents
         | DeleteReadyExports
+        | RevokeExports
         | JoinSpace
         | MarkUnusedAgentSignIn
         | PassPersonRequest

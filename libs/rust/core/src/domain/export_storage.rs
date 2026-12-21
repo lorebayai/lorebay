@@ -18,16 +18,19 @@ const PURGE_LIMIT: u64 = 1000;
 const EXPIRY_BATCH: u64 = 100;
 
 struct ExportLocations;
-struct ExportPurge;
+struct ExportPurge(ScopeKind);
 
 /// Protects export objects still named in the export table.
 pub fn export_location_owners() -> Vec<Arc<dyn LocationOwner>> {
     vec![Arc::new(ExportLocations)]
 }
 
-/// Drops exports and queues their bytes after tenant deletion.
+/// Drops exports and queues their bytes after space or tenant deletion.
 pub fn export_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
-    vec![Arc::new(ExportPurge)]
+    vec![
+        Arc::new(ExportPurge(ScopeKind::Tenant)),
+        Arc::new(ExportPurge(ScopeKind::Space)),
+    ]
 }
 
 impl LocationOwner for ExportLocations {
@@ -55,7 +58,7 @@ impl PurgeFunction for ExportPurge {
     }
 
     fn scope_kind(&self) -> ScopeKind {
-        ScopeKind::Tenant
+        self.0
     }
 
     fn cause(&self) -> ErasureCause {
@@ -93,9 +96,21 @@ impl PurgeFunction for ExportPurge {
                 .transpose()
                 .map_err(|_| StorageError::Corrupt)?;
             let rows = repo
-                .by_tenant(request.scope.id, after, PURGE_LIMIT)
+                .by_scope(request.scope.kind, request.scope.id, after, PURGE_LIMIT)
                 .await
                 .map_err(storage_db)?;
+            let ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
+            if !ids.is_empty()
+                && repo
+                    .delete_contents_batch(&ids, PURGE_LIMIT)
+                    .await
+                    .map_err(storage_db)?
+            {
+                return Ok(PurgeStep {
+                    done: false,
+                    last_key: request.from.map(str::to_owned),
+                });
+            }
             let now = database_now(tx).await.map_err(storage_db)?;
             let locations = rows
                 .iter()
@@ -103,9 +118,7 @@ impl PurgeFunction for ExportPurge {
                 .map(location)
                 .collect::<Result<Vec<_>, _>>()?;
             record_bytes_many(tx, &locations, request.class, now.into(), now.into()).await?;
-            repo.delete_ids(rows.iter().map(|row| row.id).collect())
-                .await
-                .map_err(storage_db)?;
+            repo.delete_ids(ids).await.map_err(storage_db)?;
             Ok(PurgeStep {
                 done: rows.len() < PURGE_LIMIT as usize,
                 last_key: rows.last().map(|row| row.id.to_string()),
@@ -144,7 +157,7 @@ pub(super) async fn lapse_exports(write: &mut Write<'_>) -> anyhow::Result<bool>
     Ok(rows.len() == EXPIRY_BATCH as usize)
 }
 
-fn location(key: &str) -> Result<Location, StorageError> {
+pub(super) fn location(key: &str) -> Result<Location, StorageError> {
     object_location(key, ObjectKind::Exports)
         .map_err(|error| StorageError::Other(error.into()))?
         .ok_or(StorageError::Corrupt)

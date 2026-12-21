@@ -149,6 +149,15 @@ async fn wait_until_ready(
         match record["state"].as_str() {
             Some("ready") => return Ok(record),
             Some("running") => (),
+            Some("voided") => {
+                let name = record["name"].as_str().ok_or_else(invalid_response)?;
+                return Err(Failure::local(
+                    "export.voided",
+                    format!(
+                        "Content was removed from {name} since this export was made. Run lorebay export again for a fresh one."
+                    ),
+                ));
+            }
             _ => return Err(invalid_response()),
         }
         if matches!(mode, OutputMode::Human) {

@@ -72,7 +72,11 @@ async fn postgres_schema_uses_uuid_and_timestamptz() {
         if table == "lorebay_migration" && column == "applied_at" {
             continue;
         }
-        let expected = if table == "erasure_journal_mark" && column == "id" {
+        let expected = if matches!(
+            table.as_str(),
+            "erasure_journal_mark" | "export_revocation_position"
+        ) && column == "id"
+        {
             Some("boolean")
         } else if table == "space_person" && column == "space_role_cap_set_by" {
             Some("text")
@@ -473,6 +477,8 @@ impl MigrationTrait for First {
             "space_knowledge_version",
             "scope_keys",
             "export",
+            "export_contents",
+            "export_revocation_position",
         ] {
             assert!(manager.has_table(table).await?);
         }

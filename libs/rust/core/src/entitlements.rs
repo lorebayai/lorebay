@@ -473,6 +473,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddExportContents
         | WriteOperation::CreateExport
         | WriteOperation::DeleteReadyExports
+        | WriteOperation::RevokeExports
         | WriteOperation::FinishTask
         | WriteOperation::LinkFile
         | WriteOperation::MarkInboxRead

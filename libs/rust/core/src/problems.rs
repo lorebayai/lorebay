@@ -28,6 +28,7 @@ impl crate::ExportError {
                 ]));
             }
             Self::Running { .. } => lorebay_problem::EXPORT_RUNNING,
+            Self::Voided { .. } => lorebay_problem::EXPORT_VOIDED,
             Self::NotStarter { .. } => lorebay_problem::EXPORT_NOT_STARTER,
             Self::NotFound
             | Self::Tenant(TenantError::NotFound)

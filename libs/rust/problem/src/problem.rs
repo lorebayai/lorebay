@@ -71,6 +71,14 @@ pub const EXPORT_NOT_STARTER: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 
+/// The export included removed content.
+pub const EXPORT_VOIDED: ErrorCode = ErrorCode {
+    code: "export.voided",
+    status: 409,
+    title: "Export voided",
+    exit_code: 1,
+};
+
 /// A client-facing reason why an input field is invalid.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

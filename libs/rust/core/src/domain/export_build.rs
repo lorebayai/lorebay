@@ -14,12 +14,14 @@ use lorebay_http::ApiTime;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_storage::{
     ByteStream, Location, ObjectHeader, ObjectKind, PART_LEN, Part, PartBounds, PurgeClass,
-    ScopeChain, ScopeKey, StorageError, Upload, covering_tombstones, lock_scope_for_publish,
-    record_bytes, seal_part, sealed_len, take_bytes,
+    ScopeChain, ScopeKey, ScopeKind, StorageError, Upload, covering_tombstones,
+    lock_scope_for_publish, non_removal_tombstones, record_bytes, seal_part, sealed_len,
+    take_bytes,
 };
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Select, Set, sea_query::SelectStatement,
+    QuerySelect, QueryTrait, Select, Set,
+    sea_query::{Expr, LockType, SelectStatement},
 };
 use serde::Serialize;
 use serde_json::json;
@@ -177,24 +179,22 @@ async fn build_export(
         total: source.total,
         updated: Instant::now(),
     };
-    context
+    if !context
         .step(reserve_upload(state, row, &location, &progress))
-        .await?;
-    let mut archive = Archive::start(context, streams, &location, key).await?;
-    let upload = archive.parts.upload.clone();
-    let result = async {
-        populate(&mut archive, state, row, source, progress).await?;
-        archive.complete().await
+        .await?
+    {
+        return Ok(());
     }
-    .await;
-    let size = match result {
-        Ok(size) => size,
-        Err(error) => {
-            if let Err(cause) = context.step(streams.blobs.abort(&upload)).await {
-                tracing::warn!(%cause, "could not abort export upload");
-            }
-            return Err(error);
-        }
+    let Some(size) = write_archive(
+        context,
+        (state, streams),
+        row,
+        (&location, key),
+        (source, progress),
+    )
+    .await?
+    else {
+        return Ok(());
     };
     context
         .step(
@@ -203,17 +203,56 @@ async fn build_export(
         .await
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("The export is no longer building")]
+struct BuildAbandoned;
+
+async fn write_archive(
+    context: &JobContext,
+    (state, streams): (&LibraryState, &FileStreams),
+    row: &export::Model,
+    (location, key): (&Location, ScopeKey),
+    (source, progress): (Source, Progress),
+) -> Result<Option<u64>> {
+    let mut archive = Archive::start(context, streams, location, key).await?;
+    let upload = archive.parts.upload.clone();
+    let result = async {
+        populate(&mut archive, state, row, source, progress).await?;
+        archive.complete().await
+    }
+    .await;
+    match result {
+        Ok(size) => Ok(Some(size)),
+        Err(error) => {
+            if let Err(cause) = context.step(streams.blobs.abort(&upload)).await {
+                tracing::warn!(%cause, "could not abort export upload");
+            }
+            if error.is::<BuildAbandoned>() {
+                Ok(None)
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
 async fn reserve_upload(
     state: &LibraryState,
     row: &export::Model,
     location: &Location,
     progress: &Progress,
-) -> Result<()> {
+) -> Result<bool> {
     state
         .run_write(async |write| {
             write.begin_server_operation()?;
             let tx = write.transaction();
             let now = database_now(tx).await?;
+            let repo = ExportRepository::builder().connection(tx).build();
+            if !repo.lock_build(row, now, LockType::Update).await? {
+                write.finish_without_record();
+                return Ok(false);
+            }
+            repo.clear_contents(row.id).await?;
             record_bytes(
                 tx,
                 location,
@@ -221,7 +260,8 @@ async fn reserve_upload(
                 (now + TimeDelta::days(1)).into(),
             )
             .await?;
-            save_progress(write, row, progress).await
+            save_progress(write, row, progress).await?;
+            Ok(true)
         })
         .await
 }
@@ -246,7 +286,12 @@ async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Resu
         .by_id(&tenant_id)
         .await?
         .context("Export namespace disappeared")?;
-    let mut query = current_identity_query().filter(space::Column::TenantId.eq(row.tenant_id));
+    let mut query = current_identity_query()
+        .filter(space::Column::TenantId.eq(row.tenant_id))
+        .filter(exportable(
+            ScopeKind::Space,
+            Expr::col((space::Entity, space::Column::Id)),
+        ));
     if let Some(id) = row.space_id {
         query = query.filter(space::Column::Id.eq(id));
     }
@@ -312,11 +357,14 @@ async fn remove_missing_export(state: &LibraryState, row: &export::Model) -> Res
             let repo = ExportRepository::builder()
                 .connection(write.transaction())
                 .build();
-            if repo.delete_running(row.id).await? {
-                record(write, row, WriteOperation::DeleteReadyExports);
-            } else {
+            let now = database_now(write.transaction()).await?;
+            if !repo.lock_build(row, now, LockType::Update).await? {
                 write.finish_without_record();
+                return Ok(());
             }
+            repo.clear_contents(row.id).await?;
+            repo.delete_running(row.id).await?;
+            record(write, row, WriteOperation::DeleteReadyExports);
             Ok(())
         })
         .await
@@ -339,7 +387,13 @@ async fn finish_export(
         }
         Err(error) => return Err(error.into()),
     }
-    lock_scope_for_publish(tx, chain).await?;
+    match lock_scope_for_publish(tx, chain).await {
+        Err(StorageError::ScopeErased(scope)) if scope.kind == ScopeKind::Export => {
+            write.finish_without_record();
+            return Ok(());
+        }
+        result => result?,
+    }
     let now = database_now(tx).await?;
     let repo = ExportRepository::builder().connection(tx).build();
     if repo
@@ -663,6 +717,7 @@ enum Contents {
 }
 
 struct TextEntry {
+    scopes: Vec<(ScopeKind, Uuid)>,
     parts: Vec<String>,
     item: ManifestItem,
     data: Vec<u8>,
@@ -743,6 +798,8 @@ impl ExportWriter<'_> {
         archive: &mut Archive<'_>,
         (id, title, slug): (Uuid, String, String),
     ) -> Result<ManifestSpace> {
+        self.index(archive.context, &[(ScopeKind::Space, id)])
+            .await?;
         let root = if self.row.space_id.is_none() {
             self.paths.unique("", &safe_segment(&slug))
         } else {
@@ -832,6 +889,17 @@ impl ExportWriter<'_> {
                     read_batch(handle, self.state, id, contents, after).await
                 }))
                 .await?;
+            let scopes = batch
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Text(entry) => Some(entry.scopes.iter().copied()),
+                    Entry::File { .. } => None,
+                })
+                .flatten()
+                .collect::<Vec<_>>();
+            if !scopes.is_empty() {
+                self.index(archive.context, &scopes).await?;
+            }
             for entry in batch {
                 let item = self.write_entry(archive, root, entry, targets).await?;
                 if let Some(item) = item {
@@ -864,14 +932,7 @@ impl ExportWriter<'_> {
                 Ok(Some(item))
             }
             Entry::File { file, task_key } => {
-                let item = write_file(
-                    archive,
-                    self.state,
-                    (&mut self.paths, root),
-                    &file,
-                    task_key,
-                )
-                .await?;
+                let item = self.write_file(archive, root, &file, task_key).await?;
                 if let Some(item) = &item {
                     targets
                         .entry(item.id)
@@ -888,6 +949,74 @@ impl ExportWriter<'_> {
                 Ok(item)
             }
         }
+    }
+
+    async fn index(&self, context: &JobContext, scopes: &[(ScopeKind, Uuid)]) -> Result<()> {
+        let building = context
+            .step(self.state.run_write(async |write| {
+                write.begin_server_operation()?;
+                let tx = write.transaction();
+                let repo = ExportRepository::builder().connection(tx).build();
+                if !repo
+                    .lock_build(self.row, database_now(tx).await?, LockType::Share)
+                    .await?
+                {
+                    write.finish_without_record();
+                    return Ok::<_, anyhow::Error>(false);
+                }
+                repo.insert_contents(self.row.tenant_id, self.row.id, scopes)
+                    .await?;
+                record(write, self.row, WriteOperation::AddExportContents);
+                Ok(true)
+            }))
+            .await?;
+        anyhow::ensure!(building, BuildAbandoned);
+        Ok(())
+    }
+
+    async fn write_file(
+        &mut self,
+        archive: &mut Archive<'_>,
+        root: &str,
+        file: &ExportFile,
+        task_key: String,
+    ) -> Result<Option<ManifestItem>> {
+        let Some(name) = file.parent.file_name.as_deref().map(safe_segment) else {
+            return Ok(None);
+        };
+        let Some((size, bytes)) = archive
+            .context
+            .step(open_file(self.state, archive.streams, &file.version))
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.index(
+            archive.context,
+            &[
+                (ScopeKind::Record, file.version.task_id),
+                (ScopeKind::File, file.parent.id),
+                (ScopeKind::Version, file.version.id),
+            ],
+        )
+        .await?;
+        let number = file
+            .version
+            .version_number
+            .context("Missing export file version number")?;
+        let version = format!("v{number}");
+        let folder = self
+            .paths
+            .folders(root, ["files", task_key.as_str(), &version]);
+        let path = self.paths.unique(&folder, &name);
+        archive.file(&path, size, bytes).await?;
+        let mut item = manifest_item(
+            file.parent.id,
+            format_key(KeyKind::File, file.parent.number),
+            file.parent.file_name.clone().unwrap_or(name),
+        );
+        item.path = path;
+        Ok(Some(item))
     }
 
     async fn save_progress(&mut self, context: &JobContext) -> Result<()> {
@@ -939,7 +1068,16 @@ async fn read_requests(
     query: Select<request::Entity>,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
-    let rows = page(query, request::Column::Id, after).all(tx).await?;
+    let rows = page(
+        query.filter(exportable(
+            ScopeKind::Record,
+            Expr::col((request::Entity, request::Column::Id)),
+        )),
+        request::Column::Id,
+        after,
+    )
+    .all(tx)
+    .await?;
     let next = rows.last().map(|row| row.id);
     let task_keys = task_keys(tx, rows.iter().filter_map(|row| row.from_task_id)).await?;
     let entries = rows
@@ -954,7 +1092,12 @@ async fn read_knowledge(
     space: Uuid,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
-    let query = knowledge_rows().filter(knowledge::Column::SpaceId.eq(space));
+    let query = knowledge_rows()
+        .filter(knowledge::Column::SpaceId.eq(space))
+        .filter(exportable(
+            ScopeKind::Record,
+            Expr::col((knowledge::Entity, knowledge::Column::Id)),
+        ));
     let rows = page(query, knowledge::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
     let versions = rows
@@ -967,12 +1110,20 @@ async fn read_knowledge(
         .by_pairs(&versions)
         .await?
         .into_iter()
-        .filter_map(|row| row.content.map(|content| (row.knowledge_id, content)))
+        .filter_map(|row| {
+            row.content
+                .map(|content| (row.knowledge_id, (row.id, content)))
+        })
         .collect::<HashMap<_, _>>();
+    let erased =
+        erased_export_ids(tx, ScopeKind::Version, versions.values().map(|(id, _)| *id)).await?;
     let entries = rows
         .into_iter()
         .filter_map(|row| {
-            let content = versions.get(&row.id)?;
+            let (version, content) = versions.get(&row.id)?;
+            if erased.contains(version) {
+                return None;
+            }
             let item = manifest_item(
                 row.id,
                 format_key(KeyKind::Knowledge, row.number),
@@ -990,6 +1141,7 @@ async fn read_knowledge(
                 version_ids: Vec::new(),
             });
             Some(Entry::Text(Box::new(TextEntry {
+                scopes: vec![(ScopeKind::Record, row.id), (ScopeKind::Version, *version)],
                 parts,
                 item,
                 data: content.as_bytes().to_vec(),
@@ -1042,6 +1194,7 @@ async fn task_keys(
     let mut ids = ids.collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
+    let erased = erased_export_ids(tx, ScopeKind::Record, ids.iter().copied()).await?;
     Ok(TaskRepository::builder()
         .connection(tx)
         .snapshot(None)
@@ -1049,8 +1202,27 @@ async fn task_keys(
         .by_ids(&ids)
         .await?
         .into_iter()
+        .filter(|task| !erased.contains(&task.id))
         .map(|task| (task.id, format_key(KeyKind::Task, task.number)))
         .collect())
+}
+
+async fn erased_export_ids(
+    tx: &DatabaseTransaction,
+    kind: ScopeKind,
+    ids: impl Iterator<Item = Uuid>,
+) -> Result<HashSet<Uuid>> {
+    let scopes: Vec<_> = ids.map(|id| lorebay_storage::Scope { kind, id }).collect();
+    Ok(covering_tombstones(tx, &scopes)
+        .await?
+        .into_iter()
+        .filter(|tombstone| tombstone.cause != lorebay_storage::ErasureCause::Removal)
+        .map(|tombstone| tombstone.scope.id)
+        .collect())
+}
+
+pub(super) fn exportable(kind: ScopeKind, id: Expr) -> Expr {
+    Expr::not_exists(non_removal_tombstones(kind, id))
 }
 
 fn knowledge_rows() -> Select<knowledge::Entity> {
@@ -1090,9 +1262,12 @@ fn task_entry(
         db_id,
         id,
         key: item.key.clone(),
-        version_ids: result_ids,
+        version_ids: result_ids.clone(),
     });
     Ok(Entry::Text(Box::new(TextEntry {
+        scopes: once((ScopeKind::Record, db_id))
+            .chain(result_ids.into_iter().map(|id| (ScopeKind::Version, id)))
+            .collect(),
         parts,
         item,
         data,
@@ -1200,6 +1375,13 @@ fn request_entry(row: request::Model, task_keys: &HashMap<Uuid, String>) -> Resu
     let data = request_data(&row, (&key, &title), values.as_deref(), task_key);
     let parts = vec!["requests".to_owned(), row.id.to_string()];
     Ok(Entry::Text(Box::new(TextEntry {
+        scopes: once((ScopeKind::Record, row.id))
+            .chain(
+                row.from_task_id
+                    .filter(|id| task_keys.contains_key(id))
+                    .map(|id| (ScopeKind::Record, id)),
+            )
+            .collect(),
         parts,
         item: manifest_item(row.id, key, title),
         data: serde_json::to_vec_pretty(&data)?,
@@ -1286,41 +1468,6 @@ async fn write_text(
     }
     archive.text(&item.path, &data).await?;
     Ok(item)
-}
-
-async fn write_file(
-    archive: &mut Archive<'_>,
-    state: &LibraryState,
-    (paths, root): (&mut Paths, &str),
-    file: &ExportFile,
-    task_key: String,
-) -> Result<Option<ManifestItem>> {
-    let Some(name) = file.parent.file_name.as_deref().map(safe_segment) else {
-        return Ok(None);
-    };
-    let Some((size, bytes)) = archive
-        .context
-        .step(open_file(state, archive.streams, &file.version))
-        .await?
-    else {
-        return Ok(None);
-    };
-    let number = file
-        .version
-        .version_number
-        .context("Missing export file version number")?;
-    let version = format!("v{number}");
-    let folder = paths.folders(root, ["files", task_key.as_str(), &version]);
-    let path = paths.unique(&folder, &name);
-    // TODO(#1161): Record included scopes for revocation after export.
-    archive.file(&path, size, bytes).await?;
-    let mut item = manifest_item(
-        file.parent.id,
-        format_key(KeyKind::File, file.parent.number),
-        file.parent.file_name.clone().unwrap_or(name),
-    );
-    item.path = path;
-    Ok(Some(item))
 }
 
 async fn open_file(

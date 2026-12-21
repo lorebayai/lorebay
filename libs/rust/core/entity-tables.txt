@@ -8,6 +8,8 @@ change_index_instance
 consumer_position
 event
 export
+export_contents
+export_revocation_position
 indexed_change
 last_look
 member
