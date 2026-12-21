@@ -12,7 +12,7 @@ use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
 use super::pages::Paging;
 use super::records::{self, RecordKind};
-use super::{Listing, display_field, display_value, list_page, page_outcome, read_page};
+use super::{Listing, display_field, display_value, list_page, next_page, page_outcome, read_page};
 
 pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> {
     match command {
@@ -52,10 +52,12 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             let (space, task) = task_named(store, space.as_deref(), &task).await?;
             review(&space, &task, &reviewer).await
         }
-        TaskCommand::Show { space, task } => {
-            let (space, task) = task_named(store, space.as_deref(), &task).await?;
-            read(&space, &task).await
-        }
+        TaskCommand::Show {
+            space,
+            task,
+            results,
+            after,
+        } => show(store, space.as_deref(), &task, results, after).await,
         TaskCommand::Verify {
             space,
             task,
@@ -66,6 +68,21 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             version,
             ..
         } => run_verify(space, task, (item, pass, evidence, note, version), store).await,
+    }
+}
+
+async fn show(
+    store: &Store,
+    space: Option<&str>,
+    task: &str,
+    results: bool,
+    after: Option<String>,
+) -> Result<Outcome> {
+    let (space, task) = task_named(store, space, task).await?;
+    if results {
+        result_versions(&space, &task, Page::builder().after(after).build()).await
+    } else {
+        read(&space, &task).await
     }
 }
 
@@ -432,6 +449,73 @@ async fn history(space: &Space, task: &str, page: Page) -> Result<Outcome> {
     Ok(outcome.with_human_footer(format!("Checkpoints: {count}")))
 }
 
+async fn result_versions(space: &Space, task: &str, page: Page) -> Result<Outcome> {
+    let listing = Listing::builder()
+        .path(space.path(&[TASKS, task])?)
+        .command(format!(
+            "task show {} --space {} --results",
+            output::shell_word(task),
+            space.argument()
+        ))
+        .query(vec![("include_results", "true".to_owned())])
+        .columns(Vec::new())
+        .fields(Vec::new())
+        .build();
+    let body = read_page(&space.session, &page, &listing).await?;
+    let items = body["results"]["items"]
+        .as_array()
+        .ok_or_else(http::invalid_response)?;
+    let total = body["result_version"]
+        .as_u64()
+        .ok_or_else(http::invalid_response)?;
+    let mut outcome = Outcome::list(
+        items.clone(),
+        ResultVersions(items.iter().map(version_fields).collect()),
+    );
+    if let Some(cursor) = body["results"]["next_cursor"]
+        .as_str()
+        .filter(|cursor| !cursor.is_empty())
+    {
+        outcome.next = Some(next_page(&listing.command, cursor));
+        outcome = outcome.with_human_footer(format!("{} of {total} shown.", items.len()));
+    }
+    Ok(outcome)
+}
+
+#[derive(Debug)]
+struct ResultVersions(Vec<(String, Fields)>);
+
+impl Render for ResultVersions {
+    fn human(&self) -> String {
+        self.0
+            .iter()
+            .map(|(head, fields)| format!("{}\n{}", output::safe(head), fields.human()))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}
+
+fn version_fields(version: &Value) -> (String, Fields) {
+    let head = format!(
+        "v{} · {} · {} for {} · {}",
+        display_field(version, "version"),
+        display_field(version, "review_words"),
+        display_field(version, "agent_name"),
+        display_field(version, "person"),
+        display_field(version, "created_at")
+    );
+    let mut fields = Vec::new();
+    push_result_sections(
+        &version["result"],
+        version["agent_name"].as_str(),
+        &mut fields,
+    );
+    if let Some(verdicts) = verdict_lines(&version["verdicts"]) {
+        fields.push(verdicts);
+    }
+    (head, Fields::builder().values(fields).build())
+}
+
 fn checkpoints(space: &Space, task: &str, view: &str) -> Result<Listing> {
     Ok(Listing::builder()
         .path(space.path(&[TASKS, task, view])?)
@@ -588,7 +672,20 @@ fn push_reason_fields(body: &Value, fields: &mut Vec<Field>) {
 const NONE_STATED: &str = "None stated.";
 
 fn push_result_fields(body: &Value, fields: &mut Vec<Field>) {
-    let result = &body["result"];
+    push_result_sections(&body["result"], body["agent_name"].as_str(), fields);
+    if body["result_version"]
+        .as_i64()
+        .is_some_and(|version| version > 0)
+    {
+        fields.push(Field::SingleLine(
+            "Result version",
+            task_field(body, "result_version"),
+        ));
+    }
+    push_review_fields(body, fields);
+}
+
+fn push_result_sections(result: &Value, agent_name: Option<&str>, fields: &mut Vec<Field>) {
     fields.push(Field::SingleLine(
         "Headline",
         result["headline"]
@@ -614,18 +711,8 @@ fn push_result_fields(body: &Value, fields: &mut Vec<Field>) {
     ));
     fields.push(Field::Multiline(
         "Confidence",
-        format_confidence(&result["confidence"], body["agent_name"].as_str()),
+        format_confidence(&result["confidence"], agent_name),
     ));
-    if body["result_version"]
-        .as_i64()
-        .is_some_and(|version| version > 0)
-    {
-        fields.push(Field::SingleLine(
-            "Result version",
-            task_field(body, "result_version"),
-        ));
-    }
-    push_review_fields(body, fields);
 }
 
 fn push_review_fields(body: &Value, fields: &mut Vec<Field>) {
@@ -644,21 +731,26 @@ fn push_review_fields(body: &Value, fields: &mut Vec<Field>) {
             format_waiting_request(&body["review_request"]),
         ));
     }
-    if let Some(verdicts) = body["verdicts"].as_array().filter(|list| !list.is_empty()) {
-        let lines = verdicts
-            .iter()
-            .map(|verdict| {
-                format!(
-                    "{} ({}, {})",
-                    display_field(verdict, "words"),
-                    display_field(verdict, "channel"),
-                    display_field(verdict, "at")
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n  ");
-        fields.push(Field::Multiline("Verdicts", format!("\n  {lines}")));
+    if let Some(verdicts) = verdict_lines(&body["verdicts"]) {
+        fields.push(verdicts);
     }
+}
+
+fn verdict_lines(verdicts: &Value) -> Option<Field> {
+    let verdicts = verdicts.as_array().filter(|list| !list.is_empty())?;
+    let lines = verdicts
+        .iter()
+        .map(|verdict| {
+            format!(
+                "{} ({}, {})",
+                display_field(verdict, "words"),
+                display_field(verdict, "channel"),
+                display_field(verdict, "at")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n  ");
+    Some(Field::Multiline("Verdicts", format!("\n  {lines}")))
 }
 
 fn multiline_indent(text: &str) -> String {

@@ -29,6 +29,52 @@ pub async fn create_task(server: &Server, space: &str, agent: &Value, title: &st
         .clone()
 }
 
+pub async fn finish_attempts(server: &Server, space: &str, task: &Value, agents: &[&Value]) {
+    let path = format!(
+        "{}/tasks/{}",
+        space_path(space),
+        task["task_id"].as_str().unwrap()
+    );
+    for (i, agent) in agents.iter().enumerate() {
+        if i > 0 {
+            server.json(Method::POST, &format!("{path}/return"),
+                json!({"version":i,"reason":format!("Attempt {i} needs work"),"review_revision":0}),
+                server.credentials()["access_token"].as_str()).await;
+            let claimed = server
+                .json(
+                    Method::POST,
+                    &format!("{path}/claim"),
+                    json!({}),
+                    agent["access_token"].as_str(),
+                )
+                .await;
+            assert_eq!(claimed["attempt"], i + 1);
+        }
+        let finished = server
+            .json(
+                Method::POST,
+                &format!("{path}/finish"),
+                json!({"state":"done","review":true,"result":{
+                "headline":format!("Attempt {}", i + 1),"next":format!("Step {}", i + 1)}}),
+                agent["access_token"].as_str(),
+            )
+            .await;
+        assert_eq!(finished["outcome"], "done");
+    }
+}
+
+pub async fn result_page(server: &Server, space: &str, key: &str) -> Value {
+    server
+        .json(
+            Method::GET,
+            &format!("{}/tasks/{key}?include_results=true", space_path(space)),
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await["results"]
+        .clone()
+}
+
 pub async fn append_checkpoint(
     server: &Server,
     space: &str,

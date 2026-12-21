@@ -105,7 +105,9 @@ class Clients:
             return error
         require(child.returncode == 0, f"CLI {args[:2]} failed: {self.redact(child.stderr)}")
         records = [json.loads(line) for line in child.stdout.splitlines() if line.strip()]
-        if len(args) > 1 and str(args[1]) in {"list", "history", "deleted", "outline", "results"}:
+        if len(args) > 1 and (
+            str(args[1]) in {"list", "history", "deleted", "outline"} or "--results" in map(str, args)
+        ):
             return [record for record in records if set(record) != {"next"}]
         require(len(records) == 1, f"CLI {args[:2]} did not return one record")
         return records[0]
