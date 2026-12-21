@@ -95,9 +95,9 @@ export function NamespaceClient({
   );
   if (confirmed) {
     const [id, result] = confirmed;
-    const remaining = { ...joins };
-    delete remaining[id];
-    setJoins(remaining);
+    setJoins(
+      Object.fromEntries(Object.entries(joins).filter(([key]) => key !== id)),
+    );
     setReceipt(`You joined ${result.accepted ?? "the space"}.`);
     if (dialog?.kind === "space" && dialog.id === id) setDialog(undefined);
   }
