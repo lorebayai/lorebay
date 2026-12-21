@@ -43,7 +43,7 @@ pub(crate) async fn pass_ineligible_goals(
     let mut groups = BTreeMap::<Uuid, Vec<Uuid>>::new();
     let mut transfers = Vec::with_capacity(rows.len());
     for row in rows {
-        let to = successor(&roster, row.space_id, removing_lead)?;
+        let to = goal_successor(&roster, row.space_id, removing_lead)?;
         groups.entry(to).or_default().push(row.id);
         transfers.push((row, to));
     }
@@ -77,12 +77,12 @@ pub(crate) async fn pass_ineligible_goals(
     Ok(())
 }
 
-fn successor(
+pub(crate) fn goal_successor(
     roster: &[member::Model],
     space: Uuid,
-    removing_lead: Option<Uuid>,
+    preferred_owner: Option<Uuid>,
 ) -> Result<Uuid, SpaceAccessError> {
-    removing_lead
+    preferred_owner
         .or_else(|| {
             roster
                 .iter()

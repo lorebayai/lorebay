@@ -19,12 +19,12 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     ActorChannel, Allowance, Caller, CallerError, CliSignInEndReason, Entitlements,
-    EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, NewSpace, OperationWriteRecord,
-    PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
-    SetPersonalContextInput, SpaceRole, StoreAsk, TenantError, TenantSlug, WriteAsk,
-    WriteOperation, WriteScope, WriteSubject, add_space_member, create_space_as_owner,
+    EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, NewGoal, NewGoalCheck, NewSpace,
+    OperationWriteRecord, PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
+    SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantError, TenantSlug,
+    WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member, create_space_as_owner,
     get_personal_context, list_space_members, person_by_id, read_space, resolve_tenant_slug,
-    set_personal_context, tenants_by_id,
+    set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -56,6 +56,76 @@ const LONG_WAIT: Duration = Duration::from_secs(10);
 const WAKE_WAIT: Duration = Duration::from_secs(5);
 const TEST_ISSUER: &str = "https://issuer.example";
 const TEST_SUBJECT: &str = "alice-outside-id";
+
+#[tokio::test]
+async fn delete_account_refuses_goal_without_successor() -> Result<()> {
+    with_database(async |db| {
+        let h = AuthHarness::new(db).await?;
+        let (state, caller, _) = seed_org_goal(&h).await?;
+        let account = Uuid::parse_str(caller.account_id.as_deref().context("account")?)?;
+        h.take_records();
+        let result = delete_account(&state, account).await;
+        let live = account_is_live(&state, account).await?;
+        let records = h.take_records();
+        assert!(
+            result.is_err(),
+            "result: {result:?}, account live: {live}, records: {records:?}"
+        );
+        let Err(AccountDeletionError::Access(error)) = result else {
+            anyhow::bail!("expected goal succession refusal");
+        };
+        assert!(matches!(error, SpaceAccessError::GoalOwnerRequired));
+        let problem = error.problem().context("goal problem")?;
+        assert_eq!(
+            (
+                problem.code.code,
+                problem.code.status,
+                problem.code.exit_code
+            ),
+            ("goal.owner_required", 409, 1)
+        );
+        assert!(live);
+        assert!(records.is_empty());
+        create_browser_session(&state, "alice").await?;
+        Ok(())
+    })
+    .await
+}
+
+pub(super) async fn seed_org_goal(h: &AuthHarness) -> Result<(AuthState, Caller, String)> {
+    let org = past_org_id(1);
+    h.create_org(org, "goal-org").await?;
+    let (state, _) = h.apply_org(org, "goal-org", &["alice"]).await?;
+    let session = create_browser_session(&state, "alice").await?;
+    let caller = org_person_caller(&state, token(&session)?, "goal-org").await?;
+    let space = create_space_as_owner(
+        &state.library,
+        &caller,
+        NewSpace::new("Goals".into(), None)?,
+    )
+    .await?;
+    let input = NewGoal {
+        title: "Launch".into(),
+        outcome: "People can use the release".into(),
+        constraints: None,
+        checks: vec![NewGoalCheck {
+            wording: Some("The release is usable".into()),
+            evidence_needed: None,
+            kind: None,
+            target: None,
+            decider: None,
+        }],
+        due: "2099-12-31".into(),
+        cadence: None,
+        budget: None,
+        gates: Vec::new(),
+    };
+    state
+        .library
+        .run_write(async |write| set_goal(write, &caller, &space.slug, input).await)
+        .await?;
+    Ok((state, caller, space.slug))
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

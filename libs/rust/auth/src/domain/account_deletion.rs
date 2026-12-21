@@ -3,7 +3,8 @@ use std::slice::from_ref;
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    TenantError, WriteOperation, delete_personal_namespace, lock_tenant_for_deletion,
+    SpaceAccessError, TenantError, WriteOperation, check_person_goal_departure,
+    delete_personal_namespace, lock_tenant_for_deletion, lock_tenant_for_person_change,
 };
 use lorebay_jobs::JobContext;
 use lorebay_storage::{
@@ -41,6 +42,8 @@ const ACCOUNT_DELETED_REASON: &str = "account_deleted";
 
 #[derive(Debug, Error)]
 pub enum AccountDeletionError {
+    #[error(transparent)]
+    Access(#[from] SpaceAccessError),
     #[error("account not found")]
     NotFound,
     #[error(transparent)]
@@ -198,7 +201,7 @@ async fn start_deletion(
     account_id: Uuid,
 ) -> Result<PreparedWrite<bool>, AccountDeletionError> {
     // Blocks concurrent KEY SHARE credential writes from issuing new credentials after deletion starts.
-    let Some(_) = AccountRepository::builder()
+    let Some(account) = AccountRepository::builder()
         .connection(transaction)
         .build()
         .lock_for_update(account_id)
@@ -217,6 +220,7 @@ async fn start_deletion(
     {
         return Ok(PreparedWrite::empty(false));
     }
+    check_account_goal_departures(transaction, account_id, account.namespace_tenant_id).await?;
     record_deletion_start(transaction, account_id, &changes).await?;
     let record = account_scoped_record(
         WriteOperation::DeleteAccount,
@@ -225,6 +229,37 @@ async fn start_deletion(
         account_id,
     );
     Ok(PreparedWrite::records(true, vec![record]))
+}
+
+async fn check_account_goal_departures(
+    transaction: &DatabaseTransaction,
+    account: Uuid,
+    personal: Uuid,
+) -> Result<(), AccountDeletionError> {
+    let mut links = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_account(account)
+        .await?;
+    links.retain(|link| link.tenant_id != personal);
+    links.sort_by_key(|link| link.tenant_id);
+    let mut live = Vec::new();
+    for link in links {
+        match lock_tenant_for_person_change(transaction, &link.tenant_id.to_string()).await {
+            Ok(_) => live.push(link),
+            Err(TenantError::NotFound) => {}
+            Err(error) => return Err(SpaceAccessError::from(error).into()),
+        }
+    }
+    for link in live {
+        check_person_goal_departure(
+            transaction,
+            &link.tenant_id.to_string(),
+            &link.person_id.to_string(),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn record_deletion_start(

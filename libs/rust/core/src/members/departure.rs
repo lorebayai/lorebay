@@ -1,4 +1,4 @@
-use crate::domain::pass_ineligible_goals;
+use crate::domain::{goal_successor, pass_ineligible_goals};
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
@@ -19,14 +19,61 @@ use crate::domain::{
 use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    DepartureSpaces, MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
+    DepartureSpaces, GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
+    SpaceRepository,
 };
 use crate::{
     AgentRemovalPreview, Caller, LibraryState, MEMBER_LEFT, MEMBER_REMOVED, PreviewPerson,
-    SpaceEntry, SpaceRole, Write, WriteOperation, end_org_sponsored_agent_work,
+    SpaceAccessError, SpaceEntry, SpaceRole, Write, WriteOperation, end_org_sponsored_agent_work,
+    lock_tenant_for_person_change,
 };
 
 use super::PersonMemberRoles;
+
+/// Checks goal succession before deferred person removal, holding tenant, person, member and goal locks until commit.
+pub async fn check_person_goal_departure(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person: &str,
+) -> Result<(), SpaceAccessError> {
+    lock_tenant_for_person_change(transaction, tenant).await?;
+    let people = PersonRepository::builder().connection(transaction).build();
+    let Some(departing) = people.lock_by_id(tenant, person).await? else {
+        return Ok(());
+    };
+    if departing.removed_at.is_some() {
+        return Ok(());
+    }
+    let members = MemberRepository::builder().connection(transaction).build();
+    let memberships = members.memberships(person).await?;
+    let spaces = departure_spaces(transaction, tenant, person, &memberships).await?;
+    members.lock_spaces(&spaces).await?;
+    let memberships = members.memberships(person).await?;
+    let mut roster = members.active_in_spaces(tenant, &spaces).await?;
+    let (promotions, people) =
+        planned_owner_promotions(transaction, tenant, &memberships, &roster).await?;
+    let people = people.iter().map(|row| (row.id, row)).collect();
+    let mut promoted = Vec::new();
+    for (space, person) in promotions {
+        if owner_roles(&people, person)?.authorized() == SpaceRole::Owner {
+            promoted.push((space, person));
+        }
+    }
+    roster.retain(|member| member.account_id != departing.id);
+    let goals = GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .owned_in_spaces(&spaces, departing.id)
+        .await?;
+    for goal in goals {
+        let promoted = promoted
+            .iter()
+            .find(|(space, _)| *space == goal.space_id)
+            .map(|(_, person)| *person);
+        goal_successor(&roster, goal.space_id, promoted)?;
+    }
+    Ok(())
+}
 
 pub(crate) async fn depart_memberships(
     write: &mut Write<'_>,

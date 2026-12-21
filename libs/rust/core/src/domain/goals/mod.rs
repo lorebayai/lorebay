@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::comments::PersonRef;
 use crate::{CallerError, SpaceAccessError, TenantError};
 
-pub(crate) use departure::pass_ineligible_goals;
+pub(crate) use departure::{goal_successor, pass_ineligible_goals};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub use write::set_goal;
 

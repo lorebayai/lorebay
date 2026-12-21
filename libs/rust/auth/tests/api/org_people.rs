@@ -35,7 +35,7 @@ use tokio::{select, try_join};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::account_deletion::{PeopleEntitlements, org_person_identity};
+use super::account_deletion::{PeopleEntitlements, org_person_identity, seed_org_goal};
 use super::helpers::{
     AuthHarness, TestDatabase, auth_request, create_browser_session, person_id_in, response_json,
     token, wait_for_database_lock_waiters, wait_for_events, with_database,
@@ -44,6 +44,41 @@ use super::org_creation::{TestHostRows, create_host_rows, host_row_count};
 
 const RIVAL_WAITS: Duration = Duration::from_millis(100);
 const ROLE_PEOPLE: &[&str] = &["alice", "bob", "charlie"];
+
+#[tokio::test]
+async fn org_person_removal_refuses_ownerless_goal() -> Result<()> {
+    with_database(async |db| {
+        let h = AuthHarness::new(db).await?;
+        let (state, caller, _) = seed_org_goal(&h).await?;
+        let session = create_browser_session(&state, "alice").await?;
+        h.take_records();
+        let response = auth_request(
+            &state,
+            Method::DELETE,
+            &format!("/namespaces/goal-org/people/{}", caller.person_id()),
+            json!({"confirm": true}),
+            Some(token(&session)?),
+        )
+        .await?;
+        let problem = response_json(response, StatusCode::CONFLICT).await?;
+        assert_eq!(problem["code"], "goal.owner_required");
+        assert_eq!(problem["exit_code"], 1);
+        assert!(h.take_records().is_empty());
+        assert!(
+            person_by_id(
+                state.database.connection(),
+                &caller.tenant_id,
+                caller.person_id()
+            )
+            .await?
+            .context("person")?
+            .removed_at
+            .is_none()
+        );
+        Ok(())
+    })
+    .await
+}
 
 #[tokio::test]
 async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
