@@ -59,6 +59,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { filled } from "../../../../slots";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
@@ -430,11 +431,13 @@ function Editor({
   edit,
   cancel,
   confirmNotice,
+  saveRef,
   locked = false,
 }: {
   edit: NonNullable<SpaceSetting["edit"]>;
   cancel: () => void;
   confirmNotice?: ReactNode;
+  saveRef?: RefObject<HTMLButtonElement | null>;
   locked?: boolean;
 }) {
   const { field, onSave, verb = "Save", pending = false } = edit;
@@ -551,6 +554,7 @@ function Editor({
       {field.initial === "Open" && value === "Private" && confirmNotice}
       <div className={css.actions}>
         <Button
+          ref={saveRef}
           variant="primary"
           size="page-action"
           type="submit"
@@ -595,6 +599,8 @@ function Section({
   editable,
   locked = false,
   visibilityConfirmNotice,
+  visibilityRow,
+  visibilitySave,
   hideHeading = false,
 }: {
   section: SpaceSettingsSection;
@@ -603,6 +609,8 @@ function Section({
   editable: boolean;
   locked?: boolean;
   visibilityConfirmNotice?: ReactNode;
+  visibilityRow?: RefObject<HTMLDivElement | null>;
+  visibilitySave?: RefObject<HTMLButtonElement | null>;
   hideHeading?: boolean;
 }) {
   const resetAction = editable &&
@@ -628,6 +636,8 @@ function Section({
         {section.rows.map((row) => (
           <Fragment key={row.id}>
             <SettingsRow
+              ref={row.id === "visibility" ? visibilityRow : undefined}
+              tabIndex={row.id === "visibility" ? -1 : undefined}
               variant="profile"
               label={row.label}
               value={row.value}
@@ -678,6 +688,7 @@ function Section({
               <Editor
                 key={editorKey(row.id, row.edit)}
                 edit={row.edit}
+                saveRef={row.id === "visibility" ? visibilitySave : undefined}
                 cancel={() => {
                   onEdit();
                 }}
@@ -746,6 +757,29 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   );
   const indexRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<PhoneSection | undefined>(undefined);
+  const visibilityRow = useRef<HTMLDivElement>(null);
+  const visibilitySave = useRef<HTMLButtonElement>(null);
+  const visibilityConfirming = props.confirmation?.kind === "visibility";
+  const wasConfirming = useRef(false);
+  const visibilitySaved = props.access?.saved;
+  useLayoutEffect(() => {
+    const dismissed = wasConfirming.current && !visibilityConfirming;
+    wasConfirming.current = visibilityConfirming;
+    const target =
+      dismissed && props.edit === "visibility"
+        ? visibilitySave.current
+        : visibilitySaved && props.edit !== "visibility"
+          ? visibilityRow.current
+          : null;
+    if (!target) return;
+    // Let the confirmation release its focus scope before focusing the setting.
+    const frame = requestAnimationFrame(() => {
+      target.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [visibilityConfirming, visibilitySaved, props.edit]);
   useLayoutEffect(() => {
     if (!props.phone || phoneSection !== undefined || !returnFocus.current)
       return;
@@ -1018,6 +1052,8 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                     editable={activePhone.editable}
                     locked={locked}
                     visibilityConfirmNotice={props.visibilityConfirmNotice}
+                    visibilityRow={visibilityRow}
+                    visibilitySave={visibilitySave}
                     hideHeading
                   />
                 </div>
@@ -1053,6 +1089,8 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                   editable={editable}
                   locked={locked}
                   visibilityConfirmNotice={props.visibilityConfirmNotice}
+                  visibilityRow={visibilityRow}
+                  visibilitySave={visibilitySave}
                 />
               ))}
             {(props.advanced || filled(props.spaceAdvancedSettings)) && (
