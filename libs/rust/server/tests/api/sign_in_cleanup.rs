@@ -773,7 +773,9 @@ async fn disconnect_agent(auth: &AuthState, bearer: &str, agent_id: &str) -> Res
 }
 
 async fn wait_for_member_joined_audit(auth: &AuthState, team_id: Uuid, sid: Uuid) -> Result<Uuid> {
-    timeout(Duration::from_secs(10), async {
+    // Any open write transaction on the shared Postgres server, such as another scenario's
+    // DROP DATABASE, holds the audit consumer behind the log's committed prefix until it ends.
+    timeout(Duration::from_secs(60), async {
         loop {
             let entries = list_audit_entries(
                 auth.database.connection(),
