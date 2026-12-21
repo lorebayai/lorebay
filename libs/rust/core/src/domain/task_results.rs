@@ -296,6 +296,7 @@ pub(super) async fn hydrate_task_results<C: ConnectionTrait>(
         (tenant_id, task.space_id),
         (&task_numbers, agents),
         rows,
+        |_, _, _| {},
     )
     .await
 }
@@ -305,6 +306,7 @@ pub(super) async fn hydrate_results_for_tasks<C: ConnectionTrait>(
     (tenant_id, space_id): (&str, Uuid),
     (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
     rows: &[space_task_result::Model],
+    note_file: impl FnMut(Uuid, Uuid, Option<Uuid>),
 ) -> Result<HashMap<Uuid, TaskResult>, TaskError> {
     let result_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let mut deliverables = load_deliverables_for_results(
@@ -312,6 +314,7 @@ pub(super) async fn hydrate_results_for_tasks<C: ConnectionTrait>(
         (tenant_id, space_id),
         (task_numbers, agents),
         rows,
+        note_file,
     )
     .await?;
     let mut decisions = load_decisions_for_results(connection, &result_ids).await?;

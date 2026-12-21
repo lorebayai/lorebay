@@ -305,6 +305,7 @@ macro_rules! isolation_sweep {
             RemovePerson => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/people/{person}"),
             ReturnTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/return"),
             ReviewTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review"),
+            RevokeExports => $crate::IsolationWriteDriver::Library("services/daemon/tests/api"),
             RevisePersonRequest => $crate::IsolationWriteDriver::Tool("revise_request"),
             RollBackKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore"),
             ArchiveSpace => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/archive"),

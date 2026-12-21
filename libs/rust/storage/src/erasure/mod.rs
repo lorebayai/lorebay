@@ -12,10 +12,12 @@ pub use journal::{
     journal_entry, reapply_journal, unjournaled_entries_for_tenant, unjournaled_entry_for_scope,
 };
 pub use orphans::*;
-pub use purge_rows::{record_bytes, record_bytes_many, take_bytes};
+pub use purge_rows::{queue_erased_bytes, record_bytes, record_bytes_many, take_bytes};
 pub use registry::*;
 pub use tombstones::{
-    covering_tombstones, erase, lock_scope_for_publish, non_removal_tombstones, scope_has_tombstone,
+    StoredTombstone, TombstoneCols, TombstoneCursor, advance_tombstone_cutoff, covering_tombstones,
+    erase, erase_export_keys, lock_scope_for_publish, matching_tombstone_exists,
+    matching_tombstone_up_to, next_tombstone_before, non_removal_tombstones, scope_has_tombstone,
 };
 pub(crate) use tombstones::{key_tombstones, refuse_tombstones};
 

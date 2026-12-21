@@ -6,7 +6,8 @@ use lorebay_types::Clock;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect, Set,
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter,
+    QuerySelect, Select, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -203,32 +204,99 @@ impl ScopeKeys {
     /// Reads the entire chain in a fresh pool statement, independent of caller snapshots.
     pub async fn for_read(&self, chain: &ScopeChain) -> Result<ScopeKey, StorageError> {
         let rows = self.checked_rows(chain).await?;
+        self.open_chain(chain, &rows).await
+    }
+
+    async fn open_chain(
+        &self,
+        chain: &ScopeChain,
+        rows: &KeyRows,
+    ) -> Result<ScopeKey, StorageError> {
         let mut parent = None;
         for scope in &chain.0 {
             let row = rows
                 .get(&(scope.kind.as_str().to_owned(), scope.id))
-                .ok_or_else(|| {
-                    if scope.kind.is_root() {
-                        self.cache.evict(scope);
-                    }
-                    StorageError::ScopeErased(*scope)
-                })?;
+                .ok_or_else(|| self.erased(*scope))?;
             parent = Some(self.open_row(*scope, row, parent.as_ref()).await?);
         }
         parent.ok_or(StorageError::Corrupt)
     }
 
-    async fn checked_rows(&self, chain: &ScopeChain) -> Result<KeyRows, StorageError> {
-        let condition = chain.0.iter().fold(Condition::any(), |condition, scope| {
-            condition.add(
-                Column::ScopeKind
-                    .eq(scope.kind.as_str())
-                    .and(Column::ScopeId.eq(scope.id)),
+    /// Checks the guard and releases the chain in one fresh pool statement.
+    /// An erased ancestor takes precedence over refusal; a refused request opens no key.
+    pub async fn for_read_guarded(
+        &self,
+        chain: &ScopeChain,
+        guard: ReadGuard,
+    ) -> Result<ScopeKey, StorageError> {
+        let wrapped = Expr::col(Column::WrappedKey);
+        let rows: HashMap<_, _> = key_query(chain)
+            .select_only()
+            .columns([
+                Column::ScopeKind,
+                Column::ScopeId,
+                Column::ParentKind,
+                Column::ParentId,
+                Column::TenantId,
+                Column::SpaceId,
+                Column::MasterKeyId,
+                Column::CreatedAt,
+                Column::UpdatedAt,
+            ])
+            .expr_as(
+                Expr::case(
+                    guard.live.clone().and(guard.refuse.clone().not()),
+                    wrapped.clone(),
+                )
+                .finally(Expr::val(None::<Vec<u8>>)),
+                Column::WrappedKey,
             )
-        });
-        let rows: KeyRows = Entity::find()
-            .filter(condition)
-            .filter(Expr::exists(key_tombstones()).not())
+            .expr_as(boolean_case(wrapped.is_not_null()), "has_key")
+            .expr_as(boolean_case(guard.live), "guard_live")
+            .expr_as(boolean_case(guard.refuse), "guard_refuse")
+            .into_model::<GuardedKeyRow>()
+            .all(self.database.connection())
+            .await
+            .map_err(database_error)?
+            .into_iter()
+            .map(|row| ((row.key.scope_kind.clone(), row.key.scope_id), row))
+            .collect();
+        let (leaf, ancestors) = chain.0.split_last().ok_or(StorageError::Corrupt)?;
+        for (index, scope) in ancestors.iter().enumerate() {
+            let row = rows
+                .get(&(scope.kind.as_str().to_owned(), scope.id))
+                .filter(|row| row.has_key)
+                .ok_or_else(|| self.erased(*scope))?;
+            validate_stored_parent(&row.key, index.checked_sub(1).map(|i| &ancestors[i]))?;
+        }
+        let root = chain.0[0];
+        let status = rows
+            .get(&(root.kind.as_str().to_owned(), root.id))
+            .ok_or_else(|| self.erased(root))?;
+        if status.guard_refuse {
+            return Err(StorageError::GuardRefused);
+        }
+        if !status.guard_live {
+            return Err(StorageError::NotFound);
+        }
+        let row = rows
+            .get(&(leaf.kind.as_str().to_owned(), leaf.id))
+            .filter(|row| row.has_key)
+            .ok_or_else(|| self.erased(*leaf))?;
+        validate_stored_parent(&row.key, ancestors.last())?;
+        let rows = rows.into_iter().map(|(id, row)| (id, row.key)).collect();
+        self.open_chain(chain, &rows).await
+    }
+
+    fn erased(&self, scope: Scope) -> StorageError {
+        if scope.kind.is_root() {
+            self.cache.evict(&scope);
+        }
+        StorageError::ScopeErased(scope)
+    }
+
+    async fn checked_rows(&self, chain: &ScopeChain) -> Result<KeyRows, StorageError> {
+        let rows: KeyRows = key_query(chain)
             .all(self.database.connection())
             .await
             .map_err(database_error)?
@@ -240,10 +308,7 @@ impl ScopeKeys {
                 continue;
             };
             if row.wrapped_key.is_none() {
-                if scope.kind.is_root() {
-                    self.cache.evict(scope);
-                }
-                return Err(StorageError::ScopeErased(*scope));
+                return Err(self.erased(*scope));
             }
             validate_parent(row, index.checked_sub(1).map(|previous| &chain.0[previous]))?;
         }
@@ -392,6 +457,38 @@ impl ScopeKeys {
     }
 }
 
+/// Predicates for the entire chain, evaluated alongside the keys in the read statement.
+pub struct ReadGuard {
+    pub live: Expr,
+    pub refuse: Expr,
+}
+
+#[derive(FromQueryResult)]
+struct GuardedKeyRow {
+    #[sea_orm(nested)]
+    key: scope_keys::Model,
+    has_key: bool,
+    guard_live: bool,
+    guard_refuse: bool,
+}
+
+fn boolean_case(predicate: Expr) -> Expr {
+    Expr::case(predicate, true).finally(false).into()
+}
+
+fn key_query(chain: &ScopeChain) -> Select<Entity> {
+    let condition = chain.0.iter().fold(Condition::any(), |condition, scope| {
+        condition.add(
+            Column::ScopeKind
+                .eq(scope.kind.as_str())
+                .and(Column::ScopeId.eq(scope.id)),
+        )
+    });
+    Entity::find()
+        .filter(condition)
+        .filter(Expr::exists(key_tombstones()).not())
+}
+
 type KeyRows = HashMap<(String, Uuid), scope_keys::Model>;
 
 impl ObjectKind {
@@ -449,6 +546,13 @@ fn validate_parent(row: &scope_keys::Model, parent: Option<&Scope>) -> Result<()
     if row.wrapped_key.is_none() {
         return Ok(());
     }
+    validate_stored_parent(row, parent)
+}
+
+fn validate_stored_parent(
+    row: &scope_keys::Model,
+    parent: Option<&Scope>,
+) -> Result<(), StorageError> {
     if row.parent_kind.as_deref() != parent.map(|scope| scope.kind.as_str())
         || row.parent_id != parent.map(|scope| scope.id)
     {

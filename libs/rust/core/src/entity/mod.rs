@@ -10,6 +10,8 @@ pub mod change_index_instance;
 pub mod consumer_position;
 pub mod event;
 pub mod export;
+pub mod export_contents;
+pub mod export_revocation_position;
 pub mod indexed_change;
 pub mod last_look;
 pub mod member;

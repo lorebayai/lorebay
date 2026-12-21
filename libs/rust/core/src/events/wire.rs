@@ -492,6 +492,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ReturnTask => "ReturnTask",
         WriteOperation::ReviewTask => "ReviewTask",
         WriteOperation::RevisePersonRequest => "RevisePersonRequest",
+        WriteOperation::RevokeExports => "RevokeExports",
         WriteOperation::RollBackKnowledgeEntry => "RollBackKnowledgeEntry",
         WriteOperation::ArchiveSpace => "ArchiveSpace",
         WriteOperation::ChangeSpaceHold => "ChangeSpaceHold",
@@ -605,6 +606,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddExportContents => None,
         WriteOperation::CreateExport => Some(EXPORT_CREATED),
         WriteOperation::DeleteReadyExports => None,
+        WriteOperation::RevokeExports => None,
         WriteOperation::SetPersonalContext => None,
         WriteOperation::StartTask => Some(TASK_STARTED),
         WriteOperation::SubmitPersonRequest => Some(REQUEST_CREATED),
@@ -745,6 +747,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::AddExportContents
         | WriteOperation::CreateExport
         | WriteOperation::DeleteReadyExports
+        | WriteOperation::RevokeExports
         | WriteOperation::FinishTask
         | WriteOperation::JoinSpace
         | WriteOperation::JoinSpaceAsOwner

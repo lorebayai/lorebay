@@ -38,6 +38,8 @@ pub const OSS_TABLES: &[&str] = &[
     "erasure_tombstones",
     "event",
     "export",
+    "export_contents",
+    "export_revocation_position",
     "idempotency_item",
     "idempotency_run",
     "indexed_change",

@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
+use chrono::TimeDelta;
+use lorebay_database::Database;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
-use sea_orm::sea_query::{Expr, ExprTrait, OnConflict, Query, SelectStatement};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, OnConflict, Query, SelectStatement};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect, Set,
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -12,13 +14,18 @@ use uuid::Uuid;
 use super::journal::check_entry_size;
 use super::purge_rows::new_row;
 use super::{database_error, database_time, scope_kind};
-use crate::entity::{erasure_entries, erasure_tombstones as tombstones, purge_rows, scope_keys};
+use crate::entity::{
+    erasure_entries, erasure_journal_mark as mark, erasure_tombstones as tombstones, purge_rows,
+    scope_keys,
+};
 use crate::{
     Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, PurgeClass, Scope,
     ScopeChain, ScopeKind, StorageError, Tombstone,
 };
 
+const TOMBSTONE_ORDER_LOCK: i64 = 0x4c4f_5245_544f_4d42;
 const PURGE_DELAY: Duration = Duration::from_secs(3);
+const TOMBSTONE_SCAN_LAG: TimeDelta = TimeDelta::seconds(2);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -36,7 +43,7 @@ pub async fn erase<C: ConnectionTrait>(
     parts: &ErasureParts,
 ) -> Result<ErasureRecord, StorageError> {
     validate(erasures, registry, parts)?;
-    let now = database_time(tx).await?;
+    let now = erasure_time(tx).await?;
     let entry_id = Uuid::now_v7();
     erasure_entries::Entity::insert(erasure_entries::ActiveModel {
         id: Set(entry_id),
@@ -215,27 +222,52 @@ pub(super) async fn erase_key<C: ConnectionTrait>(
     erasure: &Erasure,
     now: DateTimeWithTimeZone,
 ) -> Result<(), StorageError> {
-    use scope_keys::{Column as K, Entity as Keys};
-    Keys::insert(scope_keys::ActiveModel {
-        scope_kind: Set(erasure.scope.kind.as_str().to_owned()),
-        scope_id: Set(erasure.scope.id),
+    erase_key_rows(
+        tx,
+        [erased_key(
+            erasure.scope,
+            erasure.tenant_id,
+            erasure.space_id,
+            now,
+        )],
+    )
+    .await
+}
+
+fn erased_key(
+    scope: Scope,
+    tenant_id: Option<Uuid>,
+    space_id: Option<Uuid>,
+    now: DateTimeWithTimeZone,
+) -> scope_keys::ActiveModel {
+    scope_keys::ActiveModel {
+        scope_kind: Set(scope.kind.as_str().to_owned()),
+        scope_id: Set(scope.id),
         parent_kind: Set(None),
         parent_id: Set(None),
-        tenant_id: Set(erasure.tenant_id),
-        space_id: Set(erasure.space_id),
+        tenant_id: Set(tenant_id),
+        space_id: Set(space_id),
         wrapped_key: Set(None),
         master_key_id: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
-    })
-    .on_conflict(
-        OnConflict::columns([K::ScopeKind, K::ScopeId])
-            .update_columns([K::WrappedKey, K::UpdatedAt])
-            .to_owned(),
-    )
-    .exec(tx)
-    .await
-    .map_err(database_error)?;
+    }
+}
+
+async fn erase_key_rows(
+    tx: &impl ConnectionTrait,
+    rows: impl IntoIterator<Item = scope_keys::ActiveModel>,
+) -> Result<(), StorageError> {
+    use scope_keys::{Column as K, Entity as Keys};
+    Keys::insert_many(rows)
+        .on_conflict(
+            OnConflict::columns([K::ScopeKind, K::ScopeId])
+                .update_columns([K::WrappedKey, K::UpdatedAt])
+                .to_owned(),
+        )
+        .exec(tx)
+        .await
+        .map_err(database_error)?;
     Ok(())
 }
 
@@ -350,4 +382,243 @@ pub(super) fn lock_order(kind: ScopeKind) -> u8 {
         ScopeKind::Export | ScopeKind::Version => 4,
         ScopeKind::PersonalContext => 5,
     }
+}
+
+/// Advances through permanent tombstones in database-time and ID order.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct TombstoneCursor {
+    pub created_at: DateTimeWithTimeZone,
+    pub id: Uuid,
+}
+
+pub struct StoredTombstone {
+    pub id: Uuid,
+    pub created_at: DateTimeWithTimeZone,
+    pub tenant_id: Option<Uuid>,
+    pub scope: Scope,
+    pub cause: ErasureCause,
+    pub class: PurgeClass,
+}
+
+impl StoredTombstone {
+    pub fn cursor(&self) -> TombstoneCursor {
+        TombstoneCursor {
+            id: self.id,
+            created_at: self.created_at,
+        }
+    }
+}
+
+impl TryFrom<tombstones::Model> for StoredTombstone {
+    type Error = StorageError;
+
+    fn try_from(row: tombstones::Model) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: row.id,
+            created_at: row.created_at,
+            tenant_id: row.tenant_id,
+            scope: Scope {
+                kind: scope_kind(&row.scope_kind)?,
+                id: row.scope_id,
+            },
+            cause: ErasureCause::parse(&row.cause)?,
+            class: PurgeClass::parse(&row.class)?,
+        })
+    }
+}
+
+/// Commits an exclusive scan cutoff before returning it, or skips an in-flight erasure.
+pub async fn advance_tombstone_cutoff(
+    database: &Database,
+) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
+    database
+        .write_with_transaction_timeout(async |tx| {
+            let Some(now) = sample_tombstone_clock(tx).await? else {
+                return Ok(None);
+            };
+            let cutoff = now - TOMBSTONE_SCAN_LAG;
+            mark::Entity::update_many()
+                .filter(mark::Column::Id.eq(true))
+                .filter(
+                    mark::Column::TombstoneCutoff
+                        .is_null()
+                        .or(mark::Column::TombstoneCutoff.lt(cutoff)),
+                )
+                .col_expr(mark::Column::TombstoneCutoff, Expr::val(cutoff))
+                .exec(tx)
+                .await
+                .map_err(database_error)?;
+            Ok(Some(cutoff))
+        })
+        .await
+        .map_err(StorageError::from)
+}
+
+async fn erasure_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone, StorageError> {
+    let postgres = tx.get_database_backend() == DbBackend::Postgres;
+    if postgres {
+        tx.query_one(Query::select().expr(
+            Func::cust(Alias::new("pg_advisory_xact_lock_shared")).arg(TOMBSTONE_ORDER_LOCK),
+        ))
+        .await
+        .map_err(database_error)?;
+    }
+    // A fresh snapshot after the shared lock sees every issued cutoff.
+    let clock = if postgres {
+        Func::cust(Alias::new("clock_timestamp")).into()
+    } else {
+        Expr::current_timestamp()
+    };
+    let row = tx
+        .query_one(
+            Query::select()
+                .expr(clock)
+                .column(mark::Column::TombstoneCutoff)
+                .from(mark::Entity)
+                .and_where(mark::Column::Id.eq(true)),
+        )
+        .await
+        .map_err(database_error)?
+        .ok_or(StorageError::Corrupt)?;
+    let now: DateTimeWithTimeZone = row.try_get_by_index(0).map_err(database_error)?;
+    let cutoff: Option<DateTimeWithTimeZone> = row.try_get_by_index(1).map_err(database_error)?;
+    Ok(cutoff.map_or(now, |cutoff| Ord::max(now, cutoff)))
+}
+
+async fn sample_tombstone_clock(
+    tx: &impl ConnectionTrait,
+) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
+    if tx.get_database_backend() != DbBackend::Postgres {
+        return database_time(tx).await.map(Some);
+    }
+    let lock = Func::cust(Alias::new("pg_try_advisory_xact_lock")).arg(TOMBSTONE_ORDER_LOCK);
+    let clock = Func::cust(Alias::new("clock_timestamp"));
+    let row = tx
+        .query_one(Query::select().expr_as(
+            Expr::case(Expr::expr(lock), clock).finally(Expr::val(Option::<DateTimeUtc>::None)),
+            Alias::new("now"),
+        ))
+        .await
+        .map_err(database_error)?
+        .ok_or(StorageError::Corrupt)?;
+    Ok(row
+        .try_get::<Option<DateTimeUtc>>("", "now")
+        .map_err(database_error)?
+        .map(Into::into))
+}
+
+/// Finds the next committed tombstone older than the caller's cutoff.
+pub async fn next_tombstone_before(
+    tx: &impl ConnectionTrait,
+    after: Option<TombstoneCursor>,
+    before: DateTimeWithTimeZone,
+) -> Result<Option<StoredTombstone>, StorageError> {
+    use tombstones::{Column as T, Entity};
+    let mut query = Entity::find().filter(T::CreatedAt.lt(before));
+    if let Some(after) = after {
+        query = query.filter(at_or_before(&tombstone_cols(), after).not());
+    }
+    query
+        .order_by_asc(T::CreatedAt)
+        .order_by_asc(T::Id)
+        .one(tx)
+        .await
+        .map_err(database_error)?
+        .map(StoredTombstone::try_from)
+        .transpose()
+}
+
+/// Qualified columns for a caller's correlated tombstone predicate.
+pub struct TombstoneCols {
+    pub id: Expr,
+    pub tenant_id: Expr,
+    pub scope_kind: Expr,
+    pub scope_id: Expr,
+    pub created_at: Expr,
+}
+
+fn tombstone_cols() -> TombstoneCols {
+    use tombstones::{Column as T, Entity};
+    TombstoneCols {
+        id: Expr::col((Entity, T::Id)),
+        tenant_id: Expr::col((Entity, T::TenantId)),
+        scope_kind: Expr::col((Entity, T::ScopeKind)),
+        scope_id: Expr::col((Entity, T::ScopeId)),
+        created_at: Expr::col((Entity, T::CreatedAt)),
+    }
+}
+
+fn at_or_before(cols: &TombstoneCols, cursor: TombstoneCursor) -> Expr {
+    cols.created_at.clone().lt(cursor.created_at).or(cols
+        .created_at
+        .clone()
+        .eq(cursor.created_at)
+        .and(cols.id.clone().lte(cursor.id)))
+}
+
+/// Tests a tenant's tombstones against an additional, possibly correlated predicate.
+pub fn matching_tombstone_exists(
+    tenant_id: Expr,
+    since: Expr,
+    extra: impl FnOnce(TombstoneCols) -> Expr,
+) -> Expr {
+    let cols = tombstone_cols();
+    Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from(tombstones::Entity)
+            .and_where(cols.tenant_id.clone().eq(tenant_id))
+            .and_where(cols.created_at.clone().gte(since))
+            .and_where(extra(cols))
+            .to_owned(),
+    )
+}
+
+/// Finds the first matching tombstone, optionally stopping at the given position, inclusive.
+pub async fn matching_tombstone_up_to(
+    tx: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    since: DateTimeWithTimeZone,
+    up_to: Option<TombstoneCursor>,
+    extra: impl FnOnce(TombstoneCols) -> Expr,
+) -> Result<Option<StoredTombstone>, StorageError> {
+    use tombstones::{Column as T, Entity};
+    let cols = tombstone_cols();
+    let mut query = Entity::find()
+        .filter(T::TenantId.eq(tenant_id))
+        .filter(T::CreatedAt.gte(since));
+    if let Some(up_to) = up_to {
+        query = query.filter(at_or_before(&cols, up_to));
+    }
+    query
+        .filter(extra(cols))
+        .order_by_asc(T::CreatedAt)
+        .order_by_asc(T::Id)
+        .one(tx)
+        .await
+        .map_err(database_error)?
+        .map(StoredTombstone::try_from)
+        .transpose()
+}
+
+/// Erases the export leaf keys in ID order, including for builds that have yet to make a key.
+pub async fn erase_export_keys(
+    tx: &impl ConnectionTrait,
+    exports: &[(Uuid, Uuid, Option<Uuid>)],
+    now: DateTimeWithTimeZone,
+) -> Result<(), StorageError> {
+    let mut exports = exports.to_vec();
+    exports.sort_unstable_by_key(|(id, _, _)| *id);
+    let rows = exports.into_iter().map(|(id, tenant, space)| {
+        erased_key(
+            Scope {
+                kind: ScopeKind::Export,
+                id,
+            },
+            Some(tenant),
+            space,
+            now,
+        )
+    });
+    erase_key_rows(tx, rows).await
 }

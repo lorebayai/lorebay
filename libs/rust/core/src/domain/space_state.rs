@@ -228,6 +228,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | DeleteExpiredDeviceSignInRequests
         | DeleteExpiredSignIns
         | DeleteReadyExports
+        | RevokeExports
         | DeleteReplacedRefreshTokens
         | DeleteSession
         | DeleteTenant
@@ -354,6 +355,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | DeleteExpiredDeviceSignInRequests
         | DeleteExpiredSignIns
         | DeleteReadyExports
+        | RevokeExports
         | DeleteReplacedRefreshTokens
         | DeleteSession
         | DeleteTenant

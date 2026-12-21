@@ -2,18 +2,23 @@ use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use bytes::Bytes;
+use chrono::{DateTime, Utc};
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join_all, pending};
 use lorebay_storage::{
     Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, GeneratedKey, KeyMaterial,
     KeyProvider, KeyProviderCapabilities, KeyProviderError, LocalKeyFile, Location, PurgeClass,
-    PurgeJob, RootCache, Scope, ScopeChain, ScopeKey, ScopeKeys, ScopeKind, StorageError,
-    TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, erase, lock_scope_for_publish, open,
-    purge_functions, seal,
+    PurgeJob, ReadGuard, RootCache, Scope, ScopeChain, ScopeKey, ScopeKeys, ScopeKind,
+    StorageError, TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, erase,
+    erase_export_keys, lock_scope_for_publish, open, purge_functions, queue_erased_bytes,
+    record_bytes, seal,
 };
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
@@ -949,4 +954,111 @@ async fn scope_chain_refuses_personal_context_scopes() {
             Err(StorageError::InvalidScope(_))
         ));
     }
+}
+
+#[tokio::test]
+async fn guarded_key_release_checks_refusal_before_opening_and_respects_ancestors() {
+    let fixture = KeyDatabase::new().await;
+    let source = version_scopes();
+    let (tenant, space) = (source[0], source[1]);
+    let export = Scope {
+        kind: ScopeKind::Export,
+        id: Uuid::now_v7(),
+    };
+    let scopes = [tenant, space, export];
+    let scope_chain = chain(&scopes);
+    let clock = Arc::new(TestClock::new());
+    let seed = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock.clone());
+    let original = seed.for_write(&scope_chain).await.unwrap();
+    let provider = Arc::new(CountingProvider::new(fixture.provider(), Failure::None));
+    let keys = ScopeKeys::new(fixture.runtime.clone(), provider.clone(), clock);
+    let guard = |live, refuse| ReadGuard {
+        live: Expr::val(live),
+        refuse: Expr::val(refuse),
+    };
+    assert!(matches!(
+        keys.for_read_guarded(&scope_chain, guard(true, true)).await,
+        Err(StorageError::GuardRefused)
+    ));
+    assert!(matches!(
+        keys.for_read_guarded(&scope_chain, guard(false, false))
+            .await,
+        Err(StorageError::NotFound)
+    ));
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    let opened = keys
+        .for_read_guarded(&scope_chain, guard(true, false))
+        .await
+        .unwrap();
+    assert_same_keys(&[original, opened]).await;
+
+    let now = DateTime::<Utc>::from(database_now(&fixture.database).await).fixed_offset();
+    let tx = write_tx(&fixture.database).await;
+    erase_export_keys(&tx, &[(export.id, tenant.id, Some(space.id))], now)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(matches!(
+        keys.for_read(&scope_chain).await,
+        Err(StorageError::ScopeErased(scope)) if scope == export
+    ));
+    assert!(matches!(
+        keys.for_read_guarded(&scope_chain, guard(true, true)).await,
+        Err(StorageError::GuardRefused)
+    ));
+
+    erase_scope(&fixture, scopes[1]).await;
+    assert!(matches!(
+        keys.for_read_guarded(&scope_chain, guard(true, true)).await,
+        Err(StorageError::ScopeErased(scope)) if scope == scopes[1]
+    ));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn queue_erased_bytes_expedites_reserved_upload() {
+    let fixture = KeyDatabase::new().await;
+    let (_directory, blobs) = local_store("lorebay").await;
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let key = Location::ext("ext/exports/revoked").unwrap();
+    let now = database_now(&fixture.database).await;
+    let tx = write_tx(&fixture.database).await;
+    record_bytes(
+        &tx,
+        &key,
+        PurgeClass::Day,
+        now + Duration::from_secs(86_400),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let upload = blobs.create_multipart(key.as_str()).await.unwrap();
+    let part = blobs
+        .put_part(&upload, 1, Bytes::from_static(b"export"))
+        .await
+        .unwrap();
+    blobs.complete(&upload, vec![part]).await.unwrap();
+
+    let tx = write_tx(&fixture.database).await;
+    queue_erased_bytes(
+        &tx,
+        from_ref(&key),
+        PurgeClass::Hour,
+        DateTime::<Utc>::from(now).fixed_offset(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let job = PurgeJob::new(
+        blobs.clone(),
+        registry,
+        Arc::new(TestClock::at(now)),
+        SdkMeterProvider::default().meter("storage-tests"),
+    );
+    drain(&job, &fixture.runtime, &fixture.database).await;
+    assert!(matches!(
+        blobs.read(key.as_str(), None, 32).await,
+        Err(StorageError::NotFound)
+    ));
+    fixture.close().await;
 }

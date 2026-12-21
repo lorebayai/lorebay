@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::io::{self, Write as IoWrite};
 use std::iter::once;
 use std::mem::{replace, take};
+use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,12 +15,15 @@ use lorebay_http::ApiTime;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_storage::{
     ByteStream, Location, ObjectHeader, ObjectKind, PART_LEN, Part, PartBounds, PurgeClass,
-    ScopeChain, ScopeKey, StorageError, Upload, covering_tombstones, lock_scope_for_publish,
+    ScopeChain, ScopeKey, ScopeKind, StorageError, Upload, covering_tombstones,
+    lock_scope_for_publish, matching_tombstone_up_to, non_removal_tombstones, queue_erased_bytes,
     record_bytes, seal_part, sealed_len, take_bytes,
 };
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Select, Set, sea_query::SelectStatement,
+    QuerySelect, QueryTrait, Select, Set,
+    sea_query::{Expr, SelectStatement},
 };
 use serde::Serialize;
 use serde_json::json;
@@ -30,20 +34,22 @@ use zip::{CompressionMethod, ZipWriter};
 use super::ApprovalValue;
 use super::agent_file_stores::{content_bytes, version_location, version_scopes};
 use super::export_comments::{ExportCommentTarget, read_record_comments};
-use super::export_storage::lapse_exports;
+use super::export_revocation::revoke;
+use super::export_storage::{lapse_exports, location};
 use super::export_tasks::{ExportTask, read_tasks};
 use super::exports::{READY_LIFETIME, READY_RETENTION, export_scopes, tenant_scope};
 use super::key::{KeyKind, format_key};
 use super::person_request_list::approval_values;
-use super::request_decide::database_now;
+use super::request_decide::{database_now, live_database_now};
 use crate::entity::{
     export, space, space_agent_file as file, space_agent_file_version as version,
     space_knowledge as knowledge, space_person_request as request, space_task as task,
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, ExportRepository, KnowledgeVersionRepository,
-    TaskRepository, TenantRepository, current_identity_query, grouped_space_counts, live_versions,
+    AgentFileRepository, AgentFileVersionRepository, ExportContent, ExportRepository,
+    KnowledgeVersionRepository, TaskRepository, TenantRepository, contents_match,
+    current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
     AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind, FileStreams, LibraryState,
@@ -53,6 +59,7 @@ use crate::{
 
 const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
 const BATCH: u64 = 100;
+const INDEX_BATCH: usize = 200;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
 const EXPIRY_INTERVAL: Duration = Duration::from_secs(3600);
 
@@ -155,21 +162,20 @@ async fn build_export(
     let source = context
         .step(state.run_server_read(async |handle| export_source(handle, row).await))
         .await?;
-    let Some(source) = source else {
-        return context.step(remove_missing_export(state, row)).await;
+    let Some(source) = source else { return Ok(()) };
+    let attempt = BuildAttempt {
+        row,
+        location: Location::new(
+            &streams.root,
+            &tenant_scope(row),
+            ObjectKind::Exports,
+            Uuid::now_v7(),
+        )?,
+        chain: ScopeChain::new(export_scopes(row))?,
     };
-    let location = Location::new(
-        &streams.root,
-        &tenant_scope(row),
-        ObjectKind::Exports,
-        Uuid::now_v7(),
-    )?;
-    let chain = ScopeChain::new(export_scopes(row))?;
-    let key = match context.step(streams.keys.for_write(&chain)).await {
+    let key = match context.step(streams.keys.for_write(&attempt.chain)).await {
         Ok(key) => key,
-        Err(StorageError::ScopeErased(_)) => {
-            return context.step(remove_missing_export(state, row)).await;
-        }
+        Err(StorageError::ScopeErased(_)) => return Ok(()),
         Err(error) => return Err(error.into()),
     };
     let progress = Progress {
@@ -177,53 +183,183 @@ async fn build_export(
         total: source.total,
         updated: Instant::now(),
     };
-    context
-        .step(reserve_upload(state, row, &location, &progress))
-        .await?;
-    let mut archive = Archive::start(context, streams, &location, key).await?;
+    if !context
+        .step(state.run_write(async |write| reserve_upload(write, &attempt, progress.total).await))
+        .await?
+    {
+        return Ok(());
+    }
+    if !clear_attempt(context, state, &attempt).await? {
+        return Ok(());
+    }
+    if let Some(size) =
+        write_archive(context, (state, streams), &attempt, key, (source, progress)).await?
+    {
+        context
+            .step(state.run_write(async |write| finish_export(write, &attempt, size).await))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn clear_attempt(
+    context: &JobContext,
+    state: &LibraryState,
+    attempt: &BuildAttempt<'_>,
+) -> Result<bool> {
+    loop {
+        match context
+            .step(state.run_write(async |write| index_step(write, attempt, IndexStep::Clear).await))
+            .await
+        {
+            Ok(true) => (),
+            Ok(false) => return Ok(true),
+            Err(error) if error.is::<BuildAbandoned>() => return Ok(false),
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+struct BuildAttempt<'a> {
+    row: &'a export::Model,
+    location: Location,
+    chain: ScopeChain,
+}
+
+impl BuildAttempt<'_> {
+    async fn lock(
+        &self,
+        tx: &DatabaseTransaction,
+        key: Option<&str>,
+    ) -> Result<Option<export::Model>> {
+        let repo = ExportRepository::builder().connection(tx).build();
+        let Some(row) = repo.lock_attempt(self.row.id, key).await? else {
+            return Ok(None);
+        };
+        match lock_scope_for_publish(tx, &self.chain).await {
+            Err(StorageError::ScopeErased(_)) => return Ok(None),
+            result => result?,
+        }
+        // Retention takes the same row lock before deleting children.
+        Ok((row.retain_until > live_database_now(tx).await?).then_some(row))
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("The export is no longer building")]
+struct BuildAbandoned;
+
+async fn write_archive(
+    context: &JobContext,
+    (state, streams): (&LibraryState, &FileStreams),
+    attempt: &BuildAttempt<'_>,
+    key: ScopeKey,
+    (source, progress): (Source, Progress),
+) -> Result<Option<u64>> {
+    let mut archive = Archive::start(context, streams, &attempt.location, key).await?;
     let upload = archive.parts.upload.clone();
     let result = async {
-        populate(&mut archive, state, row, source, progress).await?;
+        populate(&mut archive, state, attempt, source, progress).await?;
+        let building = context
+            .step(state.run_server_read(async |handle| {
+                let repo = ExportRepository::builder()
+                    .connection(handle.transaction())
+                    .build();
+                Ok::<_, anyhow::Error>(
+                    repo.by_id(attempt.row.tenant_id, attempt.row.id)
+                        .await?
+                        .is_some_and(|row| {
+                            row.running_scope.is_some()
+                                && row.storage_key.as_deref() == Some(attempt.location.as_str())
+                        }),
+                )
+            }))
+            .await?;
+        anyhow::ensure!(building, BuildAbandoned);
         archive.complete().await
     }
     .await;
-    let size = match result {
-        Ok(size) => size,
+    match result {
+        Ok(size) => Ok(Some(size)),
         Err(error) => {
             if let Err(cause) = context.step(streams.blobs.abort(&upload)).await {
                 tracing::warn!(%cause, "could not abort export upload");
             }
-            return Err(error);
+            if error.is::<BuildAbandoned>() {
+                Ok(None)
+            } else {
+                Err(error)
+            }
         }
-    };
-    context
-        .step(
-            state.run_write(async |write| finish_export(write, row, &chain, &location, size).await),
-        )
-        .await
+    }
 }
 
 async fn reserve_upload(
-    state: &LibraryState,
-    row: &export::Model,
-    location: &Location,
-    progress: &Progress,
-) -> Result<()> {
-    state
-        .run_write(async |write| {
-            write.begin_server_operation()?;
-            let tx = write.transaction();
-            let now = database_now(tx).await?;
-            record_bytes(
-                tx,
-                location,
-                PurgeClass::Hour,
-                (now + TimeDelta::days(1)).into(),
-            )
-            .await?;
-            save_progress(write, row, progress).await
-        })
-        .await
+    write: &mut Write<'_>,
+    attempt: &BuildAttempt<'_>,
+    total: i64,
+) -> Result<bool> {
+    write.begin_server_operation()?;
+    let tx = write.transaction();
+    let Some(row) = attempt.lock(tx, attempt.row.storage_key.as_deref()).await? else {
+        write.finish_without_record();
+        return Ok(false);
+    };
+    let repo = ExportRepository::builder().connection(tx).build();
+    let now = live_database_now(tx).await?;
+    if !repo
+        .reserve(row.id, attempt.location.as_str(), total)
+        .await?
+    {
+        revoke_blocked(write, &row, now.fixed_offset()).await?;
+        return Ok(false);
+    }
+    if let Some(previous) = row.storage_key.as_deref() {
+        queue_erased_bytes(
+            tx,
+            &[location(previous)?],
+            PurgeClass::Hour,
+            now.fixed_offset(),
+        )
+        .await?;
+    }
+    record_bytes(
+        tx,
+        &attempt.location,
+        PurgeClass::Hour,
+        (now + TimeDelta::days(1)).into(),
+    )
+    .await?;
+    record(write, attempt.row);
+    Ok(true)
+}
+
+enum IndexStep<'a> {
+    Add(&'a [ExportContent]),
+    Clear,
+}
+
+async fn index_step(
+    write: &mut Write<'_>,
+    attempt: &BuildAttempt<'_>,
+    step: IndexStep<'_>,
+) -> Result<bool> {
+    write.begin_server_operation()?;
+    let tx = write.transaction();
+    let row = attempt
+        .lock(tx, Some(attempt.location.as_str()))
+        .await?
+        .ok_or(BuildAbandoned)?;
+    let repo = ExportRepository::builder().connection(tx).build();
+    let more = match step {
+        IndexStep::Add(scopes) => {
+            repo.insert_contents(row.tenant_id, row.id, scopes).await?;
+            false
+        }
+        IndexStep::Clear => repo.delete_contents_batch(&row, INDEX_BATCH as u64).await?,
+    };
+    record(write, &row);
+    Ok(more)
 }
 
 async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Result<Option<Source>> {
@@ -246,7 +382,12 @@ async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Resu
         .by_id(&tenant_id)
         .await?
         .context("Export namespace disappeared")?;
-    let mut query = current_identity_query().filter(space::Column::TenantId.eq(row.tenant_id));
+    let mut query = current_identity_query()
+        .filter(space::Column::TenantId.eq(row.tenant_id))
+        .filter(exportable(
+            ScopeKind::Space,
+            Expr::col((space::Entity, space::Column::Id)),
+        ));
     if let Some(id) = row.space_id {
         query = query.filter(space::Column::Id.eq(id));
     }
@@ -305,33 +446,10 @@ async fn count_entries(tx: &DatabaseTransaction, spaces: SelectStatement) -> Res
         .sum())
 }
 
-async fn remove_missing_export(state: &LibraryState, row: &export::Model) -> Result<()> {
-    state
-        .run_write(async |write| {
-            write.begin_server_operation()?;
-            let repo = ExportRepository::builder()
-                .connection(write.transaction())
-                .build();
-            if repo.delete_running(row.id).await? {
-                record(write, row, WriteOperation::DeleteReadyExports);
-            } else {
-                write.finish_without_record();
-            }
-            Ok(())
-        })
-        .await
-}
-
-async fn finish_export(
-    write: &mut Write<'_>,
-    row: &export::Model,
-    chain: &ScopeChain,
-    location: &Location,
-    size: u64,
-) -> Result<()> {
+async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: u64) -> Result<()> {
     write.begin_server_operation()?;
     let tx = write.transaction();
-    match lock_tenant_for_write(tx, &row.tenant_id.to_string()).await {
+    match lock_tenant_for_write(tx, &attempt.row.tenant_id.to_string()).await {
         Ok(()) => (),
         Err(TenantError::NotFound) => {
             write.finish_without_record();
@@ -339,32 +457,52 @@ async fn finish_export(
         }
         Err(error) => return Err(error.into()),
     }
-    lock_scope_for_publish(tx, chain).await?;
-    let now = database_now(tx).await?;
+    let Some(row) = attempt.lock(tx, Some(attempt.location.as_str())).await? else {
+        write.finish_without_record();
+        return Ok(());
+    };
+    let now = live_database_now(tx).await?;
     let repo = ExportRepository::builder().connection(tx).build();
+    let ready = export::ActiveModel {
+        size: Set(Some(size.try_into()?)),
+        ready_at: Set(Some(now.fixed_offset())),
+        expires_at: Set(Some((now + READY_LIFETIME).fixed_offset())),
+        retain_until: Set((now + READY_RETENTION).fixed_offset()),
+        running_scope: Set(None),
+        progress_done: Set(None),
+        progress_total: Set(None),
+        ..Default::default()
+    };
     if repo
-        .finish(
-            row.id,
-            export::ActiveModel {
-                storage_key: Set(Some(location.as_str().to_owned())),
-                size: Set(Some(size.try_into()?)),
-                ready_at: Set(Some(now.fixed_offset())),
-                expires_at: Set(Some((now + READY_LIFETIME).fixed_offset())),
-                retain_until: Set((now + READY_RETENTION).fixed_offset()),
-                running_scope: Set(None),
-                progress_done: Set(None),
-                progress_total: Set(None),
-                ..Default::default()
-            },
-            now,
-        )
+        .finish(row.id, attempt.location.as_str(), ready, now)
         .await?
     {
         anyhow::ensure!(
-            take_bytes(tx, location).await?,
+            take_bytes(tx, &attempt.location).await?,
             "Export upload is no longer reserved"
         );
-        record(write, row, WriteOperation::AddExportContents);
+        record(write, &row);
+    } else {
+        revoke_blocked(write, &row, now.fixed_offset()).await?;
+    }
+    Ok(())
+}
+
+async fn revoke_blocked(
+    write: &mut Write<'_>,
+    row: &export::Model,
+    now: DateTimeWithTimeZone,
+) -> Result<()> {
+    let tombstone = matching_tombstone_up_to(
+        write.transaction(),
+        row.tenant_id,
+        row.revocation_since,
+        None,
+        |tombstone| contents_match(Expr::val(row.id), &tombstone),
+    )
+    .await?;
+    if let Some(tombstone) = tombstone {
+        revoke(write, row.tenant_id, from_ref(row), &tombstone, now).await?;
     } else {
         write.finish_without_record();
     }
@@ -378,28 +516,9 @@ struct Progress {
     updated: Instant,
 }
 
-async fn save_progress(
-    write: &mut Write<'_>,
-    row: &export::Model,
-    progress: &Progress,
-) -> Result<()> {
-    let repo = ExportRepository::builder()
-        .connection(write.transaction())
-        .build();
-    if repo
-        .progress(row.id, progress.done, progress.total.max(progress.done))
-        .await?
-    {
-        record(write, row, WriteOperation::AddExportContents);
-    } else {
-        write.finish_without_record();
-    }
-    Ok(())
-}
-
-fn record(write: &mut Write<'_>, row: &export::Model, operation: WriteOperation) {
+fn record(write: &mut Write<'_>, row: &export::Model) {
     write.record(
-        operation,
+        WriteOperation::AddExportContents,
         &row.tenant_id.to_string(),
         vec![object_refs("export", row.id, row.space_id)],
     );
@@ -663,6 +782,7 @@ enum Contents {
 }
 
 struct TextEntry {
+    scopes: Vec<ExportContent>,
     parts: Vec<String>,
     item: ManifestItem,
     data: Vec<u8>,
@@ -686,13 +806,14 @@ enum Entry {
 async fn populate(
     archive: &mut Archive<'_>,
     state: &LibraryState,
-    row: &export::Model,
+    attempt: &BuildAttempt<'_>,
     source: Source,
     progress: Progress,
 ) -> Result<()> {
+    let row = attempt.row;
     let mut writer = ExportWriter {
         state,
-        row,
+        attempt,
         progress,
         paths: Paths::default(),
     };
@@ -732,7 +853,7 @@ async fn populate(
 
 struct ExportWriter<'a> {
     state: &'a LibraryState,
-    row: &'a export::Model,
+    attempt: &'a BuildAttempt<'a>,
     progress: Progress,
     paths: Paths,
 }
@@ -743,7 +864,9 @@ impl ExportWriter<'_> {
         archive: &mut Archive<'_>,
         (id, title, slug): (Uuid, String, String),
     ) -> Result<ManifestSpace> {
-        let root = if self.row.space_id.is_none() {
+        self.index(archive.context, &[(ScopeKind::Space, id).into()])
+            .await?;
+        let root = if self.attempt.row.space_id.is_none() {
             self.paths.unique("", &safe_segment(&slug))
         } else {
             String::new()
@@ -791,16 +914,26 @@ impl ExportWriter<'_> {
             let comments = archive
                 .context
                 .step(self.state.run_server_read(async |handle| {
-                    read_record_comments(handle.transaction(), self.row.tenant_id, space, batch)
-                        .await
+                    read_record_comments(
+                        handle.transaction(),
+                        self.attempt.row.tenant_id,
+                        space,
+                        batch,
+                    )
+                    .await
                 }))
                 .await?;
+            let contents = comments
+                .iter()
+                .flat_map(|record| &record.comments)
+                .flat_map(|comment| comment.contents())
+                .collect::<Vec<_>>();
+            self.index(archive.context, &contents).await?;
             for record in comments {
                 let folder = self.paths.folders(root, ["comments"]);
                 let path = self
                     .paths
                     .unique(&folder, &format!("{}.json", record.record.key));
-                // TODO(#1161): Record exported comment IDs in export_contents for revocation.
                 archive
                     .text(&path, &serde_json::to_vec_pretty(&record)?)
                     .await?;
@@ -832,6 +965,17 @@ impl ExportWriter<'_> {
                     read_batch(handle, self.state, id, contents, after).await
                 }))
                 .await?;
+            let scopes = batch
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Text(entry) => Some(entry.scopes.iter().copied()),
+                    Entry::File { .. } => None,
+                })
+                .flatten()
+                .collect::<Vec<_>>();
+            if !scopes.is_empty() {
+                self.index(archive.context, &scopes).await?;
+            }
             for entry in batch {
                 let item = self.write_entry(archive, root, entry, targets).await?;
                 if let Some(item) = item {
@@ -864,14 +1008,7 @@ impl ExportWriter<'_> {
                 Ok(Some(item))
             }
             Entry::File { file, task_key } => {
-                let item = write_file(
-                    archive,
-                    self.state,
-                    (&mut self.paths, root),
-                    &file,
-                    task_key,
-                )
-                .await?;
+                let item = self.write_file(archive, root, &file, task_key).await?;
                 if let Some(item) = &item {
                     targets
                         .entry(item.id)
@@ -890,12 +1027,83 @@ impl ExportWriter<'_> {
         }
     }
 
+    async fn index(&self, context: &JobContext, scopes: &[ExportContent]) -> Result<()> {
+        for chunk in scopes.chunks(INDEX_BATCH) {
+            context
+                .step(self.state.run_write(async |write| {
+                    index_step(write, self.attempt, IndexStep::Add(chunk)).await
+                }))
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn write_file(
+        &mut self,
+        archive: &mut Archive<'_>,
+        root: &str,
+        file: &ExportFile,
+        task_key: String,
+    ) -> Result<Option<ManifestItem>> {
+        let Some(name) = file.parent.file_name.as_deref().map(safe_segment) else {
+            return Ok(None);
+        };
+        let Some((size, bytes)) = archive
+            .context
+            .step(open_file(self.state, archive.streams, &file.version))
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.index(
+            archive.context,
+            &[
+                (ScopeKind::Record, file.version.task_id).into(),
+                (ScopeKind::File, file.parent.id).into(),
+                (ScopeKind::Version, file.version.id).into(),
+            ],
+        )
+        .await?;
+        let number = file
+            .version
+            .version_number
+            .context("Missing export file version number")?;
+        let version = format!("v{number}");
+        let folder = self
+            .paths
+            .folders(root, ["files", task_key.as_str(), &version]);
+        let path = self.paths.unique(&folder, &name);
+        archive.file(&path, size, bytes).await?;
+        let mut item = manifest_item(
+            file.parent.id,
+            format_key(KeyKind::File, file.parent.number),
+            file.parent.file_name.clone().unwrap_or(name),
+        );
+        item.path = path;
+        Ok(Some(item))
+    }
+
     async fn save_progress(&mut self, context: &JobContext) -> Result<()> {
         if self.progress.updated.elapsed() >= Duration::from_secs(1) {
             context
                 .step(self.state.run_write(async |write| {
                     write.begin_server_operation()?;
-                    save_progress(write, self.row, &self.progress).await
+                    let repo = ExportRepository::builder()
+                        .connection(write.transaction())
+                        .build();
+                    if !repo
+                        .progress(
+                            self.attempt.row.id,
+                            self.attempt.location.as_str(),
+                            self.progress.done,
+                            self.progress.total.max(self.progress.done),
+                        )
+                        .await?
+                    {
+                        return Err(anyhow::Error::from(BuildAbandoned));
+                    }
+                    record(write, self.attempt.row);
+                    Ok(())
                 }))
                 .await?;
             self.progress.updated = Instant::now();
@@ -939,7 +1147,16 @@ async fn read_requests(
     query: Select<request::Entity>,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
-    let rows = page(query, request::Column::Id, after).all(tx).await?;
+    let rows = page(
+        query.filter(exportable(
+            ScopeKind::Record,
+            Expr::col((request::Entity, request::Column::Id)),
+        )),
+        request::Column::Id,
+        after,
+    )
+    .all(tx)
+    .await?;
     let next = rows.last().map(|row| row.id);
     let task_keys = task_keys(tx, rows.iter().filter_map(|row| row.from_task_id)).await?;
     let entries = rows
@@ -954,7 +1171,12 @@ async fn read_knowledge(
     space: Uuid,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
-    let query = knowledge_rows().filter(knowledge::Column::SpaceId.eq(space));
+    let query = knowledge_rows()
+        .filter(knowledge::Column::SpaceId.eq(space))
+        .filter(exportable(
+            ScopeKind::Record,
+            Expr::col((knowledge::Entity, knowledge::Column::Id)),
+        ));
     let rows = page(query, knowledge::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
     let versions = rows
@@ -967,38 +1189,54 @@ async fn read_knowledge(
         .by_pairs(&versions)
         .await?
         .into_iter()
-        .filter_map(|row| row.content.map(|content| (row.knowledge_id, content)))
+        .filter_map(|row| {
+            row.content
+                .map(|content| (row.knowledge_id, (row.id, content)))
+        })
         .collect::<HashMap<_, _>>();
+    let erased =
+        erased_export_ids(tx, ScopeKind::Version, versions.values().map(|(id, _)| *id)).await?;
     let entries = rows
         .into_iter()
         .filter_map(|row| {
-            let content = versions.get(&row.id)?;
-            let item = manifest_item(
-                row.id,
-                format_key(KeyKind::Knowledge, row.number),
-                display_name_or_derived(&row.path, row.display_name.as_deref()),
-            );
-            let parts = once("knowledge")
-                .chain(row.path.split('/'))
-                .map(str::to_owned)
-                .collect();
-            let comment_target = Some(ExportCommentTarget {
-                kind: CommentRecordKind::Entry,
-                db_id: item.id,
-                id: item.id,
-                key: item.key.clone(),
-                version_ids: Vec::new(),
-            });
-            Some(Entry::Text(Box::new(TextEntry {
-                parts,
-                item,
-                data: content.as_bytes().to_vec(),
-                markdown: None,
-                comment_target,
-            })))
+            let (version, content) = versions.get(&row.id)?;
+            if erased.contains(version) {
+                return None;
+            }
+            Some(knowledge_entry(&row, *version, content))
         })
         .collect();
     Ok((entries, next))
+}
+
+fn knowledge_entry(row: &knowledge::Model, version: Uuid, content: &str) -> Entry {
+    let item = manifest_item(
+        row.id,
+        format_key(KeyKind::Knowledge, row.number),
+        display_name_or_derived(&row.path, row.display_name.as_deref()),
+    );
+    let parts = once("knowledge")
+        .chain(row.path.split('/'))
+        .map(str::to_owned)
+        .collect();
+    let comment_target = Some(ExportCommentTarget {
+        kind: CommentRecordKind::Entry,
+        db_id: item.id,
+        id: item.id,
+        key: item.key.clone(),
+        version_ids: Vec::new(),
+    });
+    Entry::Text(Box::new(TextEntry {
+        scopes: vec![
+            (ScopeKind::Record, row.id).into(),
+            (ScopeKind::Version, version).into(),
+        ],
+        parts,
+        item,
+        data: content.as_bytes().to_vec(),
+        markdown: None,
+        comment_target,
+    }))
 }
 
 async fn read_files(
@@ -1042,6 +1280,7 @@ async fn task_keys(
     let mut ids = ids.collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
+    let erased = erased_export_ids(tx, ScopeKind::Record, ids.iter().copied()).await?;
     Ok(TaskRepository::builder()
         .connection(tx)
         .snapshot(None)
@@ -1049,8 +1288,27 @@ async fn task_keys(
         .by_ids(&ids)
         .await?
         .into_iter()
+        .filter(|task| !erased.contains(&task.id))
         .map(|task| (task.id, format_key(KeyKind::Task, task.number)))
         .collect())
+}
+
+async fn erased_export_ids(
+    tx: &DatabaseTransaction,
+    kind: ScopeKind,
+    ids: impl Iterator<Item = Uuid>,
+) -> Result<HashSet<Uuid>> {
+    let scopes: Vec<_> = ids.map(|id| lorebay_storage::Scope { kind, id }).collect();
+    Ok(covering_tombstones(tx, &scopes)
+        .await?
+        .into_iter()
+        .filter(|tombstone| tombstone.cause != lorebay_storage::ErasureCause::Removal)
+        .map(|tombstone| tombstone.scope.id)
+        .collect())
+}
+
+pub(super) fn exportable(kind: ScopeKind, id: Expr) -> Expr {
+    Expr::not_exists(non_removal_tombstones(kind, id))
 }
 
 fn knowledge_rows() -> Select<knowledge::Entity> {
@@ -1070,6 +1328,7 @@ fn page<E: EntityTrait>(query: Select<E>, id: E::Column, after: Option<Uuid>) ->
 fn task_entry(
     ExportTask {
         db_id,
+        deliverable_scopes,
         id,
         result_ids,
         task,
@@ -1085,6 +1344,16 @@ fn task_entry(
     }))?;
     let parts = vec!["tasks".to_owned(), task.key.clone()];
     let item = manifest_item(id, task.key, task.title);
+    let scopes = once((ScopeKind::Record, db_id))
+        .chain(
+            result_ids
+                .iter()
+                .copied()
+                .map(|id| (ScopeKind::Version, id)),
+        )
+        .chain(deliverable_scopes)
+        .map(ExportContent::from)
+        .collect();
     let comment_target = (!result_ids.is_empty()).then(|| ExportCommentTarget {
         kind: CommentRecordKind::Result,
         db_id,
@@ -1093,6 +1362,7 @@ fn task_entry(
         version_ids: result_ids,
     });
     Ok(Entry::Text(Box::new(TextEntry {
+        scopes,
         parts,
         item,
         data,
@@ -1200,6 +1470,14 @@ fn request_entry(row: request::Model, task_keys: &HashMap<Uuid, String>) -> Resu
     let data = request_data(&row, (&key, &title), values.as_deref(), task_key);
     let parts = vec!["requests".to_owned(), row.id.to_string()];
     Ok(Entry::Text(Box::new(TextEntry {
+        scopes: once((ScopeKind::Record, row.id))
+            .chain(
+                row.from_task_id
+                    .filter(|id| task_keys.contains_key(id))
+                    .map(|id| (ScopeKind::Record, id)),
+            )
+            .map(ExportContent::from)
+            .collect(),
         parts,
         item: manifest_item(row.id, key, title),
         data: serde_json::to_vec_pretty(&data)?,
@@ -1286,41 +1564,6 @@ async fn write_text(
     }
     archive.text(&item.path, &data).await?;
     Ok(item)
-}
-
-async fn write_file(
-    archive: &mut Archive<'_>,
-    state: &LibraryState,
-    (paths, root): (&mut Paths, &str),
-    file: &ExportFile,
-    task_key: String,
-) -> Result<Option<ManifestItem>> {
-    let Some(name) = file.parent.file_name.as_deref().map(safe_segment) else {
-        return Ok(None);
-    };
-    let Some((size, bytes)) = archive
-        .context
-        .step(open_file(state, archive.streams, &file.version))
-        .await?
-    else {
-        return Ok(None);
-    };
-    let number = file
-        .version
-        .version_number
-        .context("Missing export file version number")?;
-    let version = format!("v{number}");
-    let folder = paths.folders(root, ["files", task_key.as_str(), &version]);
-    let path = paths.unique(&folder, &name);
-    // TODO(#1161): Record included scopes for revocation after export.
-    archive.file(&path, size, bytes).await?;
-    let mut item = manifest_item(
-        file.parent.id,
-        format_key(KeyKind::File, file.parent.number),
-        file.parent.file_name.clone().unwrap_or(name),
-    );
-    item.path = path;
-    Ok(Some(item))
 }
 
 async fn open_file(

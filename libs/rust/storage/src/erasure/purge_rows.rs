@@ -31,6 +31,26 @@ pub async fn record_bytes_many<C: ConnectionTrait>(
     due_at: SystemTime,
     now: DateTimeWithTimeZone,
 ) -> Result<(), StorageError> {
+    queue_bytes(tx, locations, class, (due_at, now), false).await
+}
+
+/// Queues erased locations now, including locations already reserved for an upload.
+pub async fn queue_erased_bytes<C: ConnectionTrait>(
+    tx: &C,
+    locations: &[Location],
+    class: PurgeClass,
+    now: DateTimeWithTimeZone,
+) -> Result<(), StorageError> {
+    queue_bytes(tx, locations, class, (now.into(), now), true).await
+}
+
+async fn queue_bytes<C: ConnectionTrait>(
+    tx: &C,
+    locations: &[Location],
+    class: PurgeClass,
+    (due_at, now): (SystemTime, DateTimeWithTimeZone),
+    expedite: bool,
+) -> Result<(), StorageError> {
     if locations.is_empty() {
         return Ok(());
     }
@@ -47,14 +67,18 @@ pub async fn record_bytes_many<C: ConnectionTrait>(
             row.due_at = Set(due_at);
             row
         });
+    let mut conflict = OnConflict::column(Column::Location);
+    // SQLite matches a partial unique index only against a literal conflict predicate.
+    conflict.target_and_where(Expr::col(Column::Cause).eq(Expr::Constant(BYTES.into())));
+    if expedite {
+        conflict
+            .update_columns([Column::Class, Column::DueAt, Column::UpdatedAt])
+            .action_and_where(Expr::col((Entity, Column::DueAt)).gt(due_at));
+    } else {
+        conflict.do_nothing();
+    }
     Entity::insert_many(rows)
-        .on_conflict(
-            // SQLite matches a partial unique index only against a literal conflict predicate.
-            OnConflict::column(Column::Location)
-                .target_and_where(Expr::col(Column::Cause).eq(Expr::Constant(BYTES.into())))
-                .do_nothing()
-                .to_owned(),
-        )
+        .on_conflict(conflict)
         .try_insert()
         .exec(tx)
         .await

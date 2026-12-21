@@ -307,6 +307,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddExportContents
             | WriteOperation::CreateExport
             | WriteOperation::DeleteReadyExports
+            | WriteOperation::RevokeExports
             | WriteOperation::FinishTask
             | WriteOperation::LinkFile
             | WriteOperation::MarkInboxRead

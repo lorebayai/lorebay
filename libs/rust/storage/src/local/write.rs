@@ -31,7 +31,8 @@ impl LocalBlobStore {
         if parts.is_empty() {
             return Err(StorageError::InvalidLocation(upload.location.clone()));
         }
-        let mut temp = new_temp_file(&self.writes).map_err(io_error)?;
+        // Removing the upload also removes the source of any pending final hard link.
+        let mut temp = new_temp_file(&directory).map_err(io_error)?;
         for part in parts {
             let mut input = File::open(directory.join(part.tag)).map_err(io_error)?;
             io::copy(&mut input, &mut temp).map_err(io_error)?;

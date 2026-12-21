@@ -5,7 +5,11 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "export")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "export_tenant_id_id_key"
+    )]
     pub id: Uuid,
     #[sea_orm(unique_key = "export_tenant_id_running_scope_key")]
     pub tenant_id: Uuid,
@@ -26,10 +30,16 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub storage_key: Option<String>,
     pub retain_until: DateTimeWithTimeZone,
+    pub revoked_at: Option<DateTimeWithTimeZone>,
+    pub revoked_by_tombstone_id: Option<Uuid>,
+    pub caught_up_at: Option<DateTimeWithTimeZone>,
+    pub revocation_since: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::export_contents::Entity")]
+    ExportContents,
     #[sea_orm(
         belongs_to = "super::space::Entity",
         from = "(Column::TenantId, Column::SpaceId)",
@@ -46,6 +56,12 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceTenant,
+}
+
+impl Related<super::export_contents::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ExportContents.def()
+    }
 }
 
 impl Related<super::space::Entity> for Entity {

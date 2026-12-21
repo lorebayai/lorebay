@@ -133,8 +133,8 @@ impl BlobStore for S3BlobStore {
     fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<(), StorageError>> {
         async move {
             let bucket = self.bucket()?;
-            client::delete(&self.client, bucket, location).await?;
-            multipart::abort_all(&self.client, bucket, location).await
+            multipart::abort_all(&self.client, bucket, location).await?;
+            client::delete(&self.client, bucket, location).await
         }
         .boxed()
     }

@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
+use lorebay_storage::ScopeKind;
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
 use uuid::Uuid;
 
 use super::agent_names::agent_names;
+use super::export_build::exportable;
 use super::live_database_now;
 use super::people::people_names;
 use super::space_hold::HoldEpisodes;
@@ -27,14 +30,15 @@ use crate::repository::{
     TaskVerdictRepository,
 };
 use crate::{
-    Checkpoint, LibraryState, OperationHandle, ParentTask, Task, TaskResult, TaskResultVersion,
-    TaskState, TaskVerdict,
+    Checkpoint, LibraryState, OperationHandle, ParentTask, ResultDeliverable, Task, TaskResult,
+    TaskResultVersion, TaskState, TaskVerdict, TombstoneDeliverableRole,
 };
 
 pub(super) struct ExportTask {
     pub db_id: Uuid,
     pub id: Uuid,
     pub result_ids: Vec<Uuid>,
+    pub deliverable_scopes: Vec<(ScopeKind, Uuid)>,
     pub task: Task,
     pub checkpoints: Vec<Checkpoint>,
     pub results: Vec<TaskResultVersion>,
@@ -48,7 +52,6 @@ pub(super) async fn read_tasks(
     limit: u64,
 ) -> Result<(Vec<ExportTask>, Option<Uuid>)> {
     let tx = handle.transaction();
-    let now = state.now_millis()?;
     let db_now = live_database_now(tx).await?;
     let snapshot = TaskSnapshot::for_spaces(
         tx,
@@ -62,13 +65,25 @@ pub(super) async fn read_tasks(
         .connection(tx)
         .snapshot(Some(snapshot))
         .build()
-        .page_by_space_id(space, after, limit)
+        .export_page(space, after, limit)
         .await?;
     let Some(last) = rows.last() else {
         return Ok((Vec::new(), None));
     };
     let next = last.id;
     let tenant = last.tenant_id;
+    project_tasks(handle, state, (tenant, space), rows, next).await
+}
+
+async fn project_tasks(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    (tenant, space): (Uuid, Uuid),
+    rows: Vec<task::Model>,
+    next: Uuid,
+) -> Result<(Vec<ExportTask>, Option<Uuid>)> {
+    let tx = handle.transaction();
+    let now = state.now_millis()?;
     let agents = agent_names(tx, &[space]).await?;
     let mut results = TaskResults::load(tx, (tenant, space), &rows, &agents).await?;
     let people = load_people(tx, tenant, &rows, &results).await?;
@@ -177,9 +192,29 @@ struct TaskContext<'a> {
 struct TaskResults {
     rows: HashMap<Uuid, Vec<result::Model>>,
     hydrated: HashMap<Uuid, TaskResult>,
+    deliverables: HashMap<Uuid, Vec<(Uuid, Option<Uuid>)>>,
     verdicts: HashMap<Uuid, Vec<TaskVerdict>>,
     latest_verdicts: HashMap<Uuid, verdict::Model>,
     requests: HashMap<Uuid, request::Model>,
+}
+
+async fn open_review_requests(
+    tx: &DatabaseTransaction,
+    tasks: &[task::Model],
+) -> Result<HashMap<Uuid, request::Model>> {
+    let done_ids = tasks
+        .iter()
+        .filter(|row| row.state == "done")
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    Ok(PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_results_for_tasks(&done_ids)
+        .await?
+        .into_iter()
+        .filter_map(|row| row.from_task_id.map(|task_id| (task_id, row)))
+        .collect())
 }
 
 impl TaskResults {
@@ -192,12 +227,29 @@ impl TaskResults {
         let task_numbers: HashMap<_, _> = tasks.iter().map(|row| (row.id, row.number)).collect();
         let rows = result::Entity::find()
             .filter(result::Column::TaskId.is_in(tasks.iter().map(|row| row.id)))
+            .filter(exportable(
+                ScopeKind::Version,
+                Expr::col((result::Entity, result::Column::Id)),
+            ))
             .order_by_asc(result::Column::Version)
             .all(tx)
             .await?;
         let tenant = tenant.to_string();
-        let hydrated =
-            hydrate_results_for_tasks(tx, (&tenant, space), (&task_numbers, agents), &rows).await?;
+        let mut deliverables = HashMap::<_, Vec<_>>::new();
+        let mut hydrated = hydrate_results_for_tasks(
+            tx,
+            (&tenant, space),
+            (&task_numbers, agents),
+            &rows,
+            |result, file, version| {
+                deliverables
+                    .entry(result)
+                    .or_default()
+                    .push((file, version));
+            },
+        )
+        .await?;
+        name_deleted_links(&mut hydrated);
         let result_versions: HashMap<_, _> = rows.iter().map(|row| (row.id, row.version)).collect();
         let verdict_rows = TaskVerdictRepository::builder()
             .connection(tx)
@@ -214,22 +266,11 @@ impl TaskResults {
         for row in rows {
             grouped.entry(row.task_id).or_default().push(row);
         }
-        let done_ids = tasks
-            .iter()
-            .filter(|row| row.state == "done")
-            .map(|row| row.id)
-            .collect::<Vec<_>>();
-        let requests = PersonRequestRepository::builder()
-            .connection(tx)
-            .build()
-            .open_results_for_tasks(&done_ids)
-            .await?
-            .into_iter()
-            .filter_map(|row| row.from_task_id.map(|task_id| (task_id, row)))
-            .collect();
+        let requests = open_review_requests(tx, tasks).await?;
         Ok(Self {
             rows: grouped,
             hydrated,
+            deliverables,
             verdicts,
             latest_verdicts,
             requests,
@@ -284,11 +325,22 @@ impl TaskResults {
             last_accepted,
         };
         let result_ids = rows.iter().map(|row| row.id).collect();
+        let deliverable_scopes = rows
+            .iter()
+            .filter_map(|row| self.deliverables.remove(&row.id))
+            .flatten()
+            .flat_map(|(file, version)| {
+                [(ScopeKind::File, file)]
+                    .into_iter()
+                    .chain(version.map(|id| (ScopeKind::Version, id)))
+            })
+            .collect();
         let results = self.project_versions(&row, rows, &version_context)?;
         Ok(ExportTask {
             db_id: row.id,
             id,
             result_ids,
+            deliverable_scopes,
             task,
             checkpoints,
             results,
@@ -349,5 +401,18 @@ impl TaskResults {
             apply_returned_task_reason(task, latest)?;
         }
         Ok(())
+    }
+}
+
+fn name_deleted_links(hydrated: &mut HashMap<Uuid, TaskResult>) {
+    for deliverable in hydrated
+        .values_mut()
+        .flat_map(|result| &mut result.deliverables)
+    {
+        if let ResultDeliverable::Tombstone(deleted) = deliverable
+            && deleted.role == TombstoneDeliverableRole::Link
+        {
+            deleted.name = "Deleted link".to_owned();
+        }
     }
 }

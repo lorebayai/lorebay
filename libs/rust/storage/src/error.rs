@@ -24,6 +24,8 @@ pub enum StorageError {
         cause: ErasureCause,
         name: String,
     },
+    #[error("the key release guard refused the read")]
+    GuardRefused,
     #[error("invalid storage location: {0}")]
     InvalidLocation(String),
     #[error("invalid plaintext byte range {range:?} for {plain_len} bytes")]

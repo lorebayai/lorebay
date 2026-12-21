@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior,
@@ -435,13 +436,19 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(rows)
     }
 
-    pub async fn page_by_space_id(
+    pub async fn export_page(
         &self,
         space: Uuid,
         after: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = self.query().filter(Column::SpaceId.eq(space));
+        let mut query = self
+            .query()
+            .filter(Column::SpaceId.eq(space))
+            .filter(Expr::not_exists(non_removal_tombstones(
+                ScopeKind::Record,
+                Expr::col((Entity, Column::Id)),
+            )));
         if let Some(after) = after {
             query = query.filter(Column::Id.gt(after));
         }

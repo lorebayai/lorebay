@@ -58,6 +58,12 @@ pub enum WriteError<E> {
     Timeout(#[source] DatabaseTimeout),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommitTimeout {
+    Disabled,
+    Retained,
+}
+
 impl Database {
     /// Opens the runtime pool when the selected backend's feature is enabled.
     pub async fn connect(options: &DatabaseOptions) -> Result<Self, DatabaseError> {
@@ -93,6 +99,28 @@ impl Database {
     where
         E: Error + Send + Sync + 'static,
     {
+        self.write_transaction(work, CommitTimeout::Disabled).await
+    }
+
+    /// Bounds work and keeps the PostgreSQL transaction timeout active until COMMIT.
+    pub async fn write_with_transaction_timeout<T, E>(
+        &self,
+        work: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, E>,
+    ) -> Result<T, WriteError<E>>
+    where
+        E: Error + Send + Sync + 'static,
+    {
+        self.write_transaction(work, CommitTimeout::Retained).await
+    }
+
+    async fn write_transaction<T, E>(
+        &self,
+        work: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, E>,
+        commit_timeout: CommitTimeout,
+    ) -> Result<T, WriteError<E>>
+    where
+        E: Error + Send + Sync + 'static,
+    {
         let transaction = self
             .begin()
             .await
@@ -122,10 +150,15 @@ impl Database {
             })
         };
         let outcome = match timeout_at(deadline.into(), bounded_work).await {
-            Ok(Ok(value)) if Instant::now() < deadline => self
-                .prepare_commit(&transaction, deadline)
-                .await
-                .map(|()| value),
+            Ok(Ok(value)) if Instant::now() < deadline => {
+                if self.backend == Backend::Sqlite || commit_timeout == CommitTimeout::Disabled {
+                    self.prepare_commit(&transaction, deadline)
+                        .await
+                        .map(|()| value)
+                } else {
+                    Ok(value)
+                }
+            }
             Ok(Err(error)) => Err(error),
             _ => Err(WriteError::Timeout(DatabaseTimeout)),
         };

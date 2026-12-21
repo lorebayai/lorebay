@@ -205,7 +205,14 @@ async fn child_candidates<'a>(
         .and_where(column(&parent, rule.age_column).lt(cutoff))
         .from_as(Alias::new(rule.table), parent.clone());
     let filter = if backend == Backend::Postgres {
-        foreign_key.in_subquery(expired_parents.expr(parent_key).take())
+        // The parent can extend its lifetime while its children are being swept.
+        Expr::exists(
+            expired_parents
+                .expr(Expr::val(1))
+                .and_where(parent_key.eq(foreign_key))
+                .lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
+                .take(),
+        )
     } else if !matches!(target.source, KeySource::ParentLookup)
         && sqlite_matching_affinity(transaction, rule, child).await?
     {

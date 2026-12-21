@@ -4,14 +4,15 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
+use chrono::TimeDelta;
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_database::{Database, WriteError, is_database_timeout};
 use lorebay_jobs::{Job, JobContext, ProcessRole, RetentionJob, RunMode};
 use lorebay_storage::{
     BlobStore, Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, Location,
     LocationOwner, ObjectKind, OrphanScan, PurgeClass, PurgeJob, Root, Scope, ScopeKeys, ScopeKind,
-    StorageError, covering_tombstones, erase, lock_scope_for_publish, open, purge_functions,
-    retention_rules, seal, take_bytes, write,
+    StorageError, advance_tombstone_cutoff, covering_tombstones, erase, lock_scope_for_publish,
+    next_tombstone_before, open, purge_functions, retention_rules, seal, take_bytes, write,
 };
 use lorebay_testkit::object_store::object_store;
 use lorebay_types::{Clock, SystemClock};
@@ -39,6 +40,42 @@ use support::{
 
 mod registry;
 pub(super) mod support;
+
+#[tokio::test]
+async fn erasure_stamps_at_or_after_issued_cutoff_when_database_clock_moves_back() {
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let runtime = &fixture.db.runtime;
+    let cutoff = advance_tombstone_cutoff(runtime).await.unwrap().unwrap();
+    let issued = cutoff + TimeDelta::hours(1);
+    let table = Alias::new("erasure_journal_mark");
+    let db = &fixture.db.database;
+    runtime
+        .write(async |tx| {
+            tx.execute(
+                Query::update()
+                    .table(table)
+                    .value(Alias::new("tombstone_cutoff"), issued),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert!(advance_tombstone_cutoff(runtime).await.unwrap().unwrap() < issued);
+    let record = fixture.erase(version_scopes()[3], PurgeClass::Hour).await;
+    assert!(
+        next_tombstone_before(db, None, issued)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let tombstone = next_tombstone_before(db, None, issued + TimeDelta::seconds(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tombstone.id, record.tombstone_ids[0]);
+    assert_eq!(tombstone.created_at, issued);
+    fixture.db.close().await;
+}
 
 #[tokio::test]
 async fn erased_scope_bytes_are_unreadable_then_purged() {
