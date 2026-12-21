@@ -11,7 +11,7 @@ use crate::entity::{
     indexed_change, space_knowledge_proposal as proposal, space_knowledge_version as knowledge,
     space_person_request as request, space_task_result as result,
 };
-use crate::{ActorKind, Event, RecordRef};
+use crate::{ActorKind, COMMENT_REMOVED, Event, RecordRef};
 
 use super::grouping::{Anchor, LIVE_INSTANCE};
 
@@ -60,7 +60,8 @@ const IGNORED: &[&str] = &[
 ];
 
 pub(super) fn versions(kind: &str) -> Option<&'static [i16]> {
-    if kind_mapping(kind).is_some() {
+    // Comment removal v1 has no Feed effect, but later versions still need to park.
+    if kind == COMMENT_REMOVED.name || kind_mapping(kind).is_some() {
         Some(&[1])
     } else if IGNORED.contains(&kind) {
         None

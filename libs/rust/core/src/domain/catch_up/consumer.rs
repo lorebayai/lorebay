@@ -72,7 +72,7 @@ impl ChangeConsumer for ChangeIndexConsumer {
 
 impl LogHandler for ChangeIndexConsumer {
     fn handler_version(&self) -> HandlerVersion {
-        HandlerVersion::builder().library(1).build()
+        HandlerVersion::builder().library(2).build()
     }
 
     fn lease_key(&self) -> LeaseKey {
