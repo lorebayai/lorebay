@@ -5,9 +5,14 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use lorebay_types::{CursorBinding, SortKey};
 use serde::Serialize;
 
-use super::super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::super::pagination::{MAX_PAGE_SIZE, cursor_binding, decode_keyset, encode_keyset};
 use super::{OutlineRead, PageArgument, Position, TaskError, TaskOutlineInput};
 use crate::events::{head_position, outline_event_id};
+
+const CURSOR_VERSION: u16 = 1;
+const REVISION_VERSION: u8 = 1;
+const REVISION_PURPOSE: &[u8] = b"revision";
+const CONTINUATION_PURPOSE: &[u8] = b"continuation";
 
 pub(super) struct Query<'a> {
     pub chapter: Option<i64>,
@@ -18,23 +23,9 @@ pub(super) struct Query<'a> {
 
 impl<'a> Query<'a> {
     pub fn parse(input: &'a TaskOutlineInput) -> Result<Self, TaskError> {
-        let chapter = text(&input.chapter, "chapter")?
-            .map(|s| {
-                s.parse::<i64>()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| invalid("chapter"))
-            })
-            .transpose()?;
-        let limit = text(&input.limit, "limit")?
-            .map(|s| {
-                s.parse::<usize>()
-                    .ok()
-                    .filter(|n| (1..=100).contains(n))
-                    .ok_or_else(|| invalid("limit"))
-            })
-            .transpose()?
-            .unwrap_or(lorebay_http::DEFAULT_PAGE_LIMIT as usize);
+        let chapter = number(input.chapter.as_ref(), "chapter", i64::MAX as u64)?.map(|n| n as i64);
+        let limit = number(input.limit.as_ref(), "limit", MAX_PAGE_SIZE)?
+            .unwrap_or(lorebay_http::DEFAULT_PAGE_LIMIT.into()) as usize;
         let newest = match text(&input.order, "order")? {
             None | Some("oldest") => false,
             Some("newest") => true,
@@ -73,7 +64,7 @@ impl Walk {
                 "task-outline:{}:{}:{}:{:?}:{}",
                 read.task.tenant_id, read.task.space_id, read.task.id, query.chapter, query.newest
             ),
-            1,
+            CURSOR_VERSION,
             read.caller,
         );
         let cipher = RandomizedNonceKey::new(&AES_256_GCM, &read.state.task_outline_key())
@@ -85,7 +76,7 @@ impl Walk {
             let position = head_position(tx).await.map_err(anyhow::Error::from)?;
             let event_id = outline_event_id(tx, position).await?;
             let payload = (
-                1_u8,
+                REVISION_VERSION,
                 position,
                 event_id,
                 read.state.now_millis()?,
@@ -94,7 +85,7 @@ impl Walk {
                 read.task.space_id,
                 read.task.id,
             );
-            (seal(&cipher, b"revision", &payload)?, None)
+            (seal(&cipher, REVISION_PURPOSE, &payload)?, None)
         };
         Ok(Self {
             revision,
@@ -104,10 +95,32 @@ impl Walk {
         })
     }
 
-    pub fn next(&self, (chapter, kind, at, id): Position) -> Result<String, TaskError> {
+    pub fn page(
+        &self,
+        query: &Query<'_>,
+        keys: impl Iterator<Item = Position>,
+    ) -> Result<(Vec<Position>, Option<String>), TaskError> {
+        let mut keys = keys
+            .filter(|key| {
+                self.after
+                    .is_none_or(|after| query.compare(key, &after).is_gt())
+            })
+            .collect::<Vec<_>>();
+        keys.sort_unstable_by(|a, b| query.compare(a, b));
+        let more = keys.len() > query.limit;
+        keys.truncate(query.limit);
+        let next = keys
+            .last()
+            .filter(|_| more)
+            .map(|key| self.next(*key))
+            .transpose()?;
+        Ok((keys, next))
+    }
+
+    fn next(&self, (chapter, kind, at, id): Position) -> Result<String, TaskError> {
         let sort = serde_json::to_string(&(chapter, kind, at)).map_err(anyhow::Error::from)?;
         let key = encode_keyset(&self.binding, SortKey::Text(sort), id);
-        seal(&self.cipher, b"continuation", &(&self.revision, key))
+        seal(&self.cipher, CONTINUATION_PURPOSE, &(&self.revision, key))
     }
 }
 
@@ -125,7 +138,7 @@ fn open_cursor(
     let (body, nonce) = bytes.split_at_mut(at);
     let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| bad())?;
     let body = cipher
-        .open_in_place(nonce, Aad::from(b"continuation"), body)
+        .open_in_place(nonce, Aad::from(CONTINUATION_PURPOSE), body)
         .map_err(|_| bad())?;
     let (revision, key): (String, String) = serde_json::from_slice(body).map_err(|_| bad())?;
     let key = decode_keyset(binding, Some(&key), bad())?.ok_or_else(bad)?;
@@ -153,11 +166,31 @@ fn text<'a>(
     argument: &'a Option<PageArgument>,
     field: &'static str,
 ) -> Result<Option<&'a str>, TaskError> {
-    match argument {
-        None => Ok(None),
-        Some(PageArgument::Text(value)) if !value.trim().is_empty() => Ok(Some(value.as_str())),
-        _ => Err(invalid(field)),
-    }
+    let value = match argument {
+        None => return Ok(None),
+        Some(PageArgument::Text(value)) => Some(value.as_str()),
+        Some(PageArgument::Json(value)) => value.as_str(),
+    };
+    value
+        .filter(|value| !value.trim().is_empty())
+        .map(Some)
+        .ok_or_else(|| invalid(field))
+}
+
+fn number(
+    argument: Option<&PageArgument>,
+    field: &'static str,
+    max: u64,
+) -> Result<Option<u64>, TaskError> {
+    let value = match argument {
+        None => return Ok(None),
+        Some(PageArgument::Text(value)) => value.parse().ok(),
+        Some(PageArgument::Json(value)) => value.as_u64(),
+    };
+    value
+        .filter(|value| (1..=max).contains(value))
+        .map(Some)
+        .ok_or_else(|| invalid(field))
 }
 
 pub(super) fn invalid(field: &'static str) -> TaskError {

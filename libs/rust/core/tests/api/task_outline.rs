@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use lorebay_core::{
     CreatedTask, LibraryState, NewCheckpoint, PageArgument, TaskEnding, TaskError, TaskFinishInput,
     TaskOutline, TaskOutlineChapterState, TaskOutlineContent, TaskOutlineInput, TaskResultDraft,
-    TaskResultInput, TaskState, add_checkpoint, answer_request, ask_question, finish_task,
-    plan_task, read_task_outline,
+    TaskResultInput, TaskState, add_checkpoint, answer_request, ask_question, claim_task,
+    finish_task, plan_task, read_task_outline,
 };
 use serde_json::json;
 
@@ -15,15 +15,75 @@ use super::helpers::{
 };
 
 #[tokio::test]
-async fn task_outline_walks_chapters_with_one_revision() {
+async fn read_task_outline_walks_chapters_with_one_revision() {
     with_postgres(check_chapters).await;
     with_sqlite(async |fixture, _| check_chapters(fixture).await).await;
 }
 
 #[tokio::test]
-async fn task_outline_checks_access_before_arguments() {
+async fn read_task_outline_checks_access_before_arguments() {
     with_postgres(check_access).await;
     with_sqlite(async |fixture, _| check_access(fixture).await).await;
+}
+
+#[tokio::test]
+async fn read_task_outline_lists_waiting_children_in_plan_order() {
+    with_postgres(check_waiting_children).await;
+    with_sqlite(async |fixture, _| check_waiting_children(fixture).await).await;
+}
+
+async fn check_waiting_children(fixture: &Fixture) {
+    fixture.space().await;
+    let start = SystemTime::now();
+    let task = fixture.task("Parent").await;
+    let first = plan_child(fixture, &at(fixture, start + Duration::from_secs(1)), &task).await;
+    let second = plan_child(fixture, &at(fixture, start + Duration::from_secs(2)), &task).await;
+    let state = at(fixture, start + Duration::from_secs(3));
+    let second_wait = wait_on_child(fixture, &state, &second).await;
+    let first_wait = wait_on_child(fixture, &state, &first).await;
+    let outline = read(fixture, &state, &task, None, None).await;
+    let children = outline.header.unwrap().children;
+    let waits = children
+        .iter()
+        .map(|child| {
+            let wait = child.waiting_request.as_ref().unwrap();
+            assert_eq!(wait.waits_on.as_ref().unwrap().id, fixture.person.person_id);
+            (child.task_id.expose().as_str(), wait.id.as_str())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        waits,
+        [
+            (first.task_id.expose().as_str(), first_wait.as_str()),
+            (second.task_id.expose().as_str(), second_wait.as_str()),
+        ]
+    );
+}
+
+async fn wait_on_child(fixture: &Fixture, state: &LibraryState, child: &CreatedTask) -> String {
+    state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(child)).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &fixture.agent,
+                SPACE,
+                serde_json::from_value(
+                    json!({"to": fixture.person.person_id, "task_id": child.task_id,
+            "question": "Can I proceed?", "wait": true}),
+                )
+                .unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .request
+        .details
+        .id
 }
 
 async fn check_chapters(fixture: &Fixture) {

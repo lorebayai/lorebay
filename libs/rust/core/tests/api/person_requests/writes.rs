@@ -11,15 +11,16 @@ use lorebay_core::{
     PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, ReviewTaskInput,
     ReviewerRef, RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole,
     SpaceRoleCapInput, SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTimers, TenantKind,
-    VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
-    add_space_member_in, approve_person_request, ask_question, cancel_task, change_knowledge_entry,
-    change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
-    change_space_member_role_in, change_space_role_cap, change_task, claim_task,
-    create_knowledge_entry, create_space_as_owner, create_space_as_owner_in, create_task,
-    decode_task_id, delete_knowledge_entry, delete_task, deliver_ordinary_arrivals, finish_task,
-    list_arrivals, list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task,
-    read_events, read_knowledge_entry, read_person_request, read_role, read_space, read_task,
+    TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft,
+    TaskResultInput, TaskTimers, TenantKind, VersionedKnowledgeTarget, WriteOperation,
+    add_checkpoint, add_person, add_space_member, add_space_member_in, approve_person_request,
+    ask_question, cancel_task, change_knowledge_entry, change_lapsed_claims, change_person,
+    change_person_grants, change_space_member_role, change_space_member_role_in,
+    change_space_role_cap, change_task, claim_task, create_knowledge_entry, create_space_as_owner,
+    create_space_as_owner_in, create_task, decode_task_id, delete_knowledge_entry, delete_task,
+    deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
+    move_knowledge_entry, person_by_id, plan_task, read_events, read_knowledge_entry,
+    read_person_request, read_role, read_space, read_task, read_task_outline,
     record_session_start_floor, reject_person_request, remove_person, remove_person_as,
     remove_space_member, review_task, revise_person_request, roll_back_knowledge_entry,
     rule_knowledge, submit_person_request, submit_person_requests, withdraw_person_request,
@@ -41,6 +42,55 @@ use super::super::helpers::{
 };
 use super::super::task_claims::StepClock;
 use crate::space_hold::hold_for_review;
+
+#[tokio::test]
+async fn read_task_outline_moves_decided_proposals_from_the_shelf() {
+    with_postgres(check_outline_proposals).await;
+    with_sqlite(async |fixture, _| check_outline_proposals(fixture).await).await;
+}
+
+async fn check_outline_proposals(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Record a guide").await;
+    let proposal = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Task(target(&task)),
+                create("A guide")?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let id = &proposal.person_request.details.id;
+    let read = async || {
+        read_task_outline(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            &task.key,
+            TaskOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap()
+    };
+    let pending = read().await;
+    let header = pending.header.unwrap();
+    assert_eq!(header.proposals[0].details.id, *id);
+    assert!(header.waits.is_empty());
+    assert!(pending.objects.iter().all(|object| object.id != *id));
+
+    decide(fixture, &fixture.person, &proposal.proposal_ids[0])
+        .await
+        .unwrap();
+    let decided = read().await;
+    assert!(decided.header.unwrap().proposals.is_empty());
+    assert!(decided.objects.iter().any(|object| object.id == *id
+        && matches!(&object.content, TaskOutlineContent::Outcome(request) if request.details.resolution.is_some())));
+}
 
 pub(crate) async fn cross_tenant_pass(fixture: &Fixture, other: &Caller) -> anyhow::Result<()> {
     let protected = proposal(fixture, other, "Protected request").await?;

@@ -26,44 +26,6 @@ pub struct LiveOpen {
     pub live_view_id: Option<Uuid>,
 }
 
-pub(super) async fn can_read_live_task(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-    task: &space_task::Model,
-) -> Result<bool, TaskError> {
-    let tx = handle.transaction();
-    let space = task.space_id.to_string();
-    let id = super::encode_task_id(task.random_id);
-    for target in [
-        CallTarget::Space(&space),
-        CallTarget::Object(TargetKind::Task, &id),
-    ] {
-        if !read_operation_allowed(tx, state, caller, target, "get_task").await? {
-            return Ok(false);
-        }
-    }
-    let scopes = [
-        StorageScope {
-            kind: ScopeKind::Tenant,
-            id: task.tenant_id,
-        },
-        StorageScope {
-            kind: ScopeKind::Space,
-            id: task.space_id,
-        },
-        StorageScope {
-            kind: ScopeKind::Record,
-            id: task.id,
-        },
-    ];
-    Ok(covering_tombstones(tx, &scopes)
-        .await
-        .map_err(anyhow::Error::from)?
-        .iter()
-        .all(|row| row.cause == ErasureCause::Removal))
-}
-
 /// Resolves the namespace, optional space, and optional live-view task in one read snapshot.
 pub async fn resolve_live_open(
     state: &LibraryState,
@@ -227,6 +189,36 @@ pub async fn resolve_task_viewer(
             },
         )
         .await
+}
+
+pub(super) async fn can_read_live_task(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+) -> Result<bool, TaskError> {
+    let tx = handle.transaction();
+    let space = task.space_id.to_string();
+    let id = super::encode_task_id(task.random_id);
+    for target in [
+        CallTarget::Space(&space),
+        CallTarget::Object(TargetKind::Task, &id),
+    ] {
+        if !read_operation_allowed(tx, state, caller, target, "get_task").await? {
+            return Ok(false);
+        }
+    }
+    let scopes = [
+        (ScopeKind::Tenant, task.tenant_id),
+        (ScopeKind::Space, task.space_id),
+        (ScopeKind::Record, task.id),
+    ]
+    .map(|(kind, id)| StorageScope { kind, id });
+    Ok(covering_tombstones(tx, &scopes)
+        .await
+        .map_err(anyhow::Error::from)?
+        .iter()
+        .all(|row| row.cause == ErasureCause::Removal))
 }
 
 async fn active_live_caller(
