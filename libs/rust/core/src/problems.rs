@@ -107,17 +107,17 @@ impl CallerError {
     }
 }
 
-impl RefusalKind {
-    fn status_and_title(self) -> (u16, &'static str) {
-        match self {
-            Self::Conflict => (409, "Conflict"),
-            Self::Limit => (402, "Limit reached"),
-            Self::Rule => (403, "Not allowed"),
-        }
-    }
-}
-
 impl Refusal {
+    /// Renders the refusal at the end of a confirmation preview.
+    pub fn preview_item(&self) -> PreviewItem {
+        self.preview_record("refusal")
+    }
+
+    /// Renders the optional host refusal after the account deletion preview's host lines.
+    pub fn account_deletion_preview_item(&self) -> PreviewItem {
+        self.preview_record("host_refusal")
+    }
+
     fn problem(&self) -> Problem {
         let (status, title) = self.kind.status_and_title();
         let exit_code = if self.code == "agent.disconnected" {
@@ -128,16 +128,6 @@ impl Refusal {
         let mut problem = refusal(self.code, status, title, exit_code, self.sentence.clone());
         problem.members = self.members.clone();
         problem
-    }
-
-    /// Renders the refusal at the end of a confirmation preview.
-    pub fn preview_item(&self) -> PreviewItem {
-        self.preview_record("refusal")
-    }
-
-    /// Renders the optional host refusal after the account deletion preview's host lines.
-    pub fn account_deletion_preview_item(&self) -> PreviewItem {
-        self.preview_record("host_refusal")
     }
 
     fn preview_record(&self, kind: &'static str) -> PreviewItem {
@@ -418,6 +408,16 @@ impl PersonalContextError {
             }
         };
         Some(refusal(code, status, title, exit_code, self.to_string()))
+    }
+}
+
+impl RefusalKind {
+    fn status_and_title(self) -> (u16, &'static str) {
+        match self {
+            Self::Conflict => (409, "Conflict"),
+            Self::Limit => (402, "Limit reached"),
+            Self::Rule => (403, "Not allowed"),
+        }
     }
 }
 

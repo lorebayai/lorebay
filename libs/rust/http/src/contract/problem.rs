@@ -161,7 +161,8 @@ impl From<Problem> for ProblemResponse {
 }
 
 impl From<ReservedProblemMember> for ProblemResponse {
-    fn from(_: ReservedProblemMember) -> Self {
+    fn from(error: ReservedProblemMember) -> Self {
+        tracing::error!(%error, "reserved problem member rejected");
         server_internal().into()
     }
 }
