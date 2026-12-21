@@ -6,10 +6,12 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
     ErasureCause, KeyRange, PurgeFunction, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
 };
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, SimpleExpr};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -31,6 +33,7 @@ pub fn comment_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
             .into_iter()
             .map(move |cause| Arc::new(CommentPurge { kind, cause }) as Arc<dyn PurgeFunction>)
     })
+    .chain([Arc::new(CommentTextRemovalPurge) as Arc<dyn PurgeFunction>])
     .collect()
 }
 
@@ -313,7 +316,7 @@ async fn clear_thread_starters(
         .and_where(Expr::col((reply.clone(), Col::RecordKind)).equals((Entity, Col::RecordKind)))
         .and_where(Expr::col((reply.clone(), Col::RecordId)).equals((Entity, Col::RecordId)))
         .and_where(Expr::col((reply.clone(), Col::TenantId)).equals((Entity, Col::TenantId)))
-        .and_where(Expr::col((reply.clone(), Col::State)).eq("live"))
+        .and_where(Expr::col((reply.clone(), Col::State)).is_in(["live", "text_removed"]))
         .and_where(Expr::col((reply, Col::VersionId)).ne(version_id))
         .to_owned();
     let structural: HashSet<Uuid> = Entity::find()
@@ -332,6 +335,11 @@ async fn clear_thread_starters(
         .col_expr(Col::Body, Expr::value(Option::<String>::None))
         .col_expr(Col::Mentions, Expr::value(Option::<Value>::None))
         .col_expr(Col::State, Expr::value("deleted"))
+        .col_expr(Col::RemovedBy, Expr::value(Option::<Uuid>::None))
+        .col_expr(
+            Col::RemovedAt,
+            Expr::value(Option::<DateTimeWithTimeZone>::None),
+        )
         .col_expr(Col::DeletedAt, Expr::value(now))
         .col_expr(Col::UpdatedAt, Expr::value(now))
         .filter(Col::Id.is_in(structural.iter().copied()))
@@ -372,4 +380,88 @@ async fn purge_targets(
 
 fn database_error(error: DbErr) -> StorageError {
     StorageError::Other(error.into())
+}
+
+pub(super) const COMMENT_TEXT_REMOVAL: &str = "core.comment_text_removal";
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct CommentTextRemovalPart {
+    pub tenant_id: Uuid,
+    pub comment_id: Uuid,
+    pub removed_by: Uuid,
+    pub removed_at_millis: i64,
+}
+
+struct CommentTextRemovalPurge;
+
+impl PurgeFunction for CommentTextRemovalPurge {
+    fn name(&self) -> &'static str {
+        COMMENT_TEXT_REMOVAL
+    }
+
+    fn scope_kind(&self) -> ScopeKind {
+        ScopeKind::Record
+    }
+
+    fn cause(&self) -> ErasureCause {
+        ErasureCause::Removal
+    }
+
+    fn split<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _scope: &'a Scope,
+        _after: Option<&'a str>,
+        _limit: u64,
+    ) -> BoxFuture<'a, Result<Vec<KeyRange>, StorageError>> {
+        async { Ok(Vec::new()) }.boxed()
+    }
+
+    fn purge<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        request: &'a PurgeRequest<'a>,
+    ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
+        async move {
+            if let Some(part) = request.part {
+                self.replay(tx, part).await?;
+            }
+            Ok(PurgeStep {
+                done: true,
+                last_key: None,
+            })
+        }
+        .boxed()
+    }
+
+    fn replay<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        part: &'a Value,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        async move {
+            use comment::Column as Col;
+
+            let part: CommentTextRemovalPart =
+                serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
+            let now = super::super::stored::stored_time(part.removed_at_millis)
+                .map_err(database_error)?;
+            comment::Entity::update_many()
+                .filter(Col::TenantId.eq(part.tenant_id))
+                .filter(Col::Id.eq(part.comment_id))
+                .filter(Col::State.ne("deleted"))
+                .col_expr(Col::State, Expr::value("text_removed"))
+                .col_expr(Col::Body, Expr::value(Option::<String>::None))
+                .col_expr(Col::Mentions, Expr::value(Option::<Value>::None))
+                .col_expr(Col::RemovedBy, Expr::value(part.removed_by))
+                .col_expr(Col::RemovedAt, Expr::value(now))
+                .col_expr(Col::UpdatedAt, Expr::value(now))
+                .exec(tx)
+                .await
+                .map_err(database_error)?;
+            Ok(())
+        }
+        .boxed()
+    }
 }

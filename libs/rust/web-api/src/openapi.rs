@@ -22,6 +22,7 @@ use crate::{
     comments::add,
     comments::edit,
     comments::remove,
+    comments::remove_text,
     comments::refuse_request,
     pins::list,
     pins::add,
@@ -134,7 +135,7 @@ fn describe_comments(
     parameter: &str,
     description: &str,
 ) {
-    for suffix in ["", "/{comment}"] {
+    for suffix in ["", "/{comment}", "/{comment}/text"] {
         let Some(mut item) = document
             .paths
             .paths

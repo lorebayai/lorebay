@@ -124,6 +124,17 @@ impl CommentError {
         let problem = match self {
             Self::Access(error) => return error.problem(),
             Self::Blank => join_validation("body", "required", detail),
+            Self::ConfirmRequired { number, label } => {
+                let mut problem = join_validation("confirm", "required", detail);
+                problem.preview = Some(vec![PreviewItem::Line(format!(
+                    "The text of comment {number} on {label} will be removed, and can't be brought back."
+                ))]);
+                problem
+            }
+            Self::TextRemoved { .. } => Problem::builder()
+                .code(lorebay_problem::COMMENT_TEXT_REMOVED)
+                .detail(detail)
+                .build(),
             Self::Caller(error) => error.problem(),
             Self::Database(_) | Self::Internal(_) => return None,
             Self::InvalidCursor => join_validation(
@@ -200,9 +211,9 @@ impl SpaceAccessError {
             Self::NotFound | Self::Tenant(crate::TenantError::NotFound) => {
                 ("not_found.generic", 404, "Not found", 4)
             }
-            Self::PermissionRequired | Self::PinRoleRequired { .. } => {
-                (self.code(), 403, "Role not allowed", 1)
-            }
+            Self::PermissionRequired
+            | Self::PinRoleRequired { .. }
+            | Self::CommentRemovalRoleRequired { .. } => (self.code(), 403, "Role not allowed", 1),
             Self::SponsorRemoved(_) => (self.code(), 403, "Agent membership refused", 1),
             Self::StalePlan => {
                 let mut problem = server_timeout();

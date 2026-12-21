@@ -794,8 +794,15 @@ async fn finish(
         .values()
         .filter(|open| !open.erased)
         .map(|open| open.source.comment));
-    let comments = scoped!(tx, comment, tenant, ids, comment::Column::State.eq("live"));
+    let comments = scoped!(
+        tx,
+        comment,
+        tenant,
+        ids,
+        comment::Column::State.is_in(["live", "text_removed"])
+    );
     let mentions = comment_mentions(tx, tenant, &comments).await?;
+    let removals = comment_removals(tx, tenant, &comments).await?;
     let mut out = HashMap::new();
     for (id, open) in open {
         let s = open.source;
@@ -831,13 +838,38 @@ async fn finish(
                 names,
                 quote,
                 erased: open.erased,
-                removal_tombstone: open.removal,
+                removal_tombstone: removals.get(&s.comment).cloned().or(open.removal),
                 link,
                 records: open.records,
             },
         );
     }
     Ok(out)
+}
+
+async fn comment_removals(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    comments: &HashMap<Uuid, comment::Model>,
+) -> Result<RemovalTitles> {
+    let ids = ids(comments.values().filter_map(|row| row.removed_by));
+    let names: HashMap<_, _> = people_by_ids(tx, tenant, &ids)
+        .await?
+        .into_iter()
+        .map(|person| (person.id, person.name))
+        .collect();
+    Ok(comments
+        .values()
+        .filter_map(|row| {
+            let date = format_month_day(row.removed_at?);
+            let name = row.removed_by.and_then(|id| names.get(&id));
+            let title = name.map_or_else(
+                || format!("Removed · {date}"),
+                |name| format!("Removed by {name} · {date}"),
+            );
+            Some((row.id, title))
+        })
+        .collect())
 }
 
 async fn comment_mentions(

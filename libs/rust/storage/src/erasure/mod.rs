@@ -8,7 +8,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 pub use jobs::*;
-pub use journal::{journal_entry, reapply_journal, unjournaled_entries_for_tenant};
+pub use journal::{
+    journal_entry, reapply_journal, unjournaled_entries_for_tenant, unjournaled_entry_for_scope,
+};
 pub use orphans::*;
 pub use purge_rows::{record_bytes, record_bytes_many, take_bytes};
 pub use registry::*;

@@ -37,7 +37,7 @@ impl<C: ConnectionTrait> CommentRepository<'_, C> {
         unversioned: bool,
     ) -> Result<Vec<CommentThreadSize>, DbErr> {
         let reply = Alias::new("reply");
-        let first_visible = live_in_versions(None, versions, unversioned);
+        let first_visible = present_in_versions(None, versions, unversioned);
         let reply_count = Expr::col((reply.clone(), Column::Id)).count();
         let size = reply_count.clone().add(1);
         let query = Query::select()
@@ -48,7 +48,7 @@ impl<C: ConnectionTrait> CommentRepository<'_, C> {
                 JoinType::LeftJoin,
                 Entity,
                 reply.clone(),
-                replies_to(&reply).add(live_in_versions(Some(reply), versions, unversioned)),
+                replies_to(&reply).add(present_in_versions(Some(reply), versions, unversioned)),
             )
             .cond_where(scoped(key).add(Expr::col((Entity, Column::ThreadId)).is_null()))
             .group_by_columns([
@@ -80,7 +80,7 @@ impl<C: ConnectionTrait> CommentRepository<'_, C> {
                 Condition::any()
                     .add(Column::Id.is_in(threads.iter().copied()))
                     .add(
-                        live_in_versions(None, versions, unversioned)
+                        present_in_versions(None, versions, unversioned)
                             .add(Column::ThreadId.is_in(threads.iter().copied())),
                     ),
             )
@@ -164,7 +164,7 @@ fn replies_to(alias: &Alias) -> Condition {
         .add(Expr::col((alias.clone(), Column::RecordId)).equals((Entity, Column::RecordId)))
 }
 
-fn live_in_versions(alias: Option<Alias>, versions: &[Uuid], unversioned: bool) -> Condition {
+fn present_in_versions(alias: Option<Alias>, versions: &[Uuid], unversioned: bool) -> Condition {
     let (state, version) = match alias {
         Some(alias) => (
             Expr::col((alias.clone(), Column::State)),
@@ -180,5 +180,7 @@ fn live_in_versions(alias: Option<Alias>, versions: &[Uuid], unversioned: bool) 
     } else {
         version.is_in(versions.iter().copied())
     };
-    Condition::all().add(state.eq("live")).add(allowed)
+    Condition::all()
+        .add(state.is_in(["live", "text_removed"]))
+        .add(allowed)
 }

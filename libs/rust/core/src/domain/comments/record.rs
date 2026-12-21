@@ -12,9 +12,10 @@ use super::super::knowledge_proposals::proposal_visible;
 use super::super::person_request_input::PersonRequestStatus;
 use super::super::person_requests::{person_request_result, read_person_request};
 use super::super::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space, read_operation_allowed,
-    tenant_space,
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space, check_space_membership,
+    read_operation_allowed, tenant_space,
 };
+use super::super::space_state::{SpaceEntry, open_space};
 use super::super::task_access::{TaskAccessError, TaskCheck, resolve_task};
 use super::super::tasks::{current_result_row, task_in_resolved_space};
 use super::{
@@ -26,8 +27,8 @@ use crate::entity::{
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
-    CommentRecordKey, KnowledgeProposalRepository, KnowledgeVersionRepository, PinLockRepository,
-    TaskRepository, TaskResultRepository, lock_comments,
+    CommentRecordKey, KnowledgeProposalRepository, KnowledgeVersionRepository, MemberRepository,
+    PinLockRepository, TaskRepository, TaskResultRepository, lock_comments,
 };
 use crate::{
     CallTarget, Caller, CallerError, KnowledgeTarget, LibraryState, PersonRequestError, TaskError,
@@ -75,6 +76,16 @@ impl CommentRecordKind {
 }
 
 impl OpenRecord {
+    pub fn require_editable(&self, row: &space_comment::Model) -> Result<(), CommentError> {
+        if row.state == "text_removed" {
+            return Err(CommentError::TextRemoved {
+                number: row.number,
+                label: self.label.clone(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn requires_history(&self, id: Option<Uuid>) -> bool {
         self.versions
             .iter()
@@ -178,6 +189,50 @@ pub(super) async fn open_record(
     target: CommentTarget<'_>,
 ) -> Result<OpenRecord, CommentError> {
     let space = check_space(access, caller, target.space, READ_ROLES).await?;
+    open_record_in_space(access, state, caller, target, space).await
+}
+
+pub(in crate::domain) fn require_removal_owner(
+    space: &AuthorizedSpace,
+) -> Result<(), SpaceAccessError> {
+    if space.role != SpaceRole::Owner {
+        return Err(SpaceAccessError::CommentRemovalRoleRequired {
+            space: space.space.name.clone(),
+        });
+    }
+    Ok(())
+}
+
+pub(super) async fn open_removal_record(
+    access: OperationAccess<'_>,
+    state: &LibraryState,
+    caller: &Caller,
+    target: CommentTarget<'_>,
+) -> Result<OpenRecord, CommentError> {
+    let mut space = check_space_membership(access, caller, target.space, READ_ROLES, false).await?;
+    require_removal_owner(&space)?;
+    if let OperationAccess::Write(write) = access {
+        // Hold the effective role through commit, taking the membership lock before record locks.
+        let member = MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_person(space.space.id, caller.person_id())
+            .await?
+            .ok_or(CommentError::NotFound)?;
+        space.role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+        require_removal_owner(&space)?;
+        space.space = open_space(write, space.space.id, SpaceEntry::Target(space.role)).await?;
+    }
+    open_record_in_space(access, state, caller, target, space).await
+}
+
+async fn open_record_in_space(
+    access: OperationAccess<'_>,
+    state: &LibraryState,
+    caller: &Caller,
+    target: CommentTarget<'_>,
+    space: AuthorizedSpace,
+) -> Result<OpenRecord, CommentError> {
     let tx = access.handle().transaction();
     let operation = match target.record {
         CommentRecordRef::Entry(_) => CommentRecordKind::Entry,

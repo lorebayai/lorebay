@@ -39,22 +39,18 @@ async fn registered_change_index_advances_past_foreign_history_and_parks_core_ve
             bus.clone(),
             [BTreeMap::from([("agent.disconnected".into(), vec![1])])],
         );
-        let handler = consumer.after_commit().unwrap();
-        for (kind, registered) in event_kinds() {
-            let versions = handler.versions(&kind);
-            if matches!(
-                kind.as_str(),
-                "pin.added" | "pin.moved" | "pin.removed" | "space.hold_changed"
-            ) {
-                assert_eq!(versions, None, "{kind}");
-            }
-            if let Some(versions) = versions {
-                assert_eq!(versions, registered, "{kind}");
-            }
-        }
+        assert_registered_versions(consumer.after_commit().unwrap());
         let now = Utc::now();
         let events = mixed_history(now - TimeDelta::days(100));
-        let [.., started, unsupported, unknown, checkpoint] = &events;
+        let [
+            ..,
+            started,
+            unsupported,
+            unknown,
+            removed,
+            unsupported_removal,
+            checkpoint,
+        ] = &events;
         let wake = EventWake::default();
         append(
             &db.database,
@@ -75,7 +71,7 @@ async fn registered_change_index_advances_past_foreign_history_and_parks_core_ve
             .unwrap();
         assert_eq!(
             parked.iter().map(|row| row.event_id).collect::<Vec<_>>(),
-            [unsupported.id, unknown.id]
+            [unsupported.id, unknown.id, unsupported_removal.id]
         );
         assert_eq!(
             bus.take(),
@@ -84,18 +80,47 @@ async fn registered_change_index_advances_past_foreign_history_and_parks_core_ve
         verify_retention(
             db,
             now,
-            [started.id, unsupported.id, unknown.id, checkpoint.id],
+            [
+                started.id,
+                unsupported.id,
+                unknown.id,
+                removed.id,
+                unsupported_removal.id,
+                checkpoint.id,
+            ],
         )
         .await;
     })
     .await;
 }
 
-fn mixed_history(past: chrono::DateTime<Utc>) -> [Event; 8] {
+fn assert_registered_versions(handler: &dyn LogHandler) {
+    for (kind, registered) in event_kinds() {
+        let versions = handler.versions(&kind);
+        if matches!(
+            kind.as_str(),
+            "pin.added" | "pin.moved" | "pin.removed" | "space.hold_changed"
+        ) {
+            assert_eq!(versions, None, "{kind}");
+        }
+        if let Some(versions) = versions {
+            assert_eq!(versions, registered, "{kind}");
+        }
+    }
+}
+
+fn mixed_history(past: chrono::DateTime<Utc>) -> [Event; 10] {
     let mut sign_in = event("account.signed_in", past);
     sign_in.account_id = sign_in.tenant_id.take();
     let mut unsupported = space_event("task.started");
     unsupported.schema_version = 2;
+    let mut removed = space_event("comment.removed");
+    removed.refs.record.as_mut().unwrap().kind = "task".into();
+    let unsupported_removal = Event {
+        id: Uuid::now_v7(),
+        schema_version: 2,
+        ..removed.clone()
+    };
     [
         sign_in,
         event("request.created", past),
@@ -104,6 +129,8 @@ fn mixed_history(past: chrono::DateTime<Utc>) -> [Event; 8] {
         space_event("task.started"),
         unsupported,
         space_event("knowledge.moved"),
+        removed,
+        unsupported_removal,
         space_event("task.checkpoint_added"),
     ]
 }
@@ -124,7 +151,7 @@ async fn await_consumer(database: &Database, consumer: &str, last_event: Uuid) {
     );
 }
 
-async fn verify_retention(db: &EventsDatabase, now: chrono::DateTime<Utc>, survivors: [Uuid; 4]) {
+async fn verify_retention(db: &EventsDatabase, now: chrono::DateTime<Utc>, survivors: [Uuid; 6]) {
     let retention = start_retention_at(db, now).await;
     assert!(
         eventually(WAIT, async || {

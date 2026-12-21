@@ -1,6 +1,10 @@
 use std::collections::BTreeMap;
 use std::slice::from_ref;
 
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureRecord, PurgeClass, Scope, ScopeKind, erase,
+    unjournaled_entry_for_scope,
+};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, Set};
 use serde_json::json;
@@ -8,15 +12,17 @@ use uuid::Uuid;
 
 use super::super::id::primary_key;
 use super::super::people::people_names;
+use super::super::request_decide::database_now;
 use super::super::stored::{require_stored_id, stored_time};
 use super::mentions::{
     ResolvedMentions, decode_mentions, encode_mentions, recipient_ids, resolve_mentions,
 };
-use super::read::{live_visible, render_one};
-use super::record::{OpenRecord, open_record};
+use super::purge::{COMMENT_TEXT_REMOVAL, CommentTextRemovalPart};
+use super::read::{present_visible, render_one};
+use super::record::{OpenRecord, open_record, open_removal_record};
 use super::{
-    CommentCallIds, CommentEdit, CommentError, CommentTarget, CommentWrite, NewComment,
-    SpaceAccessError, check_comment_caller,
+    CommentCallIds, CommentEdit, CommentError, CommentRemoval, CommentTarget, CommentWrite,
+    NewComment, SpaceAccessError, check_comment_caller,
 };
 use crate::entity::{space_comment, space_comment_target};
 use crate::operation::{object_ref, object_refs};
@@ -86,6 +92,7 @@ pub async fn edit_comment(
         return Err(CommentError::NotFound);
     }
     require_author(tx, caller, &open, &row).await?;
+    open.require_editable(&row)?;
     let (body, removed) = clean_body(edit.body)?;
     let prior = decode_mentions(row.mentions.as_ref())?;
     let Some(resolved) = resolve_edit(tx, &open, &row, body, &prior).await? else {
@@ -124,6 +131,9 @@ pub async fn delete_comment(
     let open = open_for_write(write, caller, target, operation, expected).await?;
     let tx = write.transaction();
     let row = held_comment(tx, &open, expected).await?;
+    if row.state != "live" {
+        return Err(CommentError::NotFound);
+    }
     require_author(tx, caller, &open, &row).await?;
     let now = stored_time(write.now_millis()?)?;
     let row = CommentRepository::builder()
@@ -249,6 +259,8 @@ async fn insert_comment(
             updated_at: Set(now),
             edited_at: Set(None),
             deleted_at: Set(None),
+            removed_by: Set(None),
+            removed_at: Set(None),
         })
         .await?)
 }
@@ -261,6 +273,7 @@ async fn open_for_write(
     expected: &CommentCallIds,
 ) -> Result<OpenRecord, CommentError> {
     check_comment_caller(write.state(), caller)?;
+    // TODO(#720): Refuse personal tokens for the RemoveComment control operation.
     write
         .begin_operation(caller, operation, CallTarget::Space(target.space))
         .await??;
@@ -269,7 +282,11 @@ async fn open_for_write(
     lock_tenant_for_write(tx, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    let open = open_record(write.access(), write.state(), caller, target).await?;
+    let open = if operation == WriteOperation::RemoveComment {
+        open_removal_record(write.access(), write.state(), caller, target).await?
+    } else {
+        open_record(write.access(), write.state(), caller, target).await?
+    };
     if open.key.record_id != expected.record_id || open.space.space.id != expected.space_id {
         return Err(CommentError::NotFound);
     }
@@ -296,7 +313,7 @@ async fn held_comment(
         .build()
         .by_id(open.key, id)
         .await?
-        .filter(|row| live_visible(open, row))
+        .filter(|row| present_visible(open, row))
         .ok_or(CommentError::NotFound)
 }
 
@@ -313,7 +330,7 @@ async fn reply_thread(
         .build()
         .by_number(open.key, number)
         .await?
-        .filter(|row| live_visible(open, row))
+        .filter(|row| present_visible(open, row))
         .ok_or(CommentError::NotFound)?;
     Ok(Some(row.thread_id.unwrap_or(row.id)))
 }
@@ -373,4 +390,102 @@ fn record_event(
         metadata.insert("version_id".into(), json!(id));
     }
     write.record_metadata(operation, &caller.tenant_id, vec![refs], metadata);
+}
+
+/// Clears a comment's text and registers the erasure to journal after commit.
+pub async fn remove_comment(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: CommentTarget<'_>,
+    confirm: bool,
+    expected: &CommentCallIds,
+) -> Result<CommentRemoval, CommentError> {
+    let operation = WriteOperation::RemoveComment;
+    let open = open_for_write(write, caller, target, operation, expected).await?;
+    let tx = write.transaction();
+    let row = held_comment(tx, &open, expected).await?;
+    if !confirm {
+        return Err(CommentError::ConfirmRequired {
+            number: row.number,
+            label: open.label,
+        });
+    }
+    let (row, erasure) = if row.state == "text_removed" {
+        let pending = unjournaled_entry_for_scope(
+            tx,
+            row.tenant_id,
+            Scope {
+                kind: ScopeKind::Record,
+                id: row.id,
+            },
+            ErasureCause::Removal,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
+        write.finish_without_record();
+        (row, pending)
+    } else {
+        let (row, erasure) = remove_text(write, &open, caller, row).await?;
+        record_event(write, caller, &open, &row, (operation, &[]));
+        (row, Some(erasure))
+    };
+    let erasure_entry_id = erasure.as_ref().map(|record| record.entry_id);
+    if let Some(record) = erasure {
+        write.record_erasure(record);
+    }
+    let comment = render_one(write.transaction(), caller, &open, row).await?;
+    Ok(CommentRemoval {
+        comment,
+        erasure_entry_id,
+    })
+}
+
+async fn remove_text(
+    write: &Write<'_>,
+    open: &OpenRecord,
+    caller: &Caller,
+    row: space_comment::Model,
+) -> Result<(space_comment::Model, ErasureRecord), CommentError> {
+    let tx = write.transaction();
+    let removed_at_millis = database_now(tx).await?.timestamp_millis();
+    let now = stored_time(removed_at_millis)?;
+    let part = CommentTextRemovalPart {
+        tenant_id: row.tenant_id,
+        comment_id: row.id,
+        removed_by: require_stored_id(caller.person_id())?,
+        removed_at_millis,
+    };
+    let erasure = Erasure {
+        scope: Scope {
+            kind: ScopeKind::Record,
+            id: row.id,
+        },
+        tenant_id: Some(row.tenant_id),
+        space_id: Some(row.space_id),
+        cause: ErasureCause::Removal,
+        class: PurgeClass::Hour,
+    };
+    let row = CommentRepository::builder()
+        .connection(tx)
+        .build()
+        .update(
+            open.key,
+            row.id,
+            space_comment::ActiveModel {
+                body: Set(None),
+                mentions: Set(None),
+                state: Set("text_removed".to_owned()),
+                removed_by: Set(Some(part.removed_by)),
+                removed_at: Set(Some(now)),
+                updated_at: Set(now),
+                ..row.into()
+            },
+        )
+        .await?;
+    let journal = write.personal_context_erasure()?;
+    let parts = BTreeMap::from([(COMMENT_TEXT_REMOVAL.into(), json!(part))]);
+    let record = erase(tx, journal.registry(), &[erasure], &parts)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok((row, record))
 }

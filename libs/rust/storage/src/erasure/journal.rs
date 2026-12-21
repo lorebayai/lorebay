@@ -10,7 +10,7 @@ use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, OnConflict, Query};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, Order, QueryFilter, QueryOrder,
-    QueryResult, QuerySelect, Set, TryInsertResult,
+    QueryResult, QuerySelect, QueryTrait, Set, TryInsertResult,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -112,6 +112,37 @@ pub async fn journal_entry(
         .write(async |tx| set_journaled(tx, &ids).await)
         .await
         .map_err(StorageError::from)
+}
+
+/// Finds a pending journal entry by its tombstone's unique scope and cause.
+pub async fn unjournaled_entry_for_scope<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    scope: Scope,
+    cause: ErasureCause,
+) -> Result<Option<ErasureRecord>, StorageError> {
+    use tombstones::{Column as T, Entity as Tombstones};
+    let pending = entries::Entity::find()
+        .select_only()
+        .column(entries::Column::Id)
+        .filter(entries::Column::JournaledAt.is_null())
+        .into_query();
+    let row = Tombstones::find()
+        .select_only()
+        .columns([T::EntryId, T::Id])
+        .filter(T::TenantId.eq(tenant_id))
+        .filter(T::ScopeKind.eq(scope.kind.as_str()))
+        .filter(T::ScopeId.eq(scope.id))
+        .filter(T::Cause.eq(cause.as_str()))
+        .filter(T::EntryId.in_subquery(pending))
+        .into_tuple::<(Uuid, Uuid)>()
+        .one(db)
+        .await
+        .map_err(database_error)?;
+    Ok(row.map(|(entry_id, id)| ErasureRecord {
+        entry_id,
+        tombstone_ids: vec![id],
+    }))
 }
 
 /// Returns unjournaled erasure entries (oldest first) for `tenant_id` and `scope_kind` with their `ErasureParts`.

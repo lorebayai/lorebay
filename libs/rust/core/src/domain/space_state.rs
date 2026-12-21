@@ -241,7 +241,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | RestoreSpace => ArchiveRule::Through,
         // The tenant cap governs archived memberships because the effective Owner can restore.
         ChangeSpaceRoleCap => ArchiveRule::Allowed,
-        DeleteAgentFile => ArchiveRule::OwnerOnly,
+        DeleteAgentFile | RemoveComment => ArchiveRule::OwnerOnly,
         ApprovePersonalContextProposal
         | DeclinePersonalContextProposal
         | DeletePersonalContext
@@ -369,6 +369,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeSpaceRoleCap
         | CreateExport
         | RecordSpaceContextDelivery
+        | RemoveComment
         | RemoveMember => HoldRule::Allowed,
         DeleteAgentFile => HoldRule::LeadOnly,
         ApprovePersonalContextProposal

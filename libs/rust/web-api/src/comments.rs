@@ -5,15 +5,17 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     CallTarget, Caller, CommentCall, CommentEdit, CommentPage, CommentRecordRef, CommentReplay,
-    CommentTarget, LibraryState, NewComment, PageOptions, Write, WriteCall, WriteOperation,
-    Written, add_comment, authorize_repeat, delete_comment, edit_comment, list_comments,
-    prepare_comment_call, refuse_request_comments, replay_comment, write_once,
+    CommentTarget, EntryCommentRoute, LibraryState, NewComment, PageOptions, Write, WriteCall,
+    WriteOperation, Written, add_comment, authorize_repeat, delete_comment, edit_comment,
+    list_comments, prepare_comment_call, refuse_request_comments, remove_comment, replay_comment,
+    write_once,
 };
 use lorebay_http::{IdempotencyKey, PageQuery, RecordedOutcome, idempotency_layer};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, CommentCaller};
@@ -26,18 +28,26 @@ pub(crate) const ENTRY_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments";
 const ENTRY_ITEM_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}";
+const ENTRY_TEXT_ROUTE: &str =
+    "/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}/text";
 pub(crate) const FILE_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/files/{file}/comments";
 const FILE_ITEM_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}";
+const FILE_TEXT_ROUTE: &str =
+    "/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}/text";
 pub(crate) const PROPOSAL_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments";
 const PROPOSAL_ITEM_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}";
+const PROPOSAL_TEXT_ROUTE: &str =
+    "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}/text";
 const REQUEST_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/requests/{request}/comments";
 pub(crate) const RESULT_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments";
 const RESULT_ITEM_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}";
+const RESULT_TEXT_ROUTE: &str =
+    "/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}/text";
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -86,12 +96,28 @@ pub(crate) struct DeleteCommentResponse {
     outcome: &'static str,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[serde(deny_unknown_fields)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RemoveCommentTextRequest {
+    #[serde(default)]
+    confirm: bool,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RemoveCommentResponse {
+    outcome: &'static str,
+    comment: lorebay_core::Comment,
+}
+
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Mutation {
     Add(AddCommentRequest),
     Delete,
     Edit(EditCommentRequest),
+    RemoveText(RemoveCommentTextRequest),
 }
 
 impl CommentsPath {
@@ -120,11 +146,13 @@ impl Mutation {
         &self,
         target: CommentTarget<'_>,
     ) -> (WriteOperation, &'static str, &'static str, StatusCode) {
-        let (collection, item) = match target.record {
-            CommentRecordRef::Entry(_) => (ENTRY_ROUTE, ENTRY_ITEM_ROUTE),
-            CommentRecordRef::File(_) => (FILE_ROUTE, FILE_ITEM_ROUTE),
-            CommentRecordRef::Proposal(_) => (PROPOSAL_ROUTE, PROPOSAL_ITEM_ROUTE),
-            CommentRecordRef::Result(_) => (RESULT_ROUTE, RESULT_ITEM_ROUTE),
+        let (collection, item, text) = match target.record {
+            CommentRecordRef::Entry(_) => (ENTRY_ROUTE, ENTRY_ITEM_ROUTE, ENTRY_TEXT_ROUTE),
+            CommentRecordRef::File(_) => (FILE_ROUTE, FILE_ITEM_ROUTE, FILE_TEXT_ROUTE),
+            CommentRecordRef::Proposal(_) => {
+                (PROPOSAL_ROUTE, PROPOSAL_ITEM_ROUTE, PROPOSAL_TEXT_ROUTE)
+            }
+            CommentRecordRef::Result(_) => (RESULT_ROUTE, RESULT_ITEM_ROUTE, RESULT_TEXT_ROUTE),
         };
         match self {
             Self::Add(_) => (
@@ -139,6 +167,12 @@ impl Mutation {
                 item,
                 StatusCode::OK,
             ),
+            Self::RemoveText(_) => (
+                WriteOperation::RemoveComment,
+                "DELETE",
+                text,
+                StatusCode::OK,
+            ),
             Self::Edit(_) => (WriteOperation::EditComment, "PATCH", item, StatusCode::OK),
         }
     }
@@ -149,11 +183,14 @@ pub fn comment_routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(FILE_ROUTE, get(list::<S>).post(add::<S>))
         .route(FILE_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
+        .route(FILE_TEXT_ROUTE, delete(remove_text::<S>))
         .route(PROPOSAL_ROUTE, get(list::<S>).post(add::<S>))
         .route(PROPOSAL_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
+        .route(PROPOSAL_TEXT_ROUTE, delete(remove_text::<S>))
         .route(REQUEST_ROUTE, post(refuse_request::<S>))
         .route(RESULT_ROUTE, get(list::<S>).post(add::<S>))
         .route(RESULT_ITEM_ROUTE, delete(remove::<S>).patch(edit::<S>))
+        .route(RESULT_TEXT_ROUTE, delete(remove_text::<S>))
         .layer(idempotency_layer())
 }
 
@@ -161,13 +198,16 @@ pub(crate) async fn dispatch_entry<S: WebApiState>(
     state: S,
     caller: CommentCaller,
     space: String,
-    (entry, number): (String, Option<&str>),
+    (entry, route): (String, EntryCommentRoute<'_>),
     request: Request,
 ) -> Result<Response, ApiProblem> {
     let (mut parts, body) = request.into_parts();
     let key = parts.extensions.get::<IdempotencyKey>().copied();
     let method = parts.method.clone();
-    let comment = number.and_then(parse_number);
+    let comment = match route {
+        EntryCommentRoute::Collection => None,
+        EntryCommentRoute::Item(number) | EntryCommentRoute::Text(number) => parse_number(number),
+    };
     let path = CommentsPath {
         space,
         entry: Some(entry),
@@ -176,32 +216,39 @@ pub(crate) async fn dispatch_entry<S: WebApiState>(
         task: None,
         comment,
     };
-    match (number, method) {
-        (None, Method::GET | Method::HEAD) => {
+    use EntryCommentRoute::{Collection, Item, Text};
+    match (route, method) {
+        (Collection, Method::GET | Method::HEAD) => {
             let page = PageQuery::from_request_parts(&mut parts, &state).await?;
             Ok(list(State(state), caller, ApiPath(path), page)
                 .await?
                 .into_response())
         }
-        (None, Method::POST) => {
+        (Collection, Method::POST) => {
             let input = ApiJson::from_request(Request::from_parts(parts, body), &state).await?;
             add(State(state), caller, ApiPath(path), key, input).await
         }
-        (Some(_), Method::PATCH | Method::DELETE) if comment.is_none() => {
+        (Item(_), Method::PATCH | Method::DELETE) | (Text(_), Method::DELETE)
+            if comment.is_none() =>
+        {
             Err(ApiProblem::not_found())
         }
-        (Some(_), Method::PATCH) => {
+        (Item(_), Method::PATCH) => {
             let input = ApiJson::from_request(Request::from_parts(parts, body), &state).await?;
             edit(State(state), caller, ApiPath(path), key, input).await
         }
-        (Some(_), Method::DELETE) => remove(State(state), caller, ApiPath(path), key).await,
+        (Item(_), Method::DELETE) => remove(State(state), caller, ApiPath(path), key).await,
+        (Text(_), Method::DELETE) => {
+            let input = ApiJson::from_request(Request::from_parts(parts, body), &state).await?;
+            remove_text(State(state), caller, ApiPath(path), key, input).await
+        }
         _ => Ok(method_refusal(
             parts.uri.path(),
             &parts.method,
-            if number.is_some() {
-                "PATCH, DELETE"
-            } else {
-                "GET, HEAD, POST"
+            match route {
+                Collection => "GET, HEAD, POST",
+                Item(_) => "PATCH, DELETE",
+                Text(_) => "DELETE",
             },
         )),
     }
@@ -312,7 +359,7 @@ pub(crate) async fn add<S: WebApiState>(
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String))),
         (status = 403, description = "access.role_not_allowed; caller.person_only; comment.not_author; comment.too_long", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "comment.text_removed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
     )
@@ -355,6 +402,43 @@ pub(crate) async fn remove<S: WebApiState>(
     mutate(state.library(), &caller, &path, key, Mutation::Delete).await
 }
 
+#[utoipa::path(
+    delete, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}/text",
+    operation_id = "remove_result_comment",
+    request_body = RemoveCommentTextRequest,
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("task" = String, Path, description = "The task's key or ID"),
+        ("comment" = i64, Path, description = "The comment's number on the record"),
+        ("Idempotency-Key" = Option<String>, Header),
+    ),
+    responses(
+        (status = 200, body = RemoveCommentResponse),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String))),
+        (status = 403, description = "access.role_not_allowed; caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn remove_text<S: WebApiState>(
+    State(state): State<S>,
+    CommentCaller(caller): CommentCaller,
+    ApiPath(path): ApiPath<CommentsPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<RemoveCommentTextRequest, BODY_LIMIT>,
+) -> Result<Response, ApiProblem> {
+    mutate(
+        state.library(),
+        &caller,
+        &path,
+        key,
+        Mutation::RemoveText(input),
+    )
+    .await
+}
+
 async fn mutate(
     library: &LibraryState,
     caller: &Caller,
@@ -390,7 +474,7 @@ async fn mutate(
         target: CallTarget::Space(target.space),
     };
     match write_once(library, write_call, async |write| {
-        let comment = apply(write, caller, call, mutation, &expected).await?;
+        let (comment, erasure_entry_id) = apply(write, caller, call, mutation, &expected).await?;
         let id = comment
             .as_ref()
             .map(|comment| comment.comment.id)
@@ -399,8 +483,9 @@ async fn mutate(
         let outcome = RecordedOutcome::builder()
             .status(status.as_u16())
             .result_ids(vec![id])
+            .erasure_entry_id(erasure_entry_id)
             .build();
-        Ok::<_, ApiProblem>((response(status, comment), outcome))
+        Ok::<_, ApiProblem>((response(status, operation, comment), outcome))
     })
     .await?
     {
@@ -436,7 +521,7 @@ async fn replay_response(
         comment,
         removed: Vec::new(),
     });
-    Ok(response(status, comment))
+    Ok(response(status, call.operation, comment))
 }
 
 async fn apply(
@@ -445,7 +530,7 @@ async fn apply(
     call: CommentCall<'_>,
     mutation: Mutation,
     expected: &lorebay_core::CommentCallIds,
-) -> Result<Option<CommentResponse>, ApiProblem> {
+) -> Result<(Option<CommentResponse>, Option<Uuid>), ApiProblem> {
     let change = match mutation {
         Mutation::Add(input) => {
             add_comment(
@@ -463,7 +548,19 @@ async fn apply(
         }
         Mutation::Delete => {
             delete_comment(write, caller, call.target, expected).await?;
-            return Ok(None);
+            return Ok((None, None));
+        }
+        Mutation::RemoveText(input) => {
+            let result =
+                remove_comment(write, caller, call.target, input.confirm, expected).await?;
+            return Ok((
+                Some(CommentResponse {
+                    outcome: "done",
+                    comment: result.comment,
+                    removed: Vec::new(),
+                }),
+                result.erasure_entry_id,
+            ));
         }
         Mutation::Edit(input) => {
             let number = call.number.ok_or_else(ApiProblem::not_found)?;
@@ -480,11 +577,14 @@ async fn apply(
             .await?
         }
     };
-    Ok(Some(CommentResponse {
-        outcome: "done",
-        comment: change.comment,
-        removed: change.removed,
-    }))
+    Ok((
+        Some(CommentResponse {
+            outcome: "done",
+            comment: change.comment,
+            removed: change.removed,
+        }),
+        None,
+    ))
 }
 
 fn comment_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
@@ -498,8 +598,17 @@ fn parse_number(value: &str) -> Option<i64> {
     value.parse::<i64>().ok().filter(|number| *number > 0)
 }
 
-fn response(status: StatusCode, comment: Option<CommentResponse>) -> Response {
+fn response(
+    status: StatusCode,
+    operation: WriteOperation,
+    comment: Option<CommentResponse>,
+) -> Response {
     match comment {
+        Some(result) if operation == WriteOperation::RemoveComment => Json(RemoveCommentResponse {
+            outcome: result.outcome,
+            comment: result.comment,
+        })
+        .into_response(),
         Some(comment) => (status, Json(comment)).into_response(),
         None => Json(DeleteCommentResponse { outcome: "done" }).into_response(),
     }

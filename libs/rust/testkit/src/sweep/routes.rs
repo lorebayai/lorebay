@@ -331,6 +331,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}",
     ),
     (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}/text",
+    ),
+    (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments",
     ),
@@ -345,6 +349,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}",
+    ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}/text",
     ),
     (
         "GET",
@@ -363,6 +371,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}",
     ),
     (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}/text",
+    ),
+    (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments",
     ),
@@ -377,6 +389,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}",
+    ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}/text",
     ),
     (
         "POST",
@@ -648,6 +664,8 @@ fn namespace_payload(
         request.json(&json!({"target":target.entry["key"]}))
     } else if *method == Method::POST && template.ends_with("/pins/{record}/move") {
         request.json(&json!({"place":1}))
+    } else if template.ends_with("/comments/{comment}/text") {
+        request.json(&json!({"confirm":true}))
     } else if template.contains("/comments") && matches!(*method, Method::POST | Method::PATCH) {
         request.json(&json!({"body":"Review the foreign record."}))
     } else if matches!(*method, Method::POST | Method::PATCH | Method::PUT) {

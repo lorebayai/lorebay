@@ -138,8 +138,26 @@ pub async fn run(
     refused_join_decisions(server, target, &pending, &before, ledger).await?;
     refused_agent_writes(server, target, &before, ledger).await?;
     private_writes(server, target, &before, &proposal, ledger).await?;
+    remove_seed_comment(server, target).await?;
+    ledger.insert("case archived_RemoveComment".into());
     state_change(server, target, "restore", "active").await?;
     ledger.insert("case archived_RestoreSpace".into());
+    Ok(())
+}
+
+pub(super) async fn remove_seed_comment(server: &RunningServer, target: &Target) -> Result<()> {
+    let path = target.path(&format!(
+        "{SPACE}/knowledge/{{entry}}/comments/{{comment}}/text"
+    ))?;
+    let result: Value = server
+        .request(Method::DELETE, &path, Some(&target.owner.browser))
+        .json(&json!({"confirm":true}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    ensure!(result["comment"]["state"] == "text_removed" && result["comment"]["body"].is_null());
     Ok(())
 }
 
@@ -733,6 +751,7 @@ macro_rules! __archived_write_cases {
             RegisterAgentFile => Refused(Case("archived_upload_file")),
             RejectPersonRequest => Refused(Case("archived_RejectPersonRequest")),
             RemoveAgent => Refused(Case("archived_RemoveAgent")),
+            RemoveComment => Allowed(Case("archived_RemoveComment")); held,
             RemoveMember => Refused(Case("archived_RemoveMember")); held,
             RemovePerson => Unscoped("operates outside a single space"),
             RemovePin => Refused(Case("archived_RemovePin")); held,

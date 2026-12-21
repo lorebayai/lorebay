@@ -9,8 +9,8 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    Applied, COMMENT_DELETED, COMMENT_EDITED, COMMENTS_SURFACE, ChangeConsumer, Event,
-    HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND, Scope, Start,
+    Applied, COMMENT_DELETED, COMMENT_EDITED, COMMENT_REMOVED, COMMENTS_SURFACE, ChangeConsumer,
+    Event, HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND, Scope, Start,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -40,7 +40,7 @@ use self::recipients::prepare;
 pub const NOTIFICATIONS_LEASE: LeaseKey = LeaseKey::new(3);
 pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 /// Raised by hand whenever what the consumer writes changes, including when a type is added.
-pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 13;
+pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 14;
 pub const INBOX_KIND: &str = "inbox";
 
 /// Turns events into Inbox updates and delivery intents for each moment's recipients.
@@ -94,6 +94,7 @@ impl NotificationConsumer {
         let versions = registry.kinds_with(&[
             (PROFILE_CHANGE, 1),
             (COMMENT_DELETED.name, COMMENT_DELETED.version),
+            (COMMENT_REMOVED.name, COMMENT_REMOVED.version),
         ]);
         Self {
             registry,
@@ -278,7 +279,7 @@ impl LogHandler for NotificationConsumer {
 }
 
 fn changed_comment(event: &Event) -> Option<(Uuid, Uuid, Uuid)> {
-    if ![COMMENT_EDITED, COMMENT_DELETED]
+    if ![COMMENT_EDITED, COMMENT_DELETED, COMMENT_REMOVED]
         .iter()
         .any(|kind| event.kind == kind.name && event.schema_version == kind.version)
     {

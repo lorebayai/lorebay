@@ -135,6 +135,7 @@ impl ChangeConsumer for AuditConsumer {
                 };
                 // The audit page refreshes immediately after the CSV download.
                 let record_in_write = event.kind == AUDIT_LOG_EXPORTED_KIND
+                    || event.kind == lorebay_core::COMMENT_REMOVED.name
                     || is_deletion(&event.kind)
                     || deleted_file_scope(event).is_some();
                 if !record_in_write || !self.reads(event) || unrecorded_version_deletion(event) {

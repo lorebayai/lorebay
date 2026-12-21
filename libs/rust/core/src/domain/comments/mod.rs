@@ -12,8 +12,9 @@ use crate::{Caller, CallerError, LibraryState, WriteOperation};
 pub use purge::comment_purge_functions;
 pub use read::list_comments;
 pub use record::refuse_request_comments;
+pub(super) use record::require_removal_owner;
 pub use replay::{check_comment_namespace, prepare_comment_call, replay_comment};
-pub use write::{add_comment, delete_comment, edit_comment};
+pub use write::{add_comment, delete_comment, edit_comment, remove_comment};
 
 pub(super) mod mentions;
 mod purge;
@@ -48,6 +49,7 @@ pub enum CommentRecordKind {
 pub enum CommentState {
     Deleted,
     Live,
+    TextRemoved,
 }
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -150,6 +152,12 @@ pub struct Comment {
     pub created_at: ApiTime,
     #[schema(required = true)]
     pub edited_at: Option<ApiTime>,
+    #[builder(default = None)]
+    #[schema(required = true)]
+    pub removed_by: Option<PersonRef>,
+    #[builder(default = None)]
+    #[schema(required = true)]
+    pub removed_at: Option<ApiTime>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -168,6 +176,13 @@ pub struct CommentWrite {
     pub removed: Vec<String>,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct CommentRemoval {
+    pub comment: Comment,
+    pub erasure_entry_id: Option<Uuid>,
+}
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum CommentError {
@@ -177,6 +192,8 @@ pub enum CommentError {
     Blank,
     #[error(transparent)]
     Caller(#[from] CallerError),
+    #[error("Confirm that this comment's text can't be brought back.")]
+    ConfirmRequired { number: i64, label: String },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error(transparent)]
@@ -195,6 +212,8 @@ pub enum CommentError {
     NotOffered,
     #[error("A comment cannot contain a NUL character.")]
     Nul,
+    #[error("An Owner removed the text of comment {number} on {label}, so it can't be edited.")]
+    TextRemoved { number: i64, label: String },
     #[error("A comment holds up to 5,000 characters; yours has {}.", super::format_count(*actual))]
     TooLong { actual: usize },
     #[error("This server does not offer comments.")]
@@ -221,19 +240,29 @@ impl CommentRecordKind {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum EntryCommentRoute<'a> {
+    Collection,
+    Item(&'a str),
+    Text(&'a str),
+}
+
 /// Matches the comment suffix of a Knowledge entry addressed by its key.
-pub fn entry_comment_address(rest: &str) -> Option<(String, Option<&str>)> {
+pub fn entry_comment_address(rest: &str) -> Option<(String, EntryCommentRoute<'_>)> {
     let (key, suffix) = rest.split_once('/')?;
     if !is_key_shaped(KeyKind::Knowledge, key) {
         return None;
     }
-    match suffix.split_once('/') {
-        None if suffix == "comments" => Some((key.to_ascii_uppercase(), None)),
-        Some(("comments", number)) if !number.is_empty() && !number.contains('/') => {
-            Some((key.to_ascii_uppercase(), Some(number)))
-        }
-        _ => None,
-    }
+    let route = match suffix.split_once('/') {
+        None if suffix == "comments" => EntryCommentRoute::Collection,
+        Some(("comments", item)) => match item.split_once('/') {
+            None if !item.is_empty() => EntryCommentRoute::Item(item),
+            Some((number, "text")) if !number.is_empty() => EntryCommentRoute::Text(number),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some((key.to_ascii_uppercase(), route))
 }
 
 fn check_comment_caller(state: &LibraryState, caller: &Caller) -> Result<(), CommentError> {
