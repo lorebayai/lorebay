@@ -571,6 +571,7 @@ async fn assert_outsider_open_and_join(server: &Server) {
     for link in [
         format!("{address}/feed"),
         format!("{address}/files"),
+        format!("{address}/files/F-1?v=2"),
         format!("{address}/goals"),
         format!("{address}/knowledge"),
         format!("{address}/members"),

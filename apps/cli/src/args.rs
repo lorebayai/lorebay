@@ -1028,7 +1028,10 @@ pub(crate) enum SpaceCommand {
         visibility: Option<SpaceVisibility>,
     },
     /// Join an Open space at its joining role.
-    Join { space: String },
+    Join {
+        #[arg(help = "Space slug or ID to join, optionally qualified by namespace")]
+        space: String,
+    },
     /// Join a space as an Owner through reach.
     JoinAsOwner {
         space: String,
