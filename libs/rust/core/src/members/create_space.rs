@@ -1,6 +1,6 @@
 use crate::{
-    CallTarget, Caller, LibraryState, NewSpace, Space, SpaceError, Write, WriteOperation,
-    build_space, create_begun_space,
+    Caller, LibraryState, NewSpace, Space, SpaceError, Write, begin_space_creation, build_space,
+    create_begun_space,
 };
 
 /// Creates the space and makes the caller its owner.
@@ -19,10 +19,8 @@ pub async fn create_space_as_owner_in(
     caller: &Caller,
     input: NewSpace,
 ) -> Result<Space, SpaceError> {
-    write
-        .begin_operation(caller, WriteOperation::CreateSpace, CallTarget::None)
-        .await??;
     caller.person()?;
+    let input = begin_space_creation(write, caller, input).await?;
     let (authorized, caller_person, _) = create_begun_space(write, caller, input).await?;
     build_space(
         write.transaction(),

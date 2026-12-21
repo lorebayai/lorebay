@@ -201,7 +201,7 @@ export default async function KnowledgePage({
 
   const personalContext:
     { sessionKey: string; access: PersonalContextAccess } | undefined =
-    namespace.person_id && space.role
+    namespace.person_id
       ? {
           sessionKey: `${namespace.person_id}:${space.id}`,
           access:
@@ -227,7 +227,7 @@ export default async function KnowledgePage({
         }}
         webBase={webBase}
         spaceName={space.name}
-        role={space.role ?? null}
+        role={space.role}
         personalContext={personalContext}
         viewer={viewer}
         resolved={resolved}

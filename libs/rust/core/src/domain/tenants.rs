@@ -607,7 +607,7 @@ pub async fn lock_tenant_for_deletion(
         .into())
 }
 
-/// Takes the tenant lock for an archive or restore before any child lock.
+/// Takes the tenant lock for an archive, restore, hold or access-setting change before any child lock.
 pub async fn lock_tenant_for_space_state(
     transaction: &DatabaseTransaction,
     id: &str,

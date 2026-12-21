@@ -9,6 +9,7 @@ use crate::helpers::{
 use crate::idempotency::replay;
 use crate::inbox::wait_for_inbox_update;
 use crate::space_members::helpers::{add, members_path, mutation};
+use crate::spaces::create_with_visibility;
 
 #[tokio::test]
 async fn list_spaces_lists_every_space_when_caller_has_reach() {
@@ -19,7 +20,7 @@ async fn list_spaces_lists_every_space_when_caller_has_reach() {
     add(&server, &owner, "bob", "viewer").await;
     let response = mutation(&server, &owner, Method::DELETE, "bob", "").await;
     assert!(response.status().is_success());
-    let outside = create_space(&server, &owner, "Field research").await;
+    let outside = create_with_visibility(&server, &owner, "Field research", "private").await;
     let member = create_space(&server, &bob, "Writing room").await;
     let archived = create_space(&server, &owner, "Archived research").await;
     let archive_path = format!(
@@ -172,7 +173,7 @@ fn found(space: &Value) -> Value {
         "slug": space["slug"],
         "namespace": space["namespace"],
         "name": space["name"],
-        "visibility": "private",
+        "visibility": space["visibility"],
     })
 }
 

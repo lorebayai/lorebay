@@ -35,6 +35,11 @@ async fn member_add_lets_second_person_list_space() {
         }
     }
     assert_member_add_roles_reach_server(&server, &space).await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--joining-role", "viewer"])
+            .await,
+    );
     let added = server
         .run(&[
             "member",
@@ -42,8 +47,6 @@ async fn member_add_lets_second_person_list_space() {
             SECOND_USERNAME,
             "--space",
             &space,
-            "--role",
-            "viewer",
             "--json",
         ])
         .await;
@@ -90,6 +93,10 @@ async fn space_rename_updates_name_and_about() {
             "Renamed",
             "--about",
             "New about",
+            "--visibility",
+            "private",
+            "--joining-role",
+            "admin",
             "--json",
         ])
         .await;
@@ -99,6 +106,8 @@ async fn space_rename_updates_name_and_about() {
     assert_eq!(expected["slug"], space);
     assert_eq!(expected["name"], "Renamed");
     assert_eq!(expected["about"], "New about");
+    assert_eq!(expected["visibility"], "private");
+    assert_eq!(expected["settings"]["joining_role"], "admin");
     assert_eq!(expected["role"], "owner");
     assert_eq!(expected["caller_person"], server.username);
     for reference in [&space, &qualified] {
@@ -111,7 +120,7 @@ async fn space_rename_updates_name_and_about() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Slug: {space}\nName: Renamed\nAbout: New about\nRole: owner\nAgent approval required: false\nAgent role: contributor\n"
+            "Slug: {space}\nName: Renamed\nAbout: New about\nRole: owner\nAgent approval required: false\nAgent role: contributor\nVisibility: Private\nJoining role: admin\n"
         )
     );
     assert_space_opened(&server, &space, &expected).await;
@@ -474,7 +483,8 @@ async fn commands_reject_invalid_arguments_before_calling_server() {
     for arguments in [
         vec!["space", "change", &space],
         vec!["space", "create"],
-        vec!["member", "add", SECOND_USERNAME, "--space", &space],
+        vec!["space", "create", "Team", "--visibility", "Public"],
+        vec!["space", "change", &space, "--joining-role", "owner"],
         vec!["task", "show", "T-1"],
         vec!["task", "show", "#T-1"],
         vec!["task", "show", "019b9c68-350a-7000-8000-000000000001"],
@@ -493,13 +503,26 @@ async fn commands_reject_invalid_arguments_before_calling_server() {
 #[tokio::test]
 async fn commands_preserve_server_validation_and_hidden_space_errors() {
     let server = team().await;
-    let space = create(&server, "Team").await;
+    let created = server
+        .run(&[
+            "space",
+            "create",
+            "Team",
+            "--visibility",
+            "private",
+            "--json",
+        ])
+        .await;
+    assert_success(&created);
+    let created = done_body(&created);
+    assert_eq!(created["visibility"], "private");
+    let space = created["slug"].as_str().unwrap();
     for mode in ["human", "json"] {
         for arguments in [
             vec!["space", "create", ""],
             vec!["space", "list", "--after", "invalid"],
             vec!["person", "list", "--after", "invalid"],
-            vec!["member", "list", "--space", &space, "--after", "invalid"],
+            vec!["member", "list", "--space", space, "--after", "invalid"],
         ] {
             assert_task_error(
                 &server.run(&output_args(mode, &arguments)).await,
@@ -510,7 +533,7 @@ async fn commands_preserve_server_validation_and_hidden_space_errors() {
         let hidden = server
             .run_as(
                 SECOND_USERNAME,
-                &output_args(mode, &["space", "show", &space]),
+                &output_args(mode, &["space", "show", space]),
             )
             .await;
         assert_task_error(&hidden, mode, "not_found.generic");

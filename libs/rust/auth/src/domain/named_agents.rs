@@ -9,7 +9,7 @@ use lorebay_core::{
     PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery, SessionSponsor,
     SessionStart, SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError,
     VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
-    create_begun_space_for_agent, deliver_session, is_host_declined_agent, read_space,
+    create_space_for_agent_in, deliver_session, is_host_declined_agent, read_space,
     rename_agent_memberships, reserve_link_token, space_address, space_for_join, valid_link_token,
 };
 use lorebay_http::{
@@ -922,6 +922,9 @@ pub async fn create_space_for_agent(
     {
         return Err(SpaceError::FeatureUnsupported.into());
     }
+    input
+        .resolved_visibility(caller.tenant_kind)
+        .map_err(SpaceError::from)?;
     let (_, mut agent_caller) = discover_agent_caller(state, caller).await?;
     let mut current_caller = caller.clone();
     loop {
@@ -1028,8 +1031,7 @@ async fn try_create_space_for_agent(
                 write.finish_without_record();
                 return Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller));
             }
-            write.begin_space_for_agent(&fresh_caller).await??;
-            let space = create_begun_space_for_agent(write, &fresh_caller, input).await?;
+            let space = create_space_for_agent_in(write, &fresh_caller, input).await?;
             if let Some(run) = run {
                 run.record(
                     write.transaction(),

@@ -7,6 +7,7 @@ import { erasedVersionSchema, fileVersionSelector } from "./files";
 const scope = z.object({ namespace: z.string(), space: z.string() });
 const space = z.object({ id: z.string(), slug: z.string() });
 const namedSpace = space.extend({ name: z.string() });
+const spaceVisibility = z.enum(["open", "private"]);
 const spaceRole = z.enum(["owner", "admin", "contributor", "viewer"]);
 const keyed = z.object({ id: z.string(), key: z.string() });
 const taskRef = z.object({ task_id: z.string(), key: z.string() });
@@ -25,7 +26,8 @@ export const getSpace = {
   input: scope,
   answer: z.union([
     namedSpace.extend({
-      role: spaceRole.nullish(),
+      role: spaceRole,
+      visibility: spaceVisibility.nullish(),
       caller_person: z.string(),
       about: z.string().nullish(),
       state: z.string().optional(),
@@ -35,7 +37,7 @@ export const getSpace = {
     }),
     namedSpace.extend({
       namespace: z.object({ id: z.string(), slug: z.string() }),
-      visibility: z.literal("private"),
+      visibility: spaceVisibility,
     }),
   ]),
   surface: "web_api",

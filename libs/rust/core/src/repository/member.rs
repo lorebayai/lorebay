@@ -62,6 +62,11 @@ pub(crate) struct MemberRepository<'a, C> {
     pub connection: &'a C,
 }
 
+pub(crate) enum MemberRemovalActor {
+    Lead,
+    SelfDeparture,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GroupedRosterAfter {
@@ -610,8 +615,17 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn remove_person(&self, id: Uuid, now: i64) -> Result<(), DbErr> {
-        self.remove_people(Cond::all().add(Column::Id.eq(id)), now)
+    pub async fn remove_person(
+        &self,
+        id: Uuid,
+        now: i64,
+        actor: MemberRemovalActor,
+    ) -> Result<(), DbErr> {
+        let cause = match actor {
+            MemberRemovalActor::Lead => Some("lead_removed"),
+            MemberRemovalActor::SelfDeparture => None,
+        };
+        self.remove_people(Cond::all().add(Column::Id.eq(id)), now, cause)
             .await
     }
 
@@ -675,6 +689,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
                 .col_expr(Column::CreatedAt, Expr::value(time))
                 .col_expr(Column::UpdatedAt, Expr::value(time))
                 .col_expr(Column::RemovedAt, Expr::value(None::<DateTimeWithTimeZone>))
+                .col_expr(Column::RemovedCause, Expr::value(None::<String>))
                 .col_expr(
                     Column::ContextRevision,
                     revisions.finally(Expr::col(Column::ContextRevision)).into(),
@@ -893,6 +908,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         self.remove_people(
             Cond::all().add(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id)))),
             now,
+            None,
         )
         .await
     }
@@ -928,8 +944,17 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await?;
         Ok(row.and_then(|(_, space)| space))
     }
-    async fn remove_people(&self, condition: Condition, now: i64) -> Result<(), DbErr> {
-        Entity::update_many()
+    async fn remove_people(
+        &self,
+        condition: Condition,
+        now: i64,
+        cause: Option<&str>,
+    ) -> Result<(), DbErr> {
+        let mut update = Entity::update_many();
+        if let Some(cause) = cause {
+            update = update.col_expr(Column::RemovedCause, Expr::value(cause));
+        }
+        update
             .col_expr(Column::State, Expr::value("removed"))
             .col_expr(Column::RemovedAt, Expr::value(stored_time(now)?))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))

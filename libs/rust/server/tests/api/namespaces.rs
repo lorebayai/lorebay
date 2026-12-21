@@ -8,13 +8,17 @@ use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::audit_events::support::{add_space_member, connect_agent};
+use crate::discovery::ShownLimits;
 use crate::helpers::{
-    ConfigurableReadPolicy, Fixture, network_cli_credentials, users_file_builder, write_users_file,
+    ConfigurableReadPolicy, Fixture, browser_session, json_call, network_cli_credentials,
+    users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, request, request_headers, serve};
 use crate::writes::promote_admin;
 
 const WEB_BASE: &str = "https://lorebay.test:8443/web";
+const SPACES: &str = "/v1/namespaces/team/spaces";
 const ADMIN: &[&str] = &[
     "read_tenant",
     "manage_tenant",
@@ -84,15 +88,22 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     fixture.config.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",
-        &["alice", "bob"],
+        &["alice", "bob", "carol"],
     ));
     fixture.config.bases.web = Some(WEB_BASE.into());
-    fixture.config.bases.api = Some("https://lorebay.test:8444/api".into());
-    fixture.config.bases.mcp = Some("https://lorebay.test:8445/mcp".into());
+    fixture.config.bases.api = Some("https://lorebay.test:8443/api".into());
+    fixture.config.bases.mcp = Some("https://lorebay.test:8443/mcp".into());
     let policy = Arc::new(namespace_policy());
-    let (serving, (public, internal, _)) =
-        serve(users_file_builder(fixture.config.clone()).caller_policy(policy.clone())).await;
-    let token = sign_in(&fixture, public.unwrap(), internal).await;
+    let (serving, (public, internal, _)) = serve(
+        users_file_builder(fixture.config.clone())
+            .caller_policy(policy.clone())
+            .entitlements(Arc::new(ShownLimits {
+                private_space_limit: Some(1),
+            })),
+    )
+    .await;
+    let public = public.unwrap();
+    let token = sign_in(&fixture, public, internal).await;
     let people = get(internal, "/v1/namespaces/team/people", &token).await;
     let alice = people["items"]
         .as_array()
@@ -104,7 +115,8 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     let answer = get(internal, "/v1/namespaces/team", &token).await;
     assert_namespace(&answer, "team", ADMIN);
     assert_eq!(answer["person_id"], alice["id"]);
-    create_team_space(internal, &token).await;
+    create_team_spaces(internal, &token).await;
+    assert_private_limit_access((public, internal), &token).await;
     assert_openapi(internal).await;
     policy
         .inner
@@ -329,16 +341,35 @@ async fn assert_renamed_slug(
     let _ = serving.await;
 }
 
-async fn create_team_space(internal: SocketAddr, token: &str) {
-    let created = request_headers(
-        internal,
-        "POST",
-        "/v1/namespaces/team/spaces",
-        r#"{"name":"Team"}"#,
-        &format!("Authorization: Bearer {token}\r\nContent-Type: application/json\r\n"),
-    )
-    .await;
-    assert!(created.starts_with("HTTP/1.1 201"), "{created}");
+async fn create_team_spaces(internal: SocketAddr, token: &str) {
+    for (name, visibility) in [("Team", "open"), ("At capacity", "private")] {
+        let body = json!({"name":name,"visibility":visibility});
+        json_call(internal, ("POST", SPACES), token, body, 201).await;
+    }
+}
+
+async fn assert_private_limit_access((public, internal): (SocketAddr, SocketAddr), owner: &str) {
+    add_space_member(public, owner, "team", "bob", "contributor").await;
+    let agent = connect_agent((public, internal), "alice", "at-capacity", "Planner").await;
+    let outsider = browser_session(internal, "carol").await;
+    let contributor = browser_session(internal, "bob").await;
+    let change =
+        async |(listener, prefix): (SocketAddr, &str), slug: &str, caller: &str, status| {
+            let path = format!("{prefix}{SPACES}/{slug}");
+            let body = json!({"visibility":"private"});
+            json_call(listener, ("PATCH", &path), caller, body, status).await
+        };
+    let people = (internal, "");
+    let missing = change(people, "missing", &outsider, 404).await;
+    assert_eq!(missing["code"], "not_found.generic");
+    assert_eq!(change(people, "team", &outsider, 404).await, missing);
+    for (entry, caller, status, code) in [
+        (people, contributor.as_str(), 403, "access.role_not_allowed"),
+        ((public, "/api"), agent.as_str(), 403, "caller.person_only"),
+        (people, owner, 402, "space.capacity"),
+    ] {
+        assert_eq!(change(entry, "team", caller, status).await["code"], code);
+    }
 }
 
 #[expect(
@@ -581,6 +612,8 @@ fn assert_spaces_openapi(document: &Value) {
         "namespace",
         "name",
         "about",
+        "settings",
+        "visibility",
         "role",
         "caller_person",
         "agent_ok",
@@ -610,6 +643,24 @@ fn assert_spaces_openapi(document: &Value) {
 }
 
 fn assert_space_nested_openapi(schemas: &Value) {
+    assert_eq!(
+        schemas["SpaceVisibility"]["enum"],
+        json!(["open", "private"])
+    );
+    assert_eq!(
+        schemas["SpaceSettingsResponse"]["required"],
+        json!(["joining_role", "agent_ok", "agent_role"])
+    );
+    let roles = schemas["AddMemberRequest"]["required"].as_array().unwrap();
+    assert_eq!(roles, &[json!("person")]);
+    assert_eq!(
+        schemas["AddMemberRequest"]["properties"]["role"]["type"],
+        "string"
+    );
+    assert_eq!(
+        schemas["SpaceMembersResponse"]["properties"]["visibility"],
+        schemas["SpaceResponse"]["properties"]["visibility"]
+    );
     let namespace = &schemas["SpaceNamespaceResponse"];
     for field in ["id", "slug"] {
         assert_eq!(namespace["properties"][field]["type"], "string");

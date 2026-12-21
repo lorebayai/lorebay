@@ -19,8 +19,8 @@ use crate::entity::space;
 use crate::repository::TenantRepository;
 use crate::{Caller, OrgRole, RoleChange, SpaceRole, WriteOperation};
 
-/// Allows or refuses each write in its transaction, after the caller policy and before Core's first lock.
-/// Enabled `MarkSeen` checks follow policy under the caller, space and member locks.
+/// Allows or refuses each write in its transaction after the caller policy and before Core's first lock.
+/// `ChangeSpace` and `RestoreSpace` ask after access and state checks, `MarkSeen` under its caller, space and member locks.
 pub trait Entitlements: Send + Sync {
     /// Asked only for the operations `capabilities` lists. A rule that counts takes the locks its count needs.
     fn allow<'a>(
@@ -228,6 +228,8 @@ pub enum WriteSubject<'a> {
         person_id: &'a str,
         cap: Option<SpaceRole>,
     },
+    /// The resolved create visibility or an explicit visibility change in an org.
+    SpaceVisibility(crate::SpaceVisibility),
     /// The tenant `DeleteTenant` deletes, by its ID.
     Tenant(&'a str),
 }

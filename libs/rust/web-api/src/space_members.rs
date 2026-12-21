@@ -5,10 +5,10 @@ use axum::{Json, Router};
 use lorebay_core::{
     AgentMemberTarget, Caller, LibraryState, RemovalConfirmation, SpaceMember, SpaceMemberAgent,
     SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters, SpaceMemberFormer,
-    SpaceMemberGroup, SpaceMemberKind, SpaceRole, TaskKeyword, add_space_member_in,
-    change_agent_member_role_in, change_space_member_role_in, check_space_member_add_role,
-    list_space_members, read_space_agent_member, read_space_member, remove_space_member_in,
-    resolve_space_agent_member, resolve_tenant_person_id,
+    SpaceMemberGroup, SpaceMemberKind, SpaceRole, SpaceVisibility, TaskKeyword,
+    add_space_member_in, change_agent_member_role_in, change_space_member_role_in,
+    check_space_member_add_role, list_space_members, read_space_agent_member, read_space_member,
+    remove_space_member_in, resolve_space_agent_member, resolve_tenant_person_id,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
@@ -27,7 +27,7 @@ use crate::idempotency::{keyed_write, resolve_write_space, resolve_write_space_w
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
-use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse};
+use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse, present_string};
 use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -35,7 +35,14 @@ use crate::times::{api_time, optional_time};
 #[serde(deny_unknown_fields)]
 pub(crate) struct AddMemberRequest {
     person: String,
-    role: String,
+    #[builder(default = None)]
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    role: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -92,6 +99,8 @@ pub(crate) struct SpaceMemberResponse {
 pub(crate) struct SpaceMembersResponse {
     items: Vec<SpaceMemberGroupResponse>,
     counts: SpaceMemberCountsResponse,
+    #[schema(required = true, value_type = Option<SpaceVisibility>)]
+    visibility: Option<&'static str>,
     next_cursor: Option<String>,
 }
 
@@ -255,6 +264,7 @@ pub(crate) async fn list<S: WebApiState>(
             .map(group_response)
             .collect::<Result<Vec<_>, _>>()?,
         counts: counts_response(page.counts),
+        visibility: page.visibility.map(lorebay_core::SpaceVisibility::as_str),
         next_cursor: page.next_cursor,
     }))
 }
@@ -352,12 +362,14 @@ pub(crate) async fn add<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<AddMemberRequest>,
 ) -> Result<(StatusCode, Json<WriteResult<SpaceMemberResponse>>), ApiProblem> {
-    let role = parse_role(&request.role)?;
+    let role = request.role.as_deref().map(parse_role).transpose()?;
     let operation = WriteOperation::AddMember;
     let space = if key.is_some() {
         let space =
             resolve_write_space_with_role(state.library(), &caller, &path.space, operation).await?;
-        check_space_member_add_role(space.role, role)?;
+        if let Some(role) = role {
+            check_space_member_add_role(space.role, role)?;
+        }
         space.id
     } else {
         path.space.clone()

@@ -35,42 +35,27 @@ fn assert_millis_rfc3339(value: &Value) {
 }
 
 #[tokio::test]
-async fn create_space_makes_creator_owner() {
+async fn new_space_is_open_unless_created_private() {
     let server = Server::start().await;
     let person = server.tokens().await;
-    for (name, slug) in [("Research", "research"), ("Field notes", "field-notes")] {
-        let space = create_space(&server, &person, name).await;
-        assert_millis_rfc3339(&space["created_at"]);
-        assert!(Uuid::parse_str(space["namespace"]["id"].as_str().unwrap()).is_ok());
-        assert_eq!(space["namespace"]["slug"], "team");
-        let mut expected = json!({
-            "id": space["id"],
-            "slug": slug,
-            "namespace": space["namespace"],
-            "name": name,
-            "about": null,
-            "short_link": space["short_link"],
-            "state": "active",
-            "archived_by": null,
-            "archived_at": null, "hold": null, "held": false,
-            "role": "owner",
-            "space_role_cap": null,
-            "caller_person": "alice",
-            "agent_ok": false,
-            "agent_role": "contributor",
-            "counts": zero_counts(1, 0),
-            "created_at": space["created_at"],
-        });
-        assert_eq!(space, expected);
-        if slug == "research" {
-            assert_connect_steps(&server, &person, slug).await;
-            expected["counts"]["agents"] = json!(2);
-        }
-        assert_eq!(
-            read(&server, &person, space["slug"].as_str().unwrap()).await,
-            expected
-        );
+    for (name, slug, setting) in [
+        ("Research", "research", None),
+        ("Field notes", "field-notes", Some("private")),
+        ("Open plans", "open-plans", Some("open")),
+    ] {
+        let space = match setting {
+            None => create_space(&server, &person, name).await,
+            Some(visibility) => create_with_visibility(&server, &person, name, visibility).await,
+        };
+        assert_member_space(
+            &server,
+            &person,
+            space,
+            (name, slug, setting.unwrap_or("open")),
+        )
+        .await;
     }
+    assert_agent_creates_private_space(&server, &person).await;
     let (third, fourth) = tokio::join!(
         create_space(&server, &person, "Concurrent A"),
         create_space(&server, &person, "Concurrent B"),
@@ -90,6 +75,82 @@ async fn create_space_makes_creator_owner() {
     );
     assert_eq!(read(&server, &person, "research").await["role"], "owner");
     server.stop().await;
+}
+
+async fn assert_member_space(
+    server: &Server,
+    person: &Value,
+    space: Value,
+    (name, slug, visibility): (&str, &str, &str),
+) {
+    assert_millis_rfc3339(&space["created_at"]);
+    assert!(Uuid::parse_str(space["namespace"]["id"].as_str().unwrap()).is_ok());
+    assert_eq!(space["namespace"]["slug"], "team");
+    let mut expected = json!({
+        "id": space["id"],
+        "slug": slug,
+        "namespace": space["namespace"],
+        "name": name,
+        "visibility": visibility,
+        "settings": {"joining_role":"contributor","agent_role":"contributor","agent_ok":false},
+        "about": null,
+        "short_link": space["short_link"],
+        "state": "active",
+        "archived_by": null,
+        "archived_at": null, "hold": null, "held": false,
+        "role": "owner",
+        "space_role_cap": null,
+        "caller_person": "alice",
+        "agent_ok": false,
+        "agent_role": "contributor",
+        "counts": zero_counts(1, 0),
+        "created_at": space["created_at"],
+    });
+    assert_eq!(space, expected);
+    if slug == "research" {
+        assert_connect_steps(server, person, slug).await;
+        expected["counts"]["agents"] = json!(2);
+    }
+    assert_eq!(
+        read(server, person, space["slug"].as_str().unwrap()).await,
+        expected
+    );
+}
+
+pub(super) async fn create_with_visibility(
+    server: &Server,
+    person: &Value,
+    name: &str,
+    visibility: &str,
+) -> Value {
+    let response = request(
+        server,
+        person,
+        Method::POST,
+        &namespace_path("/spaces"),
+        json!({"name":name,"visibility":visibility}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    done_result(response.json().await.unwrap())
+}
+
+async fn assert_agent_creates_private_space(server: &Server, person: &Value) {
+    let agent = server.authorize_agent("Planning agent").await;
+    let result = api_helpers::call(
+        server,
+        &agent.tokens,
+        "create_space",
+        json!({"name":"Private agent plans","visibility":"private"}),
+    )
+    .await;
+    assert_eq!(result["space"]["visibility"], "private");
+    let member = read(server, person, "private-agent-plans").await;
+    assert_eq!(member["id"], result["space"]["id"]);
+    assert_eq!(member["role"], "owner");
+    assert_eq!(member["visibility"], "private");
+    assert_eq!(member["settings"], result["space"]["settings"]);
+    assert_eq!(member["counts"], zero_counts(1, 1));
 }
 
 #[tokio::test]
@@ -350,12 +411,23 @@ async fn assert_q_filtering(
     clippy::too_many_lines,
     reason = "one access boundary scenario before and after explicit agent admission"
 )]
-async fn read_space_fails_when_caller_is_not_in_space() {
+async fn private_space_answers_the_generic_answer_to_outsiders() {
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
-    let original = create_space(&server, &bob, "Bob only").await;
-    create_space(&server, &bob, "Bob shared").await;
+    let original = create_with_visibility(&server, &bob, "Bob only", "private").await;
+    create_with_visibility(&server, &bob, "Bob shared", "private").await;
+    let renamed = request(
+        &server,
+        &bob,
+        Method::PATCH,
+        &namespace_space_path("bob-only"),
+        json!({"slug":"bob-current"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let renamed = done_result(renamed.json().await.unwrap());
+    assert_space_link(&server, &bob, &original, "bob-current").await;
     let alice_shared = create_space(&server, &alice, "Alice shared").await;
     create_space(&server, &alice, "Alice other").await;
     let agent = server.authorize_agent("Research agent").await;
@@ -381,7 +453,12 @@ async fn read_space_fails_when_caller_is_not_in_space() {
     );
     let mut refusal = None;
     for tokens in [&alice, &agent.tokens] {
-        for key in ["bob-only", "missing", "invalid"] {
+        for key in [
+            "bob-only",
+            "bob-current",
+            original["id"].as_str().unwrap(),
+            "missing",
+        ] {
             let body = assert_problem(
                 request(
                     &server,
@@ -450,7 +527,8 @@ async fn read_space_fails_when_caller_is_not_in_space() {
             *refusal.as_ref().unwrap()
         );
     }
-    assert_eq!(read(&server, &bob, "bob-only").await, original);
+    assert_eq!(read(&server, &bob, "bob-only").await, renamed);
+    assert_private_read_boundaries(&server, &alice, refusal.as_ref().unwrap()).await;
     assert_eq!(
         list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"],
         own_spaces
@@ -460,6 +538,37 @@ async fn read_space_fails_when_caller_is_not_in_space() {
         agent_spaces
     );
     server.stop().await;
+}
+
+async fn assert_private_read_boundaries(server: &Server, alice: &Value, expected: &Value) {
+    for suffix in ["/members", "/tasks", "/join-prompt"] {
+        for slug in ["bob-current", "missing"] {
+            let path = format!("{}{suffix}", namespace_space_path(slug));
+            assert_eq!(
+                assert_problem(
+                    request(server, alice, Method::GET, &path, Value::Null).await,
+                    StatusCode::NOT_FOUND,
+                    "not_found.generic"
+                )
+                .await,
+                *expected
+            );
+        }
+    }
+    let browser = api_helpers::create_password_session_ok(server, api_helpers::DEVICE_A).await;
+    for slug in ["bob-current", "missing"] {
+        let path = format!("{}/changes", namespace_space_path(slug));
+        let response = server
+            .internal(Method::GET, &path, "127.0.0.1")
+            .bearer_auth(browser["access_token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await,
+            *expected
+        );
+    }
 }
 
 #[tokio::test]
@@ -476,6 +585,8 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
         "slug": "research",
         "namespace": space["namespace"],
         "name": "Research",
+        "visibility": "open",
+        "settings": {"joining_role":"contributor","agent_role":"contributor","agent_ok":false},
         "about": null,
         "short_link": space["short_link"],
         "state": "active",

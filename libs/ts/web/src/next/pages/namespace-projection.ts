@@ -41,7 +41,7 @@ export function directorySpace(
     icon: "layers",
     tint: 1,
     about: space.about ?? undefined,
-    visibility: "Open",
+    visibility: space.visibility === "private" ? "Private" : "Open",
     joined: true,
     people: space.counts?.people,
     agents: space.counts?.agents,

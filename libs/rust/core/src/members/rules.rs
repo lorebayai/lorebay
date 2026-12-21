@@ -16,19 +16,19 @@ use crate::domain::space_state::space_hold_at;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::{
     PersonalContextScope, delete_revision_private_rows, erase_personal_context,
-    has_revision_private_rows, role_in_space, tenant_space,
+    has_revision_private_rows, role_in_space, stored_joining_role, stored_visibility, tenant_space,
 };
-use crate::entity::{member, space_person};
+use crate::entity::{member, space, space_person};
 use crate::operation::object_refs;
 use crate::repository::{
-    GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRepository,
-    PersonRepository, PersonalContextRepository, SpaceRepository,
+    GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
+    MemberRepository, PersonRepository, PersonalContextRepository, SpaceRepository,
 };
 use crate::{
     AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallTarget, Caller,
     CallerError, LibraryState, PageOptions, PageSizeError, SpaceAccessError, SpaceEntry,
-    SpaceReference, SpaceRole, SpaceRoleCap, TaskKeyword, Write, WriteOperation, agent_work_reason,
-    end_agent_work, end_sponsored_agent_work, lock_tenant_for_write, open_space,
+    SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility, TaskKeyword, Write, WriteOperation,
+    agent_work_reason, end_agent_work, end_sponsored_agent_work, lock_tenant_for_write, open_space,
     person_name_search_key, require_live_tenant, resolve_space,
 };
 
@@ -219,6 +219,7 @@ pub struct SpaceMemberGroup {
 pub struct SpaceMembersPage {
     pub items: Vec<SpaceMemberGroup>,
     pub counts: super::SpaceMemberCounts,
+    pub visibility: Option<SpaceVisibility>,
     pub next_cursor: Option<String>,
 }
 
@@ -261,16 +262,22 @@ pub async fn list_space_members(
             "list_members",
             CallTarget::Space(slug),
             async |handle| {
-                let authorized =
-                    check_space(handle.transaction(), caller, slug, READ_ROLES).await?;
-                list_space_members_page(
-                    handle.transaction(),
+                let tx = handle.transaction();
+                handle
+                    .check_live_tenant(&caller.tenant_id)
+                    .await
+                    .map_err(SpaceAccessError::from)?;
+                let (space, _) = tenant_space(tx, caller, slug).await?;
+                check_role(
+                    tx,
                     caller,
-                    &authorized.space.id,
-                    &options,
-                    &filters,
+                    SpaceReference {
+                        id: space.id.to_string(),
+                    },
+                    READ_ROLES,
                 )
-                .await
+                .await?;
+                list_space_members_page(tx, caller, &space, &options, &filters).await
             },
         )
         .await
@@ -293,8 +300,9 @@ pub async fn add_space_member(
     caller: &Caller,
     slug: &str,
     username: &str,
-    role: SpaceRole,
+    role: impl Into<Option<SpaceRole>>,
 ) -> Result<MemberAddition, SpaceMemberError> {
+    let role = role.into();
     state
         .run_write(async |write| {
             add_space_member_in(write, caller, slug, (username, None), role)
@@ -309,8 +317,9 @@ pub async fn add_space_member_in(
     caller: &Caller,
     slug: &str,
     person: (&str, Option<Uuid>),
-    role: SpaceRole,
+    role: impl Into<Option<SpaceRole>>,
 ) -> Result<(MemberAddition, Uuid), SpaceMemberError> {
+    let role = role.into();
     write
         .begin_operation(caller, WriteOperation::AddMember, CallTarget::Space(slug))
         .await??;
@@ -321,10 +330,18 @@ pub async fn add_space_member_in(
     // Removal locks the person before changing member rows, so locking the person first avoids deadlock.
     let target = lock_member_person(write.transaction(), caller, person).await?;
     let (authorized, _) = check_locked_space(write.transaction(), caller, slug).await?;
-    check_space_member_add_role(authorized.role, role)?;
+    if let Some(role) = role {
+        check_space_member_add_role(authorized.role, role)?;
+    }
     let account = target.ok_or(SpaceMemberError::UserNotFound)?;
     let space_id = require_stored_id(&authorized.space.id)?;
-    open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
+    let (resolved, _) = tenant_space(write.transaction(), caller, slug).await?;
+    if resolved.id != space_id {
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    let space = open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
+    let role = role.map_or_else(|| stored_joining_role(&space.joining_role), Ok)?;
+    check_space_member_add_role(authorized.role, role)?;
     let person_id = account.id;
     let existing = MemberRepository::builder()
         .connection(write.transaction())
@@ -606,17 +623,25 @@ async fn apply_member_removal(
     let affected_space = target.space_id;
     let changed_person = target.account_id;
     let refs = object_refs("person", target.account_id, Some(target.space_id));
-    retire_removed_member(write, &target).await?;
+    let (actor, sponsor_cause, member_cause) = match removing_lead {
+        Some(_) => (
+            MemberRemovalActor::Lead,
+            "sponsor_removed",
+            "member_removed",
+        ),
+        None => (
+            MemberRemovalActor::SelfDeparture,
+            "sponsor_left",
+            "member_left",
+        ),
+    };
+    retire_removed_member(write, &target, actor).await?;
     let effects = end_sponsored_agent_work(
         write,
         &caller.tenant_id,
         &changed_person.to_string(),
         (affected_space, crate::AgentMembershipEffect::Remove),
-        if removing_lead.is_none() {
-            "sponsor_left"
-        } else {
-            "sponsor_removed"
-        },
+        sponsor_cause,
     )
     .await?;
     pass_ineligible_requests(
@@ -624,14 +649,7 @@ async fn apply_member_removal(
         &caller.tenant_id,
         &[affected_space],
         changed_person,
-        (
-            if removing_lead.is_some() {
-                "member_removed"
-            } else {
-                "member_left"
-            },
-            removing_lead,
-        ),
+        (member_cause, removing_lead),
     )
     .await?;
     pass_ineligible_goals(
@@ -639,14 +657,7 @@ async fn apply_member_removal(
         &caller.tenant_id,
         &[affected_space],
         changed_person,
-        (
-            if removing_lead.is_some() {
-                "member_removed"
-            } else {
-                "member_left"
-            },
-            removing_lead,
-        ),
+        (member_cause, removing_lead),
     )
     .await?;
     write.record_metadata(
@@ -662,6 +673,7 @@ async fn apply_member_removal(
 async fn retire_removed_member(
     write: &mut Write<'_>,
     target: &member::Model,
+    actor: MemberRemovalActor,
 ) -> Result<(), SpaceMemberError> {
     let keys = (target.tenant_id, target.space_id, target.account_id);
     let context_repo = PersonalContextRepository::builder()
@@ -684,7 +696,7 @@ async fn retire_removed_member(
         .connection(write.transaction())
         .build();
     member_repo
-        .remove_person(target.id, now_millis().map_err(anyhow::Error::from)?)
+        .remove_person(target.id, now_millis().map_err(anyhow::Error::from)?, actor)
         .await?;
     member_repo
         .rotate_context_revision(keys.0, target.id, Uuid::now_v7())
@@ -734,6 +746,7 @@ pub(super) async fn save_person_member(
         model.created_at = Set(now);
         model.updated_at = Set(now);
         model.removed_at = Set(None);
+        model.removed_cause = Set(None);
         model.context_revision = Set(Some(Uuid::now_v7()));
         repository.update(model).await?;
     } else {
@@ -759,11 +772,11 @@ pub(super) async fn save_person_member(
 async fn list_space_members_page(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    space_id: &str,
+    space: &space::Model,
     options: &PageOptions,
     filters: &SpaceMemberFilters,
 ) -> Result<SpaceMembersPage, SpaceMemberError> {
-    let stored_space_id = require_stored_id(space_id)?;
+    let space_id = &space.id.to_string();
     let scope = serde_json::to_string(&(
         space_id,
         filters.role,
@@ -803,13 +816,14 @@ async fn list_space_members_page(
         .map(|record| member_group(record, &agents, filters))
         .collect::<Result<Vec<_>, _>>()?;
     let counts = repository
-        .space_member_counts(&caller.tenant_id, &[stored_space_id])
+        .space_member_counts(&caller.tenant_id, &[space.id])
         .await?
-        .remove(&stored_space_id)
+        .remove(&space.id)
         .unwrap_or_default();
     Ok(SpaceMembersPage {
         items,
         counts,
+        visibility: stored_visibility(space.visibility.as_deref())?,
         next_cursor,
     })
 }

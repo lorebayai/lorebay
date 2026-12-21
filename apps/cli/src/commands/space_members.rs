@@ -2,7 +2,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::addressing::Space;
-use crate::args::{MemberCommand, OutputMode};
+use crate::args::{MemberCommand, OutputMode, Role};
 use crate::constants::MEMBER_GROUP;
 use crate::constants::{CLI_CONNECTION, NOT_FOUND_GENERIC, VALIDATION_FAILED};
 use crate::credentials::Store;
@@ -26,7 +26,7 @@ pub(super) async fn run(
             space,
             username,
             role,
-        } => add(store, &space, &username, role.as_str()).await,
+        } => add(store, &space, &username, role.map(Role::as_str)).await,
         MemberCommand::List { space, page } => {
             let space = Space::resolve(store, &space, MEMBER_GROUP)?;
             list_page(
@@ -60,14 +60,18 @@ const COLUMNS: [&str; 4] = ["Type", "Username", "Agent name", "Role"];
 const FIELDS: [&str; 4] = ["type", "username", "agent_name", "role"];
 const SPACE_MEMBERS: &str = "members";
 
-async fn add(store: &Store, space: &str, username: &str, role: &str) -> Result<Outcome> {
+async fn add(store: &Store, space: &str, username: &str, role: Option<&str>) -> Result<Outcome> {
     let space = Space::resolve(store, space, MEMBER_GROUP)?;
+    let mut request = json!({"person": username});
+    if let Some(role) = role {
+        request["role"] = json!(role);
+    }
     let body = Http::new()?
         .authorized(
             &space.session,
             Method::POST,
             &space.path(&[SPACE_MEMBERS])?,
-            Some(&json!({"person": username, "role": role})),
+            Some(&request),
         )
         .await?;
     Ok(space_member_output(body))

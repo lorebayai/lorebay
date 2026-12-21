@@ -13,6 +13,13 @@ const DEPARTURE_CAUSES: [&str; 4] = [
     "sponsor_removed",
     "sponsor_left",
 ];
+const MEMBER_REMOVED_CAUSES: [&str; 5] = [
+    DEPARTURE_CAUSES[0],
+    DEPARTURE_CAUSES[1],
+    DEPARTURE_CAUSES[2],
+    DEPARTURE_CAUSES[3],
+    "lead_removed",
+];
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -97,6 +104,8 @@ fn space() -> TableCreateStatement {
         .col(text(Space::State).default("active"))
         .col(uuid_null(Space::ArchivedBy))
         .col(timestamp_with_time_zone_null(Space::ArchivedAt))
+        .col(text_null(Space::Visibility))
+        .col(text(Space::JoiningRole).default("contributor"))
         .index(
             Index::create()
                 .name("space_tenant_id_id_key")
@@ -118,6 +127,14 @@ fn space() -> TableCreateStatement {
 
 fn space_state_checks_and_key(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_visibility_check",
+            Expr::col(Space::Visibility).is_in(["open", "private"]),
+        ))
+        .check((
+            "space_joining_role_check",
+            Expr::col(Space::JoiningRole).is_in(["admin", "contributor", "viewer"]),
+        ))
         .check((
             "space_state_check",
             Expr::col(Space::State).is_in(["active", "archived"]),
@@ -261,6 +278,14 @@ fn member() -> TableCreateStatement {
         .col(timestamp_with_time_zone(Member::CreatedAt))
         .col(timestamp_with_time_zone(Member::UpdatedAt))
         .col(uuid_null(Member::ContextRevision))
+        .check((
+            "member_lead_removed_check",
+            Expr::col(Member::RemovedCause)
+                .ne("lead_removed")
+                .or(Expr::col(Member::AgentId)
+                    .is_null()
+                    .and(Expr::col(Member::State).eq("removed"))),
+        ))
         .to_owned();
     member_checks_and_keys(&mut table);
     table
@@ -297,7 +322,7 @@ fn member_checks_and_keys(table: &mut TableCreateStatement) {
         ))
         .check((
             "member_removed_cause_check",
-            Expr::col(Member::RemovedCause).is_in(DEPARTURE_CAUSES),
+            Expr::col(Member::RemovedCause).is_in(MEMBER_REMOVED_CAUSES),
         ))
         .check((
             "member_context_revision_check",

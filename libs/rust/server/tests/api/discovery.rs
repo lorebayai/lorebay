@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
@@ -11,7 +11,8 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
-    Preview, StoreAsk, WriteAsk,
+    Preview, Refusal, RefusalKind, SpaceVisibility, StoreAsk, WriteAsk, WriteOperation,
+    WriteSubject, count_private_spaces,
 };
 use lorebay_server::{Capability, HostRoute, Listener, Server};
 use lorebay_types::{Secret, Surface, Unsupported};
@@ -57,7 +58,7 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
             .account_store(Arc::new(Accounts(sign_up.map(|_| FlowMode::Run))))
             .sign_in_methods(default_sign_in_methods(&fixture.config.identity))
             .edition("example")
-            .entitlements(Arc::new(ShownLimits))
+            .entitlements(Arc::new(ShownLimits::default()))
             .release(&[Surface("host_orgs")])
             .routes(vec![route]);
         if sign_up != Some("invite_only") {
@@ -179,7 +180,10 @@ fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T>> {
     Box::pin(ready(Err(Unsupported("account store").into())))
 }
 
-struct ShownLimits;
+#[derive(Default)]
+pub(super) struct ShownLimits {
+    pub(super) private_space_limit: Option<u64>,
+}
 
 impl Entitlements for ShownLimits {
     fn allow<'a>(
@@ -187,13 +191,32 @@ impl Entitlements for ShownLimits {
         transaction: &'a DatabaseTransaction,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        Entitlements::allow(&AllowAll, transaction, ask)
+        Box::pin(async move {
+            if let Some(limit) = self.private_space_limit
+                && ask.subject == Some(WriteSubject::SpaceVisibility(SpaceVisibility::Private))
+            {
+                let caller = ask.caller.context("a space change requires a caller")?;
+                let tenant = Uuid::parse_str(&caller.tenant_id)?;
+                if count_private_spaces(transaction, tenant).await? >= limit {
+                    return Ok(Allowance::Refused(Refusal {
+                        kind: RefusalKind::Limit,
+                        code: "space.capacity",
+                        sentence: "There is no room for another Private space.".into(),
+                    }));
+                }
+            }
+            Ok(Allowance::Allowed)
+        })
     }
 
     fn capabilities(&self) -> EntitlementsCapabilities {
         EntitlementsCapabilities {
             limits_shown: true,
-            operations: &[],
+            operations: if self.private_space_limit.is_some() {
+                &[WriteOperation::ChangeSpace]
+            } else {
+                &[]
+            },
         }
     }
 

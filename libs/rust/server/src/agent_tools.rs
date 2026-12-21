@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, create_space_key, join_space_key};
-use lorebay_core::{Caller, TenantKind};
+use lorebay_core::Caller;
 use lorebay_http::{IdempotencyKey, RouteCall, validation_failed};
 use lorebay_mcp::{McpTool, McpToolFailure};
 use lorebay_problem::InvalidField;
@@ -178,24 +178,8 @@ fn validation_failure(errors: Vec<InvalidField>) -> anyhow::Error {
 
 async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::Result<Value> {
     let args: CreateArguments = serde_json::from_value(value).map_err(invalid_input)?;
-    let input =
-        lorebay_core::NewSpace::new(args.name.clone(), args.slug.clone()).map_err(|error| {
-            validation_failure(vec![invalid_field(
-                error.field(),
-                error.field_code(),
-                error.to_string(),
-            )])
-        })?;
-    if args.visibility.is_some() && caller.tenant_kind == TenantKind::Personal {
-        return Err(validation_failure(vec![invalid_field(
-            "visibility",
-            "invalid",
-            "Spaces in a Personal namespace don't have visibility.",
-        )]));
-    }
-    if args.visibility.is_some() {
-        return Err(McpToolFailure::from(lorebay_http::feature_unsupported("visibility")).into());
-    }
+    let input = create_space_input(&args)
+        .map_err(|error| create_failure(state, lorebay_core::SpaceError::from(error).into()))?;
     let idempotency_key = args
         .idempotency_key
         .as_deref()
@@ -232,6 +216,16 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
     .await
     .map_err(|error| create_failure(state, error))?;
     Ok(json!({"outcome":"done", "space":space, "session_start":session_start}))
+}
+
+fn create_space_input(
+    args: &CreateArguments,
+) -> Result<lorebay_core::NewSpace, lorebay_core::SpaceInputError> {
+    let input = lorebay_core::NewSpace::new(args.name.clone(), args.slug.clone())?;
+    let Some(visibility) = args.visibility.as_deref() else {
+        return Ok(input);
+    };
+    Ok(input.with_visibility(lorebay_core::SpaceVisibility::try_from(visibility)?))
 }
 
 fn create_tool(state: AuthState) -> McpTool {
