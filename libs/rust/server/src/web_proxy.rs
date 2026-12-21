@@ -21,6 +21,7 @@ use lorebay_http::{
     BODY_IDLE_LIMIT, Config, ProblemResponse, ROUTE_TIMEOUT, public_client_address, server_internal,
 };
 use lorebay_types::Bases;
+use rustls::crypto::aws_lc_rs;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until};
@@ -50,7 +51,7 @@ impl WebProxy {
             return Ok(None);
         };
         let connector = HttpsConnectorBuilder::new()
-            .try_with_platform_verifier()?
+            .with_provider_and_platform_verifier(aws_lc_rs::default_provider())?
             .https_or_http()
             .enable_http1()
             .build();

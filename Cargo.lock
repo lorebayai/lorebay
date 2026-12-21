@@ -3367,6 +3367,7 @@ dependencies = [
  "lorebay-types",
  "lorebay-web-api",
  "reqwest",
+ "rustls",
  "sea-orm",
  "sea-orm-migration",
  "serde",
