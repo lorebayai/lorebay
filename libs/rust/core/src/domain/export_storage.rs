@@ -19,6 +19,12 @@ use crate::{Write, WriteOperation, operation::object_refs};
 
 const PURGE_LIMIT: u64 = 1000;
 const EXPIRY_BATCH: u64 = 100;
+const CONTENTS_KEY: [contents::Column; 4] = [
+    contents::Column::ExportId,
+    contents::Column::ScopeKind,
+    contents::Column::ScopeId,
+    contents::Column::TenantId,
+];
 
 struct ExportLocations;
 struct ExportPurge(ScopeKind, PurgeTable);
@@ -167,7 +173,7 @@ impl PurgeTable {
             Self::Contents => {
                 let key = [C::ExportId, C::ScopeKind, C::ScopeId];
                 query
-                    .columns(key)
+                    .columns(CONTENTS_KEY)
                     .from(contents::Entity)
                     .and_where(C::ExportId.in_subquery(parents));
                 if scope.kind == ScopeKind::Tenant {
@@ -226,15 +232,14 @@ impl PurgeTable {
         rows: &[QueryResult],
         last: &str,
     ) -> Result<(), StorageError> {
-        use contents::Column as C;
         let mut delete = Query::delete();
         match self {
             Self::Contents => {
                 let keys = self.range(request.scope, request.from, Some(last))?;
-                delete.from_table(contents::Entity).and_where(
-                    Expr::tuple([C::ExportId, C::ScopeKind, C::ScopeId].map(Expr::col))
-                        .in_subquery(keys),
-                );
+                // The full key avoids rescanning an export's index for every deleted row.
+                delete
+                    .from_table(contents::Entity)
+                    .and_where(Expr::tuple(CONTENTS_KEY.map(Expr::col)).in_subquery(keys));
             }
             Self::Exports => {
                 let mut ids = Vec::new();
