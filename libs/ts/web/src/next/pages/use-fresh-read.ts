@@ -35,7 +35,13 @@ export function useFreshRead<T>(
   const run = useEffectEvent(read);
   useLayoutEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Restored Activity state must clear before paint.
-    setStored((stored) => (stored?.key === key ? stored : undefined));
+    setStored(undefined);
+  }, []);
+  useLayoutEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Key changes and failed-read retries must clear before paint.
+    setStored((stored) =>
+      stored?.key === key && stored?.value !== null ? stored : undefined,
+    );
     if (key === undefined) return;
     let active: AbortController | undefined;
     const stop = () => {
