@@ -2169,7 +2169,7 @@ async fn check_denied_marks(
         })),
         ..Gates::default()
     });
-    let sealed = read_seen(&read, caller, seen_cards(None)).await;
+    let sealed = read_seen(&read, caller, seen_cards(None, None)).await;
     assert_eq!(
         send_mark(
             &state,
@@ -2208,7 +2208,7 @@ async fn check_snapshot_marks(
         mutes: SeenMutes::Apply,
     })
     .await;
-    let snapshot = read(seen_cards(Some(SPACE))).await;
+    let snapshot = read(seen_cards(Some(SPACE), Some(1))).await;
     for (space, token) in [(None, &snapshot["as_of"]), (Some(SPACE), &states["as_of"])] {
         assert!(matches!(
             mark(space, json!({"kind":"all","as_of":token,"mutes":"apply"})).await,
@@ -2235,8 +2235,32 @@ async fn check_snapshot_marks(
         3
     );
     assert_eq!(read(space_counts()).await["total"], 1);
-    let fresh = read(seen_cards(Some(SPACE))).await;
+    let fresh = read_late_note(fixture, caller, note).await;
     assert_missing_position(fixture, state, caller, &fresh).await;
+}
+
+async fn read_late_note(
+    fixture: &Fixture,
+    caller: &lorebay_core::Caller,
+    note: &Event,
+) -> serde_json::Value {
+    let policy = Arc::new(MarkPolicy::default());
+    let state = fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock(note.occurred_at.into()))),
+        seen_state: true,
+        hash_key: Some(seen_key()),
+        caller_policy: Some(policy.clone()),
+        ..Gates::default()
+    });
+    let fresh = read_seen(&state, caller, seen_cards(Some(SPACE), Some(1))).await;
+    assert_eq!(fresh["items"].as_array().unwrap().len(), 1);
+    assert_eq!(fresh["items"][0]["id"], json!(note.id));
+    assert_eq!(
+        *policy.task_reads.lock().unwrap(),
+        0,
+        "Fully seen cards need no record policy check"
+    );
+    fresh
 }
 
 async fn assert_missing_position(
@@ -2391,7 +2415,7 @@ async fn check_mark_parts(fixture: &Fixture) {
     let state = seen_at(fixture, at);
     let caller = mark_caller(fixture);
     let records = json!({"kind":"records","records":[task.task_id.expose()]});
-    let read = read_seen(&state, &caller, seen_cards(None)).await;
+    let read = read_seen(&state, &caller, seen_cards(None, None)).await;
     assert!(
         read["as_of"].as_str().unwrap().len() < 2_000,
         "Fragmented coverage must fit in the mark request"
@@ -2427,6 +2451,7 @@ async fn check_mark_parts(fixture: &Fixture) {
 struct MarkPolicy {
     spaces: Mutex<Vec<Option<Uuid>>>,
     deny: Mutex<VecDeque<RefusalKind>>,
+    task_reads: Mutex<usize>,
 }
 
 impl CallerPolicy for MarkPolicy {
@@ -2444,6 +2469,9 @@ impl CallerPolicy for MarkPolicy {
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
+            if call.operation == CallOperation::Read("get_task") {
+                *self.task_reads.lock().unwrap() += 1;
+            }
             if call.operation != CallOperation::Write(WriteOperation::MarkSeen) {
                 return Ok(Allowance::Allowed);
             }
@@ -2521,7 +2549,7 @@ async fn check_mark_authorizations(
         ],
         "Retry must resume past the denied part"
     );
-    let fresh = read_seen(&state, caller, seen_cards(None)).await;
+    let fresh = read_seen(&state, caller, seen_cards(None, None)).await;
     let all = json!({"kind":"all","as_of":fresh["as_of"],"mutes":"apply"});
     assert_eq!(send_mark(&state, caller, None, all).await.unwrap(), 1_000);
 }
@@ -2532,14 +2560,14 @@ fn mark_caller(fixture: &Fixture) -> lorebay_core::Caller {
     caller
 }
 
-fn seen_cards(space: Option<&str>) -> SeenRead {
+fn seen_cards(space: Option<&str>, limit: Option<usize>) -> SeenRead {
     SeenRead::UnseenCards {
         filters: FeedFilters {
             space: space.map(str::to_owned),
             ..Default::default()
         },
         mutes: SeenMutes::Apply,
-        limit: None,
+        limit,
         cursor: None,
     }
 }

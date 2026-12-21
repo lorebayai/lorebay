@@ -399,6 +399,7 @@ impl Reader<'_> {
         let mut query = readable_changes(self.access.tenant, cards, self.filters, from_ref(space))
             .filter(C::SpaceId.eq(space.identity.id))
             .filter(C::EventTime.gte((self.now - HORIZON).fixed_offset()))
+            .filter(self.window_candidates(space, cards, mode, &extra))
             .filter(extra)
             .select_only()
             .columns([
@@ -805,7 +806,8 @@ impl Reader<'_> {
         let size = (page.limit + 1) as u64;
         let mut items = Vec::<ChangedSpace>::new();
         loop {
-            let mut condition = Cond::all().add(membership.clone());
+            let membership = FeedAccess::member_page(&membership, ids, before);
+            let mut condition = Cond::all().add(membership);
             if let Some(id) = before {
                 condition = condition.add(space::Column::Id.lt(id));
             }

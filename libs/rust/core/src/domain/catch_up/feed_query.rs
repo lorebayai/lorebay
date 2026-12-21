@@ -7,7 +7,7 @@ use std::vec::IntoIter;
 use chrono::{DateTime, Utc};
 use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Cond, Expr, ExprTrait, Func, JoinType, Order, Query};
+use sea_orm::sea_query::{Cond, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     QueryTrait, Select,
@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::feed::{FeedError, FeedFilters, FeedIdentity, FeedKey, LIST_FEED, check_people_filters};
 use super::grouping::LIVE_INSTANCE;
+use super::seen_reads::{HORIZON, OPERATION, Reader, Scan};
 use crate::domain::space_access::{
     SpaceAccessError, check_caller_namespace, role_in_space, tenant_space,
 };
@@ -99,12 +100,22 @@ impl FeedAccess<'_> {
         let selection = if let Some(reference) = filters.space.as_deref() {
             space::Column::Id.eq(self.space_id(reference).await?)
         } else {
-            self.membership_filter()?
+            let mut membership = self.membership_filter()?;
+            if let Some(ids) = ids {
+                Self::member_page(&membership, &ids.iter().copied().collect::<Vec<_>>(), None)
+            } else {
+                if operation == OPERATION
+                    && let Some(cards) = &filters.cards
+                {
+                    let card_spaces = requested_card_query(self.tenant, cards)
+                        .column(D::SpaceId)
+                        .into_query();
+                    membership.and_where(member::Column::SpaceId.in_subquery(card_spaces));
+                }
+                space::Column::Id.in_subquery(membership)
+            }
         };
-        let mut condition = Cond::all().add(selection);
-        if let Some(ids) = ids {
-            condition = condition.add(space::Column::Id.is_in(ids.iter().copied()));
-        }
+        let condition = Cond::all().add(selection);
         let mut spaces = Vec::new();
         for row in self.space_candidates(operation, condition, None).await? {
             if filters.space.is_some()
@@ -139,11 +150,28 @@ impl FeedAccess<'_> {
         }
     }
 
-    pub fn membership_filter(&self) -> Result<Expr, DbErr> {
+    pub fn membership_filter(&self) -> Result<SelectStatement, DbErr> {
         let reader = require_stored_id(self.caller.person_id())?;
         let mut memberships = reader_active_spaces(reader);
         memberships.and_where(member::Column::TenantId.eq(self.tenant));
-        Ok(space::Column::Id.in_subquery(memberships))
+        Ok(memberships)
+    }
+
+    pub(super) fn member_page(base: &SelectStatement, ids: &[Uuid], before: Option<Uuid>) -> Expr {
+        let mut membership = base.clone();
+        match ids {
+            [] => {}
+            [id] => {
+                membership.and_where(member::Column::SpaceId.eq(*id));
+            }
+            _ => {
+                membership.and_where(member::Column::SpaceId.is_in(ids.iter().copied()));
+            }
+        }
+        if let Some(id) = before {
+            membership.and_where(member::Column::SpaceId.lt(id));
+        }
+        space::Column::Id.in_subquery(membership)
     }
 
     pub async fn space_candidates(
@@ -311,12 +339,8 @@ pub(super) async fn requested_cards(
         return Ok(None);
     };
     let mut requested = HashMap::new();
-    for (id, merged, space) in card::Entity::find()
-        .select_only()
+    for (id, merged, space) in requested_card_query(tenant, ids)
         .columns([D::Id, D::MergedInto, D::SpaceId])
-        .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
-        .filter(D::TenantId.eq(tenant))
-        .filter(D::Id.is_in(ids.iter().copied()))
         .order_by_asc(D::Id)
         .into_tuple::<(Uuid, Option<Uuid>, Uuid)>()
         .all(tx)
@@ -332,6 +356,14 @@ pub(super) async fn requested_cards(
             .push(id);
     }
     Ok(Some(requested))
+}
+
+fn requested_card_query(tenant: Uuid, ids: &BTreeSet<Uuid>) -> Select<card::Entity> {
+    card::Entity::find()
+        .select_only()
+        .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
+        .filter(D::TenantId.eq(tenant))
+        .filter(D::Id.is_in(ids.iter().copied()))
 }
 
 pub(super) fn live_cards(tenant: Uuid) -> Select<card::Entity> {
@@ -575,6 +607,35 @@ pub(super) fn readable_changes(
             .add(knowledge_change(spaces))
             .add(membership_change(spaces)),
     )
+}
+
+impl Reader<'_> {
+    pub(super) fn window_candidates(
+        &self,
+        space: &FeedSpace,
+        cards: Option<&[Uuid]>,
+        mode: Scan,
+        extra: &Cond,
+    ) -> Cond {
+        let mut candidates = Cond::all();
+        if matches!(mode, Scan::RecentCards)
+            && cards.is_none()
+            && extra.is_empty()
+            && let Some(joined_at) = space.joined_at
+        {
+            let unseen_cards =
+                readable_changes(self.access.tenant, None, self.filters, from_ref(space))
+                    .filter(C::SpaceId.eq(space.identity.id))
+                    .filter(C::EventTime.gte((self.now - HORIZON).fixed_offset()))
+                    .filter(unseen(self.person, joined_at.with_timezone(&Utc)))
+                    .select_only()
+                    .expr_as(resolved_card(), "resolved_id")
+                    .into_query();
+            // A card with unseen changes still ranks by its latest readable activity.
+            candidates = candidates.add(resolved_card().in_subquery(unseen_cards));
+        }
+        candidates
+    }
 }
 
 pub(super) fn col(column: impl ColumnTrait) -> Expr {

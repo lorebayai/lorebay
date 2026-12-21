@@ -58,26 +58,27 @@ async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() 
         Frame::Resync(Some(vec![PageScope::Person]))
     );
     revisions.value.store(9, Ordering::Release);
-    let delivered = hint(
-        Scope::Account {
-            account_id: account,
-        },
-        "display",
-    )
-    .with_display_revision(Some(9));
-    bus.send(LiveMessage::Hints(vec![delivered]))?;
+    let scope = Scope::Account {
+        account_id: account,
+    };
+    bus.send(LiveMessage::Hints(vec![
+        hint(scope, "display").with_display_revision(Some(9)),
+        hint(scope, "inbox"),
+    ]))?;
+    let kinds = ["display", "inbox"].map(str::to_owned);
     assert_eq!(
         next_frame(&mut existing).await,
-        Frame::Hints(vec![named(PageScope::Person, "display")])
+        Frame::Hints(vec![(PageScope::Person, kinds.into())])
     );
     advance(Duration::from_secs(5)).await;
     revisions.polled.notified().await;
     assert!(existing.next().now_or_never().is_none());
+    assert_merged_resync(&bus, &mut existing, scope, &revisions).await?;
 
-    revisions.value.store(10, Ordering::Release);
+    revisions.value.store(12, Ordering::Release);
     let scopes = StreamScopes::builder()
         .account_id(account)
-        .initial_display_revision(10)
+        .initial_display_revision(12)
         .build();
     let mut fresh = hub.open(scopes, Arc::new(AllowAll), expiry());
     let connected = Instant::now();
@@ -95,6 +96,37 @@ async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() 
     Ok(())
 }
 
+async fn assert_merged_resync(
+    bus: &SignalBus,
+    stream: &mut LiveStream,
+    scope: Scope,
+    revisions: &TestRevisions,
+) -> Result<()> {
+    let other = Scope::Account {
+        account_id: Uuid::now_v7(),
+    };
+    let mut combined = hint(scope, "resync").with_display_revision(Some(10));
+    combined.kinds.insert("display".into());
+    bus.send(LiveMessage::Hints(vec![
+        hint(other, "resync").with_display_revision(Some(12)),
+        hint(scope, "display").with_display_revision(Some(11)),
+        combined,
+    ]))?;
+    assert_eq!(
+        next_frame(stream).await,
+        Frame::Resync(Some(vec![PageScope::Person]))
+    );
+    revisions.value.store(11, Ordering::Release);
+    advance(Duration::from_secs(5)).await;
+    revisions.polled.notified().await;
+    bus.send(LiveMessage::Hints(vec![hint(scope, "inbox")]))?;
+    assert_eq!(
+        next_frame(stream).await,
+        Frame::Hints(vec![named(PageScope::Person, "inbox")])
+    );
+    Ok(())
+}
+
 async fn assert_delayed_inbox(
     bus: &SignalBus,
     stream: &mut LiveStream,
@@ -104,7 +136,7 @@ async fn assert_delayed_inbox(
         account_id: account,
     };
     bus.send(LiveMessage::Hints(vec![
-        hint(scope, "display").with_display_revision(Some(10)),
+        hint(scope, "display").with_display_revision(Some(12)),
         hint(scope, "inbox"),
     ]))?;
     assert_eq!(
