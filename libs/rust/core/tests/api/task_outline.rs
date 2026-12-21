@@ -3,9 +3,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lorebay_core::{
     CreatedTask, LibraryState, NewCheckpoint, PageArgument, TaskEnding, TaskError, TaskFinishInput,
-    TaskOutline, TaskOutlineChapterState, TaskOutlineContent, TaskOutlineInput, TaskResultDraft,
-    TaskResultInput, TaskState, add_checkpoint, answer_request, ask_question, claim_task,
-    finish_task, plan_task, read_task_outline,
+    TaskGroup, TaskOutline, TaskOutlineChapterState, TaskOutlineContent, TaskOutlineInput,
+    TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskSummary, add_checkpoint,
+    answer_request, ask_question, claim_task, finish_task, plan_task, read_task_outline,
 };
 use serde_json::json;
 
@@ -129,9 +129,49 @@ async fn check_chapters(fixture: &Fixture) {
     append(&later, &fixture.agent, &task, "Second checkpoint").await;
     assert_walk(fixture, &later, &task, first, &request).await;
 
-    finish(fixture, &later, &task).await;
-    let closed = read(fixture, &later, &task, None, None).await;
+    let closed = finish_with_reviews(fixture, &later, &task, &child).await;
     assert_finished(closed);
+}
+
+async fn finish_with_reviews(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    child: &CreatedTask,
+) -> TaskOutline {
+    let reviewer = super::add_space_admin(fixture, "bob", "Bob").await;
+    state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(child)).await)
+        .await
+        .unwrap();
+    finish(fixture, state, child).await;
+    finish(fixture, state, task).await;
+    let closed = read(fixture, state, task, None, None).await;
+    let summary = &closed.header.as_ref().unwrap().summary;
+    assert_to_review(summary, &reviewer);
+    let child_summary = closed
+        .objects
+        .iter()
+        .find_map(|object| match &object.content {
+            TaskOutlineContent::Child(summary)
+                if summary.task_id.expose() == child.task_id.expose() =>
+            {
+                Some(summary)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_to_review(child_summary, &reviewer);
+    closed
+}
+
+fn assert_to_review(summary: &TaskSummary, reviewer: &str) {
+    assert_eq!(summary.review, Some(TaskReviewState::Unreviewed));
+    assert_eq!(summary.review_words.as_deref(), Some("to review"));
+    assert_eq!(summary.review_revision, Some(0));
+    assert_eq!(summary.group, Some(TaskGroup::ToReview));
+    let request = summary.review_request.as_ref().unwrap();
+    assert_eq!(request.waits_on.as_ref().unwrap().id, reviewer);
 }
 
 fn assert_finished(closed: TaskOutline) {
@@ -362,6 +402,7 @@ async fn finish(fixture: &Fixture, state: &LibraryState, task: &CreatedTask) {
             )
             .unwrap(),
         )
+        .review(Some(true))
         .ending(TaskEnding::Done)
         .build();
     state

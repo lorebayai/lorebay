@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
@@ -11,19 +11,16 @@ use super::super::person_request_list::{
 };
 use super::super::space_access::read_operation_allowed;
 use super::super::stored::require_stored_id;
-use super::super::task_leases::task_episodes;
-use super::super::tasks::{
-    named_task, names_for, parents_for, readable_task, waiting_holding_for, waiting_request_record,
-};
+use super::super::task_list::summaries;
+use super::super::tasks::readable_task;
 use super::{
     Chapter, OutlineOrder, OutlineRead, PersonRequest, Position, TaskError,
     TaskOutlineContent as Content, TaskOutlineHeader, TaskSummary, can_read_live_task, wire_time,
 };
-use crate::entity::{space_person_request, space_task};
 use crate::repository::{RESULT_BATCH, TaskRepository, TaskSnapshot};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, CallerError, PersonRequestStatus,
-    RequestAudience, TargetKind, TaskState, encode_task_id,
+    RequestAudience, TargetKind, TaskState, TaskWaitingRequest, encode_task_id,
 };
 
 pub(super) type Records = BTreeMap<Position, Content>;
@@ -108,38 +105,31 @@ impl OutlineRead<'_> {
             .by_ids(&ids)
             .await?;
         tasks.sort_unstable_by_key(|row| (wire_time(row.created_at), row.id));
-        let mut waits = if audience == Some(RequestAudience::Direct) {
-            self.child_waits(&tasks, db_now).await?
-        } else {
-            HashMap::new()
-        };
-        let waiters = waits
-            .values()
-            .filter_map(|row| row.waits_on.map(|id| id.to_string()));
-        let names = names_for(&self.caller.tenant_id, self.handle, &tasks, waiters).await?;
-        let parents = parents_for(self.handle, &tasks).await?;
-        let episodes = task_episodes(tx, &tasks).await?;
-        let empty = Default::default();
+        let keys = tasks
+            .iter()
+            .map(|row| (row.id, wire_time(row.created_at)))
+            .collect::<Vec<_>>();
         let now = self.state.now_millis()?;
+        let summaries = summaries(self.handle, self.caller, tasks, (now, db_now, timers)).await?;
+        let visible = self.visible_summary_requests(&summaries, audience).await?;
+        let can_show_request = |request: &TaskWaitingRequest| {
+            require_stored_id(&request.id).is_ok_and(|id| visible.contains(&Target::Request(id)))
+        };
         let mut summary = None;
         let mut children = Vec::new();
-        for row in tasks {
-            let (id, created) = (row.id, wire_time(row.created_at));
-            let pause = episodes.get(&row.space_id).unwrap_or(&empty);
-            let mut task = named_task(row, &names, (now, pause, timers), true, &parents)?;
+        for ((id, created), mut task) in keys.into_iter().zip(summaries) {
+            task.review_request = task.review_request.filter(can_show_request);
             if id == self.task.id {
                 if let Some(parent) = &task.parent
                     && !self.parent_visible(parent.task_id.expose()).await?
                 {
                     task.parent = None;
                 }
-                summary = Some(TaskSummary::from(task));
+                task.waiting_request = None;
+                summary = Some(task);
                 continue;
             }
-            if let Some(request) = waits.remove(&id) {
-                task.waiting_request = Some(waiting_request_record(request, &names)?);
-            }
-            let task = TaskSummary::from(task);
+            task.waiting_request = task.waiting_request.filter(can_show_request);
             if matches!(task.state, TaskState::Waiting | TaskState::Failed) {
                 children.push(task.clone());
             }
@@ -187,19 +177,20 @@ impl OutlineRead<'_> {
         Ok(visible.into_iter().map(Target::id).collect())
     }
 
-    async fn child_waits(
+    async fn visible_summary_requests(
         &self,
-        tasks: &[space_task::Model],
-        now: DateTime<Utc>,
-    ) -> Result<HashMap<Uuid, space_person_request::Model>, TaskError> {
-        let mut waits = waiting_holding_for(self.handle, tasks, now).await?;
-        let visible = self
-            .visible(waits.values().map(|row| Target::Request(row.id)))
-            .await?;
-        waits.retain(|task, row| {
-            *task != self.task.id && visible.contains(&Target::Request(row.id))
-        });
-        Ok(waits)
+        tasks: &[TaskSummary],
+        audience: Option<RequestAudience>,
+    ) -> Result<BTreeSet<Target>, TaskError> {
+        if audience != Some(RequestAudience::Direct) {
+            return Ok(BTreeSet::new());
+        }
+        let targets = tasks
+            .iter()
+            .flat_map(|task| task.waiting_request.iter().chain(&task.review_request))
+            .map(|request| require_stored_id(&request.id).map(Target::Request))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.visible(targets).await
     }
 
     async fn visible(
