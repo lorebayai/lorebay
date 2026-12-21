@@ -102,7 +102,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     profileAvailable ||
     isReleased("appearance", released) ||
     isReleased("single_key_shortcuts", released);
-  const [profile, singleKeyShortcuts, counts, spaces] = await Promise.all([
+  const [profile, singleKeyShortcuts, frameCounts, spaces] = await Promise.all([
     profileAvailable ? readProfile().catch(onRefusal) : undefined,
     appearanceAvailable
       ? call(getAppearance, {}).then(
@@ -116,6 +116,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     readFrameCounts(namespace.slug, availability).catch(onRefusal),
     availability.spaces ? readAllSpaces(namespace.slug).catch(onRefusal) : [],
   ]);
+  const { changedSpaces, ...counts } = frameCounts;
 
   const pageRoutes = readPageRoutes();
   const settingsNavigation = { released, restrictedTo, pageRoutes };
@@ -141,6 +142,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
       (mode.entries.includes(id) && modeRedirect(mode, id) === undefined),
   );
 
+  const changed = new Set(changedSpaces);
   const frame: FrameData = {
     hostPages: host.routes.filter(
       (entry): entry is HostPageRoute => !("handler" in entry),
@@ -178,7 +180,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
         routePath("space", { namespace: namespace.slug, space: slug }),
       ).href,
       waiting: counts.spaces[id] ?? 0,
-      changed: false,
+      changed: changed.has(id),
       lead: role === "owner" || role === "admin",
     })),
     singleKeyShortcuts,

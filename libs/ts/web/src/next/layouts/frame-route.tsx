@@ -95,6 +95,7 @@ const shellHints: ReadonlySet<HintKind> = new Set([
 ]);
 
 const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
+  feed: ["feed"],
   inbox: ["requests", "tasks", "goals", "knowledge", "files"],
   namespace: ["spaces", "knowledge", "requests", "members", "agents"],
   members: ["members", "agents"],
@@ -109,7 +110,16 @@ const countsSchema = z.object({
   unread: z.number().int().nonnegative(),
   waiting: z.number().int().nonnegative(),
   spaces: z.record(z.string(), z.number().int().nonnegative()),
+  changedSpaces: z.array(z.uuid()).optional(),
+  checkedSpaces: z.array(z.uuid()).optional(),
 });
+
+type CountsScope = {
+  id: string;
+  latest: number;
+  pending: Set<string>;
+  full: boolean;
+};
 
 function canOpen(
   audience: Audience,
@@ -237,21 +247,19 @@ export default function FrameRoute({
   const switcher = frame.spaces
     .slice(0, 100)
     .map(({ id }: { id: string }) => id);
-  const switcherScope = switcher.join(",");
   const namespaceId = namespace.id;
+  const countsKey = `${namespaceId}/${namespace.slug}`;
+  const seenState = isReleased("seen_state", frame.released);
   const [updates, setUpdates] = useState<{
     initial: FrameData["counts"];
-    counts: z.output<typeof countsSchema>;
+    counts: FrameData["counts"];
   }>();
   const [changes, setChanges] = useState<{
-    namespaceId: string;
-    initial: FrameData["spaces"];
-    spaces: ReadonlySet<string>;
+    key: string;
+    spaces: ReadonlyMap<string, { changed: boolean; seq: number }>;
   }>();
   const currentChanges =
-    changes?.namespaceId === namespaceId && changes.initial === frame.spaces
-      ? changes
-      : undefined;
+    seenState && changes?.key === countsKey ? changes.spaces : undefined;
   if (changes && !currentChanges) setChanges(undefined);
   const currentUpdates =
     updates && updates.initial === frame.counts ? updates : undefined;
@@ -356,7 +364,7 @@ export default function FrameRoute({
     [base, baseOrigin, basePath, namespace.slug, openSpace, router, pages],
   );
 
-  const countsScope = useRef<{ id: string; latest: number } | null>(null);
+  const countsScope = useRef<CountsScope | null>(null);
   const navigate = useCallback(
     (href: string) => {
       void follow(href);
@@ -364,11 +372,16 @@ export default function FrameRoute({
     [follow],
   );
   useLayoutEffect(() => {
-    countsScope.current = { id: namespaceId, latest: 0 };
+    countsScope.current = {
+      id: countsKey,
+      latest: 0,
+      pending: new Set(),
+      full: false,
+    };
     return () => {
       countsScope.current = null;
     };
-  }, [namespaceId, frame.counts, pathname, switcherScope]);
+  }, [countsKey, seenState]);
 
   useLiveStream(
     {
@@ -380,7 +393,6 @@ export default function FrameRoute({
           : undefined,
       switcher,
     },
-    frame.spaces,
     (hint) => {
       const { kind } = hint;
       function showingNamespace() {
@@ -392,35 +404,32 @@ export default function FrameRoute({
         );
       }
       if (!showingNamespace()) return;
-      if (kind === "resync") {
+      const reconcileSeen =
+        seenState &&
+        (kind === "resync" ||
+          ((kind === "feed" || kind === "display") &&
+            hint.scopes.some(({ scope }) => scope === "person")));
+      if (kind === "resync" && !reconcileSeen) {
         router.refresh();
         return;
       }
       const openingFailed = kind === "stream_error";
       const scopes = hint.scopes.filter(
         (scope) =>
-          scope.scope !== "switcher" || switcher[scope.at] !== undefined,
+          scope.scope !== "switcher" ||
+          (scope.at !== undefined && switcher[scope.at] !== undefined),
       );
-      if (!openingFailed && scopes.length === 0) return;
-      if (kind === "feed") {
-        const changed = scopes.flatMap((scope) => {
-          const id =
-            scope.scope === "switcher" ? switcher[scope.at] : undefined;
-          return id === undefined ? [] : [id];
-        });
-        if (changed.length)
-          setChanges((previous) => ({
-            namespaceId,
-            initial: frame.spaces,
-            spaces: new Set([
-              ...(previous?.namespaceId === namespaceId &&
-              previous.initial === frame.spaces
-                ? previous.spaces
-                : []),
-              ...changed,
-            ]),
-          }));
-      }
+      if (!openingFailed && !reconcileSeen && scopes.length === 0) return;
+      const hintedSpaces =
+        seenState && kind === "feed"
+          ? scopes.flatMap((scope) => {
+              const id =
+                scope.scope === "switcher" && scope.at !== undefined
+                  ? switcher[scope.at]
+                  : undefined;
+              return id === undefined ? [] : [id];
+            })
+          : [];
       const accessChanged = kind === "access" || openingFailed;
       const recheckNamespace =
         accessChanged ||
@@ -441,23 +450,36 @@ export default function FrameRoute({
         );
       const pageShowsHint =
         !openingFailed &&
+        kind !== "resync" &&
         (shows(kind, entry, match) || shows(kind, panelEntry, panelMatch));
       const refreshAfterCounts =
-        accessChanged || pageShowsHint || shellMetadataHints.has(kind);
-      if (!recheckNamespace) {
+        accessChanged ||
+        reconcileSeen ||
+        pageShowsHint ||
+        (kind !== "resync" && shellMetadataHints.has(kind));
+      if (!recheckNamespace && !reconcileSeen && hintedSpaces.length === 0) {
         if (pageShowsHint) {
           router.refresh();
           return;
         }
-        if (!shellHints.has(kind)) return;
+        if (kind === "resync" || !shellHints.has(kind)) return;
       }
 
       const url = new URL(base + "/web/counts");
       url.searchParams.set("namespace", namespace.slug);
       url.searchParams.set("namespace_id", namespace.id);
       const active = countsScope.current;
-      if (!active || active.id !== namespace.id) return;
+      if (!active || active.id !== countsKey) return;
       const readNumber = ++active.latest;
+      for (const id of hintedSpaces) active.pending.add(id);
+      if (
+        reconcileSeen ||
+        hintedSpaces.length === 0 ||
+        active.pending.size > 100
+      )
+        active.full = true;
+      if (!active.full)
+        url.searchParams.set("spaces", [...active.pending].join(","));
       function stillActive() {
         return countsScope.current === active && showingNamespace();
       }
@@ -478,8 +500,37 @@ export default function FrameRoute({
           if (response.ok) {
             const answer: unknown = await response.json();
             const parsed = countsSchema.safeParse(answer);
-            if (parsed.success && stillActive() && readNumber === active.latest)
-              setUpdates({ initial: frame.counts, counts: parsed.data });
+            if (parsed.success && stillActive()) {
+              const { changedSpaces, checkedSpaces, ...counts } = parsed.data;
+              if (changedSpaces && seenState) {
+                const changed = new Set(changedSpaces);
+                setChanges((previous) => {
+                  const spaces = new Map(
+                    previous?.key === countsKey ? previous.spaces : undefined,
+                  );
+                  const checked =
+                    checkedSpaces ??
+                    new Set([
+                      ...frame.spaces.map(({ id }) => id),
+                      ...spaces.keys(),
+                      ...changed,
+                    ]);
+                  for (const id of checked) {
+                    if ((spaces.get(id)?.seq ?? 0) < readNumber)
+                      spaces.set(id, {
+                        changed: changed.has(id),
+                        seq: readNumber,
+                      });
+                  }
+                  return { key: countsKey, spaces };
+                });
+              }
+              if (readNumber === active.latest) {
+                active.pending.clear();
+                active.full = false;
+                setUpdates({ initial: frame.counts, counts });
+              }
+            }
           }
           finish();
         })
@@ -595,7 +646,7 @@ export default function FrameRoute({
     spaces: frame.spaces.map((space) => ({
       ...space,
       waiting: counts.spaces[space.id] ?? 0,
-      changed: space.changed || currentChanges?.spaces.has(space.id) === true,
+      changed: currentChanges?.get(space.id)?.changed ?? space.changed,
     })),
     rail,
     spacePageLayout: section === "members" || section === "knowledge",

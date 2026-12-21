@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffectEvent, useLayoutEffect, useRef } from "react";
+import { useEffectEvent, useLayoutEffect } from "react";
 import { z } from "zod";
 
 import { hintKinds, type HintKind } from "../routes";
@@ -20,29 +20,44 @@ const eventData = z.intersection(
 );
 
 const knownKind = z.enum(hintKinds);
+const resyncData = z.object({
+  scopes: z.array(
+    z.enum(["person", "tenant", "space", "live_view", "switcher"]),
+  ),
+});
 
-type EventScope = z.output<typeof eventScope>;
+type LiveHintScope = {
+  scope: z.output<typeof resyncData>["scopes"][number];
+  at?: number;
+};
 type LiveHint = {
   kind: HintKind | "resync" | "stream_error";
-  scopes: readonly EventScope[];
+  scopes: readonly LiveHintScope[];
 };
 
 type HintBatch = {
   sentAt?: number;
   timer?: ReturnType<typeof setTimeout>;
-  scopes: Map<string | number, EventScope>;
+  scopes: Map<string | number, LiveHintScope>;
 };
+
+function eventJson(data: unknown): unknown {
+  if (typeof data !== "string") return undefined;
+  try {
+    return JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+}
 
 /** Observes the current scope and backs off from one to thirty seconds on reconnect. */
 export function useLiveStream(
   scope: LiveScope,
-  switcherSnapshot: object,
   onHint: (hint: LiveHint) => void,
   basePath = "",
 ): void {
   const address = scope.namespace ? basePath + liveStreamAddress(scope) : null;
   const deliver = useEffectEvent(onHint);
-  const pendingFeed = useRef<HintBatch | null>(null);
 
   useLayoutEffect(() => {
     if (!address) return;
@@ -54,13 +69,15 @@ export function useLiveStream(
     let delay = 1000;
     let gap = false;
 
-    function send(kind: LiveHint["kind"], scope?: EventScope) {
+    function send(
+      kind: LiveHint["kind"],
+      scopes: readonly LiveHintScope[] = [],
+    ) {
       const batch: HintBatch = batches.get(kind) ?? { scopes: new Map() };
       batches.set(kind, batch);
-      if (kind === "feed") pendingFeed.current = batch;
-      if (scope)
+      for (const scope of scopes)
         batch.scopes.set(
-          scope.scope === "switcher" ? scope.at : scope.scope,
+          scope.scope === "switcher" ? (scope.at ?? "switcher") : scope.scope,
           scope,
         );
       if (batch.timer !== undefined) return;
@@ -111,24 +128,23 @@ export function useLiveStream(
       current.addEventListener("error", () => {
         reconnect(opened ? "resync" : "stream_error");
       });
-      current.addEventListener("resync", () => {
-        if (source === current) send("resync");
+      current.addEventListener("resync", ({ data }: MessageEvent<unknown>) => {
+        if (source !== current) return;
+        const parsed = resyncData.safeParse(eventJson(data));
+        send(
+          "resync",
+          parsed.data?.scopes.map((scope) => ({ scope })),
+        );
       });
       current.addEventListener("hint", ({ data }: MessageEvent<unknown>) => {
-        if (source !== current || typeof data !== "string") return;
-        let value: unknown;
-        try {
-          value = JSON.parse(data);
-        } catch {
-          return;
-        }
-        const parsed = eventData.safeParse(value);
+        if (source !== current) return;
+        const parsed = eventData.safeParse(eventJson(data));
         if (!parsed.success) return;
 
         const { kinds, ...scope } = parsed.data;
         for (const value of kinds) {
           const kind = knownKind.safeParse(value);
-          if (kind.success) send(kind.data, scope);
+          if (kind.success) send(kind.data, [scope]);
         }
       });
     }
@@ -139,19 +155,6 @@ export function useLiveStream(
       source = undefined;
       clearTimeout(reconnectTimer);
       for (const { timer } of batches.values()) clearTimeout(timer);
-      pendingFeed.current = null;
     };
   }, [address]);
-
-  useLayoutEffect(() => {
-    const batch = pendingFeed.current;
-    if (!batch?.scopes.size) return;
-    for (const [key, scope] of batch.scopes) {
-      if (scope.scope === "switcher") batch.scopes.delete(key);
-    }
-    if (!batch.scopes.size) {
-      clearTimeout(batch.timer);
-      batch.timer = undefined;
-    }
-  }, [switcherSnapshot]);
 }

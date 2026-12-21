@@ -4,6 +4,7 @@ import { host } from "@host";
 import { cache } from "react";
 
 import type { Discovery } from "../api/discovery";
+import { getChangedSpaces } from "../api/catch-up";
 import { getInboxCounts } from "../api/notifications";
 import { listRequests } from "../api/requests";
 import { isReleased, releasedSurfaces } from "../capabilities";
@@ -61,12 +62,19 @@ export function visibleModeEntries(
 
 export async function readFrameCounts(
   namespace: string,
-  availability: Pick<ReturnType<typeof frameAvailability>, "inbox" | "spaces">,
+  availability: Pick<
+    ReturnType<typeof frameAvailability>,
+    "inbox" | "spaces" | "released"
+  >,
+  checkedSpaces?: readonly string[],
 ) {
-  const [inbox, requests] = await Promise.all([
+  const [inbox, requests, changedSpaces] = await Promise.all([
     availability.inbox ? call(getInboxCounts, { namespace }) : undefined,
     availability.inbox || availability.spaces
       ? call(listRequests, { namespace, view: "waiting", limit: 1 })
+      : undefined,
+    availability.spaces && isReleased("seen_state", availability.released)
+      ? readChangedSpaces(namespace, checkedSpaces)
       : undefined,
   ]);
   const spaces = requests?.counts ?? {};
@@ -77,5 +85,23 @@ export async function readFrameCounts(
         Object.values(spaces).reduce((total, count) => total + count, 0))
       : 0,
     spaces,
+    ...(changedSpaces === undefined ? {} : { changedSpaces, checkedSpaces }),
   };
+}
+
+async function readChangedSpaces(
+  namespace: string,
+  spaces?: readonly string[],
+) {
+  const ids: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await call(
+      getChangedSpaces,
+      spaces ? { namespace, spaces } : { namespace, cursor, limit: 100 },
+    );
+    ids.push(...page.items.map(({ id }) => id));
+    cursor = spaces ? undefined : (page.next_cursor ?? undefined);
+  } while (cursor !== undefined);
+  return ids;
 }

@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { useAppNavigate } from "../../shell/navigation";
+import { Opening } from "../../shell/opening";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import type {
   DecisionDetails,
@@ -410,7 +411,7 @@ export function FocusedRequestClient({
         (error ? normalizeAlreadyDecidedText(error) : undefined))
       : error;
 
-  return (
+  const view = (
     <FocusedRequestView
       variant={variant}
       open={variant === "drawer" ? !closing : undefined}
@@ -440,5 +441,17 @@ export function FocusedRequestClient({
       readOnlyHint={currentModel.readOnlyHint}
       back={back}
     />
+  );
+  return (
+    <>
+      {variant === "page" && currentModel.spaceSlug && (
+        <Opening
+          namespace={currentModel.namespace}
+          space={currentModel.spaceSlug}
+          object={{ kind: "request", id: currentModel.id }}
+        />
+      )}
+      {view}
+    </>
   );
 }
