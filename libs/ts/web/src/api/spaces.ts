@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 import { endpoint, type Endpoint } from "./endpoint";
+import { spaceRole } from "./space-members";
 
-export const spaceRole = z.enum(["owner", "admin", "contributor", "viewer"]);
 const visibility = z.enum(["open", "private"]);
 const discoveryCounts = z.strictObject({
   people: z.number().int().nonnegative(),

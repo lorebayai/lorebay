@@ -3,7 +3,8 @@ import { z } from "zod";
 import { goalTerms } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 import { erasedVersionSchema, fileVersionSelector } from "./files";
-import { foundSpace, memberSpace, openSpace, spaceRole } from "./spaces";
+import { spaceRole } from "./space-members";
+import { foundSpace, memberSpace, openSpace } from "./spaces";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
 const space = z.object({ id: z.string(), slug: z.string() });
