@@ -920,3 +920,64 @@ async fn take_back_restored_entry(fixture: &Fixture) {
     let reopened = relay_approval(&state, &fixture.person, &taken_back.request, 0).await;
     assert_eq!(reopened.details.status.as_str(), "resolved");
 }
+
+#[tokio::test]
+async fn not_me_knowledge_opens_removal_reversal_after_relayed_restore() {
+    with_sqlite(async |fixture, _| take_back_restored_entry_after_later_edit(fixture).await).await;
+    with_postgres(take_back_restored_entry_after_later_edit).await;
+}
+
+async fn take_back_restored_entry_after_later_edit(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = relayed_restore(fixture, &state, &agent).await;
+    let entry = &pending.details.proposals[0].target.id;
+    let target = KnowledgeTarget::from_reference(entry.clone()).unwrap();
+    let changes = KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        Some("Later summary".into()),
+        None,
+        None,
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(target.clone(), 3).unwrap(),
+                changes,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let preview = state
+        .run_write(async |write| {
+            not_me_knowledge(
+                write,
+                &fixture.person,
+                SPACE,
+                target,
+                NotMeKnowledgeInput::builder().version(3).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    let taken_back = take_back_approval(&state, &fixture.person, entry, 3).await;
+    assert!(
+        matches!(&preview, PersonRequestError::ConfirmRequired { preview }
+        if preview == "Keeps v4 of Restored guide and opens a Proposal reversing v3's change; the Proposal removes the entry"),
+        "{preview:?}"
+    );
+    assert_eq!(taken_back.entry.version, Some(4));
+    assert_eq!(taken_back.entry.kind, Some(KnowledgeVersionKind::Content));
+    assert_eq!(taken_back.entry.summary.as_deref(), Some("Later summary"));
+    let proposal = &taken_back.request.details.proposals[0];
+    assert_eq!(taken_back.request.details.status.as_str(), "pending");
+    assert_eq!(proposal.action, lorebay_core::PersonRequestAction::Delete);
+    assert_eq!(proposal.base_version, Some(3));
+    assert_eq!(proposal.outdated, Some(true));
+}

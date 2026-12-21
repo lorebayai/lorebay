@@ -344,6 +344,9 @@ async fn take_back_preview(
             format!("Keeps v{latest} of {name} and opens a Proposal reversing v{number}'s change")
         }
     };
+    if *path == TakeBackPath::Reversing && context.removes_entry() {
+        preview.push_str("; the Proposal removes the entry");
+    }
     if !context.old_path_free {
         preview.push_str(&format!(
             "; keeps its path, since {} is taken",
@@ -546,7 +549,7 @@ fn reversal_proposal(
     proposal.request_id = parent;
     proposal.requested_by = context.relay.person_id;
     proposal.requester_agent_id = None;
-    proposal.action = if original.action == "create" {
+    proposal.action = if context.removes_entry() {
         "delete"
     } else {
         "change"
@@ -567,7 +570,7 @@ fn reversal_proposal(
     proposal.revised_by = None;
     proposal.reviser_agent_id = None;
     proposal.created_at = stored_time(now_millis()?)?;
-    if original.action != "create" {
+    if !context.removes_entry() {
         fill_reversal_content(&mut proposal, context)?;
     }
     let proposal = reopened_proposal(proposal)
