@@ -241,7 +241,7 @@ export function AddPeople({
             {addPeopleOutside?.({
               text: name.trim(),
               space: spaceId,
-              spaceRole: role ?? defaultRole,
+              spaceRole: effectiveRole ?? defaultRole,
             })}
           </>
         )}

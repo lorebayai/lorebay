@@ -4,7 +4,7 @@ import type { DirectorySpace } from "@lorebay/ui/space-card";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SpacePageLoading } from "@lorebay/ui/space-list";
 import { useRouter } from "next/navigation";
-import { startTransition, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 
 import { newIdempotencyKey } from "../../shell/action-result";
 import {
@@ -87,19 +87,27 @@ export function NamespaceClient({
     });
   }
   const canCreate = navigation.permissions?.has("write_content") ?? false;
+  useEffect(() => {
+    for (const space of spaces) {
+      if (space.joined) joinKeys.current.delete(space.id);
+    }
+  }, [spaces]);
   const confirmed = Object.entries(joins).find(
     ([id, result]) =>
-      result.accepted !== undefined &&
       spaces.some((space) => space.id === id && space.joined) &&
-      navigation.spaces?.some((space) => space.id === id),
+      (result.kind === "unknown" ||
+        (result.accepted !== undefined &&
+          navigation.spaces?.some((space) => space.id === id))),
   );
   if (confirmed) {
     const [id, result] = confirmed;
     setJoins(
       Object.fromEntries(Object.entries(joins).filter(([key]) => key !== id)),
     );
-    setReceipt(`You joined ${result.accepted ?? "the space"}.`);
-    if (dialog?.kind === "space" && dialog.id === id) setDialog(undefined);
+    if (result.accepted !== undefined) {
+      setReceipt(`You joined ${result.accepted}.`);
+      if (dialog?.kind === "space" && dialog.id === id) setDialog(undefined);
+    }
   }
 
   function addressUnavailable(slug: string) {

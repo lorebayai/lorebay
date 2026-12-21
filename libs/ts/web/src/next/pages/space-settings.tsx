@@ -41,7 +41,9 @@ export default async function SpaceSettingsPage({
     }
 
     const [joinPrompt, discovery, timeZone] = await Promise.all([
-      readJoinPrompt(page.namespace.slug, page.space.slug),
+      page.space.state === "archived"
+        ? null
+        : readJoinPrompt(page.namespace.slug, page.space.slug),
       readDiscovery(),
       readFrameTimeZone(),
     ]);

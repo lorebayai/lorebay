@@ -208,7 +208,7 @@ export type SpaceAdvancedSettings = {
   agentApproval?: AdvancedChoice & {
     value: "Joins at once" | "Waits for a lead’s OK";
   };
-  joinCode: {
+  joinCode?: {
     value: string;
     defaultValue?: string;
     saved?: boolean;
@@ -305,10 +305,9 @@ function advancedRows(
       "Joins at once",
       "Waits for a lead’s OK",
     ]);
-  return [
-    role,
-    ...(!personal && approval ? [approval] : []),
-    {
+  const rows = [role, ...(!personal && approval ? [approval] : [])];
+  if (settings.joinCode) {
+    rows.push({
       id: "join-code",
       label: "Join code",
       value: settings.joinCode.value,
@@ -325,8 +324,9 @@ function advancedRows(
           Make a new join code
         </Button>
       ),
-    },
-  ];
+    });
+  }
+  return rows;
 }
 
 function healthSection({

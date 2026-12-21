@@ -146,6 +146,12 @@ export const OpenSpace: Story = {
   },
 };
 
+export const OpenSpacePhone: Story = {
+  ...OpenSpace,
+  name: "Link notice for an Open space you can join on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const AgentJoinRequest: Story = {
   name: "Link notice for an agent's join request",
   args: agentJoinRequest,

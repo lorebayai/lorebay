@@ -79,7 +79,7 @@ export interface SpaceSettingsSpace {
 export interface SpaceSettingsClientProps {
   readonly namespace: SpaceSettingsNamespace;
   readonly space: SpaceSettingsSpace;
-  readonly joinPrompt: JoinPromptAnswer;
+  readonly joinPrompt: JoinPromptAnswer | null;
   readonly navigation: RouteNavigation;
   readonly webBase: string;
   readonly personal: boolean;
@@ -250,7 +250,7 @@ export function SpaceSettingsClient({
     setManualCopy(undefined);
   }
 
-  const currentPrompt = joinPrompt.prompt;
+  const currentPrompt = joinPrompt?.prompt ?? "";
   const latestPromptRef = useRef(currentPrompt);
   useEffect(() => {
     latestPromptRef.current = currentPrompt;
@@ -415,7 +415,7 @@ export function SpaceSettingsClient({
   }
 
   async function submitToolChoice(label: string) {
-    if (inFlightRef.current) return;
+    if (!joinPrompt || inFlightRef.current) return;
     const code = toolCodeFor(label);
     if (!code) return;
     inFlightRef.current = true;
@@ -441,10 +441,13 @@ export function SpaceSettingsClient({
       }
       const next = result.answer;
       latestPromptRef.current = next.prompt;
-      setJoinPrompt((current) => ({
-        ...next,
-        connected_tool: next.connected_tool ?? current.connected_tool,
-      }));
+      setJoinPrompt(
+        (current) =>
+          current && {
+            ...next,
+            connected_tool: next.connected_tool ?? current.connected_tool,
+          },
+      );
       setManualCopy(undefined);
       setEdit(undefined);
       setEditError(undefined);
@@ -468,7 +471,8 @@ export function SpaceSettingsClient({
   }
 
   async function confirmConnect() {
-    if (inFlightRef.current || confirmation?.kind !== "connect") return;
+    if (!joinPrompt || inFlightRef.current || confirmation?.kind !== "connect")
+      return;
     inFlightRef.current = true;
     setPending({ kind: "connect" });
     setConfirmation((current) =>
@@ -496,10 +500,13 @@ export function SpaceSettingsClient({
       }
       const next = result.answer;
       latestPromptRef.current = next.prompt;
-      setJoinPrompt((current) => ({
-        ...next,
-        connected_tool: next.connected_tool ?? current.connected_tool,
-      }));
+      setJoinPrompt(
+        (current) =>
+          current && {
+            ...next,
+            connected_tool: next.connected_tool ?? current.connected_tool,
+          },
+      );
       setManualCopy(undefined);
       const label = confirmation.label;
       setConfirmation(undefined);
@@ -520,7 +527,8 @@ export function SpaceSettingsClient({
   }
 
   async function confirmRotateJoinCode() {
-    if (inFlightRef.current || confirmation?.kind !== "code") return;
+    if (!joinPrompt || inFlightRef.current || confirmation?.kind !== "code")
+      return;
     inFlightRef.current = true;
     const slot = "rotate-join-code";
     const key = keyForWrite(slot, {
@@ -552,10 +560,14 @@ export function SpaceSettingsClient({
       }
       clearKeyAfterResult(slot, true);
       latestPromptRef.current = result.value.prompt;
-      setJoinPrompt((current) => ({
-        ...result.value,
-        connected_tool: result.value.connected_tool ?? current.connected_tool,
-      }));
+      setJoinPrompt(
+        (current) =>
+          current && {
+            ...result.value,
+            connected_tool:
+              result.value.connected_tool ?? current.connected_tool,
+          },
+      );
       setManualCopy(undefined);
       setConfirmation(undefined);
       finishWrite({
@@ -568,7 +580,7 @@ export function SpaceSettingsClient({
     }
   }
 
-  const connectedToolLabel = joinPrompt.connected_tool
+  const connectedToolLabel = joinPrompt?.connected_tool
     ? toolLabelFor(joinPrompt.connected_tool)
     : undefined;
 
@@ -658,7 +670,7 @@ export function SpaceSettingsClient({
           </DisclosureTrigger>
           <DisclosurePanel>
             <div className={css.joinPromptBody}>
-              <TextLines text={joinPrompt.prompt} />
+              <TextLines text={currentPrompt} />
             </div>
           </DisclosurePanel>
         </Disclosure>
@@ -755,15 +767,17 @@ export function SpaceSettingsClient({
             },
           },
         }),
-    joinCode: {
-      value: joinPrompt.join_code,
-      onReissue: () => {
-        if (!inFlightRef.current) {
-          setManualCopy(undefined);
-          setConfirmation({ kind: "code" });
+    joinCode: joinPrompt
+      ? {
+          value: joinPrompt.join_code,
+          onReissue: () => {
+            if (!inFlightRef.current) {
+              setManualCopy(undefined);
+              setConfirmation({ kind: "code" });
+            }
+          },
         }
-      },
-    },
+      : undefined,
   };
 
   const peopleRole = viewRole(space.joiningRole);
@@ -801,7 +815,7 @@ export function SpaceSettingsClient({
   };
 
   let viewConfirmation: SpaceSettingsConfirmation | undefined;
-  if (confirmation?.kind === "code") {
+  if (confirmation?.kind === "code" && joinPrompt) {
     viewConfirmation = {
       kind: "action",
       title: "Make a new join code?",
@@ -813,7 +827,7 @@ export function SpaceSettingsClient({
         void confirmRotateJoinCode();
       },
     };
-  } else if (confirmation?.kind === "connect") {
+  } else if (confirmation?.kind === "connect" && joinPrompt) {
     viewConfirmation = {
       kind: "action",
       title: `Connect ${confirmation.label}`,
@@ -838,12 +852,7 @@ export function SpaceSettingsClient({
         value === "Open"
           ? `Anyone in ${namespace.name} can find and join this space.`
           : "Only its members and anyone with reach into every space can find it.",
-      children: (
-        <>
-          <p>Current members keep their roles.</p>
-          {value === "Private" && visibilityConfirmNotice}
-        </>
-      ),
+      children: <p>Current members keep their roles.</p>,
       label: `Make ${value}`,
       pending: pending?.kind === "edit" && pending.id === "visibility",
       error: confirmation.error,
@@ -908,7 +917,8 @@ export function SpaceSettingsClient({
                 rows: [joiningRow],
               }
         }
-        agents={agentRows}
+        visibilityConfirmNotice={visibilityConfirmNotice}
+        agents={joinPrompt ? agentRows : []}
         danger={[]}
         advanced={advanced}
         advancedOpen={advancedOpen}
