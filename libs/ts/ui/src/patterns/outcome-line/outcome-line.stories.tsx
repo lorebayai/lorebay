@@ -138,11 +138,10 @@ export const AllDark: Story = {
 
 export const RightToLeft: Story = {
   args: Refused.args,
+  globals: { direction: "rtl" },
   render: (args) => (
-    <div dir="rtl">
-      <RenameReportForm>
-        <OutcomeLine {...args} />
-      </RenameReportForm>
-    </div>
+    <RenameReportForm>
+      <OutcomeLine {...args} />
+    </RenameReportForm>
   ),
 };

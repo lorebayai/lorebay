@@ -49,11 +49,8 @@ export const LongPromptDark: Story = {
 };
 
 export const RightToLeft: Story = {
-  render: (args) => (
-    <div dir="rtl">
-      <ManualCopy {...args} />
-    </div>
-  ),
+  globals: { direction: "rtl" },
+  render: (args) => <ManualCopy {...args} />,
 };
 
 export const UnderItsAction: Story = {

@@ -146,7 +146,8 @@ web, the CLI or MCP.
   `runInCI: false`, which keeps them out of pull request CI.
 - `@lorebay/e2e` also holds the story sweep, which opens every story of the
   `@lorebay/ui` and `@lorebay/web` Storybooks in Chromium, in the light and
-  dark themes, and fails on horizontal overflow, a console error or an axe
+  dark themes and right-to-left for stories tagged `rtl`, and fails on
+  horizontal overflow, a console error or an axe
   violation. Its moon task builds both Storybooks and also sets
   `runInCI: false`; run it by hand with `moon run tests/e2e:story-sweep`.
 - A journey runs once, with no retry, and keeps a trace when it fails. A

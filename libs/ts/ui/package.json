@@ -18,6 +18,7 @@
     "./code-block": "./src/primitives/code-block/index.ts",
     "./link": "./src/primitives/link/index.ts",
     "./spinner": "./src/primitives/spinner/index.ts",
+    "./ltr-value": "./src/primitives/ltr-value/index.ts",
     "./visually-hidden": "./src/primitives/visually-hidden/index.ts",
     "./field": "./src/primitives/field/index.ts",
     "./input": "./src/primitives/input/index.ts",

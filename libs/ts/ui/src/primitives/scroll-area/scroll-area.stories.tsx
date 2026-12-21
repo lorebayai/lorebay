@@ -151,5 +151,6 @@ export const ArrowsEnd: Story = {
 };
 export const WorstCase: Story = { render: () => <Specimen worst /> };
 export const RightToLeft: Story = {
-  render: () => <Specimen variant="arrows" dir="rtl" />,
+  globals: { direction: "rtl" },
+  render: () => <Specimen variant="arrows" />,
 };

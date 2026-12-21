@@ -263,6 +263,7 @@ function Example({
 }
 
 const meta = {
+  tags: ["rtl"],
   title: "Blocks/Shell/AppShell",
   component: Example,
   parameters: { layout: "fullscreen" },

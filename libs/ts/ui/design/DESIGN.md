@@ -232,7 +232,8 @@ The design system for every Lorebay interface: what it looks like and how to
 apply it. Coding agents read it before building a screen, and so do design
 tools that read DESIGN.md files. It covers the web app and the marketing
 pages in light and dark themes, on phones, tablets, laptops and desktops,
-and the email Lorebay sends. Charts and native apps are outside it.
+and the email Lorebay sends. Native apps are outside it, and charts follow
+only the rules they are named in.
 
 The front matter holds the design tokens. Shadows, motion and marketing
 motion, which the format has no tokens for, are tables in their own
@@ -481,6 +482,47 @@ controls.
   every screen works at 200% text. Pinch zoom is never turned off.
 - **Orientation.** Every screen works in portrait and landscape.
 - **The browser's toolbar** takes the theme's `surface` color.
+
+## Right-to-left
+
+- **Frame and controls.** The document root carries the interface `lang` and
+  `dir`. Rail, sidebar, tabs, row accessories, sheets, drawer edges and flow
+  progress use inline-start and inline-end, so they mirror. Overlays rendered
+  into the document inherit its direction. Focus and reading order follow
+  the mirrored layout.
+- **Text.** Each independent heading, quote, paragraph, list title and preview
+  whose language is unknown takes its direction from its first strong letter
+  (`dir="auto"`), so its punctuation stays with it. Rows keep one alignment
+  edge for scanning while the text inside each row takes its own direction.
+  Free-text inputs use `dir="auto"`.
+- **Values.** Fixed-format values stay whole and left-to-right inside any
+  text: IDs such as `T-41` and `#4821`, links, handles, emails, file names,
+  versions and code. Amounts, percentages, dates, durations and ratios are
+  formatted as one unit (for example `12 min`, `$640`) and isolated as a whole
+  with `LtrValue` before they go into a sentence. Stored and copied values
+  never change; no directional mark is inserted or stripped.
+- **Icons.** Back, forward, breadcrumb and navigation chevrons and flow
+  progress mirror with `Icon`'s `mirrored` treatment. Play and media progress,
+  checkmarks, brand marks, clocks, vertical sort arrows and fixed compass
+  directions never mirror. A glyph is flipped once, by its role. A mirrored
+  glyph that also turns uses `transform: rotate()`, since the `rotate`
+  property applies after the flip and turns it the other way.
+- **Layout and scrolling.** Gutters, anchors, snapping, masks and scroll edges
+  use logical directions. Grid children may shrink to their space, and
+  excerpts wrap or end in an ellipsis inside their box. "Next" moves toward
+  inline-end for buttons, keys and touch alike.
+- **Charts.** Each chart uses one coordinate direction for its marks, ticks,
+  grid, shading and tooltips. Time in data charts runs oldest left to newest
+  right in every direction; the chart's title, labels, legend and table twin
+  mirror with the page.
+- **Stories.** Shared navigation and representative product screens have a
+  right-to-left variant with the shared Arabic sample set from
+  `@lorebay/ui/story-data` and Western digits, mixed with Latin IDs, file
+  names, money, quotes and long titles. The Direction global renders the
+  whole document in either direction, keeping the English interface's
+  `lang="en"`. A story that should hold in both directions carries the `rtl`
+  tag for the sweep; one that exists only to show right-to-left pins
+  `globals.direction` and carries no `rtl` tag.
 
 ## Elevation & Depth
 
@@ -3745,6 +3787,7 @@ roles where the host supplies no value.
 - Do say what went wrong and how to fix it. Don't apologize or blame the
   person.
 - Do check every screen in both themes.
+- Do check every screen in both directions.
 - Do make every control reachable by keyboard.
 - Do fill mockups with real Lorebay content, never lorem ipsum.
 - Don't use color as the only signal of anything.

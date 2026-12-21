@@ -18,7 +18,6 @@ export function RecentFilesShelf({
   children,
   phone = false,
   embedded = false,
-  dir,
   position = "start",
   variant = "peek",
   initiallyExpanded = false,
@@ -26,7 +25,6 @@ export function RecentFilesShelf({
   children: ReactNode;
   phone?: boolean;
   embedded?: boolean;
-  dir?: "ltr" | "rtl";
   position?: "start" | "middle" | "end";
   variant?: "peek" | "arrows";
   initiallyExpanded?: boolean;
@@ -44,14 +42,14 @@ export function RecentFilesShelf({
       const max = viewport.scrollWidth - viewport.clientWidth;
       const left = position === "end" ? max : max / 2;
       viewport.scrollTo({
-        left: dir === "rtl" ? -left : left,
+        left: getComputedStyle(viewport).direction === "rtl" ? -left : left,
         behavior: "instant",
       });
     });
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [dir, position]);
+  }, [position]);
 
   const Frame = embedded ? "div" : "main";
   const Heading = embedded ? "h1" : "h2";
@@ -59,7 +57,6 @@ export function RecentFilesShelf({
     <Frame
       className={phone ? styles.phone : styles.stage}
       data-embedded={embedded || undefined}
-      dir={dir}
     >
       <Tray>
         <TrayHeader

@@ -23,7 +23,9 @@ type Storybook = {
   __STORYBOOK_PREVIEW__?: {
     currentRender?: {
       phase?: string;
-      story?: { storyGlobals: { viewport?: { value?: string } } };
+      story?: {
+        storyGlobals: { viewport?: { value?: string }; direction?: string };
+      };
     };
   };
 };
@@ -36,14 +38,19 @@ for (const phone of [false, true]) {
   test.describe(phone ? "phone stories" : "stories", () => {
     test.use(phone ? phoneFrame : { viewport: { width: 1280, height: 800 } });
     for (const story of stories.filter((entry) => entry.phone === phone)) {
-      for (const theme of themes) {
-        test(`${story.book} ${story.id} renders cleanly when theme is ${theme}`, async ({
-          browser,
-          page,
-          origin,
-        }) => {
-          await checkStory(browser, page, origin, story, theme);
-        });
+      const directions = story.rightToLeft
+        ? ([undefined, "rtl"] as const)
+        : [undefined];
+      for (const direction of directions) {
+        for (const theme of themes) {
+          test(`${story.book} ${story.id} renders cleanly when theme is ${theme}${direction ? " right-to-left" : ""}`, async ({
+            browser,
+            page,
+            origin,
+          }) => {
+            await checkStory(browser, page, origin, story, theme, direction);
+          });
+        }
       }
     }
   });
@@ -55,6 +62,7 @@ async function checkStory(
   origin: string,
   story: Story,
   theme: (typeof themes)[number],
+  direction?: "rtl",
 ) {
   const errors: string[] = [];
   page.on("console", (message) => {
@@ -62,14 +70,14 @@ async function checkStory(
   });
   page.on("pageerror", (error) => errors.push(error.message));
 
-  await openStory(page, origin, story, theme, errors);
-  const viewport = await page.evaluate(
+  await openStory(page, origin, story, theme, errors, direction);
+  const storyGlobals = await page.evaluate(
     () =>
       (window as Storybook).__STORYBOOK_PREVIEW__?.currentRender?.story
-        ?.storyGlobals.viewport?.value,
+        ?.storyGlobals,
   );
   // The viewport global does nothing in iframe.html, and not every phone story's name says "phone".
-  if (!story.phone && viewport === "phone") {
+  if (!story.phone && storyGlobals?.viewport?.value === "phone") {
     const context = await browser.newContext({
       ...phoneFrame,
       permissions: ["clipboard-write"],
@@ -77,12 +85,24 @@ async function checkStory(
     try {
       const phoneStory = { ...story, phone: true };
       const phonePage = await context.newPage();
-      await checkStory(browser, phonePage, origin, phoneStory, theme);
+      await checkStory(
+        browser,
+        phonePage,
+        origin,
+        phoneStory,
+        theme,
+        direction,
+      );
     } finally {
       await context.close();
     }
     return;
   }
+
+  await expect(page.locator("html")).toHaveAttribute(
+    "dir",
+    direction ?? storyGlobals?.direction ?? "ltr",
+  );
 
   const overflow = await page.evaluate(() => {
     const root = document.scrollingElement ?? document.documentElement;
@@ -149,12 +169,13 @@ async function openStory(
   story: Story,
   theme: (typeof themes)[number],
   errors: string[],
+  direction?: "rtl",
 ) {
   await page.emulateMedia({ colorScheme: theme });
   const query = new URLSearchParams({
     id: story.id,
     viewMode: "story",
-    globals: `theme:${theme}`,
+    globals: `theme:${theme}${direction ? ";direction:rtl" : ""}`,
   });
   await page.goto(`${origin}/${story.book}/iframe.html?${query.toString()}`);
   await page.waitForFunction(() => {

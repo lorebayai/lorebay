@@ -1014,9 +1014,10 @@ export class Camera {
         this.toLevel(Math.max(this.targetLevel - 1, 0));
       },
       Home: () => {
-        const first = this.stage.matches(":dir(rtl)")
-          ? this.plane.spans.at(-1)
-          : this.plane.spans[0];
+        const first =
+          getComputedStyle(this.stage).direction === "rtl"
+            ? this.plane.spans.at(-1)
+            : this.plane.spans[0];
         this.stop();
         this.touched = true;
         Object.assign(

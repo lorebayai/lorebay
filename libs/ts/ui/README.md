@@ -31,8 +31,8 @@ uses the four storage categories.
 
 ## Invariants
 
-- Review every state in both themes, on all configured devices, with touch
-  and keyboard, reduced motion and enlarged text.
+- Review every state in both themes and both directions, on all configured
+  devices, with touch and keyboard, reduced motion and enlarged text.
 - Preserve ui-sdk's composition, prop forwarding and render contract when
   wrapping a part.
 - Keep pinned sheets and drawers inside safe areas, with contained scrolling.

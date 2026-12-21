@@ -8,3 +8,7 @@
   width: var(--space-icon-md);
   height: var(--space-icon-md);
 }
+
+.icon[data-mirrored] {
+  scale: var(--inline-direction-sign) 1;
+}

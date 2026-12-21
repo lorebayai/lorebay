@@ -37,6 +37,9 @@ Follow these playbook fragments:
 - Stories cover every variant and size, disabled, long content at phone
   width and each component's states. Phone stories, popup `OpenOnPhone`
   stories included, set `globals.viewport` to the phone option.
+- A story that should hold in both directions carries the `rtl` tag; a story
+  that exists only to show right-to-left pins `globals.direction` and carries
+  no `rtl` tag.
 - Add a missing visual value to DESIGN.md's `components` block with the
   component that needs it. Name entries `<component>` and
   `<component>-<variant-or-state>`; use the format's supported properties and

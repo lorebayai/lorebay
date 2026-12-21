@@ -11,7 +11,7 @@ import styles from "./tabs.stories.module.css";
 const meta = {
   title: "Primitives/Tabs",
   component: Tabs,
-  tags: ["autodocs"],
+  tags: ["autodocs", "rtl"],
 } satisfies Meta<typeof Tabs>;
 export default meta;
 
