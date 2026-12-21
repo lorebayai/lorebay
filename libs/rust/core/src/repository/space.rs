@@ -7,8 +7,8 @@ use sea_orm::sea_query::{
     Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Query, SelectStatement,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -17,8 +17,18 @@ use super::knowledge::{collated, keyword_condition};
 use super::member::reader_active_spaces;
 use crate::domain::stored::stored_id;
 use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::{space_person, space_slug, space_tenant};
-use crate::{MembershipPosition, SpaceIdentity, TaskKeyword};
+use crate::entity::{member, space_hold, space_person, space_slug, space_tenant};
+use crate::{MembershipPosition, SpaceIdentity, SpaceVisibility, TaskKeyword};
+
+#[derive(FromQueryResult)]
+pub(crate) struct OutsideSpaceRow {
+    pub id: Uuid,
+    pub name: String,
+    pub slug: String,
+    pub visibility: String,
+    pub about: Option<String>,
+    pub joinable: bool,
+}
 
 pub(super) fn active_space_ids() -> SelectStatement {
     Query::select()
@@ -66,29 +76,31 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
 
     pub async fn outside_page(
         &self,
-        (tenant, person): (&str, Uuid),
+        (tenant, person, reach): (&str, Uuid, bool),
         after: Option<MembershipPosition<'_>>,
         limit: u64,
-        q: Option<&TaskKeyword>,
-    ) -> Result<Vec<(Uuid, String, String, Option<String>)>, DbErr> {
+        filters: (Option<&TaskKeyword>, Option<SpaceVisibility>),
+    ) -> Result<Vec<OutsideSpaceRow>, DbErr> {
+        let joinable = joinable_outside(person);
         let query = Entity::find()
             .select_only()
-            .columns([Column::Id, Column::Name])
+            .columns([Column::Id, Column::Name, Column::Visibility, Column::About])
             .column(space_slug::Column::Slug)
-            .column(Column::Visibility)
+            .expr_as(joinable.clone(), "joinable")
             .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::State.eq("active"))
             .filter(space_slug::Column::RetainedAt.is_null())
+            .filter(joinable.or(Expr::val(reach)))
             .filter(Column::Id.not_in_subquery(reader_active_spaces(person)));
         space_page_query(
             self.connection.get_database_backend(),
             query,
             after,
             limit,
-            q,
+            filters,
         )?
-        .into_tuple()
+        .into_model::<OutsideSpaceRow>()
         .all(self.connection)
         .await
     }
@@ -284,13 +296,16 @@ pub(super) fn space_page_query<E: EntityTrait>(
     mut query: Select<E>,
     after: Option<MembershipPosition<'_>>,
     limit: u64,
-    q: Option<&TaskKeyword>,
+    (q, visibility): (Option<&TaskKeyword>, Option<SpaceVisibility>),
 ) -> Result<Select<E>, DbErr> {
     if let Some(q) = q {
         let name = (Entity, Column::Name).into_column_ref();
         for word in q.as_str().split_whitespace() {
             query = query.filter(keyword_condition(backend, word, [name.clone()]));
         }
+    }
+    if let Some(visibility) = visibility {
+        query = query.filter(Column::Visibility.eq(visibility.as_str()));
     }
     let name = collated(backend, Expr::col((Entity, Column::Name)));
     if let Some(after) = after {
@@ -307,4 +322,37 @@ pub(super) fn space_page_query<E: EntityTrait>(
         .order_by_asc(name)
         .order_by_asc(Column::Id)
         .limit(limit))
+}
+
+fn joinable_outside(person: Uuid) -> Expr {
+    let removed = Query::select()
+        .column(member::Column::Id)
+        .from(member::Entity)
+        .and_where(member::Column::AccountId.eq(person))
+        .and_where(member::Column::AgentId.is_null())
+        .and_where(member::Column::RemovedCause.eq("lead_removed"))
+        .and_where(
+            Expr::col((member::Entity, member::Column::SpaceId)).equals((Entity, Column::Id)),
+        )
+        .to_owned();
+    let held = Query::select()
+        .column(space_hold::Column::Id)
+        .from(space_hold::Entity)
+        .and_where(space_hold::Column::EndedAt.is_null())
+        .and_where(
+            Expr::col((space_hold::Entity, space_hold::Column::TenantId))
+                .equals((Entity, Column::TenantId)),
+        )
+        .and_where(
+            space_hold::Column::SpaceId.is_null().or(Expr::col((
+                space_hold::Entity,
+                space_hold::Column::SpaceId,
+            ))
+            .equals((Entity, Column::Id))),
+        )
+        .to_owned();
+    Column::Visibility
+        .eq(SpaceVisibility::Open.as_str())
+        .and(Expr::not_exists(removed))
+        .and(Expr::not_exists(held))
 }
