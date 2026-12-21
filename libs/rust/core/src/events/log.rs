@@ -170,6 +170,20 @@ pub async fn event_scopes(
     }
 }
 
+pub(crate) async fn outline_event_id(
+    tx: &impl ConnectionTrait,
+    at: Position,
+) -> Result<Option<Uuid>, DbErr> {
+    Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::Xid.eq(at.xid))
+        .filter(Column::Seq.eq(at.seq))
+        .into_tuple()
+        .one(tx)
+        .await
+}
+
 pub(super) const MAX_EVENT_SCOPES: u64 = 1_000;
 
 pub(super) async fn events_by_id(

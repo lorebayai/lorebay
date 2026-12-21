@@ -89,6 +89,11 @@ mod pins;
 )]
 mod space_hold;
 mod task_claims;
+#[expect(
+    clippy::unwrap_used,
+    reason = "outline scenarios assert recorded task data"
+)]
+mod task_outline;
 mod task_passages;
 #[expect(
     clippy::unwrap_used,

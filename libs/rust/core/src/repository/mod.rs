@@ -73,6 +73,7 @@ pub(crate) use space_slug::SpaceSlugRepository;
 pub(crate) use task::{
     NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository, TaskSnapshot,
 };
+pub(crate) use task_outline::TaskOutlineRepository;
 pub(crate) use task_result::TaskResultRepository;
 pub(crate) use task_result_decision::TaskResultDecisionRepository;
 pub(crate) use task_result_deliverable::TaskResultDeliverableRepository;
@@ -117,6 +118,7 @@ pub(crate) use space_hold::{
 };
 mod space_slug;
 mod task;
+mod task_outline;
 mod task_result;
 mod task_result_decision;
 mod task_result_deliverable;

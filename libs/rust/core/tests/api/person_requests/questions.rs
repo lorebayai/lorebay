@@ -1,3 +1,4 @@
+use crate::agent_file_stores::support::FixedClock;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
 use anyhow::Context;
@@ -7,14 +8,15 @@ use std::time::Duration as StdDuration;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
     ActorChannel, AgentDeparture, ApproveRequestOutcome, AskApproval, AskQuestion, AskedRequest,
-    Caller, CancelTaskInput, CreatedTask, DecidedRequest, Event, PageOptions, PersonRequest,
-    PersonRequestError, PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position,
-    RequestAnswer, RequestApproval, RequestDecline, SettleHeldDecisionsJob, SpaceRole,
-    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request, approve_request,
-    ask_approval, ask_question, cancel_task, change_space_member_role, change_task,
-    decline_request, finish_task, list_agent_waiting_requests, list_person_requests,
-    list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
+    Caller, CancelTaskInput, CreatedTask, DecidedRequest, Event, PageArgument, PageOptions,
+    PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
+    PersonRequestTarget, Position, RequestAnswer, RequestApproval, RequestDecline,
+    SettleHeldDecisionsJob, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft,
+    TaskResultInput, WaitingRequestFilters, answer_request, approve_request, ask_approval,
+    ask_question, cancel_task, change_space_member_role, change_task, decline_request, finish_task,
+    list_agent_waiting_requests, list_person_requests, list_waiting_requests, plan_task,
+    read_agent_waiting, read_events, read_person_request, read_task_outline,
     record_pickup_if_needed, record_request_pickup, remove_agent, withdraw_person_request,
 };
 use lorebay_jobs::{
@@ -29,9 +31,104 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gates, SPACE, target, title, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, append, new_task, target, title, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::writes::{member, person, proposal};
+
+#[tokio::test]
+async fn read_task_outline_dates_answers_before_held_pick_settlement() {
+    with_postgres(check_outline_answer_dates).await;
+    with_sqlite(async |fixture, _| check_outline_answer_dates(fixture).await).await;
+}
+
+async fn check_outline_answer_dates(fixture: &Fixture) {
+    fixture.space().await;
+    let clock = Arc::new(FixedClock((Utc::now() - Duration::minutes(1)).into()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock),
+        ..Gates::default()
+    });
+    let task = new_task(&state, &fixture.agent, "Choose a route").await;
+    let input = |words| {
+        serde_json::from_value::<AskQuestion>(json!({
+            "to": fixture.person.person_id, "task_id": task.task_id, "question": words,
+            "options": [{"label": "East"}, {"label": "West"}]
+        }))
+        .unwrap()
+    };
+    let asked = state
+        .run_write(async |write| {
+            ask_question(write, &fixture.agent, SPACE, input("Choose a route")).await
+        })
+        .await
+        .unwrap();
+    let later = state
+        .run_write(async |write| {
+            ask_question(write, &fixture.agent, SPACE, input("Another route?")).await
+        })
+        .await
+        .unwrap();
+    append(&state, &fixture.agent, &task, "Choose now").await;
+
+    let holder = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let id = &asked.request.details.id;
+    let words = serde_json::to_value(asked.request.details.words.unwrap()).unwrap();
+    answer(
+        fixture,
+        &holder,
+        id,
+        json!({"option":words["options"][0]["id"],"hold":true}),
+    )
+    .await
+    .unwrap();
+    let deadline = backdate(fixture, id).await.unwrap();
+    let withdrawn = &later.request.details.id;
+    fixture
+        .state
+        .run_write(async |write| {
+            withdraw_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestTarget::Id(withdrawn),
+                None,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_outline_answers(fixture, &task, id, withdrawn, deadline).await;
+}
+
+async fn assert_outline_answers(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    held: &str,
+    withdrawn: &str,
+    deadline: DateTime<Utc>,
+) {
+    let input = TaskOutlineInput::builder()
+        .chapter(PageArgument::Json(json!(2)))
+        .build();
+    let chapter = read_task_outline(&fixture.state, &fixture.person, SPACE, &task.key, input)
+        .await
+        .unwrap();
+    let answer = chapter.objects.iter().find(|row| row.id == held).unwrap();
+    assert_eq!(answer.at, deadline.timestamp_millis());
+    assert!(
+        matches!(&answer.content, TaskOutlineContent::Outcome(record)
+        if record.decided_at == Some(deadline.timestamp_millis()) && record.details.resolution.is_some())
+    );
+    let withdrawal = read_person_request(&fixture.state, &fixture.person, SPACE, withdrawn)
+        .await
+        .unwrap();
+    assert!(withdrawal.decided_by.is_some());
+    assert!(chapter.objects.iter().any(|row| row.id == withdrawn
+        && matches!(&row.content, TaskOutlineContent::Outcome(record) if record.decided_by == withdrawal.decided_by)));
+}
 
 #[tokio::test]
 async fn ask_question_and_approval_preserve_words_and_enforce_asking_roles() {

@@ -1,0 +1,424 @@
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use lorebay_core::{
+    CreatedTask, LibraryState, NewCheckpoint, PageArgument, TaskEnding, TaskError, TaskFinishInput,
+    TaskGroup, TaskOutline, TaskOutlineChapterState, TaskOutlineContent, TaskOutlineInput,
+    TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskSummary, add_checkpoint,
+    answer_request, ask_question, claim_task, finish_task, plan_task, read_task_outline,
+};
+use serde_json::json;
+
+use super::agent_file_stores::support::FixedClock;
+use super::helpers::{
+    Fixture, Gates, RefuseRead, SPACE, append, new_task, target, with_postgres, with_sqlite,
+};
+
+#[tokio::test]
+async fn read_task_outline_walks_chapters_with_one_revision() {
+    with_postgres(check_chapters).await;
+    with_sqlite(async |fixture, _| check_chapters(fixture).await).await;
+}
+
+#[tokio::test]
+async fn read_task_outline_checks_access_before_arguments() {
+    with_postgres(check_access).await;
+    with_sqlite(async |fixture, _| check_access(fixture).await).await;
+}
+
+#[tokio::test]
+async fn read_task_outline_lists_waiting_children_in_plan_order() {
+    with_postgres(check_waiting_children).await;
+    with_sqlite(async |fixture, _| check_waiting_children(fixture).await).await;
+}
+
+async fn check_waiting_children(fixture: &Fixture) {
+    fixture.space().await;
+    let start = SystemTime::now();
+    let task = fixture.task("Parent").await;
+    let first = plan_child(fixture, &at(fixture, start + Duration::from_secs(1)), &task).await;
+    let second = plan_child(fixture, &at(fixture, start + Duration::from_secs(2)), &task).await;
+    let state = at(fixture, start + Duration::from_secs(3));
+    let second_wait = wait_on_child(fixture, &state, &second).await;
+    let first_wait = wait_on_child(fixture, &state, &first).await;
+    let outline = read(fixture, &state, &task, None, None).await;
+    let children = outline.header.unwrap().children;
+    let waits = children
+        .iter()
+        .map(|child| {
+            let wait = child.waiting_request.as_ref().unwrap();
+            assert_eq!(wait.waits_on.as_ref().unwrap().id, fixture.person.person_id);
+            (child.task_id.expose().as_str(), wait.id.as_str())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        waits,
+        [
+            (first.task_id.expose().as_str(), first_wait.as_str()),
+            (second.task_id.expose().as_str(), second_wait.as_str()),
+        ]
+    );
+}
+
+async fn wait_on_child(fixture: &Fixture, state: &LibraryState, child: &CreatedTask) -> String {
+    state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(child)).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &fixture.agent,
+                SPACE,
+                serde_json::from_value(
+                    json!({"to": fixture.person.person_id, "task_id": child.task_id,
+            "question": "Can I proceed?", "wait": true}),
+                )
+                .unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .request
+        .details
+        .id
+}
+
+async fn check_chapters(fixture: &Fixture) {
+    fixture.space().await;
+    let start = SystemTime::now();
+    let state = at(fixture, start);
+    let task = new_task(&state, &fixture.agent, "Run").await;
+    let started = read(fixture, &state, &task, None, None).await;
+    assert_eq!(started.task_id, task.task_id.expose().as_str());
+    assert_eq!(started.chapters[0].headline, "Starting");
+    assert_eq!(started.chapters[0].state, TaskOutlineChapterState::Live);
+
+    let checkpoint = checkpoint(fixture, &state, &task).await;
+    let tied_at = UNIX_EPOCH + Duration::from_millis(u64::try_from(checkpoint.at).unwrap());
+    let tied = at(fixture, tied_at);
+    let child = plan_child(fixture, &tied, &task).await;
+    assert_unstarted(fixture, &tied, &child).await;
+    let request = ask(fixture, &tied, &task).await;
+    let after = at(fixture, tied_at + Duration::from_millis(5));
+    let before_answer = read(fixture, &after, &task, None, None).await;
+    assert_eq!(
+        before_answer.header.as_ref().unwrap().waits[0].details.id,
+        request
+    );
+    assert_tied_chapter(&before_answer, &child, &request, checkpoint.at);
+
+    after
+        .run_write(async |write| {
+            answer_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &request,
+                serde_json::from_value(json!({"text": "Proceed"})).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let first = read(fixture, &after, &task, Some("2"), None).await;
+    assert_eq!(first.chapters[0].headline, "First checkpoint");
+    let later = at(fixture, tied_at + Duration::from_millis(10));
+    append(&later, &fixture.agent, &task, "Second checkpoint").await;
+    assert_walk(fixture, &later, &task, first, &request).await;
+
+    let closed = finish_with_reviews(fixture, &later, &task, &child).await;
+    assert_finished(closed);
+}
+
+async fn finish_with_reviews(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    child: &CreatedTask,
+) -> TaskOutline {
+    let reviewer = super::add_space_admin(fixture, "bob", "Bob").await;
+    state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(child)).await)
+        .await
+        .unwrap();
+    finish(fixture, state, child).await;
+    finish(fixture, state, task).await;
+    let closed = read(fixture, state, task, None, None).await;
+    let summary = &closed.header.as_ref().unwrap().summary;
+    assert_to_review(summary, &reviewer);
+    let child_summary = closed
+        .objects
+        .iter()
+        .find_map(|object| match &object.content {
+            TaskOutlineContent::Child(summary)
+                if summary.task_id.expose() == child.task_id.expose() =>
+            {
+                Some(summary)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_to_review(child_summary, &reviewer);
+    closed
+}
+
+fn assert_to_review(summary: &TaskSummary, reviewer: &str) {
+    assert_eq!(summary.review, Some(TaskReviewState::Unreviewed));
+    assert_eq!(summary.review_words.as_deref(), Some("to review"));
+    assert_eq!(summary.review_revision, Some(0));
+    assert_eq!(summary.group, Some(TaskGroup::ToReview));
+    let request = summary.review_request.as_ref().unwrap();
+    assert_eq!(request.waits_on.as_ref().unwrap().id, reviewer);
+}
+
+fn assert_finished(closed: TaskOutline) {
+    assert_eq!(
+        closed
+            .chapters
+            .iter()
+            .map(|chapter| chapter.number)
+            .collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert!(
+        closed
+            .chapters
+            .iter()
+            .all(|chapter| chapter.state == TaskOutlineChapterState::Closed)
+    );
+    assert_eq!(
+        closed.chapters[2].closed_at,
+        closed.header.unwrap().ended_at
+    );
+}
+
+async fn check_access(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Readable").await;
+    for (field, input) in [
+        (
+            "chapter",
+            TaskOutlineInput::builder().chapter(text("99")).build(),
+        ),
+        (
+            "limit",
+            TaskOutlineInput::builder().limit(text("101")).build(),
+        ),
+        (
+            "order",
+            TaskOutlineInput::builder().order(text(" ")).build(),
+        ),
+        (
+            "cursor",
+            TaskOutlineInput::builder()
+                .cursor(text("not a cursor"))
+                .build(),
+        ),
+        (
+            "limit",
+            TaskOutlineInput::builder()
+                .limit(PageArgument::Json(json!(["1", "2"])))
+                .build(),
+        ),
+    ] {
+        let error = read_task_outline(&fixture.state, &fixture.person, SPACE, &task.key, input)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, TaskError::Validation { field: actual, .. } if actual == field));
+    }
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_task",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let bad = TaskOutlineInput::builder().chapter(text("bad")).build();
+    for (state, key) in [(&denied, task.key.as_str()), (&fixture.state, "T-999")] {
+        let error = read_task_outline(state, &fixture.person, SPACE, key, bad.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "task.not_found");
+    }
+}
+
+fn assert_tied_chapter(outline: &TaskOutline, child: &CreatedTask, request: &str, at: i64) {
+    assert_eq!(outline.chapters[0].closed_at, Some(at));
+    assert_eq!(outline.chapters[0].count, 2);
+    assert_eq!(outline.chapters[1].state, TaskOutlineChapterState::Live);
+    let opening = &outline.objects[0];
+    assert_eq!(
+        (opening.chapter, opening.at, opening.id.as_str()),
+        (1, at, request)
+    );
+    assert!(
+        matches!(&opening.content, TaskOutlineContent::Request(record) if record.details.resolution.is_none())
+    );
+    let planned = &outline.objects[1];
+    assert_eq!(
+        (planned.chapter, planned.at, planned.id.as_str()),
+        (1, at, child.task_id.expose().as_str())
+    );
+    assert!(
+        matches!(&planned.content, TaskOutlineContent::Child(summary) if summary.state == TaskState::Planned)
+    );
+}
+
+async fn assert_walk(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    first: TaskOutline,
+    request: &str,
+) {
+    let cursor = first.next_cursor.unwrap();
+    let wrong = TaskOutlineInput::builder()
+        .chapter(text("1"))
+        .cursor(text(&cursor))
+        .build();
+    let error = read_task_outline(state, &fixture.person, SPACE, &task.key, wrong)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        TaskError::Validation {
+            field: "cursor",
+            ..
+        }
+    ));
+    let page = read(fixture, state, task, Some("2"), Some(&cursor)).await;
+    assert_eq!(page.revision, first.revision);
+    assert!(
+        matches!(&page.objects[0].content, TaskOutlineContent::Checkpoint(checkpoint)
+        if checkpoint.body.as_deref() == Some("Checkpoint body"))
+    );
+    let last = read(fixture, state, task, Some("2"), page.next_cursor.as_deref()).await;
+    assert_eq!(last.revision, first.revision);
+    assert_eq!(last.objects[0].chapter, 2);
+    assert_eq!(last.objects[0].id, request);
+    assert!(
+        matches!(&last.objects[0].content, TaskOutlineContent::Outcome(record)
+        if record.details.resolution.is_some())
+    );
+    assert!(last.next_cursor.is_none());
+}
+
+async fn assert_unstarted(fixture: &Fixture, state: &LibraryState, task: &CreatedTask) {
+    let planned = read(fixture, state, task, None, None).await;
+    assert_eq!(planned.task_id, task.task_id.expose().as_str());
+    assert_eq!(planned.header.unwrap().summary.state, TaskState::Planned);
+    assert!(planned.chapters.is_empty());
+    assert!(planned.objects.is_empty());
+}
+
+async fn read(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    chapter: Option<&str>,
+    cursor: Option<&str>,
+) -> TaskOutline {
+    let input = TaskOutlineInput::builder()
+        .chapter(chapter.map(text))
+        .cursor(cursor.map(text))
+        .limit(chapter.map(|_| text("1")))
+        .build();
+    read_task_outline(state, &fixture.person, SPACE, &task.key, input)
+        .await
+        .unwrap()
+}
+
+async fn checkpoint(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+) -> lorebay_core::Checkpoint {
+    state
+        .run_write(async |write| {
+            add_checkpoint(
+                write,
+                &fixture.agent,
+                target(task),
+                NewCheckpoint {
+                    headline: "First checkpoint".to_owned().try_into().unwrap(),
+                    body: Some("Checkpoint body".to_owned().try_into().unwrap()),
+                    steps: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .checkpoint
+}
+
+async fn plan_child(fixture: &Fixture, state: &LibraryState, task: &CreatedTask) -> CreatedTask {
+    state
+        .run_write(async |write| {
+            plan_task(
+                write,
+                &fixture.agent,
+                SPACE,
+                task.task_id.expose(),
+                "Child".to_owned().try_into().unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+}
+
+async fn ask(fixture: &Fixture, state: &LibraryState, task: &CreatedTask) -> String {
+    state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &fixture.agent,
+                SPACE,
+                serde_json::from_value(json!({
+                    "to": fixture.person.person_id, "question": "Proceed?", "task_id": task.task_id
+                }))
+                .unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .request
+        .details
+        .id
+}
+
+async fn finish(fixture: &Fixture, state: &LibraryState, task: &CreatedTask) {
+    let finish = TaskFinishInput::builder()
+        .result(
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some("Done here".to_owned()))
+                    .build(),
+            )
+            .unwrap(),
+        )
+        .review(Some(true))
+        .ending(TaskEnding::Done)
+        .build();
+    state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), finish).await)
+        .await
+        .unwrap();
+}
+
+fn text(value: &str) -> PageArgument {
+    PageArgument::Text(value.to_owned())
+}
+
+fn at(fixture: &Fixture, now: SystemTime) -> LibraryState {
+    fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock(now))),
+        hash_key: Some(lorebay_types::HashKey::from_hex(&"a".repeat(64)).unwrap()),
+        ..Gates::default()
+    })
+}
