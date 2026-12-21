@@ -50,7 +50,7 @@ session. Never save one person's choice in repository instructions; the person
 changes or clears a saved choice with the plugin's own command.
 
 - **One space or a saved space:** use it.
-- **No space named, several spaces:** list the person's spaces with
+- **No space named, several spaces:** list spaces your agent has joined with
   `list_spaces`, suggest one by `name` and About line (`about`), and use it
   only after the person confirms. If nobody can confirm, don't guess: make no
   further write to Lorebay in this session, and say why in the output.

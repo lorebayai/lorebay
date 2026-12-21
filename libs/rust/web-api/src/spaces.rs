@@ -8,10 +8,10 @@ use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
-    FoundSpace, ListedSpace, NewSpace, Page as CorePage, Space, SpaceChanges, SpaceInputError,
-    SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space,
-    create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in, list_spaces_in,
-    list_spaces_with_reach, read_space, resolve_reach_space,
+    FoundSpace, ListedSpace, NewSpace, OpenSpace, Space, SpaceChanges, SpaceInputError, SpaceRole,
+    SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
+    get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
+    resolve_reach_space,
 };
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
@@ -105,6 +105,9 @@ pub(crate) struct ListSpacesQuery {
     #[param(inline)]
     #[serde(default)]
     view: SpaceView,
+    /// Narrow both groups to the requested visibility.
+    #[param(value_type = Option<SpaceVisibility>)]
+    visibility: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -177,14 +180,12 @@ pub(crate) struct SpaceSettingsResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct FoundSpaceResponse {
     id: String,
     slug: String,
-    namespace: SpaceNamespaceResponse,
     name: String,
-    /// The visibility of spaces found through reach.
-    #[schema(value_type = SpaceVisibility)]
-    visibility: &'static str,
+    visibility: SpaceVisibility,
 }
 
 impl From<FoundSpace> for FoundSpaceResponse {
@@ -192,12 +193,47 @@ impl From<FoundSpace> for FoundSpaceResponse {
         Self {
             id: space.id,
             slug: space.slug,
-            namespace: SpaceNamespaceResponse {
-                id: space.namespace.id,
-                slug: space.namespace.slug,
-            },
             name: space.name,
             visibility: space.visibility,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OpenSpaceResponse {
+    id: String,
+    slug: String,
+    name: String,
+    visibility: SpaceVisibility,
+    #[schema(required = true)]
+    about: Option<String>,
+    counts: OpenSpaceCountsResponse,
+    /// True on an individual read. Omitted on a list item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    joinable: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct OpenSpaceCountsResponse {
+    people: u64,
+    agents: u64,
+}
+
+impl From<OpenSpace> for OpenSpaceResponse {
+    fn from(space: OpenSpace) -> Self {
+        Self {
+            id: space.identity.id,
+            slug: space.identity.slug,
+            name: space.identity.name,
+            visibility: space.identity.visibility,
+            about: space.about,
+            counts: OpenSpaceCountsResponse {
+                people: space.counts.people,
+                agents: space.counts.agents,
+            },
+            joinable: space.joinable,
         }
     }
 }
@@ -207,6 +243,7 @@ impl From<FoundSpace> for FoundSpaceResponse {
 pub(crate) enum ListedSpaceResponse {
     Found(FoundSpaceResponse),
     Member(Box<SpaceResponse>),
+    Open(OpenSpaceResponse),
 }
 
 impl TryFrom<ListedSpace> for ListedSpaceResponse {
@@ -216,6 +253,7 @@ impl TryFrom<ListedSpace> for ListedSpaceResponse {
         Ok(match space {
             ListedSpace::Member(space) => Self::Member(Box::new(space.try_into()?)),
             ListedSpace::Found(space) => Self::Found(space.into()),
+            ListedSpace::Open(space) => Self::Open(space.into()),
         })
     }
 }
@@ -521,6 +559,7 @@ pub(crate) async fn create<S: WebApiState>(
     get,
     path = "/v1/namespaces/{namespace}/spaces",
     operation_id = "list_spaces",
+    description = "Lists memberships followed by outside spaces. Cursors are bound to the caller, namespace, view, words and visibility.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ListSpacesQuery,
@@ -552,17 +591,20 @@ pub(crate) async fn list<S: WebApiState>(
         .map(TaskKeyword::try_from)
         .transpose()
         .map_err(|error| text_problem("q", error))?;
-    let options = page_options(&page);
-    let page = if matches!(query.view, SpaceView::Archived) {
-        let page =
-            list_spaces_in(state.library(), &caller, options, q.as_ref(), query.view).await?;
-        CorePage {
-            items: page.items.into_iter().map(ListedSpace::Member).collect(),
-            next_cursor: page.next_cursor,
-        }
-    } else {
-        list_spaces_with_reach(state.library(), &caller, options, q.as_ref()).await?
-    };
+    let visibility = query
+        .visibility
+        .as_deref()
+        .map(SpaceVisibility::try_from)
+        .transpose()?;
+    let page = list_spaces_filtered(
+        state.library(),
+        &caller,
+        page_options(&page),
+        q.as_ref(),
+        query.view,
+        visibility,
+    )
+    .await?;
     Ok(Json(api_page::<ListedSpace, ListedSpaceResponse>(page)?))
 }
 
@@ -570,6 +612,7 @@ pub(crate) async fn list<S: WebApiState>(
     get,
     path = "/v1/namespaces/{namespace}/spaces/{space}",
     operation_id = "get_space",
+    description = "Returns a membership, a joinable Open summary or an identity found through Reach.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),

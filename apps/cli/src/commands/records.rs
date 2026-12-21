@@ -94,6 +94,7 @@ pub(super) enum Target {
     Knowledge(String),
     Request(String),
     Space,
+    SpaceSection,
     Task(String),
     TaskFile { task: String, name: String },
 }
@@ -183,8 +184,12 @@ pub(super) async fn read_short(
     kind: &str,
     api: &str,
 ) -> Result<Value> {
-    refuse_versions(&short.query)?;
-    let revision = revision(&short.query)?;
+    let revision = if kind == "space" {
+        None
+    } else {
+        refuse_versions(&short.query)?;
+        revision(&short.query)?
+    };
     let session = resolve_sign_in(store, OPEN_COMMAND)?;
     if session.sign_in.bases.api != api {
         return Err(Failure::login_required());
@@ -385,7 +390,7 @@ pub(super) fn revision(query: &[(String, String)]) -> Result<Option<i64>> {
 pub(super) fn target(rest: &[&str]) -> Result<Target> {
     Ok(match rest {
         [] => Target::Space,
-        [section] if SPACE_SECTIONS.contains(section) => Target::Space,
+        [section] if SPACE_SECTIONS.contains(section) => Target::SpaceSection,
         [GOALS, goal] | [GOALS, goal, LIVE] => Target::Goal(key_or_uuid(goal, 'G')?),
         [GOALS, goal, HISTORY] => {
             key_or_uuid(goal, 'G')?;

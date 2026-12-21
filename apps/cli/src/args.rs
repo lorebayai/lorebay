@@ -1027,6 +1027,8 @@ pub(crate) enum SpaceCommand {
         #[arg(long, value_enum, help = "Who can find the space in an org")]
         visibility: Option<SpaceVisibility>,
     },
+    /// Join an Open space at its joining role.
+    Join { space: String },
     /// Join a space as an Owner through reach.
     JoinAsOwner {
         space: String,
@@ -1052,6 +1054,8 @@ pub(crate) enum SpaceCommand {
             help = "Which spaces to list"
         )]
         view: SpaceView,
+        #[arg(long, value_enum, help = "Filter by Open or Private visibility")]
+        visibility: Option<SpaceVisibility>,
     },
     /// Restore writes and issue a new agent join code.
     Restore {

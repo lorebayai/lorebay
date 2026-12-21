@@ -134,6 +134,7 @@ async fn assert_space_task_counts(server: &Server, person: &Value, team: u64, ot
         .as_array()
         .unwrap()
         .iter()
+        .filter(|space| space["role"].is_string())
         .map(|space| {
             (
                 space["slug"].as_str().unwrap(),

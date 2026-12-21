@@ -108,7 +108,7 @@ async fn add_space_member_fails_when_caller_is_agent() {
     reason = "one API replay flow includes its successful writes and required refusal boundaries"
 )]
 async fn add_space_member_lets_person_and_their_agent_enter_space() {
-    let (server, owner) = setup().await;
+    let (server, owner) = setup_private().await;
     let bob = login(&server, "bob").await;
     for tokens in [&bob] {
         assert_problem(
@@ -560,7 +560,7 @@ async fn add_space_member_accepts_roles_allowed_for_lead() {
 
 #[tokio::test]
 async fn add_space_member_fails_when_username_is_not_in_users_file() {
-    let (server, owner) = setup().await;
+    let (server, owner) = setup_private().await;
     assert_problem(
         mutation(&server, &owner, Method::POST, "unknown", "contributor").await,
         StatusCode::CONFLICT,
@@ -1141,7 +1141,7 @@ async fn remove_space_member_fails_when_target_is_owner() {
 
 #[tokio::test]
 async fn remove_space_member_allows_admin_to_remove_non_owners() {
-    let (server, owner) = setup().await;
+    let (server, owner) = setup_private().await;
     let bob = login(&server, "bob").await;
     for username in ["bob", "carol"] {
         add(&server, &owner, username, "contributor").await;
@@ -1471,11 +1471,11 @@ async fn assert_former_sponsor_filters(server: &Server, owner: &Value, former: &
 
 #[tokio::test]
 async fn list_space_members_omits_person_when_account_was_removed_from_users_file() {
-    let (server, owner) = setup().await;
+    let (server, owner) = setup_private().await;
     let bob = login(&server, "bob").await;
     add(&server, &owner, "bob", "contributor").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
-    create_space(&server, &owner, "Second team").await;
+    crate::spaces::create_with_visibility(&server, &owner, "Second team", "private").await;
     let response = request(
         &server,
         &owner,

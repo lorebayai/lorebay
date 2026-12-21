@@ -60,19 +60,26 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
     let (namespace, slug, rest) = address_parts(&parts)?;
     let target = target(rest)?;
     let version = if matches!(target, Target::Goal(_)) {
-        version_query(&address.query)?
+        version_query(&address.query)
     } else {
-        refuse_versions(&address.query)?;
+        refuse_versions(&address.query).map(|()| None)
+    };
+    let space = link_space(store, namespace, slug, api, OPEN_COMMAND)?;
+    let has_request = address.query.iter().any(|(key, _)| key == "request");
+    let member = if has_request
+        || matches!(
+            target,
+            Target::SpaceSection | Target::GoalHistory | Target::CheckFile
+        )
+        || (!rest.is_empty() && version.is_err())
+    {
+        Some(spaces::read(&space, true).await?)
+    } else {
         None
     };
-    match target {
-        Target::GoalHistory => return Err(unsupported(&[GOAL_HISTORY.to_owned()])),
-        Target::CheckFile => return Err(unsupported(&[CHECK_FILES.to_owned()])),
-        _ => {}
-    }
+    let version = version?;
     let revision = revision(&address.query)?;
     let request = request_key(&address.query)?;
-    let space = link_space(store, namespace, slug, api, OPEN_COMMAND)?;
     let object = match target {
         Target::File(file) => agent_files::read(&space, &file).await?,
         Target::Goal(goal) => goal_record(&space, &goal, version).await?,
@@ -80,7 +87,10 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
         Target::CheckFile => return Err(unsupported(&[CHECK_FILES.to_owned()])),
         Target::Knowledge(path) => knowledge_entry(&space, &path, revision).await?,
         Target::Request(key) => return request_and_target(&space, &key).await,
-        Target::Space => spaces::read(&space).await?,
+        Target::Space | Target::SpaceSection => match member {
+            Some(member) => member,
+            None => spaces::read(&space, false).await?,
+        },
         Target::Task(task) => tasks::read(&space, &task).await?,
         Target::TaskFile { task, name } => agent_files::read_on_task(&space, &task, &name).await?,
     };
@@ -113,7 +123,10 @@ async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> R
     if link["space"].is_null() {
         return Err(unsupported(&[kind.to_owned()]));
     }
-    let address = canonical_address(store, &link, api)?;
+    let mut address = canonical_address(store, &link, api)?;
+    if kind == "space" {
+        address.query.extend(short.query.iter().cloned());
+    }
     let outcome = open_address(store, &address, api).await?;
     Ok(match link["notice"].as_str() {
         Some(notice) => outcome.with_notice(notice),

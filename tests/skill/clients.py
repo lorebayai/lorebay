@@ -247,6 +247,7 @@ class Clients:
             }, form=True)["access_token"]
             namespace = urllib.parse.urlsplit(self.mcp).path.rstrip("/").rsplit("/", 1)[-1]
             spaces = self.cli("space", "list", "--namespace", namespace, person=person)
+            spaces = [space for space in spaces if space.get("role")]
             if not spaces:
                 spaces = [self.cli("space", "create", f"Agent setup {person}", "--namespace", namespace, person=person)]
             agent = Agent(self, person, name, token=token)

@@ -19,11 +19,11 @@ cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
 cargo run -p lorebay-cli -- goal list --space acme/team
 cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space acme/team --yes
-cargo run -p lorebay-cli -- space list --json
+cargo run -p lorebay-cli -- space list --visibility open --json
 cargo run -p lorebay-cli -- space create Team --visibility private
 cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-role viewer
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
-cargo run -p lorebay-cli -- space show acme/team
+cargo run -p lorebay-cli -- space join acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list

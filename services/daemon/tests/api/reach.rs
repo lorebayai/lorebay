@@ -69,7 +69,7 @@ async fn join_space_as_owner_makes_caller_owner_when_caller_has_reach() {
     let owner = server.tokens().await;
     let owner_web = create_password_session_ok(&server, DEVICE_A).await;
     let bob = login(&server, "bob").await;
-    let space = create_space(&server, &owner, "Team").await;
+    let space = create_with_visibility(&server, &owner, "Team", "private").await;
     grant_reach(&server, &owner, "bob").await;
 
     let path = format!("{}/join-as-owner", namespace_space_path("team"));
@@ -171,7 +171,6 @@ fn found(space: &Value) -> Value {
     json!({
         "id": space["id"],
         "slug": space["slug"],
-        "namespace": space["namespace"],
         "name": space["name"],
         "visibility": space["visibility"],
     })

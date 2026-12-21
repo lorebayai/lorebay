@@ -390,7 +390,10 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
                 "content-type": "application/json",
                 "idempotency-key": newIdempotencyKey(),
               },
-              body: JSON.stringify({ name: `Audit ${randomUUID()}` }),
+              body: JSON.stringify({
+                name: `Audit ${randomUUID()}`,
+                visibility: "private",
+              }),
             },
           );
           await created.body?.cancel();

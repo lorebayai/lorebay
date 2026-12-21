@@ -71,7 +71,9 @@ async fn member_add_lets_second_person_list_space() {
         } else {
             assert_eq!(
                 String::from_utf8(list.stdout).unwrap(),
-                format!("Slug\tName\tAbout\tRole\n{space}\tTeam\t\tviewer\n")
+                format!(
+                    "Slug\tName\tAbout\tRole\tVisibility\tPeople\tAgents\n{space}\tTeam\t\tviewer\tOpen\t2\t0\n"
+                )
             );
         }
     }

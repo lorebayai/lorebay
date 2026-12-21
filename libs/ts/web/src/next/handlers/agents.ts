@@ -1,10 +1,10 @@
 import { listAgents } from "../../api/agents";
 import { getNamespace } from "../../api/namespaces";
-import { listSpaces } from "../../api/spaces";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
+import { readAllSpaces } from "../../server/frame";
 import {
   personalFrameMode,
   visibleModeEntries,
@@ -17,26 +17,12 @@ import {
   isRegistryQueryNarrowed,
   registryApiInput,
   registryQuery,
-  type AgentMemberSpace,
 } from "../pages/agents-data";
 import {
   countDisconnectedAgents,
   readAgentPageFacts,
 } from "../pages/agents-enrichment";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
-
-async function readMemberSpaces(
-  namespace: string,
-): Promise<AgentMemberSpace[]> {
-  const spaces: AgentMemberSpace[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await call(listSpaces, { namespace, limit: 100, cursor });
-    spaces.push(...page.items);
-    cursor = page.next_cursor ?? undefined;
-  } while (cursor !== undefined);
-  return spaces;
-}
 
 function paramValue(
   params: URLSearchParams,
@@ -82,9 +68,7 @@ export async function GET(request: Request): Promise<Response> {
 
     const requestedSpaces = params.getAll("space");
     const [memberSpaces, people] = await Promise.all([
-      requestedSpaces.length
-        ? readMemberSpaces(record.slug)
-        : Promise.resolve([]),
+      requestedSpaces.length ? readAllSpaces(record.slug) : Promise.resolve([]),
       registryScope && params.has("sponsor")
         ? readAllPeople(record.slug)
         : Promise.resolve([]),

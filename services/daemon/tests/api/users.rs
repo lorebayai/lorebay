@@ -828,7 +828,7 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     let people = namespace_path("/people");
     let server = Server::start().await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team").await;
+    crate::spaces::create_with_visibility(&server, &owner, "Team", "private").await;
     let directory = server.stop().await;
     let users = [("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)];
     let server = Server::restart_with_users(directory, &users).await;

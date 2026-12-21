@@ -276,7 +276,9 @@ async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<(Even
         None,
     )
     .await?;
-    let space = &spaces.items[0].id;
+    let lorebay_core::ListedSpace::Member(space) = &spaces.items[0] else {
+        anyhow::bail!("expected a membership");
+    };
     let agent = first.refs.outermost.as_ref().context("named agent")?.id;
     let history = request(
         &harness.auth,
@@ -291,7 +293,7 @@ async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<(Even
     lorebay_core::remove_agent(
         &harness.auth.library,
         &person,
-        space,
+        &space.id,
         &agent.to_string(),
         true,
     )

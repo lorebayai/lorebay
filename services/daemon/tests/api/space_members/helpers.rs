@@ -22,6 +22,13 @@ pub async fn setup() -> (Server, Value) {
     (server, owner)
 }
 
+pub async fn setup_private() -> (Server, Value) {
+    let server = Server::restart_with_users(TempDir::new().unwrap(), USERS).await;
+    let owner = server.tokens().await;
+    crate::spaces::create_with_visibility(&server, &owner, "Team", "private").await;
+    (server, owner)
+}
+
 pub async fn setup_with_space() -> (Server, Value, Value) {
     let server = Server::restart_with_users(TempDir::new().unwrap(), USERS).await;
     let owner = server.tokens().await;

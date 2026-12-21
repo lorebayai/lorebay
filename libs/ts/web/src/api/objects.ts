@@ -3,12 +3,11 @@ import { z } from "zod";
 import { goalTerms } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 import { erasedVersionSchema, fileVersionSelector } from "./files";
+import { foundSpace, memberSpace, openSpace, spaceRole } from "./spaces";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
 const space = z.object({ id: z.string(), slug: z.string() });
 const namedSpace = space.extend({ name: z.string() });
-const spaceVisibility = z.enum(["open", "private"]);
-const spaceRole = z.enum(["owner", "admin", "contributor", "viewer"]);
 const keyed = z.object({ id: z.string(), key: z.string() });
 const taskRef = z.object({ task_id: z.string(), key: z.string() });
 const version = z.number().int().positive().optional();
@@ -25,20 +24,15 @@ export const getSpace = {
   path: "/v1/namespaces/{namespace}/spaces/{space}",
   input: scope,
   answer: z.union([
-    namedSpace.extend({
-      role: spaceRole,
-      visibility: spaceVisibility.nullish(),
+    memberSpace.extend({
       caller_person: z.string(),
-      about: z.string().nullish(),
       state: z.string().optional(),
       held: z.boolean().optional(),
       agent_ok: z.boolean().optional(),
       agent_role: spaceRole.optional(),
     }),
-    namedSpace.extend({
-      namespace: z.object({ id: z.string(), slug: z.string() }),
-      visibility: spaceVisibility,
-    }),
+    openSpace.extend({ joinable: z.literal(true) }),
+    foundSpace,
   ]),
   surface: "web_api",
   caller: "web_session",

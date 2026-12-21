@@ -2087,8 +2087,13 @@ async fn assert_agent_space_creation_and_locks(
         None,
     )
     .await?;
-    assert!(spaces.items.iter().any(|s| s.name == "Team"));
-    assert!(spaces.items.iter().all(|s| s.name != "Stale admin space"));
+    assert!(
+        spaces
+            .items
+            .iter()
+            .any(|s| matches!(s, lorebay_core::ListedSpace::Member(space) if space.name == "Team"))
+    );
+    assert!(spaces.items.iter().all(|s| !matches!(s, lorebay_core::ListedSpace::Member(space) if space.name == "Stale admin space")));
 
     let observed_role = Arc::new(Mutex::new(None));
     let entitled_auth =
@@ -2208,8 +2213,10 @@ async fn assert_agent_space_creation_and_locks(
             None,
         )
         .await?;
-        assert!(spaces.items.iter().any(|s| s.name == "Team"));
-        assert!(spaces.items.iter().all(|s| s.name != "Paused stale space"));
+        assert!(spaces.items.iter().any(
+            |s| matches!(s, lorebay_core::ListedSpace::Member(space) if space.name == "Team")
+        ));
+        assert!(spaces.items.iter().all(|s| !matches!(s, lorebay_core::ListedSpace::Member(space) if space.name == "Paused stale space")));
     }
 
     let personal_caller = Caller {

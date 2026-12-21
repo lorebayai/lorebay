@@ -15,7 +15,7 @@ use crate::constants::{
 };
 use crate::credentials::{CachedSpace, PrivateContextOp, PrivateWriteIndex, Store};
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::Http;
 use crate::output::{self, Outcome, Render};
 use crate::writes::WriteKey;
 
@@ -382,13 +382,7 @@ async fn ensure_cached_space(space: &Space) -> Result<CachedSpace> {
     let body = Http::new()?
         .authorized(&space.session, Method::GET, &space.path(&[])?, None)
         .await?;
-    let cached = spaces::cached_space_from_value(&body).ok_or_else(|| {
-        if spaces::reach_visibility(&body).is_some() {
-            Failure::not_found()
-        } else {
-            invalid_response()
-        }
-    })?;
+    let cached = spaces::require_member_space(&body)?;
     space
         .session
         .store
