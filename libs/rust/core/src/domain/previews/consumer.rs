@@ -1,0 +1,169 @@
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use futures_util::future::BoxFuture;
+use lorebay_database::Database;
+use lorebay_jobs::LeaseKey;
+use lorebay_renderer::PreviewKind;
+use lorebay_storage::{StorageError, lock_scope_for_publish};
+use lorebay_types::Parts;
+use sea_orm::{DatabaseTransaction, Set};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::super::agent_file_stores::scope_chain;
+use super::kinds::{Planned, plan, rendition_name};
+use crate::entity::{render_job, space_agent_file_version as version};
+use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
+use crate::{Applied, ChangeConsumer, Event, HandlerVersion, LogHandler, Start};
+
+pub fn previews_consumer(renderer: Vec<PreviewKind>) -> Arc<dyn ChangeConsumer> {
+    Arc::new(PreviewsConsumer { renderer })
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PreviewsConsumer {
+    renderer: Vec<PreviewKind>,
+}
+
+impl ChangeConsumer for PreviewsConsumer {
+    fn name(&self) -> &str {
+        "previews"
+    }
+    fn after_commit(&self) -> Option<&dyn LogHandler> {
+        Some(self)
+    }
+}
+
+impl LogHandler for PreviewsConsumer {
+    fn handler_version(&self) -> HandlerVersion {
+        HandlerVersion::builder().library(1).build()
+    }
+    fn lease_key(&self) -> LeaseKey {
+        LeaseKey::new(22)
+    }
+    fn start(&self) -> Start {
+        Start::Backfill
+    }
+    fn versions(&self, kind: &str) -> Option<&[i16]> {
+        (kind == "file.uploaded").then_some(&[1])
+    }
+    fn read<'a>(
+        &'a self,
+        _database: &'a Database,
+        _events: &'a [Event],
+    ) -> BoxFuture<'a, Result<Parts>> {
+        Box::pin(async { Ok(Parts::default()) })
+    }
+    fn apply<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        event: &'a Event,
+        _read: &'a Parts,
+        _after: Option<Uuid>,
+    ) -> BoxFuture<'a, Result<Applied>> {
+        Box::pin(async move {
+            let Some((name, row)) = uploaded_version(tx, event).await? else {
+                return Ok(Applied::Done);
+            };
+            let size = u64::try_from(row.size.ok_or(StorageError::Corrupt)?)?;
+            if let Planned::Jobs(kind, kinds) = plan(&name, size, &self.renderer) {
+                let rows = kinds
+                    .into_iter()
+                    .map(|rendition| {
+                        pending_job(&row, event, kind.as_str(), rendition_name(rendition))
+                    })
+                    .collect();
+                RenderJobRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .insert_pending(rows)
+                    .await?;
+            }
+            Ok(Applied::Done)
+        })
+    }
+    fn committed<'a>(
+        &'a self,
+        _database: &'a Database,
+        _events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn resync<'a>(
+        &'a self,
+        _database: &'a Database,
+        _events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn pending_job(
+    row: &version::Model,
+    event: &Event,
+    file_kind: &str,
+    rendition_kind: &str,
+) -> render_job::ActiveModel {
+    render_job::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        tenant_id: Set(row.tenant_id),
+        space_id: Set(row.space_id),
+        task_id: Set(row.task_id),
+        file_id: Set(row.file_id),
+        version_id: Set(row.id),
+        rendition_kind: Set(rendition_kind.into()),
+        file_kind: Set(file_kind.into()),
+        size: Set(row.size.unwrap_or_default()),
+        state: Set(super::RenditionState::Pending.as_str().into()),
+        reason: Set(None),
+        created_at: Set(event.occurred_at.fixed_offset()),
+        recorded_at: Set(None),
+        failed_at: Set(None),
+    }
+}
+
+async fn uploaded_version(
+    tx: &DatabaseTransaction,
+    event: &Event,
+) -> Result<Option<(String, version::Model)>> {
+    let file_id = event
+        .refs
+        .record
+        .as_ref()
+        .filter(|record| record.kind == "file")
+        .context("upload event has no file ref")?
+        .id;
+    let number = event
+        .refs
+        .version
+        .filter(|number| *number > 0)
+        .context("upload event has no version ref")?;
+    let Some(file) = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_id(file_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let Some(name) = file.file_name else {
+        return Ok(None);
+    };
+    let Some(row) = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_file_and_number(file_id, number)
+        .await?
+        .filter(|row| row.completed_at.is_some() && row.erased_at.is_none())
+    else {
+        return Ok(None);
+    };
+    match lock_scope_for_publish(tx, &scope_chain(&row)?).await {
+        Ok(()) => {}
+        Err(StorageError::ScopeErased(_)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    Ok(Some((name, row)))
+}

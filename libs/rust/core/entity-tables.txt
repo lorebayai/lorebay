@@ -16,6 +16,7 @@ member
 moment_fact
 moment_fact_scope
 parked_event
+render_job
 seen_change
 seen_position
 short_link

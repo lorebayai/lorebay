@@ -88,6 +88,8 @@ mod agent_approval;
 mod agent_arrival;
 mod agent_departure_notice;
 pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
+mod render_job;
+pub(crate) use render_job::RenderJobRepository;
 mod agent_file;
 pub(crate) mod agent_file_version;
 mod checkpoint;

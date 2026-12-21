@@ -30,6 +30,15 @@ pub(crate) fn gate(
     if Released::from_ref(state).contains(surface) {
         return router;
     }
+    closed(router, state, surface, verifier)
+}
+
+pub(crate) fn closed(
+    router: Router<AppState>,
+    state: &AppState,
+    surface: Surface,
+    verifier: Option<Surface>,
+) -> Router<AppState> {
     let settings = (state.clone(), surface, verifier);
     router
         .method_not_allowed_fallback(fallback::method_not_allowed)

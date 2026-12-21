@@ -6,6 +6,7 @@ use lorebay_notifications::{
     Instance, Notifier, PipelineSettings, RecipientDirectory, TypeRegistry,
     consumers as build_notification_consumers, digest_defaults_consumer,
 };
+use lorebay_renderer::PreviewKind;
 use lorebay_types::{Clock, Parts, Released, Surface};
 
 use crate::ServerConfig;
@@ -15,6 +16,7 @@ pub(crate) fn oss_consumers(
     bus: &Arc<dyn LiveBus>,
     entitlements: &Arc<dyn Entitlements>,
     clock: &Arc<dyn Clock>,
+    renderer: &[PreviewKind],
 ) -> Vec<Arc<dyn ChangeConsumer>> {
     let audit_kinds = [
         lorebay_core::event_kinds(),
@@ -25,7 +27,7 @@ pub(crate) fn oss_consumers(
     .flat_map(|kinds| kinds.into_iter())
     .collect();
     [
-        lorebay_core::consumers(&config.core),
+        lorebay_core::consumers(&config.core, renderer),
         vec![lorebay_core::change_index_consumer(
             bus.clone(),
             [lorebay_auth::event_kinds(), lorebay_audit::event_kinds()],

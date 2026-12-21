@@ -44,7 +44,8 @@ use crate::entity::{space_agent_file as file, space_agent_file_version as versio
 use crate::operation::{OperationAccess, object_ref, object_refs};
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, MemberRepository, RESULT_BATCH,
-    TaskRepository, TaskResultDeliverableRepository, TenantRepository, active_space_holds,
+    RenderJobRepository, TaskRepository, TaskResultDeliverableRepository, TenantRepository,
+    active_space_holds,
 };
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, FileStreams,
@@ -1405,6 +1406,11 @@ pub(super) async fn cleanup_file_versions(
     class: PurgeClass,
     deadline: SystemTime,
 ) -> Result<(), AgentFileError> {
+    RenderJobRepository::builder()
+        .connection(tx)
+        .build()
+        .delete_for_versions(&rows.iter().map(|row| row.id).collect::<Vec<_>>())
+        .await?;
     let rows: Vec<_> = rows.iter().filter(|row| row.erased_at.is_none()).collect();
     if rows.is_empty() {
         return Ok(());
@@ -1540,7 +1546,7 @@ fn multipart(row: &version::Model) -> Result<Multipart, AgentFileError> {
         .map_err(|error| AgentFileError::Internal(error.into()))
 }
 
-fn scope_chain(row: &version::Model) -> Result<ScopeChain, AgentFileError> {
+pub(super) fn scope_chain(row: &version::Model) -> Result<ScopeChain, AgentFileError> {
     Ok(ScopeChain::new(version_scopes(row))?)
 }
 
@@ -1578,7 +1584,7 @@ pub(super) fn version_scopes(row: &version::Model) -> Vec<Scope> {
     scopes
 }
 
-async fn check_scopes<C: ConnectionTrait>(
+pub(super) async fn check_scopes<C: ConnectionTrait>(
     db: &C,
     row: &version::Model,
 ) -> Result<(), AgentFileError> {

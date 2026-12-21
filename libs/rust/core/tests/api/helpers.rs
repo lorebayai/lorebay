@@ -504,6 +504,7 @@ async fn initialize_tenant(fixture: &Fixture) {
 #[derive(Default)]
 pub struct Gates {
     pub seen_state: bool,
+    pub previews: bool,
     pub hash_key: Option<lorebay_types::HashKey>,
     pub request_kinds: lorebay_core::RequestKinds,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
@@ -1427,6 +1428,9 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         lorebay_core::COMMENTS_SURFACE,
         lorebay_core::PINS_SURFACE,
     ]);
+    if gates.previews {
+        surfaces.insert(lorebay_core::PREVIEWS_SURFACE);
+    }
     if gates.seen_state {
         surfaces.insert(lorebay_core::SEEN_STATE_SURFACE);
     }

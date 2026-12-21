@@ -7,6 +7,7 @@ dependsOn:
   - "lorebay-http"
   - "lorebay-jobs"
   - "lorebay-problem"
+  - "lorebay-renderer"
   - "lorebay-storage"
   - "lorebay-testkit"
   - "lorebay-types"

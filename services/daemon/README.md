@@ -38,8 +38,8 @@ sea-orm-cli generate entity --compact-format --with-prelude none --tables loreba
 
 ## Configuration
 
-Preview surfaces are absent from discovery; `release.previews` and
-`release.rich_previews` are ignored with unknown-surface warnings.
+`release.previews` and `release.rich_previews` are off by default.
+`GET …/versions/<version>/preview` is Internal only (Public 404).
 
 Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 `LOREBAY__` environment variables, in that order. Names are case-insensitive;

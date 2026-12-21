@@ -1,6 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use lorebay_core::{ACTIVITY_SURFACE, FEED_SURFACE, PINS_SURFACE, SEEN_STATE_SURFACE};
+use lorebay_core::{
+    ACTIVITY_SURFACE, FEED_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE,
+    SEEN_STATE_SURFACE,
+};
 use lorebay_types::{Released, Surface};
 
 use crate::ServerConfig;
@@ -75,4 +78,6 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (FEED_SURFACE, true),
     (ACTIVITY_SURFACE, true),
     (SEEN_STATE_SURFACE, true),
+    (PREVIEWS_SURFACE, false),
+    (RICH_PREVIEWS_SURFACE, false),
 ];

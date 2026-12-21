@@ -286,10 +286,12 @@ pub(crate) fn render_ranged_chunks(
     })
 }
 
+pub(crate) fn decimal_mb_tenths(bytes: u64) -> u64 {
+    bytes.div_ceil(TEXT_CUT_STEP_BYTES)
+}
+
 pub(crate) fn format_text_cut(total_stripped_bytes: u64) -> String {
-    let tenths = total_stripped_bytes
-        .div_ceil(TEXT_CUT_STEP_BYTES)
-        .max(MIN_OVER_LIMIT_TENTHS);
+    let tenths = decimal_mb_tenths(total_stripped_bytes).max(MIN_OVER_LIMIT_TENTHS);
     format!("first 1 MB of {}.{} MB", tenths / 10, tenths % 10)
 }
 

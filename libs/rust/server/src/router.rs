@@ -10,7 +10,7 @@ use axum::middleware::{Next, from_fn, from_fn_with_state, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
-use lorebay_core::{PINS_SURFACE, SEEN_STATE_SURFACE};
+use lorebay_core::{PINS_SURFACE, PREVIEWS_SURFACE, SEEN_STATE_SURFACE};
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
     apply_listener, apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
@@ -87,7 +87,7 @@ impl Routers {
             render: problems(
                 listener(
                     application(
-                        gate(previews::render_routes(), &state, Surface("previews"), None)
+                        gate(previews::render_routes(), &state, PREVIEWS_SURFACE, None)
                             .with_state(state.clone()),
                     ),
                     ListenerKind::Render,
@@ -407,29 +407,39 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ));
     if listener == Listener::Internal {
-        routes = routes
-            .merge(gate(
-                lorebay_live::routes(),
-                state,
-                Surface("live"),
-                Some(WEB_API_SURFACE),
-            ))
-            .merge(gate(
-                lorebay_live::viewer_routes(),
-                state,
-                Surface("presence"),
-                Some(WEB_API_SURFACE),
-            ));
-        routes = routes.merge(gate(
-            lorebay_notifications::inbox_routes(),
-            state,
-            Surface("inbox"),
-            Some(WEB_API_SURFACE),
-        ));
+        routes = routes.merge(internal_web_api_routes(state));
     }
     routes = routes.merge(browser_session_routes(state, listener));
     let routes = routes.layer(from_fn_with_state(state.clone(), delivery::attach_delivery));
     gate(routes, state, WEB_API_SURFACE, Some(WEB_API_SURFACE))
+}
+
+fn internal_web_api_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .merge(gate(
+            lorebay_web_api::preview_routes(),
+            state,
+            PREVIEWS_SURFACE,
+            Some(WEB_API_SURFACE),
+        ))
+        .merge(gate(
+            lorebay_live::routes(),
+            state,
+            Surface("live"),
+            Some(WEB_API_SURFACE),
+        ))
+        .merge(gate(
+            lorebay_live::viewer_routes(),
+            state,
+            Surface("presence"),
+            Some(WEB_API_SURFACE),
+        ))
+        .merge(gate(
+            lorebay_notifications::inbox_routes(),
+            state,
+            Surface("inbox"),
+            Some(WEB_API_SURFACE),
+        ))
 }
 
 fn cli_step_routes(state: &AppState) -> Router<AppState> {
@@ -512,7 +522,13 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
         }
         _ => false,
     };
-    let private = seen_state || path.split('/').any(|segment| segment == "personal-context");
+    let preview = path
+        .split('/')
+        .collect::<Vec<_>>()
+        .windows(3)
+        .any(|segments| matches!(segments, ["versions", _, "preview"]));
+    let private =
+        preview || seen_state || path.split('/').any(|segment| segment == "personal-context");
     let mut response = next.run(request).await;
     if private {
         response
