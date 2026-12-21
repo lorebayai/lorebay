@@ -58,7 +58,7 @@ function changes(card: FeedCard) {
   return card.lines.flatMap((line) => line.changes);
 }
 
-function version({ card, markId }: Row) {
+function version({ card, markId }: Pick<Row, "card" | "markId">) {
   return [markId ?? card.id, ...changes(card).sort()].join(",");
 }
 
@@ -473,11 +473,24 @@ export function FeedClient({
   const historyBase = view.awaitingBulkRead
     ? undefined
     : (view.earlier ?? data.earlier);
+  const marks = useFeedMarks(
+    webBase,
+    scope.namespace,
+    viewerId,
+    Boolean(data.asOf),
+    () => {
+      router.refresh();
+    },
+  );
 
   function cancelLoad() {
     loadRequest.current?.abort();
     loadRequest.current = undefined;
     setContinuation(undefined);
+  }
+
+  function canMark(row: Row, asOf: string) {
+    return marks.current?.canMark(markFor(row, asOf)) ?? true;
   }
 
   const reconcile = useEffectEvent(async ({ signal }: AbortController) => {
@@ -550,7 +563,7 @@ export function FeedClient({
           )
             ready.push({
               card: retained,
-              asOf: old.asOf,
+              asOf: old.asOf && canMark(old, old.asOf) ? old.asOf : undefined,
               markId: old.markId ?? old.card.id,
               unseen: changes(retained).some((id) => unseen.includes(id)),
             });
@@ -560,7 +573,10 @@ export function FeedClient({
       }
     }
 
-    for (const { card, unseen } of results.flatMap((batch) => batch ?? [])) {
+    for (const { card, unseen, markId, asOf } of results.flatMap(
+      (batch) =>
+        batch?.items.map((item) => ({ ...item, asOf: batch.asOf })) ?? [],
+    )) {
       if (!allowed(card)) continue;
       const aliases = card.requested_ids ?? [card.id];
       const old =
@@ -576,13 +592,40 @@ export function FeedClient({
         card,
         unseen: changes(card).some((id) => unseen.includes(id)),
       };
-      const position = [page, old, held.get(card.id)].find(
-        (candidate) => candidate?.asOf && version(candidate) === version(row),
+      const heldRow = held.get(card.id);
+      const position = [page, old, heldRow].find(
+        (candidate) =>
+          candidate?.asOf &&
+          version({ card: candidate.card }) === version(row) &&
+          canMark(candidate, candidate.asOf),
       );
       if (page && version(page) !== version(row)) stalePosition = true;
-      if (old || page || held.has(card.id))
-        place({ ...row, asOf: position?.asOf }, old, unseen);
-      else if (!row.unseen && view.earlier) earlier.push(card);
+      const needsPosition = [old, heldRow].some(
+        (candidate) =>
+          candidate?.unseen &&
+          (!candidate.asOf || !canMark(candidate, candidate.asOf)),
+      );
+      if (old || page || heldRow) {
+        const fresh = needsPosition && markId && asOf;
+        if (
+          needsPosition &&
+          !position &&
+          !fresh &&
+          old &&
+          version({ card: old.card }) === version(row)
+        )
+          ready.push(row);
+        else
+          place(
+            {
+              ...row,
+              asOf: position?.asOf ?? (fresh || undefined),
+              markId: position?.markId ?? (fresh ? markId : undefined),
+            },
+            old,
+            unseen,
+          );
+      } else if (!row.unseen && view.earlier) earlier.push(card);
     }
     for (const id of requested) {
       if (latest.delete(id)) stalePosition = true;
@@ -660,16 +703,6 @@ export function FeedClient({
     [data],
   );
 
-  const marks = useFeedMarks(
-    webBase,
-    scope.namespace,
-    viewerId,
-    Boolean(data.asOf),
-    () => {
-      router.refresh();
-    },
-  );
-
   function settle(key: string, ok: boolean) {
     if (ok) acknowledged.current.add(key);
     else {
@@ -692,12 +725,13 @@ export function FeedClient({
     if (!applied || !row?.asOf || !unseen(row)) return;
     const key = version(row);
     const sender = marks.current;
-    const write = sender?.enqueue(key, markFor(row, row.asOf));
-    if (!write) return;
+    const input = markFor(row, row.asOf);
+    if (!sender?.canMark(input)) return;
+    const write = sender.enqueue(key, input);
     setOptimistic((before) => new Set([...before, key]));
     setReceipt(undefined);
-    void write.then((ok) => {
-      if (marks.current === sender) settle(key, ok);
+    void write.then((result) => {
+      if (marks.current === sender) settle(key, result === true);
     });
   }
 
@@ -722,7 +756,7 @@ export function FeedClient({
         : [],
     );
     const { agent, person, kind, space } = scope;
-    const ok = await sender.enqueue(
+    const result = await sender.enqueue(
       "all",
       {
         space,
@@ -745,6 +779,7 @@ export function FeedClient({
         : undefined,
     );
     if (marks.current !== sender) return;
+    const ok = result === true;
     refreshRequest.current?.abort();
     cancelLoad();
     draw((before) =>
@@ -797,7 +832,7 @@ export function FeedClient({
         );
       const old = displayed.get(card.id);
       return (
-        !old || !old.asOf || version(old) !== version({ card, unseen: true })
+        !old || !old.asOf || version({ card: old.card }) !== version({ card })
       );
     };
     async function historyItems(items: FeedCard[]) {
@@ -812,7 +847,7 @@ export function FeedClient({
       );
       if (batches.some((batch) => !batch)) throw new Error("Feed read failed");
       return batches.flatMap((batch) =>
-        (batch ?? []).flatMap(({ card, unseen }) =>
+        (batch?.items ?? []).flatMap(({ card, unseen }) =>
           newCard(card) && !changes(card).some((id) => unseen.includes(id))
             ? [card]
             : [],

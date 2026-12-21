@@ -1,12 +1,13 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import type { SeenMark } from "../../api/catch-up";
-import type { RetainedCard } from "./feed-data";
+import type { RetainedRead } from "./feed-data";
 
 type Mark = {
   space?: string;
   mark: Extract<SeenMark, { kind: "card" | "all" }>;
 };
+type MarkResult = boolean | "stale_position";
 type Followup = {
   queries: string[];
   candidates: { key: string; input: Mark; ids: string[] }[];
@@ -16,10 +17,10 @@ type Delivery = {
   key: string;
   input: Mark;
   followup?: Followup;
-  resolve: (ok: boolean) => void;
-  result: Promise<boolean>;
+  resolve: (result: MarkResult) => void;
+  result: Promise<MarkResult>;
 };
-type BatchAnswer = { results: boolean[]; unattempted: number[] };
+type BatchAnswer = { results: MarkResult[]; unattempted: number[] };
 
 const outboxes = new Map<string, ReturnType<typeof outbox>>();
 // Leave room for other keepalive writes from the same document.
@@ -36,7 +37,7 @@ export function readCardStates(
       for (let attempt = 0; attempt < 2 && !signal?.aborted; attempt++) {
         try {
           const response = await fetch(`${base}/web/feed?${query}`, { signal });
-          if (response.ok) return (await response.json()) as RetainedCard[];
+          if (response.ok) return (await response.json()) as RetainedRead;
         } catch {
           // A refresh can supersede this read while its response is in flight.
         }
@@ -64,17 +65,25 @@ function body(namespace: string, first: Delivery, batch: Delivery[]) {
   };
 }
 
+function positionKey({ mark }: Mark) {
+  // A read position carries separate stored coverage for Mark all and each card.
+  return JSON.stringify([mark.as_of, mark.kind === "card" ? mark.card : null]);
+}
+
 function outbox(base: string, namespace: string, storageKey: string) {
   const pending = new Map<string, Delivery>();
   const active = new Set<Delivery>();
   const sentOnExit = new Set<string>();
+  const rejectedPositions = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let leaving = true;
 
   function add(key: string, input: Mark, followup?: Followup) {
+    if (rejectedPositions.has(positionKey(input)))
+      return Promise.resolve<MarkResult>("stale_position");
     const existing = pending.get(key);
     if (existing) return existing.result;
-    const { promise: result, resolve } = Promise.withResolvers<boolean>();
+    const { promise: result, resolve } = Promise.withResolvers<MarkResult>();
     pending.set(key, { key, input, followup, resolve, result });
     return result;
   }
@@ -133,9 +142,11 @@ function outbox(base: string, namespace: string, storageKey: string) {
           keepalive,
         });
         if (response.status === 503 && leaving) return;
+        if (response.status === 422)
+          return { results: ["stale_position"], unattempted: [] };
         if (!response.ok) return { results: [], unattempted: [] };
         if (single) return { results: [true], unattempted: [] };
-        const answer = (await response.json()) as boolean[] | BatchAnswer;
+        const answer = (await response.json()) as MarkResult[] | BatchAnswer;
         return Array.isArray(answer)
           ? { results: answer, unattempted: [] }
           : answer;
@@ -153,7 +164,9 @@ function outbox(base: string, namespace: string, storageKey: string) {
     active.delete(entry);
     if (leaving && states.some((batch) => !batch)) return;
     const unseen = new Set(
-      states.flatMap((batch) => (batch ?? []).flatMap(({ unseen }) => unseen)),
+      states.flatMap(
+        (batch) => batch?.items.flatMap(({ unseen }) => unseen) ?? [],
+      ),
     );
     pending.delete(entry.key);
     const later = [...pending.values()];
@@ -169,7 +182,11 @@ function outbox(base: string, namespace: string, storageKey: string) {
     save();
     drain();
     const written = await Promise.all(writes);
-    entry.resolve(states.every(Boolean) && written.every(Boolean));
+    entry.resolve(
+      written.includes("stale_position")
+        ? "stale_position"
+        : states.every(Boolean) && written.every((result) => result === true),
+    );
   }
 
   function drain() {
@@ -177,11 +194,19 @@ function outbox(base: string, namespace: string, storageKey: string) {
     timer = undefined;
     if (!leaving && active.size) return;
     const groups = new Map<string, Delivery[]>();
-    const head = pending.values().next().value;
     for (const entry of pending.values()) {
+      if (
+        !active.has(entry) &&
+        rejectedPositions.has(positionKey(entry.input))
+      ) {
+        pending.delete(entry.key);
+        entry.resolve("stale_position");
+        save();
+        continue;
+      }
       const { as_of, kind } = entry.input.mark;
       if (kind === "all") {
-        if (active.size || entry !== head) break;
+        if (active.size || entry !== pending.values().next().value) break;
         if (entry.followup?.applied) {
           if (!leaving) void reconcile(entry, entry.followup);
           return;
@@ -209,12 +234,15 @@ function outbox(base: string, namespace: string, storageKey: string) {
           active.delete(entry);
           if ((!answer && leaving) || answer?.unattempted.includes(index))
             continue;
-          if (answer?.results[index] && entry.followup) {
+          const result = answer?.results[index] ?? false;
+          if (result === "stale_position")
+            rejectedPositions.add(positionKey(entry.input));
+          if (result === true && entry.followup) {
             entry.followup.applied = true;
             continue;
           }
           pending.delete(entry.key);
-          entry.resolve(answer?.results[index] === true);
+          entry.resolve(result);
         }
         save();
         drain();
@@ -224,6 +252,9 @@ function outbox(base: string, namespace: string, storageKey: string) {
   }
 
   return {
+    canMark(input: Mark) {
+      return !rejectedPositions.has(positionKey(input));
+    },
     outstanding() {
       return [...pending.values()].map(({ result }) => result);
     },

@@ -37,17 +37,27 @@ const batch = z.strictObject({
     .max(100),
 });
 
+function stalePosition(error: unknown) {
+  return (
+    error instanceof WebApiError &&
+    error.status === 422 &&
+    error.code === "validation.failed" &&
+    error.fieldErrors?.some(({ field }) => field === "as_of")
+  );
+}
+
 async function write(
   input: z.output<typeof seenMarkRequest>,
   deadline: number,
   started = Date.now(),
 ) {
+  const idempotencyKey = newIdempotencyKey();
   for (let attempt = 0; attempt < 2; attempt++) {
     const remaining = deadline - (attempt === 0 ? started : Date.now());
     if (remaining < 2000) break;
     try {
       const options = {
-        idempotencyKey: newIdempotencyKey(),
+        idempotencyKey,
         timeoutMs: Math.min(12_000, remaining),
       };
       return "space" in input
@@ -91,7 +101,7 @@ export async function POST(request: Request): Promise<Response> {
         })),
       );
       if (marks.length > 100) return emptyResponse(400);
-      const results: boolean[] = [];
+      const results: (boolean | "stale_position")[] = [];
       while (results.length < marks.length) {
         const started = Date.now();
         if (deadline - started < 2000) break;
@@ -99,7 +109,15 @@ export async function POST(request: Request): Promise<Response> {
         const outcomes = await Promise.allSettled(
           group.map((mark) => write(mark, deadline, started)),
         );
-        results.push(...outcomes.map(({ status }) => status === "fulfilled"));
+        for (const outcome of outcomes) {
+          results.push(
+            outcome.status === "fulfilled"
+              ? true
+              : stalePosition(outcome.reason)
+                ? "stale_position"
+                : false,
+          );
+        }
       }
       const unattempted = marks
         .slice(results.length)
@@ -115,6 +133,7 @@ export async function POST(request: Request): Promise<Response> {
       headers: privateHeaders,
     });
   } catch (error) {
+    if (stalePosition(error)) return emptyResponse(422);
     if (error instanceof WebApiError && error.status === 503)
       return emptyResponse(503);
     return readFailure(error);

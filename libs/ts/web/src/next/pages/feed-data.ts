@@ -51,7 +51,8 @@ export type FeedPage = {
   cursor: string | null;
   asOf?: string;
 };
-export type RetainedCard = { card: FeedCard; unseen: string[] };
+type RetainedCard = { card: FeedCard; unseen: string[]; markId?: string };
+export type RetainedRead = { items: RetainedCard[]; asOf?: string };
 
 export function feedQuery(
   search: Search,
@@ -80,7 +81,7 @@ export async function readRetained(
   scope: FeedScope,
   cards: string[],
   seen: boolean,
-): Promise<RetainedCard[]> {
+): Promise<RetainedRead> {
   const [page, states] = await Promise.all([
     call(listFeed, { ...scope, cards, limit: cards.length }),
     seen
@@ -94,16 +95,27 @@ export async function readRetained(
   const unseen = new Map(
     states?.items.map(({ id, unseen_changes }) => [id, unseen_changes]),
   );
-  return page.items.flatMap((card) => {
+  const items = page.items.flatMap((card) => {
     const ids = card.requested_ids ?? [card.id];
     if (seen && !ids.some((id) => unseen.has(id))) return [];
-    return [{ card, unseen: ids.flatMap((id) => unseen.get(id) ?? []) }];
+    const displayed = new Set(card.lines.flatMap((line) => line.changes));
+    // Card states are unfiltered, so their mark must cover only displayed changes.
+    const markId = ids.find((id) => {
+      const covered = unseen.get(id);
+      return (
+        covered?.length && covered.every((change) => displayed.has(change))
+      );
+    });
+    return [
+      { card, unseen: ids.flatMap((id) => unseen.get(id) ?? []), markId },
+    ];
   });
+  return { items, asOf: states?.as_of };
 }
 
 async function seenItems(scope: FeedScope, items: FeedCard[]) {
   if (!items.length) return items;
-  const states = await readRetained(
+  const { items: states } = await readRetained(
     scope,
     items.map(({ id }) => id),
     true,
