@@ -557,6 +557,16 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
     tasks::space_member(&server, &person, Method::POST, "viewer").await;
     let viewer = authorize_for(&server, &bob, "Viewer agent").await;
     let parent = tasks::create(&server, &agent, SPACE, "Planning work").await;
+    assert_eq!(
+        call_error(
+            &server,
+            &viewer,
+            "create_task",
+            json!({"space_id":server.space_id(),"title":"Viewer child","parent":parent["task_id"]}),
+        )
+        .await["code"],
+        "access.role_not_allowed"
+    );
     let task = call(
         &server,
         &agent,
