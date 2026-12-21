@@ -22,6 +22,7 @@ mod goals;
 mod idempotency;
 mod knowledge;
 mod namespaces;
+mod nullable;
 mod openapi;
 mod pagination;
 mod person_requests;

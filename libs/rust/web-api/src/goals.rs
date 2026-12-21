@@ -1,6 +1,8 @@
+pub(crate) mod writes;
+
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::get;
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
     CallTarget, Goal, GoalCheckKind, GoalDirection, GoalPage, GoalQuery, GoalRead, NewGoal,
@@ -27,10 +29,22 @@ const GOAL_BODY_LIMIT: usize = 1_048_576;
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates",
+            patch(writes::gates::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop",
+            post(writes::drop::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen",
+            post(writes::reopen::<S>),
+        )
         .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}",
-            get(read::<S>),
+            get(read::<S>).patch(writes::change::<S>),
         )
 }
 

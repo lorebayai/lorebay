@@ -254,7 +254,7 @@ where
 mod request_relay;
 pub(crate) use request_relay::RequestRelayRepository;
 mod goal;
-pub(crate) use goal::{GoalPageQuery, GoalRepository};
+pub(crate) use goal::{GoalPageQuery, GoalRepository, goal_rank};
 
 mod goal_check;
 pub(crate) use goal_check::GoalCheckRepository;

@@ -1134,6 +1134,9 @@ pub async fn authorize_repeat(
                     reach_space(handle, caller, slug).await?;
                     return Ok(());
                 }
+                RepeatAccess::GoalOwner => {
+                    return super::goals::authorize_owner_repeat(handle, caller, target).await;
+                }
                 RepeatAccess::Pin => {
                     let CallTarget::Space(space) = target else {
                         return Err(SpaceAccessError::NotFound.into());
@@ -1509,6 +1512,7 @@ pub async fn create_space_for_agent(
 
 enum RepeatAccess {
     Export,
+    GoalOwner,
     PersonalContext(super::personal_context::PersonalContextAction),
     Pin,
     Reach,
@@ -1546,6 +1550,11 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
+        WriteOperation::ChangeGoal
+        | WriteOperation::ChangeGoalGates
+        | WriteOperation::DropGoal
+        | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
+        WriteOperation::ChangeGoalHealth => Ok(RepeatAccess::Roles(WRITE_ROLES)),
         AddPin | MovePin | RemovePin => {
             caller.person()?;
             Ok(RepeatAccess::Pin)

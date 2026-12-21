@@ -208,6 +208,8 @@ impl SpaceAccessError {
             Self::AgentDisconnected { .. } => (self.code(), 403, "Agent membership refused", 3),
             Self::AgentJoinWaiting { .. } => (self.code(), 403, "Agent membership refused", 5),
             Self::Archived { .. } => (self.code(), 409, "Space archived", 1),
+            Self::GoalPersonRequired { .. } => (self.code(), 403, "Person required", 1),
+            Self::GoalEditOwnerRequired { .. } => (self.code(), 403, "Role not allowed", 1),
             Self::GoalOwnerRequired => (self.code(), 409, "Goal owner required", 1),
             Self::Held { reason, .. } => return Some(held_problem(reason, self.to_string())),
             Self::NotFound | Self::Tenant(crate::TenantError::NotFound) => {
@@ -512,6 +514,33 @@ impl crate::GoalError {
             Self::NotFound | Self::Tenant(TenantError::NotFound) => {
                 refusal("not_found.generic", 404, "Not found", 4, self.to_string())
             }
+            Self::DropPreview { preview, .. } => {
+                let detail = self.to_string();
+                let mut problem = lorebay_http::validation_failed(vec![
+                    InvalidField::builder()
+                        .field("confirm")
+                        .code("required")
+                        .detail(detail.clone())
+                        .build(),
+                ]);
+                problem.detail = detail;
+                problem.preview = Some(preview.iter().cloned().map(PreviewItem::Line).collect());
+                problem
+            }
+            Self::StateInvalid(_) => refusal(
+                "goal.state_invalid",
+                409,
+                "Goal state invalid",
+                1,
+                self.to_string(),
+            ),
+            Self::VersionChanged { .. } => refusal(
+                "goal.version_changed",
+                409,
+                "Goal version changed",
+                1,
+                self.to_string(),
+            ),
             Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
                 InvalidField::builder()
                     .field(field.clone())

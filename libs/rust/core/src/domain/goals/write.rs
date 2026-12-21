@@ -139,6 +139,22 @@ async fn insert_goal(
                 .map_err(anyhow::Error::from)?
                 + 1),
             health: Set(None),
+            health_rules: Set(None),
+            health_due_at: Set(super::health::derive(
+                super::health::HealthFacts {
+                    state: "active",
+                    deadline: chrono::NaiveDate::parse_from_str(&input.due, "%Y-%m-%d").ok(),
+                    active_since: now.with_timezone(&Utc),
+                    pursued: false,
+                },
+                now.with_timezone(&Utc).date_naive(),
+                now.with_timezone(&Utc),
+            )
+            .due_at
+            .map(|at| at.fixed_offset())),
+            finished_at: Set(None),
+            finished_by_person_id: Set(None),
+            drop_reason: Set(None),
             active_since: Set(now),
             passed_from_person_id: Set(None),
             passed_cause: Set(None),
@@ -165,6 +181,7 @@ async fn insert_terms(
             tenant_id: Set(row.tenant_id),
             goal_id: Set(row.id),
             version: Set(1),
+            title: Set(input.title.clone()),
             outcome: Set(quoted(&input.outcome, caller)),
             constraints: Set(input.constraints.as_deref().map(|s| quoted(s, caller))),
             deadline: Set(Some(input.due.clone())),
@@ -243,7 +260,7 @@ async fn insert_checks(
     Ok(())
 }
 
-fn enum_text(value: impl serde::Serialize) -> Result<String, GoalError> {
+pub(super) fn enum_text(value: impl serde::Serialize) -> Result<String, GoalError> {
     serde_json::to_value(value)
         .map_err(anyhow::Error::from)?
         .as_str()
@@ -251,6 +268,6 @@ fn enum_text(value: impl serde::Serialize) -> Result<String, GoalError> {
         .ok_or_else(|| anyhow::anyhow!("Goal enum must be a string").into())
 }
 
-fn quoted(text: &str, caller: &Caller) -> Value {
+pub(super) fn quoted(text: &str, caller: &Caller) -> Value {
     json!({"parts": [{"quoted": text, "by": caller.person_id()}]})
 }

@@ -837,7 +837,12 @@ pub(super) enum SpaceRequestRelay {
 pub(super) enum SpaceGoal {
     ActiveSince,
     CreatedAt,
+    DropReason,
+    FinishedAt,
+    FinishedByPersonId,
     Health,
+    HealthDueAt,
+    HealthRules,
     Id,
     Kind,
     LinkToken,
@@ -876,6 +881,7 @@ pub(super) enum SpaceGoalTerms {
     Period,
     Table,
     TenantId,
+    Title,
     Version,
 }
 

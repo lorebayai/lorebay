@@ -17,6 +17,8 @@ pub struct Model {
     pub goal_id: Uuid,
     #[sea_orm(unique_key = "space_goal_terms_tenant_id_goal_id_version_key")]
     pub version: i64,
+    #[sea_orm(column_type = "Text")]
+    pub title: String,
     #[sea_orm(column_type = "JsonBinary")]
     pub outcome: Json,
     #[sea_orm(column_type = "JsonBinary", nullable)]

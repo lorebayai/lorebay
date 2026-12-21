@@ -65,6 +65,7 @@ pub enum RunMode {
 /// | 15 | `core.change_quiet_flags` | `QUIET_FLAGS_LEASE` | `lorebay-core` |
 /// | 16 | `core.add_request_reminders` | `REQUEST_REMINDERS_LEASE` | `lorebay-core` |
 /// | 17 | `core.build_exports` | `BUILD_EXPORTS_LEASE` | `lorebay-core` |
+/// | 21 | `core.change_goal_health` | `CHANGE_GOAL_HEALTH_LEASE` | `lorebay-core` |
 /// | 19 | `core.revoke_exports` | `REVOKE_EXPORTS_LEASE` | `lorebay-core` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LeaseKey {

@@ -276,6 +276,11 @@ impl Entitlements for AllowAll {
             | WriteOperation::CreateCliSignIn
             | WriteOperation::AddComment
             | WriteOperation::AddPin
+            | WriteOperation::ChangeGoal
+            | WriteOperation::ChangeGoalGates
+            | WriteOperation::ChangeGoalHealth
+            | WriteOperation::DropGoal
+            | WriteOperation::ReopenGoal
             | WriteOperation::SetGoal
             | WriteOperation::MovePin
             | WriteOperation::RemovePin

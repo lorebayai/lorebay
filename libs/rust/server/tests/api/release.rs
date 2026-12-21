@@ -1832,6 +1832,10 @@ post /v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload web_api publi
 get /v1/namespaces/{namespace}/spaces/{space}/goals web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/goals web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/goals/{goal} web_api public
+patch /v1/namespaces/{namespace}/spaces/{space}/goals/{goal} web_api public
+patch /v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/join web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/join-as-owner web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/join-prompt web_api public

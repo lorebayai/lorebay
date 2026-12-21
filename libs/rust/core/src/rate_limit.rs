@@ -58,6 +58,11 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::CreateCliSignIn
         | WriteOperation::AddComment
         | WriteOperation::AddPin
+        | WriteOperation::ChangeGoal
+        | WriteOperation::ChangeGoalGates
+        | WriteOperation::ChangeGoalHealth
+        | WriteOperation::DropGoal
+        | WriteOperation::ReopenGoal
         | WriteOperation::SetGoal
         | WriteOperation::MovePin
         | WriteOperation::RemovePin
