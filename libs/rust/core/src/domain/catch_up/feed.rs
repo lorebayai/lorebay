@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::feed_query::{FeedAccess, FeedSpace, Selection, feed_spaces};
-use super::feed_render::hydrate;
+use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::space_access::check_caller_namespace;
 use crate::domain::stored::require_stored_id;
@@ -266,8 +266,7 @@ pub async fn list_feed(
             let tx = handle.transaction();
             let tenant = check_caller_namespace(tx, caller, namespace).await?;
             let tenant_id = require_stored_id(&tenant.id)?;
-            let spaces =
-                feed_spaces(handle, state, caller, tenant_id, filters.space.as_deref()).await?;
+            let spaces = feed_spaces(handle, state, caller, tenant_id, &filters).await?;
             // Goals have no readable records yet.
             if filters.goal.is_some() {
                 return Err(FeedError::NotFound);
@@ -291,8 +290,15 @@ pub async fn list_feed(
             };
             let mut selection =
                 Selection::read(&access, &spaces, &filters, boundary, limit + 1).await?;
-            let items = hydrate(&access, &mut selection, &spaces, &filters, limit + 1).await?;
-            finish_page((namespace, space), items, selection.total, limit, &binding)
+            let Hydrated { items, words } =
+                hydrate(&access, &mut selection, &spaces, &filters, limit).await?;
+            let namespace = words.identity(namespace, [tenant_scope(tenant_id)]);
+            let space = space.map(|space| {
+                let scopes = [tenant_scope(tenant_id), space_scope(space.id)];
+                words.identity(space, scopes)
+            });
+            let next = selection.next();
+            finish_page((namespace, space), items, selection.total, next, &binding)
         })
         .await
 }
@@ -349,14 +355,12 @@ async fn check_people_filters(
 
 fn finish_page(
     (namespace, space): (FeedIdentity, Option<FeedIdentity>),
-    mut items: Vec<(FeedKey, FeedCard)>,
+    items: Vec<(FeedKey, FeedCard)>,
     total: usize,
-    limit: usize,
+    next: Option<FeedKey>,
     binding: &CursorBinding,
 ) -> Result<FeedPage, FeedError> {
-    let next = if items.len() > limit {
-        let ((ms, id), _) = items[limit - 1];
-        let next_ms = items[limit].0.0;
+    let next = if let Some((&((ms, id), _), (next_ms, _))) = items.last().zip(next) {
         let second = ms.div_euclid(1000) * 1000;
         let timestamp = if second > next_ms { second } else { ms };
         let at = DateTime::from_timestamp_millis(timestamp)
@@ -380,7 +384,6 @@ fn finish_page(
     let (next_cursor, next_before) = next.map_or((None, None), |(cursor, before)| {
         (Some(cursor), Some(before))
     });
-    items.truncate(limit);
     Ok(FeedPage {
         namespace,
         space,
