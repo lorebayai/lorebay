@@ -503,6 +503,8 @@ async fn initialize_tenant(fixture: &Fixture) {
 
 #[derive(Default)]
 pub struct Gates {
+    pub seen_state: bool,
+    pub hash_key: Option<lorebay_types::HashKey>,
     pub request_kinds: lorebay_core::RequestKinds,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub task_timers: Option<lorebay_core::TaskTimers>,
@@ -1403,14 +1405,18 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         .request_reminder
         .take()
         .unwrap_or_else(|| Duration::from_secs(14_400));
+    let mut surfaces = HashSet::from([
+        lorebay_core::SHORT_LINKS_SURFACE,
+        lorebay_core::COMMENTS_SURFACE,
+        lorebay_core::PINS_SURFACE,
+    ]);
+    if gates.seen_state {
+        surfaces.insert(lorebay_core::SEEN_STATE_SURFACE);
+    }
     LibrarySettings::builder()
         .released(
             lorebay_types::Released::builder()
-                .surfaces(HashSet::from([
-                    lorebay_core::SHORT_LINKS_SURFACE,
-                    lorebay_core::COMMENTS_SURFACE,
-                    lorebay_core::PINS_SURFACE,
-                ]))
+                .surfaces(surfaces)
                 .build(),
         )
         .request_kinds(request_kinds)
@@ -1441,6 +1447,7 @@ fn test_interfaces(database: DatabaseConnection, mut gates: Gates) -> LibraryInt
         .unwrap_or_else(|| Arc::new(lorebay_types::SystemClock));
     let erasure = gates.personal_context_erasure.take();
     let rate_limits = gates.rate_limits.take();
+    let hash_key = gates.hash_key.take();
     let database: Arc<dyn DatabaseTransactions> = Arc::new(Transactions {
         database,
         gates,
@@ -1458,14 +1465,16 @@ fn test_interfaces(database: DatabaseConnection, mut gates: Gates) -> LibraryInt
                 .build()
         };
     }
-    match (erasure, rate_limits) {
+    let mut interfaces = match (erasure, rate_limits) {
         (Some(erasure), Some(rate_limits)) => {
             interfaces!(personal_context_erasure(erasure), rate_limits(rate_limits))
         }
         (Some(erasure), None) => interfaces!(personal_context_erasure(erasure)),
         (None, Some(rate_limits)) => interfaces!(rate_limits(rate_limits)),
         (None, None) => interfaces!(),
-    }
+    };
+    interfaces.hash_key = hash_key;
+    interfaces
 }
 
 struct Migrator;

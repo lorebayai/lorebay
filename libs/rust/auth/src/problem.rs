@@ -99,7 +99,7 @@ impl AuthProblem {
         let host = &state.bases.web[Position::BeforeHost..Position::AfterPort];
         Problem::builder()
             .code(CALLER_BROWSER_ONLY)
-            .detail(format!("This runs only in a browser signed in to {host}."))
+            .detail(lorebay_http::browser_only_detail(host))
             .build()
             .into()
     }

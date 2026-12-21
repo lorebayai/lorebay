@@ -59,15 +59,27 @@ impl CatchUpQuery {
         let mut filters = self.filters()?;
         filters.since = self.one("since")?;
         filters.include_muted = self.one("include_muted")?.unwrap_or_default();
-        if self.fields.contains_key("cards") {
-            filters.cards = Some(self.list("cards")?.into_iter().collect());
-        }
         let position = FeedPosition {
             limit: self.one("limit")?,
             cursor: self.one("cursor")?,
             before: self.one("before")?,
             before_card: self.one("before_card")?,
         };
+        if self.fields.contains_key("cards") {
+            let cards = self.fields.remove("cards").unwrap_or_default();
+            let mut ids = BTreeSet::new();
+            for (index, card) in cards.iter().flat_map(|cards| cards.split(',')).enumerate() {
+                if index == 100 {
+                    return Err(ApiProblem::invalid(
+                        "cards",
+                        "invalid",
+                        "Give at most 100 card IDs.",
+                    ));
+                }
+                ids.insert(card.parse().map_err(|_| malformed())?);
+            }
+            filters.cards = Some(ids);
+        }
         Ok((filters, position))
     }
 
@@ -144,13 +156,6 @@ impl CatchUpQuery {
         let values = self.fields.remove(field).unwrap_or_default();
         let mut list = Vec::new();
         for value in values.iter().flat_map(|value| value.split(',')) {
-            if list.len() == 100 {
-                return Err(ApiProblem::invalid(
-                    field,
-                    "invalid",
-                    "Give at most 100 values.",
-                ));
-            }
             if value.is_empty() {
                 return Err(self.invalid(field));
             }
@@ -230,7 +235,8 @@ pub(crate) async fn list<S: WebApiState>(
 
 pub(crate) fn feed_problem(error: FeedError) -> ApiProblem {
     match error {
-        FeedError::BrowserOnly => ApiProblem::new(CALLER_BROWSER_ONLY, error.to_string()),
+        FeedError::BrowserOnly(detail) => ApiProblem::new(CALLER_BROWSER_ONLY, detail),
+        FeedError::SeenStateUnsupported => lorebay_http::feature_unsupported("seen_state").into(),
         FeedError::PersonOnly(_) => {
             let mut problem = CallerError::PersonRequired.problem();
             problem.detail = error.to_string();

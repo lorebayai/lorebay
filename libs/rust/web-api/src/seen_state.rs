@@ -1,8 +1,6 @@
 use axum::extract::State;
-use axum::http::header::CACHE_CONTROL;
-use axum::response::IntoResponse;
 use axum::{Json, Router, routing::get};
-use lorebay_core::{SeenState, get_since_you_looked};
+use lorebay_core::{SeenState, get_since_you_looked, require_seen_state};
 use lorebay_problem::ProblemDocument;
 
 use crate::extract::{ApiPath, ApiQuery};
@@ -38,11 +36,12 @@ pub(crate) async fn read<S: WebApiState>(
     ApiCaller(caller): ApiCaller,
     ApiPath(namespace): ApiPath<String>,
     ApiQuery(query): ApiQuery<CatchUpQuery>,
-) -> Result<impl IntoResponse, ApiProblem> {
-    let reply = get_since_you_looked(state.library(), &caller, &namespace, query.seen()?)
+) -> Result<Json<SeenState>, ApiProblem> {
+    require_seen_state(state.library(), &caller).map_err(feed_problem)?;
+    get_since_you_looked(state.library(), &caller, &namespace, query.seen()?)
         .await
-        .map_err(feed_problem)?;
-    Ok(([(CACHE_CONTROL, "private, no-store")], Json(reply)))
+        .map(Json)
+        .map_err(feed_problem)
 }
 
 /// Mounts browser seen-state reads under the host's internal API prefix.

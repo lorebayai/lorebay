@@ -40,6 +40,29 @@ async fn activity_release_opens_space_feed_and_keeps_namespace_feed_closed() {
         "validation.failed",
     )
     .await;
+    let cards = vec!["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; 101].join(",");
+    for (suffix, status, code) in [
+        (
+            "&limit=abc",
+            StatusCode::BAD_REQUEST,
+            "validation.malformed",
+        ),
+        ("", StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
+    ] {
+        assert_problem(
+            request(
+                &server,
+                &owner,
+                Method::GET,
+                &format!("{path}?space=field-research&cards={cards}{suffix}"),
+                Value::Null,
+            )
+            .await,
+            status,
+            code,
+        )
+        .await;
+    }
     server.stop().await;
 }
 
@@ -90,14 +113,23 @@ async fn seen_state_is_internal_and_browser_only() {
         "not_found.generic",
     )
     .await;
-    for tokens in [&cli, &agent] {
+    for (tokens, query) in [
+        (&cli, "/v1/namespaces/team/since-you-looked?read=unknown"),
+        (&agent, path),
+    ] {
         let reply = assert_problem(
-            internal_seen(&server, tokens, path).await,
+            internal_seen(&server, tokens, query).await,
             StatusCode::FORBIDDEN,
             "caller.browser_only",
         )
         .await;
         assert!(reply.get("exit_code").is_none());
+        let base = reqwest::Url::parse(&server.api_base()).unwrap();
+        let host = &base[url::Position::BeforeHost..url::Position::AfterPort];
+        assert_eq!(
+            reply["detail"],
+            format!("This runs only in a browser signed in to {host}.")
+        );
     }
     let response = internal_seen(&server, &browser, path).await;
     assert_eq!(response.headers()["cache-control"], "private, no-store");

@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
-use aws_lc_rs::constant_time::verify_slices_are_equal;
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -556,16 +555,8 @@ impl LibraryState {
         self.clock.now().into()
     }
 
-    pub(crate) fn sign_as_of(&self, payload: &str) -> String {
-        self.hash_key.keyed_hash("catch_up_as_of", payload)
-    }
-
-    #[expect(
-        dead_code,
-        reason = "The mark write path consumes the signed position."
-    )]
-    pub(crate) fn verify_as_of(&self, payload: &str, mac: &str) -> bool {
-        verify_slices_are_equal(self.sign_as_of(payload).as_bytes(), mac.as_bytes()).is_ok()
+    pub(crate) fn as_of_key(&self) -> [u8; 32] {
+        self.hash_key.keyed_digest("catch_up_as_of", "v1")
     }
 
     pub fn settings(&self) -> &LibrarySettings {
@@ -1370,6 +1361,10 @@ enum JoinPass {
 }
 
 impl Write<'_> {
+    pub(crate) fn clock_time(&self) -> DateTime<Utc> {
+        self.state.read_time()
+    }
+
     pub(crate) fn clock_millis(&self) -> InterfaceResult<i64> {
         self.state.now_millis()
     }

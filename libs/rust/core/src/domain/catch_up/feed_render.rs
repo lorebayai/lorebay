@@ -94,7 +94,7 @@ pub(super) async fn hydrate(
                 .as_ref()
                 .and_then(|ids| ids.get(&card.id))
             {
-                item.requested_ids.clone_from(ids);
+                item.requested_ids.clone_from(&ids.aliases);
             }
             items.push((key, item));
         }

@@ -336,13 +336,7 @@ pub async fn add_space_member_in(
     }
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let roles = PersonMemberRoles::of(&account, role)?;
-    save_person_member(
-        write.transaction(),
-        existing,
-        (tenant_id, space_id, person_id),
-        roles,
-    )
-    .await?;
+    save_person_member(write, existing, (tenant_id, space_id, person_id), roles).await?;
     write.record(
         WriteOperation::AddMember,
         &caller.tenant_id,
@@ -698,13 +692,15 @@ const READ_ROLES: &[SpaceRole] = &[
 const MANAGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
 pub(super) async fn save_person_member(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     existing: Option<member::Model>,
     (tenant, space, person): (Uuid, Uuid, Uuid),
     roles: PersonMemberRoles,
 ) -> Result<(), SpaceMemberError> {
-    let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
-    let repository = MemberRepository::builder().connection(transaction).build();
+    let now = write.clock_time().fixed_offset();
+    let repository = MemberRepository::builder()
+        .connection(write.transaction())
+        .build();
     if let Some(existing) = existing {
         let mut model = existing.into_active_model();
         model.state = Set("active".to_owned());

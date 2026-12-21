@@ -9,7 +9,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::feed_query::{FeedSpace, Selection, feed_spaces};
+use super::feed_query::{FeedSpace, Selection, feed_access};
 use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::entity::{member, space_person};
@@ -56,8 +56,8 @@ pub struct FeedPosition {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum FeedError {
-    #[error("Open this page in a browser to see what's changed.")]
-    BrowserOnly,
+    #[error("{0}")]
+    BrowserOnly(String),
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -70,6 +70,8 @@ pub enum FeedError {
     NotFound,
     #[error("lorebay feed runs only as a person. Ask {0} to run it from their own CLI sign-in.")]
     PersonOnly(String),
+    #[error("Seen state is unavailable here.")]
+    SeenStateUnsupported,
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
     #[error(transparent)]
@@ -290,8 +292,15 @@ pub async fn list_feed(
     let page = position.page(caller, "feed", &filters, 25)?;
     state
         .run_server_read(async |handle| {
-            let (access, namespace, spaces) =
-                feed_spaces(handle, state, caller, namespace, (&filters, LIST_FEED)).await?;
+            let (access, namespace) = feed_access(
+                handle,
+                state,
+                caller,
+                namespace,
+                (filters.space.as_deref(), LIST_FEED),
+            )
+            .await?;
+            let spaces = access.spaces(&filters, LIST_FEED, None).await?;
             let space = filters
                 .space
                 .as_ref()

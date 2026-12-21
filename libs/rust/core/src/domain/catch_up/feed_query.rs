@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::feed::{FeedError, FeedFilters, FeedIdentity, FeedKey, LIST_FEED, check_people_filters};
 use super::grouping::LIVE_INSTANCE;
 use crate::domain::space_access::{
-    READ_ROLES, check_caller_namespace, check_space, read_operation_allowed,
+    check_caller_namespace, read_operation_allowed, role_in_space, tenant_space,
 };
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
@@ -24,7 +24,6 @@ use crate::entity::{
     space_knowledge as knowledge, space_knowledge_version as version, space_person as person,
     space_person_request as request, space_task as task, space_task_result as result,
 };
-use crate::operation::OperationAccess;
 use crate::repository::{current_identity_query, reader_active_spaces};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle,
@@ -60,106 +59,136 @@ async fn check_feed_policy(
     Ok(())
 }
 
-pub(super) async fn feed_spaces<'a>(
+pub(super) async fn feed_access<'a>(
     handle: OperationHandle<'a>,
     state: &'a LibraryState,
     caller: &'a Caller,
     namespace: &str,
-    (filters, operation): (&FeedFilters, &'static str),
-) -> Result<(FeedAccess<'a>, FeedIdentity, Vec<FeedSpace>), FeedError> {
+    (reference, operation): (Option<&str>, &'static str),
+) -> Result<(FeedAccess<'a>, FeedIdentity), FeedError> {
     let tx = handle.transaction();
-    if filters.space.is_none() {
-        check_feed_policy(tx, state, caller, CallTarget::None, operation).await?;
-    }
+    let target = reference.map_or(CallTarget::None, CallTarget::Space);
+    check_feed_policy(tx, state, caller, target, operation).await?;
     let namespace = check_caller_namespace(tx, caller, namespace).await?;
     let tenant = require_stored_id(&namespace.id)?;
-    let access = FeedAccess {
-        tx,
-        state,
-        caller,
-        tenant,
-    };
-    let spaces = readable_spaces(handle, &access, filters, operation).await?;
-    if filters.goal.is_some() {
-        return Err(FeedError::NotFound);
-    }
-    check_people_filters(tx, tenant, &spaces, filters).await?;
     Ok((
-        access,
+        FeedAccess {
+            tx,
+            state,
+            caller,
+            tenant,
+        },
         FeedIdentity {
             id: tenant,
             slug: namespace.slug,
             name: namespace.name,
         },
-        spaces,
     ))
 }
 
-async fn readable_spaces(
-    handle: OperationHandle<'_>,
-    &FeedAccess {
-        tx,
-        state,
-        caller,
-        tenant,
-    }: &FeedAccess<'_>,
-    filters: &FeedFilters,
-    operation: &'static str,
-) -> Result<Vec<FeedSpace>, FeedError> {
-    let reference = filters.space.as_deref();
-    let explicit = reference.is_some();
-    let reader = require_stored_id(caller.person_id())?;
-    let identity = current_identity_query()
-        .column(space::Column::LinkToken)
-        .filter(space::Column::TenantId.eq(tenant));
-    let query = if let Some(reference) = reference {
-        let authorized =
-            check_space(OperationAccess::Read(handle), caller, reference, READ_ROLES).await?;
-        let id = authorized.space.id;
-        check_feed_policy(
-            tx,
-            state,
-            caller,
-            CallTarget::Space(&id.to_string()),
-            operation,
-        )
-        .await?;
-        identity.filter(space::Column::Id.eq(id))
-    } else {
-        identity.filter(space::Column::Id.in_subquery(reader_active_spaces(reader)))
-    };
-    let mut spaces = Vec::new();
-    for (id, name, slug, token, joined_at) in query
-        .expr_as(membership_join_time(reader, tenant, operation), "joined_at")
-        .into_tuple::<(Uuid, String, String, String, Option<DateTimeWithTimeZone>)>()
-        .all(tx)
-        .await?
-    {
-        let space_id = id.to_string();
-        let target = CallTarget::Space(&space_id);
-        if !read_operation_allowed(tx, state, caller, target, "get_space").await? {
-            if explicit {
+type SpaceCandidate = (Uuid, String, String, String, Option<DateTimeWithTimeZone>);
+
+impl FeedAccess<'_> {
+    pub async fn spaces(
+        &self,
+        filters: &FeedFilters,
+        operation: &'static str,
+        ids: Option<&HashSet<Uuid>>,
+    ) -> Result<Vec<FeedSpace>, FeedError> {
+        let explicit = filters.space.is_some();
+        let selection = if let Some(reference) = filters.space.as_deref() {
+            let (space, _) = tenant_space(self.tx, self.caller, reference).await?;
+            space::Column::Id.eq(space.id)
+        } else {
+            self.membership_filter()?
+        };
+        let mut condition = Cond::all().add(selection);
+        if let Some(ids) = ids {
+            condition = condition.add(space::Column::Id.is_in(ids.iter().copied()));
+        }
+        let mut spaces = Vec::new();
+        for row in self.space_candidates(operation, condition, None).await? {
+            if explicit
+                && role_in_space(self.tx, self.caller, &row.0.to_string())
+                    .await?
+                    .is_none()
+            {
                 return Err(FeedError::NotFound);
             }
-            continue;
+            if let Some(space) = self.readable_space(row, filters, operation).await? {
+                spaces.push(space);
+            }
         }
-        if !explicit && !read_operation_allowed(tx, state, caller, target, operation).await? {
-            continue;
+        if (explicit && spaces.is_empty()) || ids.is_some_and(|ids| ids.len() != spaces.len()) {
+            return Err(FeedError::NotFound);
+        }
+        if filters.goal.is_some() {
+            return Err(FeedError::NotFound);
+        }
+        check_people_filters(self.tx, self.tenant, &spaces, filters).await?;
+        Ok(spaces)
+    }
+
+    pub fn membership_filter(&self) -> Result<Expr, DbErr> {
+        let reader = require_stored_id(self.caller.person_id())?;
+        let mut memberships = reader_active_spaces(reader);
+        memberships.and_where(member::Column::TenantId.eq(self.tenant));
+        Ok(space::Column::Id.in_subquery(memberships))
+    }
+
+    pub async fn space_candidates(
+        &self,
+        operation: &str,
+        condition: Cond,
+        limit: Option<u64>,
+    ) -> Result<Vec<SpaceCandidate>, DbErr> {
+        let reader = require_stored_id(self.caller.person_id())?;
+        current_identity_query()
+            .column(space::Column::LinkToken)
+            .filter(space::Column::TenantId.eq(self.tenant))
+            .filter(Expr::not_exists(non_removal_tombstones(
+                ScopeKind::Tenant,
+                Expr::val(self.tenant),
+            )))
+            .filter(Expr::not_exists(non_removal_tombstones(
+                ScopeKind::Space,
+                col(space::Column::Id),
+            )))
+            .filter(condition)
+            .expr_as(
+                membership_join_time(reader, self.tenant, operation),
+                "joined_at",
+            )
+            .order_by_desc(space::Column::Id)
+            .limit(limit)
+            .into_tuple()
+            .all(self.tx)
+            .await
+    }
+
+    pub async fn readable_space(
+        &self,
+        (id, name, slug, token, joined_at): SpaceCandidate,
+        filters: &FeedFilters,
+        operation: &'static str,
+    ) -> Result<Option<FeedSpace>, FeedError> {
+        let space_id = id.to_string();
+        let target = CallTarget::Space(&space_id);
+        let allowed = async |operation| {
+            read_operation_allowed(self.tx, self.state, self.caller, target, operation).await
+        };
+        if !allowed("get_space").await? || (filters.space.is_none() && !allowed(operation).await?) {
+            return Ok(None);
         }
         let includes = |kind: &str| filters.kinds.is_empty() || filters.kinds.contains(kind);
-        let members = includes("people_and_live_views")
-            && read_operation_allowed(tx, state, caller, target, "list_members").await?;
-        let history = includes("knowledge")
-            && read_operation_allowed(tx, state, caller, target, "get_knowledge_history").await?;
-        spaces.push(FeedSpace {
+        Ok(Some(FeedSpace {
             identity: FeedIdentity { id, slug, name },
             token,
-            members,
-            history,
+            members: includes("people_and_live_views") && allowed("list_members").await?,
+            history: includes("knowledge") && allowed("get_knowledge_history").await?,
             joined_at,
-        });
+        }))
     }
-    Ok(spaces)
 }
 
 fn membership_join_time(reader: Uuid, tenant: Uuid, operation: &str) -> Expr {
@@ -177,7 +206,7 @@ fn membership_join_time(reader: Uuid, tenant: Uuid, operation: &str) -> Expr {
 
 pub(super) struct Selection {
     pub total: usize,
-    pub requested: Option<HashMap<Uuid, Vec<Uuid>>>,
+    pub requested: Option<HashMap<Uuid, RequestedCard>>,
     heap: BinaryHeap<(FeedKey, usize)>,
     spaces: Vec<IntoIter<FeedKey>>,
 }
@@ -235,29 +264,58 @@ impl Iterator for Selection {
     }
 }
 
+pub(super) struct RequestedCard {
+    pub space: Uuid,
+    pub aliases: Vec<Uuid>,
+}
+
 pub(super) async fn requested_cards(
     tx: &DatabaseTransaction,
     tenant: Uuid,
     filters: &FeedFilters,
-) -> Result<Option<HashMap<Uuid, Vec<Uuid>>>, DbErr> {
+) -> Result<Option<HashMap<Uuid, RequestedCard>>, DbErr> {
     let Some(ids) = filters.cards.as_ref() else {
         return Ok(None);
     };
-    let mut requested = HashMap::<_, Vec<_>>::new();
-    for (id, merged) in card::Entity::find()
+    let mut requested = HashMap::new();
+    for (id, merged, space) in card::Entity::find()
         .select_only()
-        .columns([D::Id, D::MergedInto])
+        .columns([D::Id, D::MergedInto, D::SpaceId])
         .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
         .filter(D::TenantId.eq(tenant))
         .filter(D::Id.is_in(ids.iter().copied()))
         .order_by_asc(D::Id)
-        .into_tuple::<(Uuid, Option<Uuid>)>()
+        .into_tuple::<(Uuid, Option<Uuid>, Uuid)>()
         .all(tx)
         .await?
     {
-        requested.entry(merged.unwrap_or(id)).or_default().push(id);
+        requested
+            .entry(merged.unwrap_or(id))
+            .or_insert_with(|| RequestedCard {
+                space,
+                aliases: Vec::new(),
+            })
+            .aliases
+            .push(id);
     }
     Ok(Some(requested))
+}
+
+pub(super) async fn card_aliases(
+    access: &FeedAccess<'_>,
+    space: Uuid,
+    id: Uuid,
+) -> Result<Vec<Uuid>, DbErr> {
+    card::Entity::find()
+        .select_only()
+        .column(D::Id)
+        .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
+        .filter(D::TenantId.eq(access.tenant))
+        .filter(D::SpaceId.eq(space))
+        .filter(D::MergedInto.eq(id))
+        .into_tuple()
+        .all(access.tx)
+        .await
 }
 
 pub(super) fn live_cards(tenant: Uuid) -> Select<card::Entity> {
@@ -335,12 +393,18 @@ async fn rank_space(
     access: &FeedAccess<'_>,
     space: &FeedSpace,
     filters: &FeedFilters,
-    requested: Option<&HashMap<Uuid, Vec<Uuid>>>,
+    requested: Option<&HashMap<Uuid, RequestedCard>>,
     (boundary, limit): (Option<FeedKey>, usize),
 ) -> Result<(usize, Vec<FeedKey>), FeedError> {
     let mut cards = live_cards(access.tenant).filter(D::SpaceId.eq(space.identity.id));
     if let Some(ids) = requested {
-        cards = cards.filter(D::Id.is_in(ids.keys().copied()));
+        cards = cards.filter(
+            D::Id.is_in(
+                ids.iter()
+                    .filter(|(_, card)| card.space == space.identity.id)
+                    .map(|(&id, _)| id),
+            ),
+        );
     }
     if let Some(since) = filters.since {
         cards = cards.filter(D::LastAt.gte(since.fixed_offset()));
@@ -398,7 +462,7 @@ async fn seek_cards(
         .await
 }
 
-pub(super) async fn rank_cards(
+async fn rank_cards(
     access: &FeedAccess<'_>,
     space: &FeedSpace,
     ids: &[Uuid],
@@ -500,7 +564,7 @@ pub(super) fn task_key() -> Expr {
 
 pub(super) fn since_join(person: Uuid, joined_at: DateTime<Utc>) -> Cond {
     Cond::all()
-        .add(C::EventTime.gte(joined_at.fixed_offset()))
+        .add(C::EventTime.gt(joined_at.fixed_offset()))
         .add(
             Cond::any()
                 .add(C::ActorKind.is_null())

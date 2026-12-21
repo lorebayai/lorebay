@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use lorebay_core::{
@@ -29,12 +29,13 @@ use sea_orm::DatabaseTransaction;
 use serde_json::json;
 use uuid::Uuid;
 
+use super::agent_file_stores::support::FixedClock;
 use super::events::harness::{
     EventsDatabase, WAIT, append, event, eventually, on_both_backends, run_job, start_retention_at,
 };
 use super::helpers::{
     Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, org_member, target, wait_for_events,
-    wait_until_after, with_postgres, with_sqlite,
+    with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -1389,6 +1390,7 @@ fn refused_read(
     space_id: Option<Uuid>,
 ) -> lorebay_core::LibraryState {
     fixture.state_with(Gates {
+        seen_state: true,
         caller_policy: Some(Arc::new(RefuseRead {
             operation,
             space_id: space_id.map(|id| id.to_string()),
@@ -1480,8 +1482,12 @@ async fn assert_seen_request_policy(
         bars: None,
     };
     let kinds = BTreeSet::from(["answers".into()]);
+    let state = fixture.state_with(Gates {
+        seen_state: true,
+        ..Gates::default()
+    });
     assert!(
-        read_seen(&fixture.state, &fixture.person, counts(kinds.clone())).await["total"]
+        read_seen(&state, &fixture.person, counts(kinds.clone())).await["total"]
             .as_u64()
             .unwrap()
             > 0
@@ -1616,25 +1622,32 @@ async fn seen_reads_agree_on_visible_changes_and_card_aliases() {
 }
 
 async fn check_seen_reads(fixture: &Fixture) {
+    assert_seen_entry_checks(fixture).await;
     let (task, events) = seed_purge_events(fixture).await;
     let [first, bridge, tail, old, note] = seed_seen_cards(fixture, &events).await;
-    let read = async |query| read_seen(&fixture.state, &fixture.person, query).await;
+    let state = seen_at(fixture, note.occurred_at);
+    let read = async |query| read_seen(&state, &fixture.person, query).await;
     assert_seen_page(read, [&note, &first, &tail]).await;
     let states = read(SeenRead::CardStates {
         cards: vec![tail.id, old.id],
         mutes: SeenMutes::Apply,
     })
     .await;
-    assert!(states["items"].as_array().unwrap().contains(
+    let items = states["items"].as_array().unwrap();
+    assert!(items.contains(
         &json!({"id": tail.id, "unseen": true, "unseen_changes": [tail.id, bridge.id, first.id]})
     ));
-    assert!(
-        states["items"]
-            .as_array()
-            .unwrap()
-            .contains(&json!({"id": old.id, "unseen": false, "unseen_changes": []}))
-    );
+    assert!(items.contains(&json!({"id": old.id, "unseen": false, "unseen_changes": []})));
+    let claims = seen_claims(&states["as_of"]);
+    let spans = claims["cards"].as_array().unwrap();
+    for span in [
+        json!([old.id, old.occurred_at, old.occurred_at]),
+        json!([tail.id, first.occurred_at, tail.occurred_at]),
+    ] {
+        assert!(spans.contains(&span));
+    }
     assert_seen_objects(read, task.task_id.expose(), &note).await;
+    assert_counts_space_filters(fixture, &state).await;
 
     let denied = refused_read(fixture, "get_task", note.refs.space_id);
     let counts = read_seen(&denied, &fixture.person, space_counts()).await;
@@ -1649,12 +1662,38 @@ async fn check_seen_reads(fixture: &Fixture) {
     )
     .await;
     assert_eq!(states["items"], json!([]));
-    check_seen_tombstones(fixture, &task, &note).await;
+    check_seen_tombstones(fixture, &state, &task, &note).await;
+}
+
+async fn assert_seen_entry_checks(fixture: &Fixture) {
+    let caller = browser_caller(&fixture.person);
+    assert!(matches!(
+        get_since_you_looked(&fixture.state, &caller, "team", space_counts()).await,
+        Err(FeedError::SeenStateUnsupported)
+    ));
+    let denied = refused_read(fixture, "get_since_you_looked", None);
+    assert!(matches!(
+        get_since_you_looked(&denied, &caller, "missing-namespace", space_counts()).await,
+        Err(FeedError::Caller(lorebay_core::CallerError::Refused(_)))
+    ));
+    let denied = refused_read(fixture, "list_feed", None);
+    assert!(matches!(
+        list_feed(
+            &denied,
+            &caller,
+            "missing-namespace",
+            FeedFilters {
+                space: Some(SPACE.into()),
+                ..Default::default()
+            },
+            FeedPosition::default()
+        )
+        .await,
+        Err(FeedError::Caller(lorebay_core::CallerError::Refused(_)))
+    ));
 }
 
 async fn seed_seen_cards(fixture: &Fixture, events: &[Event]) -> [Event; 5] {
-    use chrono::Timelike;
-
     let result = events
         .iter()
         .find(|event| event.kind == "task.finished")
@@ -1663,24 +1702,27 @@ async fn seed_seen_cards(fixture: &Fixture, events: &[Event]) -> [Event; 5] {
         .iter()
         .find(|event| event.kind == "knowledge.written")
         .unwrap();
-    let start = (Utc::now() + TimeDelta::seconds(1))
+    let old_at = (Utc::now() + TimeDelta::seconds(1))
         .with_nanosecond(123_456_000)
         .unwrap();
-    let [first, bridge, tail, old] = [0, 20, 40, -15 * 24 * 60]
-        .map(|minutes| feed_event(result, start + TimeDelta::minutes(minutes)));
+    let old = feed_event(result, old_at);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let handler = consumer.after_commit().unwrap();
+    apply_batch(&fixture.runtime, handler, from_ref(&old))
+        .await
+        .unwrap();
+    assert_aged_card(fixture, &old).await;
+
+    let start = old_at + TimeDelta::days(15);
+    let [first, bridge, tail] =
+        [0, 20, 40].map(|minutes| feed_event(result, start + TimeDelta::minutes(minutes)));
     let mut note = feed_event(knowledge, start + TimeDelta::minutes(45));
     let mut own = feed_event(result, start + TimeDelta::minutes(25));
     own.actor = knowledge.actor.clone();
     note.actor = result.actor.clone();
-    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
-    let handler = consumer.after_commit().unwrap();
-    apply_batch(
-        &fixture.runtime,
-        handler,
-        &[first.clone(), tail.clone(), old.clone()],
-    )
-    .await
-    .unwrap();
+    apply_batch(&fixture.runtime, handler, &[first.clone(), tail.clone()])
+        .await
+        .unwrap();
     apply_batch(
         &fixture.runtime,
         handler,
@@ -1692,11 +1734,66 @@ async fn seed_seen_cards(fixture: &Fixture, events: &[Event]) -> [Event; 5] {
     [first, bridge, tail, old, note]
 }
 
+async fn assert_aged_card(fixture: &Fixture, old: &Event) {
+    for (days, unseen) in [(0, true), (15, false)] {
+        let state = seen_at(fixture, old.occurred_at + TimeDelta::days(days));
+        let read = async |query| read_seen(&state, &fixture.person, query).await;
+        let reply = read(SeenRead::CardStates {
+            cards: vec![old.id],
+            mutes: SeenMutes::Apply,
+        })
+        .await;
+        let changes = if unseen { vec![old.id] } else { Vec::new() };
+        assert_eq!(
+            reply["items"],
+            json!([{"id": old.id, "unseen": unseen, "unseen_changes": changes}])
+        );
+        let dots = if unseen {
+            json!([{"id": old.refs.space_id}])
+        } else {
+            json!([])
+        };
+        assert_eq!(read(changed_spaces()).await["items"], dots);
+        let counts = read(space_counts()).await;
+        assert_eq!(counts["total"], usize::from(unseen));
+        assert!(counts["current_goals"].is_null());
+    }
+}
+
+fn seen_key() -> lorebay_types::HashKey {
+    lorebay_types::HashKey::from_hex(&"a".repeat(64)).unwrap()
+}
+
+fn seen_at(fixture: &Fixture, at: DateTime<Utc>) -> LibraryState {
+    fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock(at.into()))),
+        seen_state: true,
+        hash_key: Some(seen_key()),
+        ..Gates::default()
+    })
+}
+
+fn seen_claims(as_of: &serde_json::Value) -> serde_json::Value {
+    use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let mut token = URL_SAFE_NO_PAD.decode(as_of.as_str().unwrap()).unwrap();
+    let nonce_offset = token.len() - AES_256_GCM.nonce_len();
+    let (ciphertext, nonce) = token.split_at_mut(nonce_offset);
+    let nonce = Nonce::try_assume_unique_for_key(nonce).unwrap();
+    let key = seen_key().keyed_digest("catch_up_as_of", "v1");
+    let cipher = RandomizedNonceKey::new(&AES_256_GCM, &key).unwrap();
+    serde_json::from_slice(
+        cipher
+            .open_in_place(nonce, Aad::empty(), ciphertext)
+            .unwrap(),
+    )
+    .unwrap()
+}
+
 async fn assert_seen_page(
     read: impl AsyncFn(SeenRead) -> serde_json::Value,
     [note, first, tail]: [&Event; 3],
 ) {
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     let page = async |cursor| {
         read(SeenRead::UnseenCards {
             filters: FeedFilters::default(),
@@ -1712,12 +1809,9 @@ async fn assert_seen_page(
     assert_eq!(top["muted"], json!({"agents": 0, "goals": 0}));
     let second = page(Some(top["next_cursor"].as_str().unwrap().into())).await;
     assert_eq!(second["items"][0]["id"], json!(first.id));
-    assert_eq!(second["more"], json!([]));
+    assert!(second.get("more").is_none());
     assert!(second["next_cursor"].is_null());
-    let (payload, signature) = second["as_of"].as_str().unwrap().split_once('.').unwrap();
-    assert_eq!(signature.len(), 64);
-    let claims: serde_json::Value =
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+    let claims = seen_claims(&second["as_of"]);
     assert_eq!(claims["v"], 1);
     assert_eq!(claims["read_kind"], "unseen_cards");
     assert_eq!(claims["mutes"], "show");
@@ -1772,8 +1866,48 @@ async fn assert_seen_objects(
     assert!(live["last_looked_at"].is_null());
 }
 
-async fn check_seen_tombstones(fixture: &Fixture, task: &lorebay_core::CreatedTask, note: &Event) {
-    let read = async || read_seen(&fixture.state, &fixture.person, space_counts()).await;
+async fn assert_counts_space_filters(fixture: &Fixture, state: &LibraryState) {
+    fixture
+        .state
+        .run_write(async |write| {
+            let changes = SpaceChanges::new(None, None, Some("operations".into()), None, None)?;
+            change_space(write, &fixture.person, SPACE, changes).await
+        })
+        .await
+        .unwrap();
+    let counts = |spaces| SeenRead::Counts {
+        space: None,
+        spaces,
+        kinds: BTreeSet::new(),
+        bars: None,
+    };
+    let reply = read_seen(
+        state,
+        &fixture.person,
+        counts(vec![SPACE.into(), "operations".into()]),
+    )
+    .await;
+    assert_eq!(reply["total"], 4);
+    assert_eq!(reply["bars"].as_array().unwrap().len(), 1);
+    assert!(matches!(
+        get_since_you_looked(
+            state,
+            &browser_caller(&fixture.person),
+            "team",
+            counts(vec![SPACE.into(), "missing-space".into()])
+        )
+        .await,
+        Err(FeedError::NotFound)
+    ));
+}
+
+async fn check_seen_tombstones(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &lorebay_core::CreatedTask,
+    note: &Event,
+) {
+    let read = async || read_seen(state, &fixture.person, space_counts()).await;
     mark(
         fixture,
         note,
@@ -1803,9 +1937,48 @@ async fn check_seen_tombstones(fixture: &Fixture, task: &lorebay_core::CreatedTa
     .await;
     assert_eq!(read().await["total"], 0);
     assert_eq!(
-        read_seen(&fixture.state, &fixture.person, changed_spaces()).await["items"],
+        read_seen(state, &fixture.person, changed_spaces()).await["items"],
         json!([])
     );
+    check_erased_space(fixture, state, note).await;
+}
+
+async fn check_erased_space(fixture: &Fixture, state: &LibraryState, note: &Event) {
+    let space_id = note.refs.space_id.unwrap();
+    mark(
+        fixture,
+        note,
+        ErasureScope {
+            kind: ScopeKind::Space,
+            id: space_id,
+        },
+        ErasureCause::Deletion,
+    )
+    .await;
+    assert!(matches!(
+        get_since_you_looked(
+            state,
+            &browser_caller(&fixture.person),
+            "team",
+            space_counts()
+        )
+        .await,
+        Err(FeedError::NotFound)
+    ));
+    assert!(matches!(
+        list_feed(
+            state,
+            &fixture.person,
+            "team",
+            FeedFilters {
+                space: Some(SPACE.into()),
+                ..Default::default()
+            },
+            FeedPosition::default()
+        )
+        .await,
+        Err(FeedError::NotFound)
+    ));
 }
 
 #[tokio::test]
@@ -1828,7 +2001,11 @@ async fn check_seen_point(fixture: &Fixture) {
     apply_batch(&fixture.runtime, handler, from_ref(&earlier))
         .await
         .unwrap();
-    let (state, owner) = (&fixture.state, &fixture.person);
+    let join_at = (Utc::now() + TimeDelta::seconds(1))
+        .with_nanosecond(123_800_000)
+        .unwrap();
+    let state = &seen_at(fixture, join_at);
+    let owner = &fixture.person;
     let (reader, _) = org_member(
         state,
         &TestCallerResolver::default(),
@@ -1842,7 +2019,7 @@ async fn check_seen_point(fixture: &Fixture) {
         read(space_counts()).await["current_goals"],
         json!(result.refs.space_id)
     );
-    let recent = feed_event(result, Utc::now());
+    let recent = feed_event(result, join_at + TimeDelta::microseconds(400));
     apply_batch(&fixture.runtime, handler, from_ref(&recent))
         .await
         .unwrap();
@@ -1861,8 +2038,8 @@ async fn check_seen_point(fixture: &Fixture) {
     .await
     .unwrap();
     assert_eq!(read(changed_spaces()).await["items"], json!([]));
-    wait_until_after(recent.occurred_at.timestamp_millis()).await;
-    add_space_member(state, owner, SPACE, "reader", SpaceRole::Contributor)
+    let rejoined = &seen_at(fixture, recent.occurred_at + TimeDelta::microseconds(600));
+    add_space_member(rejoined, owner, SPACE, "reader", SpaceRole::Contributor)
         .await
         .unwrap();
     assert_eq!(read(changed_spaces()).await["items"], json!([]));
@@ -1894,14 +2071,17 @@ async fn read_seen(
     caller: &lorebay_core::Caller,
     read: SeenRead,
 ) -> serde_json::Value {
-    let caller = lorebay_core::Caller {
-        channel: Some(lorebay_core::ActorChannel::Web),
-        ..caller.clone()
-    };
     serde_json::to_value(
-        get_since_you_looked(state, &caller, "team", read)
+        get_since_you_looked(state, &browser_caller(caller), "team", read)
             .await
             .unwrap(),
     )
     .unwrap()
+}
+
+fn browser_caller(caller: &lorebay_core::Caller) -> lorebay_core::Caller {
+    lorebay_core::Caller {
+        channel: Some(lorebay_core::ActorChannel::Web),
+        ..caller.clone()
+    }
 }

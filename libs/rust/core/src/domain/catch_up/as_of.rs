@@ -1,3 +1,4 @@
+use aws_lc_rs::aead::{AES_256_GCM, Aad, RandomizedNonceKey};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use sea_orm::{EntityTrait, QuerySelect};
@@ -25,7 +26,7 @@ pub(super) struct AsOf {
     v: u8,
     read_kind: ReadKind,
     instance: i64,
-    write_order: i64,
+    write_order: String,
     read_at: DateTime<Utc>,
     tenant_id: Uuid,
     person_id: Uuid,
@@ -52,7 +53,8 @@ impl AsOf {
             v: 1,
             read_kind,
             instance: LIVE_INSTANCE,
-            write_order,
+            // A fixed width keeps ciphertext length independent of activity in other spaces.
+            write_order: format!("{write_order:016x}"),
             read_at,
             tenant_id: access.tenant,
             person_id,
@@ -64,7 +66,13 @@ impl AsOf {
     }
 
     pub fn seal(&self, access: &FeedAccess<'_>) -> anyhow::Result<String> {
-        let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(self)?);
-        Ok(format!("{payload}.{}", access.state.sign_as_of(&payload)))
+        let cipher = RandomizedNonceKey::new(&AES_256_GCM, &access.state.as_of_key())
+            .map_err(|_| anyhow::anyhow!("Could not initialize the seen-state position key"))?;
+        let mut payload = serde_json::to_vec(self)?;
+        let nonce = cipher
+            .seal_in_place_append_tag(Aad::empty(), &mut payload)
+            .map_err(|_| anyhow::anyhow!("Could not seal the seen-state position"))?;
+        payload.extend_from_slice(nonce.as_ref());
+        Ok(URL_SAFE_NO_PAD.encode(payload))
     }
 }

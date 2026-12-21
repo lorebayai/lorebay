@@ -56,16 +56,22 @@ impl HashKey {
 
     /// HMAC-SHA-256 of the length-prefixed label and value, as lowercase hex.
     pub fn keyed_hash(&self, label: &str, value: &str) -> String {
+        self.keyed_digest(label, value)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// HMAC-SHA-256 of the length-prefixed label and value, as raw bytes.
+    pub fn keyed_digest(&self, label: &str, value: &str) -> [u8; 32] {
         let mut mac = hmac::Context::with_key(&self.0);
         for part in [label, value] {
             mac.update(&(part.len() as u64).to_be_bytes());
             mac.update(part.as_bytes());
         }
-        mac.sign()
-            .as_ref()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        let mut digest = [0; 32];
+        digest.copy_from_slice(mac.sign().as_ref());
+        digest
     }
 }
 

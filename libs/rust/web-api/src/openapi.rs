@@ -1,6 +1,9 @@
+use std::mem::take;
+
 use lorebay_http::set_openapi_bearer_auth;
 use utoipa::OpenApi;
 use utoipa::openapi::path::Operation;
+use utoipa::openapi::schema::{AnyOf, Schema};
 use utoipa::openapi::{OpenApi as Document, RefOr};
 
 use crate::{
@@ -126,6 +129,17 @@ pub fn openapi() -> Document {
         "proposal",
         "The Knowledge proposal's ID",
     );
+    if let Some(schema) = document
+        .components
+        .as_mut()
+        .and_then(|c| c.schemas.get_mut("SeenState"))
+        && let RefOr::T(Schema::OneOf(alternatives)) = schema
+    {
+        // Several reads can return the same empty object shape.
+        let mut any = AnyOf::new();
+        any.items = take(&mut alternatives.items);
+        *schema = RefOr::T(Schema::AnyOf(any));
+    }
     set_openapi_bearer_auth(&mut document);
     document
 }

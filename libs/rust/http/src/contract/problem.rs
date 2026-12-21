@@ -92,6 +92,11 @@ pub const CALLER_BROWSER_ONLY: ErrorCode = ErrorCode {
     title: "Browser only",
     exit_code: 1,
 };
+/// Detail for a browser-only refusal on the host's public address.
+pub fn browser_only_detail(host: &str) -> String {
+    format!("This runs only in a browser signed in to {host}.")
+}
+
 /// The requested resource has no more specific not-found code.
 pub const NOT_FOUND_GENERIC: ErrorCode = ErrorCode {
     code: "not_found.generic",
