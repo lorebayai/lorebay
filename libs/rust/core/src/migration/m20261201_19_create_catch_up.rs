@@ -14,7 +14,7 @@ pub(crate) struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        for table in [instance(), card(), change(), seen(), look()] {
+        for table in [instance(), card(), change(), seen(), look(), position()] {
             manager.create_table(table).await?;
         }
         indexes(manager).await?;
@@ -146,8 +146,32 @@ fn look() -> TableCreateStatement {
         .to_owned()
 }
 
+fn position() -> TableCreateStatement {
+    Table::create()
+        .table(SeenPosition)
+        .col(uuid(Id).primary_key())
+        .col(uuid(PositionId))
+        .col(uuid_null(AccountId))
+        .col(uuid(TenantId))
+        .col(uuid_null(SpaceId))
+        .col(uuid_null(Examined))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .col(json_binary(Changes))
+        .to_owned()
+}
+
 type IndexColumns = (&'static str, &'static [CatchUp]);
 const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
+    (
+        SeenPosition,
+        &[
+            ("position", &[PositionId, Id]),
+            ("account", &[AccountId, TenantId, PositionId, Id]),
+            ("tenant", &[TenantId, PositionId, Id]),
+            ("space", &[SpaceId, TenantId, PositionId, Id]),
+            ("created_at", &[CreatedAt]),
+        ],
+    ),
     (
         ChangeCard,
         &[
@@ -164,9 +188,13 @@ const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
             ("card", &[InstanceNumber, CardId, EventTime, ChangeId]),
             (
                 "object",
-                &[InstanceNumber, TenantId, ObjectKind, ObjectId, EventTime],
+                &[InstanceNumber, TenantId, SpaceId, ObjectId, EventTime],
             ),
-            ("request", &[InstanceNumber, TenantId, RequestId]),
+            (
+                "task",
+                &[InstanceNumber, TenantId, SpaceId, TaskId, EventTime],
+            ),
+            ("request", &[InstanceNumber, TenantId, RequestId, EventTime]),
             ("record", &[RecordId, InstanceNumber, ChangeId]),
             ("outermost", &[OutermostId, InstanceNumber, ChangeId]),
             ("version", &[VersionId, InstanceNumber, ChangeId]),

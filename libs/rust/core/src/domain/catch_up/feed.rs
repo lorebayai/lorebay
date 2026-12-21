@@ -19,7 +19,7 @@ pub const FEED_SURFACE: lorebay_types::Surface = lorebay_types::Surface("feed");
 pub const ACTIVITY_SURFACE: lorebay_types::Surface = lorebay_types::Surface("activity");
 pub(super) const LIST_FEED: &str = "list_feed";
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct FeedFilters {
     #[builder(default = None)]
@@ -76,6 +76,8 @@ pub enum FeedError {
     Space(#[from] SpaceAccessError),
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("The mark did not finish in time.")]
+    Timeout,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]

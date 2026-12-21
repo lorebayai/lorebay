@@ -1,9 +1,17 @@
 use axum::extract::State;
-use axum::{Json, Router, routing::get};
-use lorebay_core::{SeenState, get_since_you_looked, require_seen_state};
+use axum::{
+    Json, Router,
+    routing::{get, post},
+};
+use lorebay_core::{
+    SeenMark, SeenState, get_since_you_looked, mark_seen_and_drain, require_seen_state,
+};
 use lorebay_problem::ProblemDocument;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::ToSchema;
 
-use crate::extract::{ApiPath, ApiQuery};
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::feed::{CatchUpQuery, feed_problem};
 use crate::problems::ApiProblem;
 use crate::{ApiCaller, WebApiState};
@@ -44,7 +52,74 @@ pub(crate) async fn read<S: WebApiState>(
         .map_err(feed_problem)
 }
 
-/// Mounts browser seen-state reads under the host's internal API prefix.
+#[derive(Deserialize)]
+pub(crate) struct MarkPath {
+    namespace: String,
+    space: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct MarkBody {
+    mark: SeenMark,
+}
+
+#[derive(Serialize, ToSchema)]
+pub(crate) struct Marked {
+    outcome: &'static str,
+    marked: u64,
+}
+
+#[utoipa::path(
+    post, path = "/v1/namespaces/{namespace}/mark-seen", operation_id = "mark_seen",
+    extensions(("x-internal" = json!(true))),
+    params(("namespace" = String, Path)),
+    request_body = MarkBody,
+    responses(
+        (status = 200, body = Marked),
+        (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64))),
+    )
+)]
+pub(crate) async fn mark<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
+    ApiPath(path): ApiPath<MarkPath>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<Json<Marked>, ApiProblem> {
+    require_seen_state(state.library(), &caller).map_err(feed_problem)?;
+    let body: MarkBody = serde_json::from_value(body).map_err(|_| {
+        ApiProblem::invalid(
+            "mark",
+            "invalid",
+            "Give a supported mark and its arguments.",
+        )
+    })?;
+    let marked = mark_seen_and_drain(
+        state.library(),
+        &caller,
+        (&path.namespace, path.space.as_deref()),
+        body.mark,
+        state.drain_live_bus(),
+    )
+    .await
+    .map_err(feed_problem)?;
+    Ok(Json(Marked {
+        outcome: "done",
+        marked,
+    }))
+}
+
+/// Mounts browser seen-state operations under the host's internal API prefix.
 pub fn seen_state_routes<S: WebApiState>() -> Router<S> {
-    Router::new().route("/namespaces/{namespace}/since-you-looked", get(read::<S>))
+    Router::new()
+        .route("/namespaces/{namespace}/since-you-looked", get(read::<S>))
+        .route("/namespaces/{namespace}/mark-seen", post(mark::<S>))
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/mark-seen",
+            post(mark::<S>),
+        )
 }

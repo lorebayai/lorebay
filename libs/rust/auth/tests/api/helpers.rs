@@ -2197,7 +2197,12 @@ fn auth_personal_context_erasure(parts: &Parts) -> Result<Arc<dyn PersonalContex
 
 fn account_erasure_registry() -> Result<ErasureRegistry> {
     Ok(ErasureRegistry::new(
-        [purge_functions(), lorebay_auth::account_purge_functions()].concat(),
+        [
+            purge_functions(),
+            lorebay_auth::account_purge_functions(),
+            lorebay_core::catch_up_purge_functions(),
+        ]
+        .concat(),
         Vec::new(),
     )?
     .with_personal_context(personal_context_purge_function())?)

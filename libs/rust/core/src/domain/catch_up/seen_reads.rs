@@ -12,12 +12,13 @@ use url::{Position, Url};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::as_of::{AsOf, ReadKind};
+use super::as_of::{AsOf, CardSpan, ReadKind};
+use super::coverage::Coverage;
 use super::feed::{
     CHANGE_KINDS, FeedError, FeedFilters, FeedKey, FeedPageRequest, FeedPosition, wire_time,
 };
 use super::feed_query::{
-    BATCH, ChangeAccess, FeedAccess, FeedSpace, allowed_records, col, feed_access,
+    BATCH, ChangeAccess, FeedAccess, FeedSpace, ObjectIds, allowed_records, col, feed_access,
     first_permitted_change, has_peer_change, live_cards, readable_changes, requested_cards,
     resolved_card, task_key, unseen,
 };
@@ -25,17 +26,17 @@ use crate::domain::{
     space_access::read_operation_allowed, stored::require_stored_id, tasks::task_in_space,
 };
 use crate::entity::{change_card as card, indexed_change as change, last_look, space};
-use crate::repository::SpaceSlugRepository;
+use crate::repository::{SpaceSlugRepository, TaskRepository};
 use crate::{
     ActorChannel, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TaskAccessError,
-    TaskError, decode_task_id, encode_task_id,
+    TaskError, encode_task_id,
 };
 use change::Column as C;
 
 pub const SEEN_STATE_SURFACE: lorebay_types::Surface = lorebay_types::Surface("seen_state");
-const OPERATION: &str = "get_since_you_looked";
-const HORIZON: TimeDelta = TimeDelta::days(14);
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub(super) const OPERATION: &str = "get_since_you_looked";
+pub(super) const HORIZON: TimeDelta = TimeDelta::days(14);
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SeenMutes {
     #[default]
@@ -254,7 +255,9 @@ pub async fn get_since_you_looked(
 ) -> Result<SeenState, FeedError> {
     require_seen_state(state, caller)?;
     let mut filters = read.filters()?;
-    state
+    let mut coverage = Coverage::default();
+    let now = state.read_time();
+    let (result, tenant) = state
         .run_server_read(async |handle| {
             let (access, _) = feed_access(
                 handle,
@@ -276,17 +279,21 @@ pub async fn get_since_you_looked(
             if filters.space.is_some() {
                 filters.space = spaces.first().map(|space| space.identity.id.to_string());
             }
-            Reader {
+            let tenant = access.tenant;
+            let result = Reader {
                 access,
-                now: state.read_time(),
+                now,
                 person: require_stored_id(caller.person_id())?,
                 spaces: &spaces,
                 filters: &filters,
             }
-            .read(handle, read)
-            .await
+            .read(handle, read, &mut coverage)
+            .await?;
+            Ok::<_, FeedError>((result, tenant))
         })
-        .await
+        .await?;
+    coverage.store(state, caller, tenant, now).await?;
+    Ok(result)
 }
 
 async fn resolve_space_slugs(
@@ -307,27 +314,32 @@ async fn resolve_space_slugs(
     Ok(ids)
 }
 
-struct Reader<'a> {
-    access: FeedAccess<'a>,
-    now: DateTime<Utc>,
-    person: Uuid,
-    spaces: &'a [FeedSpace],
-    filters: &'a FeedFilters,
+pub(super) struct Reader<'a> {
+    pub access: FeedAccess<'a>,
+    pub now: DateTime<Utc>,
+    pub person: Uuid,
+    pub spaces: &'a [FeedSpace],
+    pub filters: &'a FeedFilters,
 }
 
+pub(super) type ChangeCursor = (DateTimeWithTimeZone, Uuid);
+type ChangePage = (Vec<RecentChange>, Option<ChangeCursor>);
+
 #[derive(sea_orm::FromQueryResult)]
-struct RecentChange {
-    change_id: Uuid,
+pub(super) struct RecentChange {
+    pub change_id: Uuid,
     resolved_id: Uuid,
-    event_time: DateTimeWithTimeZone,
+    pub event_time: DateTimeWithTimeZone,
     kind: String,
     subkind: String,
     object_kind: String,
     object_id: Uuid,
     task_key: Uuid,
-    unseen: bool,
+    pub unseen: bool,
+    pub outermost_id: Option<Uuid>,
+    pub version_id: Option<Uuid>,
     #[sea_orm(nested)]
-    access: ChangeAccess,
+    pub access: ChangeAccess,
 }
 
 impl RecentChange {
@@ -341,7 +353,7 @@ impl RecentChange {
 }
 
 #[derive(Clone, Copy)]
-enum Scan {
+pub(super) enum Scan {
     RecentCards,
     Unseen,
 }
@@ -351,6 +363,7 @@ impl Reader<'_> {
         &self,
         handle: OperationHandle<'_>,
         read: SeenRead,
+        coverage: &mut Coverage,
     ) -> Result<SeenState, FeedError> {
         match read {
             SeenRead::UnseenCards {
@@ -358,15 +371,15 @@ impl Reader<'_> {
                 limit,
                 cursor,
                 ..
-            } => self.unseen_cards(mutes, limit, cursor).await,
-            SeenRead::CardStates { mutes, .. } => self.card_states(mutes).await,
+            } => self.unseen_cards(mutes, limit, cursor, coverage).await,
+            SeenRead::CardStates { mutes, .. } => self.card_states(mutes, coverage).await,
             SeenRead::Counts { spaces, bars, .. } => {
                 self.counts(spaces.is_empty(), bars.unwrap_or(5)).await
             }
             SeenRead::Halos { ids } => self.halos(ids).await,
             SeenRead::LiveView {
                 task: Some(task), ..
-            } => self.live_view(handle, &task).await,
+            } => self.live_view(handle, &task, coverage).await,
             SeenRead::LiveView { .. } => Err(FeedError::NotFound),
             SeenRead::ChangedSpaces {
                 spaces,
@@ -376,7 +389,7 @@ impl Reader<'_> {
         }
     }
 
-    fn change_query(
+    pub(super) fn change_query(
         &self,
         space: &FeedSpace,
         cards: Option<&[Uuid]>,
@@ -397,6 +410,8 @@ impl Reader<'_> {
                 C::ObjectId,
                 C::RecordKind,
                 C::RecordId,
+                C::OutermostId,
+                C::VersionId,
             ])
             .expr_as(task_key(), "task_key")
             .expr_as(resolved_card(), "resolved_id");
@@ -411,7 +426,7 @@ impl Reader<'_> {
         Some(query.expr_as(flag, "unseen"))
     }
 
-    async fn scan(
+    pub(super) async fn scan(
         &self,
         space: &FeedSpace,
         (cards, extra, mode): (Option<&[Uuid]>, Cond, Scan),
@@ -421,35 +436,64 @@ impl Reader<'_> {
         let Some(query) = self.change_query(space, cards, extra, mode) else {
             return Ok(());
         };
-        let query = query.order_by_desc(C::EventTime).order_by_desc(C::ChangeId);
         let mut size = if probe { 1 } else { BATCH };
         let mut after = None;
         loop {
-            let mut query = query.clone().limit(size);
-            if let Some((at, id)) = after {
-                let key = Expr::tuple([col(C::EventTime), col(C::ChangeId)]);
-                let bound = Expr::tuple([Expr::val(at), Expr::val(id)]);
-                query = query.filter(key.lt(bound));
-            }
-            let rows = query
-                .into_model::<RecentChange>()
-                .all(self.access.tx)
-                .await?;
-            after = rows
-                .last()
-                .filter(|_| rows.len() == size as usize)
-                .map(|row| (row.event_time, row.change_id));
-            let allowed = allowed_records(&self.access, rows.iter().map(|row| &row.access)).await?;
-            for row in rows.into_iter().filter(|row| row.access.readable(&allowed)) {
+            let (rows, next) = self.page(query.clone(), after, size, false).await?;
+            for row in rows {
                 if !visit(row) {
                     return Ok(());
                 }
             }
-            if after.is_none() {
+            if next.is_none() {
                 return Ok(());
             }
+            after = next;
             size = BATCH;
         }
+    }
+
+    pub(super) async fn unseen_page(
+        &self,
+        space: &FeedSpace,
+        (cards, extra): (Option<&[Uuid]>, Cond),
+        after: Option<ChangeCursor>,
+        limit: u64,
+    ) -> Result<ChangePage, FeedError> {
+        let Some(query) = self.change_query(space, cards, extra, Scan::Unseen) else {
+            return Ok((Vec::new(), None));
+        };
+        self.page(query, after, limit, true).await
+    }
+
+    async fn page(
+        &self,
+        mut query: Select<change::Entity>,
+        after: Option<ChangeCursor>,
+        limit: u64,
+        lookahead: bool,
+    ) -> Result<ChangePage, FeedError> {
+        if let Some((at, id)) = after {
+            let key = Expr::tuple([col(C::EventTime), col(C::ChangeId)]);
+            let bound = Expr::tuple([Expr::val(at), Expr::val(id)]);
+            query = query.filter(key.lt(bound));
+        }
+        let mut rows = query
+            .order_by_desc(C::EventTime)
+            .order_by_desc(C::ChangeId)
+            .limit(limit + u64::from(lookahead))
+            .into_model::<RecentChange>()
+            .all(self.access.tx)
+            .await?;
+        let more = rows.len() >= (limit + u64::from(lookahead)) as usize;
+        rows.truncate(limit as usize);
+        let next = rows
+            .last()
+            .filter(|_| more)
+            .map(|row| (row.event_time, row.change_id));
+        let allowed = allowed_records(&self.access, rows.iter().map(|row| &row.access)).await?;
+        rows.retain(|row| row.access.readable(&allowed));
+        Ok((rows, next))
     }
 
     async fn has_unseen_change(&self, space: &FeedSpace) -> Result<bool, FeedError> {
@@ -478,12 +522,11 @@ impl Reader<'_> {
                 .or_insert_with(|| CardWindow {
                     first: at,
                     last: at,
-                    unseen: false,
+                    endpoint: row.change_id,
                     changes: Vec::new(),
                 });
             window.first = at;
-            window.unseen |= row.unseen;
-            if row.unseen && ids.is_some() {
+            if row.unseen {
                 window.changes.push(row.change_id);
             }
             true
@@ -492,18 +535,12 @@ impl Reader<'_> {
         Ok(windows)
     }
 
-    async fn position(
-        &self,
-        kind: ReadKind,
-        target: Option<Uuid>,
-        mutes: SeenMutes,
-    ) -> Result<AsOf, FeedError> {
-        AsOf::read(
+    fn position(&self, kind: ReadKind, target: Option<Uuid>, mutes: SeenMutes) -> AsOf {
+        AsOf::new(
             &self.access,
             (self.now, self.person),
             (kind, self.filters.clone(), target, mutes),
         )
-        .await
     }
 
     async fn unseen_cards(
@@ -511,8 +548,9 @@ impl Reader<'_> {
         mutes: SeenMutes,
         limit: Option<usize>,
         cursor: Option<String>,
+        coverage: &mut Coverage,
     ) -> Result<SeenState, FeedError> {
-        let mut token = self.position(ReadKind::UnseenCards, None, mutes).await?;
+        let mut token = self.position(ReadKind::UnseenCards, None, mutes);
         let default = if self.filters.space.is_none() { 50 } else { 25 };
         let page = FeedPosition {
             limit,
@@ -527,7 +565,9 @@ impl Reader<'_> {
         )?;
         let include_more = page.boundary.is_none() && self.filters.space.is_none();
         let limit = page.limit;
-        let (mut ranked, mut totals) = self.rank_unseen(&page, include_more).await?;
+        let mut all = Vec::new();
+        let (mut ranked, mut totals) = self.rank_unseen(&page, include_more, &mut all).await?;
+        token.position = coverage.add(all);
         let next_cursor = if ranked.len() > limit {
             ranked.pop_first();
             ranked.first_key_value().map(|(&key, _)| page.cursor(key))
@@ -537,8 +577,11 @@ impl Reader<'_> {
         let items = ranked
             .into_iter()
             .rev()
-            .map(|((_, id), (space, first, last))| {
-                token.cards.push((id, first, last));
+            .map(|((_, id), (space, window))| {
+                let last = window.last;
+                token
+                    .cards
+                    .push(window.span(id, coverage.add(vec![(space, window.changes.clone())])));
                 if let Some(total) = totals.get_mut(&space) {
                     *total -= 1;
                 }
@@ -568,38 +611,38 @@ impl Reader<'_> {
         &self,
         page: &FeedPageRequest,
         include_more: bool,
+        all: &mut Vec<(Uuid, Vec<Uuid>)>,
     ) -> Result<(RankedCards, BTreeMap<Uuid, usize>), FeedError> {
         let mut ranked = BTreeMap::new();
         let mut totals = BTreeMap::<Uuid, usize>::new();
         for space in self.spaces {
-            for (
-                id,
-                CardWindow {
-                    first,
-                    last,
-                    unseen,
-                    ..
-                },
-            ) in self.card_windows(space, None).await?
-            {
-                let key = (last.timestamp_millis(), id);
-                if !unseen || page.boundary.is_some_and(|bound| key >= bound) {
+            let space_id = space.identity.id;
+            let mut changes = Vec::new();
+            for (id, window) in self.card_windows(space, None).await? {
+                changes.extend(window.changes.iter().copied());
+                let key = (window.last.timestamp_millis(), id);
+                if window.changes.is_empty() || page.boundary.is_some_and(|bound| key >= bound) {
                     continue;
                 }
                 if include_more {
-                    *totals.entry(space.identity.id).or_default() += 1;
+                    *totals.entry(space_id).or_default() += 1;
                 }
-                ranked.insert(key, (space.identity.id, first, last));
+                ranked.insert(key, (space_id, window));
                 if ranked.len() > page.limit + 1 {
                     ranked.pop_first();
                 }
             }
+            all.push((space_id, changes));
         }
         Ok((ranked, totals))
     }
 
-    async fn card_states(&self, mutes: SeenMutes) -> Result<SeenState, FeedError> {
-        let mut token = self.position(ReadKind::CardStates, None, mutes).await?;
+    async fn card_states(
+        &self,
+        mutes: SeenMutes,
+        coverage: &mut Coverage,
+    ) -> Result<SeenState, FeedError> {
+        let mut token = self.position(ReadKind::CardStates, None, mutes);
         let requested = requested_cards(self.access.tx, self.access.tenant, self.filters)
             .await?
             .unwrap_or_default();
@@ -620,18 +663,19 @@ impl Reader<'_> {
                 else {
                     continue;
                 };
+                let position = coverage.add(vec![(space.identity.id, window.changes.clone())]);
                 for &alias in &requested[&id].aliases {
-                    token.cards.push((alias, window.first, window.last));
+                    token.cards.push(window.span(alias, position));
                     items.push(CardState {
                         id: alias,
-                        unseen: window.unseen,
+                        unseen: !window.changes.is_empty(),
                         unseen_changes: window.changes.clone(),
                     });
                 }
             }
         }
         items.sort_unstable_by_key(|item| item.id);
-        token.cards.sort_unstable_by_key(|span| span.0);
+        token.cards.sort_unstable_by_key(|span| span.id);
         Ok(SeenState::CardStates {
             items,
             as_of: token.seal(&self.access)?,
@@ -663,17 +707,18 @@ impl Reader<'_> {
             .filter(C::SpaceId.eq(space.identity.id))
             .filter(C::EventTime.between(lo, hi))
             .filter(resolved_card().eq(id));
-        let Some(first) = first_permitted_change(&self.access, changes.clone(), Order::Asc).await?
+        let Some((first, first_id)) =
+            first_permitted_change(&self.access, changes.clone(), Order::Asc).await?
         else {
             return Ok(None);
         };
-        let last = first_permitted_change(&self.access, changes, Order::Desc)
+        let (last, endpoint) = first_permitted_change(&self.access, changes, Order::Desc)
             .await?
-            .unwrap_or(first);
+            .unwrap_or((first, first_id));
         Ok(Some(CardWindow {
             first,
             last,
-            unseen: false,
+            endpoint,
             changes: Vec::new(),
         }))
     }
@@ -804,19 +849,8 @@ impl Reader<'_> {
     }
 
     async fn halos(&self, ids: Vec<String>) -> Result<SeenState, FeedError> {
-        let (mut tasks, mut objects) = (HashSet::new(), HashSet::new());
-        for id in ids {
-            if let Ok(id) = Uuid::parse_str(&id) {
-                objects.insert(id);
-            } else if let Some(id) = decode_task_id(&id) {
-                tasks.insert(id);
-            } else {
-                return Err(FeedError::Invalid("ids", "Give public object IDs."));
-            }
-        }
-        let filter = Cond::any()
-            .add(C::ObjectKind.ne("task").and(C::ObjectId.is_in(objects)))
-            .add(C::ObjectKind.eq("task").and(task_key().is_in(tasks)));
+        let filter = ObjectIds::parse(&ids, FeedError::Invalid("ids", "Give public object IDs."))?
+            .condition();
         let mut counts = Counts::new();
         for space in self.spaces {
             self.scan(space, (None, filter.clone(), Scan::Unseen), false, |row| {
@@ -837,13 +871,12 @@ impl Reader<'_> {
         &self,
         handle: OperationHandle<'_>,
         key: &str,
+        coverage: &mut Coverage,
     ) -> Result<SeenState, FeedError> {
         let space = self.spaces.first().ok_or(FeedError::NotFound)?;
         let space_id = space.identity.id;
-        let task_id = self.live_task(handle, space_id, key).await?;
-        let token = self
-            .position(ReadKind::LiveView, Some(task_id), SeenMutes::Apply)
-            .await?;
+        let task_id = self.access.live_task(handle, space_id, key).await?;
+        let mut token = self.position(ReadKind::LiveView, Some(task_id), SeenMutes::Apply);
         let last_looked_at = if space.joined_at.is_some() {
             last_look::Entity::find_by_id((self.access.tenant, self.person, task_id))
                 .filter(last_look::Column::SpaceId.eq(space_id))
@@ -856,19 +889,28 @@ impl Reader<'_> {
         };
         let mut objects = BTreeSet::new();
         let mut by_subkind = Counts::new();
+        let mut ids = Vec::new();
         self.scan(
             space,
-            (None, Cond::all().add(C::TaskId.eq(task_id)), Scan::Unseen),
+            (
+                None,
+                Cond::all().add(C::TaskId.eq(task_id)),
+                Scan::RecentCards,
+            ),
             false,
             |row| {
-                if objects.len() < 1_000 {
-                    objects.insert(row.public_id());
+                if row.unseen {
+                    ids.push(row.change_id);
+                    if objects.len() < 1_000 {
+                        objects.insert(row.public_id());
+                    }
+                    *by_subkind.entry(row.subkind).or_default() += 1;
                 }
-                *by_subkind.entry(row.subkind).or_default() += 1;
                 true
             },
         )
         .await?;
+        token.position = coverage.add(vec![(space_id, ids)]);
         Ok(SeenState::LiveView {
             last_looked_at,
             total: by_subkind.values().sum(),
@@ -877,20 +919,34 @@ impl Reader<'_> {
             as_of: token.seal(&self.access)?,
         })
     }
-    async fn live_task(
+}
+
+impl FeedAccess<'_> {
+    pub(super) async fn live_task(
         &self,
         handle: OperationHandle<'_>,
         space_id: Uuid,
         key: &str,
     ) -> Result<Uuid, FeedError> {
-        let task = task_in_space(handle, self.access.caller, &space_id.to_string(), key)
+        let task = task_in_space(handle, self.caller, &space_id.to_string(), key)
             .await
             .map_err(task_error)?;
+        if matches!(handle, OperationHandle::Write(_))
+            && TaskRepository::builder()
+                .connection(self.tx)
+                .build()
+                .share_ids(&[task.id])
+                .await?
+                .into_iter()
+                .all(|locked| locked.tenant_id != self.tenant || locked.space_id != space_id)
+        {
+            return Err(FeedError::NotFound);
+        }
         let key = encode_task_id(task.random_id);
         let scopes = [
             Scope {
                 kind: ScopeKind::Tenant,
-                id: self.access.tenant,
+                id: self.tenant,
             },
             Scope {
                 kind: ScopeKind::Space,
@@ -902,14 +958,14 @@ impl Reader<'_> {
             },
         ];
         if !read_operation_allowed(
-            self.access.tx,
-            self.access.state,
-            self.access.caller,
+            self.tx,
+            self.state,
+            self.caller,
             CallTarget::Object(TargetKind::Task, &key),
             "get_task",
         )
         .await?
-            || covering_tombstones(self.access.tx, &scopes)
+            || covering_tombstones(self.tx, &scopes)
                 .await
                 .map_err(anyhow::Error::from)?
                 .iter()
@@ -932,13 +988,25 @@ fn task_error(error: TaskError) -> FeedError {
     }
 }
 
-type RankedCards = BTreeMap<FeedKey, (Uuid, DateTime<Utc>, DateTime<Utc>)>;
+type RankedCards = BTreeMap<FeedKey, (Uuid, CardWindow)>;
 
 struct CardWindow {
     first: DateTime<Utc>,
     last: DateTime<Utc>,
-    unseen: bool,
+    endpoint: Uuid,
     changes: Vec<Uuid>,
+}
+
+impl CardWindow {
+    fn span(&self, id: Uuid, position: Option<Uuid>) -> CardSpan {
+        CardSpan {
+            id,
+            first: self.first,
+            last: self.last,
+            endpoint: self.endpoint,
+            position,
+        }
+    }
 }
 
 fn empty_counts() -> Counts {

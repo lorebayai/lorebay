@@ -293,6 +293,7 @@ macro_rules! isolation_sweep {
             ),
             LinkFile => $crate::IsolationWriteDriver::Tool("link_file"),
             MarkInboxRead => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/inbox/mark-read"),
+            MarkSeen => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/mark-seen"),
             MarkUnusedAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             OkAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             PassPersonRequest => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),

@@ -1530,12 +1530,13 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
         DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn,
         EditComment, EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner, LinkFile,
-        MarkInboxRead, MarkUnusedAgentSignIn, MovePin, NotMeRequest, OkAgent, PassPersonRequest,
-        ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile,
-        RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment, RemoveMember,
-        RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
-        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetPersonalContext,
-        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeRequest, OkAgent,
+        PassPersonRequest, ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery,
+        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment,
+        RemoveMember, RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask,
+        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        WithdrawRequest,
     };
     match operation {
         AddPin | MovePin | RemovePin => {
@@ -1580,7 +1581,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.agent()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
-        MarkInboxRead | RemoveComment => {
+        MarkInboxRead | MarkSeen | RemoveComment => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

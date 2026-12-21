@@ -2,9 +2,9 @@ use std::mem::take;
 
 use lorebay_http::set_openapi_bearer_auth;
 use utoipa::OpenApi;
-use utoipa::openapi::path::Operation;
+use utoipa::openapi::path::{Operation, ParameterBuilder, ParameterIn};
 use utoipa::openapi::schema::{AnyOf, Schema};
-use utoipa::openapi::{OpenApi as Document, RefOr};
+use utoipa::openapi::{Object, OpenApi as Document, RefOr, Required, Type};
 
 use crate::{
     comments, exports, feed, files, knowledge, namespaces, person_requests, personal_context, pins,
@@ -93,6 +93,7 @@ use crate::{
     personal_context::decline,
     feed::list,
     seen_state::read,
+    seen_state::mark,
     exports::create,
     exports::by_scope,
     exports::by_id,
@@ -109,6 +110,7 @@ struct WebApiDocument;
 /// Returns the Web API routes under the API base, with the problem codes each answers.
 pub fn openapi() -> Document {
     let mut document = WebApiDocument::openapi();
+    describe_space_mark(&mut document);
     describe_comments(
         &mut document,
         comments::FILE_ROUTE,
@@ -143,6 +145,30 @@ pub fn openapi() -> Document {
     }
     set_openapi_bearer_auth(&mut document);
     document
+}
+
+fn describe_space_mark(document: &mut Document) {
+    if let Some(mut space) = document
+        .paths
+        .paths
+        .get("/v1/namespaces/{namespace}/mark-seen")
+        .cloned()
+        && let Some(mark) = &mut space.post
+    {
+        mark.operation_id = Some("mark_space_seen".into());
+        mark.parameters.get_or_insert_default().push(RefOr::T(
+            ParameterBuilder::new()
+                .name("space")
+                .parameter_in(ParameterIn::Path)
+                .required(Required::True)
+                .schema(Some(Schema::from(Object::with_type(Type::String))))
+                .build(),
+        ));
+        document.paths.paths.insert(
+            "/v1/namespaces/{namespace}/spaces/{space}/mark-seen".into(),
+            space,
+        );
+    }
 }
 
 fn describe_comments(

@@ -113,13 +113,24 @@ pub(crate) async fn has_rows<C: ConnectionTrait>(
 }
 
 pub(crate) fn merge_hints(hints: impl IntoIterator<Item = Hint>) -> Vec<Hint> {
-    let mut by_scope = BTreeMap::<Scope, BTreeSet<String>>::new();
-    for hint in hints {
-        by_scope.entry(hint.scope).or_default().extend(hint.kinds);
+    let mut by_scope = BTreeMap::<_, (BTreeSet<String>, Option<i64>)>::new();
+    for mut hint in hints {
+        let revision = hint.take_display_revision();
+        let (kinds, highest) = by_scope
+            .entry((hint.scope, revision.is_some()))
+            .or_default();
+        kinds.extend(hint.kinds);
+        *highest = (*highest).max(revision);
     }
     by_scope
         .into_iter()
-        .map(|(scope, kinds)| Hint::builder().scope(scope).kinds(kinds).build())
+        .map(|((scope, _), (kinds, revision))| {
+            Hint::builder()
+                .scope(scope)
+                .kinds(kinds)
+                .build()
+                .with_display_revision(revision)
+        })
         .collect()
 }
 

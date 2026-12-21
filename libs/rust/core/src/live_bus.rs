@@ -45,6 +45,31 @@ pub struct Hint {
     pub kinds: BTreeSet<String>,
 }
 
+const DISPLAY_REVISION: &str = "_display_revision=";
+
+impl Hint {
+    /// Attaches account delivery metadata that the hub removes before sending the hint.
+    pub fn with_display_revision(mut self, revision: Option<i64>) -> Self {
+        if let Some(revision) = revision {
+            self.kinds.insert(format!("{DISPLAY_REVISION}{revision}"));
+        }
+        self
+    }
+
+    /// Removes delivery metadata, returning the highest revision covered by coalesced hints.
+    pub fn take_display_revision(&mut self) -> Option<i64> {
+        let mut highest = None;
+        self.kinds.retain(|kind| {
+            let Some(revision) = kind.strip_prefix(DISPLAY_REVISION) else {
+                return true;
+            };
+            highest = highest.max(revision.parse().ok());
+            false
+        });
+        highest
+    }
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct LiveBusCapabilities {

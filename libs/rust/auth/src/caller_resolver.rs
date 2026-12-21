@@ -34,7 +34,10 @@ use crate::domain::personal_context::personal_context_access_in_transaction;
 use crate::domain::stored::stored_id;
 use crate::domain::{authorization_server_metadata, mcp_resource};
 use crate::fresh_sign_in::{FreshCaller, FreshParts, FreshSignIn, Freshness, freshness};
-use crate::notification_reads::person_identities_in;
+use crate::notification_reads::{
+    LiveAccountStatus, lock_notification_account_in, person_identities_in,
+    raise_display_revision_in,
+};
 use crate::repository::account_person::tenant_roles_select;
 use crate::repository::session::SessionRepository;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
@@ -354,6 +357,27 @@ impl Debug for SignInResolver {
 }
 
 impl CallerResolver for SignInResolver {
+    fn lock_display_account_in_transaction<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        account: Uuid,
+    ) -> BoxFuture<'a, Result<StdResult<(), CallerError>>> {
+        Box::pin(async move {
+            match lock_notification_account_in(tx, account).await? {
+                LiveAccountStatus::Active { .. } => Ok(Ok(())),
+                _ => Ok(Err(CallerError::AccountDeleted)),
+            }
+        })
+    }
+
+    fn raise_display_revision_in_transaction<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        account: Uuid,
+    ) -> BoxFuture<'a, Result<Option<i64>>> {
+        Box::pin(async move { Ok(raise_display_revision_in(tx, account).await?) })
+    }
+
     fn person_identities_in_transaction<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,

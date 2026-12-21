@@ -9,6 +9,7 @@ pub use migration::*;
 pub use outbox::*;
 #[cfg(feature = "postgres")]
 pub use postgres::*;
+pub use revisions::*;
 pub use routes::*;
 pub use state::*;
 pub use stream::*;
@@ -29,6 +30,7 @@ mod outbox;
 mod payload;
 #[cfg(feature = "postgres")]
 mod postgres;
+mod revisions;
 mod routes;
 mod scope_check;
 mod state;

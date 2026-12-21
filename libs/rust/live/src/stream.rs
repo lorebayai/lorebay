@@ -45,6 +45,9 @@ pub enum StreamPresence {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct StreamScopes {
+    /// The account revision read before this stream opens.
+    #[builder(default = 0)]
+    pub initial_display_revision: i64,
     #[builder(default = StreamPresence::Announced)]
     pub presence: StreamPresence,
     pub account_id: Uuid,

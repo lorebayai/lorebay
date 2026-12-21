@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use lorebay_core::LiveBus;
 use lorebay_database::RetentionRule;
-use lorebay_jobs::Job;
+use lorebay_jobs::{Job, RetentionJob};
 use lorebay_notifications::{
     DeliverySettings, DigestSections, NoDigestSections, Notifier, RecipientDirectory, TypeRegistry,
     UnsubscribeKeys, jobs as build_notification_jobs,
@@ -17,7 +17,10 @@ use crate::previews;
 pub(crate) fn oss_jobs(config: &ServerConfig, clock: Arc<dyn Clock>) -> Vec<Arc<dyn Job>> {
     [
         lorebay_core::jobs(),
-        lorebay_jobs::jobs(oss_retention_rules(config), clock),
+        vec![Arc::new(
+            RetentionJob::new(oss_retention_rules(config), clock)
+                .with_precise_rules(lorebay_core::retention_rules(&config.core)),
+        )],
         lorebay_auth::jobs(
             Duration::from_secs(config.credential_cleanup_interval_seconds),
             config.timers.oauth_client_unused,
@@ -66,7 +69,6 @@ pub(crate) fn notification_jobs(
 fn oss_retention_rules(config: &ServerConfig) -> Vec<RetentionRule> {
     [
         lorebay_http::retention_rules(&config.http),
-        lorebay_core::retention_rules(&config.core),
         lorebay_auth::retention_rules(&config.identity, config.timers.sign_in_retention),
         lorebay_notifications::retention_rules(&config.notifications),
         lorebay_audit::retention_rules(),

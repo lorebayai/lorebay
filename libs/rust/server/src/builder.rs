@@ -695,8 +695,10 @@ impl ServerBuilder {
         self.jobs.extend(consumer_jobs);
         self.build_jobs(blobs, &erasure, root.clone(), (&bus, &directory))?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
-        self.parts
-            .insert(Hub::start(bus, wake, hub_stop.clone()).await?);
+        self.parts.insert(
+            Hub::start_with_revisions(bus, wake, hub_stop.clone(), Arc::new(database.clone()))
+                .await?,
+        );
         Ok(erasure)
     }
 

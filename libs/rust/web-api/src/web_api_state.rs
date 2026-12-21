@@ -9,6 +9,11 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
     /// Returns the shared Core state through which handlers access content and enforce permissions.
     fn library(&self) -> &LibraryState;
 
+    /// Publishes live hints queued by committed Web API operations.
+    fn drain_live_bus(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
     /// Lists the caller's unexpired live sign-in tools in most-recent-use order, without writing.
     fn live_agent_tools(
         &self,

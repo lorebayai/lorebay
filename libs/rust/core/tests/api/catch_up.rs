@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::iter::once;
 use std::mem::take;
@@ -11,21 +11,27 @@ use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use lorebay_core::{
+    AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
     DisplayNameChange, Event, EventLog, EventWake, FeedError, FeedFilters, FeedPosition, Hint,
     KnowledgeChanges, KnowledgeTarget, LibraryState, LiveBus, LiveBusCapabilities, LiveMessage,
     LogConsumerJob, LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef,
-    Refs, Scope, SeenMutes, SeenRead, SpaceChanges, States, VersionedKnowledgeTarget,
-    applied_position, catch_up_purge_functions, change_index_consumer, change_knowledge_entry,
-    change_space, create_knowledge_entry, delete_task, event_kinds, finish_task,
-    get_since_you_looked, list_feed, parked_events, read_events, register_positions,
+    Refs, Refusal, RefusalKind, Scope, SeenMark, SeenMutes, SeenRead, SpaceChanges, States,
+    VersionedKnowledgeTarget, WriteOperation, applied_position, catch_up_purge_functions,
+    change_index_consumer, change_knowledge_entry, change_space, create_knowledge_entry,
+    delete_task, event_kinds, finish_task, get_since_you_looked, list_feed, mark_seen,
+    parked_events, read_events, register_positions, space_of_target,
 };
 use lorebay_database::Database;
+use lorebay_jobs::{
+    InProcessLeases, JobLeases, JobRunner, ProcessRole, RetentionJob, RunnerSettings,
+};
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, PurgeClass, PurgeFunction, PurgeRequest,
     Scope as ErasureScope, ScopeKind, erase, purge_functions,
 };
 use lorebay_types::SystemClock;
-use sea_orm::DatabaseTransaction;
+use sea_orm::sea_query::{Alias, Asterisk, Expr, Func, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -1640,11 +1646,13 @@ async fn check_seen_reads(fixture: &Fixture) {
     assert!(items.contains(&json!({"id": old.id, "unseen": false, "unseen_changes": []})));
     let claims = seen_claims(&states["as_of"]);
     let spans = claims["cards"].as_array().unwrap();
-    for span in [
-        json!([old.id, old.occurred_at, old.occurred_at]),
-        json!([tail.id, first.occurred_at, tail.occurred_at]),
+    for (id, first, last) in [
+        (old.id, old.occurred_at, old.occurred_at),
+        (tail.id, first.occurred_at, tail.occurred_at),
     ] {
-        assert!(spans.contains(&span));
+        let span = spans.iter().find(|span| span["id"] == json!(id)).unwrap();
+        assert_eq!(span["first"], json!(first));
+        assert_eq!(span["last"], json!(last));
     }
     assert_seen_objects(read, task.task_id.expose(), &note).await;
     assert_counts_space_filters(fixture, &state).await;
@@ -1757,6 +1765,15 @@ async fn assert_aged_card(fixture: &Fixture, old: &Event) {
         let counts = read(space_counts()).await;
         assert_eq!(counts["total"], usize::from(unseen));
         assert!(counts["current_goals"].is_null());
+        if !unseen {
+            let card = json!({"kind":"card","card":old.id,"as_of":reply["as_of"],"mutes":"apply"});
+            assert_eq!(
+                send_mark(&state, &mark_caller(fixture), Some(SPACE), card)
+                    .await
+                    .unwrap(),
+                0
+            );
+        }
     }
 }
 
@@ -1822,13 +1839,13 @@ async fn assert_seen_page(
     assert!(second.get("more").is_none());
     assert!(second["next_cursor"].is_null());
     let claims = seen_claims(&second["as_of"]);
-    assert_eq!(claims["v"], 1);
+    assert_eq!(claims["v"], 4);
     assert_eq!(claims["read_kind"], "unseen_cards");
     assert_eq!(claims["mutes"], "show");
-    assert_eq!(
-        claims["cards"],
-        json!([[first.id, first.occurred_at, tail.occurred_at]])
-    );
+    let span = &claims["cards"][0];
+    assert_eq!(span["id"], json!(first.id));
+    assert_eq!(span["first"], json!(first.occurred_at));
+    assert_eq!(span["last"], json!(tail.occurred_at));
 }
 
 async fn assert_seen_objects(
@@ -2094,4 +2111,608 @@ fn browser_caller(caller: &lorebay_core::Caller) -> lorebay_core::Caller {
         channel: Some(lorebay_core::ActorChannel::Web),
         ..caller.clone()
     }
+}
+
+#[tokio::test]
+async fn mark_seen_matches_the_read_and_records_last_look() {
+    with_postgres(check_marks).await;
+    with_sqlite(async |fixture, _| check_marks(fixture).await).await;
+}
+
+async fn check_marks(fixture: &Fixture) {
+    let (task, events) = seed_purge_events(fixture).await;
+    let [_, _, _, _, note] = seed_seen_cards(fixture, &events).await;
+    let caller = mark_caller(fixture);
+    let state = seen_at(fixture, note.occurred_at);
+    check_denied_marks(fixture, note.occurred_at, &caller, task.task_id.expose()).await;
+    check_snapshot_marks(fixture, &state, &caller, &note).await;
+    let read = async |query| read_seen(&state, &caller, query).await;
+    let mark = async |space, value| send_mark(&state, &caller, space, value).await;
+    let task_id = task.task_id.expose();
+    let records = json!({"kind":"records","records":[note.refs.record.as_ref().unwrap().id]});
+    assert_eq!(mark(Some(SPACE), records).await.unwrap(), 1);
+    let open = json!({"kind":"open","object":{"kind":"task","id":task_id},"request":null});
+    assert_eq!(mark(Some(SPACE), open).await.unwrap(), 0);
+    let header = read(SeenRead::LiveView {
+        space: SPACE.into(),
+        goal: None,
+        task: Some(task_id.into()),
+    })
+    .await;
+    assert!(header["last_looked_at"].is_string());
+    assert_eq!(header["total"], 0);
+    assert_eq!(
+        mark(
+            Some(SPACE),
+            json!({"kind":"all","as_of":header["as_of"],"task":task_id})
+        )
+        .await
+        .unwrap(),
+        0
+    );
+}
+
+async fn check_denied_marks(
+    fixture: &Fixture,
+    at: DateTime<Utc>,
+    caller: &lorebay_core::Caller,
+    task: &str,
+) {
+    let state = seen_at(fixture, at);
+    let read = fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock(at.into()))),
+        seen_state: true,
+        hash_key: Some(seen_key()),
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_space",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let sealed = read_seen(&read, caller, seen_cards(None)).await;
+    assert_eq!(
+        send_mark(
+            &state,
+            caller,
+            None,
+            json!({"kind":"all", "as_of":sealed["as_of"], "mutes":"apply"})
+        )
+        .await
+        .unwrap(),
+        0
+    );
+    let denied = refused_read(fixture, "get_since_you_looked", None);
+    let records = json!({"kind":"records", "records":[task]});
+    assert!(matches!(
+        send_mark(&denied, caller, Some(SPACE), records).await,
+        Err(FeedError::Caller(_))
+    ));
+    let unknown = Uuid::now_v7();
+    let records = json!({"kind":"records", "records":[task, unknown]});
+    assert!(matches!(
+        send_mark(&state, caller, Some(SPACE), records).await,
+        Err(FeedError::NotFound)
+    ));
+}
+
+async fn check_snapshot_marks(
+    fixture: &Fixture,
+    state: &LibraryState,
+    caller: &lorebay_core::Caller,
+    note: &Event,
+) {
+    let read = async |query| read_seen(state, caller, query).await;
+    let mark = async |space, value| send_mark(state, caller, space, value).await;
+    let states = read(SeenRead::CardStates {
+        cards: vec![note.id],
+        mutes: SeenMutes::Apply,
+    })
+    .await;
+    let snapshot = read(seen_cards(Some(SPACE))).await;
+    for (space, token) in [(None, &snapshot["as_of"]), (Some(SPACE), &states["as_of"])] {
+        assert!(matches!(
+            mark(space, json!({"kind":"all","as_of":token,"mutes":"apply"})).await,
+            Err(FeedError::Invalid("as_of", _))
+        ));
+    }
+    index_change_at(fixture, note, note.occurred_at)
+        .await
+        .unwrap();
+    assert!(matches!(
+        mark(Some(SPACE), json!({"kind":"all","as_of":snapshot["as_of"],"mutes":"apply","filters":{"kind":["answers"]}})).await,
+        Err(FeedError::Invalid("as_of", _))
+    ));
+    let card = json!({"kind":"card","card":note.id,"as_of":states["as_of"],"mutes":"apply"});
+    assert_eq!(mark(Some(SPACE), card.clone()).await.unwrap(), 1);
+    assert_eq!(mark(Some(SPACE), card).await.unwrap(), 0);
+    assert_eq!(
+        mark(
+            Some(SPACE),
+            json!({"kind":"all","as_of":snapshot["as_of"],"mutes":"apply"})
+        )
+        .await
+        .unwrap(),
+        3
+    );
+    assert_eq!(read(space_counts()).await["total"], 1);
+    let fresh = read(seen_cards(Some(SPACE))).await;
+    assert_missing_position(fixture, state, caller, &fresh).await;
+}
+
+async fn assert_missing_position(
+    fixture: &Fixture,
+    state: &LibraryState,
+    caller: &Caller,
+    snapshot: &serde_json::Value,
+) {
+    use sea_orm::ExprTrait;
+
+    let position: Uuid =
+        serde_json::from_value(seen_claims(&snapshot["as_of"])["position"].clone()).unwrap();
+    fixture
+        .runtime
+        .write(async |tx| {
+            tx.execute(
+                Query::delete()
+                    .from_table(Alias::new("seen_position"))
+                    .and_where(Expr::col(Alias::new("position_id")).eq(position)),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let all = json!({"kind":"all","as_of":snapshot["as_of"],"mutes":"apply"});
+    assert!(matches!(
+        send_mark(state, caller, Some(SPACE), all).await,
+        Err(FeedError::Invalid("as_of", _))
+    ));
+    assert_eq!(read_seen(state, caller, space_counts()).await["total"], 1);
+}
+
+#[tokio::test]
+async fn mark_seen_open_marks_answers_without_marking_knowledge_approval() {
+    with_postgres(check_open_answer).await;
+    with_sqlite(async |fixture, _| check_open_answer(fixture).await).await;
+}
+
+async fn check_open_answer(fixture: &Fixture) {
+    let (task, events) = seed_purge_events(fixture).await;
+    let requests = ask_and_answer(fixture, &task).await;
+    let answer = requests
+        .iter()
+        .find(|event| event.kind == "request.resolved")
+        .unwrap();
+    let request_id = answer.refs.record.as_ref().unwrap().id;
+    let at = answer.occurred_at + TimeDelta::seconds(1);
+    let mut approval = events
+        .into_iter()
+        .find(|event| event.kind == "knowledge.written")
+        .unwrap();
+    approval.kind = "knowledge.approved".into();
+    approval.metadata.extend([
+        ("action".into(), json!("change")),
+        ("request".into(), json!(request_id)),
+    ]);
+    approval.actor = requests[0].actor.clone();
+    let mut answer = feed_event(answer, at);
+    answer.actor = approval.actor.clone();
+    index_change_at(fixture, &approval, at).await.unwrap();
+    index_change_at(fixture, &answer, at).await.unwrap();
+    let state = seen_at(fixture, at);
+    let caller = mark_caller(fixture);
+    let open = json!({"kind":"open","object":{"kind":"task","id":task.task_id.expose()},"request":request_id});
+    let mut missing = open.clone();
+    missing.as_object_mut().unwrap().remove("request");
+    assert!(serde_json::from_value::<SeenMark>(missing).is_err());
+    let mut unrelated = open.clone();
+    unrelated["object"] =
+        json!({"kind":"knowledge","id":approval.refs.record.as_ref().unwrap().id});
+    assert!(matches!(
+        send_mark(&state, &caller, Some(SPACE), unrelated).await,
+        Err(FeedError::NotFound)
+    ));
+
+    assert_eq!(
+        send_mark(&state, &caller, Some(SPACE), open).await.unwrap(),
+        1
+    );
+    let counts = read_seen(&state, &caller, space_counts()).await;
+    assert_eq!(counts["total"], 1);
+    assert_eq!(counts["by_kind"]["answers"], 0);
+    assert_eq!(counts["by_kind"]["knowledge"], 1);
+    index_change_at(fixture, &answer, at).await.unwrap();
+    check_deleted_live_view(fixture, &state, &caller, &task).await;
+}
+
+async fn check_deleted_live_view(
+    fixture: &Fixture,
+    state: &LibraryState,
+    caller: &lorebay_core::Caller,
+    task: &lorebay_core::CreatedTask,
+) {
+    let task_id = task.task_id.expose();
+    let header = read_seen(
+        state,
+        caller,
+        SeenRead::LiveView {
+            space: SPACE.into(),
+            goal: None,
+            task: Some(task_id.into()),
+        },
+    )
+    .await;
+    assert_eq!(header["by_subkind"]["answer"], 1);
+    let all = json!({"kind":"all","as_of":header["as_of"],"task":task_id});
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
+        .await
+        .unwrap();
+    assert!(matches!(
+        send_mark(state, caller, Some(SPACE), all).await,
+        Err(FeedError::NotFound)
+    ));
+    assert_eq!(
+        read_seen(state, caller, space_counts()).await["by_kind"]["answers"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn mark_seen_commits_multiple_parts_and_refuses_deleted_accounts() {
+    with_postgres(check_mark_parts).await;
+    with_sqlite(async |fixture, _| check_mark_parts(fixture).await).await;
+}
+
+async fn check_mark_parts(fixture: &Fixture) {
+    let (task, events) = seed_purge_events(fixture).await;
+    let event = events
+        .iter()
+        .find(|event| event.kind == "task.finished")
+        .unwrap();
+    let at = event.occurred_at + TimeDelta::seconds(1);
+    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let handler = consumer.after_commit().unwrap();
+    let actor = &events
+        .iter()
+        .find(|event| event.kind == "knowledge.written")
+        .unwrap()
+        .actor;
+    let changes = (0..1_001)
+        .flat_map(|_| {
+            let mut own = feed_event(event, at);
+            own.actor = actor.clone();
+            [feed_event(event, at), own]
+        })
+        .collect::<Vec<_>>();
+    for part in changes.chunks(100) {
+        apply_batch(&fixture.runtime, handler, part).await.unwrap();
+    }
+    let state = seen_at(fixture, at);
+    let caller = mark_caller(fixture);
+    let records = json!({"kind":"records","records":[task.task_id.expose()]});
+    let read = read_seen(&state, &caller, seen_cards(None)).await;
+    assert!(
+        read["as_of"].as_str().unwrap().len() < 2_000,
+        "Fragmented coverage must fit in the mark request"
+    );
+    assert_eq!(
+        read_seen(&state, &caller, space_counts()).await["total"],
+        1_001
+    );
+    check_mark_authorizations(fixture, &caller, event, at, &read).await;
+    assert_eq!(read_seen(&state, &caller, space_counts()).await["total"], 0);
+    index_change_at(fixture, event, at).await.unwrap();
+    assert_eq!(
+        send_mark(&state, &caller, Some(SPACE), records.clone())
+            .await
+            .unwrap(),
+        1
+    );
+    let account = ErasureScope {
+        kind: ScopeKind::Account,
+        id: caller.account_id.as_ref().unwrap().parse().unwrap(),
+    };
+    let mut account_event = event.clone();
+    account_event.tenant_id = None;
+    account_event.refs.space_id = None;
+    mark(fixture, &account_event, account, ErasureCause::Deletion).await;
+    assert!(matches!(
+        send_mark(&state, &caller, Some(SPACE), records).await,
+        Err(FeedError::Caller(lorebay_core::CallerError::AccountDeleted))
+    ));
+}
+
+#[derive(Default)]
+struct MarkPolicy {
+    spaces: Mutex<Vec<Option<Uuid>>>,
+    deny: Mutex<VecDeque<RefusalKind>>,
+}
+
+impl CallerPolicy for MarkPolicy {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        Box::pin(async move {
+            if call.operation != CallOperation::Write(WriteOperation::MarkSeen) {
+                return Ok(Allowance::Allowed);
+            }
+            assert!(matches!(
+                call.target,
+                CallTarget::None | CallTarget::Space(_)
+            ));
+            let target = space_of_target(tx, call.caller, call.target).await?;
+            assert_eq!(
+                target.as_ref().map(|space| &space.id),
+                call.space.map(|space| &space.id)
+            );
+            let space = target.map(|space| space.id.parse().unwrap());
+            self.spaces.lock().unwrap().push(space);
+            let mut deny = self.deny.lock().unwrap();
+            if space.is_some()
+                && let Some(kind) = deny.pop_front()
+            {
+                return Ok(Allowance::Refused(Refusal {
+                    kind,
+                    code: "test.mark_refused",
+                    sentence: "Mark refused.".into(),
+                }));
+            }
+            Ok(Allowance::Allowed)
+        })
+    }
+}
+
+async fn check_mark_authorizations(
+    fixture: &Fixture,
+    caller: &Caller,
+    event: &Event,
+    at: DateTime<Utc>,
+    read: &serde_json::Value,
+) {
+    let policy = Arc::new(MarkPolicy::default());
+    let state = fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock(at.into()))),
+        seen_state: true,
+        hash_key: Some(seen_key()),
+        caller_policy: Some(policy.clone()),
+        ..Gates::default()
+    });
+    let all = json!({"kind":"all","as_of":read["as_of"],"mutes":"apply"});
+    policy
+        .deny
+        .lock()
+        .unwrap()
+        .extend([RefusalKind::Rule, RefusalKind::Conflict]);
+    assert!(matches!(
+        send_mark(&state, caller, None, all.clone()).await,
+        Err(FeedError::Caller(lorebay_core::CallerError::Refused(
+            Refusal {
+                kind: RefusalKind::Conflict,
+                ..
+            }
+        )))
+    ));
+    assert_eq!(
+        send_mark(&state, caller, None, all.clone()).await.unwrap(),
+        1,
+        "A retry commits the tail after a refusal interrupted the first attempt"
+    );
+    assert_eq!(send_mark(&state, caller, None, all).await.unwrap(), 0);
+    assert_eq!(
+        *policy.spaces.lock().unwrap(),
+        [
+            None,
+            event.refs.space_id,
+            event.refs.space_id,
+            None,
+            event.refs.space_id,
+            None
+        ],
+        "Retry must resume past the denied part"
+    );
+    let fresh = read_seen(&state, caller, seen_cards(None)).await;
+    let all = json!({"kind":"all","as_of":fresh["as_of"],"mutes":"apply"});
+    assert_eq!(send_mark(&state, caller, None, all).await.unwrap(), 1_000);
+}
+
+fn mark_caller(fixture: &Fixture) -> lorebay_core::Caller {
+    let mut caller = browser_caller(&fixture.person);
+    caller.account_id = Some(Uuid::now_v7().to_string());
+    caller
+}
+
+fn seen_cards(space: Option<&str>) -> SeenRead {
+    SeenRead::UnseenCards {
+        filters: FeedFilters {
+            space: space.map(str::to_owned),
+            ..Default::default()
+        },
+        mutes: SeenMutes::Apply,
+        limit: None,
+        cursor: None,
+    }
+}
+
+async fn send_mark(
+    state: &LibraryState,
+    caller: &lorebay_core::Caller,
+    space: Option<&str>,
+    value: serde_json::Value,
+) -> Result<u64, FeedError> {
+    mark_seen(
+        state,
+        caller,
+        "team",
+        space,
+        serde_json::from_value::<SeenMark>(value).unwrap(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn catch_up_expiry_and_version_purge_remove_only_covered_marks() {
+    with_postgres(check_mark_retention).await;
+    with_sqlite(async |fixture, _| check_mark_retention(fixture).await).await;
+}
+
+async fn check_mark_retention(fixture: &Fixture) {
+    let (_, events) = seed_purge_events(fixture).await;
+    let note = events
+        .iter()
+        .find(|event| event.kind == "knowledge.written")
+        .unwrap();
+    let now = DateTime::from_timestamp_millis(note.occurred_at.timestamp_millis()).unwrap()
+        + TimeDelta::microseconds(900);
+    index_change_at(fixture, note, now).await.unwrap();
+    let index = Query::select()
+        .column(Alias::new("change_id"))
+        .from(Alias::new("indexed_change"))
+        .limit(1)
+        .to_owned();
+    let change: Uuid = fixture
+        .database
+        .query_one(&index)
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap();
+    seed_display_rows(fixture, note, "seen_change", [(change, now); 251]).await;
+    let expired = now - TimeDelta::days(14) - TimeDelta::microseconds(1);
+    let at_cutoff = now - TimeDelta::days(14);
+    for table in ["seen_change", "last_look"] {
+        seed_display_rows(
+            fixture,
+            note,
+            table,
+            [(Uuid::now_v7(), expired), (Uuid::now_v7(), at_cutoff)],
+        )
+        .await;
+    }
+    let scope = ErasureScope {
+        kind: ScopeKind::Version,
+        id: version(note),
+    };
+    mark(fixture, note, scope, ErasureCause::Erasure).await;
+    assert_eq!(
+        purge_parts(&fixture.runtime, scope, ErasureCause::Erasure).await,
+        3
+    );
+    assert_eq!(display_rows(fixture, "seen_change").await, 2);
+
+    assert_display_retention(fixture, now, at_cutoff).await;
+}
+
+async fn assert_display_retention(fixture: &Fixture, now: DateTime<Utc>, at_cutoff: DateTime<Utc>) {
+    let retention = RetentionJob::new(Vec::new(), Arc::new(FixedClock(now.into())))
+        .with_precise_rules(lorebay_core::retention_rules(&lorebay_core::Config {}));
+    let settings = RunnerSettings::builder()
+        .parts(Arc::default())
+        .database(fixture.runtime.clone())
+        .leases(Arc::new(InProcessLeases::default()) as Arc<dyn JobLeases>)
+        .roles(vec![ProcessRole::Work])
+        .build();
+    let runner = JobRunner::start(settings, vec![Arc::new(retention)])
+        .await
+        .unwrap();
+    assert!(
+        eventually(WAIT, async || {
+            display_rows(fixture, "seen_change").await == 1
+                && display_rows(fixture, "last_look").await == 1
+        })
+        .await
+    );
+    runner.stop().await;
+    for (table, age) in [("seen_change", "event_time"), ("last_look", "looked_at")] {
+        let survivor = Query::select()
+            .column(Alias::new(age))
+            .from(Alias::new(table))
+            .to_owned();
+        let actual: DateTime<Utc> = fixture
+            .database
+            .query_one(&survivor)
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get_by_index(0)
+            .unwrap();
+        assert_eq!(actual, at_cutoff);
+    }
+}
+
+async fn seed_display_rows<const N: usize>(
+    fixture: &Fixture,
+    event: &Event,
+    table: &str,
+    rows: [(Uuid, DateTime<Utc>); N],
+) {
+    let (record, age, extra) = if table == "seen_change" {
+        ("change_id", "event_time", "seen_at")
+    } else {
+        ("object_id", "looked_at", "outermost_id")
+    };
+    let mut insert = Query::insert();
+    insert.into_table(Alias::new(table)).columns(
+        [
+            "tenant_id",
+            "space_id",
+            "person_id",
+            "account_id",
+            record,
+            age,
+            extra,
+        ]
+        .map(Alias::new),
+    );
+    for (record, at) in rows {
+        let age = at.fixed_offset();
+        let other = if table == "seen_change" {
+            event.occurred_at.fixed_offset().into()
+        } else {
+            record.into()
+        };
+        insert
+            .values([
+                event.tenant_id.unwrap().into(),
+                event.refs.space_id.unwrap().into(),
+                Uuid::now_v7().into(),
+                Uuid::now_v7().into(),
+                record.into(),
+                age.into(),
+                other,
+            ])
+            .unwrap();
+    }
+    let insert = insert.to_owned();
+    fixture
+        .runtime
+        .write(async |tx| tx.execute(&insert).await)
+        .await
+        .unwrap();
+}
+
+async fn display_rows(fixture: &Fixture, table: &str) -> i64 {
+    let rows = Query::select()
+        .expr(Func::count(Expr::col(Asterisk)))
+        .from(Alias::new(table))
+        .to_owned();
+    fixture
+        .database
+        .query_one(&rows)
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
 }

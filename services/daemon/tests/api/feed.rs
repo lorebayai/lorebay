@@ -1,10 +1,16 @@
-use reqwest::{Method, StatusCode};
+use std::time::Duration;
+
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, create_password_session_ok, create_space, list_page,
-    namespace_path, request,
+    DEVICE_A, Server, assert_problem, create_password_session_ok, create_space, decode_claims,
+    list_page, namespace_path, namespace_space_path, request,
 };
+use crate::live::events;
+use crate::tasks::helpers::{create, plan};
 
 #[tokio::test]
 async fn activity_release_opens_space_feed_and_keeps_namespace_feed_closed() {
@@ -92,6 +98,17 @@ async fn seen_state_is_default_off() {
         "server.feature_unsupported",
     )
     .await;
+    for path in [
+        "/v1/namespaces/team/mark-seen",
+        "/v1/namespaces/team/spaces/team/mark-seen",
+    ] {
+        assert_problem(
+            internal_mark(&server, &browser, path, json!({})).await,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await;
+    }
     server.stop().await;
 }
 
@@ -131,6 +148,7 @@ async fn seen_state_is_internal_and_browser_only() {
             format!("This runs only in a browser signed in to {host}.")
         );
     }
+    assert_mark_callers(&server, &cli, &agent).await;
     let response = internal_seen(&server, &browser, path).await;
     assert_eq!(response.headers()["cache-control"], "private, no-store");
     assert_eq!(
@@ -144,6 +162,26 @@ async fn seen_state_is_internal_and_browser_only() {
     );
     assert_seen_validation(&server, &browser).await;
     server.stop().await;
+}
+
+async fn assert_mark_callers(server: &Server, cli: &Value, agent: &Value) {
+    for suffix in ["/mark-seen", "/spaces/team/mark-seen"] {
+        let path = namespace_path(suffix);
+        assert_problem(
+            request(server, cli, Method::POST, &path, json!({})).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+        for tokens in [cli, agent] {
+            assert_problem(
+                internal_mark(server, tokens, &path, json!({})).await,
+                StatusCode::FORBIDDEN,
+                "caller.browser_only",
+            )
+            .await;
+        }
+    }
 }
 
 async fn assert_seen_validation(server: &Server, browser: &Value) {
@@ -180,6 +218,101 @@ async fn internal_seen(server: &Server, tokens: &Value, path: &str) -> reqwest::
     server
         .internal(Method::GET, path, "127.0.0.1")
         .bearer_auth(tokens["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn mark_seen_refreshes_display_state_across_browser_sessions() -> anyhow::Result<()> {
+    let server =
+        Server::configured(|settings| settings["release"]["seen_state"] = json!(true)).await;
+    let cli = server.tokens().await;
+    let space = create_space(&server, &cli, "Team").await;
+    let agent = server.authorize_agent("Research agent").await.tokens;
+    let id = space["id"].as_str().unwrap();
+    let parent = create(&server, &agent, id, "Parent").await;
+    let task = plan(&server, &agent, &parent, "Claimable").await;
+    let task = task["task_id"].as_str().unwrap();
+    let path = namespace_space_path(id);
+    let first = create_password_session_ok(&server, DEVICE_A).await;
+    let second = create_password_session_ok(&server, DEVICE_A).await;
+    let mut peer = events(&server, &second, &format!("{path}/changes")).await?;
+    request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{path}/tasks/{task}/claim"),
+        Value::Null,
+    )
+    .await
+    .error_for_status()?;
+    let halos = namespace_path(&format!("/since-you-looked?read=halos&ids={task}"));
+    await_unseen_task(&server, &second, &halos, task).await?;
+    let account: Uuid = decode_claims(first["access_token"].as_str().unwrap())["sub"]
+        .as_str()
+        .unwrap()
+        .parse()?;
+    let database = server.open_database().await;
+    let before = lorebay_auth::display_revisions_in(&database, &[account]).await?[&account];
+    let mark = json!({"mark":{"kind":"records","records":[task]}});
+    let route = format!("{path}/mark-seen");
+    for marked in [1, 0] {
+        let reply: Value = internal_mark(&server, &first, &route, mark.clone())
+            .await
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(reply, json!({"outcome":"done","marked":marked}));
+    }
+    assert_eq!(
+        peer.hint("person", "feed").await?["kinds"],
+        json!(["display", "feed"])
+    );
+    assert_eq!(
+        lorebay_auth::display_revisions_in(&database, &[account]).await?[&account],
+        before + 1
+    );
+    let state: Value = internal_seen(&server, &second, &halos)
+        .await
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(state, json!({"items":[]}));
+    database.close().await?;
+    server.stop().await;
+    Ok(())
+}
+
+async fn await_unseen_task(
+    server: &Server,
+    browser: &Value,
+    halos: &str,
+    task: &str,
+) -> anyhow::Result<()> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let state: Value = internal_seen(server, browser, halos)
+                .await
+                .error_for_status()?
+                .json()
+                .await?;
+            if state["items"] == json!([{"id":task,"count":1}]) {
+                return Ok::<(), reqwest::Error>(());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+async fn internal_mark(server: &Server, tokens: &Value, path: &str, body: Value) -> Response {
+    server
+        .internal(Method::POST, path, "127.0.0.1")
+        .header("Idempotency-Key", "this route ignores the key")
+        .bearer_auth(tokens["access_token"].as_str().unwrap())
+        .json(&body)
         .send()
         .await
         .unwrap()

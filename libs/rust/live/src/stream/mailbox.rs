@@ -18,9 +18,9 @@ pub(crate) struct Mailbox {
 }
 
 impl Mailbox {
-    pub(crate) fn new(scopes: BTreeMap<PageScope, Scope>) -> Self {
+    pub(crate) fn new(scopes: BTreeMap<PageScope, Scope>, display_revision: i64) -> Self {
         Self {
-            queue: Mutex::new(Queue::new(scopes)),
+            queue: Mutex::new(Queue::new(scopes, display_revision)),
             changed: Notify::new(),
             reader: AtomicWaker::new(),
         }
@@ -83,7 +83,9 @@ pub(crate) struct Queue {
     denied: BTreeSet<PageScope>,
     end: Option<EndReason>,
     held: BTreeMap<PageScope, Held>,
-    hints: VecDeque<(PageScope, BTreeSet<String>)>,
+    hints: VecDeque<PendingHint>,
+    display_revision: i64,
+    recovery_revision: i64,
     next_resync: Option<Instant>,
     overflowed: bool,
     presence_required: PresenceGenerations,
@@ -112,7 +114,7 @@ impl Queue {
         pages.extend(
             self.hints
                 .iter()
-                .filter_map(|(page, _)| self.stale(*page, now).then_some(*page)),
+                .filter_map(|hint| self.stale(hint.page, now).then_some(hint.page)),
         );
         if renew && self.stale(PageScope::LiveView, now) {
             pages.insert(PageScope::LiveView);
@@ -183,8 +185,28 @@ impl Queue {
             if resync {
                 self.resync(&Resync::Scopes(vec![hint.scope]));
             }
-            self.push_hint(hint, resync);
+            let mut hint = hint.clone();
+            let revision = hint.take_display_revision();
+            self.push_hint(&hint, resync, revision);
         }
+    }
+
+    pub(crate) fn recover_display_revision(&mut self, revision: i64) -> bool {
+        if self.end.is_some()
+            || revision <= self.display_revision.max(self.recovery_revision)
+            || self.hints.iter().any(|hint| {
+                hint.display_revision
+                    .is_some_and(|pending| pending >= revision)
+            })
+        {
+            return false;
+        }
+        let Some(person) = self.held.get(&PageScope::Person) else {
+            return false;
+        };
+        self.recovery_revision = revision;
+        self.resync(&Resync::Scopes(vec![person.scope]));
+        true
     }
 
     pub(crate) fn next_check(&self) -> Option<Instant> {
@@ -201,7 +223,7 @@ impl Queue {
             && matches!(self.held.get(&PageScope::LiveView).map(|held| held.scope),
                 Some(Scope::LiveView { object_id: held, .. }) if held == object_id)
         {
-            self.queue_hint(PageScope::LiveView, [PRESENCE_KIND.to_owned()].into());
+            self.queue_hint(PageScope::LiveView, [PRESENCE_KIND.to_owned()].into(), None);
         }
     }
 
@@ -256,7 +278,7 @@ impl Queue {
         self.resync.remove(&page);
         self.resync_ready.remove(&page);
         self.retry.remove(&page);
-        self.hints.retain(|(queued, _)| *queued != page);
+        self.hints.retain(|hint| hint.page != page);
         self.denied.insert(page);
         if page == PageScope::Person {
             self.end(EndReason::ScopeLost);
@@ -304,8 +326,8 @@ impl Queue {
         }
     }
 
-    fn new(scopes: BTreeMap<PageScope, Scope>) -> Self {
-        Self {
+    fn new(scopes: BTreeMap<PageScope, Scope>, display_revision: i64) -> Self {
+        let mut queue = Self {
             access: BTreeSet::new(),
             denied: BTreeSet::new(),
             end: None,
@@ -323,6 +345,8 @@ impl Queue {
                 })
                 .collect(),
             hints: VecDeque::new(),
+            display_revision: 0,
+            recovery_revision: 0,
             next_resync: None,
             overflowed: false,
             presence_required: PresenceGenerations::default(),
@@ -331,10 +355,13 @@ impl Queue {
             resync: BTreeSet::new(),
             resync_ready: BTreeSet::new(),
             retry_at: None,
-        }
+        };
+        // The page can have read its state before the stream sampled this revision.
+        queue.recover_display_revision(display_revision);
+        queue
     }
 
-    fn push_hint(&mut self, hint: &Hint, resync: bool) {
+    fn push_hint(&mut self, hint: &Hint, resync: bool, revision: Option<i64>) {
         let access = hint.kinds.contains(ACCESS_KIND);
         if resync && !access {
             return;
@@ -358,34 +385,70 @@ impl Queue {
                 }
             }
             if !kinds.is_empty() {
-                self.queue_hint(page, kinds.clone());
+                let revision = if page == PageScope::Person {
+                    revision
+                } else {
+                    None
+                };
+                self.queue_hint(page, kinds.clone(), revision);
             }
         }
     }
 
-    fn queue_hint(&mut self, page: PageScope, kinds: BTreeSet<String>) {
+    fn queue_hint(&mut self, page: PageScope, kinds: BTreeSet<String>, revision: Option<i64>) {
+        if revision
+            .is_some_and(|revision| revision <= self.display_revision.max(self.recovery_revision))
+        {
+            return;
+        }
         if self.overflowed || self.retry_at.is_some() && self.retry.contains(&page) {
+            self.cover_with_resync(revision);
             return;
         }
         if self.hints.len() == QUEUE_LIMIT {
-            self.hints.clear();
+            let queued = self
+                .hints
+                .drain(..)
+                .filter_map(|hint| hint.display_revision)
+                .max();
+            self.cover_with_resync(revision.max(queued));
             self.overflowed = true;
             self.resync(&Resync::All);
             return;
         }
-        self.hints.push_back((page, kinds));
+        self.hints.push_back(PendingHint {
+            page,
+            kinds,
+            display_revision: revision,
+        });
+    }
+
+    fn cover_with_resync(&mut self, revision: Option<i64>) {
+        if let Some(revision) = revision {
+            self.recovery_revision = self.recovery_revision.max(revision);
+        }
     }
 
     fn ready_hints(&mut self, now: Instant, limit: usize) -> Option<Frame> {
         let mut ready = BTreeMap::<PageScope, BTreeSet<String>>::new();
-        self.hints.retain_mut(|(page, kinds)| {
+        let covered = self.display_revision.max(self.recovery_revision);
+        self.hints.retain_mut(|hint| {
+            if hint
+                .display_revision
+                .is_some_and(|revision| revision <= covered)
+            {
+                return false;
+            }
             let fresh = self
                 .held
-                .get(page)
+                .get(&hint.page)
                 .and_then(|held| held.checked)
                 .is_some_and(|at| now.duration_since(at) < RECHECK_AFTER);
-            if fresh && (ready.len() < limit || ready.contains_key(page)) {
-                ready.entry(*page).or_default().append(kinds);
+            if fresh && (ready.len() < limit || ready.contains_key(&hint.page)) {
+                if let Some(revision) = hint.display_revision {
+                    self.display_revision = self.display_revision.max(revision);
+                }
+                ready.entry(hint.page).or_default().append(&mut hint.kinds);
                 return false;
             }
             true
@@ -415,7 +478,15 @@ impl Queue {
             .extend(check.targets.into_iter().map(|(page, _)| page));
         self.resync.extend(check.resync);
         self.resync.extend(&self.retry);
-        self.hints.retain(|(page, _)| !self.retry.contains(page));
+        let mut discarded = None;
+        self.hints.retain(|hint| {
+            if self.retry.contains(&hint.page) {
+                discarded = discarded.max(hint.display_revision);
+                return false;
+            }
+            true
+        });
+        self.cover_with_resync(discarded);
     }
 
     fn take_resync(&mut self, now: Instant) -> Option<Frame> {
@@ -433,6 +504,9 @@ impl Queue {
         }
         self.next_resync = Some(now + RESYNC_EVERY);
         self.overflowed = false;
+        if self.resync_ready.contains(&PageScope::Person) {
+            self.display_revision = self.display_revision.max(self.recovery_revision);
+        }
         Some(Frame::Resync(Some(
             mem::take(&mut self.resync_ready).into_iter().collect(),
         )))
@@ -444,6 +518,12 @@ impl Queue {
             .and_then(|held| held.checked)
             .is_some_and(|at| now.duration_since(at) >= RECHECK_AFTER)
     }
+}
+
+struct PendingHint {
+    page: PageScope,
+    kinds: BTreeSet<String>,
+    display_revision: Option<i64>,
 }
 
 struct Held {

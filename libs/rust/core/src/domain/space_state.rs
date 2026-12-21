@@ -237,6 +237,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | DisconnectSignIn
         | EndAbandonedStores
         | MarkInboxRead
+        | MarkSeen
         | MarkUnusedAgentSignIn
         | RemovePerson
         | RestoreSpace => ArchiveRule::Through,
@@ -365,6 +366,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | DisconnectSignIn
         | EndAbandonedStores
         | MarkInboxRead
+        | MarkSeen
         | MarkUnusedAgentSignIn
         | RemovePerson => HoldRule::Through,
         ArchiveSpace

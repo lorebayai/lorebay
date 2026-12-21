@@ -674,6 +674,7 @@ async fn deleted_account_username_claimable() -> Result<()> {
         )
         .await?;
 
+        seed_account_marks(db, &setup).await?;
         verify_s1_before_job(
             &harness,
             &auth_a,
@@ -683,6 +684,7 @@ async fn deleted_account_username_claimable() -> Result<()> {
         )
         .await?;
         run_s1_job_to_completion(db, &harness, &auth_a, &setup).await?;
+        assert_account_marks_purged(db, &harness, setup.alice).await?;
 
         change_profile(
             &harness.state,
@@ -697,6 +699,86 @@ async fn deleted_account_username_claimable() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+async fn seed_account_marks(db: &TestDatabase, setup: &S1Setup) -> Result<()> {
+    let now = Utc::now().fixed_offset();
+    let space = Uuid::now_v7();
+    let object = Uuid::now_v7();
+    let tx = db.database.begin_write().await?;
+    for (table, record, time) in [
+        ("seen_change", "change_id", "seen_at"),
+        ("last_look", "object_id", "looked_at"),
+    ] {
+        let (extra, value) = if table == "seen_change" {
+            ("event_time", now.into())
+        } else {
+            ("outermost_id", object.into())
+        };
+        let row = Query::insert()
+            .into_table(Alias::new(table))
+            .columns(
+                [
+                    "tenant_id",
+                    "person_id",
+                    "account_id",
+                    "space_id",
+                    record,
+                    time,
+                    extra,
+                ]
+                .map(Alias::new),
+            )
+            .values([
+                setup.org_a.into(),
+                setup.person_a.into(),
+                setup.alice.into(),
+                space.into(),
+                object.into(),
+                now.into(),
+                value,
+            ])?
+            .to_owned();
+        tx.execute(&row).await?;
+    }
+    db.database.commit_write(tx).await?;
+    Ok(())
+}
+
+async fn assert_account_marks_purged(
+    db: &TestDatabase,
+    harness: &AuthHarness,
+    account: Uuid,
+) -> Result<()> {
+    let registry = harness
+        .parts
+        .get::<lorebay_storage::ErasureRegistry>()
+        .context("erasure registry")?;
+    let jobs = lorebay_storage::jobs(
+        harness.blobs.clone(),
+        registry,
+        lorebay_storage::Root::new("lorebay")?,
+        harness.clock.clone(),
+    );
+    let runner =
+        lorebay_jobs::JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
+    let result = until(LONG_WAIT, || async {
+        for table in ["seen_change", "last_look"] {
+            let query = Query::select()
+                .expr(Expr::val(1))
+                .from(Alias::new(table))
+                .and_where(Expr::col(Alias::new("account_id")).eq(account))
+                .limit(1)
+                .to_owned();
+            if db.database.connection().query_one(&query).await?.is_some() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(()))
+    })
+    .await;
+    runner.stop().await;
+    result
 }
 
 #[tokio::test]

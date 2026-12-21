@@ -215,6 +215,24 @@ impl Caller {
 pub type PersonIdentities = HashMap<Uuid, (Uuid, Option<OrgRole>)>;
 
 pub trait CallerResolver: Send + Sync {
+    /// Holds the display account live through the write. Hosts without account rows may use the default.
+    fn lock_display_account_in_transaction<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _account: Uuid,
+    ) -> BoxFuture<'a, InterfaceResult<Result<(), CallerError>>> {
+        Box::pin(async { Ok(Ok(())) })
+    }
+
+    /// Advances the display revision in the display-state write transaction.
+    fn raise_display_revision_in_transaction<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _account: Uuid,
+    ) -> BoxFuture<'a, InterfaceResult<Option<i64>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Supplies directory roles; without an override roles are null and role filters match no one.
     fn tenant_roles_select(&self, _tenant_id: Uuid) -> Option<SelectStatement> {
         None
@@ -423,6 +441,7 @@ pub struct LibraryState {
     database: Arc<dyn DatabaseTransactions>,
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
+    pub(crate) live_bus: Option<Arc<dyn crate::LiveBus>>,
     personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
     clock: Arc<dyn Clock>,
     rate_limits: Arc<dyn RateLimitStore>,
@@ -500,6 +519,7 @@ impl LibraryState {
             database: interfaces.database,
             entitlements: interfaces.entitlements,
             events: interfaces.events,
+            live_bus: interfaces.live_bus,
             personal_context_erasure: interfaces.personal_context_erasure,
         })
     }
@@ -578,6 +598,10 @@ impl LibraryState {
 
     pub(crate) fn read_time(&self) -> DateTime<Utc> {
         self.clock.now().into()
+    }
+
+    pub(crate) fn display_accounts(&self) -> &dyn CallerResolver {
+        self.caller.as_ref()
     }
 
     pub(crate) fn as_of_key(&self) -> [u8; 32] {
@@ -1164,6 +1188,8 @@ pub struct LibraryInterfaces {
     #[builder(default = EventLog::new(Vec::new(), EventWake::default()))]
     pub events: EventLog,
     #[builder(default = None, setter(strip_option))]
+    pub live_bus: Option<Arc<dyn crate::LiveBus>>,
+    #[builder(default = None, setter(strip_option))]
     pub personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
 }
 
@@ -1395,7 +1421,7 @@ enum JoinPass {
     Repeat,
 }
 
-impl Write<'_> {
+impl<'a> Write<'a> {
     pub(crate) fn clock_time(&self) -> DateTime<Utc> {
         self.state.read_time()
     }
@@ -1499,6 +1525,33 @@ impl Write<'_> {
     ) -> InterfaceResult<Result<(), CallerError>> {
         self.begin_operation_on(caller, operation, target, None)
             .await
+    }
+
+    /// Authorizes a display write against the space held by the mark's transaction.
+    pub(crate) async fn begin_mark_seen(
+        &mut self,
+        caller: &Caller,
+        space: &TargetSpace,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        let operation = WriteOperation::MarkSeen;
+        self.begin(Some(caller))?;
+        self.current_operation = Some(operation);
+        let call = CallContext::builder()
+            .caller(caller)
+            .operation(CallOperation::Write(operation))
+            .target(CallTarget::Space(&space.id))
+            .space(Some(space))
+            .build();
+        if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
+            return Ok(Err(refused));
+        }
+        if let Err(refused) = self
+            .allow_write(caller, operation, Some(&space.id), None)
+            .await?
+        {
+            return Ok(Err(refused));
+        }
+        Ok(Ok(()))
     }
 
     /// As `begin_operation`, and gives Entitlements what the operation acts on.
@@ -1787,7 +1840,7 @@ impl Write<'_> {
         Ok(allowed)
     }
 
-    async fn allow_write(
+    pub(crate) async fn allow_write(
         &self,
         caller: &Caller,
         operation: WriteOperation,
@@ -2342,7 +2395,7 @@ impl Write<'_> {
             .retain(|(pending_tenant, _)| *pending_tenant != tenant_id);
     }
 
-    pub(crate) fn handle(&self) -> OperationHandle<'_> {
+    pub(crate) fn handle(&self) -> OperationHandle<'a> {
         OperationHandle::Write(self.transaction)
     }
 
@@ -2522,6 +2575,7 @@ pub enum WriteOperation {
     JoinSpaceAsOwner,
     LinkFile,
     MarkInboxRead,
+    MarkSeen,
     MarkUnusedAgentSignIn,
     MovePin,
     NotMeRequest,
