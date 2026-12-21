@@ -7,6 +7,7 @@ use lorebay_http::{
     WriteOutcome,
 };
 use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -16,26 +17,15 @@ use crate::{
     problem::{AuthProblem, internal_problem, not_found_problem},
 };
 
-#[derive(Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(
     deny_unknown_fields,
     try_from = "serde_json::Map<String, serde_json::Value>"
 )]
 pub(super) struct PersonJoinRequest {}
 
-impl TryFrom<serde_json::Map<String, serde_json::Value>> for PersonJoinRequest {
-    type Error = &'static str;
-
-    fn try_from(body: serde_json::Map<String, serde_json::Value>) -> Result<Self, Self::Error> {
-        if body.is_empty() {
-            Ok(Self {})
-        } else {
-            Err("A person join takes an empty object.")
-        }
-    }
-}
-
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct PersonJoinResponse {
     outcome: WriteOutcome,
     #[serde(rename = "type")]
@@ -48,10 +38,16 @@ pub(super) struct PersonJoinResponse {
     through_reach: bool,
 }
 
-#[derive(Serialize, ToSchema)]
-struct JoinRoleCap {
-    role: &'static str,
-    set_by: String,
+impl TryFrom<serde_json::Map<String, serde_json::Value>> for PersonJoinRequest {
+    type Error = &'static str;
+
+    fn try_from(body: serde_json::Map<String, serde_json::Value>) -> Result<Self, Self::Error> {
+        if body.is_empty() {
+            Ok(Self {})
+        } else {
+            Err("A person join takes an empty object.")
+        }
+    }
 }
 
 impl From<SpaceMember> for PersonJoinResponse {
@@ -67,6 +63,17 @@ impl From<SpaceMember> for PersonJoinResponse {
                 set_by: cap.set_by,
             }),
             through_reach: member.through_reach,
+        }
+    }
+}
+
+impl From<SpaceMemberError> for AuthProblem {
+    fn from(error: SpaceMemberError) -> Self {
+        match error {
+            SpaceMemberError::Access(error) => space_problem(error),
+            SpaceMemberError::Caller(error) => error.into(),
+            SpaceMemberError::NotFound => not_found_problem().into(),
+            error => internal_problem(&error, "person join failed").into(),
         }
     }
 }
@@ -117,6 +124,13 @@ pub(super) async fn join_person(
     Ok(member.into())
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct JoinRoleCap {
+    role: &'static str,
+    set_by: String,
+}
+
 fn join_key(
     state: &AuthState,
     caller: &Caller,
@@ -144,15 +158,4 @@ fn join_key(
         .digest(digest)
         .received_at(state.clock.now())
         .build())
-}
-
-impl From<SpaceMemberError> for AuthProblem {
-    fn from(error: SpaceMemberError) -> Self {
-        match error {
-            SpaceMemberError::Access(error) => space_problem(error),
-            SpaceMemberError::Caller(error) => error.into(),
-            SpaceMemberError::NotFound => not_found_problem().into(),
-            error => internal_problem(&error, "person join failed").into(),
-        }
-    }
 }

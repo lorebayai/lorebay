@@ -20,7 +20,8 @@ use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{member, space_hold, space_person, space_slug, space_tenant};
 use crate::{MembershipPosition, SpaceIdentity, SpaceVisibility, TaskKeyword};
 
-#[derive(FromQueryResult)]
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct OutsideSpaceRow {
     pub id: Uuid,
     pub name: String,

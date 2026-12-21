@@ -42,7 +42,8 @@ pub struct FoundSpace {
     pub visibility: SpaceVisibility,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct OpenSpace {
     #[serde(flatten)]
     pub identity: FoundSpace,
@@ -52,7 +53,8 @@ pub struct OpenSpace {
     pub joinable: Option<bool>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct OpenSpaceCounts {
     pub people: u64,
     pub agents: u64,
@@ -151,6 +153,56 @@ pub async fn list_spaces_filtered(
         .await
 }
 
+/// Reads the space at the caller's current level of access.
+pub async fn get_space_with_reach(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+) -> Result<ListedSpace, SpaceError> {
+    state
+        .run_read(
+            caller,
+            "get_space",
+            CallTarget::Space(slug),
+            async |handle| read_directory_space(state, handle, caller, slug, true).await,
+        )
+        .await
+}
+
+pub(in crate::domain) async fn read_directory_space(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    slug: &str,
+    include_summary: bool,
+) -> Result<ListedSpace, SpaceError> {
+    match check_space(
+        OperationAccess::Read(handle),
+        caller,
+        slug,
+        super::READ_ROLES,
+    )
+    .await
+    {
+        Ok(authorized) => Ok(ListedSpace::Member(
+            build_space(
+                handle.transaction(),
+                state.settings(),
+                &caller.tenant_id,
+                authorized,
+                person_for(handle, caller).await?,
+            )
+            .await?,
+        )),
+        Err(SpaceAccessError::NotFound)
+            if !caller.is_agent() && caller.tenant_kind == TenantKind::Org =>
+        {
+            read_outside_space(handle, caller, slug, include_summary).await
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 async fn found_space_page(
     handle: OperationHandle<'_>,
     caller: &Caller,
@@ -232,56 +284,6 @@ async fn build_found_spaces(
             })
         })
         .collect()
-}
-
-/// Reads the space at the caller's current level of access.
-pub async fn get_space_with_reach(
-    state: &LibraryState,
-    caller: &Caller,
-    slug: &str,
-) -> Result<ListedSpace, SpaceError> {
-    state
-        .run_read(
-            caller,
-            "get_space",
-            CallTarget::Space(slug),
-            async |handle| read_directory_space(state, handle, caller, slug, true).await,
-        )
-        .await
-}
-
-pub(in crate::domain) async fn read_directory_space(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-    slug: &str,
-    include_summary: bool,
-) -> Result<ListedSpace, SpaceError> {
-    match check_space(
-        OperationAccess::Read(handle),
-        caller,
-        slug,
-        super::READ_ROLES,
-    )
-    .await
-    {
-        Ok(authorized) => Ok(ListedSpace::Member(
-            build_space(
-                handle.transaction(),
-                state.settings(),
-                &caller.tenant_id,
-                authorized,
-                person_for(handle, caller).await?,
-            )
-            .await?,
-        )),
-        Err(SpaceAccessError::NotFound)
-            if !caller.is_agent() && caller.tenant_kind == TenantKind::Org =>
-        {
-            read_outside_space(handle, caller, slug, include_summary).await
-        }
-        Err(error) => Err(error.into()),
-    }
 }
 
 async fn read_outside_space(

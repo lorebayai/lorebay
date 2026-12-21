@@ -1,4 +1,5 @@
 use sea_orm::{ConnectionTrait, DbErr};
+use typed_builder::TypedBuilder;
 
 use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, random_link_token};
 use super::spaces::{read_directory_space, space_namespace};
@@ -21,11 +22,14 @@ pub enum FoundLink {
     Space { tenant_id: String },
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct SpaceLink {
     pub namespace: SpaceNamespace,
     pub space: LinkedSpace,
 }
 
+#[derive(Clone, Debug)]
 pub enum LinkedSpace {
     Found(FoundSpace),
     Member(Box<Space>),

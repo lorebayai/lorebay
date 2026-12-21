@@ -180,7 +180,6 @@ pub(crate) struct SpaceSettingsResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
 pub(crate) struct FoundSpaceResponse {
     id: String,
     slug: String,
@@ -199,8 +198,8 @@ impl From<FoundSpace> for FoundSpaceResponse {
     }
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct OpenSpaceResponse {
     id: String,
     slug: String,
@@ -215,7 +214,8 @@ pub(crate) struct OpenSpaceResponse {
     joinable: Option<bool>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct OpenSpaceCountsResponse {
     people: u64,
     agents: u64,
