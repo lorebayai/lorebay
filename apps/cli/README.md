@@ -16,8 +16,8 @@ moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
-cargo run -p lorebay-cli -- agent disconnect '<agent-id>' --yes
-cargo run -p lorebay-cli -- agent disconnect-sign-in '<sign-in-id>' --yes
+cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
+cargo run -p lorebay-cli -- goal list --space acme/team
 cargo run -p lorebay-cli -- space list --json
 cargo run -p lorebay-cli -- space create Team
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
@@ -31,7 +31,6 @@ cargo run -p lorebay-cli -- member change alice --role contributor --space acme/
 cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team
-cargo run -p lorebay-cli -- task outline T-1 --space acme/team
 cargo run -p lorebay-cli -- task history T-1 --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
@@ -42,7 +41,6 @@ cargo run -p lorebay-cli -- pin move F-1 --space acme/team --to 1
 cargo run -p lorebay-cli -- pin remove F-1 --space acme/team
 cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team
 cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
-cargo run -p lorebay-cli -- knowledge history 'acme/team#K-1'
 cargo run -p lorebay-cli -- knowledge rule 'acme/team#K-1' --version 1 --rule true
 cargo run -p lorebay-cli -- knowledge rules --space acme/team --json
 cargo run -p lorebay-cli -- knowledge proposals --space acme/team --by folder
@@ -77,7 +75,9 @@ The `--device` flag has no effect. Commands that need a fresh sign-in open the b
 `approve` also opens browser for join Approvals (`--no-wait` exits 5).
 `request answer` takes text or `--option <id>`, reads Question, binds version,
 prints a receipt. Revision names the parent and `--proposal-id`.
-Task, Knowledge, request, file and pin targets take text references such as `acme/team#T-1` or addresses. Short links require server support. Keys and IDs need `--space` unless answering, approving or withdrawing by request ID.
+Task, Knowledge, request, goal, file and pin targets take text references such
+as `acme/team#T-1` or addresses. Short links require server support. Keys and
+IDs need `--space` unless answering, approving or withdrawing by request ID.
 `open` reads targets (requests first), refusing other servers; `remove` prompts.
 Agent IDs survive renames/connections; `agent show` keeps history. `agent ok`
 `[--space] [--no-wait]` opens browser for a lead OK. Removal prompts unless

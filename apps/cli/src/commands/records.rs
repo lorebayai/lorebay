@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, qualified_space, resolve_sign_in, resolve_sign_in_for_surface};
 use crate::constants::{
-    CLI_USAGE, FILE_GROUP, KNOWLEDGE_GROUP, NAMESPACES, OPEN_COMMAND, PIN_GROUP, PIN_TARGETS,
-    PINS_SURFACE, REQUEST_GROUP, TASK_GROUP,
+    CLI_USAGE, FILE_GROUP, GOAL_GROUP, KNOWLEDGE_GROUP, NAMESPACES, OPEN_COMMAND, PIN_GROUP,
+    PIN_TARGETS, PINS_SURFACE, REQUEST_GROUP, TASK_GROUP,
 };
 use crate::credentials::{Session, Store};
 use crate::error::{Failure, Result};
@@ -23,6 +23,7 @@ pub(super) const LINK_WITH_SPACE: &str =
 pub(super) enum RecordKind {
     Entry,
     File,
+    Goal,
     Request,
     Task,
 }
@@ -32,6 +33,7 @@ impl RecordKind {
         match self {
             Self::Entry => "k",
             Self::File => "f",
+            Self::Goal => "g",
             Self::Request => "r",
             Self::Task => "t",
         }
@@ -41,6 +43,7 @@ impl RecordKind {
         match self {
             Self::Entry => "knowledge",
             Self::File => "file",
+            Self::Goal => "goal",
             Self::Request => "request",
             Self::Task => "task",
         }
@@ -50,6 +53,7 @@ impl RecordKind {
         match self {
             Self::Entry => KNOWLEDGE_GROUP,
             Self::File => FILE_GROUP,
+            Self::Goal => GOAL_GROUP,
             Self::Request => REQUEST_GROUP,
             Self::Task => TASK_GROUP,
         }
@@ -59,6 +63,7 @@ impl RecordKind {
         let noun = match self {
             Self::Entry => "a Knowledge entry",
             Self::File => "a file",
+            Self::Goal => "a goal",
             Self::Request => "a request",
             Self::Task => "a task",
         };
@@ -76,14 +81,16 @@ pub(super) struct Named {
     pub space: Option<String>,
     /// The key, ID or Knowledge path from the link, or the argument as given.
     pub item: String,
-    /// The Knowledge revision a link names with `?r=`.
+    /// The Knowledge revision (`?r=`) or goal terms version (`?v=`) a link names.
     pub revision: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
 pub(super) enum Target {
+    CheckFile,
     File(String),
-    Goal,
+    Goal(String),
+    GoalHistory,
     Knowledge(String),
     Request(String),
     Space,
@@ -234,8 +241,6 @@ pub(super) fn canonical_address(store: &Store, link: &Value, api: &str) -> Resul
 }
 
 fn named_address(store: &Store, address: &Address, api: &str, kind: RecordKind) -> Result<Named> {
-    refuse_versions(&address.query)?;
-    let revision = revision(&address.query)?;
     let parts: Vec<_> = address.segments.iter().map(String::as_str).collect();
     let (namespace, slug, rest) = address_parts(&parts)?;
     let target = if kind == RecordKind::Request {
@@ -246,11 +251,18 @@ fn named_address(store: &Store, address: &Address, api: &str, kind: RecordKind) 
     } else {
         target(rest)?
     };
+    let revision = if matches!(target, Target::Goal(_)) {
+        version_query(&address.query)?
+    } else {
+        refuse_versions(&address.query)?;
+        revision(&address.query)?.filter(|_| kind == RecordKind::Entry)
+    };
     let item = match (kind, target) {
         (RecordKind::Task, Target::Task(item))
         | (RecordKind::Request, Target::Request(item))
         | (RecordKind::Entry, Target::Knowledge(item))
-        | (RecordKind::File, Target::File(item)) => {
+        | (RecordKind::File, Target::File(item))
+        | (RecordKind::Goal, Target::Goal(item)) => {
             link_space(store, namespace, slug, api, kind.group())?;
             item
         }
@@ -258,15 +270,26 @@ fn named_address(store: &Store, address: &Address, api: &str, kind: RecordKind) 
             link_space(store, namespace, slug, api, kind.group())?;
             format!("{task}/{name}")
         }
+        (RecordKind::Goal, Target::GoalHistory) => {
+            return Err(unsupported(&[GOAL_HISTORY.to_owned()]));
+        }
+        (RecordKind::File, Target::CheckFile) => {
+            return Err(unsupported(&[CHECK_FILES.to_owned()]));
+        }
         _ => return Err(kind.wrong_kind()),
     };
     Ok(Named {
         space: Some(format!("{namespace}/{slug}")),
         item,
-        revision: revision.filter(|_| kind == RecordKind::Entry),
+        revision,
     })
 }
 
+pub(super) const CHECK_FILES: &str = "check files";
+pub(super) const GOAL_HISTORY: &str = "goal history";
+
+const CHECKS: &str = "checks";
+const HISTORY: &str = "history";
 const COMPARE: &str = "compare";
 const FILES: &str = "files";
 const FILE_VERSIONS: &str = "file versions";
@@ -344,10 +367,7 @@ pub(super) fn version_query(query: &[(String, String)]) -> Result<Option<i64>> {
     {
         return Ok(Some(version));
     }
-    Err(Failure::local(
-        CLI_USAGE,
-        "Choose one positive file version.",
-    ))
+    Err(Failure::local(CLI_USAGE, "Choose one positive version."))
 }
 
 pub(super) fn request_key(query: &[(String, String)]) -> Result<Option<String>> {
@@ -366,7 +386,16 @@ pub(super) fn target(rest: &[&str]) -> Result<Target> {
     Ok(match rest {
         [] => Target::Space,
         [section] if SPACE_SECTIONS.contains(section) => Target::Space,
-        [GOALS, ..] => Target::Goal,
+        [GOALS, goal] | [GOALS, goal, LIVE] => Target::Goal(key_or_uuid(goal, 'G')?),
+        [GOALS, goal, HISTORY] => {
+            key_or_uuid(goal, 'G')?;
+            Target::GoalHistory
+        }
+        [GOALS, goal, CHECKS, check, FILES, _, ..] => {
+            key_or_uuid(goal, 'G')?;
+            canonical_key(check, 'C').ok_or_else(Failure::not_found)?;
+            Target::CheckFile
+        }
         [TASKS, key] | [TASKS, key, LIVE] => Target::Task(task_key_or_id(key)?),
         [KNOWLEDGE, segment] => {
             Target::Knowledge(canonical_key(segment, 'K').unwrap_or_else(|| (*segment).to_owned()))

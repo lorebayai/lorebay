@@ -142,6 +142,87 @@ pub(crate) enum AuditCommand {
 }
 
 #[derive(Clone, Debug, Subcommand)]
+pub(crate) enum GoalCommand {
+    /// List one page of goals in a space or namespace.
+    List {
+        #[arg(long, help = "Space slug or namespace/space")]
+        space: Option<String>,
+        #[command(flatten)]
+        filters: GoalFilters,
+        #[command(flatten)]
+        page: Page,
+    },
+    /// Set a goal with its checks and deadline.
+    Set(GoalSet),
+    /// Read a goal at its current or selected terms version.
+    Show {
+        #[arg(help = "Goal key, ID, text reference, address or short link")]
+        goal: String,
+        #[arg(long, help = "Space containing the goal")]
+        space: Option<String>,
+        #[arg(long, help = "Positive terms version")]
+        version: Option<i64>,
+    },
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalFilters {
+    #[arg(long, help = "View: active, waiting, mine, repeating or finished")]
+    pub view: Option<String>,
+    #[arg(long, help = "Filter by state")]
+    pub state: Option<String>,
+    #[arg(long, help = "Filter by health")]
+    pub health: Option<String>,
+    #[arg(
+        long,
+        help = "Owner username or ID; a unique display name requires --space"
+    )]
+    pub owner: Option<String>,
+    #[arg(long, help = "Pursuing agent")]
+    pub pursuer: Option<String>,
+    #[arg(long, help = "Order: health or deadline")]
+    pub order: Option<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalSet {
+    #[arg(long, help = "Space slug or namespace/space")]
+    pub space: String,
+    #[arg(long, help = "Outcome to achieve")]
+    pub outcome: String,
+    #[arg(long, help = "Deadline in YYYY-MM-DD")]
+    pub due: String,
+    #[arg(long, help = "Title; defaults to the outcome at a word boundary")]
+    pub title: Option<String>,
+    #[arg(long, help = "Limits on pursuing this outcome")]
+    pub constraints: Option<String>,
+    #[arg(long, help = "Update interval")]
+    pub cadence: Option<String>,
+    #[arg(long, help = "Amount and unit, such as 400 usd or $400")]
+    pub budget: Option<String>,
+    #[arg(
+        long,
+        help = "Pass/fail check; --decided-by makes it a judgment check; repeat for more checks"
+    )]
+    pub check: Vec<String>,
+    #[arg(
+        long,
+        help = "Measured check: name at most/at least number unit from baseline [unit]"
+    )]
+    pub target: Vec<String>,
+    #[arg(long, id = "decided-by", help = "Person deciding the preceding check")]
+    pub decided_by: Vec<String>,
+    #[arg(long, help = "Evidence needed by the preceding check")]
+    pub evidence: Vec<String>,
+    #[arg(long, help = "Ask-first condition; repeat for more gates")]
+    pub gate: Vec<String>,
+    #[arg(long, help = "Person deciding the preceding gate")]
+    pub person: Vec<String>,
+}
+
+#[derive(Clone, Debug, Subcommand)]
 pub(crate) enum Command {
     /// Manage your agents.
     Agent {
@@ -173,6 +254,11 @@ pub(crate) enum Command {
         space: Option<String>,
         #[arg(long, help = "Path for the ZIP file")]
         to: PathBuf,
+    },
+    /// List, read and set goals.
+    Goal {
+        #[command(subcommand)]
+        command: GoalCommand,
     },
     /// Read and change a space's Knowledge.
     Knowledge {

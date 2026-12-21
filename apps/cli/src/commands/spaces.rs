@@ -1,4 +1,5 @@
 use std::io::{self, IsTerminal, Write};
+use std::slice;
 
 use chrono::{DateTime, Local};
 use reqwest::Method;
@@ -57,6 +58,31 @@ pub(super) async fn read(space: &Space) -> Result<Outcome> {
         .await?;
     cache_space_value(&space.session.store, space.session.sign_in.id, &body).await?;
     Ok(space_output(body))
+}
+
+pub(super) async fn space_name(space: &Space) -> String {
+    let store = &space.session.store;
+    let id = space.session.sign_in.id;
+    if let Ok(Some(cached)) = store.cached_space(id, &space.slug)
+        && let Some(name) = cached.space_name
+    {
+        return name;
+    }
+    if let Some(body) = best_effort_get(space, space.path(&[])).await
+        && let Some(cached) = cached_space_from_value(&body)
+    {
+        let _ = store.cache_spaces(id, slice::from_ref(&cached)).await;
+        return cached.space_name.unwrap_or_else(|| space.slug.clone());
+    }
+    space.slug.clone()
+}
+
+pub(super) async fn best_effort_get(space: &Space, path: Result<String>) -> Option<Value> {
+    Http::new()
+        .ok()?
+        .authorized(&space.session, Method::GET, &path.ok()?, None)
+        .await
+        .ok()
 }
 
 pub(super) fn cached_space_from_value(body: &Value) -> Option<CachedSpace> {

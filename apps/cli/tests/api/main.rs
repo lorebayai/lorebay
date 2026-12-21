@@ -11,6 +11,7 @@ mod cli_sign_in;
 mod context;
 mod device;
 mod exports;
+mod goals;
 mod login;
 mod network;
 mod spaces;
