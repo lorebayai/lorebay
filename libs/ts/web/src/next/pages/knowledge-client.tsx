@@ -81,6 +81,7 @@ import { ReviewView } from "../../views/spaces/knowledge/review/review-view";
 import {
   approveProposalAction,
   declineProposalAction,
+  dismissProposalAction,
   editEntryAction,
   moveEntryAction,
   removeEntryAction,
@@ -1188,11 +1189,18 @@ function KnowledgeWorkspace({
       const outcome =
         decision.kind === "approved"
           ? await approveProposalAction(common)
-          : await declineProposalAction({
-              ...common,
-              selectedId: decision.declineValue?.selectedId ?? null,
-              text: decision.declineValue?.text,
-            });
+          : binding.dismissal === "dismiss"
+            ? await dismissProposalAction({
+                namespace: scene.namespace,
+                space: scene.spaceSlug,
+                proposal: binding.proposalUuid,
+                idempotencyKey: key,
+              })
+            : await declineProposalAction({
+                ...common,
+                selectedId: decision.declineValue?.selectedId ?? null,
+                text: decision.declineValue?.text,
+              });
       if (!outcome.ok) {
         if (outcome.code === "knowledge.proposal_changed") {
           setRevisedProposals((previous) => new Set(previous).add(proposal.id));

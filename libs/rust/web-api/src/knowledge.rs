@@ -38,6 +38,9 @@ use crate::spaces::SpacePath;
 use crate::tasks::TaskSpaceResponse;
 use crate::times::{api_time, optional_time};
 
+mod not_me;
+pub(crate) use not_me::{__path_not_me, not_me};
+
 pub(crate) use proposals::{__path_list_proposals, list_proposals};
 pub(crate) use rules::{__path_list_rules, __path_rule, list_rules, rule};
 
@@ -188,6 +191,11 @@ pub(crate) struct KnowledgeVersionResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     approval_mark: Option<String>,
+    #[schema(required = true)]
+    not_me: Option<lorebay_core::NotMe>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    taken_back: Option<lorebay_core::KnowledgeTakenBackVersion>,
 }
 
 impl From<KnowledgeVersionKind> for ApiKnowledgeVersionKind {
@@ -278,6 +286,8 @@ impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
             .kind(version.kind)
             .applied_by(version.applied_by)
             .applied_at(api_time(version.applied_at)?)
+            .not_me(version.not_me)
+            .taken_back(version.taken_back)
             .request_key(version.request_key)
             .approval_mark(version.approval_mark)
             .build())
@@ -890,6 +900,7 @@ enum EntryOperation {
     Entry,
     History,
     Move,
+    NotMe,
     Restore,
     Rule,
 }
@@ -899,6 +910,7 @@ enum EntryAction {
     Change,
     History,
     Move,
+    NotMe,
     Read,
     Remove,
     Restore,
@@ -910,7 +922,7 @@ impl EntryOperation {
         match self {
             Self::Entry => "GET, HEAD, PATCH, DELETE",
             Self::History => "GET, HEAD",
-            Self::Move | Self::Restore | Self::Rule => "POST",
+            Self::Move | Self::NotMe | Self::Restore | Self::Rule => "POST",
         }
     }
 }
@@ -928,6 +940,7 @@ impl EntryAction {
             (EntryOperation::Entry, Method::DELETE) => Some(Self::Remove),
             (EntryOperation::History, Method::GET) => Some(Self::History),
             (EntryOperation::Move, Method::POST) => Some(Self::Move),
+            (EntryOperation::NotMe, Method::POST) => Some(Self::NotMe),
             (EntryOperation::Restore, Method::POST) => Some(Self::Restore),
             (EntryOperation::Rule, Method::POST) => Some(Self::Rule),
             _ => None,
@@ -942,6 +955,7 @@ enum PreparedInput {
         read_query: Result<ApiQuery<ReadQuery>, ApiProblem>,
     },
     Move(ApiJson<MoveRequest>),
+    NotMe(ApiJson<lorebay_core::NotMeKnowledgeInput>),
     Read(ApiQuery<ReadQuery>),
     Remove(ApiQuery<RemoveQuery>),
     Restore(ApiJson<RestoreRequest>),
@@ -953,6 +967,7 @@ fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
         .rsplit_once('/')
         .and_then(|(prefix, suffix)| match suffix {
             "history" => Some((prefix, EntryOperation::History)),
+            "not-me" => Some((prefix, EntryOperation::NotMe)),
             "restore" => Some((prefix, EntryOperation::Restore)),
             "move" => Some((prefix, EntryOperation::Move)),
             "rule" => Some((prefix, EntryOperation::Rule)),
@@ -968,6 +983,7 @@ fn call_operation(action: EntryAction, has_version: bool) -> CallOperation {
         EntryAction::Change | EntryAction::Move => {
             CallOperation::Write(WriteOperation::ChangeKnowledgeEntry)
         }
+        EntryAction::NotMe => CallOperation::Write(WriteOperation::NotMeKnowledge),
         EntryAction::Remove => CallOperation::Write(WriteOperation::DeleteKnowledgeEntry),
         EntryAction::Restore => CallOperation::Write(WriteOperation::RollBackKnowledgeEntry),
         EntryAction::Rule => CallOperation::Write(WriteOperation::RuleKnowledge),
@@ -1024,6 +1040,10 @@ async fn prepare_input<S: WebApiState>(
         )),
         EntryAction::Rule => Ok((
             PreparedInput::Rule(ApiJson::from_request(request, state).await?),
+            false,
+        )),
+        EntryAction::NotMe => Ok((
+            PreparedInput::NotMe(ApiJson::from_request(request, state).await?),
             false,
         )),
         EntryAction::History => Err(ApiProblem::not_found()),
@@ -1131,6 +1151,11 @@ async fn execute_operation<S: WebApiState>(
                 .await
                 .map_err(ApiProblem::from)?;
             Ok(history(state_extract, caller, path, page)
+                .await?
+                .into_response())
+        }
+        (EntryAction::NotMe, PreparedInput::NotMe(body)) => {
+            Ok(not_me(state_extract, caller, path, key, body)
                 .await?
                 .into_response())
         }

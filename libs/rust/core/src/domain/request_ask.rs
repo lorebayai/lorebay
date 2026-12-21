@@ -553,6 +553,7 @@ fn new_request(
         number,
         requested_by: require_stored_id(caller.person_id())?,
         requester_agent_id: caller.agent_id(),
+        reverses_decision: None,
         from_task_id: task.as_ref().map(|task| task.id),
         open_task_id: None,
         waits_on: Some(recipient),

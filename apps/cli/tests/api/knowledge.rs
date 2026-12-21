@@ -1172,3 +1172,110 @@ async fn knowledge_proposals_refuses_outsider_and_agent() {
     .await;
     assert_json_error(&agent, 1, "caller.person_only");
 }
+
+#[tokio::test]
+async fn knowledge_dismiss_settles_reversing_proposal() {
+    let (server, space) = knowledge_context().await;
+    seed_cli_proposals(&server, &space, 1).await;
+    let output = server
+        .run(&["knowledge", "proposals", "--space", &space, "--json"])
+        .await;
+    assert_success(&output);
+    let proposals = list_items(&output);
+    let proposal = proposals[0]["proposals"][0]["id"].as_str().unwrap();
+    let output = server
+        .run(&[
+            "knowledge",
+            "dismiss",
+            proposal,
+            "--space",
+            &space,
+            "--json",
+        ])
+        .await;
+    assert_json_error(&output, 2, "validation.failed");
+    let reversal = cli_reversing_proposal(
+        &server,
+        &space,
+        proposal,
+        &proposals[0]["proposals"][0]["change"]["hash"],
+    )
+    .await
+    .unwrap();
+    assert_lorebay_proposer_output(&server, &space).await;
+    let creds = server.credentials();
+    let person = creds["access_token"].as_str();
+    let reversing = reversal["request"]["proposals"][0]["id"].as_str().unwrap();
+    let output = server
+        .run(&[
+            "knowledge",
+            "dismiss",
+            reversing,
+            "--space",
+            &space,
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert_eq!(done_body(&output)["state"], "resolved");
+    let request_id = reversal["request"]["id"].as_str().unwrap();
+    let settled = server
+        .json(
+            Method::GET,
+            &format!("{}/requests/{request_id}", space_path(&space)),
+            Value::Null,
+            person,
+        )
+        .await;
+    assert_eq!(settled["state"], "resolved");
+    assert_eq!(settled["proposals"][0]["status"], "dismissed");
+}
+
+async fn assert_lorebay_proposer_output(server: &Server, space: &str) {
+    let output = server
+        .run(&["knowledge", "proposals", "--space", space])
+        .await;
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Proposed by: Lorebay for "), "{stdout}");
+}
+
+async fn cli_reversing_proposal(
+    server: &Server,
+    space: &str,
+    proposal: &str,
+    hash: &Value,
+) -> Option<Value> {
+    let juno = server.agent("Juno").await;
+    let creds = server.credentials();
+    let person = creds["access_token"].as_str();
+    let approved = server
+        .json(
+            Method::POST,
+            &format!(
+                "{}/knowledge/proposals/{proposal}/approve",
+                space_path(space)
+            ),
+            json!({"hash":hash,"quote":"Please approve this change."}),
+            juno["access_token"].as_str(),
+        )
+        .await;
+    let entry = approved["target"]["id"].as_str()?;
+    server
+        .json(
+            Method::PATCH,
+            &format!("{}/knowledge/{entry}", space_path(space)),
+            json!({"version":1,"summary":"Later summary"}),
+            person,
+        )
+        .await;
+    let reversal = server
+        .json(
+            Method::POST,
+            &format!("{}/knowledge/{entry}/not-me", space_path(space)),
+            json!({"version":1,"confirm":true}),
+            person,
+        )
+        .await;
+    Some(reversal)
+}

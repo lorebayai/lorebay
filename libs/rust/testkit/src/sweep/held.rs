@@ -160,6 +160,8 @@ async fn refused_person_writes(
                 | "AddPin"
                 | "MovePin"
                 | "RemovePin"
+                | "NotMeKnowledge"
+                | "DismissKnowledge"
                 | "SetGoal"
                 | "ChangeGoal"
                 | "ChangeGoalGates"
@@ -235,6 +237,7 @@ async fn refused_mcp(
         ("change_task", "ChangeTask"),
         ("decline_knowledge", "RejectPersonRequest"),
         ("not_me_request", "NotMeRequest"),
+        ("not_me_knowledge", "NotMeKnowledge"),
         ("set_personal_context", "SetPersonalContext"),
     ] {
         let (token, args) = if name == "join_space" {

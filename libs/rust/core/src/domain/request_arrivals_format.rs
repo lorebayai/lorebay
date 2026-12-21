@@ -309,12 +309,20 @@ fn knowledge_answer_words(
             .filter(|relay| {
                 relay.tenant_id == request.tenant_id
                     && relay.request_id == request.id
-                    && relay.operation == "decline_knowledge"
+                    && matches!(
+                        relay.operation.as_str(),
+                        "decline_knowledge" | "approve_knowledge"
+                    )
             })
     {
         let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
         let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
-        return format!("{label} declined by {decider} at {hhmm}");
+        let verb = if relay.operation == "approve_knowledge" {
+            "approved"
+        } else {
+            "declined"
+        };
+        return format!("{label} {verb} by {decider} at {hhmm}");
     }
     let proposal = exact.or_else(|| {
         lookups

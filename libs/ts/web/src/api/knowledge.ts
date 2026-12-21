@@ -186,6 +186,7 @@ export const editKnowledge = {
 const nullableStr = z.string().nullable();
 const requestStatus = z.enum([
   "approved",
+  "dismissed",
   "pending",
   "rejected",
   "resolved",
@@ -353,6 +354,14 @@ export const declineKnowledge = {
   method: "POST",
   path: targetWrites.decline_knowledge.path,
   input: targetWrites.decline_knowledge.input,
+  answer: knowledgeDecisionResult,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const dismissKnowledge = {
+  method: "POST",
+  path: targetWrites.dismiss_knowledge.path,
+  input: targetWrites.dismiss_knowledge.input,
   answer: knowledgeDecisionResult,
   ...meta,
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

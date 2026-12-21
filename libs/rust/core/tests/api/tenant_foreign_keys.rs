@@ -2623,7 +2623,7 @@ async fn seed_proposal_and_version(
     fixture
         .state
         .run_write(async |write| {
-            approve_person_request(write, bob_a, SPACE, &ver_prop, ver_hash).await
+            approve_person_request(write, bob_a, SPACE, &ver_prop, (ver_hash, None)).await
         })
         .await
         .unwrap();

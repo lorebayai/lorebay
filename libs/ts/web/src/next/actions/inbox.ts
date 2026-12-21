@@ -96,6 +96,7 @@ const operationSchema = z.enum([
   "decline_task",
   "approve_knowledge",
   "decline_knowledge",
+  "dismiss_knowledge",
   "approve_goal",
   "confirm_goal",
   "not_yet_goal",
@@ -499,7 +500,9 @@ async function prepareDecision(
     operation === "return_task" ||
     operation === "decline_task";
   const knowledgeDecision =
-    operation === "approve_knowledge" || operation === "decline_knowledge";
+    operation === "approve_knowledge" ||
+    operation === "decline_knowledge" ||
+    operation === "dismiss_knowledge";
   if (knowledgeDecision) {
     if (
       row.state !== "open" ||
@@ -692,6 +695,15 @@ async function prepareDecision(
       return prepareWrite(
         targetWrites.approve_knowledge,
         targetWrites.approve_knowledge.input.parse(proposalInput),
+      );
+    case "dismiss_knowledge":
+      return prepareWrite(
+        targetWrites.dismiss_knowledge,
+        targetWrites.dismiss_knowledge.input.parse({
+          namespace: scope.namespace,
+          space,
+          proposal: bound.proposal,
+        }),
       );
     case "decline_knowledge": {
       if (!space) changed();

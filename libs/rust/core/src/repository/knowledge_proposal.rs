@@ -20,6 +20,7 @@ use crate::entity::{
 pub(crate) struct OpenProposalMeta {
     pub id: Uuid,
     pub request_id: Uuid,
+    pub reverses_decision: Option<Uuid>,
     pub knowledge_id: Uuid,
     pub new_path: Option<String>,
     pub new_rule: Option<bool>,
@@ -221,6 +222,7 @@ fn open_in_space(space: Uuid) -> Select<proposal::Entity> {
             proposal::Column::RequesterAgentId,
             proposal::Column::CreatedAt,
         ])
+        .column_as(request::Column::ReversesDecision, "reverses_decision")
         .column_as(request::Column::Number, "request_number")
         .column_as(request::Column::WaitsOn, "request_waits_on")
         .column_as(request::Column::CreatedAt, "request_created_at")

@@ -1366,7 +1366,7 @@ async fn check_knowledge_answer(fixture: &Fixture, handler: &dyn LogHandler) {
                 &fixture.person,
                 SPACE,
                 &proposal.id,
-                proposal.hash.clone(),
+                (proposal.hash.clone(), None),
             )
             .await
         })

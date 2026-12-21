@@ -84,6 +84,18 @@ fn person_request() -> TableCreateStatement {
         .col(big_integer_null(SpacePersonRequest::Number))
         .col(uuid(SpacePersonRequest::RequestedBy))
         .col(uuid_null(SpacePersonRequest::RequesterAgentId))
+        .col(uuid_null(SpacePersonRequest::ReversesDecision))
+        .check((
+            "space_person_request_reverses_check",
+            Cond::any()
+                .add(Expr::col(SpacePersonRequest::ReversesDecision).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::Kind).eq("knowledge"))
+                        .add(Expr::col(SpacePersonRequest::RequesterAgentId).is_null())
+                        .add(Expr::col(SpacePersonRequest::FromTaskId).is_null()),
+                ),
+        ))
         .col(uuid_null(SpacePersonRequest::FromTaskId))
         .col(uuid_null(SpacePersonRequest::OpenTaskId))
         .col(uuid_null(SpacePersonRequest::WaitsOn))
@@ -406,6 +418,7 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
             Expr::col(SpaceKnowledgeProposal::Status).is_in([
                 "pending",
                 "approved",
+                "dismissed",
                 "rejected",
                 "withdrawn",
                 "stale",
@@ -546,6 +559,20 @@ fn knowledge_version() -> TableCreateStatement {
         .col(uuid(SpaceKnowledgeVersion::TenantId))
         .col(uuid(SpaceKnowledgeVersion::KnowledgeId))
         .col(big_integer(SpaceKnowledgeVersion::Version))
+        .col(big_integer_null(SpaceKnowledgeVersion::TakesBack))
+        .check((
+            "space_knowledge_version_takes_back_check",
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeVersion::TakesBack).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeVersion::TakesBack).gte(1))
+                        .add(
+                            Expr::col(SpaceKnowledgeVersion::TakesBack)
+                                .lt(Expr::col(SpaceKnowledgeVersion::Version)),
+                        ),
+                ),
+        ))
         .col(text(SpaceKnowledgeVersion::Kind))
         .col(text_null(SpaceKnowledgeVersion::Content))
         .col(text_null(SpaceKnowledgeVersion::Summary))
@@ -1385,6 +1412,8 @@ fn request_relay() -> TableCreateStatement {
         .col(uuid(R::SpaceId))
         .col(uuid(R::RequestId))
         .col(uuid(R::ProposalId))
+        .col(uuid_null(R::KnowledgeId))
+        .col(big_integer_null(R::Version))
         .col(text(R::Operation))
         .col(uuid(R::PersonId))
         .col(uuid(R::AgentId))
@@ -1409,7 +1438,7 @@ fn request_relay() -> TableCreateStatement {
         )
         .check((
             "space_request_relay_operation_check",
-            Expr::col(R::Operation).is_in(["decline_knowledge"]),
+            Expr::col(R::Operation).is_in(["decline_knowledge", "approve_knowledge"]),
         ))
         .check((
             "space_request_relay_vendor_strength_check",
@@ -1419,27 +1448,21 @@ fn request_relay() -> TableCreateStatement {
             "space_request_relay_quote_check",
             length(R::Quote).between(1, 20000),
         ))
-        .check((
-            "space_request_relay_voided_check",
-            Cond::any()
-                .add(
-                    Cond::all()
-                        .add(Expr::col(R::VoidedBy).is_null())
-                        .add(Expr::col(R::VoidedAt).is_null()),
-                )
-                .add(
-                    Cond::all()
-                        .add(Expr::col(R::VoidedBy).is_not_null())
-                        .add(Expr::col(R::VoidedAt).is_not_null()),
-                ),
-        ))
         .to_owned();
+    request_relay_checks(&mut table);
     request_relay_foreign_keys(&mut table);
     table
 }
 
 fn request_relay_foreign_keys(table: &mut TableCreateStatement) {
     use SpaceRequestRelay as R;
+    table.foreign_key(&mut composite_fk(
+        "space_request_relay_tenant_id_knowledge_id_fkey",
+        R::Table,
+        (R::TenantId, R::KnowledgeId),
+        SpaceKnowledge::Table,
+        (SpaceKnowledge::TenantId, SpaceKnowledge::Id),
+    ));
     table
         .foreign_key(&mut composite_fk(
             "space_request_relay_tenant_id_space_id_fkey",
@@ -1488,4 +1511,46 @@ async fn create_request_relay(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
         ))
         .await?;
     Ok(())
+}
+
+fn request_relay_checks(table: &mut TableCreateStatement) {
+    use SpaceRequestRelay as R;
+    table.check((
+        "space_request_relay_voided_check",
+        Cond::any()
+            .add(
+                Cond::all()
+                    .add(Expr::col(R::VoidedBy).is_null())
+                    .add(Expr::col(R::VoidedAt).is_null()),
+            )
+            .add(
+                Cond::all()
+                    .add(Expr::col(R::VoidedBy).is_not_null())
+                    .add(Expr::col(R::VoidedAt).is_not_null()),
+            ),
+    ));
+    table.check((
+        "space_request_relay_version_check",
+        Cond::any()
+            .add(
+                Cond::all()
+                    .add(Expr::col(R::Operation).eq("approve_knowledge"))
+                    .add(Expr::col(R::KnowledgeId).is_not_null())
+                    .add(Expr::col(R::Version).is_not_null())
+                    .add(Expr::col(R::Version).gte(1)),
+            )
+            .add(
+                Cond::all()
+                    .add(Expr::col(R::Operation).ne("approve_knowledge"))
+                    .add(Expr::col(R::KnowledgeId).is_null())
+                    .add(Expr::col(R::Version).is_null()),
+            ),
+    ));
+    table.index(
+        Index::create()
+            .name("space_request_relay_knowledge_id_version_key")
+            .unique()
+            .col(R::KnowledgeId)
+            .col(R::Version),
+    );
 }

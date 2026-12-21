@@ -20,6 +20,7 @@ mod knowledge;
 pub(crate) enum ToolName {
     AcceptTask,
     AddCheckpoint,
+    ApproveKnowledge,
     AskApproval,
     AskQuestion,
     CancelTask,
@@ -48,6 +49,7 @@ pub(crate) enum ToolName {
     ListPersonRequests,
     ListSpaces,
     ListTasks,
+    NotMeKnowledge,
     NotMeRequest,
     ProposeKnowledge,
     ProposePersonalContext,
@@ -66,6 +68,8 @@ impl ToolName {
         match self {
             Self::AcceptTask => "accept_task",
             Self::AddCheckpoint => "add_checkpoint",
+            Self::ApproveKnowledge => "approve_knowledge",
+            Self::NotMeKnowledge => "not_me_knowledge",
             Self::AskApproval => "ask_approval",
             Self::AskQuestion => "ask_question",
             Self::CancelTask => "cancel_task",
@@ -139,7 +143,9 @@ pub(crate) fn tool_target(
         ToolName::ListGoals => {
             Some(arg("space_id").map_or(OwnedCallTarget::None, OwnedCallTarget::Space))
         }
-        ToolName::DeclineKnowledge
+        ToolName::ApproveKnowledge
+        | ToolName::NotMeKnowledge
+        | ToolName::DeclineKnowledge
         | ToolName::AskApproval
         | ToolName::AskQuestion
         | ToolName::CreateTask
@@ -199,15 +205,7 @@ fn tool_argument(arguments: Option<&JsonObject>, key: &str) -> Option<String> {
 
 pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
     vec![
-        tool(
-            ToolName::ListSpaces,
-            "List your spaces with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID for ask_question and ask_approval. Filter by words in space name with q. Pass a space's id as space_id to the tools that take it, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Use view archived to list archived spaces. Follow next_cursor with cursor and the same filters to read the next page.",
-            paged(
-                json!({"q":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}, "view":{"type":"string", "enum":["active","archived"]}}),
-            ),
-            &[],
-            true,
-        ),
+        list_spaces(),
         get_space(),
         list_members(),
         list_people(),
@@ -250,6 +248,8 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::get_person_request(),
         knowledge::revise_person_request(),
         knowledge::withdraw_request(),
+        knowledge::approve_knowledge(),
+        knowledge::not_me_knowledge(),
         knowledge::decline_knowledge(),
         knowledge::not_me_request(),
         knowledge::get_personal_context(),
@@ -261,6 +261,18 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
 
 const KEY_DESCRIPTION: &str =
     " Pass a new UUID as idempotency_key: the same call with the same key writes once.";
+
+fn list_spaces() -> (ToolName, Tool) {
+    tool(
+        ToolName::ListSpaces,
+        "List your spaces with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID for ask_question and ask_approval. Filter by words in space name with q. Pass a space's id as space_id to the tools that take it, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Use view archived to list archived spaces. Follow next_cursor with cursor and the same filters to read the next page.",
+        paged(
+            json!({"q":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}, "view":{"type":"string", "enum":["active","archived"]}}),
+        ),
+        &[],
+        true,
+    )
+}
 
 fn list_arrivals() -> (ToolName, Tool) {
     tool(

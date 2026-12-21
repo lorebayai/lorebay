@@ -46,6 +46,8 @@ pub enum Relation {
     Space,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
+    #[sea_orm(has_many = "super::space_request_relay::Entity")]
+    SpaceRequestRelay,
 }
 
 impl Related<super::space::Entity> for Entity {
@@ -57,6 +59,12 @@ impl Related<super::space::Entity> for Entity {
 impl Related<super::space_knowledge_version::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledgeVersion.def()
+    }
+}
+
+impl Related<super::space_request_relay::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceRequestRelay.def()
     }
 }
 

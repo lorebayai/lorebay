@@ -261,9 +261,9 @@ async fn approve(
     proposal_id: &str,
     hash: String,
 ) -> Result<PersonRequest, PersonRequestError> {
-    let ApprovePersonRequestOutcome::Done(request) = state
+    let ApprovePersonRequestOutcome::Done { request, .. } = state
         .run_write(async |write| {
-            approve_person_request(write, caller, SPACE, proposal_id, hash).await
+            approve_person_request(write, caller, SPACE, proposal_id, (hash, None)).await
         })
         .await?
     else {
@@ -554,8 +554,10 @@ async fn decide(
         .ok_or(PersonRequestError::NotFound)?;
     assert_eq!(proposal.revision, revision);
     let hash = proposal.hash.clone();
-    let ApprovePersonRequestOutcome::Done(request) = state
-        .run_write(async |write| approve_person_request(write, caller, SPACE, key, hash).await)
+    let ApprovePersonRequestOutcome::Done { request, .. } = state
+        .run_write(async |write| {
+            approve_person_request(write, caller, SPACE, key, (hash, None)).await
+        })
         .await?
     else {
         return Err(anyhow::anyhow!("expected done approval").into());

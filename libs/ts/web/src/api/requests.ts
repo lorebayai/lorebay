@@ -154,6 +154,7 @@ const operations = {
   decline_task: task,
   approve_knowledge: knowledge,
   decline_knowledge: knowledge,
+  dismiss_knowledge: knowledge.omit({ hash: true }),
   approve_goal: goalVersion,
   confirm_goal: goalRevision,
   not_yet_goal: goal,

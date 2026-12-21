@@ -217,3 +217,23 @@ pub(super) fn not_me_request() -> (ToolName, Tool) {
         false,
     ))
 }
+
+pub(super) fn approve_knowledge() -> (ToolName, Tool) {
+    with_request_card(tool(
+        ToolName::ApproveKnowledge,
+        "Record your person's own approval of a Knowledge proposal in their name, with their exact words in quote. Never use your own judgment. A Rule change, a change you proposed, or removing an entry already removed is refused. Read the proposal and send its current hash.",
+        json!({"space_id":space_id(), "proposal_id":{"type":"string","format":"uuid"}, "hash":{"type":"string"}, "quote":{"type":"string"}}),
+        &["space_id", "proposal_id", "hash"],
+        false,
+    ))
+}
+
+pub(super) fn not_me_knowledge() -> (ToolName, Tool) {
+    tool(
+        ToolName::NotMeKnowledge,
+        "Take back a relayed Knowledge approval on your person's word. First send without confirm; no quote is needed to read the preview. Tell your person what voiding does, then send confirm: true with their own words in quote.",
+        json!({"space_id":space_id(), "entry_id":entry_id(), "version":{"type":"integer","minimum":1}, "confirm":{"type":"boolean","default":false}, "quote":{"type":"string"}}),
+        &["space_id", "entry_id", "version"],
+        false,
+    )
+}

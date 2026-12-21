@@ -341,7 +341,7 @@ async fn save_mark(
                 .ok_or_else(|| anyhow::anyhow!("A Rule needs a summary"))?,
             body,
         )),
-        None,
+        (None, None),
     )
     .await?;
     if rule && !previous {

@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   approveKnowledge,
   declineKnowledge,
+  dismissKnowledge,
   editKnowledge,
   moveKnowledge,
   proposeKnowledge,
@@ -75,6 +76,7 @@ const moveSchema = z.strictObject({
 const restoreSchema = z.strictObject({ ...entryVersionTarget, from: positive });
 const removeSchema = z.strictObject(entryVersionTarget);
 const approveSchema = z.strictObject(proposalTarget);
+const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
 const declineSchema = z.strictObject({
   ...proposalTarget,
   selectedId: z.string().nullable(),
@@ -445,6 +447,20 @@ export async function declineProposalAction(
         },
         { idempotencyKey },
       );
+      return { kind: "done" };
+    },
+  );
+}
+
+export async function dismissProposalAction(
+  input: z.input<typeof dismissSchema>,
+) {
+  return runWritableAction(
+    dismissSchema,
+    input,
+    "Lorebay couldn’t dismiss this proposal. Try again.",
+    async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
+      await call(dismissKnowledge, body, { idempotencyKey });
       return { kind: "done" };
     },
   );

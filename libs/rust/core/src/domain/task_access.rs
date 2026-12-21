@@ -316,7 +316,11 @@ fn check_party(
         )));
     }
     if role == SpaceRole::Viewer {
-        return Err(TaskAccessError::PermissionRequired);
+        return Err(if action == TaskAction::PlanChild {
+            SpaceAccessError::PermissionRequired.into()
+        } else {
+            TaskAccessError::PermissionRequired
+        });
     }
     if matches!(action, TaskAction::Claim | TaskAction::PlanChild) {
         return Ok(());

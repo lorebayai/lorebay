@@ -727,15 +727,26 @@ impl Records {
                 .flatten();
             return knowledge_decision_outcome(&proposal.status, reason).1;
         }
-        if decision
+        if let Some(relay) = decision
             .and_then(|id| self.relays_by_decision.get(&id))
-            .is_some_and(|relay| {
+            .filter(|relay| {
                 relay.tenant_id == request.tenant_id
                     && relay.request_id == request.id
-                    && relay.operation == "decline_knowledge"
+                    && matches!(
+                        relay.operation.as_str(),
+                        "decline_knowledge" | "approve_knowledge"
+                    )
             })
         {
-            return knowledge_decision_outcome("rejected", None).1;
+            return knowledge_decision_outcome(
+                if relay.operation == "approve_knowledge" {
+                    "approved"
+                } else {
+                    "rejected"
+                },
+                None,
+            )
+            .1;
         }
         decision_outcome(request)
     }

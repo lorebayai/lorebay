@@ -551,7 +551,7 @@ async fn prepare_batches(
     Ok(batches)
 }
 
-async fn persist_batches(
+pub(super) async fn persist_batches(
     write: &mut Write<'_>,
     batches: &[PreparedBatch],
 ) -> Result<(), PersonRequestError> {
@@ -679,7 +679,7 @@ async fn submission_parents(
         .await?
         {
             parents.push(new_parent(
-                caller,
+                (&caller.tenant_id, caller.person_id(), caller.agent_id()),
                 space,
                 task_id,
                 lead,
@@ -855,8 +855,8 @@ async fn submission_space(
     }
 }
 
-fn new_parent(
-    caller: &Caller,
+pub(super) fn new_parent(
+    (tenant, person, agent): (&str, &str, Option<Uuid>),
     space: &str,
     task: Option<Uuid>,
     lead: Option<Uuid>,
@@ -864,13 +864,14 @@ fn new_parent(
 ) -> Result<person_request::Model, PersonRequestError> {
     Ok(person_request::Model {
         id: primary_key(),
-        tenant_id: require_stored_id(&caller.tenant_id)?,
+        tenant_id: require_stored_id(tenant)?,
         space_id: Some(require_stored_id(space)?),
         number: Some(0),
-        requested_by: require_stored_id(&caller.person_id)?,
-        requester_agent_id: caller.agent_id(),
+        requested_by: require_stored_id(person)?,
+        requester_agent_id: agent,
+        reverses_decision: None,
         from_task_id: task,
-        open_task_id: task.filter(|_| caller.is_agent()),
+        open_task_id: task.filter(|_| agent.is_some()),
         waits_on: lead,
         status: "pending".to_owned(),
         kind: "knowledge".to_owned(),
@@ -1101,12 +1102,12 @@ pub(super) fn unknown_request(error: PersonRequestError) -> PersonRequestError {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct PreparedBatch {
-    parent: person_request::Model,
-    proposals: Vec<proposal::Model>,
-    removed: Vec<String>,
-    opened: bool,
-    rule_change: bool,
+pub(super) struct PreparedBatch {
+    pub parent: person_request::Model,
+    pub proposals: Vec<proposal::Model>,
+    pub removed: Vec<String>,
+    pub opened: bool,
+    pub rule_change: bool,
 }
 
 async fn proposal_content(

@@ -22,6 +22,8 @@ pub(crate) struct KnowledgeVersionRepository<'a, C> {
 pub(crate) struct KnowledgeVersionRow {
     pub rule: bool,
     pub version: i64,
+    pub takes_back: Option<i64>,
+    pub person_request_reverses_decision: Option<Uuid>,
     pub kind: String,
     pub applied_by: Uuid,
     pub created_at: DateTimeWithTimeZone,
@@ -104,11 +106,16 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
             .select_only()
             .columns([
                 Column::Version,
+                Column::TakesBack,
                 Column::Kind,
                 Column::Rule,
                 Column::AppliedBy,
                 Column::CreatedAt,
             ])
+            .column_as(
+                PersonRequestColumn::ReversesDecision,
+                "person_request_reverses_decision",
+            )
             .column_as(PersonRequestColumn::Number, "person_request_number")
             .column_as(
                 PersonRequestColumn::RequestedBy,

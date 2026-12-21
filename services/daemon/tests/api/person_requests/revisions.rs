@@ -385,11 +385,11 @@ async fn assert_waiting_rule_approval(
             agent,
             Method::POST,
             approve_path,
-            json!({"hash": hash}),
+            json!({"hash": hash, "quote":"Please approve this Rule change."}),
         )
         .await,
         StatusCode::FORBIDDEN,
-        "caller.person_only",
+        "request.relay_not_allowed",
     )
     .await;
 }

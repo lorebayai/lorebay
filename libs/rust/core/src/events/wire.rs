@@ -360,6 +360,15 @@ pub fn event_kinds() -> BTreeMap<String, Vec<i16>> {
         .collect()
 }
 
+pub const KNOWLEDGE_DISMISSED: EventKind = EventKind {
+    name: "knowledge.dismissed",
+    version: 1,
+};
+pub const KNOWLEDGE_TAKEN_BACK: EventKind = EventKind {
+    name: "knowledge.taken_back",
+    version: 1,
+};
+
 const CORE_KINDS: &[EventKind] = &[
     GOAL_TERMS_CHANGED,
     GOAL_DROPPED,
@@ -367,6 +376,8 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_HEALTH_CHANGED,
     GOAL_SET,
     GOAL_OWNER_CHANGED,
+    KNOWLEDGE_DISMISSED,
+    KNOWLEDGE_TAKEN_BACK,
     AGENT_DECLINED,
     AGENT_OK_GIVEN,
     AGENT_RENAMED,
@@ -536,6 +547,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RefuseAgentFile => "RefuseAgentFile",
         WriteOperation::RegisterAgentFile => "RegisterAgentFile",
         WriteOperation::RejectPersonRequest => "RejectPersonRequest",
+        WriteOperation::DismissKnowledge => "DismissKnowledge",
+        WriteOperation::NotMeKnowledge => "NotMeKnowledge",
         WriteOperation::NotMeRequest => "NotMeRequest",
         WriteOperation::RemoveAgent => "RemoveAgent",
         WriteOperation::RemoveMember => "RemoveMember",
@@ -647,6 +660,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RefuseAgentFile => Some(FILE_STORE_ENDED),
         WriteOperation::RegisterAgentFile => None,
         WriteOperation::RejectPersonRequest => Some(REQUEST_RESOLVED),
+        WriteOperation::DismissKnowledge => Some(KNOWLEDGE_DISMISSED),
+        WriteOperation::NotMeKnowledge => Some(KNOWLEDGE_TAKEN_BACK),
         WriteOperation::NotMeRequest => Some(REQUEST_DECISION_VOIDED),
         WriteOperation::RemoveAgent => Some(AGENT_REMOVED),
         WriteOperation::RemoveMember => Some(MEMBER_REMOVED),
@@ -825,6 +840,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RefuseAgentFile
         | WriteOperation::RegisterAgentFile
         | WriteOperation::RejectPersonRequest
+        | WriteOperation::DismissKnowledge
+        | WriteOperation::NotMeKnowledge
         | WriteOperation::NotMeRequest
         | WriteOperation::RemoveAgent
         | WriteOperation::RemoveMember

@@ -1,8 +1,11 @@
 use std::collections::HashMap;
 
+use super::{DecisionTarget, NotMe, NotMeRead, PersonRequestPerson, read_not_me_states};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::domain::stored::wire_time;
 use crate::entity::space_knowledge;
@@ -32,6 +35,18 @@ pub struct KnowledgeVersion {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_mark: Option<String>,
+    #[builder(default = None)]
+    pub not_me: Option<NotMe>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken_back: Option<KnowledgeTakenBackVersion>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeTakenBackVersion {
+    pub version: i64,
+    pub by: PersonRequestPerson,
 }
 
 /// Agents list versions only for live, decided entries.
@@ -75,11 +90,9 @@ pub async fn list_knowledge_versions(
                     rows.iter().map(|row| row.applied_by.to_string()).collect(),
                 )
                 .await?;
+                let not_me = history_not_me(handle, caller, entry.id, &rows).await?;
                 Ok(Page {
-                    items: rows
-                        .into_iter()
-                        .map(|row| named_version(row, &names, audience))
-                        .collect::<Result<_, _>>()?,
+                    items: named_versions(entry.id, rows, &names, audience, not_me)?,
                     next_cursor,
                 })
             },
@@ -190,15 +203,24 @@ fn named_version(
     row: KnowledgeVersionRow,
     names: &HashMap<String, String>,
     audience: RequestAudience,
+    not_me: Option<NotMe>,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
     let applied_by = person_name(names, &row.applied_by.to_string())?;
-    let approval_mark = (row.person_request_requested_by == Some(row.applied_by)).then(|| {
-        own_party_approval_mark(&applied_by, row.person_request_requester_agent_id.is_some())
-    });
+    let approval_mark = (row.person_request_reverses_decision.is_none()
+        && row.person_request_requested_by == Some(row.applied_by))
+    .then(|| own_party_approval_mark(&applied_by, row.person_request_requester_agent_id.is_some()));
     Ok(KnowledgeVersion {
         rule: row.rule,
         version: row.version,
         kind: KnowledgeVersionKind::try_from(row.kind.as_str())?,
+        taken_back: row.takes_back.map(|version| KnowledgeTakenBackVersion {
+            version,
+            by: PersonRequestPerson {
+                id: row.applied_by.to_string(),
+                name: applied_by.clone(),
+            },
+        }),
+        not_me,
         applied_by,
         applied_at: wire_time(row.created_at),
         request_key: row
@@ -214,4 +236,69 @@ fn person_name(names: &HashMap<String, String>, person: &str) -> Result<String, 
         .get(person)
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Person name is missing").into())
+}
+
+async fn history_not_me(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    entry: Uuid,
+    rows: &[KnowledgeVersionRow],
+) -> Result<HashMap<DecisionTarget, NotMeRead>, KnowledgeError> {
+    if caller.is_agent() {
+        return Ok(HashMap::new());
+    }
+    let reader = super::stored::require_stored_id(caller.person_id())?;
+    let pairs: Vec<_> = rows.iter().map(|row| (entry, row.version)).collect();
+    let relays = crate::repository::RequestRelayRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_knowledge_pairs(&pairs)
+        .await?;
+    let targets: Vec<_> = relays
+        .iter()
+        .filter(|row| row.person_id == reader)
+        .filter_map(|row| {
+            Some(DecisionTarget::Knowledge {
+                entry_id: row.knowledge_id?,
+                version: row.version?,
+            })
+        })
+        .collect();
+    read_not_me_states(
+        handle.transaction(),
+        super::stored::require_stored_id(&caller.tenant_id)?,
+        reader,
+        &targets,
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!(error).into())
+}
+
+fn named_versions(
+    entry_id: Uuid,
+    rows: Vec<KnowledgeVersionRow>,
+    names: &HashMap<String, String>,
+    audience: RequestAudience,
+    mut not_me: HashMap<DecisionTarget, NotMeRead>,
+) -> Result<Vec<KnowledgeVersion>, KnowledgeError> {
+    rows.into_iter()
+        .map(|row| {
+            let state = not_me.remove(&DecisionTarget::Knowledge {
+                entry_id,
+                version: row.version,
+            });
+            named_version(
+                row,
+                names,
+                audience,
+                state.and_then(|state| {
+                    if let NotMeRead::State(state) = state {
+                        Some(state)
+                    } else {
+                        None
+                    }
+                }),
+            )
+        })
+        .collect::<Result<_, _>>()
 }

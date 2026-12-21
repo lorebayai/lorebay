@@ -51,6 +51,7 @@ use crate::{
 pub enum DecisionBound {
     Agent { agent: String, space: String },
     Proposal { proposal: String, hash: String },
+    ProposalId { proposal: String },
     Task { task: String, version: i64 },
     Version { version: i64 },
 }
@@ -68,6 +69,8 @@ pub enum RequestWords {
 #[builder(field_defaults(setter(into)))]
 pub struct ProposalWords {
     pub proposals: Vec<ProposalWordItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1257,7 +1260,7 @@ impl RequestProjection<'_> {
                 let entry = entry
                     .as_ref()
                     .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
-                self.child(child, entry)
+                self.child(child, entry, row.reverses_decision)
             })
             .collect::<Result<Vec<_>, PersonRequestError>>()
     }
@@ -1332,6 +1335,7 @@ impl RequestProjection<'_> {
         &self,
         child: &proposal::Model,
         entry: &entry::Model,
+        reverses: Option<Uuid>,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
         let hash = super::knowledge_hash::proposal_hash(
             child,
@@ -1355,7 +1359,7 @@ impl RequestProjection<'_> {
             .iter()
             .find(|entry| Some(entry.id) == child.decline_duplicate_of);
 
-        let mut result = self.child_record(child, entry, &hash)?;
+        let mut result = self.child_record(child, entry, &hash, reverses)?;
         result.reject_reason = format_decline_reason(
             reason,
             duplicate.map(|entry| entry.path.as_str()),
@@ -1375,13 +1379,14 @@ impl RequestProjection<'_> {
         child: &proposal::Model,
         entry: &entry::Model,
         hash: &str,
+        reverses: Option<Uuid>,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
         let rule_change = super::knowledge_rules::is_rule_change(entry, child);
         let decided_by = child
             .decided_by
             .map(|id| person_name(self.names, id))
             .transpose()?;
-        let approval_mark = proposal_approval_mark(child, decided_by.as_deref());
+        let approval_mark = proposal_approval_mark(child, decided_by.as_deref(), reverses);
         Ok(KnowledgeProposal {
             id: child.id.to_string(),
             action: proposal_action(&child.action)?,
@@ -1426,7 +1431,7 @@ impl RequestProjection<'_> {
             reject_reason: None,
             decline_reason: None,
             decline_duplicate_of: None,
-            decisions: self.decisions(child, entry, hash),
+            decisions: self.decisions(child, entry, hash, reverses),
             created_at: wire_time(child.created_at),
         })
     }
@@ -1436,6 +1441,7 @@ impl RequestProjection<'_> {
         child: &proposal::Model,
         entry: &entry::Model,
         hash: &str,
+        reverses: Option<Uuid>,
     ) -> Vec<RequestDecision> {
         let Some(caller) = self.caller else {
             return Vec::new();
@@ -1460,6 +1466,7 @@ impl RequestProjection<'_> {
             };
         let can_approve = can_decide
             && (role != Some(SpaceRole::Contributor)
+                || reverses.is_some()
                 || child.requested_by.to_string() != caller.person_id);
         let mut decisions = Vec::new();
         if child.status == "pending" && can_approve {
@@ -1473,8 +1480,16 @@ impl RequestProjection<'_> {
         }
         if child.status == "pending" && can_decide {
             decisions.push(proposal_decision(
-                "decline_knowledge",
-                "Decline",
+                if reverses.is_some() {
+                    "dismiss_knowledge"
+                } else {
+                    "decline_knowledge"
+                },
+                if reverses.is_some() {
+                    "Dismiss"
+                } else {
+                    "Decline"
+                },
                 child,
                 hash,
                 false,
@@ -1562,7 +1577,10 @@ impl RequestProjection<'_> {
                 })
             })
             .collect::<Result<Vec<_>, PersonRequestError>>()?;
-        Ok(RequestWords::Proposal(ProposalWords { proposals }))
+        Ok(RequestWords::Proposal(ProposalWords {
+            proposals,
+            note: row.reverses_decision.and(row.prompt.clone()),
+        }))
     }
 }
 
@@ -1591,7 +1609,9 @@ fn knowledge_resolution(
         .filter(|proposal| {
             matches!(
                 proposal.status,
-                PersonRequestStatus::Approved | PersonRequestStatus::Rejected
+                PersonRequestStatus::Approved
+                    | PersonRequestStatus::Rejected
+                    | PersonRequestStatus::Dismissed
             )
         })
         .max_by_key(|proposal| proposal.decided_at)?;
@@ -1607,6 +1627,8 @@ pub(super) fn knowledge_decision_outcome(
 ) -> (&'static str, String) {
     if status == "approved" {
         ("approve_knowledge", "Approved".into())
+    } else if status == "dismissed" {
+        ("dismiss_knowledge", "Dismissed".into())
     } else {
         ("decline_knowledge", reason.unwrap_or("Declined").to_owned())
     }
@@ -1632,6 +1654,7 @@ fn request_state(row: &space_person_request::Model) -> Result<RequestState, Pers
     Ok(match PersonRequestStatus::try_from(row.status.as_str())? {
         PersonRequestStatus::Pending => RequestState::Open,
         PersonRequestStatus::Approved
+        | PersonRequestStatus::Dismissed
         | PersonRequestStatus::Rejected
         | PersonRequestStatus::Resolved => RequestState::Resolved,
         PersonRequestStatus::Withdrawn => RequestState::Withdrawn,
@@ -2054,8 +2077,15 @@ fn request_wire_verb(kind: &str) -> &'static str {
     }
 }
 
-fn proposal_approval_mark(child: &proposal::Model, decided_by: Option<&str>) -> Option<String> {
-    if child.status == "approved" && child.decided_by == Some(child.requested_by) {
+fn proposal_approval_mark(
+    child: &proposal::Model,
+    decided_by: Option<&str>,
+    reverses: Option<Uuid>,
+) -> Option<String> {
+    if reverses.is_none()
+        && child.status == "approved"
+        && child.decided_by == Some(child.requested_by)
+    {
         decided_by.map(|name| own_party_approval_mark(name, child.requester_agent_id.is_some()))
     } else {
         None
@@ -2091,9 +2121,15 @@ pub(super) fn proposal_decision(
         operation: operation.into(),
         label: label.into(),
         required_parts: Vec::new(),
-        bound: DecisionBound::Proposal {
-            proposal: child.id.to_string(),
-            hash: hash.into(),
+        bound: if operation == "dismiss_knowledge" {
+            DecisionBound::ProposalId {
+                proposal: child.id.to_string(),
+            }
+        } else {
+            DecisionBound::Proposal {
+                proposal: child.id.to_string(),
+                hash: hash.into(),
+            }
         },
         requires_step_up,
         channel_limit: if requires_step_up {

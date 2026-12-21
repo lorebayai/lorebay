@@ -781,10 +781,13 @@ export function KnowledgeProposal({
                     size={actionSize}
                     disabled={suspended}
                     onClick={() => {
-                      setDeclining(true);
+                      if (proposer.kind === "lorebay") decline("");
+                      else setDeclining(true);
                     }}
                   >
-                    Decline…
+                    {proposer.kind === "lorebay"
+                      ? "Dismiss proposal"
+                      : "Decline…"}
                   </Button>
                 )}
               </div>

@@ -157,7 +157,11 @@ fn render_proposal(proposal: &Value) -> String {
 }
 
 fn format_proposer(proposer: &Value) -> String {
-    let name = output::safe(proposer["name"].as_str().unwrap_or_default());
+    let name = if proposer["kind"].as_str() == Some("lorebay") {
+        "Lorebay".to_owned()
+    } else {
+        output::safe(proposer["name"].as_str().unwrap_or_default())
+    };
     let vendor = proposer["vendor"]["name"]
         .as_str()
         .map(|vendor| format!(" ({})", output::safe(vendor)))

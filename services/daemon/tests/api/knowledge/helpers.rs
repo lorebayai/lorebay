@@ -69,7 +69,7 @@ pub fn version_metadata(entry: &Value) -> Value {
     json!({
         "version": entry["version"], "kind": entry["kind"], "rule": entry["rule"],
         "applied_by": entry["applied_by"], "applied_at": entry["applied_at"],
-        "request_key": null,
+        "request_key": null, "not_me": null,
     })
 }
 
