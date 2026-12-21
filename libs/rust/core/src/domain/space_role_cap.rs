@@ -450,6 +450,7 @@ async fn apply_change(
     let mut promotions = Vec::new();
     let mut lowered = Vec::new();
     let mut viewer_spaces = BTreeMap::new();
+    let mut goal_spaces = Vec::new();
     for space in &change.spaces {
         let space_id = space.member.space_id;
         if space.roles.authorized() != space.from {
@@ -457,6 +458,9 @@ async fn apply_change(
             changed_spaces.push(space_id);
         }
         promotions.extend(space.successors.iter().map(|&id| (space_id, id)));
+        if space.lowered() && space.roles.authorized() == SpaceRole::Viewer {
+            goal_spaces.push(space_id);
+        }
         if !space.archived && space.lowered() {
             lowered.push(space_id);
             if space.roles.authorized() == SpaceRole::Viewer {
@@ -482,6 +486,16 @@ async fn apply_change(
     if !lowered.is_empty() {
         pass_ineligible_requests(write, tenant, &lowered, person.id, ("role_changed", None))
             .await?;
+    }
+    if !goal_spaces.is_empty() {
+        super::pass_ineligible_goals(
+            write,
+            tenant,
+            &goal_spaces,
+            person.id,
+            ("role_changed", None),
+        )
+        .await?;
     }
     Ok(())
 }

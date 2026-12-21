@@ -13,6 +13,7 @@ use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 use crate::idempotency::KEY_ARGUMENT;
 use crate::registry::{RegisteredTool, ToolHandler};
 
+mod goals;
 mod knowledge;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,6 +31,7 @@ pub(crate) enum ToolName {
     FinishTask,
     GetAgentFileUrl,
     GetFile,
+    GetGoal,
     GetKnowledge,
     GetPersonRequest,
     GetPersonalContext,
@@ -39,6 +41,7 @@ pub(crate) enum ToolName {
     LinkFile,
     ListArrivals,
     ListFiles,
+    ListGoals,
     ListKnowledge,
     ListMembers,
     ListPeople,
@@ -75,6 +78,7 @@ impl ToolName {
             Self::FinishTask => "finish_task",
             Self::GetAgentFileUrl => "get_file_url",
             Self::GetFile => "get_file",
+            Self::GetGoal => "get_goal",
             Self::GetKnowledge => "get_knowledge",
             Self::GetPersonRequest => "get_request",
             Self::GetPersonalContext => "get_personal_context",
@@ -84,6 +88,7 @@ impl ToolName {
             Self::LinkFile => "link_file",
             Self::ListArrivals => "list_arrivals",
             Self::ListFiles => "list_files",
+            Self::ListGoals => "list_goals",
             Self::ListKnowledge => "list_knowledge",
             Self::ListMembers => "list_members",
             Self::ListPeople => "list_people",
@@ -135,6 +140,10 @@ pub(crate) fn tool_target(
             .map(str::to_owned)
     };
     match name {
+        ToolName::GetGoal => arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id)),
+        ToolName::ListGoals => {
+            Some(arg("space_id").map_or(OwnedCallTarget::None, OwnedCallTarget::Space))
+        }
         ToolName::DeclineKnowledge
         | ToolName::AskApproval
         | ToolName::AskQuestion
@@ -231,6 +240,8 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         get_file(),
         get_agent_file_url(),
         knowledge::list_knowledge(),
+        goals::get_goal(),
+        goals::list_goals(),
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(),
         knowledge::list_person_requests(),

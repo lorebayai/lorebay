@@ -214,6 +214,7 @@ impl SpaceAccessError {
             }
             Self::PermissionRequired
             | Self::PinRoleRequired { .. }
+            | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => (self.code(), 403, "Role not allowed", 1),
             Self::SponsorRemoved(_) => (self.code(), 403, "Agent membership refused", 1),
             Self::StalePlan => {
@@ -497,4 +498,40 @@ fn withdrawn_request(detail: &str) -> Problem {
         1,
         detail.to_owned(),
     )
+}
+
+impl crate::GoalError {
+    /// Maps goal refusals while leaving internal failures to the Host.
+    pub fn problem(&self) -> Option<Problem> {
+        Some(match self {
+            Self::Access(error) => return error.problem(),
+            Self::Caller(error) => error.problem(),
+            Self::Tenant(TenantError::Caller(error)) => error.problem(),
+            Self::NotFound | Self::Tenant(TenantError::NotFound) => {
+                refusal("not_found.generic", 404, "Not found", 4, self.to_string())
+            }
+            Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
+                InvalidField::builder()
+                    .field(field.clone())
+                    .code("invalid")
+                    .detail(detail.clone())
+                    .build(),
+            ]),
+            Self::UnitMismatch { .. } => refusal(
+                "goal.unit_mismatch",
+                409,
+                "Unit mismatch",
+                1,
+                self.to_string(),
+            ),
+            Self::DeciderNotAllowed(_) => refusal(
+                "goal.decider_not_allowed",
+                409,
+                "Decider not allowed",
+                1,
+                self.to_string(),
+            ),
+            _ => return None,
+        })
+    }
 }

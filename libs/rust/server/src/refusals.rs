@@ -178,6 +178,7 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "file",
     "idempotency",
     "inbox",
+    "goal",
     "knowledge",
     "member",
     "not_found",

@@ -753,3 +753,31 @@ fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) ->
     ].into())));
     items
 }
+
+impl From<lorebay_core::GoalError> for ApiProblem {
+    fn from(error: lorebay_core::GoalError) -> Self {
+        match &error {
+            lorebay_core::GoalError::UnitMismatch { .. } => {
+                Self::new(GOAL_UNIT_MISMATCH, error.to_string())
+            }
+            lorebay_core::GoalError::DeciderNotAllowed(_) => {
+                Self::new(GOAL_DECIDER_NOT_ALLOWED, error.to_string())
+            }
+            _ => error
+                .problem()
+                .map_or_else(|| Self::internal(&error), Into::into),
+        }
+    }
+}
+const GOAL_UNIT_MISMATCH: ErrorCode = ErrorCode {
+    code: "goal.unit_mismatch",
+    status: 409,
+    title: "Unit mismatch",
+    exit_code: 1,
+};
+const GOAL_DECIDER_NOT_ALLOWED: ErrorCode = ErrorCode {
+    code: "goal.decider_not_allowed",
+    status: 409,
+    title: "Decider not allowed",
+    exit_code: 1,
+};

@@ -53,3 +53,7 @@ space_tenant
 space_tenant_slug
 space_request_hold
 space_request_relay
+space_goal
+space_goal_terms
+space_goal_check
+space_goal_term_check

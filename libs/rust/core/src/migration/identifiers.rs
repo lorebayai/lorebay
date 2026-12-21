@@ -383,6 +383,7 @@ pub(super) enum Space {
     LinkToken,
     Name,
     NextAgentFileNumber,
+    NextGoalNumber,
     NextKnowledgeNumber,
     NextPersonRequestNumber,
     NextTaskNumber,
@@ -830,4 +831,80 @@ pub(super) enum SpaceRequestRelay {
     ViaChat,
     VoidedAt,
     VoidedBy,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoal {
+    ActiveSince,
+    CreatedAt,
+    Health,
+    Id,
+    Kind,
+    LinkToken,
+    NextCheckNumber,
+    Number,
+    OwnerPersonId,
+    PassedAt,
+    PassedCause,
+    PassedFromPersonId,
+    Revision,
+    SpaceId,
+    State,
+    Table,
+    TenantId,
+    TermsVersion,
+    Title,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalTerms {
+    BudgetAmount,
+    BudgetUnit,
+    BudgetWords,
+    Cadence,
+    Constraints,
+    CreatedAt,
+    Deadline,
+    Gates,
+    GoalId,
+    Id,
+    MadeAt,
+    MadeByPersonId,
+    MadeChannel,
+    Outcome,
+    Period,
+    Table,
+    TenantId,
+    Version,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalCheck {
+    CreatedAt,
+    GoalId,
+    Id,
+    Number,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalTermCheck {
+    CheckId,
+    DeciderPersonId,
+    EvidenceNeeded,
+    GoalId,
+    Kind,
+    Position,
+    Table,
+    TargetBaseline,
+    TargetDirection,
+    TargetName,
+    TargetUnit,
+    TargetValue,
+    TenantId,
+    Version,
+    Wording,
+    WordingVersion,
 }

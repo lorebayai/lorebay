@@ -1,3 +1,4 @@
+use crate::domain::pass_ineligible_goals;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
@@ -71,14 +72,7 @@ pub(crate) async fn depart_memberships(
             ),
         );
     }
-    pass_ineligible_requests(
-        write,
-        tenant,
-        &spaces,
-        require_stored_id(person)?,
-        (cause, None),
-    )
-    .await?;
+    pass_departed_records(write, tenant, &spaces, person, cause).await?;
     Ok(effects)
 }
 
@@ -617,4 +611,30 @@ fn ownerless_successors(people: &[space_person::Model], departing: Uuid) -> Vec<
     } else {
         first
     }
+}
+
+async fn pass_departed_records(
+    write: &mut Write<'_>,
+    tenant: &str,
+    spaces: &[Uuid],
+    person: &str,
+    cause: &str,
+) -> anyhow::Result<()> {
+    pass_ineligible_requests(
+        write,
+        tenant,
+        spaces,
+        require_stored_id(person)?,
+        (cause, None),
+    )
+    .await?;
+    pass_ineligible_goals(
+        write,
+        tenant,
+        spaces,
+        require_stored_id(person)?,
+        (cause, None),
+    )
+    .await?;
+    Ok(())
 }

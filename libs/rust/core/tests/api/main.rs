@@ -54,6 +54,8 @@ mod comments;
     reason = "this integration target uses fixture assertions that must fail the scenario"
 )]
 mod events;
+#[expect(clippy::unwrap_used, reason = "goal scenarios assert API outcomes")]
+mod goals;
 #[expect(
     clippy::expect_used,
     clippy::panic,

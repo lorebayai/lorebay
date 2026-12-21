@@ -11,6 +11,13 @@ use super::{Ledger, record, text};
 // Audited against auth::routes, audit::routes, web_api::routes and file_routes.
 // The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
+    ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}",
+    ),
+    ("GET", "/v1/namespaces/{namespace}/goals"),
     ("GET", "/v1/namespaces/{namespace}/changes"),
     ("GET", "/v1/namespaces/{namespace}/feed"),
     ("GET", "/v1/namespaces/{namespace}/since-you-looked"),
@@ -427,6 +434,7 @@ pub struct Target {
     pub space: Value,
     pub task: Value,
     pub entry: Value,
+    pub goal: Value,
     pub request: Value,
     pub file: Value,
     pub store: Value,
@@ -443,6 +451,7 @@ impl Target {
             .replace("{space}", text(&self.space, "slug")?)
             .replace("{task}", text(&self.task, "key")?)
             .replace("{item}", "V-1")
+            .replace("{goal}", text(&self.goal, "key")?)
             .replace("{entry}", text(&self.entry, "key")?)
             .replace("{key}", text(&self.entry, "key")?)
             .replace("{request}", text(&self.request, "key")?)
@@ -473,6 +482,7 @@ impl Target {
         for suffix in [
             "",
             "/tasks",
+            "/goals",
             "/knowledge",
             "/members",
             "/requests",
@@ -546,6 +556,7 @@ pub(super) async fn provision_named(
             "summary":"private proposal", "content":"tenant-private-marker"}),
     )
     .await?;
+    let goal = provision_goal(server, &owner.browser, &base).await?;
     let (file, store) = provision_files(server, namespace, &agent, &task).await?;
     let agent_id = text(&joined["agent"], "id")?;
     let (person_id, sign_in_id) = identifiers(server, owner, namespace, agent_id).await?;
@@ -556,6 +567,7 @@ pub(super) async fn provision_named(
         .space(space)
         .task(task)
         .entry(entry)
+        .goal(goal)
         .request(request)
         .file(file)
         .store(store)
@@ -687,6 +699,8 @@ fn namespace_payload(
         request.json(&json!({"mark":{"kind":"records","records":[target.task["task_id"]]}}))
     } else if template.ends_with("/inbox/mark-read") {
         request.json(&json!({"update":"up_7k2m","read":true}))
+    } else if *method == Method::POST && template.ends_with("/goals") {
+        request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {
         request.json(&json!({"target":target.entry["key"]}))
     } else if *method == Method::POST && template.ends_with("/pins/{record}/move") {
@@ -990,4 +1004,19 @@ fn namespace_problem(
         });
     }
     None
+}
+
+pub(super) fn goal_body() -> Value {
+    json!({"title":"Private sweep goal", "outcome":"tenant-private-marker", "checks":[{"wording":"The team can use the result"}], "due":"2099-12-31"})
+}
+
+async fn provision_goal(server: &RunningServer, owner: &TokenHandle, base: &str) -> Result<Value> {
+    created(
+        server
+            .request(Method::POST, &format!("{base}/goals"), Some(owner))
+            .json(&goal_body())
+            .send()
+            .await?,
+    )
+    .await
 }

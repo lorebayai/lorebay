@@ -223,6 +223,7 @@ macro_rules! isolation_sweep {
     ($start:path $(, $assert:path)?) => {
         $crate::__isolation_write_cases! {
             AcceptTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept"),
+            SetGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
             AddPin => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
             MovePin => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}/move"),
             RemovePin => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}"),

@@ -253,3 +253,14 @@ where
 
 mod request_relay;
 pub(crate) use request_relay::RequestRelayRepository;
+mod goal;
+pub(crate) use goal::{GoalPageQuery, GoalRepository};
+
+mod goal_check;
+pub(crate) use goal_check::GoalCheckRepository;
+
+mod goal_terms;
+pub(crate) use goal_terms::GoalTermsRepository;
+
+mod goal_term_check;
+pub(crate) use goal_term_check::GoalTermCheckRepository;

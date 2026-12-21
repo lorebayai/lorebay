@@ -1,0 +1,965 @@
+use lorebay_http::ApiTime;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::comments::PersonRef;
+use crate::{CallerError, SpaceAccessError, TenantError};
+
+pub(crate) use departure::pass_ineligible_goals;
+pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
+pub use write::set_goal;
+
+mod departure;
+mod input;
+mod read;
+mod words;
+mod write;
+
+/// The goal returned by a successful set operation.
+pub type GoalWrite = Goal;
+
+/// The space containing a goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalSpace {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The current path segment of the containing space.
+    pub slug: String,
+}
+
+/// Attributed words in reading order.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalText {
+    /// Quoted and inferred passages in their original reading order.
+    pub parts: Vec<GoalTextPart>,
+}
+
+/// A budget with the person's words.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalBudget {
+    /// A finite numeric amount in the accompanying unit.
+    pub amount: f64,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    pub unit: String,
+    /// The human-readable statement accompanying this record.
+    pub words: GoalText,
+}
+
+/// A measured target and its baseline.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalTarget {
+    /// The current display name, or the name of the measured quantity.
+    pub name: String,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    pub unit: String,
+    /// Whether a measurement passes at or above, or at or below, the target.
+    pub direction: GoalDirection,
+    /// The finite starting measurement in the target's unit.
+    pub baseline: f64,
+    /// The finite numeric threshold and its measurement details, or null.
+    pub target: f64,
+}
+
+/// An ask-first gate and the person who decides it.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalGate {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The words describing what this check or gate requires.
+    pub wording: GoalText,
+    /// The active, non-Viewer person who decides this gate.
+    pub person: PersonRef,
+}
+
+/// Who made this terms version and how.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalMade {
+    /// The person who supplied or recorded these words or figures.
+    pub by: PersonRef,
+    /// When the described action occurred, in RFC 3339 UTC.
+    pub at: ApiTime,
+    /// The channel on which the version was made: web, cli, or chat.
+    pub channel: String,
+    /// The relayer and quoted reply, or null for a direct action.
+    #[schema(required = true)]
+    pub relayed: Option<GoalRelayed>,
+    /// The attribution of edits before approval, or null.
+    #[schema(required = true)]
+    pub edited: Option<String>,
+}
+
+/// A reply quoted by its relayer.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalRelayed {
+    /// The person who supplied or recorded these words or figures.
+    pub by: PersonRef,
+    /// The reply quoted by the relaying person.
+    pub reply: String,
+}
+
+/// The versioned terms of a goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalTerms {
+    /// The terms version, numbered from one.
+    pub version: i64,
+    /// The outcome the person wants to achieve, at most 2,000 characters.
+    pub outcome: GoalText,
+    /// Limits on how to pursue the outcome, or null when omitted.
+    #[schema(required = true)]
+    pub constraints: Option<GoalText>,
+    /// The checks in their terms order.
+    pub checks: Vec<GoalCheck>,
+    /// The finite goal's calendar deadline in YYYY-MM-DD.
+    #[schema(required = true)]
+    pub deadline: Option<String>,
+    /// The repeating period of a standing goal, or null for a finite goal.
+    #[schema(required = true)]
+    pub period: Option<String>,
+    /// The update interval; weekly when omitted at creation.
+    pub cadence: String,
+    /// The allowed amount with its unit and attributed words, or null.
+    #[schema(required = true)]
+    pub budget: Option<GoalBudget>,
+    /// Ask-first conditions and their deciding people.
+    pub gates: Vec<GoalGate>,
+    /// Who made this terms version, when, and through which channel.
+    pub made: GoalMade,
+}
+
+/// A check at the selected terms version.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalCheck {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The space-local G key or goal-local C key.
+    pub key: String,
+    /// The words describing what this check or gate requires.
+    pub wording: GoalText,
+    /// The terms version at which these check requirements were last set.
+    pub wording_version: i64,
+    /// The required evidence; null asks for a link or a note.
+    #[schema(required = true)]
+    pub evidence_needed: Option<GoalText>,
+    /// The contract kind of this record.
+    pub kind: GoalCheckKind,
+    /// The finite numeric threshold and its measurement details, or null.
+    #[schema(required = true)]
+    pub target: Option<GoalTarget>,
+    /// The judgment check's deciding person; defaults to the caller when setting it.
+    #[schema(required = true)]
+    pub decider: Option<PersonRef>,
+    /// The lifecycle or evidence state of this record.
+    pub state: String,
+    /// The check's state in words; Not checked before any finding.
+    pub state_line: String,
+    /// The pass cleared by a requirements change, or null.
+    #[schema(required = true)]
+    pub reset: Option<String>,
+    /// The check's recent evidence, newest first.
+    pub findings: Vec<GoalFinding>,
+}
+
+/// Evidence recorded against one wording version.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalFinding {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The stable identifier of the check this finding concerns.
+    #[schema(value_type = String, format = "uuid")]
+    pub check: Uuid,
+    /// The terms version at which these check requirements were last set.
+    pub wording_version: i64,
+    /// The attributed author of the finding, with its sponsor where applicable.
+    pub source: GoalFindingSource,
+    /// Whether the finding was independent when recorded.
+    pub independent: bool,
+    /// The finding's pass or failure.
+    pub verdict: String,
+    /// A measured value and whether it meets the target, or null.
+    #[schema(required = true)]
+    pub reading: Option<GoalReading>,
+    /// Whether this finding counts toward the check's current state.
+    pub sets_state: bool,
+    /// The attached link, note or file and its attribution, or null.
+    #[schema(required = true)]
+    pub evidence: Option<GoalEvidence>,
+    /// When this evidence was recorded, in RFC 3339 UTC.
+    pub recorded_at: ApiTime,
+}
+
+/// A finding author and sponsor.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalFindingSource {
+    /// The person who supplied or recorded these words or figures.
+    pub by: PersonRef,
+    /// The agent's vendor mark.
+    #[schema(required = true)]
+    pub vendor: Option<String>,
+    /// The person on whose behalf the agent acts.
+    #[schema(required = true)]
+    pub sponsor: Option<PersonRef>,
+}
+
+/// A measured value and whether it meets its target.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalReading {
+    /// The finite measured number in the accompanying unit.
+    pub value: f64,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    pub unit: String,
+    /// Whether this reading meets the check's target.
+    pub meets_target: bool,
+}
+
+/// An evidence link with its attachment attribution.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalEvidence {
+    /// The attached evidence address, or null.
+    #[schema(required = true)]
+    pub link: Option<String>,
+    /// The attached evidence note, or null.
+    #[schema(required = true)]
+    pub note: Option<String>,
+    /// The identifier of an attached evidence file, or null.
+    #[schema(required = true)]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub file: Option<Uuid>,
+    /// The person who supplied or recorded these words or figures.
+    pub by: PersonRef,
+    /// When the described action occurred, in RFC 3339 UTC.
+    pub at: ApiTime,
+}
+
+/// Stored health and the rules explaining it.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalHealth {
+    /// The goal's health or its explanation; null before a health rule fires.
+    #[schema(required = true)]
+    pub health: Option<GoalHealthValue>,
+    /// The recorded reason explaining this state or decision.
+    pub reason: String,
+    /// The pursuing agent's latest health statement, or null.
+    #[schema(required = true)]
+    pub stated: Option<String>,
+    /// Other health rules that fired, with their reasons.
+    pub fired: Vec<GoalHealthReason>,
+    /// Health by update period, oldest first.
+    pub history: Vec<GoalHealthPeriod>,
+}
+
+/// A fired health rule.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalHealthReason {
+    /// The goal's health or its explanation; null before a health rule fires.
+    pub health: GoalHealthValue,
+    /// The recorded reason explaining this state or decision.
+    pub reason: String,
+}
+
+/// Health during an update period.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalHealthPeriod {
+    /// The repeating period of a standing goal, or null for a finite goal.
+    pub period: String,
+    /// The goal's health or its explanation; null before a health rule fires.
+    pub health: GoalHealthValue,
+    /// The recorded reason explaining this state or decision.
+    pub reason: String,
+}
+
+/// The pursuing agent and sponsor.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalPursuer {
+    /// The agent participating in this activity.
+    pub agent: GoalAgent,
+    /// The person on whose behalf the agent acts.
+    pub sponsor: PersonRef,
+    /// When this pursuit or wait began, in RFC 3339 UTC.
+    pub since: ApiTime,
+    /// The human-readable statement accompanying this record.
+    pub words: String,
+    /// The agent's recorded goal mode, or null.
+    #[schema(required = true)]
+    pub goal_mode: Option<GoalMode>,
+}
+
+/// An agent with its vendor.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalAgent {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The current display name, or the name of the measured quantity.
+    pub name: String,
+    /// The agent's vendor mark.
+    pub vendor: String,
+}
+
+/// The agent's stated goal mode.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalMode {
+    /// The human-readable statement accompanying this record.
+    pub words: String,
+    /// When the described action occurred, in RFC 3339 UTC.
+    pub at: ApiTime,
+}
+
+/// Reported spend and budget.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalSpend {
+    /// The allowed amount with its unit and attributed words, or null.
+    #[schema(required = true)]
+    pub budget: Option<GoalBudget>,
+    /// The total reported amount in its unit, or null.
+    #[schema(required = true)]
+    pub total: Option<GoalAmount>,
+    /// Reported amounts that use other units.
+    pub other_units: Vec<GoalSpendWords>,
+    /// The attributed figures underlying the reported spending.
+    pub figures: Vec<GoalSpendFigure>,
+    /// Whether the figures cover all spending, or null when unknown.
+    #[schema(required = true)]
+    pub coverage: Option<bool>,
+    /// Agents whose spending reports have stopped, with their last figures.
+    pub stopped: Vec<GoalStoppedSpend>,
+    /// The stated spending bounds and how to stop, or null.
+    #[schema(required = true)]
+    pub bounds: Option<GoalSpendBounds>,
+}
+
+/// An amount in one unit.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalAmount {
+    /// A finite numeric amount in the accompanying unit.
+    pub amount: f64,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    pub unit: String,
+}
+
+/// An amount with its explanation.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalSpendWords {
+    /// A finite numeric amount in the accompanying unit.
+    pub amount: f64,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    pub unit: String,
+    /// The human-readable statement accompanying this record.
+    pub words: String,
+}
+
+/// An attributed spend figure.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalSpendFigure {
+    /// The person who supplied or recorded these words or figures.
+    pub by: PersonRef,
+    /// A finite numeric amount in the accompanying unit.
+    pub amount: f64,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    pub unit: String,
+    /// The basis on which this figure was reported.
+    pub basis: String,
+    /// When this spending figure applies, in RFC 3339 UTC.
+    pub as_of: ApiTime,
+}
+
+/// The last spend from a stopped agent.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalStoppedSpend {
+    /// The agent participating in this activity.
+    pub agent: PersonRef,
+    /// The person on whose behalf the agent acts.
+    pub sponsor: PersonRef,
+    /// The last spending figure before reporting stopped.
+    pub last: GoalLastSpend,
+    /// The human-readable statement accompanying this record.
+    pub words: String,
+}
+
+/// The last reported amount.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalLastSpend {
+    /// A finite numeric amount in the accompanying unit.
+    pub amount: f64,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    pub unit: String,
+    /// When this spending figure applies, in RFC 3339 UTC.
+    pub as_of: ApiTime,
+}
+
+/// The stated spending bounds and stop route.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalSpendBounds {
+    /// The human-readable statement accompanying this record.
+    pub words: String,
+    /// The route through which the spending can be stopped.
+    pub stop_route: String,
+}
+
+/// A request waiting on a person.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalWaiting {
+    /// The identity of a request open on this goal.
+    pub request: GoalRequest,
+    /// The contract kind of this record.
+    pub kind: String,
+    /// The person whose answer is awaited.
+    pub waits_on: PersonRef,
+    /// When this pursuit or wait began, in RFC 3339 UTC.
+    pub since: ApiTime,
+}
+
+/// A request identity.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalRequest {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The space-local G key or goal-local C key.
+    pub key: String,
+}
+
+/// The owner's dated reason for Not yet.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalNotYet {
+    /// The recorded reason explaining this state or decision.
+    pub reason: String,
+    /// When the described action occurred, in RFC 3339 UTC.
+    pub at: ApiTime,
+}
+
+/// Who finished a goal and why.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalFinished {
+    /// When the described action occurred, in RFC 3339 UTC.
+    pub at: ApiTime,
+    /// The person who supplied or recorded these words or figures.
+    pub by: PersonRef,
+    /// The recorded reason explaining this state or decision.
+    #[schema(required = true)]
+    pub reason: Option<String>,
+}
+
+/// An ownership pass-on in the same membership change.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalPassedOn {
+    /// The person who now owns the goal.
+    pub to: PersonRef,
+    /// The person who previously owned the goal.
+    pub from: PersonRef,
+    /// The membership change that caused the ownership pass-on.
+    pub cause: String,
+    /// When the described action occurred, in RFC 3339 UTC.
+    pub at: ApiTime,
+    /// The human-readable statement accompanying this record.
+    pub words: String,
+}
+
+/// A goal with its current terms and ownership.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Goal {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The space-local G key or goal-local C key.
+    pub key: String,
+    /// The stable web address used to share this goal.
+    pub short_link: String,
+    /// The containing space, with its current slug.
+    pub space: GoalSpace,
+    /// The person's title, at most 200 characters.
+    pub title: String,
+    /// The lifecycle or evidence state of this record.
+    pub state: GoalState,
+    /// The contract kind of this record.
+    pub kind: GoalKind,
+    /// The accountable person, whose effective space role is Contributor or higher.
+    pub owner: PersonRef,
+    /// The selected version of the goal's attributed terms.
+    pub terms: GoalTerms,
+    /// The goal's health or its explanation; null before a health rule fires.
+    pub health: GoalHealth,
+    /// Independent passing checks out of the total, such as Checks 0 of 3.
+    pub checks_passed: String,
+    /// The agent holding the pursuit, or null while nobody pursues the goal.
+    #[schema(required = true)]
+    pub pursuer: Option<GoalPursuer>,
+    /// The next update deadline, or null while nobody pursues the goal.
+    #[schema(required = true)]
+    pub next_update_due: Option<ApiTime>,
+    /// Reported spending against the goal's budget.
+    pub spend: GoalSpend,
+    /// Requests or tasks currently waiting on people.
+    pub waiting: Vec<GoalWaiting>,
+    /// The count of proposed changes in words, or null.
+    #[schema(required = true)]
+    pub changes_waiting: Option<String>,
+    /// The reader's confirmation label or the owner's dated Not yet, or null.
+    #[schema(required = true)]
+    pub confirmation: Option<GoalConfirmation>,
+    /// When and by whom the goal was achieved or dropped, or null.
+    #[schema(required = true)]
+    pub finished: Option<GoalFinished>,
+    /// The last ownership pass-on, with its cause and explanation, or null.
+    #[schema(required = true)]
+    pub passed_on: Option<GoalPassedOn>,
+    /// When the goal was set, in RFC 3339 UTC.
+    pub created_at: ApiTime,
+    /// When the goal was last written, in RFC 3339 UTC.
+    pub updated_at: ApiTime,
+    /// The revision raised by each write to the goal, its checks or findings.
+    pub revision: i64,
+}
+
+/// A goal in a space or namespace list.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalSummary {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The space-local G key or goal-local C key.
+    pub key: String,
+    /// The stable web address used to share this goal.
+    pub short_link: String,
+    /// The containing space, with its current slug.
+    pub space: GoalSpace,
+    /// The person's title, at most 200 characters.
+    pub title: String,
+    /// The lifecycle or evidence state of this record.
+    pub state: GoalState,
+    /// The contract kind of this record.
+    pub kind: GoalKind,
+    /// The accountable person, whose effective space role is Contributor or higher.
+    pub owner: PersonRef,
+    /// The goal's health or its explanation; null before a health rule fires.
+    pub health: GoalHealth,
+    /// Independent passing checks out of the total, such as Checks 0 of 3.
+    pub checks_passed: String,
+    /// Reported spending against the goal's budget.
+    pub spend: GoalSpend,
+    /// The agent holding the pursuit, or null while nobody pursues the goal.
+    #[schema(required = true)]
+    pub pursuer: Option<GoalPursuer>,
+    /// How long ago the latest update was recorded, or null.
+    #[schema(required = true)]
+    pub update_age: Option<String>,
+    /// The reader's confirmation label or the owner's dated Not yet, or null.
+    #[schema(required = true)]
+    pub confirmation: Option<GoalConfirmation>,
+    /// When and by whom the goal was achieved or dropped, or null.
+    #[schema(required = true)]
+    pub finished: Option<GoalFinished>,
+    /// The last ownership pass-on, with its cause and explanation, or null.
+    #[schema(required = true)]
+    pub passed_on: Option<GoalPassedOn>,
+}
+
+/// The latest update and its age.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalUpdate {
+    /// The short headline of this activity.
+    pub headline: String,
+    /// The goal's health or its explanation; null before a health rule fires.
+    pub health: GoalHealthValue,
+    /// When the described action occurred, in RFC 3339 UTC.
+    pub at: ApiTime,
+    /// How long ago this activity occurred, in readable words.
+    pub age: String,
+}
+
+/// What the pursuing agent is doing now.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalDoingNow {
+    /// The short headline of this activity.
+    pub headline: String,
+    /// How long ago this activity occurred, in readable words.
+    pub age: String,
+}
+
+/// Task counts and work awaiting a person.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalWork {
+    /// Counts of tasks serving this goal, grouped by state.
+    pub counts: GoalWorkCounts,
+    /// Questions on work serving this goal.
+    pub questions: Vec<GoalWorkQuestion>,
+    /// Results of work serving this goal.
+    pub results: Vec<GoalWorkResult>,
+}
+
+/// Counts of tasks serving a goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder, Default)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalWorkCounts {
+    /// The number of tasks planned under the goal.
+    pub planned: u64,
+    /// The number of tasks currently being worked on.
+    pub working: u64,
+    /// Requests or tasks currently waiting on people.
+    pub waiting: u64,
+    /// The number of completed tasks.
+    pub done: u64,
+    /// The number of canceled tasks.
+    pub canceled: u64,
+}
+
+/// A question on work serving a goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalWorkQuestion {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The space-local G key or goal-local C key.
+    pub key: String,
+    /// The person's title, at most 200 characters.
+    pub title: String,
+}
+
+/// A result of work serving a goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalWorkResult {
+    /// The stable identifier of this record.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The space-local G key or goal-local C key.
+    pub key: String,
+    /// The person's title, at most 200 characters.
+    pub title: String,
+    /// The result's review state.
+    pub review: String,
+}
+
+/// The prompt and connection needs for an unpursued goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalNoAgent {
+    /// The explanatory sentence shown while no agent works on the goal.
+    pub line: String,
+    /// Words and the short link for asking an agent to pursue the goal, or null.
+    #[schema(required = true)]
+    pub prompt: Option<GoalPrompt>,
+    /// Whether the reader sponsors no active agent that can write in the space.
+    pub needs_connect: bool,
+    /// Explanations for the reader's read-only agents while none can write.
+    pub read_only: Vec<String>,
+}
+
+/// Words for asking an agent to pursue the goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalPrompt {
+    /// The human-readable statement accompanying this record.
+    pub words: String,
+    /// The stable web address used to share this goal.
+    pub short_link: String,
+}
+
+/// A page of goals and the empty-space guidance.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalPage {
+    /// The goals on this page, in the requested order.
+    pub items: Vec<GoalSummary>,
+    /// An opaque continuation for the same caller and filters, or null.
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+    /// No goals yet for an empty default list; otherwise null.
+    #[schema(required = true)]
+    pub empty: Option<String>,
+    /// Whether this list offers its reader the action to set a goal.
+    pub can_set: bool,
+}
+
+/// Terms for setting a finite goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewGoal {
+    /// The person's title, at most 200 characters.
+    pub title: String,
+    /// The outcome the person wants to achieve, at most 2,000 characters.
+    pub outcome: String,
+    /// Limits on how to pursue the outcome, or null when omitted.
+    #[schema(required = true)]
+    pub constraints: Option<String>,
+    /// The checks in their terms order.
+    pub checks: Vec<NewGoalCheck>,
+    /// The deadline in YYYY-MM-DD, judged against today in UTC.
+    pub due: String,
+    /// The update interval; weekly when omitted at creation.
+    #[schema(required = true)]
+    pub cadence: Option<String>,
+    /// The allowed amount with its unit and attributed words, or null.
+    #[schema(required = true)]
+    pub budget: Option<NewGoalBudget>,
+    /// Ask-first conditions and their deciding people.
+    pub gates: Vec<NewGoalGate>,
+}
+
+/// One check when setting a goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewGoalCheck {
+    /// The words describing what this check or gate requires.
+    #[schema(required = true)]
+    pub wording: Option<String>,
+    /// The required evidence; null asks for a link or a note.
+    #[schema(required = true)]
+    pub evidence_needed: Option<String>,
+    /// The contract kind of this record.
+    #[schema(required = true)]
+    pub kind: Option<GoalCheckKind>,
+    /// The finite numeric threshold and its measurement details, or null.
+    #[schema(required = true)]
+    pub target: Option<NewGoalTarget>,
+    /// The judgment check's deciding person; defaults to the caller when setting it.
+    #[schema(required = true)]
+    pub decider: Option<String>,
+}
+
+/// A measured target in the requested unit.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewGoalTarget {
+    /// The current display name, or the name of the measured quantity.
+    pub name: String,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    pub unit: String,
+    /// Whether a measurement passes at or above, or at or below, the target.
+    pub direction: GoalDirection,
+    /// The finite starting measurement in the target's unit.
+    pub baseline: f64,
+    /// The baseline's unit, defaulting to the target's unit.
+    #[schema(required = true)]
+    pub baseline_unit: Option<String>,
+    /// The finite numeric threshold and its measurement details, or null.
+    pub target: f64,
+}
+
+/// A budget amount and optional words.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewGoalBudget {
+    /// A finite numeric amount in the accompanying unit.
+    pub amount: f64,
+    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    pub unit: String,
+    /// The human-readable statement accompanying this record.
+    #[schema(required = true)]
+    pub words: Option<String>,
+}
+
+/// Words for a gate and its deciding person.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewGoalGate {
+    /// The words describing what this check or gate requires.
+    pub wording: String,
+    /// The active, non-Viewer person who decides this gate.
+    pub person: String,
+}
+
+/// Filters and order for a goal list.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder, Default)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalQuery {
+    /// The list view: active, waiting, mine, repeating, or finished.
+    #[schema(required = true)]
+    pub view: Option<String>,
+    /// The lifecycle or evidence state of this record.
+    #[schema(required = true)]
+    pub state: Option<String>,
+    /// The goal's health or its explanation; null before a health rule fires.
+    #[schema(required = true)]
+    pub health: Option<String>,
+    /// The accountable person, whose effective space role is Contributor or higher.
+    #[schema(required = true)]
+    pub owner: Option<String>,
+    /// The agent holding the pursuit, or null while nobody pursues the goal.
+    #[schema(required = true)]
+    pub pursuer: Option<String>,
+    /// The ordering: health by default, or nearest deadline.
+    #[schema(required = true)]
+    pub order: Option<String>,
+}
+
+/// The goal record and the blocks on its read page.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalRead {
+    /// The goal record at the selected terms version.
+    #[serde(flatten)]
+    pub goal: Goal,
+    /// The checks in their terms order.
+    pub checks: Vec<GoalCheck>,
+    /// Connection needs while nobody pursues this goal; null for a Viewer.
+    #[schema(required = true)]
+    pub no_agent: Option<GoalNoAgent>,
+    /// The task counts, questions and results serving the goal.
+    pub work: GoalWork,
+    /// The latest progress update and its age, or null.
+    #[schema(required = true)]
+    pub latest_update: Option<GoalUpdate>,
+    /// The pursuing agent's current work and its age, or null.
+    #[schema(required = true)]
+    pub doing_now: Option<GoalDoingNow>,
+}
+
+/// The attributed parts of a goal text field.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum GoalTextPart {
+    Inferred {
+        /// An agent's inference, distinguished from a person's quoted words.
+        inferred: String,
+    },
+    Quoted {
+        /// The words supplied by the attributed person.
+        quoted: String,
+        /// The author with their current display name.
+        by: PersonRef,
+    },
+}
+
+/// The reader's confirmation label or the owner's dated Not yet.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum GoalConfirmation {
+    Label {
+        /// The confirmation instruction for the current reader.
+        label: String,
+    },
+    NotYet {
+        /// The owner's reason and the time they answered Not yet.
+        not_yet: GoalNotYet,
+    },
+}
+
+/// The lifecycle states visible to a goal's readers.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalState {
+    Achieved,
+    Active,
+    Declined,
+    Dropped,
+    Proposed,
+}
+
+/// Whether a goal has a deadline or repeats by period.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalKind {
+    Finite,
+    Standing,
+}
+
+/// How the evidence for a check is evaluated.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalCheckKind {
+    Judgment,
+    PassFail,
+    Target,
+}
+
+/// Which side of the target threshold passes.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalDirection {
+    AtLeast,
+    AtMost,
+}
+
+/// The stored health labels that rules can assign to a goal.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalHealthValue {
+    AtRisk,
+    BlockedGoal,
+    OffTrack,
+    OnTrack,
+    Proposed,
+    UpdateMissing,
+}
+
+/// A refusal of a goal operation.
+#[derive(Debug, Error)]
+pub enum GoalError {
+    #[error(transparent)]
+    Access(#[from] SpaceAccessError),
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Database(#[from] sea_orm::DbErr),
+    #[error("{0}")]
+    DeciderNotAllowed(DeciderRefusal),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("Record not found.")]
+    NotFound,
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
+    #[error("Not recorded: the baseline of C-{check} is in {given}, not {expected}.")]
+    UnitMismatch {
+        check: usize,
+        given: String,
+        expected: String,
+    },
+    #[error("{field}: {detail}")]
+    Validation { field: String, detail: String },
+}
+
+/// Why a named person cannot decide a check.
+#[derive(Debug, Error)]
+pub enum DeciderRefusal {
+    #[error("Not saved: only a person can decide a check.")]
+    Agent,
+    #[error("Not saved: only people in {space} can decide a check.")]
+    NotMember { space: String },
+    #[error("Not saved: Viewers in {space} can't decide a check.")]
+    Viewer { space: String },
+}

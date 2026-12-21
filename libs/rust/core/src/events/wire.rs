@@ -29,6 +29,17 @@ use crate::{
     WriteOperation, WriteScope, read_role,
 };
 
+/// A person set a finite goal.
+pub const GOAL_SET: EventKind = EventKind {
+    name: "goal.set",
+    version: 1,
+};
+/// A goal passed to its next eligible owner.
+pub const GOAL_OWNER_CHANGED: EventKind = EventKind {
+    name: "goal.owner_changed",
+    version: 1,
+};
+
 /// A person started an export.
 pub const EXPORT_CREATED: EventKind = EventKind {
     name: "export.created",
@@ -330,6 +341,8 @@ pub fn event_kinds() -> BTreeMap<String, Vec<i16>> {
 }
 
 const CORE_KINDS: &[EventKind] = &[
+    GOAL_SET,
+    GOAL_OWNER_CHANGED,
     AGENT_DECLINED,
     AGENT_OK_GIVEN,
     AGENT_RENAMED,
@@ -419,6 +432,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddPin => "AddPin",
+        WriteOperation::SetGoal => "SetGoal",
         WriteOperation::MovePin => "MovePin",
         WriteOperation::RemovePin => "RemovePin",
         WriteOperation::AddComment => "AddComment",
@@ -529,6 +543,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordSpaceContextDelivery => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddPin => Some(PIN_ADDED),
+        WriteOperation::SetGoal => Some(GOAL_SET),
         WriteOperation::MovePin => Some(PIN_MOVED),
         WriteOperation::RemovePin => Some(PIN_REMOVED),
         WriteOperation::AddComment => Some(COMMENT_ADDED),
@@ -693,6 +708,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         WriteOperation::AcceptTask
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddPin
+        | WriteOperation::SetGoal
         | WriteOperation::MovePin
         | WriteOperation::RemovePin
         | WriteOperation::AddComment

@@ -596,3 +596,11 @@ impl From<PersonalContextError> for ToolError {
         }
     }
 }
+
+impl From<lorebay_core::GoalError> for ToolError {
+    fn from(error: lorebay_core::GoalError) -> Self {
+        error
+            .problem()
+            .map_or_else(|| Self::unexpected(&error), Self::from_problem)
+    }
+}

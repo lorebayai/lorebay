@@ -118,6 +118,7 @@ pub enum CallTarget<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetKind {
     File,
+    Goal,
     KnowledgeEntry,
     KnowledgeProposal,
     Request,
@@ -275,6 +276,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::CreateCliSignIn
             | WriteOperation::AddComment
             | WriteOperation::AddPin
+            | WriteOperation::SetGoal
             | WriteOperation::MovePin
             | WriteOperation::RemovePin
             | WriteOperation::RemoveComment
@@ -492,6 +494,13 @@ async fn target_object_space_id(
                 .space_of(tenant, id)
                 .await?
         }
+        TargetKind::Goal => crate::repository::GoalRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_id(id)
+            .await?
+            .filter(|goal| Some(goal.tenant_id) == stored_id(tenant))
+            .map(|goal| goal.space_id),
         TargetKind::Task => TaskRepository::builder()
             .connection(transaction)
             .build()

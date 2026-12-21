@@ -1622,7 +1622,7 @@ pub(super) fn decided_channel_and_device(caller: &Caller) -> (&'static str, Opti
     (decided, device)
 }
 
-fn channel(caller: &Caller) -> &'static str {
+pub(crate) fn channel(caller: &Caller) -> &'static str {
     if caller.channel == Some(ActorChannel::Web) {
         "web"
     } else {

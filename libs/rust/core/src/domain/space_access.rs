@@ -35,6 +35,8 @@ pub enum SpaceAccessError {
     CommentRemovalRoleRequired { space: String },
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("Viewers in {space} don't set goals.")]
+    GoalRoleRequired { space: String },
     #[error("{sentence}")]
     Held { reason: String, sentence: String },
     #[error(transparent)]
@@ -66,6 +68,7 @@ impl SpaceAccessError {
             Self::NotFound => "space.not_found",
             Self::PermissionRequired
             | Self::PinRoleRequired { .. }
+            | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",
             Self::SponsorRemoved(_) => "space.sponsor_removed",
             Self::StalePlan => "server.timeout",

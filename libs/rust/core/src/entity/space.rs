@@ -25,6 +25,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub agent_role: String,
     pub next_task_number: i64,
+    pub next_goal_number: i64,
     pub next_knowledge_number: i64,
     pub next_agent_file_number: i64,
     pub next_person_request_number: i64,
@@ -54,6 +55,8 @@ pub enum Relation {
     SpaceComment,
     #[sea_orm(has_many = "super::space_comment_target::Entity")]
     SpaceCommentTarget,
+    #[sea_orm(has_many = "super::space_goal::Entity")]
+    SpaceGoal,
     #[sea_orm(has_many = "super::space_hold::Entity")]
     SpaceHold,
     #[sea_orm(has_many = "super::space_knowledge::Entity")]
@@ -147,6 +150,12 @@ impl Related<super::space_comment::Entity> for Entity {
 impl Related<super::space_comment_target::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceCommentTarget.def()
+    }
+}
+
+impl Related<super::space_goal::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoal.def()
     }
 }
 

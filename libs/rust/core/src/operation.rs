@@ -2600,6 +2600,7 @@ pub enum WriteOperation {
     RollBackKnowledgeEntry,
     RotateJoinCode,
     RuleKnowledge,
+    SetGoal,
     SetPersonalContext,
     StartTask,
     SubmitPersonRequest,

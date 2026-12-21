@@ -24,6 +24,7 @@ pub const TOOLS: &[&str] = &[
     "finish_task",
     "get_file",
     "get_file_url",
+    "get_goal",
     "get_knowledge",
     "get_personal_context",
     "get_request",
@@ -35,6 +36,7 @@ pub const TOOLS: &[&str] = &[
     "link_file",
     "list_arrivals",
     "list_files",
+    "list_goals",
     "list_knowledge",
     "list_members",
     "list_people",
@@ -179,12 +181,12 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         "create_space" => {
             json!({"agent_id":target.agent_id, "name":"foreign space", "slug":"foreign-space"})
         }
-        "start_task" | "create_task" | "change_task" | "finish_task" | "cancel_task" => {
-            task_arguments(name, target)
-        }
+        "start_task" | "create_task" | "change_task" | "finish_task" | "cancel_task"
+        | "link_file" => task_arguments(name, target),
         "get_personal_context"
         | "get_space"
         | "list_members"
+        | "list_goals"
         | "list_tasks"
         | "list_files"
         | "list_knowledge"
@@ -193,13 +195,11 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
+        "get_goal" => json!({"goal_id":target.goal["id"]}),
         "get_knowledge" => json!({"entry_id":target.entry["id"]}),
         "get_file" | "get_file_url" => json!({"file_id":target.file["id"]}),
         "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",
             "description":"foreign file", "size":1, "content":"x", "encoding":"utf-8"}),
-        "link_file" => {
-            json!({"task_id":target.task["task_id"], "address":"https://example.com/work"})
-        }
         "review_task" => {
             json!({"task_id":target.task["task_id"], "reviewer":target.person_id})
         }
@@ -335,6 +335,10 @@ fn task_arguments(name: &str, target: &Target) -> Value {
     let space_id = &target.space["id"];
     let task_id = &target.task["task_id"];
     match name {
+        "link_file" => {
+            json!({"task_id":target.task["task_id"], "address":"https://example.com/work"})
+        }
+
         "start_task" => json!({"space_id":space_id, "title":"foreign write"}),
         "create_task" => json!({"space_id":space_id, "parent":task_id, "title":"foreign write"}),
         "change_task" => json!({"task_id":task_id, "title":"foreign write"}),

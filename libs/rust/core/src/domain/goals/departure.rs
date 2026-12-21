@@ -1,0 +1,90 @@
+use std::collections::{BTreeMap, HashSet};
+
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::domain::stored::stored_time;
+use crate::entity::member;
+use crate::operation::object_refs;
+use crate::repository::{GoalRepository, MemberRepository};
+use crate::{GOAL_OWNER_CHANGED, Write};
+
+pub(crate) async fn pass_ineligible_goals(
+    write: &mut Write<'_>,
+    tenant: &str,
+    spaces: &[Uuid],
+    person: Uuid,
+    (cause, removing_lead): (&str, Option<Uuid>),
+) -> anyhow::Result<()> {
+    let roster = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_spaces(tenant, spaces)
+        .await?;
+    let eligible: HashSet<_> = roster
+        .iter()
+        .filter(|member| member.account_id == person && member.role != "viewer")
+        .map(|member| member.space_id)
+        .collect();
+    let spaces: Vec<_> = spaces
+        .iter()
+        .copied()
+        .filter(|space| !eligible.contains(space))
+        .collect();
+    let rows = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .owned_in_spaces(&spaces, person)
+        .await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut groups = BTreeMap::<Uuid, Vec<Uuid>>::new();
+    let mut transfers = Vec::with_capacity(rows.len());
+    for row in rows {
+        let to = successor(&roster, row.space_id, removing_lead)?;
+        groups.entry(to).or_default().push(row.id);
+        transfers.push((row, to));
+    }
+    let now = stored_time(write.now_millis()?)?;
+    for (&to, ids) in &groups {
+        GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .pass_owner(ids, (to, person), cause, now)
+            .await?;
+    }
+    let operation = write.task_operation()?;
+    for (row, to) in transfers {
+        write.record_kind_metadata(
+            operation,
+            GOAL_OWNER_CHANGED,
+            tenant,
+            (
+                vec![object_refs("goal", row.id, Some(row.space_id))],
+                [
+                    ("from".into(), json!(person)),
+                    ("to".into(), json!(to)),
+                    ("cause".into(), json!(cause)),
+                ]
+                .into(),
+            ),
+        );
+    }
+    Ok(())
+}
+
+fn successor(
+    roster: &[member::Model],
+    space: Uuid,
+    removing_lead: Option<Uuid>,
+) -> anyhow::Result<Uuid> {
+    removing_lead
+        .or_else(|| {
+            roster
+                .iter()
+                .find(|member| member.space_id == space && member.role == "owner")
+                .map(|member| member.account_id)
+        })
+        .ok_or_else(|| anyhow::anyhow!("A goal's space must retain an eligible Owner"))
+}

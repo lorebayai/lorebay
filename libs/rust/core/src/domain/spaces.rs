@@ -1303,6 +1303,7 @@ async fn insert_space(
             agent_ok: Set(input.agent_ok),
             agent_role: Set(input.agent_role.as_str().to_owned()),
             next_task_number: Set(1),
+            next_goal_number: Set(1),
             next_knowledge_number: Set(1),
             next_agent_file_number: Set(1),
             next_person_request_number: Set(1),
@@ -1535,7 +1536,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment,
         RemoveMember, RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask,
         RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
         WithdrawRequest,
     };
     match operation {
@@ -1572,6 +1573,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | OkAgent
         | ReturnTask
         | RollBackKnowledgeEntry
+        | SetGoal
         | RuleKnowledge => {
             caller.person()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
