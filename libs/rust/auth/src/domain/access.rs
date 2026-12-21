@@ -379,6 +379,21 @@ pub(crate) async fn request_audience_in_transaction(
     if !caller.is_agent() {
         return Ok(RequestAudience::Direct);
     }
+    let row = verified_agent_sign_in(transaction, caller, clock, timers, words).await?;
+    Ok(if row.posts {
+        RequestAudience::SharedChannel
+    } else {
+        RequestAudience::Direct
+    })
+}
+
+pub(crate) async fn verified_agent_sign_in(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    clock: &dyn Clock,
+    timers: &AgentSignInTimers,
+    words: &ServerWords,
+) -> anyhow::Result<agent_sign_in::Model> {
     let id = caller
         .agent_sign_in_id
         .as_deref()
@@ -418,11 +433,7 @@ pub(crate) async fn request_audience_in_transaction(
     if agent.account_id != row.account_id || agent.sponsor_person_id != row.sponsor_person_id {
         return Err(CallerError::AgentNotFound.into());
     }
-    Ok(if row.posts {
-        RequestAudience::SharedChannel
-    } else {
-        RequestAudience::Direct
-    })
+    Ok(row)
 }
 
 /// Reads the caller's active account link and org role inside a transaction without locking.

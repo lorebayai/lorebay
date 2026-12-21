@@ -19,6 +19,8 @@ pub const TOOLS: &[&str] = &[
     "create_space",
     "create_task",
     "decline_task",
+    "decline_knowledge",
+    "not_me_request",
     "finish_task",
     "get_file",
     "get_file_url",
@@ -168,13 +170,10 @@ pub async fn complete(
 }
 
 pub(super) fn arguments(name: &str, target: &Target) -> Value {
+    if let Some(arguments) = request_arguments(name, target) {
+        return arguments;
+    }
     match name {
-        "ask_question" => {
-            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"question":"Which route?","wait":true})
-        }
-        "ask_approval" => {
-            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"action":"Deploy?"})
-        }
         "list_spaces" => json!({}),
         "list_people" => json!({"person_id":[target.person_id]}),
         "create_space" => {
@@ -196,15 +195,6 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         }
         "get_knowledge" => json!({"entry_id":target.entry["id"]}),
         "get_file" | "get_file_url" => json!({"file_id":target.file["id"]}),
-        "propose_knowledge" => {
-            json!({"rationale":"Improve the guide","task_id":target.task["task_id"], "action":"create",
-            "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"})
-        }
-        "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
-        "get_session_start" | "list_arrivals" => json!({"agent_id":target.agent_id}),
-        "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),
-        "revise_request" => json!({"request_id":target.request["id"],
-            "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),
         "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",
             "description":"foreign file", "size":1, "content":"x", "encoding":"utf-8"}),
         "link_file" => {
@@ -227,6 +217,34 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         }
         _ => json!({"task_id":target.task["task_id"]}),
     }
+}
+
+fn request_arguments(name: &str, target: &Target) -> Option<Value> {
+    Some(match name {
+        "ask_question" => {
+            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"question":"Which route?","wait":true})
+        }
+        "ask_approval" => {
+            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"action":"Deploy?"})
+        }
+        "propose_knowledge" => {
+            json!({"rationale":"Improve the guide","task_id":target.task["task_id"], "action":"create",
+            "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"})
+        }
+        "decline_knowledge" => {
+            json!({"space_id":target.space["id"],"proposal_id":target.request["proposals"][0]["id"],
+            "hash":target.request["proposals"][0]["hash"],"quote":"Please decline this change."})
+        }
+        "not_me_request" => {
+            json!({"request_id":target.request["id"],"decision":"01900000-0000-7000-8000-000000000001", "quote":"That was not my decision."})
+        }
+        "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
+        "get_session_start" | "list_arrivals" => json!({"agent_id":target.agent_id}),
+        "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),
+        "revise_request" => json!({"request_id":target.request["id"],
+            "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),
+        _ => return None,
+    })
 }
 
 fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> {

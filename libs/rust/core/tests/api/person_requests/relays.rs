@@ -1,0 +1,432 @@
+use std::sync::Arc;
+
+use lorebay_core::{
+    ActorChannel, Caller, DecisionTarget, Event, LibraryState, NotMeRead, NotMeRequestInput,
+    PersonRequest, PersonRequestRejection, PersonRequestTarget, Position, RelaySignIn, RelayVendor,
+    SpaceRole, not_me_request, read_events, read_not_me_states, read_person_request,
+    reject_person_request, withdraw_person_request,
+};
+use serde_json::json;
+use uuid::Uuid;
+
+use super::super::helpers::{
+    Fixture, Gates, SPACE, TestCallerResolver, wait_for_events, with_postgres, with_sqlite,
+};
+
+const WORDS: &str = "Please decline this change.";
+
+pub(super) async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
+    fixture.space().await;
+    relay_state(fixture, Gates::default())
+}
+
+pub(super) fn relay_state(fixture: &Fixture, mut gates: Gates) -> (LibraryState, Caller) {
+    let resolver = Arc::new(TestCallerResolver::default());
+    let id = Uuid::now_v7().to_string();
+    resolver.set_relay_sign_in(
+        &id,
+        RelaySignIn {
+            posts: false,
+            tool_name: "Juno".into(),
+            tool_version: None,
+            vendor: RelayVendor {
+                code: None,
+                name: "Juno".into(),
+                strength: "self_described".into(),
+            },
+        },
+    );
+    gates.caller = Some(resolver);
+    let state = fixture.state_with(gates);
+    let agent = Caller {
+        agent_sign_in_id: Some(id),
+        channel: Some(ActorChannel::Mcp),
+        ..fixture.agent.clone()
+    };
+    (state, agent)
+}
+
+pub(super) async fn decline(state: &LibraryState, caller: &Caller, space: &str, request: &str) {
+    let current = read_person_request(state, caller, space, request)
+        .await
+        .unwrap();
+    let proposal = &current.details.proposals[0];
+    let mut rejection =
+        PersonRequestRejection::new(proposal.hash.clone(), None, None, None).unwrap();
+    rejection.quote = caller.is_agent().then(|| WORDS.into());
+    state
+        .run_write(async |write| {
+            reject_person_request(write, caller, space, &proposal.id, rejection).await
+        })
+        .await
+        .unwrap();
+}
+
+pub(super) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
+    decision_nth(fixture, request, 1).await
+}
+
+async fn decision_nth(fixture: &Fixture, request: &str, minimum: usize) -> Uuid {
+    let request = Uuid::parse_str(request).unwrap();
+    let is_decision = |event: &Event| {
+        matches!(
+            event.kind.as_str(),
+            "request.resolved" | "knowledge.declined"
+        ) && event
+            .refs
+            .record
+            .as_ref()
+            .is_some_and(|record| record.id == request)
+    };
+    wait_for_events(&fixture.database, minimum, is_decision)
+        .await
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(is_decision)
+        .map(|event| serde_json::from_value(event.metadata["decision"].clone()).unwrap())
+        .unwrap()
+}
+
+pub(super) async fn void(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &str,
+    decision: Uuid,
+) -> PersonRequest {
+    state
+        .run_write(async |write| {
+            not_me_request(
+                write,
+                caller,
+                PersonRequestTarget::Id(request),
+                NotMeRequestInput {
+                    decision: decision.to_string(),
+                    quote: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .request
+}
+
+#[tokio::test]
+async fn read_not_me_states_hides_direct_question_decision() {
+    with_sqlite(async |fixture, _| direct_question_state(fixture).await).await;
+    with_postgres(direct_question_state).await;
+}
+
+async fn direct_question_state(fixture: &Fixture) {
+    fixture.space().await;
+    let pending = super::questions::question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Which way?"}),
+    )
+    .await
+    .unwrap()
+    .request;
+    super::questions::answer(
+        fixture,
+        &fixture.person,
+        &pending.details.id,
+        json!({"text":"East"}),
+    )
+    .await
+    .unwrap();
+    let target = target(&pending, decision(fixture, &pending.details.id).await);
+    let states = read_not_me_states(
+        &fixture.database,
+        Uuid::parse_str(&fixture.person.tenant_id).unwrap(),
+        Uuid::parse_str(fixture.person.person_id()).unwrap(),
+        &[target],
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(states[&target], NotMeRead::Hidden),
+        "{:?}",
+        states[&target]
+    );
+}
+
+#[tokio::test]
+async fn read_not_me_states_answers_each_exact_decision() {
+    with_sqlite(async |fixture, _| exact_states(fixture).await).await;
+    with_postgres(exact_states).await;
+}
+
+async fn exact_states(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let first = super::submit(&state, &fixture.person, "Available")
+        .await
+        .unwrap()
+        .person_request;
+    decline(&state, &agent, SPACE, &first.details.id).await;
+    let available = decision(fixture, &first.details.id).await;
+    let second = super::submit(&state, &fixture.person, "Voided")
+        .await
+        .unwrap()
+        .person_request;
+    decline(&state, &agent, SPACE, &second.details.id).await;
+    let voided = decision(fixture, &second.details.id).await;
+    void(&state, &fixture.person, &second.details.id, voided).await;
+    let own = super::submit(&state, &fixture.person, "Own")
+        .await
+        .unwrap()
+        .person_request;
+    decline(&state, &fixture.person, SPACE, &own.details.id).await;
+    let own_decision = decision(fixture, &own.details.id).await;
+    let inaccessible = inaccessible_decision(fixture, &state).await;
+    let targets = [
+        target(&first, available),
+        target(&second, voided),
+        target(&own, own_decision),
+        inaccessible,
+        target(&first, Uuid::now_v7()),
+    ];
+    let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
+    let reader = Uuid::parse_str(fixture.person.person_id()).unwrap();
+    let states = read_not_me_states(&fixture.database, tenant, reader, &targets)
+        .await
+        .unwrap();
+    assert_state(&states[&targets[0]], "available", None);
+    assert_state(
+        &states[&targets[1]],
+        "voided",
+        Some(fixture.person.person_id()),
+    );
+    assert!(matches!(states[&targets[2]], NotMeRead::Hidden));
+    assert!(matches!(states[&targets[3]], NotMeRead::NotFound));
+    assert!(matches!(states[&targets[4]], NotMeRead::NotFound));
+    assert_own_decline_refused(&state, &fixture.person, &own, own_decision).await;
+    decline(&state, &agent, SPACE, &second.details.id).await;
+    let latest = decision_nth(fixture, &second.details.id, 2).await;
+    let targets = [target(&second, voided), target(&second, latest)];
+    let states = read_not_me_states(&fixture.database, tenant, reader, &targets)
+        .await
+        .unwrap();
+    assert_state(
+        &states[&targets[0]],
+        "voided",
+        Some(fixture.person.person_id()),
+    );
+    assert_state(&states[&targets[1]], "available", None);
+    assert_other_reader(fixture, &first, available).await;
+    assert_withdrawn(fixture, &state, &agent).await;
+}
+
+async fn assert_own_decline_refused(
+    state: &LibraryState,
+    caller: &Caller,
+    own: &PersonRequest,
+    own_decision: Uuid,
+) {
+    let error = state
+        .run_write(async |write| {
+            not_me_request(
+                write,
+                caller,
+                PersonRequestTarget::Id(&own.details.id),
+                NotMeRequestInput {
+                    decision: own_decision.to_string(),
+                    quote: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "validation.failed");
+}
+
+async fn inaccessible_decision(fixture: &Fixture, state: &LibraryState) -> DecisionTarget {
+    let dana = super::writes::person(fixture, "hidden-owner")
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| super::super::helpers::new_space(write, &dana, "hidden").await)
+        .await
+        .unwrap();
+    let pending = state
+        .run_write(async |write| {
+            lorebay_core::submit_person_request(
+                write,
+                &dana,
+                lorebay_core::PersonRequestSource::Space("hidden"),
+                lorebay_core::PersonRequestContent::Create {
+                    entry: lorebay_core::NewKnowledgeEntry::new(
+                        "Hidden".into(),
+                        None,
+                        "Summary".into(),
+                        "Body".into(),
+                    )
+                    .unwrap(),
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request;
+    decline(state, &dana, "hidden", &pending.details.id).await;
+    target(&pending, decision(fixture, &pending.details.id).await)
+}
+
+fn target(request: &PersonRequest, decision_id: Uuid) -> DecisionTarget {
+    DecisionTarget::Request {
+        request_id: Uuid::parse_str(&request.details.id).unwrap(),
+        decision_id,
+    }
+}
+
+fn assert_state(state: &NotMeRead, expected: &str, by: Option<&str>) {
+    let observed = match state {
+        NotMeRead::State(state) => Some((
+            state.state.as_str(),
+            state.voided_by.as_ref().map(|person| person.id.as_str()),
+        )),
+        _ => None,
+    };
+    assert_eq!(observed, Some((expected, by)));
+}
+
+async fn assert_other_reader(fixture: &Fixture, request: &PersonRequest, decision: Uuid) {
+    let dana = super::writes::person(fixture, "dana").await.unwrap();
+    let tenant = Uuid::parse_str(&dana.tenant_id).unwrap();
+    let reader = Uuid::parse_str(dana.person_id()).unwrap();
+    let target = target(request, decision);
+    let states = read_not_me_states(&fixture.database, tenant, reader, &[target])
+        .await
+        .unwrap();
+    assert!(matches!(states[&target], NotMeRead::NotFound));
+    super::writes::member(fixture, "dana", SpaceRole::Owner)
+        .await
+        .unwrap();
+    let states = read_not_me_states(&fixture.database, tenant, reader, &[target])
+        .await
+        .unwrap();
+    assert!(matches!(states[&target], NotMeRead::Hidden));
+}
+
+async fn assert_withdrawn(fixture: &Fixture, state: &LibraryState, agent: &Caller) {
+    let task = fixture.task("Batch task").await;
+    let batch = state
+        .run_write(async |write| {
+            lorebay_core::submit_person_requests(
+                write,
+                agent,
+                lorebay_core::PersonRequestSource::Task(super::super::helpers::target(&task)),
+                vec![
+                    super::writes::create("Batch first").unwrap(),
+                    super::writes::create("Still pending").unwrap(),
+                ],
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let request = &batch[0].person_request;
+    decline(state, agent, SPACE, &request.details.id).await;
+    let decision = decision(fixture, &request.details.id).await;
+    state
+        .run_write(async |write| {
+            withdraw_person_request(
+                write,
+                agent,
+                PersonRequestTarget::Id(&request.details.id),
+                None,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let target = target(request, decision);
+    let states = read_not_me_states(
+        &fixture.database,
+        Uuid::parse_str(&fixture.person.tenant_id).unwrap(),
+        Uuid::parse_str(fixture.person.person_id()).unwrap(),
+        &[target],
+    )
+    .await
+    .unwrap();
+    assert!(matches!(states[&target], NotMeRead::Hidden));
+    let error = state
+        .run_write(async |write| {
+            not_me_request(
+                write,
+                &fixture.person,
+                PersonRequestTarget::Id(&request.details.id),
+                NotMeRequestInput {
+                    decision: decision.to_string(),
+                    quote: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "person_request.not_found");
+}
+
+#[tokio::test]
+async fn relayed_decline_records_moment_for_sam_and_voiding_records_decision_voided() {
+    with_sqlite(async |fixture, _| relay_events(fixture).await).await;
+    with_postgres(relay_events).await;
+}
+
+async fn relay_events(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = super::submit(&state, &agent, "Relayed")
+        .await
+        .unwrap()
+        .person_request;
+    decline(&state, &agent, SPACE, &pending.details.id).await;
+    let decision = decision(fixture, &pending.details.id).await;
+    void(&state, &fixture.person, &pending.details.id, decision).await;
+    let own = super::submit(&state, &agent, "Direct")
+        .await
+        .unwrap()
+        .person_request;
+    decline(&state, &fixture.person, SPACE, &own.details.id).await;
+    self::decision(fixture, &own.details.id).await;
+    let events = read_events(&fixture.database, Position::START, 1_000)
+        .await
+        .unwrap();
+    let relayed = events
+        .iter()
+        .find(|event| {
+            event.kind == "request.resolved" && event.metadata["decision"] == json!(decision)
+        })
+        .unwrap();
+    assert_eq!(
+        relayed.recipients,
+        vec![Uuid::parse_str(fixture.person.person_id()).unwrap()]
+    );
+    let voided = events
+        .iter()
+        .find(|event| event.kind == "request.decision_voided")
+        .unwrap();
+    assert_eq!(voided.metadata["decision"], json!(decision));
+    let states = voided.states.as_ref().unwrap();
+    assert_eq!(states.before.as_deref(), Some("resolved"));
+    assert_eq!(states.after.as_deref(), Some("pending"));
+    assert_eq!(
+        voided.metadata["waits_on_after"],
+        fixture.person.person_id()
+    );
+    assert!(voided.recipients.is_empty());
+    let direct = events
+        .iter()
+        .rev()
+        .find(|event| event.kind == "request.resolved")
+        .unwrap();
+    assert!(direct.recipients.is_empty());
+    for event in [relayed, voided] {
+        assert!(!serde_json::to_string(event).unwrap().contains(WORDS));
+    }
+}

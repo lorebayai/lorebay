@@ -395,7 +395,7 @@ pub async fn change_space_member_role_in(
             write,
             &caller.tenant_id,
             &changed_person.to_string(),
-            (Some(affected_space), crate::AgentMembershipEffect::Keep),
+            (affected_space, crate::AgentMembershipEffect::Keep),
             "sponsor_role_changed",
         )
         .await?
@@ -600,7 +600,7 @@ async fn apply_member_removal(
         write,
         &caller.tenant_id,
         &changed_person.to_string(),
-        (Some(affected_space), crate::AgentMembershipEffect::Remove),
+        (affected_space, crate::AgentMembershipEffect::Remove),
         if removing_lead.is_none() {
             "sponsor_left"
         } else {

@@ -527,11 +527,45 @@ pub async fn end_sponsored_agent_work(
     write: &mut Write<'_>,
     tenant: &str,
     person: &str,
-    scope: (Option<Uuid>, AgentMembershipEffect),
+    scope: (Uuid, AgentMembershipEffect),
     cause: &str,
 ) -> anyhow::Result<AgentDeparture> {
+    end_sponsored(
+        write,
+        tenant,
+        person,
+        (Some(scope.0), scope.1),
+        (cause, None),
+    )
+    .await
+}
+
+pub(crate) async fn end_org_sponsored_agent_work(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person: &str,
+    cause: &str,
+    locked: &BTreeSet<Uuid>,
+) -> anyhow::Result<AgentDeparture> {
+    end_sponsored(
+        write,
+        tenant,
+        person,
+        (None, AgentMembershipEffect::Remove),
+        (cause, Some(locked)),
+    )
+    .await
+}
+
+async fn end_sponsored(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person: &str,
+    scope: (Option<Uuid>, AgentMembershipEffect),
+    (cause, held): (&str, Option<&BTreeSet<Uuid>>),
+) -> anyhow::Result<AgentDeparture> {
     lock_tenant_for_write(write.transaction(), tenant).await?;
-    let rows = locked_sponsored_rows(write, tenant, person, scope).await?;
+    let rows = locked_sponsored_rows(write, tenant, person, scope, held).await?;
     rows.open_work_spaces(write).await?;
     let Some(agent) = rows.members.iter().find_map(|row| row.agent_id) else {
         return Ok(rows.counts());
@@ -672,14 +706,17 @@ async fn locked_sponsored_rows(
     tenant: &str,
     person: &str,
     scope: (Option<Uuid>, AgentMembershipEffect),
+    held: Option<&BTreeSet<Uuid>>,
 ) -> anyhow::Result<DepartureRows> {
     let transaction = write.transaction();
     let discovered = sponsored_members(transaction, tenant, person, scope.0).await?;
-    MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_spaces(&member_spaces(&discovered))
-        .await?;
+    if held.is_none() {
+        MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .lock_spaces(&member_spaces(&discovered))
+            .await?;
+    }
     let members = sponsored_members(transaction, tenant, person, scope.0).await?;
     let spaces = member_spaces(&members);
     let agents = members
@@ -701,7 +738,11 @@ async fn locked_sponsored_rows(
         |_, _| true,
     )
     .await?;
-    Ok(departure_rows_for(transaction, tenant, &agents, scope).await?)
+    let mut rows = departure_rows_for(transaction, tenant, &agents, scope).await?;
+    if let Some(locked) = held {
+        rows.retain_locked(locked);
+    }
+    Ok(rows)
 }
 
 async fn sponsored_work_reason(
@@ -1123,14 +1164,25 @@ impl SpaceDeparture {
 }
 
 impl DepartureRows {
-    async fn open_work_spaces(&self, write: &Write<'_>) -> Result<(), SpaceAccessError> {
-        let spaces: BTreeSet<_> = self
-            .members
+    fn work_spaces(&self) -> BTreeSet<Uuid> {
+        self.members
             .iter()
             .map(|row| row.space_id)
             .chain(self.tasks.iter().map(|row| row.space_id))
             .chain(self.requests.iter().filter_map(|row| row.space_id))
-            .collect();
+            .collect()
+    }
+
+    fn retain_locked(&mut self, locked: &BTreeSet<Uuid>) {
+        self.requests.retain(|row| {
+            row.from_task_id.is_some()
+                || row.kind == "agent_join"
+                || row.space_id.is_some_and(|id| locked.contains(&id))
+        });
+    }
+
+    async fn open_work_spaces(&self, write: &Write<'_>) -> Result<(), SpaceAccessError> {
+        let spaces = self.work_spaces();
         super::space_state::open_spaces(
             write,
             &spaces.into_iter().collect::<Vec<_>>(),
@@ -1278,16 +1330,11 @@ async fn locked_departure_rows(
     input: &AgentDepartureInput,
 ) -> Result<DepartureRows, AgentMembershipError> {
     let discovered = departure_rows(transaction, tenant, input).await?;
+    let locked = discovered.work_spaces();
     MemberRepository::builder()
         .connection(transaction)
         .build()
-        .lock_spaces(
-            &discovered
-                .members
-                .iter()
-                .map(|row| row.space_id)
-                .collect::<Vec<_>>(),
-        )
+        .lock_spaces(&locked.iter().copied().collect::<Vec<_>>())
         .await?;
     let after_members = departure_rows(transaction, tenant, input).await?;
     TaskRepository::builder()
@@ -1301,7 +1348,8 @@ async fn locked_departure_rows(
                 .collect::<Vec<_>>(),
         )
         .await?;
-    let after_tasks = departure_rows(transaction, tenant, input).await?;
+    let mut after_tasks = departure_rows(transaction, tenant, input).await?;
+    after_tasks.retain_locked(&locked);
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -1316,7 +1364,9 @@ async fn locked_departure_rows(
                 .collect::<Vec<_>>(),
         )
         .await?;
-    departure_rows(transaction, tenant, input).await
+    let mut rows = departure_rows(transaction, tenant, input).await?;
+    rows.retain_locked(&locked);
+    Ok(rows)
 }
 
 async fn end_tasks(

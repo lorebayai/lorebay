@@ -802,3 +802,28 @@ pub(super) enum CatchUp {
     VersionNumber,
     WriteOrder,
 }
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceRequestRelay {
+    AgentId,
+    CreatedAt,
+    Id,
+    Operation,
+    PersonId,
+    ProposalId,
+    Quote,
+    RequestId,
+    SignInId,
+    SpaceId,
+    Table,
+    TenantId,
+    ToolName,
+    ToolVersion,
+    UpdatedAt,
+    VendorCode,
+    VendorName,
+    VendorStrength,
+    ViaChat,
+    VoidedAt,
+    VoidedBy,
+}

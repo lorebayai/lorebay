@@ -892,11 +892,16 @@ pub async fn org_member(
 
 #[derive(Default)]
 pub struct TestCallerResolver {
+    relays: Mutex<HashMap<String, lorebay_core::RelaySignIn>>,
     access: Mutex<HashMap<String, PersonalContextAccess>>,
     agents: Mutex<HashMap<uuid::Uuid, PersonalContextAgentWriter>>,
 }
 
 impl TestCallerResolver {
+    pub fn set_relay_sign_in(&self, id: &str, sign_in: lorebay_core::RelaySignIn) {
+        self.relays.lock().unwrap().insert(id.to_owned(), sign_in);
+    }
+
     pub fn set_access(&self, sign_in_id: impl Into<String>, access: PersonalContextAccess) {
         self.access
             .lock()
@@ -916,6 +921,18 @@ impl CallerResolver for TestCallerResolver {
         _extensions: &'a Extensions,
     ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async { Ok(None) })
+    }
+
+    fn relay_sign_in_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Option<lorebay_core::RelaySignIn>>> {
+        let result = caller
+            .agent_sign_in_id
+            .as_ref()
+            .and_then(|id| self.relays.lock().unwrap().get(id).cloned());
+        Box::pin(async move { Ok(result) })
     }
 
     fn personal_context_access_in_transaction<'a>(

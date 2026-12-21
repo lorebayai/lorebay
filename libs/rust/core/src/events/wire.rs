@@ -215,6 +215,11 @@ pub const REQUEST_PASSED_ON: EventKind = EventKind {
     name: "request.passed_on",
     version: 1,
 };
+/// A decision recorded in a person's name was taken back.
+pub const REQUEST_DECISION_VOIDED: EventKind = EventKind {
+    name: "request.decision_voided",
+    version: 1,
+};
 /// `SubmitPersonRequest`: a moment for its waiter, with immutable request routing facts.
 pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
@@ -360,6 +365,7 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_SPACE_ROLE_CAP_CHANGED,
     PERSON_REMOVED,
     REQUEST_CREATED,
+    REQUEST_DECISION_VOIDED,
     REQUEST_PASSED_ON,
     REQUEST_REMINDER_DUE,
     REQUEST_RESOLVED,
@@ -486,6 +492,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RefuseAgentFile => "RefuseAgentFile",
         WriteOperation::RegisterAgentFile => "RegisterAgentFile",
         WriteOperation::RejectPersonRequest => "RejectPersonRequest",
+        WriteOperation::NotMeRequest => "NotMeRequest",
         WriteOperation::RemoveAgent => "RemoveAgent",
         WriteOperation::RemoveMember => "RemoveMember",
         WriteOperation::RemovePerson => "RemovePerson",
@@ -591,6 +598,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RefuseAgentFile => Some(FILE_STORE_ENDED),
         WriteOperation::RegisterAgentFile => None,
         WriteOperation::RejectPersonRequest => Some(REQUEST_RESOLVED),
+        WriteOperation::NotMeRequest => Some(REQUEST_DECISION_VOIDED),
         WriteOperation::RemoveAgent => Some(AGENT_REMOVED),
         WriteOperation::RemoveMember => Some(MEMBER_REMOVED),
         WriteOperation::RemovePerson => Some(PERSON_REMOVED),
@@ -761,6 +769,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RefuseAgentFile
         | WriteOperation::RegisterAgentFile
         | WriteOperation::RejectPersonRequest
+        | WriteOperation::NotMeRequest
         | WriteOperation::RemoveAgent
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson
@@ -1346,6 +1355,7 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if !matches!(
         kind,
         REQUEST_CREATED
+            | REQUEST_DECISION_VOIDED
             | REQUEST_REMINDER_DUE
             | REQUEST_RESOLVED
             | REQUEST_WITHDRAWN

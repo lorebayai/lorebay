@@ -571,6 +571,48 @@ async fn assert_challenge(response: Response, server: &Server) {
     );
 }
 
+const CORE_TOOLS: &[(&str, bool)] = &[
+    ("list_spaces", true),
+    ("get_space", true),
+    ("list_members", true),
+    ("list_people", true),
+    ("ask_approval", false),
+    ("ask_question", false),
+    ("start_task", false),
+    ("create_task", false),
+    ("change_task", false),
+    ("finish_task", false),
+    ("cancel_task", false),
+    ("list_tasks", true),
+    ("get_task", true),
+    ("get_task_history", true),
+    ("add_checkpoint", false),
+    ("claim_task", false),
+    ("verify_task", false),
+    ("review_task", false),
+    ("accept_task", false),
+    ("return_task", false),
+    ("decline_task", false),
+    ("upload_file", false),
+    ("link_file", false),
+    ("list_files", true),
+    ("get_file", true),
+    ("get_file_url", true),
+    ("list_knowledge", true),
+    ("get_knowledge", true),
+    ("propose_knowledge", false),
+    ("list_requests", true),
+    ("get_request", true),
+    ("revise_request", false),
+    ("withdraw_request", false),
+    ("decline_knowledge", false),
+    ("not_me_request", false),
+    ("get_personal_context", true),
+    ("set_personal_context", false),
+    ("propose_personal_context", false),
+    ("list_arrivals", true),
+];
+
 async fn assert_tools(version: &str, response: Response) {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["content-type"], "application/json");
@@ -580,47 +622,8 @@ async fn assert_tools(version: &str, response: Response) {
     assert_eq!(body["id"], 1);
     assert!(body.get("error").is_none());
     let tools = body["result"]["tools"].as_array().unwrap();
-    let expected = [
-        ("list_spaces", true),
-        ("get_space", true),
-        ("list_members", true),
-        ("list_people", true),
-        ("ask_approval", false),
-        ("ask_question", false),
-        ("start_task", false),
-        ("create_task", false),
-        ("change_task", false),
-        ("finish_task", false),
-        ("cancel_task", false),
-        ("list_tasks", true),
-        ("get_task", true),
-        ("get_task_history", true),
-        ("add_checkpoint", false),
-        ("claim_task", false),
-        ("verify_task", false),
-        ("review_task", false),
-        ("accept_task", false),
-        ("return_task", false),
-        ("decline_task", false),
-        ("upload_file", false),
-        ("link_file", false),
-        ("list_files", true),
-        ("get_file", true),
-        ("get_file_url", true),
-        ("list_knowledge", true),
-        ("get_knowledge", true),
-        ("propose_knowledge", false),
-        ("list_requests", true),
-        ("get_request", true),
-        ("revise_request", false),
-        ("withdraw_request", false),
-        ("get_personal_context", true),
-        ("set_personal_context", false),
-        ("propose_personal_context", false),
-        ("list_arrivals", true),
-    ];
-    assert_agent_tools(tools, expected.len());
-    for (tool, (name, read_only)) in tools.iter().zip(expected) {
+    assert_agent_tools(tools, CORE_TOOLS.len());
+    for (tool, (name, read_only)) in tools.iter().zip(CORE_TOOLS.iter().copied()) {
         assert_tool_entry(tool, name, read_only);
     }
     if version == NEWEST_VERSION {
@@ -676,6 +679,8 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
             | "get_request"
             | "revise_request"
             | "list_requests"
+            | "decline_knowledge"
+            | "not_me_request"
     ) {
         assert_eq!(
             tool["_meta"]["ui"],

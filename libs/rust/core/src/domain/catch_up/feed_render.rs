@@ -28,10 +28,10 @@ use crate::encode_task_id;
 use crate::entity::{
     change_card as card, indexed_change as change, member, space_knowledge as knowledge,
     space_knowledge_proposal as proposal, space_knowledge_version as version,
-    space_person as person, space_person_request as request, space_task as task,
-    space_task_result as result, space_task_verdict as verdict,
+    space_person as person, space_person_request as request, space_request_relay as relay,
+    space_task as task, space_task_result as result, space_task_verdict as verdict,
 };
-use crate::repository::TaskVerdictRepository;
+use crate::repository::{RequestRelayRepository, TaskVerdictRepository};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{
     Alias, Expr, ExprTrait, Func, NullOrdering, Order, Query, WindowStatement,
@@ -156,7 +156,9 @@ struct Records {
     people: HashMap<Uuid, person::Model>,
     agents: HashMap<(Uuid, Uuid), member::Model>,
     verdicts: HashMap<Uuid, Vec<verdict::Model>>,
-    proposals: HashMap<Uuid, ProposalDecision>,
+    proposals_by_decision: HashMap<Uuid, ProposalDecision>,
+    relays_by_decision: HashMap<Uuid, relay::Model>,
+    legacy_proposals: HashMap<Uuid, ProposalDecision>,
     words: Words,
 }
 
@@ -205,6 +207,7 @@ impl Words {
 #[derive(sea_orm::FromQueryResult)]
 struct ProposalDecision {
     id: Uuid,
+    decision_id: Option<Uuid>,
     request_id: Uuid,
     knowledge_id: Uuid,
     status: String,
@@ -285,7 +288,7 @@ impl Records {
             verdicts: load_verdicts(access, rows.clone()).await?,
             ..Self::default()
         };
-        records.proposals = records.load_proposals(access, rows.clone()).await?;
+        records.load_proposals(access, rows.clone()).await?;
         records
             .check_anchors(access, refs("task"), cards.clone())
             .await?;
@@ -320,7 +323,12 @@ impl Records {
                     .flatten()
                     .map(|row| record_scope(row.id)),
             )
-            .chain(self.proposals.values().flat_map(proposal_scopes))
+            .chain(
+                self.proposals_by_decision
+                    .values()
+                    .chain(self.legacy_proposals.values())
+                    .flat_map(proposal_scopes),
+            )
             .collect()
     }
 
@@ -345,6 +353,58 @@ impl Records {
     }
 
     async fn load_proposals<'a>(
+        &mut self,
+        access: &FeedAccess<'_>,
+        rows: impl Iterator<Item = &'a change::Model>,
+    ) -> Result<(), DbErr> {
+        let rows = rows
+            .filter(|row| {
+                row.subkind == "answer"
+                    && self
+                        .requests
+                        .get(&row.record_id)
+                        .is_some_and(|request| request.kind == "knowledge")
+            })
+            .collect::<Vec<_>>();
+        let ids = rows
+            .iter()
+            .filter_map(|row| stored_decision(row))
+            .collect::<BTreeSet<_>>();
+        let proposals = load!(
+            access.tx,
+            access.tenant,
+            ids.iter().copied(),
+            proposal,
+            DecisionId,
+            proposal_decisions
+        );
+        self.proposals_by_decision = proposals
+            .into_iter()
+            .filter_map(|row| row.decision_id.map(|id| (id, row)))
+            .collect();
+        let missed = ids
+            .into_iter()
+            .filter(|id| !self.proposals_by_decision.contains_key(id))
+            .collect::<Vec<_>>();
+        self.relays_by_decision = RequestRelayRepository::builder()
+            .connection(access.tx)
+            .build()
+            .by_ids(&missed)
+            .await?
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect();
+        self.legacy_proposals = self
+            .load_legacy_proposals(
+                access,
+                rows.into_iter()
+                    .filter(|row| row.values.get("decision").is_none()),
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn load_legacy_proposals<'a>(
         &self,
         access: &FeedAccess<'_>,
         rows: impl Iterator<Item = &'a change::Model>,
@@ -361,6 +421,7 @@ impl Records {
         let mut proposals = HashMap::new();
         let columns = [
             P::Id,
+            P::DecisionId,
             P::RequestId,
             P::KnowledgeId,
             P::Status,
@@ -626,7 +687,7 @@ impl Records {
         let words = if removed {
             "Removed".into()
         } else if kind == "answer" {
-            self.answer(request)
+            self.answer(row, request)
         } else {
             let label = request_wire_kind(request);
             let mut words = if request_blocking(request) {
@@ -646,18 +707,59 @@ impl Records {
         Some((kind, words))
     }
 
-    fn answer(&self, request: &request::Model) -> String {
-        self.proposals.get(&request.id).map_or_else(
-            || decision_outcome(request),
-            |row| {
-                let reason = self
-                    .words
-                    .visible(proposal_scopes(row), || row.reject_reason.as_deref())
-                    .flatten();
-                knowledge_decision_outcome(&row.status, reason).1
-            },
-        )
+    fn answer(&self, row: &change::Model, request: &request::Model) -> String {
+        let decision = stored_decision(row);
+        let proposal = if let Some(id) = decision {
+            self.proposals_by_decision
+                .get(&id)
+                .filter(|proposal| proposal.request_id == request.id)
+        } else if row.values.get("decision").is_none() {
+            self.legacy_proposals.get(&request.id)
+        } else {
+            None
+        };
+        if let Some(proposal) = proposal {
+            let reason = self
+                .words
+                .visible(proposal_scopes(proposal), || {
+                    proposal.reject_reason.as_deref()
+                })
+                .flatten();
+            return knowledge_decision_outcome(&proposal.status, reason).1;
+        }
+        if decision
+            .and_then(|id| self.relays_by_decision.get(&id))
+            .is_some_and(|relay| {
+                relay.tenant_id == request.tenant_id
+                    && relay.request_id == request.id
+                    && relay.operation == "decline_knowledge"
+            })
+        {
+            return knowledge_decision_outcome("rejected", None).1;
+        }
+        decision_outcome(request)
     }
+}
+
+fn stored_decision(row: &change::Model) -> Option<Uuid> {
+    row.values.get("decision")?.as_str()?.parse().ok()
+}
+
+fn proposal_decisions(
+    query: sea_orm::Select<proposal::Entity>,
+) -> sea_orm::Selector<sea_orm::SelectModel<ProposalDecision>> {
+    use proposal::Column as P;
+    query
+        .select_only()
+        .columns([
+            P::Id,
+            P::DecisionId,
+            P::RequestId,
+            P::KnowledgeId,
+            P::Status,
+            P::RejectReason,
+        ])
+        .into_model()
 }
 
 fn version_identities(

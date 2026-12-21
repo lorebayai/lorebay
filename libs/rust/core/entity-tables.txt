@@ -51,3 +51,4 @@ space_task_verified_outcome
 space_tenant
 space_tenant_slug
 space_request_hold
+space_request_relay

@@ -837,6 +837,7 @@ async fn close_request(
         .max_by_key(|child| (child.decided_at, child.id))
         .filter(|_| !whole);
     let mut model = parent.into_active_model();
+    model.decision_id = Set(decision.and_then(|child| child.decision_id));
     model.status = Set(if decision.is_some() {
         "resolved"
     } else {

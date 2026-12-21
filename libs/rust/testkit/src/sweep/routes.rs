@@ -74,6 +74,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/not-me",
+    ),
     ("DELETE", "/v1/namespaces/{namespace}/people/{person}"),
     (
         "DELETE",
@@ -666,6 +670,8 @@ fn namespace_payload(
         && (template.ends_with("/ok") || template.ends_with("/decline"))
     {
         request.json(&json!({"space":target.space["id"]}))
+    } else if template.ends_with("/not-me") {
+        request.json(&json!({"decision":"01900000-0000-7000-8000-000000000001"}))
     } else if template.ends_with("/rule") {
         request.json(&json!({"version":1,"rule":true}))
     } else if template.ends_with("/review") {

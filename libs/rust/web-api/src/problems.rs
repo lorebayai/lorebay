@@ -586,39 +586,30 @@ impl From<PersonRequestError> for ApiProblem {
                 Self::new(REQUEST_ALREADY_WITHDRAWN, error.to_string())
             }
             PersonRequestError::NotDecider(_) => Self::new(REQUEST_NOT_DECIDER, error.to_string()),
+            PersonRequestError::RelayNotAllowed(_) => {
+                Self::new(REQUEST_RELAY_NOT_ALLOWED, error.to_string())
+            }
             PersonRequestError::VersionChanged(_) => {
                 Self::new(REQUEST_VERSION_CHANGED, error.to_string())
             }
             PersonRequestError::BrowserOnly => {
                 Self::new(lorebay_http::CALLER_BROWSER_ONLY, error.to_string())
             }
-            PersonRequestError::TooManyCharacters { field, .. } => {
-                Self::invalid(field, "too_long", error.to_string())
-            }
-            PersonRequestError::Validation { field, ref detail } => {
-                Self::invalid(field, "invalid", detail.clone())
-            }
-            PersonRequestError::AmbiguousKey => {
-                Self::invalid("request", "ambiguous", error.to_string())
-            }
             PersonRequestError::Access(error) => error.into(),
             PersonRequestError::StalePlan => Self(server_timeout().into(), true),
             PersonRequestError::Caller(error) => error.into(),
-            PersonRequestError::InvalidProposal => {
-                Self::invalid("proposal", "invalid", error.to_string())
-            }
             PersonRequestError::Input(error) => error.into(),
             PersonRequestError::InvalidCursor => invalid_cursor().into(),
-            PersonRequestError::InvalidFilter => {
-                Self::invalid("keyword", "invalid", error.to_string())
-            }
             PersonRequestError::InvalidPageSize(_) => invalid_limit().into(),
-            PersonRequestError::EmptyBatch => {
-                Self::invalid("proposals", "required", error.to_string())
-            }
-            error @ (PersonRequestError::InvalidReason
+            error @ (PersonRequestError::TooManyCharacters { .. }
+            | PersonRequestError::Validation { .. }
+            | PersonRequestError::AmbiguousKey
+            | PersonRequestError::InvalidProposal
+            | PersonRequestError::InvalidFilter
+            | PersonRequestError::EmptyBatch
+            | PersonRequestError::InvalidReason
             | PersonRequestError::InvalidHash
-            | PersonRequestError::InvalidDuplicateOf) => invalid_proposal_input(error),
+            | PersonRequestError::InvalidDuplicateOf) => invalid_request_input(error),
             PersonRequestError::Knowledge(error) => error.into(),
             PersonRequestError::NameTaken => Self::new(KNOWLEDGE_PATH_TAKEN, error.to_string()),
             PersonRequestError::NotFound => Self::not_found(),
@@ -671,6 +662,13 @@ const REQUEST_ALREADY_STALE: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 
+const REQUEST_RELAY_NOT_ALLOWED: ErrorCode = ErrorCode {
+    code: "request.relay_not_allowed",
+    status: 403,
+    title: "Relay not allowed",
+    exit_code: 1,
+};
+
 const REQUEST_NOT_DECIDER: ErrorCode = ErrorCode {
     code: "request.not_decider",
     status: 403,
@@ -699,14 +697,20 @@ fn proposal_changed(proposal: KnowledgeProposal) -> ApiProblem {
     }
 }
 
-fn invalid_proposal_input(error: PersonRequestError) -> ApiProblem {
-    let field = match &error {
-        PersonRequestError::InvalidReason => "text",
-        PersonRequestError::InvalidHash => "hash",
-        PersonRequestError::InvalidDuplicateOf => "duplicate_of",
+fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
+    let (field, code) = match &error {
+        PersonRequestError::InvalidReason => ("text", "invalid"),
+        PersonRequestError::InvalidHash => ("hash", "invalid"),
+        PersonRequestError::InvalidDuplicateOf => ("duplicate_of", "invalid"),
+        PersonRequestError::TooManyCharacters { field, .. } => (*field, "too_long"),
+        PersonRequestError::Validation { field, .. } => (*field, "invalid"),
+        PersonRequestError::AmbiguousKey => ("request", "ambiguous"),
+        PersonRequestError::InvalidProposal => ("proposal", "invalid"),
+        PersonRequestError::InvalidFilter => ("keyword", "invalid"),
+        PersonRequestError::EmptyBatch => ("proposals", "required"),
         _ => return ApiProblem::internal(&error),
     };
-    ApiProblem::invalid(field, "invalid", error.to_string())
+    ApiProblem::invalid(field, code, error.to_string())
 }
 
 fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {

@@ -20,13 +20,36 @@ pub(crate) struct AgentRepository<'a, C> {
 
 impl<C: ConnectionTrait> AgentRepository<'_, C> {
     pub async fn connected_for(&self, tenant: Uuid, person: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.connected_with(tenant, person, None).await
+    }
+
+    pub async fn relaying_for(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+        now: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.connected_with(tenant, person, Some(now)).await
+    }
+
+    async fn connected_with(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+        relay_now: Option<i64>,
+    ) -> Result<Vec<Model>, DbErr> {
         use crate::entity::{agent_sign_in as sign_in, agent_sign_in_agent as link};
         use sea_orm::sea_query::Query;
-        let connections = Query::select()
+        let mut connections = Query::select()
             .column(sign_in::Column::Id)
             .from(sign_in::Entity)
             .and_where(sign_in::Column::EndedAt.is_null())
             .to_owned();
+        if let Some(now) = relay_now {
+            connections
+                .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?))
+                .and_where(sign_in::Column::Posts.eq(false));
+        }
         let agents = Query::select()
             .column(link::Column::AgentId)
             .from(link::Entity)

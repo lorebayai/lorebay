@@ -1091,3 +1091,9 @@ impl ArchiveRequests {
         Ok(())
     }
 }
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration assertions require successful public outcomes"
+)]
+mod relays;

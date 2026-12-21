@@ -42,6 +42,7 @@ const IGNORED: &[&str] = &[
     "request.revised",
     "request.stale",
     "request.withdrawn",
+    "request.decision_voided",
     "space.archived",
     "space.changed",
     "space.created",

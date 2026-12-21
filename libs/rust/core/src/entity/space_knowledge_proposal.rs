@@ -5,8 +5,13 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space_knowledge_proposal")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "space_knowledge_proposal_tenant_id_id_key"
+    )]
     pub id: Uuid,
+    #[sea_orm(unique_key = "space_knowledge_proposal_tenant_id_id_key")]
     pub tenant_id: Uuid,
     pub space_id: Uuid,
     pub request_id: Uuid,
@@ -107,6 +112,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpacePersonRequest,
+    #[sea_orm(has_many = "super::space_request_relay::Entity")]
+    SpaceRequestRelay,
 }
 
 impl Related<super::space::Entity> for Entity {
@@ -118,6 +125,12 @@ impl Related<super::space::Entity> for Entity {
 impl Related<super::space_person_request::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpacePersonRequest.def()
+    }
+}
+
+impl Related<super::space_request_relay::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceRequestRelay.def()
     }
 }
 

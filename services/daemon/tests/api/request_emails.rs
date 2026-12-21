@@ -670,3 +670,60 @@ async fn wait_for_reminder(stub: &MailStub, to: &str) -> Result<RecordedMail> {
     .await
     .context("reminder email timeout")
 }
+
+#[tokio::test]
+async fn request_reminder_shows_chat_footer_when_readers_agent_can_relay() -> Result<()> {
+    let (issuer, stub, stub_url) = email_env().await?;
+    let server = blocked_server(&issuer).await;
+    let (_, sam) = person_with_email(&server, "alice", "alice@example.com").await?;
+    let (_, dana) = person_with_email(&server, "bob", "bob@example.com").await?;
+    let sam_space = create_space_as(&server, &sam, "Sam requests").await?;
+    authorized_agent(&server, &sam, "Juno").await;
+    let dana_space = create_space_as(&server, &dana, "Dana requests").await?;
+    for (person, space) in [(&sam, &sam_space), (&dana, &dana_space)] {
+        let path = format!(
+            "{}/knowledge/propose",
+            namespace_space_path(space["slug"].as_str().context("slug")?)
+        );
+        let response = send_person(
+            &server,
+            person,
+            Method::POST,
+            &path,
+            json!({"proposals":[{
+                "action":"create","path":"Guide","summary":"Summary","content":"Content"
+            }]}),
+        )
+        .await;
+        ensure!(
+            response.status() == StatusCode::CREATED,
+            "proposal failed: {}",
+            response.text().await?
+        );
+        let response: Value = response.json().await?;
+        let request = response["requests"][0]["id"]
+            .as_str()
+            .context("request id")?;
+        backdate_request(&server, Uuid::parse_str(request)?, 5).await?;
+    }
+    let server = restart_delivering(server, &issuer, &stub_url).await?;
+    let sam_mail = wait_for_reminder(&stub, "alice@example.com").await?;
+    let dana_mail = wait_for_reminder(&stub, "bob@example.com").await?;
+    ensure!(
+        sam_mail
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("Answer on the page or in your own agent's chat.")),
+        "Sam's reminder needs the chat footer"
+    );
+    ensure!(
+        dana_mail
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("Answer on the page.")
+                && !text.contains("your own agent's chat")),
+        "Dana's reminder has only the page footer"
+    );
+    server.stop().await;
+    Ok(())
+}

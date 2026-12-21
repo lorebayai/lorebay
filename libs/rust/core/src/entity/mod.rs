@@ -41,6 +41,7 @@ pub mod space_pin_lock;
 pub mod space_request_assignment;
 pub mod space_request_attachment_span;
 pub mod space_request_hold;
+pub mod space_request_relay;
 pub mod space_request_rotation;
 pub mod space_slug;
 pub mod space_task;
