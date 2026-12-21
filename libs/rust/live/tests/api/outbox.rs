@@ -96,7 +96,14 @@ async fn drain_hands_off_every_eligible_row_when_claims_span_batches() -> Result
         },
         "person",
     );
-    commit(&db.database, &*bus, slice::from_ref(&target)).await?;
+    let display = hint(target.scope, "display").with_display_revision(Some(9));
+    let inbox = hint(target.scope, "inbox");
+    commit(
+        &db.database,
+        &*bus,
+        &[target.clone(), display.clone(), inbox],
+    )
+    .await?;
 
     bus.drain(&db.database, Duration::ZERO).await?;
     bus.wake().await?;
@@ -116,7 +123,11 @@ async fn drain_hands_off_every_eligible_row_when_claims_span_batches() -> Result
                 .scope(space)
                 .kinds(["goal".to_owned(), "task".to_owned()])
                 .build(),
-            target,
+            Hint::builder()
+                .scope(target.scope)
+                .kinds(["inbox".to_owned(), "person".to_owned()])
+                .build(),
+            display,
         ],
         "one drain hands off the second claim even when the first collapses to one scope"
     );

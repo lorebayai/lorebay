@@ -17,6 +17,7 @@ moment_fact
 moment_fact_scope
 parked_event
 seen_change
+seen_position
 short_link
 space
 space_agent_approval

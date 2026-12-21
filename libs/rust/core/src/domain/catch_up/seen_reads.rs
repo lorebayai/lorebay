@@ -12,7 +12,8 @@ use url::{Position, Url};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::as_of::{AsOf, CardSpan, Coverage, ReadKind};
+use super::as_of::{AsOf, CardSpan, ReadKind};
+use super::coverage::Coverage;
 use super::feed::{
     CHANGE_KINDS, FeedError, FeedFilters, FeedKey, FeedPageRequest, FeedPosition, wire_time,
 };
@@ -254,7 +255,9 @@ pub async fn get_since_you_looked(
 ) -> Result<SeenState, FeedError> {
     require_seen_state(state, caller)?;
     let mut filters = read.filters()?;
-    state
+    let mut coverage = Coverage::default();
+    let now = state.read_time();
+    let (result, tenant) = state
         .run_server_read(async |handle| {
             let (access, _) = feed_access(
                 handle,
@@ -276,17 +279,21 @@ pub async fn get_since_you_looked(
             if filters.space.is_some() {
                 filters.space = spaces.first().map(|space| space.identity.id.to_string());
             }
-            Reader {
+            let tenant = access.tenant;
+            let result = Reader {
                 access,
-                now: state.read_time(),
+                now,
                 person: require_stored_id(caller.person_id())?,
                 spaces: &spaces,
                 filters: &filters,
             }
-            .read(handle, read)
-            .await
+            .read(handle, read, &mut coverage)
+            .await?;
+            Ok::<_, FeedError>((result, tenant))
         })
-        .await
+        .await?;
+    coverage.store(state, caller, tenant, now).await?;
+    Ok(result)
 }
 
 async fn resolve_space_slugs(
@@ -321,7 +328,6 @@ type ChangePage = (Vec<RecentChange>, Option<ChangeCursor>);
 #[derive(sea_orm::FromQueryResult)]
 pub(super) struct RecentChange {
     pub change_id: Uuid,
-    write_order: i64,
     resolved_id: Uuid,
     pub event_time: DateTimeWithTimeZone,
     kind: String,
@@ -357,6 +363,7 @@ impl Reader<'_> {
         &self,
         handle: OperationHandle<'_>,
         read: SeenRead,
+        coverage: &mut Coverage,
     ) -> Result<SeenState, FeedError> {
         match read {
             SeenRead::UnseenCards {
@@ -364,15 +371,15 @@ impl Reader<'_> {
                 limit,
                 cursor,
                 ..
-            } => self.unseen_cards(mutes, limit, cursor).await,
-            SeenRead::CardStates { mutes, .. } => self.card_states(mutes).await,
+            } => self.unseen_cards(mutes, limit, cursor, coverage).await,
+            SeenRead::CardStates { mutes, .. } => self.card_states(mutes, coverage).await,
             SeenRead::Counts { spaces, bars, .. } => {
                 self.counts(spaces.is_empty(), bars.unwrap_or(5)).await
             }
             SeenRead::Halos { ids } => self.halos(ids).await,
             SeenRead::LiveView {
                 task: Some(task), ..
-            } => self.live_view(handle, &task).await,
+            } => self.live_view(handle, &task, coverage).await,
             SeenRead::LiveView { .. } => Err(FeedError::NotFound),
             SeenRead::ChangedSpaces {
                 spaces,
@@ -396,7 +403,6 @@ impl Reader<'_> {
             .select_only()
             .columns([
                 C::ChangeId,
-                C::WriteOrder,
                 C::EventTime,
                 C::Kind,
                 C::Subkind,
@@ -504,7 +510,6 @@ impl Reader<'_> {
         &self,
         space: &FeedSpace,
         ids: Option<&[Uuid]>,
-        mut coverage: Option<&mut Coverage>,
     ) -> Result<HashMap<Uuid, CardWindow>, FeedError> {
         let mut windows = HashMap::new();
         if ids.is_some_and(<[Uuid]>::is_empty) {
@@ -512,27 +517,16 @@ impl Reader<'_> {
         }
         self.scan(space, (ids, Cond::all(), Scan::RecentCards), false, |row| {
             let at = row.event_time.with_timezone(&Utc);
-            if row.unseen
-                && let Some(coverage) = &mut coverage
-            {
-                coverage.add(row.write_order, at);
-            }
             let window = windows
                 .entry(row.resolved_id)
                 .or_insert_with(|| CardWindow {
                     first: at,
                     last: at,
                     endpoint: row.change_id,
-                    unseen: false,
                     changes: Vec::new(),
-                    coverage: Coverage::default(),
                 });
-            if row.unseen {
-                window.coverage.add(row.write_order, at);
-            }
             window.first = at;
-            window.unseen |= row.unseen;
-            if row.unseen && ids.is_some() {
+            if row.unseen {
                 window.changes.push(row.change_id);
             }
             true
@@ -541,18 +535,12 @@ impl Reader<'_> {
         Ok(windows)
     }
 
-    async fn position(
-        &self,
-        kind: ReadKind,
-        target: Option<Uuid>,
-        mutes: SeenMutes,
-    ) -> Result<AsOf, FeedError> {
-        AsOf::read(
+    fn position(&self, kind: ReadKind, target: Option<Uuid>, mutes: SeenMutes) -> AsOf {
+        AsOf::new(
             &self.access,
             (self.now, self.person),
             (kind, self.filters.clone(), target, mutes),
         )
-        .await
     }
 
     async fn unseen_cards(
@@ -560,8 +548,9 @@ impl Reader<'_> {
         mutes: SeenMutes,
         limit: Option<usize>,
         cursor: Option<String>,
+        coverage: &mut Coverage,
     ) -> Result<SeenState, FeedError> {
-        let mut token = self.position(ReadKind::UnseenCards, None, mutes).await?;
+        let mut token = self.position(ReadKind::UnseenCards, None, mutes);
         let default = if self.filters.space.is_none() { 50 } else { 25 };
         let page = FeedPosition {
             limit,
@@ -576,9 +565,9 @@ impl Reader<'_> {
         )?;
         let include_more = page.boundary.is_none() && self.filters.space.is_none();
         let limit = page.limit;
-        let (mut ranked, mut totals) = self
-            .rank_unseen(&page, include_more, &mut token.coverage)
-            .await?;
+        let mut all = Vec::new();
+        let (mut ranked, mut totals) = self.rank_unseen(&page, include_more, &mut all).await?;
+        token.position = coverage.add(all);
         let next_cursor = if ranked.len() > limit {
             ranked.pop_first();
             ranked.first_key_value().map(|(&key, _)| page.cursor(key))
@@ -588,9 +577,11 @@ impl Reader<'_> {
         let items = ranked
             .into_iter()
             .rev()
-            .map(|((_, id), (space, span))| {
-                let last = span.last;
-                token.cards.push(span);
+            .map(|((_, id), (space, window))| {
+                let last = window.last;
+                token
+                    .cards
+                    .push(window.span(id, coverage.add(vec![(space, window.changes.clone())])));
                 if let Some(total) = totals.get_mut(&space) {
                     *total -= 1;
                 }
@@ -620,53 +611,38 @@ impl Reader<'_> {
         &self,
         page: &FeedPageRequest,
         include_more: bool,
-        coverage: &mut Coverage,
+        all: &mut Vec<(Uuid, Vec<Uuid>)>,
     ) -> Result<(RankedCards, BTreeMap<Uuid, usize>), FeedError> {
         let mut ranked = BTreeMap::new();
         let mut totals = BTreeMap::<Uuid, usize>::new();
         for space in self.spaces {
-            for (
-                id,
-                CardWindow {
-                    first,
-                    last,
-                    endpoint,
-                    unseen,
-                    coverage: card_coverage,
-                    ..
-                },
-            ) in self.card_windows(space, None, Some(coverage)).await?
-            {
-                let key = (last.timestamp_millis(), id);
-                if !unseen || page.boundary.is_some_and(|bound| key >= bound) {
+            let space_id = space.identity.id;
+            let mut changes = Vec::new();
+            for (id, window) in self.card_windows(space, None).await? {
+                changes.extend(window.changes.iter().copied());
+                let key = (window.last.timestamp_millis(), id);
+                if window.changes.is_empty() || page.boundary.is_some_and(|bound| key >= bound) {
                     continue;
                 }
                 if include_more {
-                    *totals.entry(space.identity.id).or_default() += 1;
+                    *totals.entry(space_id).or_default() += 1;
                 }
-                ranked.insert(
-                    key,
-                    (
-                        space.identity.id,
-                        CardSpan {
-                            id,
-                            first,
-                            last,
-                            endpoint,
-                            coverage: card_coverage,
-                        },
-                    ),
-                );
+                ranked.insert(key, (space_id, window));
                 if ranked.len() > page.limit + 1 {
                     ranked.pop_first();
                 }
             }
+            all.push((space_id, changes));
         }
         Ok((ranked, totals))
     }
 
-    async fn card_states(&self, mutes: SeenMutes) -> Result<SeenState, FeedError> {
-        let mut token = self.position(ReadKind::CardStates, None, mutes).await?;
+    async fn card_states(
+        &self,
+        mutes: SeenMutes,
+        coverage: &mut Coverage,
+    ) -> Result<SeenState, FeedError> {
+        let mut token = self.position(ReadKind::CardStates, None, mutes);
         let requested = requested_cards(self.access.tx, self.access.tenant, self.filters)
             .await?
             .unwrap_or_default();
@@ -679,7 +655,7 @@ impl Reader<'_> {
             let Some(ids) = by_space.remove(&space.identity.id) else {
                 continue;
             };
-            let mut windows = self.card_windows(space, Some(&ids), None).await?;
+            let mut windows = self.card_windows(space, Some(&ids)).await?;
             for id in ids {
                 let Some(window) = self
                     .card_state_window(space, id, windows.remove(&id))
@@ -687,17 +663,12 @@ impl Reader<'_> {
                 else {
                     continue;
                 };
+                let position = coverage.add(vec![(space.identity.id, window.changes.clone())]);
                 for &alias in &requested[&id].aliases {
-                    token.cards.push(CardSpan {
-                        id: alias,
-                        first: window.first,
-                        last: window.last,
-                        endpoint: window.endpoint,
-                        coverage: window.coverage.clone(),
-                    });
+                    token.cards.push(window.span(alias, position));
                     items.push(CardState {
                         id: alias,
-                        unseen: window.unseen,
+                        unseen: !window.changes.is_empty(),
                         unseen_changes: window.changes.clone(),
                     });
                 }
@@ -748,9 +719,7 @@ impl Reader<'_> {
             first,
             last,
             endpoint,
-            unseen: false,
             changes: Vec::new(),
-            coverage: Coverage::default(),
         }))
     }
 
@@ -902,13 +871,12 @@ impl Reader<'_> {
         &self,
         handle: OperationHandle<'_>,
         key: &str,
+        coverage: &mut Coverage,
     ) -> Result<SeenState, FeedError> {
         let space = self.spaces.first().ok_or(FeedError::NotFound)?;
         let space_id = space.identity.id;
         let task_id = self.access.live_task(handle, space_id, key).await?;
-        let mut token = self
-            .position(ReadKind::LiveView, Some(task_id), SeenMutes::Apply)
-            .await?;
+        let mut token = self.position(ReadKind::LiveView, Some(task_id), SeenMutes::Apply);
         let last_looked_at = if space.joined_at.is_some() {
             last_look::Entity::find_by_id((self.access.tenant, self.person, task_id))
                 .filter(last_look::Column::SpaceId.eq(space_id))
@@ -921,6 +889,7 @@ impl Reader<'_> {
         };
         let mut objects = BTreeSet::new();
         let mut by_subkind = Counts::new();
+        let mut ids = Vec::new();
         self.scan(
             space,
             (
@@ -931,9 +900,7 @@ impl Reader<'_> {
             false,
             |row| {
                 if row.unseen {
-                    token
-                        .coverage
-                        .add(row.write_order, row.event_time.with_timezone(&Utc));
+                    ids.push(row.change_id);
                     if objects.len() < 1_000 {
                         objects.insert(row.public_id());
                     }
@@ -943,6 +910,7 @@ impl Reader<'_> {
             },
         )
         .await?;
+        token.position = coverage.add(vec![(space_id, ids)]);
         Ok(SeenState::LiveView {
             last_looked_at,
             total: by_subkind.values().sum(),
@@ -1020,15 +988,25 @@ fn task_error(error: TaskError) -> FeedError {
     }
 }
 
-type RankedCards = BTreeMap<FeedKey, (Uuid, CardSpan)>;
+type RankedCards = BTreeMap<FeedKey, (Uuid, CardWindow)>;
 
 struct CardWindow {
-    coverage: Coverage,
     first: DateTime<Utc>,
     last: DateTime<Utc>,
     endpoint: Uuid,
-    unseen: bool,
     changes: Vec<Uuid>,
+}
+
+impl CardWindow {
+    fn span(&self, id: Uuid, position: Option<Uuid>) -> CardSpan {
+        CardSpan {
+            id,
+            first: self.first,
+            last: self.last,
+            endpoint: self.endpoint,
+            position,
+        }
+    }
 }
 
 fn empty_counts() -> Counts {

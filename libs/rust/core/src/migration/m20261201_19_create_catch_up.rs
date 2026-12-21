@@ -14,7 +14,7 @@ pub(crate) struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        for table in [instance(), card(), change(), seen(), look()] {
+        for table in [instance(), card(), change(), seen(), look(), position()] {
             manager.create_table(table).await?;
         }
         indexes(manager).await?;
@@ -146,8 +146,32 @@ fn look() -> TableCreateStatement {
         .to_owned()
 }
 
+fn position() -> TableCreateStatement {
+    Table::create()
+        .table(SeenPosition)
+        .col(uuid(Id).primary_key())
+        .col(uuid(PositionId))
+        .col(uuid_null(AccountId))
+        .col(uuid(TenantId))
+        .col(uuid_null(SpaceId))
+        .col(uuid_null(Examined))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .col(json_binary(Changes))
+        .to_owned()
+}
+
 type IndexColumns = (&'static str, &'static [CatchUp]);
 const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
+    (
+        SeenPosition,
+        &[
+            ("position", &[PositionId, Id]),
+            ("account", &[AccountId, TenantId, PositionId, Id]),
+            ("tenant", &[TenantId, PositionId, Id]),
+            ("space", &[SpaceId, TenantId, PositionId, Id]),
+            ("created_at", &[CreatedAt]),
+        ],
+    ),
     (
         ChangeCard,
         &[
@@ -202,14 +226,6 @@ const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
 ];
 
 async fn indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    let order = super::index(
-        "indexed_change_write_order_idx",
-        IndexedChange,
-        [InstanceNumber, WriteOrder],
-    )
-    .unique()
-    .to_owned();
-    manager.create_index(order).await?;
     for &(table, indexes) in INDEXES {
         for (index, columns) in indexes {
             manager

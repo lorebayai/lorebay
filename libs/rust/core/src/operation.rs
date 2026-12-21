@@ -1531,8 +1531,7 @@ impl<'a> Write<'a> {
     pub(crate) async fn begin_mark_seen(
         &mut self,
         caller: &Caller,
-        target: CallTarget<'_>,
-        space: Option<&TargetSpace>,
+        space: &TargetSpace,
     ) -> InterfaceResult<Result<(), CallerError>> {
         let operation = WriteOperation::MarkSeen;
         self.begin(Some(caller))?;
@@ -1540,19 +1539,19 @@ impl<'a> Write<'a> {
         let call = CallContext::builder()
             .caller(caller)
             .operation(CallOperation::Write(operation))
-            .target(target)
-            .space(space)
+            .target(CallTarget::Space(&space.id))
+            .space(Some(space))
             .build();
         if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
             return Ok(Err(refused));
         }
         if let Err(refused) = self
-            .allow_write(caller, operation, space.map(|s| s.id.as_str()), None)
+            .allow_write(caller, operation, Some(&space.id), None)
             .await?
         {
             return Ok(Err(refused));
         }
-        self.charge_operation(caller, operation).await
+        Ok(Ok(()))
     }
 
     /// As `begin_operation`, and gives Entitlements what the operation acts on.

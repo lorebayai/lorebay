@@ -1,5 +1,6 @@
 mod as_of;
 mod consumer;
+mod coverage;
 mod feed;
 mod feed_query;
 mod feed_render;

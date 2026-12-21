@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::iter::once;
 use std::mem::take;
@@ -15,11 +15,11 @@ use lorebay_core::{
     DisplayNameChange, Event, EventLog, EventWake, FeedError, FeedFilters, FeedPosition, Hint,
     KnowledgeChanges, KnowledgeTarget, LibraryState, LiveBus, LiveBusCapabilities, LiveMessage,
     LogConsumerJob, LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef,
-    Refs, Scope, SeenMark, SeenMutes, SeenRead, SpaceChanges, States, VersionedKnowledgeTarget,
-    WriteOperation, applied_position, catch_up_purge_functions, change_index_consumer,
-    change_knowledge_entry, change_space, create_knowledge_entry, delete_task, event_kinds,
-    finish_task, get_since_you_looked, list_feed, mark_seen, parked_events, read_events,
-    register_positions,
+    Refs, Refusal, RefusalKind, Scope, SeenMark, SeenMutes, SeenRead, SpaceChanges, States,
+    VersionedKnowledgeTarget, WriteOperation, applied_position, catch_up_purge_functions,
+    change_index_consumer, change_knowledge_entry, change_space, create_knowledge_entry,
+    delete_task, event_kinds, finish_task, get_since_you_looked, list_feed, mark_seen,
+    parked_events, read_events, register_positions, space_of_target,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -1839,7 +1839,7 @@ async fn assert_seen_page(
     assert!(second.get("more").is_none());
     assert!(second["next_cursor"].is_null());
     let claims = seen_claims(&second["as_of"]);
-    assert_eq!(claims["v"], 3);
+    assert_eq!(claims["v"], 4);
     assert_eq!(claims["read_kind"], "unseen_cards");
     assert_eq!(claims["mutes"], "show");
     let span = &claims["cards"][0];
@@ -2235,6 +2235,38 @@ async fn check_snapshot_marks(
         3
     );
     assert_eq!(read(space_counts()).await["total"], 1);
+    let fresh = read(seen_cards(Some(SPACE))).await;
+    assert_missing_position(fixture, state, caller, &fresh).await;
+}
+
+async fn assert_missing_position(
+    fixture: &Fixture,
+    state: &LibraryState,
+    caller: &Caller,
+    snapshot: &serde_json::Value,
+) {
+    use sea_orm::ExprTrait;
+
+    let position: Uuid =
+        serde_json::from_value(seen_claims(&snapshot["as_of"])["position"].clone()).unwrap();
+    fixture
+        .runtime
+        .write(async |tx| {
+            tx.execute(
+                Query::delete()
+                    .from_table(Alias::new("seen_position"))
+                    .and_where(Expr::col(Alias::new("position_id")).eq(position)),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let all = json!({"kind":"all","as_of":snapshot["as_of"],"mutes":"apply"});
+    assert!(matches!(
+        send_mark(state, caller, Some(SPACE), all).await,
+        Err(FeedError::Invalid("as_of", _))
+    ));
+    assert_eq!(read_seen(state, caller, space_counts()).await["total"], 1);
 }
 
 #[tokio::test]
@@ -2341,8 +2373,17 @@ async fn check_mark_parts(fixture: &Fixture) {
     let at = event.occurred_at + TimeDelta::seconds(1);
     let consumer = change_index_consumer(Arc::new(Hints::default()), []);
     let handler = consumer.after_commit().unwrap();
+    let actor = &events
+        .iter()
+        .find(|event| event.kind == "knowledge.written")
+        .unwrap()
+        .actor;
     let changes = (0..1_001)
-        .map(|_| feed_event(event, at))
+        .flat_map(|_| {
+            let mut own = feed_event(event, at);
+            own.actor = actor.clone();
+            [feed_event(event, at), own]
+        })
         .collect::<Vec<_>>();
     for part in changes.chunks(100) {
         apply_batch(&fixture.runtime, handler, part).await.unwrap();
@@ -2351,6 +2392,10 @@ async fn check_mark_parts(fixture: &Fixture) {
     let caller = mark_caller(fixture);
     let records = json!({"kind":"records","records":[task.task_id.expose()]});
     let read = read_seen(&state, &caller, seen_cards(None)).await;
+    assert!(
+        read["as_of"].as_str().unwrap().len() < 2_000,
+        "Fragmented coverage must fit in the mark request"
+    );
     assert_eq!(
         read_seen(&state, &caller, space_counts()).await["total"],
         1_001
@@ -2381,6 +2426,7 @@ async fn check_mark_parts(fixture: &Fixture) {
 #[derive(Default)]
 struct MarkPolicy {
     spaces: Mutex<Vec<Option<Uuid>>>,
+    deny: Mutex<VecDeque<RefusalKind>>,
 }
 
 impl CallerPolicy for MarkPolicy {
@@ -2394,17 +2440,36 @@ impl CallerPolicy for MarkPolicy {
 
     fn allow<'a>(
         &'a self,
-        _: &'a DatabaseTransaction,
+        tx: &'a DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        if call.operation == CallOperation::Write(WriteOperation::MarkSeen) {
-            assert_eq!(call.target, CallTarget::None);
-            self.spaces
-                .lock()
-                .unwrap()
-                .push(call.space.map(|space| space.id.parse().unwrap()));
-        }
-        Box::pin(ready(Ok(Allowance::Allowed)))
+        Box::pin(async move {
+            if call.operation != CallOperation::Write(WriteOperation::MarkSeen) {
+                return Ok(Allowance::Allowed);
+            }
+            assert!(matches!(
+                call.target,
+                CallTarget::None | CallTarget::Space(_)
+            ));
+            let target = space_of_target(tx, call.caller, call.target).await?;
+            assert_eq!(
+                target.as_ref().map(|space| &space.id),
+                call.space.map(|space| &space.id)
+            );
+            let space = target.map(|space| space.id.parse().unwrap());
+            self.spaces.lock().unwrap().push(space);
+            let mut deny = self.deny.lock().unwrap();
+            if space.is_some()
+                && let Some(kind) = deny.pop_front()
+            {
+                return Ok(Allowance::Refused(Refusal {
+                    kind,
+                    code: "test.mark_refused",
+                    sentence: "Mark refused.".into(),
+                }));
+            }
+            Ok(Allowance::Allowed)
+        })
     }
 }
 
@@ -2424,16 +2489,41 @@ async fn check_mark_authorizations(
         ..Gates::default()
     });
     let all = json!({"kind":"all","as_of":read["as_of"],"mutes":"apply"});
+    policy
+        .deny
+        .lock()
+        .unwrap()
+        .extend([RefusalKind::Rule, RefusalKind::Conflict]);
+    assert!(matches!(
+        send_mark(&state, caller, None, all.clone()).await,
+        Err(FeedError::Caller(lorebay_core::CallerError::Refused(
+            Refusal {
+                kind: RefusalKind::Conflict,
+                ..
+            }
+        )))
+    ));
     assert_eq!(
         send_mark(&state, caller, None, all.clone()).await.unwrap(),
-        1_001
+        1,
+        "A retry commits the tail after a refusal interrupted the first attempt"
     );
     assert_eq!(send_mark(&state, caller, None, all).await.unwrap(), 0);
     assert_eq!(
         *policy.spaces.lock().unwrap(),
-        [event.refs.space_id, event.refs.space_id, None],
-        "Each writing part authorizes its space once and a replay skips those parts"
+        [
+            None,
+            event.refs.space_id,
+            event.refs.space_id,
+            None,
+            event.refs.space_id,
+            None
+        ],
+        "Retry must resume past the denied part"
     );
+    let fresh = read_seen(&state, caller, seen_cards(None)).await;
+    let all = json!({"kind":"all","as_of":fresh["as_of"],"mutes":"apply"});
+    assert_eq!(send_mark(&state, caller, None, all).await.unwrap(), 1_000);
 }
 
 fn mark_caller(fixture: &Fixture) -> lorebay_core::Caller {
@@ -2525,10 +2615,8 @@ async fn check_mark_retention(fixture: &Fixture) {
 }
 
 async fn assert_display_retention(fixture: &Fixture, now: DateTime<Utc>, at_cutoff: DateTime<Utc>) {
-    let retention = RetentionJob::new(
-        lorebay_core::retention_rules(&lorebay_core::Config {}),
-        Arc::new(FixedClock(now.into())),
-    );
+    let retention = RetentionJob::new(Vec::new(), Arc::new(FixedClock(now.into())))
+        .with_precise_rules(lorebay_core::retention_rules(&lorebay_core::Config {}));
     let settings = RunnerSettings::builder()
         .parts(Arc::default())
         .database(fixture.runtime.clone())

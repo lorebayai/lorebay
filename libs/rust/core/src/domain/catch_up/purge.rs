@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::entity::{
     change_card as card, change_index_instance as instance, indexed_change as change,
-    last_look as look, seen_change as seen,
+    last_look as look, seen_change as seen, seen_position as position,
 };
 
 use super::grouping::{CardKey, card_key, lock_anchors, pair, remove_empty_cards};
@@ -28,6 +28,7 @@ const STEP_ROWS: u64 = 250;
 enum Table {
     Changes,
     Look,
+    Positions,
     Seen,
 }
 
@@ -46,11 +47,15 @@ pub fn catch_up_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     .flat_map(|kind| [ErasureCause::Deletion, ErasureCause::Erasure].map(|cause| (kind, cause)))
     .chain([(ScopeKind::Account, ErasureCause::Deletion)])
     .flat_map(|(kind, cause)| {
-        [Table::Seen, Table::Look, Table::Changes]
+        [Table::Seen, Table::Look, Table::Changes, Table::Positions]
             .into_iter()
             .filter(move |table| match table {
                 Table::Seen => true,
                 Table::Look => kind != ScopeKind::Version,
+                Table::Positions => matches!(
+                    kind,
+                    ScopeKind::Tenant | ScopeKind::Space | ScopeKind::Account
+                ),
                 Table::Changes => kind != ScopeKind::Account,
             })
             .map(move |table| Arc::new(CatchUpPurge(kind, cause, table)) as Arc<dyn PurgeFunction>)
@@ -65,6 +70,7 @@ impl PurgeFunction for CatchUpPurge {
             Table::Seen => "catch_up.1_seen",
             Table::Look => "catch_up.2_look",
             Table::Changes => "catch_up.3_changes",
+            Table::Positions => "catch_up.4_positions",
         }
     }
     fn scope_kind(&self) -> ScopeKind {
@@ -94,6 +100,7 @@ impl PurgeFunction for CatchUpPurge {
                 Table::Seen => remove_marks(tx, seen_marks(request.scope), request).await?,
                 Table::Look => remove_marks(tx, last_looks(request.scope), request).await?,
                 Table::Changes => remove_changes(tx, request).await?,
+                Table::Positions => remove_marks(tx, positions(request.scope), request).await?,
             };
             Ok(PurgeStep::builder()
                 .done(removed.is_none())
@@ -122,6 +129,7 @@ async fn split(
     let bounds = match table {
         Table::Seen => seen_marks(scope).boundary(tx, after, extra).await?,
         Table::Look => last_looks(scope).boundary(tx, after, extra).await?,
+        Table::Positions => positions(scope).boundary(tx, after, extra).await?,
         Table::Changes => changes_in_range(scope, after, None)?
             .offset(extra)
             .limit(2)
@@ -204,6 +212,19 @@ fn last_looks(scope: &Scope) -> Marks<look::Entity> {
         ),
     };
     Marks { columns, filter }
+}
+
+fn positions(scope: &Scope) -> Marks<position::Entity> {
+    use position::Column as P;
+    let column = match scope.kind {
+        ScopeKind::Account => P::AccountId,
+        ScopeKind::Space => P::SpaceId,
+        _ => P::TenantId,
+    };
+    Marks {
+        columns: [P::TenantId, P::PositionId, P::Id],
+        filter: column.eq(scope.id).into(),
+    }
 }
 
 fn change_scope(scope: &Scope) -> Condition {

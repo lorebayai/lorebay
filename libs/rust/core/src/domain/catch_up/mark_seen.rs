@@ -1,5 +1,5 @@
 use std::cmp::max;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::slice::from_ref;
 use std::time::Duration;
 
@@ -19,10 +19,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::as_of::{AsOf, CardSpan, ReadKind};
+use super::coverage::{INVALID_POSITION, PART, examined, next_part};
 use super::feed::{FeedError, FeedFilters};
 use super::feed_query::{
     FeedAccess, FeedSpace, ObjectIds, RecordRead, allow_targets, card_matches, feed_access,
-    first_permitted_change, not_seen, readable_changes,
+    first_permitted_change, readable_changes,
 };
 use super::grouping::LIVE_INSTANCE;
 use super::seen_reads::{
@@ -37,14 +38,11 @@ use crate::entity::{
 };
 use crate::repository::{MemberRepository, PersonRepository, SpaceRepository};
 use crate::{
-    CallTarget, Caller, CallerError, Hint, LibraryState, OperationHandle, Scope, TargetSpace,
-    Write, WriteOperation, decode_task_id, lock_tenant_for_write,
+    CallContext, CallOperation, CallTarget, Caller, CallerError, Hint, LibraryState,
+    OperationHandle, RefusalKind, Scope, TargetSpace, Write, WriteOperation, decode_task_id,
+    lock_tenant_for_write,
 };
 use change::Column as C;
-
-const PART: usize = 1_000;
-const INVALID_POSITION: FeedError =
-    FeedError::Invalid("as_of", "Give the position from the seen-state read.");
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -152,6 +150,7 @@ struct Progress {
     changed: bool,
     revision: Option<i64>,
     published: bool,
+    examined: bool,
 }
 
 struct Part {
@@ -165,16 +164,6 @@ struct SealedMark {
     token: AsOf,
     space: Option<Uuid>,
     card: Option<CardSpan>,
-}
-
-#[derive(thiserror::Error, Debug)]
-enum SealedPartError {
-    #[error(transparent)]
-    Feed(#[from] FeedError),
-    #[error(transparent)]
-    Internal(#[from] anyhow::Error),
-    #[error("The mark can no longer write in this space")]
-    Skipped,
 }
 
 impl Marker<'_> {
@@ -212,90 +201,58 @@ impl Marker<'_> {
 
     async fn run_sealed(&self, mark: &SeenMark) -> Result<(u64, bool), FeedError> {
         let sealed = self.sealed_mark(mark).await?;
-        let proof = sealed
-            .card
-            .as_ref()
-            .map_or(&sealed.token.coverage, |card| &card.coverage);
         let mut progress = Progress::default();
-        let mut attempted = false;
-        let since = max(self.state.read_time(), sealed.token.read_at) - HORIZON;
-        if let Some(newest) = proof.newest.filter(|newest| *newest >= since) {
-            let mut orders = proof.spans.iter().flat_map(|(&first, &last)| first..=last);
-            loop {
-                let batch = orders.by_ref().take(PART).collect::<Vec<_>>();
-                if batch.is_empty() {
-                    break;
-                }
-                let pending = self.pending(&sealed, &batch, (since, newest)).await?;
-                attempted |= !pending.is_empty();
-                self.mark_pending((mark, &sealed), pending, &mut progress)
-                    .await?;
-            }
-        }
-        if !attempted {
-            self.run_sealed_part(mark, &sealed, sealed.space, &[])
-                .await?;
-        }
-        if progress.changed && self.state.live_bus.is_some() {
-            self.state
+        let position = sealed
+            .position()
+            .filter(|_| sealed.token.read_at >= self.state.read_time() - HORIZON);
+        loop {
+            let finished = self
+                .state
                 .run_write(async |write| {
-                    write.begin_server_operation_as(WriteOperation::MarkSeen)?;
-                    self.publish(write, &mut progress).await?;
+                    self.lock_caller(write.transaction()).await?;
+                    let done = self
+                        .sealed_step(write, (mark, &sealed), position, &mut progress)
+                        .await?;
                     write.finish_without_record();
-                    Ok::<_, FeedError>(())
+                    Ok::<_, FeedError>(done)
                 })
                 .await?;
-        }
-        Ok((progress.marked, progress.published))
-    }
-
-    async fn mark_pending(
-        &self,
-        (mark, sealed): (&SeenMark, &SealedMark),
-        pending: BTreeMap<Uuid, Vec<Uuid>>,
-        progress: &mut Progress,
-    ) -> Result<(), FeedError> {
-        for (space, ids) in pending {
-            if let Some(part) = self
-                .run_sealed_part(mark, sealed, Some(space), &ids)
-                .await?
-            {
-                progress.add(&part);
+            if finished {
+                return Ok((progress.marked, progress.published));
             }
+            progress.examined = true;
         }
-        Ok(())
     }
 
-    async fn pending(
+    async fn sealed_step(
         &self,
-        sealed: &SealedMark,
-        orders: &[i64],
-        (since, newest): (DateTime<Utc>, DateTime<Utc>),
-    ) -> Result<BTreeMap<Uuid, Vec<Uuid>>, FeedError> {
-        self.state
-            .run_server_read(async |handle| {
-                let mut query = change::Entity::find()
-                    .filter(C::InstanceNumber.eq(sealed.token.instance))
-                    .filter(C::TenantId.eq(self.tenant))
-                    .filter(C::WriteOrder.is_in(orders.iter().copied()))
-                    .filter(C::EventTime.between(since.fixed_offset(), newest.fixed_offset()))
-                    .filter(not_seen(self.person));
-                if let Some(space) = sealed.space {
-                    query = query.filter(C::SpaceId.eq(space));
-                }
-                let mut spaces = BTreeMap::<_, Vec<_>>::new();
-                for (space, change) in query
-                    .select_only()
-                    .columns([C::SpaceId, C::ChangeId])
-                    .into_tuple::<(Uuid, Uuid)>()
-                    .all(handle.transaction())
+        write: &mut Write<'_>,
+        (mark, sealed): (&SeenMark, &SealedMark),
+        position: Option<Uuid>,
+        progress: &mut Progress,
+    ) -> Result<bool, FeedError> {
+        if let Some(position) = position {
+            if let Some(batch) =
+                next_part(write.transaction(), position, self.tenant, self.person).await?
+            {
+                if let Some(part) = self
+                    .sealed_part(write, (mark, sealed), batch.space, &batch.changes)
                     .await?
                 {
-                    spaces.entry(space).or_default().push(change);
+                    progress.add(&part);
                 }
-                Ok(spaces)
-            })
-            .await
+                examined(write.transaction(), position, Some(batch.id)).await?;
+                return Ok(false);
+            }
+            examined(write.transaction(), position, None).await?;
+        }
+        if let Some(space) = sealed.space.filter(|_| !progress.examined) {
+            self.sealed_part(write, (mark, sealed), space, &[]).await?;
+        } else {
+            write.begin_server_operation_as(WriteOperation::MarkSeen)?;
+        }
+        self.publish(write, progress).await?;
+        Ok(true)
     }
 
     async fn access<'a>(
@@ -414,21 +371,22 @@ impl Marker<'_> {
         opened_at: DateTime<Utc>,
     ) -> Result<(Uuid, Part), FeedError> {
         self.lock_caller(write.transaction()).await?;
-        let locked = self.lock_space(write.transaction(), pinned).await?;
         let access = self.access(write.handle()).await?;
-        let now = self.state.read_time();
-        let reference = self.space.ok_or(FeedError::Invalid(
-            "mark",
-            "Give this mark on its space's path.",
-        ))?;
-        let (id, target, joined) = locked.ok_or(FeedError::NotFound)?;
+        if self.space.is_none() {
+            return Err(FeedError::Invalid(
+                "mark",
+                "Give this mark on its space's path.",
+            ));
+        }
+        let (id, target, joined) = self
+            .lock_space(write.transaction(), pinned)
+            .await?
+            .ok_or(FeedError::NotFound)?;
         let filters = FeedFilters {
             space: Some(id.to_string()),
             ..Default::default()
         };
-        write
-            .begin_mark_seen(self.caller, CallTarget::Space(reference), Some(&target))
-            .await??;
+        write.begin_mark_seen(self.caller, &target).await??;
         let space = self
             .readable_space(&access, (id, joined), &filters)
             .await?
@@ -437,7 +395,7 @@ impl Marker<'_> {
         let look = selection.look.filter(|_| cursor.is_none());
         let reader = Reader {
             access,
-            now,
+            now: self.state.read_time(),
             person: self.person,
             spaces: from_ref(&space),
             filters: &filters,
@@ -462,55 +420,29 @@ impl Marker<'_> {
         Ok((id, part))
     }
 
-    async fn run_sealed_part(
-        &self,
-        mark: &SeenMark,
-        sealed: &SealedMark,
-        id: Option<Uuid>,
-        changes: &[Uuid],
-    ) -> Result<Option<Part>, FeedError> {
-        let result = self
-            .state
-            .run_write(async |write| {
-                let part = self.sealed_part(write, (mark, sealed), id, changes).await?;
-                if part.is_none() && id.is_some() {
-                    return Err(SealedPartError::Skipped);
-                }
-                write.finish_without_record();
-                Ok(part)
-            })
-            .await;
-        match result {
-            Ok(part) => Ok(part),
-            Err(SealedPartError::Skipped) => Ok(None),
-            Err(SealedPartError::Feed(error)) => Err(error),
-            Err(SealedPartError::Internal(error)) => Err(error.into()),
-        }
-    }
-
     async fn sealed_part(
         &self,
         write: &mut Write<'_>,
         (mark, sealed): (&SeenMark, &SealedMark),
-        id: Option<Uuid>,
+        id: Uuid,
         changes: &[Uuid],
     ) -> Result<Option<Part>, FeedError> {
-        self.lock_caller(write.transaction()).await?;
-        let locked = self.lock_space(write.transaction(), id).await?;
-        let access = self.access(write.handle()).await?;
-        if id.is_none() {
-            write
-                .begin_mark_seen(self.caller, CallTarget::None, None)
-                .await??;
-            return Ok(None);
-        }
-        let Some((id, target, joined)) = locked else {
+        let Some((id, target, joined)) = self.lock_space(write.transaction(), Some(id)).await?
+        else {
+            write.begin_server_operation_as(WriteOperation::MarkSeen)?;
             return self.unavailable_space();
         };
-        let route = self.space.map_or(CallTarget::None, CallTarget::Space);
-        write
-            .begin_mark_seen(self.caller, route, Some(&target))
-            .await??;
+        if let Err(error) = write.begin_mark_seen(self.caller, &target).await? {
+            return match error {
+                CallerError::Refused(refusal)
+                    if self.space.is_none() && refusal.kind == RefusalKind::Rule =>
+                {
+                    Ok(None)
+                }
+                other => Err(other.into()),
+            };
+        }
+        let access = self.access(write.handle()).await?;
         let filters = &sealed.token.filters;
         let Some(space) = self.readable_space(&access, (id, joined), filters).await? else {
             return self.unavailable_space();
@@ -612,6 +544,16 @@ impl Marker<'_> {
         if let Some(bus) = &self.state.live_bus
             && progress.changed
         {
+            let account = scope(ScopeKind::Account, self.account);
+            guard_tombstones(write.transaction(), [account])
+                .await
+                .map_err(anyhow::Error::from)?;
+            if hidden(write.transaction(), &[account])
+                .await?
+                .contains(&account)
+            {
+                return Ok(());
+            }
             let hint = Hint {
                 scope: Scope::Account {
                     account_id: self.account,
@@ -634,6 +576,18 @@ impl Marker<'_> {
                     SeenMark::Card { as_of, card, .. } => (as_of, Some(*card)),
                     _ => return Err(INVALID_POSITION),
                 };
+                if self.space.is_none() {
+                    self.state
+                        .allow_call(
+                            access.tx,
+                            &CallContext::builder()
+                                .caller(self.caller)
+                                .operation(CallOperation::Write(WriteOperation::MarkSeen))
+                                .target(CallTarget::None)
+                                .build(),
+                        )
+                        .await??;
+                }
                 let mut token = AsOf::open(&access, self.person, encoded)?;
                 // TODO(#1186): Translate exact coverage before a rebuilt instance replaces the live one.
                 if token.instance != LIVE_INSTANCE {
@@ -739,6 +693,12 @@ impl Progress {
 }
 
 impl SealedMark {
+    fn position(&self) -> Option<Uuid> {
+        self.card
+            .as_ref()
+            .map_or(self.token.position, |card| card.position)
+    }
+
     async fn selection(
         &self,
         access: &FeedAccess<'_>,
@@ -746,11 +706,8 @@ impl SealedMark {
         space: &FeedSpace,
     ) -> Result<(Cond, Option<Uuid>), FeedError> {
         let id = space.identity.id;
-        let order =
-            i64::from_str_radix(&self.token.write_order, 16).map_err(|_| INVALID_POSITION)?;
-        let bound = Cond::all().add(C::WriteOrder.lte(order));
         if let Some(card) = &self.card {
-            return Ok((bound.add(card_changes(access.tenant, id, card)), None));
+            return Ok((card_changes(access.tenant, id, card), None));
         }
         if let SeenMark::All {
             task: Some(task), ..
@@ -762,9 +719,9 @@ impl SealedMark {
             if self.token.target != Some(confirmed) {
                 return Err(INVALID_POSITION);
             }
-            return Ok((bound.add(C::TaskId.eq(confirmed)), Some(confirmed)));
+            return Ok((Cond::all().add(C::TaskId.eq(confirmed)), Some(confirmed)));
         }
-        Ok((bound, None))
+        Ok((Cond::all(), None))
     }
 }
 

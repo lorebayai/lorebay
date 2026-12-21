@@ -90,7 +90,27 @@ async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() 
         next_frame(&mut fresh).await,
         Frame::Resync(Some(vec![PageScope::Person]))
     );
+    assert_delayed_inbox(&bus, &mut existing, account).await?;
     stop.cancel();
+    Ok(())
+}
+
+async fn assert_delayed_inbox(
+    bus: &SignalBus,
+    stream: &mut LiveStream,
+    account: Uuid,
+) -> Result<()> {
+    let scope = Scope::Account {
+        account_id: account,
+    };
+    bus.send(LiveMessage::Hints(vec![
+        hint(scope, "display").with_display_revision(Some(10)),
+        hint(scope, "inbox"),
+    ]))?;
+    assert_eq!(
+        next_frame(stream).await,
+        Frame::Hints(vec![named(PageScope::Person, "inbox")])
+    );
     Ok(())
 }
 

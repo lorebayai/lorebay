@@ -7,7 +7,7 @@ use anyhow::{Context, Error, Result};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Backend, RetentionChild, RetentionRule, WRITE_BOUND, WriteError};
-use lorebay_types::Clock;
+use lorebay_types::{Clock, retention_cutoff_millis};
 use sea_orm::sea_query::{
     Alias, Asterisk, Condition, Expr, ExprTrait, Func, JoinType, LockBehavior, LockType, Order,
     Query, SelectStatement,
@@ -27,8 +27,14 @@ pub const RETENTION_BATCH: u64 = 1_000;
 /// Deletes rows past each rule's window, children first, in batches of at most `RETENTION_BATCH` claimed rows.
 #[derive(Clone)]
 pub struct RetentionJob {
-    rules: Vec<RetentionRule>,
+    rules: Vec<(RetentionRule, Cutoff)>,
     clock: Arc<dyn Clock>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Cutoff {
+    Milliseconds,
+    Precise,
 }
 
 impl Debug for RetentionJob {
@@ -42,7 +48,20 @@ impl Debug for RetentionJob {
 
 impl RetentionJob {
     pub fn new(rules: Vec<RetentionRule>, clock: Arc<dyn Clock>) -> Self {
-        Self { rules, clock }
+        Self {
+            rules: rules
+                .into_iter()
+                .map(|rule| (rule, Cutoff::Milliseconds))
+                .collect(),
+            clock,
+        }
+    }
+
+    /// Appends rules whose age comparisons preserve the clock's sub-millisecond precision.
+    pub fn with_precise_rules(mut self, rules: Vec<RetentionRule>) -> Self {
+        self.rules
+            .extend(rules.into_iter().map(|rule| (rule, Cutoff::Precise)));
+        self
     }
 }
 
@@ -61,7 +80,7 @@ impl Job for RetentionJob {
 
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
-        let rules: Arc<[RetentionRule]> = Arc::from(self.rules.as_slice());
+        let rules: Arc<[(RetentionRule, Cutoff)]> = Arc::from(self.rules.as_slice());
         let clock = self.clock.clone();
         Box::pin(every(context, RETENTION_INTERVAL, async move || {
             let tick_context = tick_context.clone();
@@ -76,13 +95,17 @@ const SQLITE_ROWID_ALIASES: [&str; 3] = ["rowid", "_rowid_", "oid"];
 /// A shrunken SQLite batch doubles once its work takes less than `WRITE_BOUND` divided by this.
 const BATCH_GROWTH_DIVISOR: u32 = 4;
 
-async fn sweep(context: &JobContext, rules: &[RetentionRule], clock: &dyn Clock) -> Result<()> {
+async fn sweep(
+    context: &JobContext,
+    rules: &[(RetentionRule, Cutoff)],
+    clock: &dyn Clock,
+) -> Result<()> {
     let mut first_error = None;
-    for rule in rules {
+    for (rule, cutoff) in rules {
         if context.is_stopping() {
             break;
         }
-        if let Err(error) = sweep_rule(context, rule, clock).await {
+        if let Err(error) = sweep_rule(context, rule, clock, *cutoff).await {
             error!(table = rule.table, %error, "retention rule failed");
             first_error.get_or_insert(error);
         }
@@ -91,12 +114,20 @@ async fn sweep(context: &JobContext, rules: &[RetentionRule], clock: &dyn Clock)
     first_error.map_or(Ok(()), Err)
 }
 
-async fn sweep_rule(context: &JobContext, rule: &RetentionRule, clock: &dyn Clock) -> Result<()> {
-    let cutoff = clock
-        .now()
-        .checked_sub(rule.window)
-        .map(DateTime::<Utc>::from)
-        .context("retention cutoff is outside the timestamp range")?;
+async fn sweep_rule(
+    context: &JobContext,
+    rule: &RetentionRule,
+    clock: &dyn Clock,
+    precision: Cutoff,
+) -> Result<()> {
+    let now = clock.now();
+    let cutoff = match precision {
+        Cutoff::Milliseconds => retention_cutoff_millis(now, rule.window)
+            .ok()
+            .and_then(DateTime::from_timestamp_millis),
+        Cutoff::Precise => now.checked_sub(rule.window).map(DateTime::<Utc>::from),
+    }
+    .context("retention cutoff is outside the timestamp range")?;
     for target in validate_targets(context, rule, cutoff).await? {
         delete_batches(context, rule, target, cutoff).await?;
     }

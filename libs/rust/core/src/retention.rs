@@ -16,12 +16,17 @@ use crate::entity::{export, export_contents as contents};
 
 const EXPORT_RETENTION_LEASE: LeaseKey = LeaseKey::new(20);
 
-/// Core's export retention runs in its own job so it can retire a build with its index.
+/// Seen-state retention rules use precise timestamps for their cutoff.
 pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
     vec![
         RetentionRule::builder()
             .table("seen_change")
             .age_column("event_time")
+            .window(Duration::from_secs(14 * 24 * 60 * 60))
+            .build(),
+        RetentionRule::builder()
+            .table("seen_position")
+            .age_column("created_at")
             .window(Duration::from_secs(14 * 24 * 60 * 60))
             .build(),
         RetentionRule::builder()
