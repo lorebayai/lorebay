@@ -875,7 +875,7 @@ async fn connection(auth: &lorebay_auth::AuthState, bearer: &str, tool: &str) ->
     .await
 }
 
-async fn join(
+pub(super) async fn join(
     auth: &lorebay_auth::AuthState,
     bearer: &str,
     target: (&str, &str),
@@ -1734,7 +1734,7 @@ struct SponsoredControlSeed {
     stale_member_bob: VerifiedCaller,
 }
 
-async fn seed_org_admin(harness: &AuthHarness, person_id: &str) -> Result<()> {
+pub(super) async fn seed_org_admin(harness: &AuthHarness, person_id: &str) -> Result<()> {
     let tx = harness.state.database.begin_write().await?;
     tx.execute(
         &Query::update()
@@ -5248,7 +5248,7 @@ fn assert_unused_record(harness: &AuthHarness, expected: usize) {
     );
 }
 
-async fn advance_person(
+pub(super) async fn advance_person(
     harness: &AuthHarness,
     auth: &lorebay_auth::AuthState,
     person: &mut Value,

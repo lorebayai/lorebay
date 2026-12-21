@@ -110,6 +110,11 @@ impl TypeHandler for Disconnected {
             .get(moments::REASON)
             .and_then(Value::as_str)
             .filter(|code| matches!(*code, moments::SPACE_ARCHIVED | moments::SERVER_LIMIT));
+        if reason.is_none()
+            && moments::actor_person(event).is_some_and(|person| event.recipients == [person])
+        {
+            return None;
+        }
         let mut fields = BTreeMap::from([
             (AGENT_ID.into(), json!(moments::agent(event)?)),
             (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),

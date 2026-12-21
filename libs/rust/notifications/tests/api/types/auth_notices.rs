@@ -48,7 +48,14 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     let text_emitters = audited
         .iter()
         .filter(|event| {
-            event.metadata.contains_key("tool") || event.metadata.contains_key("agent_name")
+            event.metadata.contains_key("agent_name")
+                || event.metadata.get("tool").is_some_and(|tool| {
+                    event.kind != "agent_sign_in.unused"
+                        || !(tool.is_null()
+                            || tool.as_str().is_some_and(|code| {
+                                lorebay_core::JOIN_PROMPT_TOOLS.contains(&code)
+                            }))
+                })
         })
         .map(|event| event.kind.as_str())
         .collect::<Vec<_>>();
@@ -616,7 +623,10 @@ async fn audit_notices(db: &TestDatabase, events: &[Event]) -> Result<()> {
             event.refs.record.as_ref().map(|record| record.id)
         );
         assert_eq!(entry.occurred_at, event.occurred_at);
-        assert!(!entry.codes.contains_key("tool"));
+        if let Some(tool) = entry.codes.get("tool") {
+            assert_eq!(event.kind, "agent_sign_in.unused");
+            assert!(lorebay_core::JOIN_PROMPT_TOOLS.contains(&tool.as_str()));
+        }
         assert!(!entry.codes.contains_key("agent_name"));
     }
     Ok(())
@@ -1159,9 +1169,11 @@ fn assert_emitter_counts(events: &[Event]) {
         .iter()
         .filter(|event| event.kind == "agent.disconnected")
         .collect::<Vec<_>>();
-    assert!(
-        disconnected[0].recipients.is_empty(),
-        "a sponsor gets no receipt for their own disconnect"
+    let actor = disconnected[0].actor.as_ref().map(|actor| actor.person_id);
+    assert_eq!(
+        disconnected[0].recipients,
+        actor.into_iter().collect::<Vec<_>>(),
+        "an own disconnect is a moment for the sponsor"
     );
     assert_eq!(
         disconnected[1].recipients.len(),
