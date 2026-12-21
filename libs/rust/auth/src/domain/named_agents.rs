@@ -3442,7 +3442,8 @@ async fn apply_agent_disconnect(
         .update(model)
         .await?;
     let effects = lorebay_core::end_agent_work(write, &caller.tenant_id, departure).await?;
-    super::agent_notices::agent_disconnected(write, caller, target, departure.now).await?;
+    super::agent_notices::agent_disconnected(write, caller, target, departure.now, &effects)
+        .await?;
     write.record(
         WriteOperation::DisconnectAgent,
         &caller.tenant_id,

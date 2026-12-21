@@ -875,7 +875,7 @@ async fn connection(auth: &lorebay_auth::AuthState, bearer: &str, tool: &str) ->
     .await
 }
 
-async fn join(
+pub(super) async fn join(
     auth: &lorebay_auth::AuthState,
     bearer: &str,
     target: (&str, &str),
@@ -5248,7 +5248,7 @@ fn assert_unused_record(harness: &AuthHarness, expected: usize) {
     );
 }
 
-async fn advance_person(
+pub(super) async fn advance_person(
     harness: &AuthHarness,
     auth: &lorebay_auth::AuthState,
     person: &mut Value,

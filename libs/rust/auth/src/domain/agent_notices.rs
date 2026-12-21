@@ -3,9 +3,10 @@ use std::slice::from_ref;
 
 use chrono::DateTime;
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, FactName, RecordRef, Refs, Write, person_by_id,
-    tenants_by_id,
+    Actor, ActorChannel, ActorKind, AgentDeparture, Event, FactName, RecordRef, Refs, Write,
+    person_by_id, tenants_by_id,
 };
+use lorebay_http::ApiTime;
 use lorebay_storage::{Scope, ScopeKind};
 use serde_json::json;
 use uuid::Uuid;
@@ -122,19 +123,80 @@ pub(super) async fn append_connection_notice(
     Ok(())
 }
 
+pub(super) async fn append_unused_notice(
+    library: &lorebay_core::LibraryState,
+    transaction: &sea_orm::DatabaseTransaction,
+    connection: &agent_sign_in::Model,
+    now: i64,
+    disconnects_at: i64,
+) -> Result<(), NamedAgentError> {
+    let agents =
+        super::named_agents::carried_agents(transaction, connection.tenant_id, connection.id)
+            .await?;
+    let ending = super::agent_ending::AgentEnding::new(now, "unused_marked", None);
+    let (mut event, names) = connection_moment(transaction, connection, &agents, &ending).await?;
+    event.recipients = vec![connection.sponsor_person_id];
+    event
+        .metadata
+        .insert("tool".into(), json!(connection.tool_code));
+    let deadline = DateTime::from_timestamp_millis(disconnects_at)
+        .ok_or_else(|| anyhow::anyhow!("invalid disconnect deadline"))?;
+    event.metadata.insert(
+        "disconnects_at".into(),
+        serde_json::to_value(ApiTime(deadline)).map_err(anyhow::Error::from)?,
+    );
+    lorebay_core::keep_moment_facts(transaction, &event, &names).await?;
+    library
+        .events()
+        .append(transaction, &[event])
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
 pub(super) async fn agent_disconnected(
     write: &Write<'_>,
     caller: &lorebay_core::Caller,
     agent: &agent::Model,
     now: i64,
+    effects: &AgentDeparture,
 ) -> Result<(), NamedAgentError> {
-    let ending = super::agent_ending::AgentEnding::new(
-        now,
-        "disconnected",
-        Some(require_stored_id(caller.person_id())?),
+    let actor = require_stored_id(caller.person_id())?;
+    let ending = super::agent_ending::AgentEnding::new(now, "disconnected", Some(actor));
+    let mut event = disconnected_moment(agent, &ending)?;
+    event.recipients = vec![agent.sponsor_person_id];
+    if actor == agent.sponsor_person_id {
+        for (key, tasks) in [
+            ("canceled_tasks", &effects.canceled_task_keys),
+            ("returned_tasks", &effects.returned_task_keys),
+        ] {
+            if !tasks.is_empty() {
+                event.metadata.insert(
+                    key.into(),
+                    json!(tasks.iter().map(|task| &task.key).collect::<Vec<_>>()),
+                );
+            }
+        }
+        if effects.requests > 0 {
+            event
+                .metadata
+                .insert("withdrawn_requests".into(), json!(effects.requests));
+        }
+    }
+    let mut names = ending_names(write.transaction(), from_ref(agent), &ending).await?;
+    let tenant_id = agent.tenant_id.to_string();
+    let tenant = tenants_by_id(write.transaction(), from_ref(&tenant_id))
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(&tenant_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    names.insert(
+        agent.tenant_id,
+        FactName {
+            name: tenant.name,
+            scopes: Vec::new(),
+        },
     );
-    let event = disconnected_moment(agent, &ending)?;
-    let names = ending_names(write.transaction(), from_ref(agent), &ending).await?;
     write.append_event(&event, &names).await?;
     Ok(())
 }

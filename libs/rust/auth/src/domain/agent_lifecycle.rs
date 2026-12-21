@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::access::{AccessError, active_linked_person, lock_account_link};
 use super::account::scoped_record;
 use super::agent_ending::{AgentEnding, end_connections};
-use super::agent_notices::append_connection_notice;
+use super::agent_notices::{append_connection_notice, append_unused_notice};
 use super::credential_cleanup::CredentialCleanupError;
 use super::stored::{stored_time, wire_time};
 use crate::AgentSignInTimers;
@@ -135,14 +135,9 @@ async fn clean_locked(
             .build()
             .update(model)
             .await?;
-        append_connection_notice(
-            library,
-            transaction,
-            row,
-            &AgentEnding::new(now, "unused_marked", None),
-        )
-        .await
-        .map_err(anyhow::Error::from)?;
+        append_unused_notice(library, transaction, row, now, timers.deadline(last)?)
+            .await
+            .map_err(anyhow::Error::from)?;
         return Ok(Some(WriteOperation::MarkUnusedAgentSignIn));
     }
     Ok(None)

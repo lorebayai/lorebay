@@ -1,0 +1,288 @@
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use axum::http::{Method, StatusCode};
+use chrono::{DateTime, Utc};
+use lorebay_auth::AuthState;
+use lorebay_core::{
+    Caller, FactsReader, NewKnowledgeEntry, NewSpace, PersonRequestContent, PersonRequestSource,
+    Position, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget,
+    claim_task, create_space_as_owner, create_task, finish_task, get_space_join_prompt,
+    moment_facts, plan_task, read_events, submit_person_request,
+};
+use lorebay_http::ApiTime;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::helpers::{
+    AuthHarness, aligned_now, auth_json, cli_sign_in, past_org_id, register_and_authorize,
+    resolve_agent, response_json, token, token_sid, wait_for_events, with_database,
+};
+use super::named_agents::{advance_person, join};
+use super::tokens::{exchange_code_response, refresh_oauth_response, run_cleanup, token_caller};
+
+#[tokio::test]
+async fn mark_sign_in_unused_records_one_moment_for_sponsor() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let (auth, mut person, tool, _, agent) = joined_agent(&harness).await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        let sid = token_sid(&tool)?;
+        let last = auth.clock.now();
+        let unused_at = last + Duration::from_secs(45 * 86_400);
+        advance_person(&harness, &auth, &mut person, unused_at).await?;
+        run_cleanup(&auth).await?;
+        run_cleanup(&auth).await?;
+        let events = wait_for_events(auth.database.connection(), 1, |event| {
+            event.kind == "agent_sign_in.unused"
+        })
+        .await?;
+        assert_eq!(events.len(), 1);
+        let event = &events[0];
+        assert!(event.actor.is_none());
+        assert_eq!(event.recipients, [Uuid::parse_str(owner.person_id())?]);
+        assert_eq!(event.tenant_id, Some(Uuid::parse_str(&owner.tenant_id)?));
+        let record = event.refs.record.as_ref().context("sign-in reference")?;
+        assert_eq!((&*record.kind, record.id), ("agent_sign_in", sid));
+        assert_eq!(event.metadata["agents"], json!([agent.agent_id()]));
+        assert_eq!(event.metadata.get("tool"), Some(&Value::Null));
+        assert_eq!(
+            event.metadata["disconnects_at"],
+            json!(ApiTime(DateTime::<Utc>::from(
+                last + Duration::from_secs(90 * 86_400)
+            )))
+        );
+        let reader = FactsReader::Recipient {
+            account_id: Uuid::parse_str(owner.account_id.as_deref().context("account")?)?,
+            person_ids: event.recipients.clone(),
+        };
+        let facts = moment_facts(auth.database.connection(), &reader, &[event.id])
+            .await?
+            .remove(&event.id)
+            .context("unused occurrence names")?;
+        assert_eq!(facts[&sid], "Workbench");
+        assert_eq!(facts[&agent.agent_id().context("agent")?], "Moss");
+        assert_eq!(facts[&Uuid::parse_str(&owner.tenant_id)?], "org-a");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn mark_sign_in_unused_records_again_after_call_clears_it() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let (auth, mut person, tool, client, _) = joined_agent(&harness).await?;
+        let sid = token_sid(&tool)?;
+        let start = auth.clock.now();
+        let unused_at = start + Duration::from_secs(45 * 86_400);
+        advance_person(&harness, &auth, &mut person, unused_at).await?;
+        run_cleanup(&auth).await?;
+        let first = wait_for_events(auth.database.connection(), 1, |event| {
+            event.kind == "agent_sign_in.unused"
+        })
+        .await?;
+        let before_call =
+            read_events(auth.database.connection(), Position::default(), 1000).await?;
+        harness.clock.set(auth.clock.now() + Duration::from_secs(1));
+        let called = auth.clock.now();
+        response_json(
+            refresh_oauth_response(
+                &auth,
+                &client,
+                tool["refresh_token"].as_str().context("refresh")?,
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
+        run_cleanup(&auth).await?;
+        let after_call = read_events(auth.database.connection(), Position::default(), 1000).await?;
+        assert_eq!(after_call.len(), before_call.len());
+        let unused_at = called + Duration::from_secs(45 * 86_400);
+        advance_person(&harness, &auth, &mut person, unused_at).await?;
+        run_cleanup(&auth).await?;
+        let events = wait_for_events(auth.database.connection(), 2, |event| {
+            event.kind == "agent_sign_in.unused"
+        })
+        .await?;
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].id, first[0].id);
+        for event in &events {
+            assert_eq!(event.refs.record.as_ref().context("sign-in")?.id, sid);
+        }
+        assert_eq!(
+            events[1].metadata["disconnects_at"],
+            json!(ApiTime(DateTime::<Utc>::from(
+                called + Duration::from_secs(90 * 86_400)
+            )))
+        );
+        assert!(
+            events[1].metadata["disconnects_at"].as_str()
+                > events[0].metadata["disconnects_at"].as_str()
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn disconnect_agent_records_effects_and_names_when_sponsor_disconnects() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let (auth, person, _, _, agent) = joined_agent(&harness).await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        let (working, planned) = own_agent_work(&auth, &agent).await?;
+        let path = format!("/namespaces/org-a/agents/{}/disconnect", agent.agent()?);
+        for _ in 0..2 {
+            auth_json(
+                &auth,
+                (Method::POST, &path),
+                json!({"confirm":true}),
+                Some(token(&person)?),
+                StatusCode::OK,
+            )
+            .await?;
+        }
+        let events = wait_for_events(auth.database.connection(), 1, |event| {
+            event.kind == "agent.disconnected"
+        })
+        .await?;
+        assert_eq!(events.len(), 1);
+        let event = &events[0];
+        assert_eq!(
+            event.actor.as_ref().context("actor")?.person_id.to_string(),
+            owner.person_id()
+        );
+        assert_eq!(event.recipients, [Uuid::parse_str(owner.person_id())?]);
+        assert_eq!(event.metadata["reason"], "disconnected");
+        assert_eq!(event.metadata["canceled_tasks"], json!([working]));
+        assert_eq!(event.metadata["returned_tasks"], json!([planned]));
+        assert_eq!(event.metadata["withdrawn_requests"], 1);
+        let reader = FactsReader::Recipient {
+            account_id: Uuid::parse_str(owner.account_id.as_deref().context("account")?)?,
+            person_ids: event.recipients.clone(),
+        };
+        let facts = moment_facts(auth.database.connection(), &reader, &[event.id])
+            .await?
+            .remove(&event.id)
+            .context("disconnect occurrence names")?;
+        assert_eq!(facts[&agent.agent_id().context("agent")?], "Moss");
+        assert_eq!(facts[&Uuid::parse_str(&owner.tenant_id)?], "org-a");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn disconnect_agent_omits_effect_keys_when_no_work_exists() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let (auth, person, _, _, agent) = joined_agent(&harness).await?;
+        let path = format!("/namespaces/org-a/agents/{}/disconnect", agent.agent()?);
+        auth_json(
+            &auth,
+            (Method::POST, &path),
+            json!({"confirm":true}),
+            Some(token(&person)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let events = wait_for_events(auth.database.connection(), 1, |event| {
+            event.kind == "agent.disconnected"
+        })
+        .await?;
+        assert_eq!(events.len(), 1);
+        for key in ["canceled_tasks", "returned_tasks", "withdrawn_requests"] {
+            assert!(!events[0].metadata.contains_key(key), "{key}");
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn joined_agent(harness: &AuthHarness) -> Result<(AuthState, Value, Value, String, Caller)> {
+    harness.clock.set(aligned_now()?);
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    let person = cli_sign_in(&auth, "alice").await?;
+    let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+    let space =
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, &space.id).await?;
+    let (client, code) = register_and_authorize(&auth, token(&person)?, "Workbench").await?;
+    let tool = response_json(
+        exchange_code_response(&auth, &client, &code).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    join(
+        &auth,
+        token(&tool)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Moss",
+        StatusCode::OK,
+    )
+    .await?;
+    let agent = resolve_agent(&parts, token(&tool)?)
+        .await?
+        .context("joined agent")?;
+    Ok((auth, person, tool, client, agent))
+}
+
+async fn own_agent_work(auth: &AuthState, agent: &Caller) -> Result<(String, String)> {
+    let state = &auth.library;
+    let title = "Parent".to_owned().try_into()?;
+    let parent = state
+        .run_write(async |w| create_task(w, agent, "team", title).await)
+        .await?;
+    let parent_id = parent.task_id.expose();
+    let title = "Planned assignment".to_owned().try_into()?;
+    let planned = state
+        .run_write(async |w| plan_task(w, agent, "team", parent_id, title).await)
+        .await?;
+    let target = TaskTarget {
+        path_space: None,
+        task_id: planned.task_id.expose(),
+    };
+    state
+        .run_write(async |w| claim_task(w, agent, target).await)
+        .await?;
+    let result = TaskResultDraft::builder()
+        .headline(Some("Done".into()))
+        .build();
+    let input = TaskFinishInput {
+        title: None,
+        result: Some(TaskResultInput::try_new(result)?),
+        review: None,
+        reviewer: None,
+        ending: TaskEnding::Done,
+    };
+    let target = TaskTarget {
+        path_space: None,
+        task_id: parent_id,
+    };
+    state
+        .run_write(async |w| finish_task(w, agent, target, input).await)
+        .await?;
+    let title = "Working assignment".to_owned().try_into()?;
+    let working = state
+        .run_write(async |w| create_task(w, agent, "team", title).await)
+        .await?;
+    let entry = NewKnowledgeEntry::new(
+        "pending-guide".into(),
+        None,
+        "Summary".into(),
+        "Content".into(),
+    )?;
+    let request = PersonRequestContent::Create {
+        entry,
+        rationale: Some("Publish the guide".into()),
+    };
+    let source = PersonRequestSource::Space("team");
+    state
+        .run_write(async |w| submit_person_request(w, agent, source, request).await)
+        .await?;
+    Ok((working.key, planned.key))
+}
