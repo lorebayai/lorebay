@@ -86,6 +86,7 @@ impl Entitlements for StoresRecorded {
                     kind: RefusalKind::Limit,
                     code: "test.refused",
                     sentence: "The report limit was reached.".into(),
+                    members: Default::default(),
                 }))
             }
             .boxed();
@@ -138,6 +139,7 @@ impl Entitlements for StoresRecorded {
                     kind: RefusalKind::Limit,
                     code: "store.limit_reached",
                     sentence: "The storage limit was reached.".into(),
+                    members: Default::default(),
                 }))
             }
             .boxed();

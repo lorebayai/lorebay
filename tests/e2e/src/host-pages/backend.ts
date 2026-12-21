@@ -16,9 +16,10 @@ export type Variant =
   | "static"
   | "space_mode"
   | "settings";
-const initial = () => ({
+const initial = (extraProblem?: string) => ({
   page: true,
   extra: false,
+  extraProblem,
   live: false,
   redirect: false,
   unknown: false,
@@ -58,9 +59,13 @@ async function answerSignIn(
 }
 
 /** Serves the fixture's API, which signs in only the person whose login is `login`. */
-export async function startBackend(variant: Variant, login: string) {
+export async function startBackend(
+  variant: Variant,
+  login: string,
+  extraProblem?: string,
+) {
   let web = "";
-  const state = initial();
+  const state = initial(extraProblem);
   const counts = { payload: 0, extra: 0, namespace: 0 };
   const streams = new Set<ServerResponse>();
   const namespace = {
@@ -207,7 +212,13 @@ export async function startBackend(variant: Variant, login: string) {
     if (path === "/v1/namespaces/sample-team/requests")
       return json({ counts: {} });
     if (path === "/v1/fixture") return json({ counter: ++counts.payload });
-    if (path === "/v1/fixture/extra") return json({ counter: ++counts.extra });
+    if (path === "/v1/fixture/extra") {
+      if (state.extraProblem !== undefined) {
+        response.writeHead(409, { "Content-Type": "application/problem+json" });
+        return response.end(state.extraProblem);
+      }
+      return json({ counter: ++counts.extra });
+    }
     if (path === "/v1/namespaces/sample-team/changes") {
       response.writeHead(200, {
         "Content-Type": "text/event-stream",
@@ -238,7 +249,7 @@ export async function startBackend(variant: Variant, login: string) {
       Object.assign(state, value);
     },
     reset() {
-      Object.assign(state, initial());
+      Object.assign(state, initial(extraProblem));
       counts.payload = 0;
       counts.extra = 0;
       counts.namespace = 0;

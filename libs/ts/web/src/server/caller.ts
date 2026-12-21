@@ -32,6 +32,7 @@ export class WebApiError extends Error {
   readonly preview?: unknown[];
   readonly fieldErrors?: WebApiFieldError[];
   readonly retryAfter?: string;
+  readonly members?: Record<string, unknown>;
   readonly #challenge?: string;
 
   get challenge(): string | undefined {
@@ -48,6 +49,7 @@ export class WebApiError extends Error {
     fieldErrors?: WebApiFieldError[],
     retryAfter?: string,
     challenge?: string,
+    members?: Record<string, unknown>,
   ) {
     super("Web API request failed");
     this.name = "WebApiError";
@@ -60,6 +62,7 @@ export class WebApiError extends Error {
     this.fieldErrors = fieldErrors;
     this.retryAfter = retryAfter;
     this.#challenge = challenge;
+    this.members = members;
   }
 }
 
@@ -94,6 +97,23 @@ const problemSchema = z.object({
     .optional()
     .catch(undefined),
 });
+const reservedProblemMembers = new Set([
+  "type",
+  "title",
+  "code",
+  "status",
+  "detail",
+  "exit_code",
+  "errors",
+  "suggestion",
+  "challenge",
+  "reason",
+  "retry_at",
+  "proposal",
+  "removed",
+  "preview",
+  "retiring",
+]);
 const endpointInput = z.record(z.string(), z.unknown());
 const idempotencyKey = z.uuidv7();
 
@@ -245,8 +265,14 @@ async function send(
     ?.trim()
     .toLowerCase();
   if (mediaType === "application/problem+json") {
-    const problem = problemSchema.safeParse(await readJson(response, signal));
-    if (problem.success) {
+    const raw = await readJson(response, signal);
+    const problem = problemSchema.safeParse(raw);
+    if (problem.success && typeof raw === "object" && raw !== null) {
+      const members = Object.fromEntries(
+        Object.entries(raw).filter(
+          ([name]) => !reservedProblemMembers.has(name),
+        ),
+      );
       throw new WebApiError(
         response.status,
         problem.data.code,
@@ -257,6 +283,7 @@ async function send(
         problem.data.errors,
         response.headers.get("retry-after") ?? undefined,
         problem.data.challenge,
+        members,
       );
     }
     throw new WebApiError(

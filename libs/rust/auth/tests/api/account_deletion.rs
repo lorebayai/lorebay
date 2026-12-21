@@ -27,6 +27,7 @@ use lorebay_core::{
     read_space, resolve_tenant_slug, set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
+use lorebay_problem::ProblemMembers;
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
@@ -34,7 +35,7 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseExecutor, DatabaseTransaction, DbBackend,
     TransactionTrait,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::spawn;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -2196,7 +2197,7 @@ fn refresh(tokens: &Value) -> Result<&str> {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct PeopleEntitlements {
-    refusal: Option<RefusalKind>,
+    refusal: Option<Refusal>,
     asks: Arc<Mutex<Vec<PeopleAsk>>>,
 }
 
@@ -2293,7 +2294,13 @@ impl PeopleEntitlements {
 
     pub(super) fn new(refusal: Option<RefusalKind>) -> Self {
         Self {
-            refusal,
+            refusal: refusal.map(|kind| {
+                Refusal::builder()
+                    .kind(kind)
+                    .code("test.people_refused")
+                    .sentence("People change refused by entitlements.")
+                    .build()
+            }),
             asks: Arc::default(),
         }
     }
@@ -2336,13 +2343,9 @@ impl PeopleEntitlements {
         {
             None
         } else {
-            self.refusal
+            self.refusal.clone()
         };
-        Ok(refusal.map(|kind| Refusal {
-            kind,
-            code: "test.people_refused",
-            sentence: "People change refused by entitlements.".to_owned(),
-        }))
+        Ok(refusal)
     }
 }
 
@@ -2600,6 +2603,57 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
     })
     .await?;
     assert_admin_remove_person_interleaving().await
+}
+
+#[tokio::test]
+async fn refusal_members_reach_preview_and_route_problem() -> Result<()> {
+    with_database(async |db| {
+        let (harness, org_a, state, _, alice, ..) = setup_removal_interleaving(db).await?;
+        let person = person_id_in(&harness, org_a, "alice").await?.to_string();
+        let mut port = PeopleEntitlements::new(Some(RefusalKind::Conflict));
+        let refusal = port.refusal.as_mut().context("configured refusal")?;
+        refusal.members = ProblemMembers::try_from(Map::from_iter([
+            ("affected".into(), json!([{"key": "T-1", "reason": null}])),
+            ("count".into(), json!(1)),
+            ("sentence".into(), json!("Host value")),
+        ]))?;
+        let account_item = serde_json::to_value(refusal.account_deletion_preview_item())?;
+        assert_eq!(account_item, json!({
+            "kind": "host_refusal", "status": 409, "code": refusal.code,
+            "sentence": refusal.sentence, "members": refusal.members.as_map()
+        }));
+        let port = Arc::new(port);
+        let state = harness.with_entitlements(&state, port.clone())?;
+        let path = format!("/namespaces/org-a/people/{person}");
+        let bearer = Some(token(&alice.cli)?);
+        for (confirm, status) in [
+            (false, StatusCode::UNPROCESSABLE_ENTITY),
+            (true, StatusCode::CONFLICT),
+        ] {
+            let input = json!({"confirm": confirm});
+            let request = auth_request(&state, Method::DELETE, &path, input, bearer).await?;
+            let body = response_json(request, status).await?;
+            if confirm {
+                assert_eq!(body, json!({
+                    "type": "about:blank", "title": "Conflict", "exit_code": 1,
+                    "code": account_item["code"], "detail": account_item["sentence"], "status": 409,
+                    "affected": account_item["members"]["affected"], "count": 1, "sentence": "Host value"
+                }));
+            } else {
+                let items = body["preview"].as_array().context("removal preview")?;
+                let mut expected = account_item.clone();
+                expected["kind"] = json!("refusal");
+                assert_eq!(items.last(), Some(&expected));
+                assert!(["members", "affected", "count", "sentence"]
+                    .iter().all(|key| body.get(key).is_none()));
+            }
+        }
+        let asks = port.asks();
+        assert_eq!(asks.len(), 2);
+        assert!(asks.iter().all(|ask| ask.person == person && ask.role == RoleChange::Unchanged));
+        Ok(())
+    })
+    .await
 }
 
 async fn assert_remove_refusals(

@@ -3318,6 +3318,7 @@ async fn private_allowance(
         kind: RefusalKind::Limit,
         code: "space.capacity",
         sentence: "There is no room for another Private space.".into(),
+        members: Default::default(),
     }))
 }
 
@@ -3456,6 +3457,7 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                     kind: RefusalKind::Limit,
                     code: "space.capacity",
                     sentence: "There is no room to restore the space.".into(),
+                    members: Default::default(),
                 }));
             }
             assert_eq!(ask.space_id, Some(original.to_string().as_str()));

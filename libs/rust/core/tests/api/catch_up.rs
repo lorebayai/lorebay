@@ -2494,6 +2494,7 @@ impl CallerPolicy for MarkPolicy {
                     kind,
                     code: "test.mark_refused",
                     sentence: "Mark refused.".into(),
+                    members: Default::default(),
                 }));
             }
             Ok(Allowance::Allowed)

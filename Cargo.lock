@@ -3284,6 +3284,7 @@ version = "0.1.4"
 dependencies = [
  "serde",
  "serde_json",
+ "thiserror",
  "typed-builder",
  "utoipa",
 ]

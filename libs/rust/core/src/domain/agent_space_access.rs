@@ -64,6 +64,7 @@ pub async fn archived_agent_refusal(
             kind: RefusalKind::Conflict,
             code: "space.archived",
             sentence: SpaceAccessError::Archived { space: space.name }.to_string(),
+            members: Default::default(),
         })
     } else {
         CallerError::AgentDisconnected(
@@ -196,6 +197,7 @@ async fn declined_host_join_refusal(
         kind: RefusalKind::Rule,
         code: "agent.declined",
         sentence: format!("{agent}'s join to {} was declined.", space.name),
+        members: Default::default(),
     }))
 }
 

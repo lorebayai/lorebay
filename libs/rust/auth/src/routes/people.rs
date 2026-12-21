@@ -303,15 +303,7 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
     }
     items.extend(server.lines.into_iter().map(PreviewItem::Line));
     if let Some(refusal) = server.refusal {
-        let problem = CallerError::Refused(refusal).problem();
-        items.push(record(
-            "refusal",
-            [
-                ("code", json!(problem.code.code)),
-                ("status", json!(problem.code.status)),
-                ("sentence", json!(problem.detail)),
-            ],
-        ));
+        items.push(refusal.preview_item());
     }
     items
 }

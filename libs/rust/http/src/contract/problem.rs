@@ -8,7 +8,9 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderValue, Method, StatusCode};
-use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
+use lorebay_problem::{
+    ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ReservedProblemMember,
+};
 use lorebay_types::{
     CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE,
     SESSION_FRESH_SIGN_IN_REQUIRED_CODE,
@@ -155,6 +157,13 @@ pub struct ProblemSettings {
 impl From<Problem> for ProblemResponse {
     fn from(problem: Problem) -> Self {
         Self(Box::new(problem))
+    }
+}
+
+impl From<ReservedProblemMember> for ProblemResponse {
+    fn from(error: ReservedProblemMember) -> Self {
+        tracing::error!(%error, "reserved problem member rejected");
+        server_internal().into()
     }
 }
 

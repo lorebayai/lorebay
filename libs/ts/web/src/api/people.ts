@@ -143,6 +143,7 @@ export const personRemovalPreviewItem = z.discriminatedUnion("kind", [
     code: z.string(),
     status: z.union([z.literal(402), z.literal(403), z.literal(409)]),
     sentence: z.string(),
+    members: z.record(z.string(), z.unknown()).optional(),
   }),
 ]);
 
