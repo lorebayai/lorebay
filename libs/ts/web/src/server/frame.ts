@@ -54,11 +54,16 @@ function initials(name: string, limit: number): string {
 }
 
 export const readAllSpaces = cache(
-  async (namespace: string): Promise<ListedSpace[]> => {
+  async (namespace: string, view?: "archived"): Promise<ListedSpace[]> => {
     const spaces: ListedSpace[] = [];
     let cursor: string | undefined;
     do {
-      const page = await call(listSpaces, { namespace, limit: 100, cursor });
+      const page = await call(listSpaces, {
+        namespace,
+        limit: 100,
+        cursor,
+        view,
+      });
       spaces.push(...page.items);
       cursor = page.next_cursor ?? undefined;
     } while (cursor !== undefined);

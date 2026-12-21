@@ -3,7 +3,8 @@
   flex-direction: column;
   align-items: center;
   gap: var(--space-xs);
-  padding-block: var(--space-sm);
+  padding-block: var(--load-more-padding-block-start, var(--space-sm))
+    var(--space-sm);
 }
 
 .end {

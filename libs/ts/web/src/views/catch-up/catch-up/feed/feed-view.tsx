@@ -13,10 +13,11 @@ import {
   type SpaceNoticeData,
 } from "../../../spaces/spaces/space-notice";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
-import { NoListMatches, PageListState } from "../../../../shell/state-view";
+import { PageListState } from "../../../../shell/state-view";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
 import { Card, CardTitle } from "@lorebay/ui/card";
+import { EmptyState } from "@lorebay/ui/empty-state";
 import {
   FeedEntry,
   FeedEntryDetails,
@@ -31,7 +32,6 @@ import { Menu, MenuTrigger, MenuContent, MenuItem } from "@lorebay/ui/menu";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { LoadMore } from "@lorebay/ui/load-more";
 import { PageHeader } from "@lorebay/ui/page-header";
-import { Seal } from "@lorebay/ui/seal";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Dot } from "@lorebay/ui/space-list";
@@ -54,7 +54,10 @@ import {
 import { useFeedArrivals } from "./feed-arrivals";
 import css from "./feed-view.module.css";
 
-export type FeedItem = Omit<FeedEntryProps, "onOpen"> & { id: string };
+export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
+  id: string;
+  readingVersion?: string;
+};
 export type FeedDay = { day: string; cards: readonly FeedItem[] };
 export type FeedRecord = FeedItem & {
   recordByline: string;
@@ -84,7 +87,7 @@ export type FeedViewProps = {
     fields: readonly FilterField[];
     value: FilterSelections;
     onChange: (value: FilterSelections) => void;
-    getCount: (value: FilterSelections) => number;
+    getCount?: (value: FilterSelections) => number;
     phoneOpen?: boolean;
     onMore: () => void;
     expanded: boolean;
@@ -100,8 +103,18 @@ export type FeedViewProps = {
     select: () => void;
   }[];
   onSelect: (id?: string) => void;
+  onMarkCard?: (id: string) => void;
   onMarkAll?: () => void;
-  pending?: { label: string; show: () => void };
+  markAllDisabled?: boolean;
+  overflow?: boolean;
+  retryRefresh?: () => void;
+  emptyAction?: Parameters<typeof PageListState>[0]["action"];
+  pending?: {
+    label: string;
+    show: () => void;
+    disabled?: boolean;
+    recovery?: boolean;
+  };
   earlier?: FeedContinuation;
   more?: FeedContinuation;
   related?: readonly { href: string; label: string }[];
@@ -144,7 +157,7 @@ function FeedMore({
   );
 }
 
-function Loading() {
+export function FeedLoading() {
   return (
     <>
       <PageHeader title="Feed" />
@@ -224,8 +237,15 @@ export function FeedView(props: FeedViewProps) {
   const base = props.webBase ?? inheritedBase;
   const { navigation } = props;
   const seen = isReleased("seen_state", navigation.released);
-  const pending = seen ? props.pending : undefined;
-  const { list: stream, show } = useFeedArrivals(Boolean(pending));
+  const arrivals =
+    isReleased("live", navigation.released) || props.pending?.recovery;
+  const pending = arrivals ? props.pending : undefined;
+  const { list: stream, show } = useFeedArrivals(
+    Boolean(pending),
+    seen && !!props.onMarkCard && !props.selected,
+    props.phone,
+    props.onMarkCard,
+  );
   const moreState = props.more?.kind;
   const pagedCards = useRef<ReadonlySet<string>>(undefined);
   const currentCards = useEffectEvent(() =>
@@ -253,7 +273,7 @@ export function FeedView(props: FeedViewProps) {
     )
   )
     return null;
-  if (props.state === "loading") return <Loading />;
+  if (props.state === "loading") return <FeedLoading />;
   if (props.state !== "ready") {
     return (
       <AddressStateView
@@ -267,11 +287,11 @@ export function FeedView(props: FeedViewProps) {
     );
   }
 
-  const { days, scope, selected, filter } = props;
-  // On a phone the list ends at "You’re caught up".
-  const { earlierDays, earlier } = props.phone
-    ? { earlierDays: [], earlier: undefined }
-    : props;
+  const { days, earlierDays, earlier, scope, selected, filter } = props;
+  const hasCards =
+    days.some(({ cards }) => cards.length > 0) ||
+    earlierDays.some(({ cards }) => cards.length > 0);
+  const rail = !props.phone && hasCards && !selected ? props.spaces : undefined;
   const muted = isReleased("mutes", navigation.released)
     ? props.muted
     : undefined;
@@ -300,10 +320,19 @@ export function FeedView(props: FeedViewProps) {
             key={card.id}
             className={css.streamCard}
             data-feed-card={card.id}
+            data-reading-version={card.readingVersion}
+            data-unseen={seen && card.unseen ? "" : undefined}
           >
             <FeedEntry
               {...card}
               unseen={seen && card.unseen}
+              actions={
+                props.onMarkCard && {
+                  markSeen: () => {
+                    props.onMarkCard?.(card.id);
+                  },
+                }
+              }
               onOpen={(trigger) => {
                 opener.current = trigger;
                 props.onSelect(card.id);
@@ -318,7 +347,8 @@ export function FeedView(props: FeedViewProps) {
   const list = (
     <div
       className={css.columns}
-      data-with-rail={props.spaces && !selected ? "" : undefined}
+      data-has-cards={hasCards || undefined}
+      data-with-rail={rail ? "" : undefined}
     >
       <div className={css.stream} ref={stream} tabIndex={-1}>
         {dayGroups(days)}
@@ -332,11 +362,11 @@ export function FeedView(props: FeedViewProps) {
             }}
           />
         )}
-        {!!related?.length && (
+        {(props.overflow || !!related?.length) && (
           <section aria-label="More changes in your spaces">
             <CardTitle>More changes in your spaces</CardTitle>
             <div className={css.relatedLinks}>
-              {related.map(({ href, label }) => (
+              {related?.map(({ href, label }) => (
                 <Button
                   key={href}
                   render={<a href={href} />}
@@ -354,46 +384,55 @@ export function FeedView(props: FeedViewProps) {
           </section>
         )}
         {props.listState === "no-match" && (
-          <NoListMatches
-            message="No changes match"
-            onClear={() => {
-              filter.onChange({});
-            }}
+          <EmptyState
+            reason="filtered"
+            title={<span role="status">No changes match</span>}
+            description={null}
+            action={
+              <Button
+                variant="ghost"
+                size="page-action"
+                onClick={() => {
+                  filter.onChange({});
+                }}
+              >
+                Clear
+              </Button>
+            }
           />
         )}
         {props.listState === "empty" && (
           <PageListState
             title="Nothing happened yet"
             line="Changes that people and agents make in your spaces will appear here."
+            action={props.emptyAction}
           />
         )}
         {props.listState === "caught-up" && (
-          <>
-            <div
-              className={css.caught}
-              data-earlier={earlierDays.length > 0 || undefined}
-            >
-              <Seal
-                pose="approved"
-                size={
-                  scope && days.length === 0 && earlierDays.length === 0
-                    ? "moment"
-                    : "empty"
-                }
-              />
-              <CardTitle variant="record">
-                {scope ? `You’re caught up on ${scope}` : "You’re caught up"}
-              </CardTitle>
-            </div>
+          <div
+            className={css.stream}
+            data-earlier-adjacent={
+              earlier && !earlierDays.length ? "" : undefined
+            }
+          >
+            <EmptyState
+              className={earlierDays.length ? css.caughtWithEarlier : undefined}
+              reason="seal"
+              sealPose="approved"
+              title={
+                scope ? `You’re caught up on ${scope}` : "You’re caught up"
+              }
+              description={null}
+            />
             {dayGroups(earlierDays)}
             {earlier && <FeedMore continuation={earlier} earlier />}
-          </>
+          </div>
         )}
       </div>
-      {props.spaces && !selected && (
+      {rail && (
         <aside className={css.rail} aria-label="Spaces in the feed">
           <CardTitle>Spaces today</CardTitle>
-          {props.spaces.map(({ id, name, active, mark, unseen, select }) => (
+          {rail.map(({ id, name, active, mark, unseen, select }) => (
             <Button
               key={id}
               className={css.railAction}
@@ -509,7 +548,12 @@ export function FeedView(props: FeedViewProps) {
         actions={
           props.phone &&
           markAll && (
-            <Button variant="ghost" size="page-action" onClick={markAll}>
+            <Button
+              variant="ghost"
+              size="page-action"
+              onClick={markAll}
+              disabled={props.markAllDisabled}
+            >
               Mark all seen
             </Button>
           )
@@ -556,25 +600,44 @@ export function FeedView(props: FeedViewProps) {
             {muted.label}
           </Button>
         )}
-        {!props.phone && markAll && (
-          <Button className={css.markAll} variant="ghost" onClick={markAll}>
-            Mark all seen
-          </Button>
+        {(arrivals || (!props.phone && markAll)) && (
+          <div className={css.readingActions}>
+            {arrivals && (
+              <div className={css.arrivalSlot}>
+                {pending && (
+                  <Button
+                    size="page-action"
+                    disabled={pending.disabled}
+                    onClick={(event) => {
+                      show(event, pending.show);
+                    }}
+                  >
+                    {pending.label}
+                  </Button>
+                )}
+              </div>
+            )}
+            {!props.phone && markAll && (
+              <Button
+                variant="ghost"
+                onClick={markAll}
+                disabled={props.markAllDisabled}
+              >
+                Mark all seen
+              </Button>
+            )}
+          </div>
         )}
       </div>
-      {pending && (
+      {props.receipt && <p role="status">{props.receipt}</p>}
+      {props.retryRefresh && (
         <div>
-          <Button
-            size="page-action"
-            onClick={(event) => {
-              show(event, pending.show);
-            }}
-          >
-            {pending.label}
+          <span role="status">Couldn’t refresh changes.</span>{" "}
+          <Button size="sm" variant="ghost" onClick={props.retryRefresh}>
+            Try again
           </Button>
         </div>
       )}
-      {props.receipt && <p role="status">{props.receipt}</p>}
       {props.phone ? (
         <>
           {list}
@@ -587,7 +650,7 @@ export function FeedView(props: FeedViewProps) {
           </SidePanel>
         </>
       ) : (
-        <SidePanel {...pane} list={list}>
+        <SidePanel {...pane} className={css.panel} list={list}>
           {record}
         </SidePanel>
       )}

@@ -24,6 +24,7 @@ export const listSpaces = {
     namespace: z.string(),
     limit: z.number().int().min(1).max(100).optional(),
     cursor: z.string().optional(),
+    view: z.literal("archived").optional(),
   }),
   answer: z.object({
     items: z

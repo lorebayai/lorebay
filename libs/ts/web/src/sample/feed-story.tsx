@@ -471,6 +471,13 @@ function FeedScenario({
     clearSelect(id);
   }
 
+  function markCard(id: string) {
+    const card = readable.find((item) => item.id === id);
+    if (!card) return;
+    setReadArrivals((previous) => new Set([...previous, id]));
+    markSeen(changesIn(card));
+  }
+
   function muteRecord(key: string) {
     if (!selected || mute.includes(key)) return;
     if (mute.length >= 100) {
@@ -657,6 +664,20 @@ function FeedScenario({
     days: grouped(current, true),
     earlierDays: grouped(older.slice(0, earlier), false),
     onSelect: showRecord,
+    onMarkCard: markCard,
+    emptyAction: {
+      label: activity ? "Open Tasks" : "Browse spaces",
+      onClick: () => {
+        setDestination(
+          activity
+            ? routePath("tasks", {
+                namespace: "rowanfield",
+                space: scopeKey ?? "crew",
+              })
+            : spacesAddress,
+        );
+      },
+    },
     onMarkAll: unseen.length
       ? () => {
           markSeen(active.flatMap(changesIn));

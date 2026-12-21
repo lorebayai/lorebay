@@ -341,7 +341,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     profile notifications unsubscribe inbox me_tab
     live presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings comments pins personal_spaces feed activity seen_state";
-pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces feed activity seen_state";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
@@ -1353,9 +1353,10 @@ async fn assert_release_documents() {
         json!({"inbox":false}),
         json!({"comments":true}),
         json!({"pins":false}),
-        json!({"activity":true}),
-        json!({"feed":true}),
-        json!({"seen_state":true}),
+        json!({"feed":false,"activity":false}),
+        json!({"feed":false}),
+        json!({"activity":false}),
+        json!({"seen_state":false}),
         json!({"audit_log":false}),
         json!({"live":false}),
         json!({"presence":false}),

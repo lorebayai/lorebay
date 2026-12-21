@@ -504,7 +504,7 @@ const sharedRoutes = {
     frame: "shell",
     nav: "spaces",
     hints: ["feed"],
-    searchName: "Activity",
+    searchName: "Feed",
   },
   space_members: {
     path: "/[namespace]/[space]/members",

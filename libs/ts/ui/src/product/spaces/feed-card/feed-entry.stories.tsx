@@ -31,6 +31,7 @@ function Example({
   details?: boolean;
 }) {
   const [open, setOpen] = useState(details);
+  const [read, setRead] = useState(false);
   const title = long
     ? "Kundendienstvereinbarungsdokumentationsfreigabe · إرشادات الإطلاق العالمية"
     : "Crew launch";
@@ -57,7 +58,12 @@ function Example({
           space="Crew launch"
           time="25 min ago"
           icon={Tag}
-          unseen={unseen}
+          unseen={unseen && !read}
+          actions={{
+            markSeen: () => {
+              setRead(true);
+            },
+          }}
           onOpen={() => {
             setOpen(true);
           }}

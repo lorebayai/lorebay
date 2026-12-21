@@ -1,7 +1,7 @@
 .panel {
   display: grid;
   min-width: 0;
-  gap: 10px;
+  gap: var(--empty-state-gap-size);
   color: var(--empty-state-text-color);
   overflow-wrap: anywhere;
 }
@@ -25,7 +25,9 @@
 .panel[data-variant="seal"] {
   container: empty-state-seal / inline-size;
   justify-items: center;
-  padding: var(--space-xl) var(--space-icon-md);
+  padding-block: var(--space-xl)
+    var(--empty-state-padding-block-end, var(--space-xl));
+  padding-inline: var(--space-icon-md);
   text-align: center;
 }
 

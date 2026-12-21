@@ -1,4 +1,4 @@
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { routePath, type RouteId } from "../../../../routes";
 import { SampleRouteScope } from "../../../../sample/sample-destination";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -36,6 +36,21 @@ export const Default: Story = {
 export const DefaultPhone: Story = {
   ...story("default", true),
   name: "Unseen first · phone",
+};
+export const CardMenu: Story = {
+  ...story("default"),
+  name: "Card menu",
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const [menu] = await page.findAllByRole("button", { name: /^More for / });
+    if (!menu) throw new Error("The unseen card needs its actions menu.");
+    await userEvent.click(menu);
+    await waitFor(async () => {
+      await expect(
+        page.getByRole("menuitem", { name: "Mark this card seen" }),
+      ).toBeVisible();
+    });
+  },
 };
 export const Earlier: Story = {
   ...story("earlier"),
