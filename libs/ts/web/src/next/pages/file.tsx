@@ -1,9 +1,10 @@
 import { host } from "@host";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 import { fileVersionParam } from "../../api/files";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
+import { redirectWithPageQuery } from "../../server/page-routes";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { readFileView } from "../handlers/file-detail";
@@ -13,11 +14,7 @@ import { FilePanelFailure } from "./file-panel-error";
 import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
-import {
-  readSpacePage,
-  redirectToCurrentSpace,
-  SpacePageFailure,
-} from "./space-page";
+import { readSpacePage, noteMovedSpace, SpacePageFailure } from "./space-page";
 
 export type FileRouteParams = {
   namespace: string;
@@ -78,7 +75,7 @@ export async function FileRoute({
   if (detail.kind === "open") {
     const duplicates = duplicateStoredFileNames(detail.siblings ?? []);
     const canonicalPath = spaceFileTargetPath(detail.file, duplicates);
-    if (rawPath !== canonicalPath) {
+    if (rawPath !== canonicalPath || resolved.space !== space.slug) {
       const target = webAddress(
         host.bases,
         routePath("file", {
@@ -87,15 +84,9 @@ export async function FileRoute({
           path: canonicalPath,
         }),
       );
-      target.search = url.search;
-      redirect(target.href);
+      noteMovedSpace(target, resolved.space, space);
+      redirectWithPageQuery(host.bases.web, target.href, url.searchParams);
     }
-    redirectToCurrentSpace(
-      address,
-      "file",
-      { ...resolved, path: canonicalPath },
-      space.slug,
-    );
   }
   const scene = {
     namespace: namespace.slug,

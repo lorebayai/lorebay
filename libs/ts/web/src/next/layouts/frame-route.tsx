@@ -26,7 +26,11 @@ import {
 } from "../../routes/page-navigation";
 import { FrameContext } from "../../shell/frame-context";
 import { settingsRouteScope } from "../../routes/settings";
-import { navigationTarget, withinBasePath } from "../../routes/web-address";
+import {
+  navigationTarget,
+  withinBasePath,
+  withPageQuery,
+} from "../../routes/web-address";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
@@ -165,6 +169,8 @@ function pageArea(
 export default function FrameRoute({
   frame,
   namespace,
+  namespaceBanner,
+  personalBanner,
   webBase,
   signOut,
   saveShortcuts,
@@ -173,6 +179,8 @@ export default function FrameRoute({
 }: {
   frame: FrameData;
   namespace: { id: string; slug: string; permissions: ReadonlySet<string> };
+  namespaceBanner?: ReactNode;
+  personalBanner?: ReactNode;
   webBase: string;
   signOut: () => Promise<never>;
   saveShortcuts: (on: boolean) => Promise<ActionResult>;
@@ -501,7 +509,12 @@ export default function FrameRoute({
           if (response.status === 404) {
             const target = new URL(base + routePath("start"));
             target.searchParams.set("lost", namespace.id);
-            window.location.assign(target.href);
+            const href = withPageQuery(
+              base,
+              target.href,
+              new URLSearchParams(window.location.search),
+            );
+            window.location.assign(href);
             return;
           }
 
@@ -700,6 +713,7 @@ export default function FrameRoute({
     };
   }, []);
   const scope = settingsRouteScope(entry);
+  const pageBanner = scope === "person" ? personalBanner : namespaceBanner;
   const content = (
     <>
       <FrameSpaceScope.Provider value={currentSpace}>
@@ -716,6 +730,7 @@ export default function FrameRoute({
         <FrameContext
           value={{
             frame: frameProps,
+            pageBanner: scope ? pageBanner : undefined,
             path: routedPath,
             scope,
             lastSpace,
@@ -725,7 +740,14 @@ export default function FrameRoute({
           }}
         >
           <AgentPanel panel={panel}>
-            {scope ? content : <AppFrame {...frameProps}>{content}</AppFrame>}
+            {scope ? (
+              content
+            ) : (
+              <AppFrame {...frameProps}>
+                {pageBanner}
+                {content}
+              </AppFrame>
+            )}
           </AgentPanel>
         </FrameContext>
       </FrameWebBase.Provider>

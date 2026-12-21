@@ -9,6 +9,7 @@ import { isReleased } from "../../capabilities";
 import { releasedRoles, type RoleChange } from "../../host";
 import { liveSlug } from "../../live/scope";
 import { routePath } from "../../routes";
+import { withPageQuery } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
@@ -146,7 +147,12 @@ export async function removePersonAction(
     if (personal) {
       const start = webAddress(host.bases, routePath("start"));
       start.searchParams.set("namespace", personal.slug);
-      redirect(start.href, RedirectType.replace);
+      const query = new URL(address, host.bases.web).searchParams;
+      const consumed = query.getAll("notice").includes("lost")
+        ? ["notice", "org"]
+        : undefined;
+      const href = withPageQuery(host.bases.web, start.href, query, consumed);
+      redirect(href, RedirectType.replace);
     }
     redirect(
       webAddress(host.bases, routePath("sign_in")).href,

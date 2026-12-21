@@ -1,7 +1,7 @@
 import "server-only";
 
 import { host } from "@host";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { cache } from "react";
 
 import type { Surface } from "../api/discovery";
@@ -16,7 +16,7 @@ import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { personalFrameMode } from "./frame-counts";
 import { pageNamespace, type PageNamespace } from "./namespace";
 import { getViewer, requireViewer, type Viewer } from "./session";
-import { readPageRoutes } from "./page-routes";
+import { readPageRoutes, redirectWithPageQuery } from "./page-routes";
 
 export type GateAnswer =
   | { kind: "open"; viewer: Viewer | null }
@@ -61,7 +61,8 @@ export const readInboxAccess = cache(async () => {
   const policy = inboxNavigation(
     personalFrameMode(await readDiscovery(), namespace),
   );
-  if (policy.kind === "redirect") redirect(policy.address);
+  if (policy.kind === "redirect")
+    redirectWithPageQuery(host.bases.web, policy.address, address);
   if (policy.kind === "denied") return { kind: "denied" } as const;
   return { kind: "open", viewer, namespace } as const;
 });
@@ -117,7 +118,8 @@ async function gateRoute(
       space: null,
     });
     const destination = modeRedirect(mode, id);
-    if (destination !== undefined) redirect(destination);
+    if (destination !== undefined)
+      redirectWithPageQuery(host.bases.web, destination, address);
   }
   return { kind: "open", viewer };
 }

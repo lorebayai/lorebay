@@ -64,6 +64,8 @@ export interface NotificationGroup {
 
 /** A host's fills, by the place on a shared page each sits; an absent fill draws nothing. */
 export interface Slots {
+  /** The space is null. The namespace is null in personal Settings and on standalone start. */
+  readonly pageBanner?: (ctx: HostContext) => ReactNode;
   readonly spaceBanner?: (ctx: HostContext) => ReactNode;
   readonly membersHeader?: (ctx: HostContext) => ReactNode;
   readonly memberRowEnd?: (ctx: HostContext, person: SlotPerson) => ReactNode;

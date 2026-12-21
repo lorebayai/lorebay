@@ -1,11 +1,12 @@
 import { host } from "@host";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
 import { getNamespacePersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
+import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import {
@@ -187,7 +188,10 @@ export default async function NamespacePage({
       />
     );
   if (result.value.kind === "notice") return <LinkNoticePage />;
-  if (result.value.kind === "redirect") redirect(result.value.href);
+  if (result.value.kind === "redirect")
+    redirectWithPageQuery(host.bases.web, result.value.href, address, [
+      "request",
+    ]);
   const { namespace, focusedRequest, personalNotice, released } = result.value;
   if (personalNotice) {
     return (

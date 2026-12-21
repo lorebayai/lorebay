@@ -203,7 +203,7 @@ export async function TaskRoute({
     focusedRequest,
     clock,
   } = result.value;
-  redirectToCurrentSpace(address, "task", await params, space.slug);
+  redirectToCurrentSpace(address, "task", await params, space);
   return (
     <>
       {layout === "page" && (

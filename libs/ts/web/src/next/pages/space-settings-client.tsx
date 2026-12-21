@@ -23,6 +23,7 @@ import {
   type JoinPromptTool,
 } from "../../api/space-settings";
 import { routePath } from "../../routes";
+import { withPageQuery } from "../../routes/web-address";
 import { newIdempotencyKey } from "../../shell/action-result";
 import {
   ConnectSteps,
@@ -277,7 +278,12 @@ export function SpaceSettingsClient({
     setRefusal(next.refusal);
     startTransition(() => {
       if (next.slug && next.slug !== prevSlug) {
-        router.replace(settingsAddress(webBase, namespace.slug, next.slug));
+        const href = withPageQuery(
+          webBase,
+          settingsAddress(webBase, namespace.slug, next.slug),
+          new URLSearchParams(window.location.search),
+        );
+        router.replace(href);
       }
       router.refresh();
     });

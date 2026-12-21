@@ -36,7 +36,7 @@ export default async function SpaceSettingsPage({
       return { kind: "denied" as const };
     }
     if (page.space.slug !== requestedSpace) {
-      return { kind: "redirect" as const, slug: page.space.slug };
+      return { kind: "redirect" as const, space: page.space };
     }
 
     const [joinPrompt, discovery] = await Promise.all([
@@ -62,7 +62,7 @@ export default async function SpaceSettingsPage({
       address,
       "space_settings",
       await params,
-      result.value.slug,
+      result.value.space,
     );
     return null;
   }

@@ -2,7 +2,7 @@ import "server-only";
 
 import { host } from "@host";
 import { cookies, headers } from "next/headers";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { cache } from "react";
 import type { z } from "zod";
 
@@ -12,6 +12,7 @@ import type { Bases } from "../host";
 import { liveSlug } from "../live/scope";
 import { isReserved, routePath } from "../routes";
 import { namespaceHeader, requestAddress, webAddress } from "./address";
+import { redirectWithPageQuery } from "./page-routes";
 import { call, WebApiError } from "./caller";
 import { readDiscovery } from "./discovery";
 import { endSessionOnRefusal, sessionRefusalAddress } from "./session";
@@ -210,7 +211,12 @@ export const pageNamespace = cache(async (): Promise<PageNamespace> => {
       throw error;
     },
   );
-  if (result.kind === "move") redirect(result.address);
+  if (result.kind === "move")
+    redirectWithPageQuery(
+      host.bases.web,
+      result.address,
+      await requestAddress(),
+    );
   if (result.kind === "unknown") notFound();
   return result.namespace;
 });

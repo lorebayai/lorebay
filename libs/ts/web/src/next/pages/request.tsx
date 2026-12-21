@@ -1,9 +1,10 @@
 import { host } from "@host";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 import { getPersonRequest } from "../../api/requests";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
+import { redirectWithPageQuery } from "../../server/page-routes";
 import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
@@ -16,7 +17,7 @@ import {
   isSupportedFocusedRequest,
   projectFocusedRequest,
 } from "./request-projection";
-import { readSpacePage, SpacePageFailure } from "./space-page";
+import { noteMovedSpace, readSpacePage, SpacePageFailure } from "./space-page";
 
 type Params = { namespace: string; space: string; key: string };
 
@@ -90,7 +91,10 @@ export default async function RequestPage({
     }
   }
 
-  if (target) redirect(target.href);
+  if (target) {
+    noteMovedSpace(target, space, page.space);
+    redirectWithPageQuery(host.bases.web, target.href, address);
+  }
   if (!isSupportedFocusedRequest(req)) notFound();
 
   if (key !== requestKey || space !== page.space.slug) {
@@ -101,8 +105,8 @@ export default async function RequestPage({
         key: requestKey,
       }),
     );
-    canonical.search = new URL(address, host.bases.web).search;
-    redirect(canonical.href);
+    noteMovedSpace(canonical, space, page.space);
+    redirectWithPageQuery(host.bases.web, canonical.href, address);
   }
   // The space root serves no Overview, so a request with no target shows its link notice here (addresses §5.14).
   if (!req.target) return <LinkNoticePage />;

@@ -2,20 +2,20 @@
 
 The shared half of every Lorebay web host: page views, the shell, the route
 list, the Web API client, the server half that holds the browser session, and
-the modules a host's route files re-export. A host wires it with one `Host`
-object, whose type `@lorebay/web` exports. OSS hosts pass `ossSession` and
-`ossAuth` from `@lorebay/web/server`.
+the modules a host's route files re-export. A host wires one `Host` object exported by `@lorebay/web`.
+OSS hosts pass `ossSession` and `ossAuth` from `@lorebay/web/server`.
 
 Host pages call `gate(id)` with their own route ID before reading data. An admitted
 answer without a viewer renders outside the shell. Settings hosts re-export the
 `settings` and `namespace-settings` layouts and wrap signed-in sections and
 `LinkNoticeView` notices in `SettingsSection` from `@lorebay/web/shell`.
-Views receive `compact`; account adapters also supply `guardChange`. After a
-successful shell read, render `DrawnNamespace` from `@lorebay/web/server` with the resolved namespace ID and request address.
-Page metadata joins shared matching, navigation, named search and refresh hints;
-handlers stay outside the page table. `HostContext.surfaces` retains every
-released name, and endpoints accept host surface names. A role's optional
-`surface` controls its choices; a held role keeps its label when unavailable.
+Views receive `compact`. Account adapters also supply `guardChange`. After a successful shell read,
+render `DrawnNamespace` from `@lorebay/web/server` with the resolved namespace ID and request address.
+Page metadata joins shared matching, navigation, named search and refresh hints. Handlers stay outside the page table.
+`HostContext.surfaces` retains every released name, and endpoints accept host surface names.
+A role's optional `surface` controls its choices. A held role keeps its label when unavailable.
+`Slots.pageBanner` renders above signed-in content with a null space and the frame namespace (null in personal Settings and standalone start).
+Signed-in page redirects keep repeated query pairs within the web base, except destination-owned names and consumed controls.
 
 ## Usage
 
