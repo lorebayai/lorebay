@@ -33,8 +33,8 @@ import {
   type FeedViewProps,
 } from "../../views/catch-up/catch-up/feed/feed-view";
 import { ActivityView } from "../../views/spaces/spaces/activity/activity-view";
-import type { FeedData, FeedPage, FeedScope, RetainedCard } from "./feed-data";
-import { useFeedMarks } from "./feed-reading";
+import type { FeedData, FeedPage, FeedScope } from "./feed-data";
+import { readCardStates, useFeedMarks } from "./feed-reading";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
 
@@ -59,7 +59,7 @@ function changes(card: FeedCard) {
 }
 
 function version({ card, markId }: Row) {
-  return [markId ?? card.id, ...changes(card)].join(",");
+  return [markId ?? card.id, ...changes(card).sort()].join(",");
 }
 
 function markFor(row: Row, asOf: string) {
@@ -119,15 +119,13 @@ function covered(previous: FeedCard, current: FeedCard) {
   };
 }
 
-type BulkPosition = { asOf: string; versions: Set<string> };
-
 type Stream = {
   source: FeedData;
   shown: Row[];
   staged: Row[];
   head?: FeedCard;
-  bulk?: BulkPosition;
-  nextBulk?: BulkPosition;
+  bulk?: string;
+  nextBulk?: string;
   recoverBulk?: boolean;
   access: Map<string, boolean>;
   cursor: string | null;
@@ -144,16 +142,13 @@ function stream(data: FeedData, access: Map<string, boolean>): Stream {
     data.relatedIds.every((id) => access.has(id))
       ? data.asOf
       : undefined;
-  const bulk = asOf
-    ? { asOf, versions: new Set(shown.map(version)) }
-    : undefined;
   return {
     source: data,
     shown,
     staged: [],
     head: data.items[0],
-    bulk,
-    nextBulk: bulk,
+    bulk: asOf,
+    nextBulk: asOf,
     access,
     cursor: data.cursor,
     relatedIds: data.relatedIds,
@@ -161,23 +156,48 @@ function stream(data: FeedData, access: Map<string, boolean>): Stream {
   };
 }
 
-async function readPage<T>(
-  base: string,
+function pageSearch(
   scope: Scope,
   mode: string,
   params: Record<string, string>,
-  signal?: AbortSignal,
-): Promise<T> {
+) {
   const search = searchFor(scope);
   if (scope.space) search.set("space", scope.space);
   if (scope.activity) search.set("activity", scope.activity);
   search.set("mode", mode);
   for (const [key, value] of Object.entries(params)) search.set(key, value);
-  const response = await fetch(`${base}/web/feed?${search.toString()}`, {
-    signal,
-  });
+  return search.toString();
+}
+
+async function readPage<T>(
+  base: string,
+  scope: Scope,
+  mode: string,
+  params: Record<string, string>,
+  signal: AbortSignal,
+): Promise<T> {
+  const response = await fetch(
+    `${base}/web/feed?${pageSearch(scope, mode, params)}`,
+    {
+      signal,
+    },
+  );
   if (!response.ok) throw new Error("Feed read failed");
   return (await response.json()) as T;
+}
+
+function cardStateQueries(scope: Scope, ids: Iterable<string>, seen: boolean) {
+  const cards = [...new Set(ids)];
+  const batches = [];
+  for (let index = 0; index < cards.length; index += 100) {
+    batches.push(
+      pageSearch(scope, "card_states", {
+        cards: cards.slice(index, index + 100).join(","),
+        ...(seen ? { seen: "1" } : {}),
+      }),
+    );
+  }
+  return batches;
 }
 
 function project(
@@ -406,6 +426,7 @@ export function FeedClient({
   spaceBanner,
   webBase,
   timeZone,
+  viewerId,
 }: {
   data: FeedData;
   scope: FeedScope;
@@ -415,6 +436,7 @@ export function FeedClient({
   spaceBanner?: ReactNode;
   webBase: string;
   timeZone: string;
+  viewerId: string;
 }) {
   const router = useRouter();
   const narrow = usePhone();
@@ -482,34 +504,15 @@ export function FeedClient({
     } catch {
       moreFailed = true;
     }
-    const batches: string[][] = [];
     const requested = new Set([
       ...previous.keys(),
       ...held.keys(),
       ...history.map(({ id }) => id),
     ]);
-    for (const id of requested) {
-      if (batches.length === 0 || batches.at(-1)?.length === 100)
-        batches.push([]);
-      batches.at(-1)?.push(id);
-    }
-    const results = await Promise.all(
-      batches.map(async (batch) => {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            return await readPage<RetainedCard[]>(
-              webBase,
-              current,
-              "card_states",
-              { cards: batch.join(","), ...(data.asOf ? { seen: "1" } : {}) },
-              signal,
-            );
-          } catch {
-            if (signal.aborted) break;
-          }
-        }
-        return undefined;
-      }),
+    const results = await readCardStates(
+      webBase,
+      cardStateQueries(current, requested, Boolean(data.asOf)),
+      signal,
     );
     if (signal.aborted) return;
 
@@ -527,23 +530,27 @@ export function FeedClient({
       const updated =
         old && changes(card).some((id) => !changes(old.card).includes(id));
       const sealed = row.asOf || !data.asOf;
+      const bulkReading = optimistic.has("all") || view.awaitingBulkRead;
       const arrival =
-        live &&
+        (live || bulkReading) &&
         (old
           ? updated
-          : held.has(card.id) || !view.head || order(card, view.head) < 0);
+          : bulkReading ||
+            held.has(card.id) ||
+            !view.head ||
+            order(card, view.head) < 0);
       if ((row.unseen || !data.asOf) && (arrival || !sealed)) {
         if (sealed) staged.push(row);
         else withheld.push(row);
         if (old && !view.awaitingBulkRead) {
           const retained = covered(old.card, card);
-          if (retained.lines.length)
+          if (
+            retained.lines.length &&
+            changes(retained).length === changes(old.card).length
+          )
             ready.push({
               card: retained,
-              asOf:
-                changes(retained).length === changes(old.card).length
-                  ? old.asOf
-                  : undefined,
+              asOf: old.asOf,
               markId: old.markId ?? old.card.id,
               unseen: changes(retained).some((id) => unseen.includes(id)),
             });
@@ -653,43 +660,26 @@ export function FeedClient({
     [data],
   );
 
-  const enqueue = useFeedMarks(webBase, scope.namespace, (results) => {
-    const bulk = results.find(({ key }) => key === "all");
-    if (bulk) {
-      refreshRequest.current?.abort();
-      cancelLoad();
-      draw((before) =>
-        bulk.ok
-          ? {
-              ...before,
-              cursor: null,
-              relatedIds: [],
-              pages: 0,
-              earlier: undefined,
-              bulk: undefined,
-              awaitingBulkRead: true,
-            }
-          : {
-              ...before,
-              bulk: undefined,
-              nextBulk: undefined,
-              recoverBulk: true,
-            },
-      );
-      if (bulk.ok) select(undefined);
-    }
-    for (const { key, ok } of results) if (ok) acknowledged.current.add(key);
-    const failed = new Set(
-      results.filter(({ ok }) => !ok).map(({ key }) => key),
-    );
-    if (failed.size) {
+  const marks = useFeedMarks(
+    webBase,
+    scope.namespace,
+    viewerId,
+    Boolean(data.asOf),
+    () => {
+      router.refresh();
+    },
+  );
+
+  function settle(key: string, ok: boolean) {
+    if (ok) acknowledged.current.add(key);
+    else {
       setReceipt("Couldn’t mark changes seen. Try again.");
       setOptimistic(
-        (before) => new Set([...before].filter((key) => !failed.has(key))),
+        (before) => new Set([...before].filter((id) => id !== key)),
       );
     }
     router.refresh();
-  });
+  }
 
   function unseen(row: Row) {
     return (
@@ -701,40 +691,82 @@ export function FeedClient({
     const row = shown.find(({ card }) => card.id === id);
     if (!applied || !row?.asOf || !unseen(row)) return;
     const key = version(row);
-    if (enqueue(key, markFor(row, row.asOf))) {
-      setOptimistic((before) => new Set([...before, key]));
-      setReceipt(undefined);
-    }
+    const sender = marks.current;
+    const write = sender?.enqueue(key, markFor(row, row.asOf));
+    if (!write) return;
+    setOptimistic((before) => new Set([...before, key]));
+    setReceipt(undefined);
+    void write.then((ok) => {
+      if (marks.current === sender) settle(key, ok);
+    });
   }
 
-  function markAll() {
+  async function markAll() {
     const position = view.bulk;
-    if (!position || !applied || reading || optimistic.has("all")) return;
+    const sender = marks.current;
+    if (!sender || !position || !applied || reading || optimistic.has("all"))
+      return;
     cancelLoad();
-    const { agent, person, kind, space } = scope;
-    const extra = shown.flatMap((row) =>
-      unseen(row) && row.asOf && !position.versions.has(version(row))
-        ? [markFor(row, row.asOf)]
+    setOptimistic((before) => new Set([...before, "all"]));
+    setReceipt(undefined);
+    const candidates = shown.flatMap((row) =>
+      row.unseen && row.asOf && row.asOf !== position
+        ? [
+            {
+              key: version(row),
+              input: markFor(row, row.asOf),
+              ids: changes(row.card),
+              card: row.card.id,
+            },
+          ]
         : [],
     );
-    if (
-      enqueue(
-        "all",
-        {
-          space,
-          mark: {
-            kind: "all",
-            as_of: position.asOf,
-            mutes: "apply",
-            filters: { agent, person, kind },
-          },
+    const { agent, person, kind, space } = scope;
+    const ok = await sender.enqueue(
+      "all",
+      {
+        space,
+        mark: {
+          kind: "all",
+          as_of: position,
+          mutes: "apply",
+          filters: { agent, person, kind },
         },
-        ...extra,
-      )
-    ) {
-      setOptimistic((before) => new Set([...before, "all"]));
-      setReceipt(undefined);
-    }
+      },
+      candidates.length
+        ? {
+            queries: cardStateQueries(
+              current,
+              candidates.map(({ card }) => card),
+              true,
+            ),
+            candidates,
+          }
+        : undefined,
+    );
+    if (marks.current !== sender) return;
+    refreshRequest.current?.abort();
+    cancelLoad();
+    draw((before) =>
+      ok
+        ? {
+            ...before,
+            cursor: null,
+            relatedIds: [],
+            pages: 0,
+            earlier: undefined,
+            bulk: undefined,
+            awaitingBulkRead: true,
+          }
+        : {
+            ...before,
+            bulk: undefined,
+            nextBulk: undefined,
+            recoverBulk: true,
+          },
+    );
+    if (ok) select(undefined);
+    settle("all", ok);
   }
 
   function continuationKind(mode: "earlier" | "more") {
@@ -768,13 +800,35 @@ export function FeedClient({
         !old || !old.asOf || version(old) !== version({ card, unseen: true })
       );
     };
-    const preloaded =
-      earlier && !view.earlier
-        ? (historyBase?.items ?? []).filter(newCard)
-        : [];
+    async function historyItems(items: FeedCard[]) {
+      const batches = await readCardStates(
+        webBase,
+        cardStateQueries(
+          current,
+          items.map(({ id }) => id),
+          true,
+        ),
+        controller.signal,
+      );
+      if (batches.some((batch) => !batch)) throw new Error("Feed read failed");
+      return batches.flatMap((batch) =>
+        (batch ?? []).flatMap(({ card, unseen }) =>
+          newCard(card) && !changes(card).some((id) => unseen.includes(id))
+            ? [card]
+            : [],
+        ),
+      );
+    }
+
     let cursor = earlier ? historyBase?.cursor : view.cursor;
-    let page: FeedPage = { items: preloaded, cursor: cursor ?? null };
     try {
+      let page: FeedPage = {
+        items:
+          earlier && !view.earlier
+            ? await historyItems(historyBase?.items ?? [])
+            : [],
+        cursor: cursor ?? null,
+      };
       while (!page.items.length && cursor) {
         const found: FeedPage = await readPage(
           webBase,
@@ -976,6 +1030,7 @@ export function FeedClient({
     ),
     selected: selected && item(selected),
     onSelect: (id) => {
+      if (id && !applied) return;
       select(id);
       if (id) markCard(id);
     },
@@ -983,7 +1038,9 @@ export function FeedClient({
     onMarkAll:
       view.bulk &&
       (shown.some((row) => row.unseen) || view.cursor || view.relatedIds.length)
-        ? markAll
+        ? () => {
+            void markAll();
+          }
         : undefined,
     markAllDisabled: !applied || reading || optimistic.has("all"),
     pending:

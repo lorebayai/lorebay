@@ -91,15 +91,19 @@ export async function POST(request: Request): Promise<Response> {
         })),
       );
       if (marks.length > 100) return emptyResponse(400);
-      const started = Date.now();
-      const group = deadline - started >= 2000 ? marks.slice(0, 4) : [];
-      const outcomes = await Promise.allSettled(
-        group.map((mark) => write(mark, deadline, started)),
-      );
-      const results = outcomes.map(({ status }) => status === "fulfilled");
+      const results: boolean[] = [];
+      while (results.length < marks.length) {
+        const started = Date.now();
+        if (deadline - started < 2000) break;
+        const group = marks.slice(results.length, results.length + 4);
+        const outcomes = await Promise.allSettled(
+          group.map((mark) => write(mark, deadline, started)),
+        );
+        results.push(...outcomes.map(({ status }) => status === "fulfilled"));
+      }
       const unattempted = marks
-        .slice(group.length)
-        .map((_, index) => group.length + index);
+        .slice(results.length)
+        .map((_, index) => results.length + index);
       return Response.json(
         unattempted.length ? { results, unattempted } : results,
         { headers: privateHeaders },

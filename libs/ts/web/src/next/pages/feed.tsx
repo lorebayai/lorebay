@@ -66,8 +66,8 @@ export default async function FeedPage({
 }) {
   const [address, route] = await Promise.all([requestAddress(), params]);
   const result = await guardedRead(address, async () => {
-    if ((await gate(route.space ? "space_feed" : "feed")).kind === "notice")
-      return null;
+    const admission = await gate(route.space ? "space_feed" : "feed");
+    if (admission.kind === "notice" || !admission.viewer) return null;
     const { namespace, space, navigation } = await readFeedLocation(
       route,
       address,
@@ -96,6 +96,7 @@ export default async function FeedPage({
       ],
       discovery,
       seen,
+      viewerId: admission.viewer.userId,
     };
   });
 
@@ -123,6 +124,7 @@ export default async function FeedPage({
     spaces,
     discovery,
     seen,
+    viewerId,
   } = result.value;
   return (
     <>
@@ -136,6 +138,7 @@ export default async function FeedPage({
         navigation={navigation}
         webBase={host.bases.web}
         timeZone={timeZone}
+        viewerId={viewerId}
         spaceBanner={
           space && (
             <>

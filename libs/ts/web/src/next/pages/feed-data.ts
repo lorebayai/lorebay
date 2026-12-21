@@ -103,21 +103,16 @@ export async function readRetained(
 
 async function seenItems(scope: FeedScope, items: FeedCard[]) {
   if (!items.length) return items;
-  const { items: states } = await call(getCardStates, {
-    namespace: scope.namespace,
-    cards: items.map(({ id }) => id),
-    mutes: "apply",
-  });
-  const unseen = new Map(
-    states.map(({ id, unseen_changes }) => [id, new Set(unseen_changes)]),
+  const states = await readRetained(
+    scope,
+    items.map(({ id }) => id),
+    true,
   );
-  return items.filter(({ id, lines }) => {
-    const changes = unseen.get(id);
-    return (
-      changes &&
-      !lines.some((line) => line.changes.some((change) => changes.has(change)))
-    );
-  });
+  return states.flatMap(({ card, unseen }) =>
+    card.lines.some((line) => line.changes.some((id) => unseen.includes(id)))
+      ? []
+      : [card],
+  );
 }
 
 export async function readEarlier(
