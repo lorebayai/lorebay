@@ -10,6 +10,7 @@ use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success, body, create, create_entry,
     create_person_request, create_task, knowledge_context, list_items, run_in_home, run_list_hint,
     save_agent_credentials, show_entry, space_path, task_with_agent_files, team,
+    upload_task_agent_file,
 };
 use crate::network::{HOLD_PIN_LOOKUP, LOSE_PIN_WRITE, Proxy};
 
@@ -57,13 +58,12 @@ async fn pins_add_list_move_and_remove_across_kinds_targets_and_pages() {
     let link_ref = format!("team/{space}#{}", field(&link, "key"));
     assert_success(&server.run(&["pin", "add", &link_ref]).await);
 
-    assert_pin_list(
-        &server,
-        &space,
-        &body(&repeated)["pin"],
-        field(&link, "key"),
-    )
-    .await;
+    let first_pin = &body(&repeated)["pin"];
+    assert_pin_list(&server, &space, first_pin, field(&link, "key")).await;
+    let second = upload_task_agent_file(&server, &space, &task, &agent, "report.txt").await;
+    assert_eq!(second["id"], first_pin["target"]["id"]);
+    assert_eq!(second["version"], 2);
+    assert_pin_version_change(&server, &space, &file_key, first_pin).await;
     assert_pin_uuid_addresses(&server, &space, field(&task["files"][0], "id")).await;
     assert_pin_moves(&server, &space, &file, field(&link, "key")).await;
     assert_entry_deletion_unpins(&server, &space, &entry).await;
@@ -78,6 +78,39 @@ async fn assert_pin_list(server: &Server, space: &str, file_pin: &Value, link: &
     assert!(text(&human.stdout).contains("2\tfile\tT-1/report.txt\treport.txt\tv1\n"));
     assert!(text(&human.stdout).contains(&format!("3\tlink\t{link}\treport.txt\t\n")));
     assert!(text(&human.stdout).ends_with("Pins: 3\n"));
+}
+
+async fn assert_pin_version_change(server: &Server, space: &str, key: &str, first_pin: &Value) {
+    assert_pin_text(
+        &pin(server, space, &["list", "--kind", "file"]).await,
+        "Place\tKind\tTarget\tName\tVersion\n2\tfile\tT-1/report.txt\treport.txt\tv1 · v2 is newer\nPins: 3\n",
+    );
+    let list = ["list", "--json"];
+    let mut expected = json_lines(&pin(server, space, &list).await);
+    let mut older = first_pin.clone();
+    older["newer"] = json!(2);
+    assert_eq!(expected[1], older);
+
+    let add = ["add", key, "--version", "2", "--json"];
+    let output = pin(server, space, &add).await;
+    assert_success(&output);
+    let receipt = body(&output);
+    let updated = &receipt["pin"];
+    assert_eq!(receipt["outcome"], "done");
+    assert_eq!(updated["target"], first_pin["target"]);
+    assert_eq!(updated["place"], first_pin["place"]);
+    assert_eq!(updated["version"]["number"], 2);
+    assert_ne!(
+        field(&updated["version"], "id"),
+        field(&first_pin["version"], "id")
+    );
+    assert_eq!(updated.get("newer"), Some(&Value::Null));
+
+    let repeated = pin(server, space, &add).await;
+    assert_success(&repeated);
+    assert_eq!(body(&repeated), receipt);
+    expected[1] = updated.clone();
+    assert_eq!(json_lines(&pin(server, space, &list).await), expected);
 }
 
 async fn assert_pin_moves(server: &Server, space: &str, file: &str, link: &str) {

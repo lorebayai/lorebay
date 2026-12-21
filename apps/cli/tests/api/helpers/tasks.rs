@@ -417,7 +417,7 @@ async fn register_task_agent_file(
     answer
 }
 
-async fn upload_task_agent_file(
+pub async fn upload_task_agent_file(
     server: &Server,
     space: &str,
     task: &Value,
