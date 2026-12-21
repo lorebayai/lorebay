@@ -9,7 +9,7 @@ import type {
 
 import type { TaskResult } from "../../api/tasks";
 
-export interface ReadingFile {
+interface ReadingFile {
   id: string;
   version: number;
 }
@@ -29,7 +29,9 @@ function isOwnText(kind: string) {
   return ownTextKinds.has(kind);
 }
 
-export function readingFiles(result: TaskResult): ReadingFile[] {
+export function readingFiles(
+  result: Pick<TaskResult, "deliverables" | "open">,
+): ReadingFile[] {
   const passageFileIds = new Set(
     result.open.flatMap(({ passage }) => (passage ? [passage.file.id] : [])),
   );

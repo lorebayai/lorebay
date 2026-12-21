@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use lorebay_types::parse_file_version;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -84,12 +85,19 @@ pub(crate) enum AgentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentFileCommand {
-    /// Download the current file into a directory.
+    /// Download a file into a directory.
     Download {
         #[arg(long, help = "Space containing the file")]
         space: Option<String>,
         #[arg(help = "File key, ID, text reference, address or short link")]
         file: String,
+        #[arg(
+            long,
+            value_name = "N",
+            value_parser = parse_positive_version,
+            help = "Version to download (defaults to the latest)"
+        )]
+        version: Option<i64>,
         #[arg(long, default_value = ".", help = "Existing destination directory")]
         to: PathBuf,
         #[arg(long, help = "Replace an existing file of the same name")]
@@ -876,10 +884,8 @@ pub(crate) enum PinKind {
 }
 
 fn parse_positive_version(text: &str) -> Result<i64, String> {
-    text.parse::<i64>()
-        .ok()
-        .filter(|number| *number > 0)
-        .ok_or_else(|| "File version must be a positive integer.".to_owned())
+    parse_file_version(text)
+        .ok_or_else(|| "Choose a positive file version up to 9223372036854775807.".to_owned())
 }
 
 #[derive(Clone, Debug, Subcommand)]

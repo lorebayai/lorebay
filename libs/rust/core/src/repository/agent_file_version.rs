@@ -5,7 +5,7 @@ use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select,
+    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -20,6 +20,20 @@ use crate::entity::{
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentFileVersionRepository<'a, C> {
     pub connection: &'a C,
+}
+
+#[derive(Debug, FromQueryResult)]
+pub(crate) struct FileVersionHistoryRow {
+    pub id: Uuid,
+    pub version_number: i64,
+    pub tombstone: Option<String>,
+    pub agent_id: Option<Uuid>,
+    pub person_id: Option<Uuid>,
+    pub completed_at: Option<DateTime<FixedOffset>>,
+    pub size: Option<i64>,
+    pub content_hash: Option<String>,
+    pub scanned: Option<bool>,
+    pub state: Option<String>,
 }
 
 impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
@@ -48,6 +62,33 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .filter(Column::FileId.eq(file))
             .filter(Column::VersionNumber.eq(number))
             .one(self.connection)
+            .await
+    }
+
+    pub async fn history(
+        &self,
+        file: Uuid,
+        latest: i64,
+    ) -> Result<Vec<FileVersionHistoryRow>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([
+                Column::Id,
+                Column::VersionNumber,
+                Column::Tombstone,
+                Column::AgentId,
+                Column::PersonId,
+                Column::CompletedAt,
+                Column::Size,
+                Column::ContentHash,
+                Column::Scanned,
+                Column::State,
+            ])
+            .filter(Column::FileId.eq(file))
+            .filter(Column::VersionNumber.lte(latest))
+            .order_by_desc(Column::VersionNumber)
+            .into_model::<FileVersionHistoryRow>()
+            .all(self.connection)
             .await
     }
 

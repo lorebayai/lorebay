@@ -2,12 +2,12 @@ import { host } from "@host";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { getFileContent } from "../../api/files";
+import { fileVersionSelector } from "../../api/files";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { routePath } from "../../routes";
 import { addressHeader, webAddress } from "../../server/address";
-import { stream, WebApiError } from "../../server/caller";
+import { WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { freshChallengeCookie } from "../../server/fresh-challenge";
 import {
@@ -16,19 +16,15 @@ import {
   signInAddress,
 } from "../../server/session";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
+import { isDeletedVersion, streamFileContent } from "./file-content";
 
 const querySchema = z
   .object({
     namespace: liveSlug,
     space: liveSlug,
+    v: fileVersionSelector.optional(),
   })
   .strict();
-
-const copiedHeaders = [
-  "content-type",
-  "content-length",
-  "content-disposition",
-] as const;
 
 export async function GET(
   request: Request,
@@ -37,7 +33,7 @@ export async function GET(
   const url = new URL(request.url);
   const address =
     request.headers.get(addressHeader) ?? `${url.pathname}${url.search}`;
-  let target: { version: string; namespace: string; space: string } | undefined;
+  let target: (z.output<typeof querySchema> & { version: string }) | undefined;
 
   try {
     if (!(await getViewer())) {
@@ -55,7 +51,8 @@ export async function GET(
       version === ".." ||
       /[/\\\p{Cc}]/u.test(version) ||
       search.getAll("namespace").length > 1 ||
-      search.getAll("space").length > 1
+      search.getAll("space").length > 1 ||
+      search.getAll("v").length > 1
     ) {
       return emptyResponse(400);
     }
@@ -63,35 +60,13 @@ export async function GET(
     const query = querySchema.safeParse(Object.fromEntries(search));
     if (!query.success) return emptyResponse(400);
 
-    target = {
-      version,
-      namespace: query.data.namespace,
-      space: query.data.space,
-    };
+    target = { version, ...query.data };
 
     if (!isReleased("space_pages", await readReleasedSurfaces())) {
       return emptyResponse(404);
     }
 
-    const upstream = await stream(
-      getFileContent,
-      {
-        namespace: target.namespace,
-        space: target.space,
-        file: target.version,
-      },
-      request,
-    );
-
-    const headers = new Headers();
-    for (const name of copiedHeaders) {
-      const value = upstream.headers.get(name);
-      if (value !== null) headers.set(name, value);
-    }
-    headers.set("Cache-Control", "private, no-store");
-    headers.set("X-Content-Type-Options", "nosniff");
-    headers.set("Content-Security-Policy", "sandbox");
-    return new Response(upstream.body, { status: upstream.status, headers });
+    return await streamFileContent({ ...query.data, file: version }, request);
   } catch (error) {
     const refusal = sessionRefusalAddress(host.bases, error, address);
     if (refusal) {
@@ -110,7 +85,7 @@ export async function GET(
       error.kind === "problem" &&
       (error.code === "not_found.generic" ||
         error.status === 403 ||
-        (error.status === 409 && error.code === "file.version_deleted"))
+        isDeletedVersion(error))
     ) {
       const redirectTarget = webAddress(
         host.bases,
@@ -120,6 +95,8 @@ export async function GET(
           path: target.version,
         }),
       );
+      if (target.v !== undefined)
+        redirectTarget.searchParams.set("v", target.v);
       return NextResponse.redirect(redirectTarget, {
         status: 303,
         headers: privateHeaders,

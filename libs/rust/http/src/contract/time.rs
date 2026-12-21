@@ -10,6 +10,11 @@ use utoipa::ToSchema;
 pub struct ApiTime(pub DateTime<Utc>);
 
 impl ApiTime {
+    pub fn from_millis(millis: i64) -> Option<Self> {
+        let time = Self(DateTime::from_timestamp_millis(millis)?);
+        time.validate().ok().map(|()| time)
+    }
+
     fn validate(self) -> Result<(), &'static str> {
         let time = self.0;
         if !(0..=9999).contains(&time.year()) {

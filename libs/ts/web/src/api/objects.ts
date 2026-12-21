@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { goalTerms } from "./decision-review";
 import type { Endpoint } from "./endpoint";
+import { erasedVersionSchema, fileVersionSelector } from "./files";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
 const space = z.object({ id: z.string(), slug: z.string() });
@@ -207,13 +208,16 @@ export const listFiles = {
 export const getFile = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
-  input: scope.extend({ file: z.string(), v: version }),
-  answer: file.extend({
-    title: z.string().optional(),
-    space: space.optional(),
-    task: taskRef.nullish(),
-    attached_to: attachment.nullish(),
-  }),
+  input: scope.extend({ file: z.string(), v: fileVersionSelector.optional() }),
+  answer: z.union([
+    erasedVersionSchema,
+    file.extend({
+      title: z.string().optional(),
+      space: space.optional(),
+      task: taskRef.nullish(),
+      attached_to: attachment.nullish(),
+    }),
+  ]),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
@@ -224,7 +228,7 @@ export const readFileContent = {
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
   input: scope.extend({
     file: z.string().min(1),
-    v: z.number().int().positive().optional(),
+    v: fileVersionSelector.optional(),
   }),
   answer: z.unknown(),
   surface: "web_api",

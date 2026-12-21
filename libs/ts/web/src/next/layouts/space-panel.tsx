@@ -1,7 +1,11 @@
 "use client";
 
 import { SidePanel } from "@lorebay/ui/side-panel";
-import { useRouter, useSelectedLayoutSegments } from "next/navigation";
+import {
+  useRouter,
+  useSearchParams,
+  useSelectedLayoutSegments,
+} from "next/navigation";
 import {
   createContext,
   Fragment,
@@ -75,6 +79,7 @@ export function SpacePanel({
   const parentActive = useContext(FileViewActivity);
   const segments = useSelectedLayoutSegments("panel");
   const active = interceptedRecord(segments);
+  const version = useSearchParams().get("v");
   const panelOpen = active !== undefined;
   const leaving = useRef(false);
   const [previous, setPrevious] = useState(active);
@@ -106,7 +111,11 @@ export function SpacePanel({
           leaving.current = true;
           router.back();
         }}
-        contentKey={active?.contentKey}
+        contentKey={
+          active?.key.startsWith("file:") && version
+            ? `${active.contentKey}?v=${version}`
+            : active?.contentKey
+        }
         onExpand={() => {
           // Only a document navigation draws an intercepted address as a full page.
           window.location.assign(

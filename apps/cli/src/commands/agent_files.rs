@@ -23,20 +23,28 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
     let AgentFileCommand::Download {
         space,
         file,
+        version,
         to,
         replace,
     } = command;
     let named = records::named(store, space.as_deref(), &file, RecordKind::File).await?;
-    let (space, file) = Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP)?;
+    let (space, file) = match (named.space.as_deref(), named.item.split_once('/')) {
+        (Some(space), Some((task, _))) if records::canonical_key(task, 'T').is_some() => {
+            (Space::resolve(store, space, FILE_GROUP)?, named.item)
+        }
+        _ => Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP)?,
+    };
     if !to.is_dir() {
         return Err(Failure::local(
             CLI_USAGE,
             "--to must name an existing directory.",
         ));
     }
-    let response = Http::new()?
-        .content(&space.session, &space.path(&[FILES, &file, "content"])?)
-        .await?;
+    let mut path = space.path(&[FILES, &file, "content"])?;
+    if let Some(number) = version {
+        path.push_str(&format!("?v={number}"));
+    }
+    let response = Http::new()?.content(&space.session, &path).await?;
     let filename = response
         .headers()
         .get(CONTENT_DISPOSITION)
@@ -134,7 +142,7 @@ pub(super) fn file_error(error: io::Error) -> Failure {
 
 const FILES: &str = "files";
 
-const FILE_FIELDS: [(&str, &str); 7] = [
+const FILE_FIELDS: [(&str, &str); 10] = [
     ("Key", "key"),
     ("Name", "name"),
     ("Title", "title"),
@@ -142,6 +150,9 @@ const FILE_FIELDS: [(&str, &str); 7] = [
     ("Summary", "summary"),
     ("Size", "size"),
     ("Agent name", "agent_name"),
+    ("Version", "version"),
+    ("State", "state"),
+    ("Hash", "hash"),
 ];
 
 const LINK_FIELDS: [(&str, &str); 4] = [
@@ -154,6 +165,13 @@ const LINK_FIELDS: [(&str, &str); 4] = [
 fn file_output(body: Value) -> Outcome {
     if body["link"].is_object() {
         return link_output(body);
+    }
+    if let Some(tombstone) = body["tombstone"].as_str() {
+        let values = vec![
+            Field::SingleLine("Version", display_field(&body, "number")),
+            Field::SingleLine("Tombstone", tombstone.to_owned()),
+        ];
+        return Outcome::new(body, Fields::builder().values(values).build());
     }
     let mut values: Vec<_> = FILE_FIELDS
         .into_iter()
@@ -173,6 +191,29 @@ fn file_output(body: Value) -> Outcome {
     ));
     if body["scanned"] == Value::Bool(false) {
         values.push(Field::SingleLine("Scan", "Not scanned for secrets".into()));
+    }
+    if let Some(versions) = body["versions"].as_array() {
+        let versions = versions
+            .iter()
+            .map(|version| {
+                let status = version["tombstone"]
+                    .as_str()
+                    .or_else(|| version["state"].as_str())
+                    .unwrap_or_default();
+                format!("v{} · {status}", version["number"])
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        values.push(Field::Multiline("Versions", versions));
+    }
+    if let Some(count) = body["hidden_runs"].as_u64().filter(|count| *count > 0) {
+        values.push(Field::SingleLine(
+            "Hidden text",
+            format!("{count} left out"),
+        ));
+    }
+    if let Some(cut) = body["text_cut"].as_str() {
+        values.push(Field::SingleLine("Text preview", cut.to_owned()));
     }
     values.push(Field::Multiline("Text", display_field(&body, "text")));
     Outcome::new(body, Fields::builder().values(values).build())

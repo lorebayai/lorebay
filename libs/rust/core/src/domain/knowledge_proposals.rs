@@ -1227,7 +1227,7 @@ fn wire_time_dt(time: DateTimeWithTimeZone) -> DateTime<Utc> {
     time.with_timezone(&Utc)
 }
 
-fn vendor_from_mark(mark: &AgentVendorMark) -> KnowledgeProposalVendor {
+pub(super) fn vendor_from_mark(mark: &AgentVendorMark) -> KnowledgeProposalVendor {
     let code = mark
         .strength
         .filter(|strength| {

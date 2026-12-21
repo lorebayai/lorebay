@@ -17,7 +17,7 @@ import { readTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readSpace } from "../../server/space";
-import { duplicateStoredFileNames } from "./files-data";
+import { duplicateStoredFileNames, fileVersionHref } from "./files-data";
 import { readKnowledgeBatch } from "./knowledge-batch";
 import { deliverableFiles } from "./task-projection";
 
@@ -348,7 +348,12 @@ function servedResultReview(
   } = task;
   const result = task.result;
   if (!agentId || !agentName || !result || task.result_version <= 0) return;
-  const files = deliverableFiles(result.deliverables, task.files, task, {
+  const fileHref = (path: string, version?: number) =>
+    fileVersionHref(
+      routePath("file", { namespace, space: task.space.slug, path }),
+      version,
+    );
+  const files = deliverableFiles(result.deliverables, task, {
     duplicateNames: duplicateStoredFileNames(
       task.files.map((file) =>
         "link" in file
@@ -356,20 +361,12 @@ function servedResultReview(
           : { name: `${task.key}/${file.file_name}` },
       ),
     ),
-    fileHref: (path) =>
-      routePath("file", { namespace, space: task.space.slug, path }),
+    fileHref,
   });
   const deliverables = files.flatMap((file, index) => {
     const item = result.deliverables[index];
     if (!item) return [];
-    const shortLink = file.tombstone
-      ? undefined
-      : (file.href ??
-        routePath("file", {
-          namespace,
-          space: task.space.slug,
-          path: item.key,
-        }));
+    const shortLink = file.href ?? (file.url ? fileHref(item.key) : undefined);
     return [
       {
         id: file.id,
@@ -448,6 +445,7 @@ export async function readInboxReview(
     if (
       task.task_id !== target.id ||
       task.space.id !== space.id ||
+      task.state !== "done" ||
       task.result_version !== words.version
     )
       throw new WebApiError(

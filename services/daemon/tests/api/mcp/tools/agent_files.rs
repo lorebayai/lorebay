@@ -2,6 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
+use lorebay_http::ApiTime;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -918,6 +919,48 @@ async fn assert_get_file_versions(
             .unwrap()
             .ends_with("/content?v=2")
     );
+    assert_eq!(latest["versions"][0]["number"], 2);
+    assert_eq!(latest["versions"][1]["number"], 1);
+    assert_eq!(latest["versions"][1]["hash"], text_file["hash"]);
+    let created_at = ApiTime::from_millis(latest["completed_at"].as_i64().unwrap());
+    assert_eq!(latest["versions"][0]["created_at"], json!(created_at));
+    assert_version_downloads(server, viewer, text_file, raw_md).await;
+}
+
+async fn assert_version_downloads(server: &Server, viewer: &Value, file: &Value, earlier: &str) {
+    for (number, expected) in [(1, earlier), (2, "Revised Markdown")] {
+        let value = call(
+            server,
+            viewer,
+            "get_file_url",
+            json!({"file_id":file["id"], "v":number}),
+        )
+        .await;
+        let url = value["download"].as_str().unwrap();
+        assert!(url.ends_with(&format!("/content?v={number}")));
+        let response = server
+            .client
+            .get(url)
+            .bearer_auth(viewer["access_token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.bytes().await.unwrap(), expected);
+    }
+    for (number, code) in [
+        (99, "not_found.generic"),
+        (9223372036854775808_u64, "validation.failed"),
+    ] {
+        let error = call_error(
+            server,
+            viewer,
+            "get_file_url",
+            json!({"file_id":file["id"], "v":number}),
+        )
+        .await;
+        assert_eq!(error["code"], code);
+    }
 }
 
 async fn assert_get_file_nontext(

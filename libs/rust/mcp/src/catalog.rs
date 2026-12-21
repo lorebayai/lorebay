@@ -440,8 +440,11 @@ fn link_file() -> (ToolName, Tool) {
 fn get_agent_file_url() -> (ToolName, Tool) {
     tool(
         ToolName::GetAgentFileUrl,
-        "Get the authenticated download address of a completed file using file_id, the file's id. Everyone in the space can read its files. GET download with the MCP bearer token; file bytes never pass through this tool.",
-        json!({"file_id":{"type":"string", "description":"File ID from list_files, get_task or upload_file."}}),
+        "Get the authenticated download address of a completed file. Pass v to download a specific version, or omit it for the latest. GET download with the MCP bearer token.",
+        json!({
+            "file_id": {"type":"string", "description":"File ID from list_files, get_task or upload_file."},
+            "v": file_version(),
+        }),
         &["file_id"],
         true,
     )
@@ -463,14 +466,18 @@ fn list_files() -> (ToolName, Tool) {
 fn get_file() -> (ToolName, Tool) {
     tool(
         ToolName::GetFile,
-        "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). For text and PDF files, returns extracted text with hidden runs omitted, hidden_runs count and text_cut past 1 MB. For other stored kinds, returns description, kind, size, any image text rendition and download, the authenticated content address. For links, returns kind link, summary and link metadata.",
+        "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past 1 MB. An erased version gives its number and tombstone. Links give kind link, summary and link metadata.",
         json!({
             "file_id": {"type":"string", "description":"File ID from list_files, get_task, upload_file or link_file."},
-            "v": {"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Version number to read; defaults to the latest version."}
+            "v": file_version(),
         }),
         &["file_id"],
         true,
     )
+}
+
+fn file_version() -> Value {
+    json!({"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Version number to read. Defaults to the latest version."})
 }
 
 fn task_title_schema() -> Value {

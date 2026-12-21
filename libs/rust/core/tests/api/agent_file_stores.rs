@@ -8,9 +8,9 @@ use std::time::{Duration, SystemTime};
 use futures_util::TryStreamExt;
 use lorebay_core::AGENT_WRITE_WINDOW;
 use lorebay_core::{
-    AgentFile, AgentFileError, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary,
-    AgentFileText, AgentFileTextError, ByteRange, CallTarget, Caller, Comment, CommentError,
-    CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams,
+    AgentFile, AgentFileError, AgentFileName, AgentFileRead, AgentFileRole, AgentFileStore,
+    AgentFileSummary, AgentFileText, AgentFileTextError, ByteRange, CallTarget, Caller, Comment,
+    CommentError, CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileStreams,
     FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFile,
     NewAgentFileLink, NewAgentFileStore, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions,
     ResultDeliverable, STORE_SIZE_LIMIT, Space, SpaceFileFilters, StartedAgentFile, StorePart,
@@ -123,9 +123,7 @@ async fn upload_streams_sealed_parts_and_commits() {
         assert_eq!(fixture.read(&task).await.files[0].id, file.file_id);
         assert_eq!(fixture.read(&task).await.files[0].scanned, Some(false));
         assert_repeat_read(store, &task, &file).await;
-        assert_space_file_record(fixture, &task, &file)
-            .await
-            .unwrap();
+        assert_space_file_record(store, &task, &file).await.unwrap();
         let saved = assert_saved_bytes(store, &file, &input).await;
         assert_empty_store(store, &state, &task, &saved).await;
         assert_reversed_file_versions(store, &state, &task, &entitlements).await;
@@ -882,6 +880,42 @@ async fn assert_reversed_file_versions(
         (first.id.parse().unwrap(), Some(5)),
     ]));
     assert_version_comments(store, &second).await;
+    assert_version_history(store, state, &first.file_id).await;
+}
+
+async fn assert_version_history(store: &StoreFixture, state: &LibraryState, file: &str) {
+    let read = |version| {
+        read_space_file(
+            state,
+            &store.streams,
+            &store.fixture.person,
+            FileAt { space: SPACE, file },
+            version,
+        )
+    };
+    let latest = serde_json::to_value(read(None).await.unwrap()).unwrap();
+    assert_eq!(latest["text"], "first");
+    let versions = latest["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0]["number"], 2);
+    assert_eq!(versions[0]["hash"], latest["hash"]);
+    assert_eq!(versions[0]["created_at"], latest["completed_at"]);
+    assert_eq!(versions[0]["author"]["id"], latest["agent_id"]);
+    assert_eq!(
+        versions[0]["author"]["for"]["id"],
+        store.fixture.person.person_id()
+    );
+    assert_eq!(versions[0]["state"], "draft");
+    assert_eq!(versions[0]["scanned"], true);
+    assert_eq!(
+        versions[1],
+        serde_json::to_value(read(Some(1)).await.unwrap()).unwrap()
+    );
+    assert_eq!(
+        versions[1],
+        serde_json::json!({"number": 1, "tombstone": "File version deleted."})
+    );
+    assert!(matches!(read(Some(3)).await, Err(AgentFileError::NotFound)));
 }
 
 async fn assert_version_comments(store: &StoreFixture, first_version: &AgentFileStore) {
@@ -1684,16 +1718,26 @@ async fn assert_supporting_tombstone(
     ));
 }
 
+async fn read_store_file(
+    store: &StoreFixture,
+    state: &LibraryState,
+    file: &str,
+) -> Result<AgentFileRead, AgentFileError> {
+    read_space_file(
+        state,
+        &store.streams,
+        &store.fixture.person,
+        FileAt { space: SPACE, file },
+        None,
+    )
+    .await
+}
+
 async fn erased_detail(store: &StoreFixture, file: &AgentFileStore) -> serde_json::Value {
     serde_json::to_value(
-        read_space_file(
-            &store.fixture.state,
-            &store.fixture.person,
-            SPACE,
-            &file.file_id,
-        )
-        .await
-        .unwrap(),
+        read_store_file(store, &store.fixture.state, &file.file_id)
+            .await
+            .unwrap(),
     )
     .unwrap()
 }
@@ -2007,10 +2051,11 @@ fn assert_delete_records(
 }
 
 async fn assert_space_file_record(
-    fixture: &Fixture,
+    store_fixture: &StoreFixture,
     task: &CreatedTask,
     store: &AgentFileStore,
 ) -> anyhow::Result<()> {
+    let fixture = &store_fixture.fixture;
     assert!(matches!(
         list_space_files(
             &fixture.state,
@@ -2025,8 +2070,8 @@ async fn assert_space_file_record(
         .await,
         Err(AgentFileError::InvalidFilter("name"))
     ));
-    let detail =
-        live(read_space_file(&fixture.state, &fixture.person, SPACE, &store.file_id).await?);
+    let read = read_store_file(store_fixture, &fixture.state, &store.file_id).await?;
+    let detail = live(read.detail);
     assert_eq!(detail.file.file.id, store.file_id);
     assert_eq!(
         detail.task.as_ref().map(|task| task.task_id.as_str()),
@@ -2044,7 +2089,7 @@ async fn assert_space_file_record(
     assert_eq!(page.items[0].files.len(), 1);
     assert_eq!(page.items[0].files[0].file.id, store.file_id);
     assert_eq!(page.items[0].task.key, task.key);
-    let other = assert_file_read_policy(fixture, &store.file_id, &detail.space.id).await?;
+    let other = assert_file_read_policy(store_fixture, &store.file_id, &detail.space.id).await?;
     let state = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseRead {
             operation: "list_files",
@@ -2069,10 +2114,11 @@ async fn assert_space_file_record(
 }
 
 async fn assert_file_read_policy(
-    fixture: &Fixture,
+    store: &StoreFixture,
     file_id: &str,
     space_id: &str,
 ) -> anyhow::Result<Space> {
+    let fixture = &store.fixture;
     let other = create_space_as_owner(
         &fixture.state,
         &fixture.person,
@@ -2099,9 +2145,9 @@ async fn assert_file_read_policy(
                 .await
                 .map(|page| page.items[0].files[0].file.id.clone())
             } else {
-                read_space_file(&state, &fixture.person, SPACE, file_id)
+                read_store_file(store, &state, file_id)
                     .await
-                    .map(|detail| live(detail).file.file.id)
+                    .map(|read| live(read.detail).file.file.id)
             };
             if refused_space == space_id {
                 let Some(AgentFileError::Caller(error)) = result.err() else {
@@ -2232,9 +2278,10 @@ async fn upload_and_assert_scanned(
     assert_version_hash(&saved.agent_file, bytes);
     assert_eq!(
         live(
-            read_space_file(&fixture.state, &fixture.person, SPACE, &file.file_id)
+            read_store_file(store, &fixture.state, &file.file_id)
                 .await
                 .unwrap()
+                .detail
         )
         .file
         .file
@@ -2283,9 +2330,10 @@ async fn assert_historical_unscanned(store: &StoreFixture, task: &CreatedTask, f
         .unwrap();
     assert_eq!(
         live(
-            read_space_file(&fixture.state, &fixture.person, SPACE, file_id)
+            read_store_file(store, &fixture.state, file_id)
                 .await
                 .unwrap()
+                .detail
         )
         .file
         .file
@@ -2587,9 +2635,10 @@ async fn assert_link_core_reads(
     assert_eq!(task_page.items.len(), 1);
     assert_eq!(task_page.items[0].file.id, file.id);
     let detail = live(
-        read_space_file(state, &fixture.person, SPACE, &file.key)
+        read_store_file(store, state, &file.key)
             .await
-            .unwrap(),
+            .unwrap()
+            .detail,
     );
     assert_eq!(detail.file.kind, "link");
     assert_link_agent_read_and_refusals(store, state, fixture, file).await;
@@ -2664,7 +2713,7 @@ async fn assert_link_deletes_and_purge(
         .await
         .unwrap();
     assert_eq!(
-        read_space_file(state, &fixture.person, SPACE, &second.file.key)
+        read_store_file(store, state, &second.file.key)
             .await
             .unwrap_err()
             .code(),
@@ -3117,9 +3166,19 @@ async fn assert_archive_file_removal(
     let (state, owner) = (&fixture.state, &fixture.person);
     assert_eq!(
         live(
-            read_space_file(state, owner, SPACE, &file.key)
-                .await
-                .unwrap()
+            read_space_file(
+                state,
+                &store.streams,
+                owner,
+                FileAt {
+                    space: SPACE,
+                    file: &file.key
+                },
+                None
+            )
+            .await
+            .unwrap()
+            .detail
         )
         .space
         .state,

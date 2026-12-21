@@ -134,6 +134,7 @@ export interface FileViewProps extends SceneNavigation {
   link?: LinkCardRecord;
   mayReportLink?: boolean;
   showVersions?: boolean;
+  canCompare?: boolean;
   viewer: string;
   namespaceId?: string;
   allFilesHref?: string;
@@ -680,6 +681,7 @@ function FileRecordView({
   link: requestedLink,
   mayReportLink,
   showVersions = true,
+  canCompare = true,
   viewer,
   namespaceId,
   allFilesHref,
@@ -739,7 +741,9 @@ function FileRecordView({
   const [dismissedCommentLink, setDismissedCommentLink] = useState<string>();
   const at = files.findIndex(({ id }) => id === address.record);
   const file = files[at];
-  const versions = file?.versions.filter(({ deleted }) => !deleted) ?? [];
+  const versions =
+    file?.versions.filter(({ deleted, tombstone }) => !deleted && !tombstone) ??
+    [];
   const first =
     previews && address.compare
       ? versions.find(({ number }) => number === address.compare?.[0])
@@ -1193,7 +1197,7 @@ function FileRecordView({
             <h2>
               Versions <span>{file.versions.length}</span>
             </h2>
-            {previews && !comparing && versions.length >= 2 && (
+            {canCompare && previews && !comparing && versions.length >= 2 && (
               <Button
                 size={size}
                 variant="ghost"
@@ -1211,20 +1215,26 @@ function FileRecordView({
               <Row
                 key={version.number}
                 leading={null}
+                href={routeHref(version.href, "file")}
                 title={
                   version.deleted
                     ? `File v${String(version.number)} deleted`
-                    : `File v${String(version.number)}${version.result ? ` · in result ${String(version.result)}, ${version.verdict ?? ""}` : ""}`
+                    : `File v${String(version.number)}${version.result ? ` · in result ${String(version.result)}, ${version.verdict ?? ""}` : version.state ? ` · ${version.state}` : ""}`
                 }
                 reason={
                   <span className={css.versionFacts}>
-                    {version.deleted ? (
+                    {version.tombstone ? (
+                      <span>{version.tombstone}</span>
+                    ) : version.deleted ? (
                       <span>{tombstoneWords(version.deleted)}</span>
                     ) : (
                       <>
                         <Author actor={version.author} />
                         <span>{keepTogether(version.date)}</span>
                         <span>{keepTogether(version.size)}</span>
+                        {version.scanned === false && (
+                          <span>Not scanned for secrets</span>
+                        )}
                         {version.restoredFrom && (
                           <span>Restored from v{version.restoredFrom}</span>
                         )}
@@ -1232,7 +1242,7 @@ function FileRecordView({
                     )}
                   </span>
                 }
-                selected={!comparing && address.version === version.number}
+                selected={!comparing && copy.number === version.number}
                 onOpen={() => {
                   change({ record: file.id, version: version.number });
                 }}
@@ -1751,6 +1761,9 @@ function FileRecordView({
                     tone={copy.verdict === "to review" ? "attention" : "quiet"}
                   />
                 )}
+                {showVersions && !comparing && copy.state && (
+                  <Dot word={copy.state} />
+                )}
                 {scanNotice}
                 {showLegend && (
                   <span
@@ -1887,6 +1900,15 @@ function FileRecordView({
       )}
       <div className={css.layout}>
         <div className={css.previewColumn}>
+          {opening &&
+            file.text !== undefined &&
+            (Boolean(file.hiddenRuns) || file.textCut) && (
+              <Notice>
+                {Boolean(file.hiddenRuns) &&
+                  `${String(file.hiddenRuns)} hidden ${file.hiddenRuns === 1 ? "run" : "runs"} left out. `}
+                {file.textCut}
+              </Notice>
+            )}
           <section className={css.preview} aria-label="File preview">
             {preview}
           </section>
@@ -1903,12 +1925,12 @@ function FileRecordView({
                       <span>correcting {original.name}</span>
                     )}
                   </>
-                ) : original.agent || original.harness ? (
-                  <Agent {...original} small label prefix="Description by" />
+                ) : copy.author.agent || copy.author.harness ? (
+                  <Agent {...copy.author} small label prefix="Description by" />
                 ) : (
                   <>
-                    <Face size="sm" name={original.name} />
-                    <span>Description by {original.name}</span>
+                    <Face size="sm" name={copy.author.name} />
+                    <span>Description by {copy.author.name}</span>
                   </>
                 )}
               </div>

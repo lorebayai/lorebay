@@ -120,7 +120,7 @@ impl FileVersionState {
         }
     }
 
-    fn from_db(state: &str) -> Result<Self, DbErr> {
+    pub(super) fn from_db(state: &str) -> Result<Self, DbErr> {
         match state {
             "draft" => Ok(Self::Draft),
             "final" => Ok(Self::Final),

@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 
 import type { GoalConfirmation } from "../../api/goal-confirmation";
 import {
@@ -87,6 +88,7 @@ import {
   type SettledProposals,
 } from "./inbox-projection";
 import { networkResult } from "./network-result";
+import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
 const noHold = new Set<string>();
@@ -628,12 +630,36 @@ export function InboxClient({
       ? (localClock ?? deadlineOf(activeClock, focus?.receivedAt))
       : localClock;
 
-  const rerunFocus = () => {
+  const clearFocus = () => {
     focusSequence.current++;
     setFocus(undefined);
     setFocusError(undefined);
+  };
+  const rerunFocus = () => {
+    clearFocus();
     setFocusAttempt((before) => before + 1);
   };
+
+  const hasResultReview =
+    !!selected &&
+    "row" in selected &&
+    !!selected.row.words &&
+    "headline" in selected.row.words;
+  const hideReview = useEffectEvent(clearFocus);
+  const resumeReview = useEffectEvent(rerunFocus);
+  useLayoutEffect(() => {
+    if (!hasResultReview) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Restored Activity state must clear before paint.
+    hideReview();
+    return watchReadReturn(
+      () => {
+        flushSync(hideReview);
+      },
+      () => {
+        flushSync(resumeReview);
+      },
+    );
+  }, [hasResultReview]);
 
   const refreshAtDeadline = useEffectEvent(() => {
     if (!latest.current.matches) return;

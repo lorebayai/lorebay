@@ -1,11 +1,8 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
-use std::time::Duration;
-
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::{sleep, timeout};
 
 use api_helpers::{
     Server, TEST_PASSWORD, assert_problem, authorize_for, call, create_space, decode_claims, login,
@@ -515,18 +512,11 @@ async fn cancel_task_requires_abandonment_and_confirmation_for_admin() {
         json!({"task_id":returned["task_id"]}),
     )
     .await;
-    super::helpers::expire_claim(&server, &returned, Duration::from_secs(86_460)).await;
-    timeout(Duration::from_secs(35), async {
-        loop {
-            if read(&server, &person, returned["key"].as_str().unwrap()).await["state"] == "planned"
-            {
-                break;
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    super::helpers::seed_lapsed_return(&server, &returned).await;
+    assert_eq!(
+        read(&server, &person, returned["key"].as_str().unwrap()).await["state"],
+        "planned"
+    );
     let path = format!("{}/{}", tasks_path(), returned["task_id"].as_str().unwrap());
     assert_problem(
         idempotency::send(

@@ -127,18 +127,25 @@ export function spaceFileHref(
     "namespace" | "spaceId" | "spaceSlug" | "navigation"
   >,
   path: string,
+  version?: number,
 ): string | undefined {
+  const href = basedRouteHref(base, "file", {
+    namespace: scene.namespace,
+    space: scene.spaceSlug,
+    path,
+  });
+  if (!href) return undefined;
   return allowedRouteHref(
     base,
     scene.navigation,
-    basedRouteHref(base, "file", {
-      namespace: scene.namespace,
-      space: scene.spaceSlug,
-      path,
-    }),
+    fileVersionHref(href, version),
     "file",
     { spaceId: scene.spaceId },
   );
+}
+
+export function fileVersionHref(href: string, version?: number): string {
+  return version === undefined ? href : `${href}?v=${String(version)}`;
 }
 
 export function calendarDayInZone(iso: string, timeZone: string): string {
@@ -170,11 +177,13 @@ export function spaceFileDownloadHref(
   base: string,
   scene: Pick<SceneNavigation, "namespace" | "spaceSlug">,
   fileId: string,
+  version?: number,
 ): string {
   const params = new URLSearchParams({
     namespace: scene.namespace,
     space: scene.spaceSlug,
   });
+  if (version !== undefined) params.set("v", String(version));
   return `${base.replace(/\/+$/u, "")}/web/downloads/${encodeURIComponent(fileId)}?${params.toString()}`;
 }
 
@@ -198,10 +207,7 @@ export function taskDeliveryFromRecord(
   task: Pick<
     TaskSummary,
     "state" | "group" | "review" | "review_request" | "state_changed_at"
-  > & {
-    readonly result?: TaskDetail["result"];
-    readonly ended_at?: string | null;
-  },
+  > & { readonly ended_at?: string | null },
 ): TaskDelivery | undefined {
   const deliveredAt = task.ended_at ?? task.state_changed_at;
   if (task.group === "to_review") {
@@ -220,7 +226,7 @@ export function taskDeliveryFromRecord(
   if (task.review === "declined") {
     return { review: "declined", deliveredAt: task.state_changed_at };
   }
-  if (task.state === "done" || task.result != null) {
+  if (task.state === "done") {
     return { review: "delivered", deliveredAt };
   }
   return undefined;
@@ -285,25 +291,40 @@ export function spaceFileTargetPath(
     : file.name;
 }
 
-/** Picks a group's primary stored file and route destination for Latest results, if visible. */
-export function selectLatestFileTarget(
-  base: string,
-  scene: Pick<
-    SceneNavigation,
-    "namespace" | "spaceId" | "spaceSlug" | "navigation"
-  >,
-  group: FileGroup,
-): { file: SpaceFileSummary; href: string } | undefined {
-  const file =
-    group.files.find((entry) => !entry.link && entry.role === "requested") ??
-    group.files.find((entry) => !entry.link);
-  if (!file) return undefined;
-  const href = spaceFileHref(
-    base,
-    scene,
-    spaceFileTargetPath(file, duplicateStoredFileNames(group.files)),
+export type LatestDelivery = TaskDelivery & {
+  task: FileGroup["task"];
+  file: Pick<
+    SpaceFileSummary,
+    "id" | "key" | "title" | "size" | "agent_name"
+  > & {
+    kind: string;
+    version: number;
+  };
+};
+
+export function latestDelivery(task: TaskDetail): LatestDelivery | undefined {
+  const saved = task.results?.items.find(({ version }) => version > 0);
+  if (!saved) return;
+  const delivery =
+    taskDeliveryFromRecord(task) ??
+    ({
+      review: "delivered",
+      deliveredAt: saved.created_at,
+    } as const);
+  const file = saved.result.deliverables.find(
+    (item) =>
+      "id" in item &&
+      item.role === "requested" &&
+      !item.link &&
+      item.version !== undefined,
   );
-  return href ? { file, href } : undefined;
+  if (!file || !("id" in file) || file.version === undefined) return;
+  const { id, key, title, size, kind, agent_name, version } = file;
+  return {
+    ...delivery,
+    task: { task_id: task.task_id, key: task.key, title: task.title },
+    file: { id, key, title, size, kind, agent_name, version },
+  };
 }
 
 export function countFileItems(

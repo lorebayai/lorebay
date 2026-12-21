@@ -55,7 +55,6 @@ function Group({
   group,
   files,
   phone,
-  version,
   sceneWord,
   openable,
   onOpen,
@@ -63,7 +62,6 @@ function Group({
   group: (typeof groups)[number];
   files: readonly FileRecord[];
   phone: boolean;
-  version?: number;
   sceneWord: string;
   openable: (file: FileRecord) => boolean;
   onOpen: (file: FileRecord) => void;
@@ -71,7 +69,10 @@ function Group({
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
   if (!files.length) return null;
-  const groupVersion = group.id === "review" ? version : undefined;
+  const firstVersion = files[0]?.version;
+  const groupVersion = files.every(({ version }) => version === firstVersion)
+    ? firstVersion
+    : undefined;
   const fold = group.id === "support";
   const visible = fold && !expanded ? files.slice(0, 5) : files;
   const canExpand = fold && files.length > 5;
@@ -168,7 +169,6 @@ export interface FilesTabProps {
   onCloseFile: () => void;
   onNavigate?: (href: string) => void;
   phone: boolean;
-  version?: number;
   sceneWord: string;
 }
 
@@ -182,7 +182,6 @@ export function FilesTab({
   onCloseFile,
   onNavigate,
   phone,
-  version,
   sceneWord,
 }: FilesTabProps) {
   const surface = useRef<HTMLDivElement>(null);
@@ -245,7 +244,6 @@ export function FilesTab({
       {file && (
         <FileCard
           file={file}
-          version={version}
           phone={phone}
           onPrevious={() => {
             shift(-1);
@@ -274,7 +272,6 @@ export function FilesTab({
                   (candidate) => candidate.group === group.id,
                 )}
                 phone={phone}
-                version={version}
                 sceneWord={sceneWord}
                 openable={openable}
                 onOpen={(next) => {

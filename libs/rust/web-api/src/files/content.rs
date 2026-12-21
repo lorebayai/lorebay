@@ -4,20 +4,13 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{ByteRange, FileContentRead, read_agent_file_content};
 use lorebay_problem::ProblemDocument;
-use serde::Deserialize;
 
 use super::headers::download_headers;
+use super::records::FileReadQuery;
 use super::upload::FilePath;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::problems::ApiProblem;
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ContentQuery {
-    #[serde(default)]
-    v: Option<u64>,
-}
 
 #[utoipa::path(
     get,
@@ -27,7 +20,7 @@ pub(super) struct ContentQuery {
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("file" = String, Path, description = "The file's key or ID"),
+        ("file" = String, Path, description = "The file's key, ID or task key and filename in one segment"),
         ("v" = Option<u64>, Query, description = "The version to read; the latest where none is given."),
         ("Range" = Option<String>, Header, nullable = false, description = "One byte range, such as bytes=0-99, bytes=100-, or bytes=-100. An invalid, multiple, or unsatisfiable range returns the whole file."),
     ),
@@ -75,7 +68,7 @@ pub(super) async fn content<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<FilePath>,
-    ApiQuery(query): ApiQuery<ContentQuery>,
+    ApiQuery(query): ApiQuery<FileReadQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiProblem> {
     let file = read_agent_file_content(
@@ -86,9 +79,7 @@ pub(super) async fn content<S: WebApiState>(
             space: &path.space,
             key: &path.file,
             range: range(&headers),
-            version: query
-                .v
-                .map(|number| i64::try_from(number).unwrap_or_default()),
+            version: query.version(),
         },
     )
     .await?;

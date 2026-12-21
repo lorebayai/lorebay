@@ -4,6 +4,21 @@ import { endpoint } from "./endpoint";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
 
+export const fileVersionSelector = z
+  .string()
+  .refine(
+    (value) =>
+      /^[1-9][0-9]{0,18}$/u.test(value) &&
+      BigInt(value) <= 9223372036854775807n,
+  );
+
+export function fileVersionParam(query: Pick<URLSearchParams, "getAll">) {
+  const [value, extra] = query.getAll("v");
+  return extra !== undefined
+    ? null
+    : fileVersionSelector.optional().safeParse(value);
+}
+
 export const spaceFileKinds = [
   "image",
   "svg",
@@ -90,18 +105,49 @@ const spaceIdentitySchema = z.object({
   name: z.string(),
 });
 
+export const erasedVersionSchema = z.object({
+  number: z.number().int().positive(),
+  tombstone: z.string(),
+});
+
+const fileVersionSchema = z.union([
+  erasedVersionSchema,
+  z.object({
+    id: z.string(),
+    number: z.number().int().positive(),
+    created_at: z.string(),
+    author: z.object({
+      kind: z.literal("agent"),
+      id: z.string(),
+      name: z.string(),
+      vendor: z
+        .object({ code: z.string().optional(), name: z.string() })
+        .optional(),
+      for: z.object({ id: z.string(), name: z.string() }),
+    }),
+    size: z.number().int().nonnegative(),
+    hash: z.string(),
+    scanned: z.boolean(),
+    state: z.enum(["draft", "final", "superseded"]),
+  }),
+]);
+
 const liveFileDetailSchema = spaceFileSummarySchema.extend({
   space: spaceIdentitySchema,
   task: fileTaskSchema.nullable(),
   attached_to: z.unknown().nullable(),
+  versions: z.array(fileVersionSchema).readonly(),
+  hidden_runs: z.number().int().nonnegative().optional(),
+  text_cut: z.string().optional(),
 });
 
 export const fileDetailSchema = z.union([
   liveFileDetailSchema,
-  z.object({ number: z.number().int().positive(), tombstone: z.string() }),
+  erasedVersionSchema,
 ]);
 
 export type FileDetail = z.output<typeof liveFileDetailSchema>;
+export type FileVersion = z.output<typeof fileVersionSchema>;
 
 export const listSpaceFiles = endpoint({
   method: "GET",
@@ -125,19 +171,9 @@ export const getSpaceFile = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
   input: scope.extend({
     file: z.string(),
+    v: fileVersionSelector.optional(),
   }),
   answer: fileDetailSchema,
-  surface: "web_api",
-  caller: "web_session",
-});
-
-export const getFileContent = endpoint({
-  method: "GET",
-  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
-  input: scope.extend({
-    file: z.string(),
-  }),
-  answer: z.never(),
   surface: "web_api",
   caller: "web_session",
 });

@@ -2,6 +2,7 @@
 
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
+import { Tag } from "@lorebay/ui/tag";
 import {
   Archive,
   AudioLines,
@@ -27,6 +28,7 @@ import {
   sceneRouteHref,
   type RouteNavigation,
 } from "../../shell/route-navigation";
+import { AddressStateView } from "../../shell/not-found/address-state-view";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
 import { ageText } from "../../views/spaces/requests/request";
@@ -43,7 +45,6 @@ import {
   duplicateStoredFileNames,
   fileBasename,
   filesSearchParams,
-  selectLatestFileTarget,
   spaceActor,
   spaceFileDownloadHref,
   spaceFileHref,
@@ -53,10 +54,12 @@ import {
   spaceFileRoleLabel,
   type FilesAnswer,
   type FilesQuery,
-  type TaskDelivery,
 } from "./files-data";
 import { useSpacePanelKept } from "../layouts/space-panel";
+import FilesLoading from "./files-loading";
+import type { readFiles } from "./files-read";
 import { canActInSpace, type TaskSpaceAccess } from "./task-projection";
+import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
 
 const noop = () => {};
@@ -181,9 +184,6 @@ export function FilesClient({
   reader,
   space,
   query,
-  first,
-  extraGroups = [],
-  deliveries = {},
   readAt,
   timeZone,
 }: {
@@ -197,9 +197,6 @@ export function FilesClient({
   reader: string;
   space: { name: string; role: TaskSpaceAccess["role"] };
   query: FilesQuery;
-  first: FilesAnswer;
-  extraGroups?: readonly FileGroup[];
-  deliveries?: Readonly<Record<string, TaskDelivery>>;
   readAt: number;
   timeZone: string;
 }) {
@@ -210,11 +207,26 @@ export function FilesClient({
     else router.push(href, { scroll: false });
   };
   const phone = usePhone();
-
-  const [stored, setWindow] = useState(() => initialWindow(first, readAt));
+  const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/files`);
+  url.search = new URLSearchParams({
+    namespace: scene.namespace,
+    space: scene.spaceSlug,
+    ...(query.task && { task: query.task }),
+    ...(query.name && { name: query.name }),
+    ...(!query.all && { latest: "1" }),
+  }).toString();
+  const first = useFreshRead(url.href, readAt, async (signal) => {
+    const response = await fetch(url, { signal, cache: "no-store" });
+    if (!response.ok) throw new Error("Couldn’t load files.");
+    return (await response.json()) as Awaited<ReturnType<typeof readFiles>>;
+  });
+  const [stored, setWindow] = useState<FilesWindow>();
   const pending = useRef<FilesAnswer | undefined>(undefined);
-  const current =
-    stored.source === first ? stored : initialWindow(first, readAt);
+  const current = first
+    ? stored?.source === first
+      ? stored
+      : initialWindow(first, first.readAt)
+    : undefined;
   if (current !== stored) setWindow(current);
 
   const [expanded, setExpanded] = useState<Readonly<Record<string, boolean>>>(
@@ -228,12 +240,24 @@ export function FilesClient({
     if (
       query.all &&
       search.trim() &&
+      current &&
       current.nextCursor !== null &&
       !current.paging
     ) {
       autoSearchDrain();
     }
-  }, [query.all, search, current.nextCursor, current.paging]);
+  }, [query.all, search, current]);
+  if (first === undefined) return <FilesLoading />;
+  if (!first || !current)
+    return (
+      <AddressStateView
+        state="error"
+        phone={phone}
+        onRetry={() => {
+          router.refresh();
+        }}
+      />
+    );
   const filesHref = spaceFilesHref(webBase, scene) ?? "";
   const spaceHref = sceneRouteHref(webBase, scene, "space");
 
@@ -256,29 +280,24 @@ export function FilesClient({
   }
 
   async function onMoreFiles() {
+    if (!current) return;
     const cursor = current.nextCursor;
     const { source } = current;
     if (!cursor || pending.current === source) return;
     pending.current = source;
     setWindow({ ...current, paging: "loading" });
 
-    const url = new URL(webBase.replace(/\/+$/u, "") + "/web/files");
-    const search = new URLSearchParams({
-      namespace: scene.namespace,
-      space: scene.spaceSlug,
-      cursor,
-    });
-    if (query.task) search.set("task", query.task);
-    if (query.name) search.set("name", query.name);
-    url.search = search.toString();
+    const pageUrl = new URL(url);
+    pageUrl.searchParams.delete("latest");
+    pageUrl.searchParams.set("cursor", cursor);
 
     try {
-      const response = await fetch(url);
+      const response = await fetch(pageUrl, { cache: "no-store" });
       if (!response.ok) throw new Error("Couldn’t load more files.");
       const page = listSpaceFiles.answer.parse(await response.json());
       const now = Date.now();
       setWindow((value) => {
-        if (value.source !== source) return value;
+        if (value?.source !== source) return value;
         return {
           ...value,
           groups: mergeGroups(value.groups, page.items),
@@ -290,27 +309,18 @@ export function FilesClient({
     } catch {
       const paging = navigator.onLine ? "failed" : "offline";
       setWindow((value) =>
-        value.source === source ? { ...value, paging } : value,
+        value?.source === source ? { ...value, paging } : value,
       );
     } finally {
       if (pending.current === source) pending.current = undefined;
     }
   }
 
-  const seenLatestTasks = new Set<string>();
-  const latestSource = [...first.items, ...extraGroups].filter((group) => {
-    if (seenLatestTasks.has(group.task.task_id)) return false;
-    seenLatestTasks.add(group.task.task_id);
-    return true;
-  });
-
-  const latestCards: LatestResult[] = latestSource
-    .flatMap((group) => {
-      const delivery = deliveries[group.task.task_id];
-      if (!delivery) return [];
-      const target = selectLatestFileTarget(webBase, scene, group);
-      if (!target) return [];
-      const { file: chosen, href } = target;
+  const latestCards: LatestResult[] = first.deliveries
+    .flatMap((delivery) => {
+      const { task, file: chosen } = delivery;
+      const href = spaceFileHref(webBase, scene, chosen.key, chosen.version);
+      if (!href) return [];
       const deliveredMs = deliveryTimeMs(delivery);
       const minutes = Math.max(
         0,
@@ -326,8 +336,8 @@ export function FilesClient({
           deliveredMs,
           card: {
             id: chosen.id,
-            taskKey: group.task.key,
-            title: group.task.title,
+            taskKey: task.key,
+            title: task.title,
             href,
             space: { id: scene.spaceId, name: space.name },
             goal: "",
@@ -343,7 +353,12 @@ export function FilesClient({
               preview: isImage
                 ? {
                     kind: "image" as const,
-                    src: spaceFileDownloadHref(webBase, scene, chosen.id),
+                    src: spaceFileDownloadHref(
+                      webBase,
+                      scene,
+                      chosen.id,
+                      chosen.version,
+                    ),
                   }
                 : {
                     kind: "kind" as const,
@@ -367,7 +382,11 @@ export function FilesClient({
     )
     .map(({ card }) => card);
 
-  const emptySpace = first.items.length === 0 && !query.task && !query.name;
+  const emptySpace =
+    first.items.length === 0 &&
+    latestCards.length === 0 &&
+    !query.task &&
+    !query.name;
   const prompt =
     canActInSpace(space) && spaceHref
       ? `Add a file to a task in ${space.name}: ${spaceHref}`
@@ -511,7 +530,12 @@ export function FilesClient({
             summary: countFileItems(files) || "0 files",
             rows: visible.map((file) => {
               const targetPath = spaceFileTargetPath(file, duplicateNames);
-              const href = spaceFileHref(webBase, scene, targetPath);
+              const href = spaceFileHref(
+                webBase,
+                scene,
+                targetPath,
+                file.version,
+              );
               const coverKind = file.link
                 ? ("link" as const)
                 : fileNameKind(file.title);
@@ -529,13 +553,26 @@ export function FilesClient({
               return {
                 id: file.id,
                 title: file.title,
-                description: detail,
+                description:
+                  file.version === undefined ? (
+                    detail
+                  ) : (
+                    <span>
+                      <Tag truncate={false}>{`v${String(file.version)}`}</Tag>{" "}
+                      {detail}
+                    </span>
+                  ),
                 cover: {
                   kind: coverKind,
                   image:
                     !file.link &&
                     (file.kind === "image" || coverKind === "image")
-                      ? spaceFileDownloadHref(webBase, scene, file.id)
+                      ? spaceFileDownloadHref(
+                          webBase,
+                          scene,
+                          file.id,
+                          file.version,
+                        )
                       : undefined,
                 },
                 mark: file.link
