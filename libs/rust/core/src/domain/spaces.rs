@@ -1534,9 +1534,9 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         MarkInboxRead, MarkUnusedAgentSignIn, MovePin, OkAgent, PassPersonRequest,
         ProposePersonalContext, RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile,
         RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveComment, RemoveMember,
-        RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetPersonalContext, StartTask,
-        SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        RemovePerson, RemovePin, RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest,
+        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetPersonalContext,
+        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         AddPin | MovePin | RemovePin => {

@@ -13,6 +13,7 @@ pub struct Model {
     pub scope_kind: String,
     #[sea_orm(primary_key, auto_increment = false)]
     pub scope_id: Uuid,
+    pub included_tombstone_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

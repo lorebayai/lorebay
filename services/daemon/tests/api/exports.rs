@@ -8,7 +8,10 @@ use lorebay_storage::{
 };
 use reqwest::{Method, RequestBuilder, StatusCode};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
-use sea_orm::{ConnectionTrait, DbBackend, TransactionSession, TransactionTrait, TryGetable};
+use sea_orm::{
+    ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionSession,
+    TransactionTrait, TryGetable,
+};
 use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
@@ -747,21 +750,39 @@ async fn create_export_includes_record_comments() {
         ("tasks", result_comments.as_slice()),
         ("files", from_ref(&file_comment)),
     ];
-    for (body, prefix) in [(json!({"space":SPACE}), ""), (json!({"org":true}), "team/")] {
-        let path = start_keyed_export(&server, &browser, body).await;
-        ready_export(&server, &owner, &path).await;
-        let bytes = browser_request(&server, &browser, Method::GET, &format!("{path}/content"))
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .bytes()
-            .await
-            .unwrap();
+    let space_export = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
+    let namespace_export = start_keyed_export(&server, &browser, json!({"org":true})).await;
+    for (path, prefix) in [(&space_export, ""), (&namespace_export, "team/")] {
+        ready_export(&server, &owner, path).await;
+        let bytes = download_export(&server, &browser, path).await;
         assert_export_comments(&bytes, prefix, &expected, &removed_mention);
     }
+
+    let removed = remove_comment_text(&server, &owner, &file_path, &file_comment).await;
+    for path in [&space_export, &namespace_export] {
+        assert_voided_export(&server, &browser, path, "Team").await;
+    }
+
+    let fresh = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
+    ready_export(&server, &owner, &fresh).await;
+    let bytes = download_export(&server, &browser, &fresh).await;
+    let mut expected = expected;
+    expected[2].1 = from_ref(&removed);
+    assert_export_comments(&bytes, "", &expected, &removed_mention);
     server.stop().await;
+}
+
+async fn download_export(server: &Server, browser: &Value, path: &str) -> Vec<u8> {
+    browser_request(server, browser, Method::GET, &format!("{path}/content"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap()
+        .to_vec()
 }
 
 async fn seed_result_comments(server: &Server, owner: &Value, path: &str) -> ([Value; 3], String) {
@@ -781,22 +802,24 @@ async fn seed_result_comments(server: &Server, owner: &Value, path: &str) -> ([V
         json!({"body":"Verified.","reply_to":original["number"]}),
     )
     .await;
-    let removed = record(
+    let removed = remove_comment_text(server, owner, path, &original).await;
+    let mention = original["mentions"][0]["id"].as_str().unwrap();
+    ([starter, removed, reply], format!("@{{person:{mention}}}"))
+}
+
+async fn remove_comment_text(server: &Server, owner: &Value, path: &str, comment: &Value) -> Value {
+    let mut removed = record(
         server,
         owner,
         (
             Method::DELETE,
-            &format!("{path}/{}/text", original["number"]),
+            &format!("{path}/{}/text", comment["number"]),
         ),
         json!({"confirm":true}),
         StatusCode::OK,
     )
     .await;
-    let mention = original["mentions"][0]["id"].as_str().unwrap();
-    (
-        [starter, removed["comment"].clone(), reply],
-        format!("@{{person:{mention}}}"),
-    )
+    removed["comment"].take()
 }
 
 async fn seed_comment_history(server: &Server, owner: &Value, knowledge: &Value) -> [Value; 2] {
@@ -1016,7 +1039,7 @@ async fn exports_refuse_deleted_link_in_task_result() {
 
     let db = server.open_database().await;
     let scopes = export_scopes(&db, export_id(&path)).await;
-    let tx = db.begin().await.unwrap();
+    let tx = begin_export_fixture_write(&db).await;
     stage_export_erasure(&tx, file, scopes).await;
     store_deleted_link_deliverable(&tx, file.id, address).await;
     let overlapping = if db.get_database_backend() == DbBackend::Postgres {
@@ -1084,7 +1107,6 @@ async fn store_deleted_link_deliverable(db: &impl ConnectionTrait, file: Uuid, a
             .value(Alias::new("file_id"), None::<Uuid>)
             .value(Alias::new("tombstone_line"), "Deleted by a member")
             .value(Alias::new("deleted_name"), address)
-            .value(Alias::new("deleted_role"), "link")
             .and_where(field("file_id").eq(file)),
     )
     .await
@@ -1193,7 +1215,7 @@ async fn exports_resume_revocation_after_a_committed_batch_and_purge_by_scope() 
         kind: ScopeKind::Record,
         id: Uuid::now_v7(),
     };
-    let tx = db.begin().await.unwrap();
+    let tx = begin_export_fixture_write(&db).await;
     seed_revocation_batch(&tx, id, scopes, comment).await;
     index_test_export(&tx, scopes.0, id, comment).await;
     let tombstone = stage_export_erasure(&tx, comment, scopes).await;
@@ -1278,7 +1300,7 @@ async fn check_export_catch_up(
     let late = start_keyed_export(server, browser, json!({"space":SPACE})).await;
     ready_export(server, owner, &late).await;
     let id = export_id(&late);
-    let tx = db.begin().await.unwrap();
+    let tx = begin_export_fixture_write(db).await;
     index_test_export(&tx, scopes.0, id, version).await;
     update_export(&tx, id, "caught_up_at", Expr::val(None::<DateTime<Utc>>)).await;
     tx.commit().await.unwrap();
@@ -1412,10 +1434,20 @@ async fn erase_export_source(
     scope: Scope,
     (tenant, space): (Uuid, Option<Uuid>),
 ) -> Uuid {
-    let tx = db.begin().await.unwrap();
+    let tx = begin_export_fixture_write(db).await;
     let tombstone = stage_export_erasure(&tx, scope, (tenant, space)).await;
     tx.commit().await.unwrap();
     tombstone
+}
+
+async fn begin_export_fixture_write<D: TransactionTrait>(db: &D) -> D::Transaction {
+    // SQLite cannot upgrade a read snapshot after a worker commits.
+    db.begin_with_options(TransactionOptions {
+        sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+        ..Default::default()
+    })
+    .await
+    .unwrap()
 }
 
 async fn stage_export_erasure(

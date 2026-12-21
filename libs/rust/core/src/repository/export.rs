@@ -16,6 +16,24 @@ use crate::entity::{
     export_contents as contents, export_revocation_position as position,
 };
 
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ExportContent {
+    pub scope_kind: ScopeKind,
+    pub scope_id: Uuid,
+    pub included_tombstone_id: Option<Uuid>,
+}
+
+impl From<(ScopeKind, Uuid)> for ExportContent {
+    fn from((scope_kind, scope_id): (ScopeKind, Uuid)) -> Self {
+        Self {
+            scope_kind,
+            scope_id,
+            included_tombstone_id: None,
+        }
+    }
+}
+
 #[derive(TypedBuilder)]
 pub(crate) struct ExportRepository<'a, C> {
     connection: &'a C,
@@ -132,13 +150,14 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
         &self,
         tenant_id: Uuid,
         export_id: Uuid,
-        scopes: &[(ScopeKind, Uuid)],
+        scopes: &[ExportContent],
     ) -> Result<(), DbErr> {
-        contents::Entity::insert_many(scopes.iter().map(|(kind, id)| contents::ActiveModel {
+        contents::Entity::insert_many(scopes.iter().map(|content| contents::ActiveModel {
             tenant_id: Set(tenant_id),
             export_id: Set(export_id),
-            scope_kind: Set(kind.as_str().to_owned()),
-            scope_id: Set(*id),
+            scope_kind: Set(content.scope_kind.as_str().to_owned()),
+            scope_id: Set(content.scope_id),
+            included_tombstone_id: Set(content.included_tombstone_id),
         }))
         .on_conflict(OnConflict::new().do_nothing().to_owned())
         .exec_without_returning(self.connection)
@@ -176,6 +195,7 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
             .filter(C::TenantId.eq(tenant))
             .filter(C::ScopeKind.eq(tombstone.scope.kind.as_str()))
             .filter(C::ScopeId.eq(tombstone.scope.id))
+            .filter(excludes_tombstone(Expr::val(tombstone.id)))
             .into_query();
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
@@ -361,8 +381,14 @@ pub(crate) fn contents_match(export_id: Expr, tombstone: &TombstoneCols) -> Expr
             .and_where(Expr::col((Contents, C::ExportId)).eq(export_id))
             .and_where(Expr::col((Contents, C::ScopeKind)).eq(tombstone.scope_kind.clone()))
             .and_where(Expr::col((Contents, C::ScopeId)).eq(tombstone.scope_id.clone()))
+            .and_where(excludes_tombstone(tombstone.id.clone()))
             .to_owned(),
     )
+}
+
+fn excludes_tombstone(tombstone_id: Expr) -> Expr {
+    let included = Expr::col((contents::Entity, contents::Column::IncludedTombstoneId));
+    included.clone().is_null().or(included.ne(tombstone_id))
 }
 
 fn passed(tombstone: &TombstoneCols) -> Expr {

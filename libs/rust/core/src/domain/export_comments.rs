@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::id::encode_task_id;
 use crate::entity::{space_comment, space_knowledge_version as knowledge_version};
-use crate::repository::{CommentRepository, PersonRepository, RESULT_BATCH};
+use crate::repository::{CommentRepository, ExportContent, PersonRepository, RESULT_BATCH};
 use crate::{CommentRecordKind, CommentState, PersonRef};
 
 pub(super) struct ExportCommentTarget {
@@ -45,6 +45,8 @@ struct ExportCommentVersion {
 #[derive(Serialize)]
 pub(super) struct ExportedComment {
     id: Uuid,
+    #[serde(skip)]
+    included_tombstone_id: Option<Uuid>,
     number: i64,
     thread: Option<i64>,
     record: ExportCommentRecord,
@@ -58,6 +60,24 @@ pub(super) struct ExportedComment {
     removed_by: Option<PersonRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     removed_at: Option<ApiTime>,
+}
+
+impl ExportedComment {
+    pub(super) fn contents(&self) -> impl Iterator<Item = ExportContent> {
+        let record = ExportContent::builder()
+            .scope_kind(ScopeKind::Record)
+            .scope_id(self.id)
+            .included_tombstone_id(self.included_tombstone_id)
+            .build();
+        [
+            Some(record),
+            self.version
+                .as_ref()
+                .map(|version| (ScopeKind::Version, version.id).into()),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 pub(super) async fn read_record_comments(
@@ -128,7 +148,7 @@ async fn read_kind<'a>(
         row.version_id
             .is_some_and(|id| versions.contains(&(row.record_id, id)))
     });
-    retain_visible(tx, tenant_id, space_id, kind, &mut rows).await?;
+    let removals = retain_visible(tx, tenant_id, space_id, kind, &mut rows).await?;
     let starters = thread_starters(&repo, tenant_id, space_id, kind, &rows).await?;
     let people = PersonRepository::builder()
         .connection(tx)
@@ -145,7 +165,7 @@ async fn read_kind<'a>(
         .into_iter()
         .map(|person| (person.id, person.name))
         .collect();
-    Ok(group_comments(targets, rows, &starters, &people))
+    Ok(group_comments(targets, rows, &starters, &people, &removals))
 }
 
 async fn thread_starters(
@@ -182,6 +202,7 @@ fn group_comments(
     rows: Vec<space_comment::Model>,
     starters: &HashMap<Uuid, i64>,
     people: &HashMap<Uuid, String>,
+    removals: &HashMap<Scope, Uuid>,
 ) -> Vec<ExportedRecordComments> {
     let mut by_record = HashMap::<_, Vec<_>>::new();
     for row in rows {
@@ -194,7 +215,10 @@ fn group_comments(
             let mut comments: Vec<_> = by_record
                 .remove(&target.db_id)?
                 .into_iter()
-                .map(|row| export_comment(row, &record, starters, people))
+                .map(|row| {
+                    let included = removals.get(&comment_scope(row.id)).copied();
+                    export_comment(row, &record, starters, people, included)
+                })
                 .collect();
             comments.sort_unstable_by_key(|row| (row.thread.unwrap_or(row.number), row.number));
             Some(ExportedRecordComments {
@@ -240,9 +264,9 @@ async fn retain_visible(
     space_id: Uuid,
     kind: &str,
     rows: &mut Vec<space_comment::Model>,
-) -> Result<()> {
+) -> Result<HashMap<Scope, Uuid>> {
     if rows.is_empty() {
-        return Ok(());
+        return Ok(HashMap::new());
     }
     let tenant = Scope {
         kind: ScopeKind::Tenant,
@@ -257,12 +281,16 @@ async fn retain_visible(
         .chain(rows.iter().flat_map(|row| comment_scopes(kind, row)))
         .collect();
     let mut erased = HashSet::new();
-    let mut removed = HashSet::new();
+    let mut removed = HashMap::new();
     for tombstone in covering_tombstones(tx, &scopes).await? {
         match tombstone.cause {
-            ErasureCause::Deletion | ErasureCause::Erasure => erased.insert(tombstone.scope),
-            ErasureCause::Removal => removed.insert(tombstone.scope),
-        };
+            ErasureCause::Deletion | ErasureCause::Erasure => {
+                erased.insert(tombstone.scope);
+            }
+            ErasureCause::Removal => {
+                removed.insert(tombstone.scope, tombstone.id);
+            }
+        }
     }
     rows.retain(|row| {
         !erased.contains(&tenant)
@@ -273,10 +301,10 @@ async fn retain_visible(
                     ScopeKind::File | ScopeKind::Version => kind == "file",
                     _ => false,
                 };
-                !erased.contains(&scope) && !(checks_removal && removed.contains(&scope))
+                !erased.contains(&scope) && !(checks_removal && removed.contains_key(&scope))
             })
     });
-    Ok(())
+    Ok(removed)
 }
 
 fn comment_scopes(kind: &str, row: &space_comment::Model) -> impl Iterator<Item = Scope> {
@@ -285,10 +313,7 @@ fn comment_scopes(kind: &str, row: &space_comment::Model) -> impl Iterator<Item 
             kind: ScopeKind::Record,
             id: row.outer_id,
         }),
-        Some(Scope {
-            kind: ScopeKind::Record,
-            id: row.id,
-        }),
+        Some(comment_scope(row.id)),
         (kind == "file").then_some(Scope {
             kind: ScopeKind::File,
             id: row.record_id,
@@ -302,15 +327,24 @@ fn comment_scopes(kind: &str, row: &space_comment::Model) -> impl Iterator<Item 
     .flatten()
 }
 
+fn comment_scope(id: Uuid) -> Scope {
+    Scope {
+        kind: ScopeKind::Record,
+        id,
+    }
+}
+
 fn export_comment(
     row: space_comment::Model,
     record: &ExportCommentRecord,
     starters: &HashMap<Uuid, i64>,
     people: &HashMap<Uuid, String>,
+    included_tombstone_id: Option<Uuid>,
 ) -> ExportedComment {
     let live = row.state == "live";
     ExportedComment {
         id: row.id,
+        included_tombstone_id,
         number: row.number,
         thread: row.thread_id.and_then(|id| starters.get(&id).copied()),
         record: record.clone(),

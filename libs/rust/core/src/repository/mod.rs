@@ -94,7 +94,7 @@ mod checkpoint;
 mod comment;
 mod comment_target;
 mod export;
-pub(crate) use export::{ExportRepository, contents_match, export_read_guard};
+pub(crate) use export::{ExportContent, ExportRepository, contents_match, export_read_guard};
 mod knowledge;
 mod knowledge_proposal;
 pub(crate) use knowledge_proposal::{KnowledgeProposalRepository, OpenProposalMeta};

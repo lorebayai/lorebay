@@ -47,9 +47,9 @@ use crate::entity::{
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentFileRepository, AgentFileVersionRepository, ExportRepository, KnowledgeVersionRepository,
-    TaskRepository, TenantRepository, contents_match, current_identity_query, grouped_space_counts,
-    live_versions,
+    AgentFileRepository, AgentFileVersionRepository, ExportContent, ExportRepository,
+    KnowledgeVersionRepository, TaskRepository, TenantRepository, contents_match,
+    current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
     AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind, FileStreams, LibraryState,
@@ -335,7 +335,7 @@ async fn reserve_upload(
 }
 
 enum IndexStep<'a> {
-    Add(&'a [(ScopeKind, Uuid)]),
+    Add(&'a [ExportContent]),
     Clear,
 }
 
@@ -782,7 +782,7 @@ enum Contents {
 }
 
 struct TextEntry {
-    scopes: Vec<(ScopeKind, Uuid)>,
+    scopes: Vec<ExportContent>,
     parts: Vec<String>,
     item: ManifestItem,
     data: Vec<u8>,
@@ -864,7 +864,7 @@ impl ExportWriter<'_> {
         archive: &mut Archive<'_>,
         (id, title, slug): (Uuid, String, String),
     ) -> Result<ManifestSpace> {
-        self.index(archive.context, &[(ScopeKind::Space, id)])
+        self.index(archive.context, &[(ScopeKind::Space, id).into()])
             .await?;
         let root = if self.attempt.row.space_id.is_none() {
             self.paths.unique("", &safe_segment(&slug))
@@ -914,16 +914,26 @@ impl ExportWriter<'_> {
             let comments = archive
                 .context
                 .step(self.state.run_server_read(async |handle| {
-                    read_record_comments(handle.transaction(), self.attempt.row.tenant_id, space, batch)
-                        .await
+                    read_record_comments(
+                        handle.transaction(),
+                        self.attempt.row.tenant_id,
+                        space,
+                        batch,
+                    )
+                    .await
                 }))
                 .await?;
+            let contents = comments
+                .iter()
+                .flat_map(|record| &record.comments)
+                .flat_map(|comment| comment.contents())
+                .collect::<Vec<_>>();
+            self.index(archive.context, &contents).await?;
             for record in comments {
                 let folder = self.paths.folders(root, ["comments"]);
                 let path = self
                     .paths
                     .unique(&folder, &format!("{}.json", record.record.key));
-                // TODO(#1161): Record exported comment IDs in export_contents for revocation.
                 archive
                     .text(&path, &serde_json::to_vec_pretty(&record)?)
                     .await?;
@@ -1017,7 +1027,7 @@ impl ExportWriter<'_> {
         }
     }
 
-    async fn index(&self, context: &JobContext, scopes: &[(ScopeKind, Uuid)]) -> Result<()> {
+    async fn index(&self, context: &JobContext, scopes: &[ExportContent]) -> Result<()> {
         for chunk in scopes.chunks(INDEX_BATCH) {
             context
                 .step(self.state.run_write(async |write| {
@@ -1048,9 +1058,9 @@ impl ExportWriter<'_> {
         self.index(
             archive.context,
             &[
-                (ScopeKind::Record, file.version.task_id),
-                (ScopeKind::File, file.parent.id),
-                (ScopeKind::Version, file.version.id),
+                (ScopeKind::Record, file.version.task_id).into(),
+                (ScopeKind::File, file.parent.id).into(),
+                (ScopeKind::Version, file.version.id).into(),
             ],
         )
         .await?;
@@ -1193,33 +1203,40 @@ async fn read_knowledge(
             if erased.contains(version) {
                 return None;
             }
-            let item = manifest_item(
-                row.id,
-                format_key(KeyKind::Knowledge, row.number),
-                display_name_or_derived(&row.path, row.display_name.as_deref()),
-            );
-            let parts = once("knowledge")
-                .chain(row.path.split('/'))
-                .map(str::to_owned)
-                .collect();
-            let comment_target = Some(ExportCommentTarget {
-                kind: CommentRecordKind::Entry,
-                db_id: item.id,
-                id: item.id,
-                key: item.key.clone(),
-                version_ids: Vec::new(),
-            });
-            Some(Entry::Text(Box::new(TextEntry {
-                scopes: vec![(ScopeKind::Record, row.id), (ScopeKind::Version, *version)],
-                parts,
-                item,
-                data: content.as_bytes().to_vec(),
-                markdown: None,
-                comment_target,
-            })))
+            Some(knowledge_entry(&row, *version, content))
         })
         .collect();
     Ok((entries, next))
+}
+
+fn knowledge_entry(row: &knowledge::Model, version: Uuid, content: &str) -> Entry {
+    let item = manifest_item(
+        row.id,
+        format_key(KeyKind::Knowledge, row.number),
+        display_name_or_derived(&row.path, row.display_name.as_deref()),
+    );
+    let parts = once("knowledge")
+        .chain(row.path.split('/'))
+        .map(str::to_owned)
+        .collect();
+    let comment_target = Some(ExportCommentTarget {
+        kind: CommentRecordKind::Entry,
+        db_id: item.id,
+        id: item.id,
+        key: item.key.clone(),
+        version_ids: Vec::new(),
+    });
+    Entry::Text(Box::new(TextEntry {
+        scopes: vec![
+            (ScopeKind::Record, row.id).into(),
+            (ScopeKind::Version, version).into(),
+        ],
+        parts,
+        item,
+        data: content.as_bytes().to_vec(),
+        markdown: None,
+        comment_target,
+    }))
 }
 
 async fn read_files(
@@ -1327,18 +1344,25 @@ fn task_entry(
     }))?;
     let parts = vec!["tasks".to_owned(), task.key.clone()];
     let item = manifest_item(id, task.key, task.title);
+    let scopes = once((ScopeKind::Record, db_id))
+        .chain(
+            result_ids
+                .iter()
+                .copied()
+                .map(|id| (ScopeKind::Version, id)),
+        )
+        .chain(deliverable_scopes)
+        .map(ExportContent::from)
+        .collect();
     let comment_target = (!result_ids.is_empty()).then(|| ExportCommentTarget {
         kind: CommentRecordKind::Result,
         db_id,
         id,
         key: item.key.clone(),
-        version_ids: result_ids.clone(),
+        version_ids: result_ids,
     });
     Ok(Entry::Text(Box::new(TextEntry {
-        scopes: once((ScopeKind::Record, db_id))
-            .chain(result_ids.into_iter().map(|id| (ScopeKind::Version, id)))
-            .chain(deliverable_scopes)
-            .collect(),
+        scopes,
         parts,
         item,
         data,
@@ -1452,6 +1476,7 @@ fn request_entry(row: request::Model, task_keys: &HashMap<Uuid, String>) -> Resu
                     .filter(|id| task_keys.contains_key(id))
                     .map(|id| (ScopeKind::Record, id)),
             )
+            .map(ExportContent::from)
             .collect(),
         parts,
         item: manifest_item(row.id, key, title),

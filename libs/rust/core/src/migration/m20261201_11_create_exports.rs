@@ -97,6 +97,7 @@ fn contents() -> TableCreateStatement {
         .col(uuid(C::ExportId))
         .col(text(C::ScopeKind))
         .col(uuid(C::ScopeId))
+        .col(uuid_null(C::IncludedTombstoneId))
         .primary_key(
             Index::create()
                 .name("export_contents_pkey")

@@ -25,6 +25,7 @@ pub(super) enum Export {
 #[derive(DeriveIden)]
 pub(super) enum ExportContents {
     ExportId,
+    IncludedTombstoneId,
     ScopeId,
     ScopeKind,
     Table,
