@@ -1703,6 +1703,34 @@ fn document_operations(document: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+fn assert_knowledge_decision_responses(document: &Value) {
+    let path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}";
+    for (action, allowed, absent) in [
+        ("approve", "request.relay_not_allowed", "caller.person_only"),
+        ("dismiss", "caller.person_only", "request.relay_not_allowed"),
+    ] {
+        let responses = &document["paths"][format!("{path}/{action}")]["post"]["responses"];
+        if responses.is_null() {
+            continue;
+        }
+        assert!(
+            responses["200"]
+                .to_string()
+                .contains("#/components/schemas/DeclinedRequestResponse"),
+            "{action}: {}",
+            responses["200"]
+        );
+        let description = responses["403"]["description"].as_str().unwrap();
+        assert!(description.contains(allowed), "{action}: {description}");
+        assert!(!description.contains(absent), "{action}: {description}");
+        if action == "dismiss" {
+            let conflict = responses["409"]["description"].as_str().unwrap();
+            assert!(!conflict.contains("knowledge.proposal_changed"));
+            assert!(conflict.contains("space.archived"));
+        }
+    }
+}
+
 fn assert_document_schemas(document: &Value) {
     let schemas = &document["components"]["schemas"];
     if schemas["RequestResolution"].is_object() {
@@ -1731,6 +1759,7 @@ fn assert_document_schemas(document: &Value) {
             assert!(schemas["NotMe"]["properties"][field].is_object());
         }
     }
+    assert_knowledge_decision_responses(document);
     let mut pending = vec![&document["paths"]];
     let mut seen = BTreeSet::new();
     while let Some(value) = pending.pop() {

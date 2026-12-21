@@ -67,9 +67,7 @@ pub(super) async fn call(
         ToolName::GetAgentFileUrl => files::download_url(state, caller, &arguments).await,
         ToolName::ListKnowledge => knowledge::list(state, caller, &arguments).await,
         ToolName::GetKnowledge => knowledge::read(state, caller, &arguments).await,
-        ToolName::ProposeKnowledge => {
-            return knowledge::propose(state, caller, &arguments).await;
-        }
+        ToolName::ProposeKnowledge => return knowledge::propose(state, caller, &arguments).await,
         ToolName::ListPersonRequests => knowledge::person_requests(state, caller, &arguments).await,
         ToolName::RevisePersonRequest => return knowledge::revise(state, caller, &arguments).await,
         ToolName::ApproveKnowledge => return knowledge::approve(state, caller, &arguments).await,

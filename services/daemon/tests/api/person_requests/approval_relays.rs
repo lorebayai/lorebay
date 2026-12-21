@@ -91,11 +91,29 @@ async fn approve_knowledge_records_sams_approval_when_juno_relays_his_words() {
         current["resolution"]["channel"],
         "in chat, relayed by Juno (Claude)"
     );
-    assert_eq!(current["resolution"]["relay"]["quote"], WORDS);
+    let relay = &current["resolution"]["relay"];
+    assert!(relay["agent"]["id"].is_string());
+    assert_eq!(relay["agent"]["name"], "Juno");
+    assert!(relay["sponsor"]["id"].is_string());
+    assert_eq!(relay["sponsor"]["name"], "alice");
+    assert_eq!(
+        relay["vendor"],
+        json!({"code":"claude","name":"Claude","strength":"declared"})
+    );
+    assert!(relay["sign_in"]["id"].is_string());
+    assert_eq!(
+        relay["sign_in"]["tool"],
+        json!({"name":"Juno","version":null})
+    );
+    assert_eq!(relay["quote"], WORDS);
     let not_me = &current["resolution"]["not_me"];
     assert_eq!(not_me["state"], "available");
     assert_eq!(not_me["operation"], "not_me_knowledge");
     assert_eq!(not_me["version"], 2);
+    assert_eq!(
+        not_me["entry"],
+        json!({"id":pending["target"]["id"],"key":pending["target"]["key"]})
+    );
     for key in ["request", "decision", "mode"] {
         assert!(not_me.get(key).is_none());
     }
@@ -453,13 +471,7 @@ async fn reversing_proposal_refuses_decline_withdraw_and_settles_by_dismissal() 
         "validation.failed",
     )
     .await;
-    let withdraw = format!("{}/withdraw", by_key(reversing["id"].as_str().unwrap()));
-    assert_problem(
-        request(&server, &sam, Method::POST, &withdraw, json!({})).await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
+    assert_reversing_refusals(&server, &sam, &juno, reversing).await;
     let dana = login(&server, "bob").await;
     let dismiss = format!(
         "{}/dismiss",
@@ -485,6 +497,34 @@ async fn reversing_proposal_refuses_decline_withdraw_and_settles_by_dismissal() 
         request(&server, &sam, Method::POST, &dismiss, json!({})).await,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
+    )
+    .await;
+}
+
+async fn assert_reversing_refusals(server: &Server, sam: &Value, juno: &Value, reversing: &Value) {
+    for (action, input) in [
+        ("withdraw", json!({})),
+        (
+            "revisions",
+            json!({"proposal_id":reversing["proposals"][0]["id"],"summary":"Revised summary"}),
+        ),
+    ] {
+        let path = format!("{}/{action}", by_key(reversing["id"].as_str().unwrap()));
+        assert_problem(
+            request(server, sam, Method::POST, &path, input).await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
+    }
+    let path = format!(
+        "{}/dismiss",
+        proposal_path(server, reversing["proposals"][0]["id"].as_str().unwrap()).await
+    );
+    assert_problem(
+        request(server, juno, Method::POST, &path, json!({})).await,
+        StatusCode::FORBIDDEN,
+        "caller.person_only",
     )
     .await;
 }

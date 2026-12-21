@@ -736,6 +736,20 @@ fn assert_knowledge_states(
     person: &str,
 ) {
     assert_state(&states[&targets[0]], "available", None);
+    let state = match &states[&targets[0]] {
+        NotMeRead::State(state) => Some(state),
+        _ => None,
+    }
+    .unwrap();
+    let (entry_id, version) = match targets[0] {
+        DecisionTarget::Knowledge { entry_id, version } => Some((entry_id, version)),
+        DecisionTarget::Request { .. } => None,
+    }
+    .unwrap();
+    assert_eq!(state.operation, "not_me_knowledge");
+    assert_eq!(state.entry.as_ref().unwrap().id, entry_id.to_string());
+    assert_eq!(state.entry.as_ref().unwrap().key, "K-1");
+    assert_eq!(state.version, Some(version));
     assert_eq!(
         json!(match &states[&targets[0]] {
             NotMeRead::State(s) => Some(s),

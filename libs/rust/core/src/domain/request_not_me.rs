@@ -746,5 +746,7 @@ fn knowledge_pairs(targets: &[DecisionTarget]) -> Vec<(Uuid, i64)> {
             DecisionTarget::Knowledge { entry_id, version } => Some((*entry_id, *version)),
             DecisionTarget::Request { .. } => None,
         })
+        .collect::<HashSet<_>>()
+        .into_iter()
         .collect()
 }

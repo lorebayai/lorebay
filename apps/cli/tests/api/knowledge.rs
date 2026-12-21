@@ -1202,6 +1202,7 @@ async fn knowledge_dismiss_settles_reversing_proposal() {
     )
     .await
     .unwrap();
+    assert_lorebay_proposer_output(&server, &space).await;
     let creds = server.credentials();
     let person = creds["access_token"].as_str();
     let reversing = reversal["request"]["proposals"][0]["id"].as_str().unwrap();
@@ -1228,6 +1229,15 @@ async fn knowledge_dismiss_settles_reversing_proposal() {
         .await;
     assert_eq!(settled["state"], "resolved");
     assert_eq!(settled["proposals"][0]["status"], "dismissed");
+}
+
+async fn assert_lorebay_proposer_output(server: &Server, space: &str) {
+    let output = server
+        .run(&["knowledge", "proposals", "--space", space])
+        .await;
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Proposed by: Lorebay for "), "{stdout}");
 }
 
 async fn cli_reversing_proposal(
