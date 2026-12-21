@@ -6,7 +6,7 @@ use lorebay_core::{
     KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead, NotMeRequestInput,
     PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestRejection,
     PersonRequestSource, PersonRequestTarget, Position, RelaySignIn, RelayVendor, SpaceRole,
-    VersionedKnowledgeTarget, delete_knowledge_entry, not_me_knowledge, not_me_request,
+    VersionedKnowledgeTarget, add_pin, delete_knowledge_entry, not_me_knowledge, not_me_request,
     read_events, read_not_me_states, read_person_request, reject_person_request,
     submit_person_request, withdraw_person_request,
 };
@@ -14,7 +14,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gates, SPACE, TestCallerResolver, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, SPACE, TestCallerResolver, wait_for_database_lock_waiters,
+    wait_for_events, with_postgres, with_sqlite,
 };
 
 const WORDS: &str = "Please decline this change.";
@@ -919,6 +920,47 @@ async fn take_back_restored_entry(fixture: &Fixture) {
     assert_eq!(current.version, Some(4));
     let reopened = relay_approval(&state, &fixture.person, &taken_back.request, 0).await;
     assert_eq!(reopened.details.status.as_str(), "resolved");
+}
+
+#[tokio::test]
+async fn not_me_knowledge_restored_entry_serializes_pin_add() {
+    with_postgres(async |fixture| {
+        let (state, agent) = setup(fixture).await;
+        let pending = relayed_restore(fixture, &state, &agent).await;
+        let entry = pending.details.proposals[0].target.id.clone();
+        let held = Pause::default();
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
+        let person = fixture.person.clone();
+        let target = entry.clone();
+        let removing =
+            tokio::spawn(async move { take_back_approval(&first, &person, &target, 3).await });
+        held.reached().await;
+        let second = fixture.state.clone();
+        let person = fixture.person.clone();
+        let pinning = tokio::spawn(async move {
+            second
+                .run_write(async |write| add_pin(write, &person, SPACE, (&entry, None), None).await)
+                .await
+        });
+        let waiting = wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+            queries[0].contains("space_pin_lock")
+        })
+        .await;
+        held.release();
+        let taken_back = removing.await.unwrap();
+        assert_eq!(taken_back.entry.kind, Some(KnowledgeVersionKind::Deletion));
+        let result = pinning.await.unwrap();
+        assert!(result.is_err(), "Pin added after entry removal: {result:?}");
+        assert_eq!(
+            result.unwrap_err().problem().unwrap().code.code,
+            "not_found.generic"
+        );
+        waiting.unwrap();
+    })
+    .await;
 }
 
 #[tokio::test]

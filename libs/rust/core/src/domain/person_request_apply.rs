@@ -430,7 +430,8 @@ pub(super) async fn lock_proposal_rows(
         WriteOperation::ApprovePersonRequest | WriteOperation::NotMeKnowledge
     ) && proposals.by_id(child).await?.is_some_and(|proposal| {
         (operation == WriteOperation::ApprovePersonRequest && proposal.action == "delete")
-            || (operation == WriteOperation::NotMeKnowledge && proposal.action == "create")
+            || (operation == WriteOperation::NotMeKnowledge
+                && matches!(proposal.action.as_str(), "create" | "change"))
     }) {
         lock_delete_proposal_pins(tx, caller, space).await?;
     }
