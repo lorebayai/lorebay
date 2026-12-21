@@ -34,7 +34,7 @@ const addSchema = z.strictObject({
   namespace: liveSlug,
   space: liveSlug,
   person: usernameSegment,
-  role: spaceRole,
+  role: spaceRole.optional(),
   idempotencyKey: z.uuidv7(),
 });
 

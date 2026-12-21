@@ -4,6 +4,7 @@ import { goalTerms } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 import { erasedVersionSchema, fileVersionSelector } from "./files";
 import { spaceRole } from "./space-members";
+import { spaceAccessRecord } from "./space-settings";
 import { foundSpace, memberSpace, openSpace } from "./spaces";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
@@ -27,8 +28,7 @@ export const getSpace = {
   answer: z.union([
     memberSpace.extend({
       caller_person: z.string(),
-      state: z.string().optional(),
-      held: z.boolean().optional(),
+      ...spaceAccessRecord,
       agent_ok: z.boolean().optional(),
       agent_role: spaceRole.optional(),
     }),

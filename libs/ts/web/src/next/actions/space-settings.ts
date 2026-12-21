@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   changeSpace,
   rotateJoinCode,
+  spaceAccessPatch,
   type ChangedSpace,
   type JoinPromptAnswer,
 } from "../../api/space-settings";
@@ -25,15 +26,18 @@ const changeSpaceSchema = z
     slug: z.string().optional(),
     agent_ok: z.boolean().optional(),
     agent_role: z.enum(["contributor", "viewer"]).optional(),
+    ...spaceAccessPatch,
     idempotencyKey: z.uuidv7(),
   })
   .refine(
-    ({ name, about, slug, agent_ok, agent_role }) =>
+    ({ name, about, slug, agent_ok, agent_role, visibility, joining_role }) =>
       name !== undefined ||
       about !== undefined ||
       slug !== undefined ||
       agent_ok !== undefined ||
-      agent_role !== undefined,
+      agent_role !== undefined ||
+      visibility !== undefined ||
+      joining_role !== undefined,
   );
 
 const rotateJoinCodeSchema = z.strictObject({

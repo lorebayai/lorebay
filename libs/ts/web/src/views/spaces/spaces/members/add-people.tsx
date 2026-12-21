@@ -112,6 +112,7 @@ export function AddPeople({
   initialId,
   searchLabel,
   availableRoles,
+  defaultRole = "Contributor",
   space,
   spaceId,
   addPeopleOutside,
@@ -126,21 +127,18 @@ export function AddPeople({
   initialId?: string;
   searchLabel?: string;
   availableRoles: readonly SpaceRole[];
+  defaultRole?: SpaceRole;
   space: string;
   spaceId: string;
   addPeopleOutside?: (form: AddPeopleForm) => ReactNode;
   org: string;
   onClose: () => void;
-  onAdd: (person: AddPersonCandidate, role: SpaceRole) => void;
+  onAdd: (person: AddPersonCandidate, role?: SpaceRole) => void;
 }) {
   const form = useId();
   const [name, setName] = useState(initialName ?? "");
   const [id, setId] = useState(initialId ?? "");
-  const [role, setRole] = useState<SpaceRole>(
-    availableRoles.includes("Contributor")
-      ? "Contributor"
-      : (availableRoles[0] ?? "Viewer"),
-  );
+  const [role, setRole] = useState<SpaceRole>();
   const normalized = name.toLocaleLowerCase().trim();
   const matched = candidates.filter(
     (person) =>
@@ -157,14 +155,20 @@ export function AddPeople({
     ? availableRoles.filter((role) => role === "Viewer")
     : availableRoles;
   const effectiveRole =
-    available.find((option) => option === role) ?? available[0];
+    available.find((option) => option === (role ?? defaultRole)) ??
+    available[0];
   const outside = normalized && matched.length === 0;
   const canAdd = Boolean(selected && !already && effectiveRole);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected || already || !effectiveRole) return;
-    onAdd(selected, effectiveRole);
+    onAdd(
+      selected,
+      selected.capped || effectiveRole !== defaultRole
+        ? effectiveRole
+        : undefined,
+    );
     onClose();
   }
 
@@ -237,7 +241,7 @@ export function AddPeople({
             {addPeopleOutside?.({
               text: name.trim(),
               space: spaceId,
-              spaceRole: role,
+              spaceRole: role ?? defaultRole,
             })}
           </>
         )}
@@ -248,7 +252,10 @@ export function AddPeople({
             phone={phone}
             onChange={(next) => {
               const selectedRole = available.find((option) => option === next);
-              if (selectedRole) setRole(selectedRole);
+              if (selectedRole)
+                setRole(
+                  selectedRole === defaultRole ? undefined : selectedRole,
+                );
             }}
             options={available.map((value) => ({
               value,

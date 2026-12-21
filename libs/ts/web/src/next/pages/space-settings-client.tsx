@@ -1,6 +1,7 @@
 "use client";
 
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { Banner } from "@lorebay/ui/banner";
 import {
   Disclosure,
   DisclosurePanel,
@@ -19,12 +20,17 @@ import {
 
 import {
   joinPromptAnswer,
+  joiningRole,
+  type ChangeSpaceInput,
+  type JoiningRole,
   type JoinPromptAnswer,
   type JoinPromptTool,
 } from "../../api/space-settings";
 import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";
 import { newIdempotencyKey } from "../../shell/action-result";
+import { filled } from "../../slots";
+import { noticeDate } from "../../tables/notice-change";
 import {
   ConnectSteps,
   TextLines,
@@ -45,6 +51,7 @@ import {
   rotateJoinCodeAction,
 } from "../actions/space-settings";
 import { networkResult } from "./network-result";
+import { viewRole } from "./space-members-data";
 
 export interface SpaceSettingsNamespace {
   readonly id: string;
@@ -58,6 +65,13 @@ export interface SpaceSettingsSpace {
   readonly slug: string;
   readonly name: string;
   readonly about: string | null;
+  readonly visibility: "open" | "private" | null;
+  readonly joiningRole: JoiningRole;
+  readonly state?: string;
+  readonly held: boolean;
+  readonly hold: { sentence: string } | null;
+  readonly archivedBy: string | null;
+  readonly archivedAt: string | null;
   readonly agentOk: boolean;
   readonly agentRole: "contributor" | "viewer";
 }
@@ -69,7 +83,9 @@ export interface SpaceSettingsClientProps {
   readonly navigation: RouteNavigation;
   readonly webBase: string;
   readonly personal: boolean;
+  readonly timeZone: string;
   readonly spaceBanner?: ReactNode;
+  readonly visibilityConfirmNotice?: ReactNode;
   readonly spaceAdvancedSettings?: ReactNode;
 }
 
@@ -97,6 +113,11 @@ type PendingOp =
 
 type ConfirmationState =
   | { readonly kind: "code"; readonly error?: string }
+  | {
+      readonly kind: "visibility";
+      readonly value: "Open" | "Private";
+      readonly error?: string;
+    }
   | {
       readonly kind: "connect";
       readonly tool: JoinPromptTool;
@@ -202,7 +223,9 @@ export function SpaceSettingsClient({
   navigation,
   webBase,
   personal,
+  timeZone,
   spaceBanner,
+  visibilityConfirmNotice,
   spaceAdvancedSettings,
 }: SpaceSettingsClientProps) {
   const router = useRouter();
@@ -305,13 +328,7 @@ export function SpaceSettingsClient({
     slot: string,
     rowId: string,
     mode: "edit" | "reset",
-    patch: {
-      name?: string;
-      about?: string | null;
-      slug?: string;
-      agent_ok?: boolean;
-      agent_role?: "contributor" | "viewer";
-    },
+    patch: Omit<ChangeSpaceInput, "namespace" | "space">,
   ) {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
@@ -341,7 +358,13 @@ export function SpaceSettingsClient({
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
         const detail = result.detail ?? unavailableMessage;
-        if (mode === "edit") {
+        if (rowId === "visibility") {
+          setConfirmation((current) =>
+            current?.kind === "visibility"
+              ? { ...current, error: detail }
+              : current,
+          );
+        } else if (mode === "edit") {
           setEditError(detail);
         } else {
           setRefusal(detail);
@@ -355,6 +378,22 @@ export function SpaceSettingsClient({
         slug: updated.slug,
         name: updated.name,
         about: updated.about ?? null,
+        visibility:
+          updated.visibility === undefined
+            ? space.visibility
+            : updated.visibility,
+        joiningRole: updated.settings?.joining_role ?? space.joiningRole,
+        state: updated.state ?? space.state,
+        held: updated.held ?? space.held,
+        hold: updated.hold === undefined ? space.hold : updated.hold,
+        archivedBy:
+          updated.archived_by === undefined
+            ? space.archivedBy
+            : updated.archived_by,
+        archivedAt:
+          updated.archived_at === undefined
+            ? space.archivedAt
+            : updated.archived_at,
         agentOk: updated.agent_ok ?? space.agentOk,
         agentRole:
           updated.agent_role === "viewer"
@@ -367,6 +406,7 @@ export function SpaceSettingsClient({
         setEdit(undefined);
         setEditError(undefined);
       }
+      if (rowId === "visibility") setConfirmation(undefined);
       finishWrite({ id: rowId, slug: updated.slug });
     } finally {
       inFlightRef.current = false;
@@ -726,6 +766,40 @@ export function SpaceSettingsClient({
     },
   };
 
+  const peopleRole = viewRole(space.joiningRole);
+  const joiningRow: SpaceSetting = {
+    id: "joining-role",
+    label: "People who join",
+    value: peopleRole,
+    defaultValue: "Contributor",
+    saved: saved === "joining-role",
+    reset: () => {
+      void savePatch("reset:joining-role", "joining-role", "reset", {
+        joining_role: "contributor",
+      });
+    },
+    edit: {
+      label: "Edit joining role",
+      field: {
+        kind: "select",
+        label: "People who join",
+        initial: peopleRole,
+        choices: joiningRole.options.map((role) => ({ value: viewRole(role) })),
+        hint: "Space roles set what people can do here.",
+      },
+      error: edit === "joining-role" ? editError : undefined,
+      pending: pending?.kind === "edit" && pending.id === "joining-role",
+      onSave: (value) => {
+        const role = joiningRole.safeParse(value.toLowerCase());
+        if (role.success)
+          void savePatch("edit:joining-role", "joining-role", "edit", {
+            joining_role: role.data,
+          });
+        return undefined;
+      },
+    },
+  };
+
   let viewConfirmation: SpaceSettingsConfirmation | undefined;
   if (confirmation?.kind === "code") {
     viewConfirmation = {
@@ -752,6 +826,31 @@ export function SpaceSettingsClient({
       error: confirmation.error,
       onConfirm: () => {
         void confirmConnect();
+      },
+    };
+  } else if (confirmation?.kind === "visibility") {
+    const { value } = confirmation;
+    viewConfirmation = {
+      kind: "visibility",
+      value,
+      title: `Make ${space.name} ${value}?`,
+      description:
+        value === "Open"
+          ? `Anyone in ${namespace.name} can find and join this space.`
+          : "Only its members and anyone with reach into every space can find it.",
+      children: (
+        <>
+          <p>Current members keep their roles.</p>
+          {value === "Private" && visibilityConfirmNotice}
+        </>
+      ),
+      label: `Make ${value}`,
+      pending: pending?.kind === "edit" && pending.id === "visibility",
+      error: confirmation.error,
+      onConfirm: () => {
+        void savePatch("edit:visibility", "visibility", "edit", {
+          visibility: value === "Open" ? "open" : "private",
+        });
       },
     };
   }
@@ -782,8 +881,33 @@ export function SpaceSettingsClient({
         personal={personal}
         phone={phone}
         state="ready"
+        held={space.held}
         pending={pending !== null}
         general={generalRows}
+        access={
+          space.visibility === null
+            ? undefined
+            : {
+                visibility: space.visibility === "private" ? "Private" : "Open",
+                saved: saved === "visibility",
+                pending:
+                  pending?.kind === "edit" && pending.id === "visibility",
+                error: edit === "visibility" ? editError : undefined,
+                onSave: (value) => {
+                  if (
+                    (value === "Private") ===
+                    (space.visibility === "private")
+                  ) {
+                    setSaved("visibility");
+                    setEdit(undefined);
+                  } else {
+                    setConfirmation({ kind: "visibility", value });
+                  }
+                  return undefined;
+                },
+                rows: [joiningRow],
+              }
+        }
         agents={agentRows}
         danger={[]}
         advanced={advanced}
@@ -799,7 +923,43 @@ export function SpaceSettingsClient({
         }}
         receipt={receipt}
         refusal={refusal}
-        spaceBanner={spaceBanner}
+        archive={
+          space.state === "archived"
+            ? {
+                byline: (
+                  <>
+                    Archived
+                    {space.archivedBy && (
+                      <>
+                        {" "}
+                        by <bdi>{space.archivedBy}</bdi>
+                      </>
+                    )}
+                    {space.archivedAt && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <time dateTime={space.archivedAt}>
+                          {noticeDate(space.archivedAt, timeZone)}
+                        </time>
+                      </>
+                    )}
+                  </>
+                ),
+              }
+            : undefined
+        }
+        spaceBanner={
+          filled(spaceBanner) ? (
+            spaceBanner
+          ) : space.held && space.hold ? (
+            <Banner
+              tone="neutral"
+              title={space.hold.sentence}
+              titleElement="span"
+            />
+          ) : undefined
+        }
         spaceAdvancedSettings={spaceAdvancedSettings}
       />
       {!confirmation &&

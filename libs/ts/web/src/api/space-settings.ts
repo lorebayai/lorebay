@@ -1,11 +1,28 @@
 import { z } from "zod";
 
 import { endpoint } from "./endpoint";
+import { spaceRole } from "./space-members";
+import { spaceVisibility } from "./spaces";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
-const spaceRole = z.enum(["owner", "admin", "contributor", "viewer"]);
 const agentRole = z.enum(["contributor", "viewer"]);
+export const joiningRole = spaceRole.exclude(["owner"]);
+export type JoiningRole = z.infer<typeof joiningRole>;
 const writeOutcome = z.enum(["done", "partly_done", "waiting"]);
+
+export const spaceAccessPatch = {
+  visibility: spaceVisibility.optional(),
+  joining_role: joiningRole.optional(),
+};
+
+export const spaceAccessRecord = {
+  state: z.string().optional(),
+  held: z.boolean().optional(),
+  hold: z.object({ sentence: z.string() }).nullish(),
+  archived_at: z.iso.datetime({ offset: true }).nullish(),
+  archived_by: z.string().nullish(),
+  settings: z.object({ joining_role: joiningRole }).optional(),
+};
 
 export const joinPromptToolCodes = [
   "claude-app",
@@ -45,6 +62,7 @@ export const changeSpace = endpoint({
     slug: z.string().optional(),
     agent_ok: z.boolean().optional(),
     agent_role: agentRole.optional(),
+    ...spaceAccessPatch,
   }),
   answer: z.object({
     outcome: writeOutcome,
@@ -56,6 +74,8 @@ export const changeSpace = endpoint({
     about: z.string().nullish(),
     agent_ok: z.boolean().optional(),
     agent_role: spaceRole.optional(),
+    visibility: spaceVisibility.nullish(),
+    ...spaceAccessRecord,
   }),
   surface: "web_api",
   caller: "web_session",

@@ -21,6 +21,7 @@ import {
   candidates,
   membersQuery,
   rosterRows,
+  viewRole,
 } from "./space-members-data";
 import {
   readSpacePage,
@@ -168,6 +169,12 @@ export default async function SpaceMembersPage({
           id: space.id,
           slug: space.slug,
           name: space.name,
+          visibility:
+            space.visibility === "private"
+              ? "Private"
+              : space.visibility === "open"
+                ? "Open"
+                : undefined,
         }}
         reader={namespace.person_id}
         navigation={navigation}
@@ -179,6 +186,9 @@ export default async function SpaceMembersPage({
             ? {
                 candidates: candidates(people),
                 availableRoles,
+                defaultRole: viewRole(
+                  space.settings?.joining_role ?? "contributor",
+                ),
                 searchLabel: "Name or username",
               }
             : undefined
