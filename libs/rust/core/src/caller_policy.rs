@@ -21,6 +21,7 @@ use crate::{
 
 /// Allows or refuses each call before Core locks a row.
 /// It answers from rows only: it locks and writes nothing and makes no outside call.
+/// Namespace All marks have an early policy check. Each `MarkSeen` space check runs under the caller, space and member locks.
 pub trait CallerPolicy: Send + Sync {
     /// Answers the namespace permissions in the read transaction, including any Host permissions.
     fn permissions<'a>(

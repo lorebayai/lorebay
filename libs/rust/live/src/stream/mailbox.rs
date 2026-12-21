@@ -180,6 +180,15 @@ impl Queue {
         if self.end.is_some() {
             return;
         }
+        let resync_person = self
+            .held
+            .get(&PageScope::Person)
+            .map(|held| held.scope)
+            .filter(|scope| {
+                hints
+                    .iter()
+                    .any(|hint| hint.scope == *scope && hint.kinds.contains(RESYNC_KIND))
+            });
         for hint in hints {
             let resync = hint.kinds.contains(RESYNC_KIND);
             if resync {
@@ -187,6 +196,9 @@ impl Queue {
             }
             let mut hint = hint.clone();
             let revision = hint.take_display_revision();
+            if resync_person == Some(hint.scope) {
+                self.cover_with_resync(revision);
+            }
             self.push_hint(&hint, resync, revision);
         }
     }

@@ -20,6 +20,7 @@ use crate::repository::TenantRepository;
 use crate::{Caller, OrgRole, RoleChange, SpaceRole, WriteOperation};
 
 /// Allows or refuses each write in its transaction, after the caller policy and before Core's first lock.
+/// Enabled `MarkSeen` checks follow policy under the caller, space and member locks.
 pub trait Entitlements: Send + Sync {
     /// Asked only for the operations `capabilities` lists. A rule that counts takes the locks its count needs.
     fn allow<'a>(
