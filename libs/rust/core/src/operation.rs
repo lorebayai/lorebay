@@ -942,9 +942,27 @@ impl LibraryState {
         target: CallTarget<'_>,
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
+        self.run_read_after(
+            caller,
+            (operation, target),
+            async |_| Ok(()),
+            async |handle, ()| read(handle).await,
+        )
+        .await
+    }
+
+    /// Performs an operation's privacy check in the same read snapshot before asking policy.
+    pub(crate) async fn run_read_after<T, P, E: From<anyhow::Error> + From<CallerError>>(
+        &self,
+        caller: &Caller,
+        (operation, target): (impl Into<CallOperation>, CallTarget<'_>),
+        prepare: impl AsyncFnOnce(OperationHandle<'_>) -> Result<P, E>,
+        read: impl AsyncFnOnce(OperationHandle<'_>, P) -> Result<T, E>,
+    ) -> Result<T, E> {
         let operation = operation.into();
         let result = self
             .run_server_read(async |handle| {
+                let prepared = prepare(handle).await.map_err(ReadFailure::Operation)?;
                 let space = match operation {
                     CallOperation::Write(_) => {
                         space_of_target(handle.transaction(), caller, target).await?
@@ -962,7 +980,7 @@ impl LibraryState {
                 self.allow_call(handle.transaction(), &call)
                     .await?
                     .map_err(ReadFailure::Caller)?;
-                read(handle).await.map_err(ReadFailure::Operation)
+                read(handle, prepared).await.map_err(ReadFailure::Operation)
             })
             .await;
         if caller.agent.is_some()

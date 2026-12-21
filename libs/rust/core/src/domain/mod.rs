@@ -88,7 +88,7 @@ pub use space_access::{
     Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
     resolve_caller_namespace, resolve_space,
 };
-pub(crate) use space_access::{role_in_space, tenant_space};
+pub(crate) use space_access::{check_active_person, role_in_space, tenant_space};
 pub use space_archive::*;
 pub use space_files::*;
 pub use space_hold::{

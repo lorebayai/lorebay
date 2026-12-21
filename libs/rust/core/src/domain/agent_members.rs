@@ -277,6 +277,7 @@ pub async fn rotate_space_join_code_in(
     caller: &Caller,
     target: &str,
 ) -> Result<Uuid, AgentMembershipError> {
+    caller.person()?;
     write
         .begin_operation(
             caller,
@@ -284,7 +285,6 @@ pub async fn rotate_space_join_code_in(
             CallTarget::Space(target),
         )
         .await??;
-    caller.person()?;
     let authorized = super::space_access::check_space(
         write.access(),
         caller,

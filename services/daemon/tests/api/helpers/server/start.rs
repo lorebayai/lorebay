@@ -163,6 +163,28 @@ struct DaemonHost {
 
 lorebay_testkit::__fixture_space_hold!();
 
+impl Server {
+    pub async fn set_test_space_hold(
+        &self,
+        tenant_id: &str,
+        space_id: Option<Uuid>,
+        hold: Option<(&str, &str)>,
+    ) -> Result<()> {
+        set_fixture_hold(
+            self.directory.database_url().unwrap_or_else(|| {
+                format!(
+                    "sqlite:{}",
+                    self.directory.path().join("data/lorebay.sqlite3").display()
+                )
+            }),
+            tenant_id,
+            space_id,
+            hold,
+        )
+        .await
+    }
+}
+
 impl FixtureHost for DaemonHost {
     fn set_space_hold<'a>(
         &'a self,
@@ -170,24 +192,7 @@ impl FixtureHost for DaemonHost {
         space_id: Option<Uuid>,
         hold: Option<(&'a str, &'a str)>,
     ) -> LocalBoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            set_fixture_hold(
-                self.server.directory.database_url().unwrap_or_else(|| {
-                    format!(
-                        "sqlite:{}",
-                        self.server
-                            .directory
-                            .path()
-                            .join("data/lorebay.sqlite3")
-                            .display()
-                    )
-                }),
-                tenant_id,
-                space_id,
-                hold,
-            )
-            .await
-        })
+        Box::pin(self.server.set_test_space_hold(tenant_id, space_id, hold))
     }
 
     fn setup_links(&self) -> SetupLinks {

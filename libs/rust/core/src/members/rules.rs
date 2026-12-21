@@ -319,11 +319,11 @@ pub async fn add_space_member_in(
     person: (&str, Option<Uuid>),
     role: impl Into<Option<SpaceRole>>,
 ) -> Result<(MemberAddition, Uuid), SpaceMemberError> {
+    caller.person()?;
     let role = role.into();
     write
         .begin_operation(caller, WriteOperation::AddMember, CallTarget::Space(slug))
         .await??;
-    caller.person()?;
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
@@ -387,6 +387,7 @@ pub async fn change_space_member_role_in(
     person: (&str, Option<Uuid>),
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
+    caller.person()?;
     write
         .begin_operation(
             caller,
@@ -394,7 +395,6 @@ pub async fn change_space_member_role_in(
             CallTarget::Space(slug),
         )
         .await??;
-    caller.person()?;
     let (target, account, _) = mutation_target(write, caller, slug, person, Some(role)).await?;
     let affected_space = target.space_id;
     let changed_person = target.account_id;
@@ -476,11 +476,11 @@ pub async fn change_agent_member_role_in(
     target: AgentMemberTarget<'_>,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
+    caller.person()?;
     let operation = WriteOperation::ChangeMember;
     write
         .begin_operation(caller, operation, CallTarget::Space(slug))
         .await??;
-    caller.person()?;
     validate_agent_member_target(target)?;
     let tx = write.transaction();
     lock_tenant_for_write(tx, &caller.tenant_id)
@@ -587,6 +587,7 @@ pub async fn remove_space_member_in(
     person: (&str, Option<Uuid>),
     confirmation: RemovalConfirmation,
 ) -> Result<(), SpaceMemberError> {
+    caller.person()?;
     write
         .begin_operation(
             caller,
@@ -594,7 +595,6 @@ pub async fn remove_space_member_in(
             CallTarget::Space(slug),
         )
         .await??;
-    caller.person()?;
     let (target, account, space_name) = mutation_target(write, caller, slug, person, None).await?;
     let removing_lead = (target.account_id.to_string() != caller.person_id)
         .then(|| require_stored_id(&caller.person_id))
@@ -1182,13 +1182,13 @@ async fn read_agent_member_target(
     space: &str,
     target: AgentMemberTarget<'_>,
 ) -> Result<(space_person::Model, member::Model), SpaceMemberError> {
+    caller.person()?;
     state
         .run_read(
             caller,
             WriteOperation::ChangeMember,
             CallTarget::Space(space),
             async |handle| {
-                caller.person()?;
                 let tx = handle.transaction();
                 let (space, _) = tenant_space(tx, caller, space).await?;
                 let reference = SpaceReference {

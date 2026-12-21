@@ -3433,8 +3433,180 @@ async fn archive_twice(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn person_joins_an_open_space_at_its_joining_role() {
+    with_postgres(async |fixture| check_person_join(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_person_join(fixture).await.unwrap()).await;
+}
+
+async fn check_person_join(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{SpaceRoleCapInput, change_space_role_cap};
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let space =
+        create_space_as_owner(state, owner, NewSpace::new("Joinable".into(), None)?).await?;
+    let (person, id) = org_member(state, &Default::default(), owner, "joiner", &[]).await;
+    change_access(
+        state,
+        owner,
+        &space.id,
+        access_change(None, Some(SpaceRole::Admin))?,
+    )
+    .await?;
+    state
+        .run_write(async |write| {
+            change_space_role_cap(
+                write,
+                &person.tenant_id,
+                TenantKind::Org,
+                &id,
+                SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Access policy")?,
+                true,
+            )
+            .await
+        })
+        .await?;
+    check_person_join_refusal(fixture, &person, &space.slug).await?;
+    let records = Records::default();
+    let recording = fixture.recording_state(&records);
+    let joined = person_join(&recording, &person, &space.slug).await?;
+    assert_eq!(joined.role, SpaceRole::Admin);
+    assert_eq!(
+        joined.space_role_cap.as_ref().map(|cap| cap.role),
+        Some(SpaceRole::Viewer)
+    );
+    assert!(!joined.through_reach);
+    assert_eq!(
+        read_space(state, &person, &space.id).await?.role,
+        SpaceRole::Viewer
+    );
+    change_access(
+        state,
+        owner,
+        &space.id,
+        access_change(None, Some(SpaceRole::Viewer))?,
+    )
+    .await?;
+    let repeated = person_join(&recording, &person, &space.id).await?;
+    assert_eq!(repeated.role, joined.role);
+    assert_eq!(repeated.space_role_cap, joined.space_role_cap);
+    check_person_join_record(&records, &space.id, &person.person_id)?;
+    check_person_join_state(fixture, &person, &space).await
+}
+
+async fn check_person_join_refusal(
+    fixture: &Fixture,
+    person: &Caller,
+    space: &str,
+) -> anyhow::Result<()> {
+    let refused = fixture.state_with(Gates {
+        entitlements: Some(Arc::new(SpaceAllowance::Join)),
+        ..Gates::default()
+    });
+    let before = persisted_event_count(&fixture.database).await?;
+    let error = person_join(&refused, person, space)
+        .await
+        .err()
+        .context("expected the Host to refuse the join")?;
+    assert!(
+        matches!(error, lorebay_core::SpaceMemberError::Caller(ref error) if error.code() == "space.capacity")
+    );
+    assert_eq!(error.to_string(), "There is no room to join another space.");
+    assert!(matches!(
+        read_space(&fixture.state, person, space).await,
+        Err(SpaceError::Access(lorebay_core::SpaceAccessError::NotFound))
+    ));
+    assert_eq!(persisted_event_count(&fixture.database).await?, before);
+    Ok(())
+}
+
+async fn person_join(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<lorebay_core::SpaceMember, lorebay_core::SpaceMemberError> {
+    state
+        .run_write(async |write| lorebay_core::join_space_in(write, caller, space).await)
+        .await
+}
+
+fn check_person_join_record(records: &Records, space: &str, person: &str) -> anyhow::Result<()> {
+    let committed = records.lock().map_err(|error| anyhow::anyhow!("{error}"))?;
+    let events: Vec<_> = committed.iter().flatten().collect();
+    let [entry] = events.as_slice() else {
+        anyhow::bail!("expected exactly one JoinSpace operation");
+    };
+    assert_eq!(entry.operation, WriteOperation::JoinSpace);
+    assert_eq!(entry.event_kind, Some(lorebay_core::MEMBER_JOINED));
+    assert_eq!(json!(entry.metadata), json!({"member_state": "active"}));
+    let [reference] = entry.refs.as_slice() else {
+        anyhow::bail!("expected one person reference");
+    };
+    assert_eq!(reference.space_id, Some(Uuid::parse_str(space)?));
+    let object = reference
+        .record
+        .as_ref()
+        .context("expected a person reference")?;
+    assert_eq!(object.kind, "person");
+    assert_eq!(object.id, Uuid::parse_str(person)?);
+    Ok(())
+}
+
+async fn check_person_join_state(
+    fixture: &Fixture,
+    member: &Caller,
+    space: &lorebay_core::Space,
+) -> anyhow::Result<()> {
+    use lorebay_core::{
+        SpaceAccessError, SpaceHoldScope, SpaceMemberError, archive_space, change_space_hold,
+    };
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let (outsider, _) = org_member(state, &Default::default(), owner, "late-joiner", &[]).await;
+    for (scope, sentence) in [
+        (
+            SpaceHoldScope::Space(Uuid::parse_str(&space.id)?),
+            "Space review in progress.",
+        ),
+        (SpaceHoldScope::Tenant, "Org review in progress."),
+    ] {
+        let hold = lorebay_core::SpaceHoldInput::builder()
+            .reason("review_required")
+            .sentence(sentence)
+            .build();
+        change_space_hold(state, &owner.tenant_id, scope, Some(hold)).await?;
+        for caller in [member, &outsider] {
+            let error = person_join(state, caller, &space.slug)
+                .await
+                .err()
+                .context("expected a state refusal")?;
+            assert!(matches!(
+                &error,
+                SpaceMemberError::Access(SpaceAccessError::Held { .. })
+            ));
+            assert_eq!(error.to_string(), sentence);
+        }
+        change_space_hold(state, &owner.tenant_id, scope, None).await?;
+    }
+    archive_space(state, owner, &space.id, true).await?;
+    for caller in [member, &outsider] {
+        let error = person_join(state, caller, &space.slug)
+            .await
+            .err()
+            .context("expected a state refusal")?;
+        assert!(matches!(
+            &error,
+            SpaceMemberError::Access(SpaceAccessError::Archived { .. })
+        ));
+        assert_eq!(
+            error.to_string(),
+            "Joinable is archived. You can't do that here."
+        );
+    }
+    Ok(())
+}
+
 enum SpaceAllowance {
     Archive { original: Uuid, replacement: Uuid },
+    Join,
     Private { existing: String },
 }
 
@@ -3450,6 +3622,16 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                     original,
                     replacement,
                 } => (original, replacement),
+                Self::Join => {
+                    assert_eq!(ask.space_id, None);
+                    return Ok(Allowance::Refused(
+                        Refusal::builder()
+                            .kind(RefusalKind::Limit)
+                            .code("space.capacity")
+                            .sentence("There is no room to join another space.")
+                            .build(),
+                    ));
+                }
                 Self::Private { existing } => return private_allowance(tx, ask, existing).await,
             };
             if ask.operation == WriteOperation::RestoreSpace {
@@ -3481,6 +3663,7 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                     &[WriteOperation::ArchiveSpace, WriteOperation::RestoreSpace]
                 }
                 Self::Private { .. } => &[WriteOperation::ChangeSpace, WriteOperation::CreateSpace],
+                Self::Join => &[WriteOperation::JoinSpace],
             },
             ..lorebay_core::AllowAll.capabilities()
         }
