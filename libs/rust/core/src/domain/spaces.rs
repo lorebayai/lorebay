@@ -1173,18 +1173,10 @@ pub async fn change_space(
     slug: &str,
     changes: SpaceChanges,
 ) -> Result<Space, SpaceError> {
-    let subject = changes
-        .visibility
-        .filter(|_| caller.tenant_kind == TenantKind::Org);
-    write
-        .begin_operation_on(
-            caller,
-            WriteOperation::ChangeSpace,
-            CallTarget::Space(slug),
-            subject.map(WriteSubject::SpaceVisibility),
-        )
-        .await??;
     caller.person()?;
+    write
+        .begin_operation(caller, WriteOperation::ChangeSpace, CallTarget::Space(slug))
+        .await??;
     let locked = lock_space_for_change(write, caller, slug, &changes).await?;
     let caller_person = person_for(write.handle(), caller).await?;
     let new_slug = changes
@@ -1215,28 +1207,36 @@ async fn lock_space_for_change(
     slug: &str,
     changes: &SpaceChanges,
 ) -> Result<AuthorizedSpace, SpaceError> {
-    if changes.visibility.is_none() && changes.joining_role.is_none() {
-        let authorized = check_space(write.access(), caller, slug, CHANGE_ROLES).await?;
-        return lock_space(write.transaction(), authorized).await;
-    }
-    lock_tenant_for_space_state(write.transaction(), &caller.tenant_id).await?;
-    let authorized =
-        check_space_membership(write.access(), caller, slug, CHANGE_ROLES, false).await?;
-    if caller.tenant_kind == TenantKind::Personal && changes.visibility.is_some() {
-        return Err(SpaceInputError::PersonalVisibility.into());
-    }
-    write.check_planned_space(authorized.space.id)?;
-    if changes.only_open_visibility() {
-        let locked = lock_space(write.transaction(), authorized).await?;
-        open_space_for_visibility_change(write, caller, &locked).await?;
-        return Ok(locked);
-    }
-    open_space(
-        write,
-        authorized.space.id,
-        SpaceEntry::Target(authorized.role),
-    )
-    .await?;
+    let authorized = if changes.visibility.is_some() || changes.joining_role.is_some() {
+        lock_tenant_for_space_state(write.transaction(), &caller.tenant_id).await?;
+        let authorized =
+            check_space_membership(write.access(), caller, slug, CHANGE_ROLES, false).await?;
+        if caller.tenant_kind == TenantKind::Personal && changes.visibility.is_some() {
+            return Err(SpaceInputError::PersonalVisibility.into());
+        }
+        write.check_planned_space(authorized.space.id)?;
+        if changes.only_open_visibility() {
+            open_space_for_visibility_change(write, caller, &authorized).await?;
+        } else {
+            open_space(
+                write,
+                authorized.space.id,
+                SpaceEntry::Target(authorized.role),
+            )
+            .await?;
+        }
+        authorized
+    } else {
+        check_space(write.access(), caller, slug, CHANGE_ROLES).await?
+    };
+    write
+        .allow_write(
+            caller,
+            WriteOperation::ChangeSpace,
+            Some(&authorized.space.id.to_string()),
+            changes.visibility.map(WriteSubject::SpaceVisibility),
+        )
+        .await??;
     lock_space(write.transaction(), authorized).await
 }
 
@@ -1344,6 +1344,9 @@ pub async fn authorize_repeat(
     operation: WriteOperation,
     target: CallTarget<'_>,
 ) -> Result<(), SpaceError> {
+    if operation == WriteOperation::ChangeSpace {
+        caller.person()?;
+    }
     state
         .run_read(caller, operation, target, async |handle| {
             let roles = match repeat_roles(caller, operation)? {
@@ -1376,40 +1379,38 @@ pub async fn authorize_repeat(
                     .await;
                 }
             };
-            if operation == WriteOperation::WithdrawRequest
-                && let CallTarget::Object(crate::TargetKind::Request, id) = target
-            {
-                return super::person_request_withdraw::authorize_withdrawal_repeat(
-                    handle, caller, id,
-                )
-                .await
-                .map_err(SpaceError::from);
-            }
-            if matches!(
-                operation,
-                WriteOperation::OkAgent | WriteOperation::DeclineAgent
-            ) && let CallTarget::Object(_, request) = target
-            {
-                return super::agent_members::authorize_agent_join_decision_repeat(
-                    handle.transaction(),
-                    caller,
-                    request,
-                )
-                .await
-                .map_err(SpaceError::from);
-            }
-            authorize_roles_repeat(handle, caller, operation, target, roles).await
+            authorize_repeat_target(handle, caller, operation, target, roles).await
         })
         .await
 }
 
-async fn authorize_roles_repeat(
+async fn authorize_repeat_target(
     handle: OperationHandle<'_>,
     caller: &Caller,
     operation: WriteOperation,
     target: CallTarget<'_>,
     roles: &[SpaceRole],
 ) -> Result<(), SpaceError> {
+    match (operation, target) {
+        (WriteOperation::WithdrawRequest, CallTarget::Object(crate::TargetKind::Request, id)) => {
+            return super::person_request_withdraw::authorize_withdrawal_repeat(handle, caller, id)
+                .await
+                .map_err(SpaceError::from);
+        }
+        (
+            WriteOperation::OkAgent | WriteOperation::DeclineAgent,
+            CallTarget::Object(_, request),
+        ) => {
+            return super::agent_members::authorize_agent_join_decision_repeat(
+                handle.transaction(),
+                caller,
+                request,
+            )
+            .await
+            .map_err(SpaceError::from);
+        }
+        _ => {}
+    }
     let space = match target {
         CallTarget::Space(space) => Some(space.to_owned()),
         _ => space_of_target(handle.transaction(), caller, target)
@@ -1794,7 +1795,8 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.person()?;
             Ok(RepeatAccess::Export)
         }
-        AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
+        ChangeSpace => Ok(RepeatAccess::Roles(CHANGE_ROLES)),
+        AddMember | ChangeMember | RemoveMember | RotateJoinCode => {
             caller.person()?;
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }

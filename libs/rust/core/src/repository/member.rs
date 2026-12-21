@@ -62,6 +62,11 @@ pub(crate) struct MemberRepository<'a, C> {
     pub connection: &'a C,
 }
 
+pub(crate) enum MemberRemovalActor {
+    Lead,
+    SelfDeparture,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GroupedRosterAfter {
@@ -610,13 +615,18 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn remove_person(&self, id: Uuid, now: i64, by_lead: bool) -> Result<(), DbErr> {
-        self.remove_people(
-            Cond::all().add(Column::Id.eq(id)),
-            now,
-            by_lead.then_some("lead_removed"),
-        )
-        .await
+    pub async fn remove_person(
+        &self,
+        id: Uuid,
+        now: i64,
+        actor: MemberRemovalActor,
+    ) -> Result<(), DbErr> {
+        let cause = match actor {
+            MemberRemovalActor::Lead => Some("lead_removed"),
+            MemberRemovalActor::SelfDeparture => None,
+        };
+        self.remove_people(Cond::all().add(Column::Id.eq(id)), now, cause)
+            .await
     }
 
     pub async fn any_by_space_and_account(

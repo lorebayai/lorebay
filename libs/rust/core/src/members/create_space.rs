@@ -19,8 +19,8 @@ pub async fn create_space_as_owner_in(
     caller: &Caller,
     input: NewSpace,
 ) -> Result<Space, SpaceError> {
-    let input = begin_space_creation(write, caller, input).await?;
     caller.person()?;
+    let input = begin_space_creation(write, caller, input).await?;
     let (authorized, caller_person, _) = create_begun_space(write, caller, input).await?;
     build_space(
         write.transaction(),

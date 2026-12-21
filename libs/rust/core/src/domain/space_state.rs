@@ -66,9 +66,9 @@ pub async fn open_space(
 pub(super) async fn open_space_for_visibility_change(
     write: &Write<'_>,
     caller: &Caller,
-    locked: &AuthorizedSpace,
+    authorized: &AuthorizedSpace,
 ) -> Result<(), SpaceAccessError> {
-    let space = &locked.space;
+    let space = &authorized.space;
     let hold = if write.current_operation() == Some(WriteOperation::ChangeSpace)
         && space.visibility.as_deref() == Some(crate::SpaceVisibility::Private.as_str())
     {
@@ -81,7 +81,7 @@ pub(super) async fn open_space_for_visibility_change(
         &caller.tenant_id,
         space,
         hold.as_ref(),
-        SpaceEntry::Target(locked.role),
+        SpaceEntry::Target(authorized.role),
     )
 }
 

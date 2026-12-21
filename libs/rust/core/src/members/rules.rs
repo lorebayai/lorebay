@@ -21,8 +21,8 @@ use crate::domain::{
 use crate::entity::{member, space, space_person};
 use crate::operation::object_refs;
 use crate::repository::{
-    GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRepository,
-    PersonRepository, PersonalContextRepository, SpaceRepository,
+    GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
+    MemberRepository, PersonRepository, PersonalContextRepository, SpaceRepository,
 };
 use crate::{
     AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallTarget, Caller,
@@ -623,17 +623,25 @@ async fn apply_member_removal(
     let affected_space = target.space_id;
     let changed_person = target.account_id;
     let refs = object_refs("person", target.account_id, Some(target.space_id));
-    retire_removed_member(write, &target, removing_lead.is_some()).await?;
+    let (actor, sponsor_cause, member_cause) = match removing_lead {
+        Some(_) => (
+            MemberRemovalActor::Lead,
+            "sponsor_removed",
+            "member_removed",
+        ),
+        None => (
+            MemberRemovalActor::SelfDeparture,
+            "sponsor_left",
+            "member_left",
+        ),
+    };
+    retire_removed_member(write, &target, actor).await?;
     let effects = end_sponsored_agent_work(
         write,
         &caller.tenant_id,
         &changed_person.to_string(),
         (affected_space, crate::AgentMembershipEffect::Remove),
-        if removing_lead.is_none() {
-            "sponsor_left"
-        } else {
-            "sponsor_removed"
-        },
+        sponsor_cause,
     )
     .await?;
     pass_ineligible_requests(
@@ -641,14 +649,7 @@ async fn apply_member_removal(
         &caller.tenant_id,
         &[affected_space],
         changed_person,
-        (
-            if removing_lead.is_some() {
-                "member_removed"
-            } else {
-                "member_left"
-            },
-            removing_lead,
-        ),
+        (member_cause, removing_lead),
     )
     .await?;
     pass_ineligible_goals(
@@ -656,14 +657,7 @@ async fn apply_member_removal(
         &caller.tenant_id,
         &[affected_space],
         changed_person,
-        (
-            if removing_lead.is_some() {
-                "member_removed"
-            } else {
-                "member_left"
-            },
-            removing_lead,
-        ),
+        (member_cause, removing_lead),
     )
     .await?;
     write.record_metadata(
@@ -679,7 +673,7 @@ async fn apply_member_removal(
 async fn retire_removed_member(
     write: &mut Write<'_>,
     target: &member::Model,
-    by_lead: bool,
+    actor: MemberRemovalActor,
 ) -> Result<(), SpaceMemberError> {
     let keys = (target.tenant_id, target.space_id, target.account_id);
     let context_repo = PersonalContextRepository::builder()
@@ -702,11 +696,7 @@ async fn retire_removed_member(
         .connection(write.transaction())
         .build();
     member_repo
-        .remove_person(
-            target.id,
-            now_millis().map_err(anyhow::Error::from)?,
-            by_lead,
-        )
+        .remove_person(target.id, now_millis().map_err(anyhow::Error::from)?, actor)
         .await?;
     member_repo
         .rotate_context_revision(keys.0, target.id, Uuid::now_v7())

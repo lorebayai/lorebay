@@ -1614,8 +1614,12 @@ impl<'a> Write<'a> {
                 return Ok(Err(refused));
             }
         }
-        let entitled = if operation == WriteOperation::RestoreSpace || removal_allowed {
-            // Restore asks after the Owner check and only when it would change the space.
+        let entitled = if matches!(
+            operation,
+            WriteOperation::ChangeSpace | WriteOperation::RestoreSpace
+        ) || removal_allowed
+        {
+            // Space changes and restores ask after Core checks access and state.
             Ok(())
         } else {
             self.allow_write(

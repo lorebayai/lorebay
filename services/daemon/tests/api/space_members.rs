@@ -1478,6 +1478,8 @@ fn expected_space(
         "namespace": created["namespace"],
         "name": name,
         "about": about,
+        "visibility": "open",
+        "settings": {"joining_role":"contributor","agent_role":"contributor","agent_ok":false},
         "short_link": created["short_link"],
         "state": "active",
         "archived_by": null,

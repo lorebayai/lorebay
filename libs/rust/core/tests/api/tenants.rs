@@ -3147,13 +3147,10 @@ async fn check_access_settings(fixture: &Fixture) -> anyhow::Result<()> {
     let records = Records::default();
     let recording = fixture.recording_state(&records);
     let change = access_change(Some(SpaceVisibility::Private), Some(SpaceRole::Admin))?;
+    let result = change_access(&recording, &member, SPACE, change.clone()).await;
     assert_eq!(
-        change_access(&recording, &member, SPACE, change.clone())
-            .await
-            .err()
-            .context("expected a refusal")?
-            .code(),
-        "access.role_not_allowed"
+        result.as_ref().err().map(SpaceError::code),
+        Some("access.role_not_allowed")
     );
     assert!(matches!(
         access_change(None, Some(SpaceRole::Owner)),
@@ -3236,13 +3233,10 @@ async fn check_held_access_change(fixture: &Fixture) -> anyhow::Result<()> {
                 role.map(|_| SpaceVisibility::Open),
                 role.or(Some(SpaceRole::Admin)),
             )?;
+            let result = change_access(state, owner, SPACE, change).await;
             assert_eq!(
-                change_access(state, owner, SPACE, change)
-                    .await
-                    .err()
-                    .context("expected a refusal")?
-                    .code(),
-                "space.held"
+                result.as_ref().err().map(SpaceError::code),
+                Some("space.held")
             );
         }
         let open = access_change(Some(SpaceVisibility::Open), None)?;
@@ -3252,13 +3246,10 @@ async fn check_held_access_change(fixture: &Fixture) -> anyhow::Result<()> {
                 .visibility,
             Some(SpaceVisibility::Open)
         );
+        let result = change_access(state, owner, SPACE, open).await;
         assert_eq!(
-            change_access(state, owner, SPACE, open)
-                .await
-                .err()
-                .context("expected a refusal")?
-                .code(),
-            "space.held"
+            result.as_ref().err().map(SpaceError::code),
+            Some("space.held")
         );
         lorebay_core::change_space_hold(state, &owner.tenant_id, scope, None).await?;
         change_access(
@@ -3271,13 +3262,10 @@ async fn check_held_access_change(fixture: &Fixture) -> anyhow::Result<()> {
     }
     archive_space(state, owner, SPACE, true).await?;
     let open = access_change(Some(SpaceVisibility::Open), None)?;
+    let result = change_access(state, owner, SPACE, open).await;
     assert_eq!(
-        change_access(state, owner, SPACE, open)
-            .await
-            .err()
-            .context("expected a refusal")?
-            .code(),
-        "space.archived"
+        result.as_ref().err().map(SpaceError::code),
+        Some("space.archived")
     );
     Ok(())
 }
@@ -3305,36 +3293,21 @@ async fn private_allowance(
     ask: &lorebay_core::WriteAsk<'_>,
     existing: &str,
 ) -> anyhow::Result<Allowance> {
-    use lorebay_core::{
-        WriteSubject, count_private_spaces, lock_tenant_for_person_change,
-        lock_tenant_for_space_state,
-    };
+    use lorebay_core::{WriteSubject, count_private_spaces, lock_tenant_for_person_change};
     let caller = ask.caller.context("space settings require a caller")?;
     match ask.operation {
         WriteOperation::ChangeSpace => assert!(ask.space_id.is_some()),
         WriteOperation::CreateSpace => assert!(ask.space_id.is_none()),
         _ => anyhow::bail!("only space creation and settings ask this rule"),
     }
-    if !matches!(
-        ask.subject,
-        Some(WriteSubject::SpaceVisibility(SpaceVisibility::Private))
-    ) {
-        assert!(matches!(
-            (ask.operation, ask.subject),
-            (WriteOperation::ChangeSpace, None)
-                | (
-                    WriteOperation::CreateSpace,
-                    Some(WriteSubject::SpaceVisibility(SpaceVisibility::Open))
-                )
-        ));
+    if ask.subject != Some(WriteSubject::SpaceVisibility(SpaceVisibility::Private)) {
+        let expected = (ask.operation == WriteOperation::CreateSpace)
+            .then_some(WriteSubject::SpaceVisibility(SpaceVisibility::Open));
+        assert_eq!(ask.subject, expected);
         return Ok(Allowance::Allowed);
     }
-    match ask.operation {
-        WriteOperation::ChangeSpace => lock_tenant_for_space_state(tx, &caller.tenant_id).await?,
-        WriteOperation::CreateSpace => {
-            lock_tenant_for_person_change(tx, &caller.tenant_id).await?;
-        }
-        _ => anyhow::bail!("only space creation and settings ask this rule"),
+    if ask.operation == WriteOperation::CreateSpace {
+        lock_tenant_for_person_change(tx, &caller.tenant_id).await?;
     }
     if ask.space_id == Some(existing)
         || count_private_spaces(tx, Uuid::parse_str(&caller.tenant_id)?).await? == 0

@@ -56,8 +56,8 @@ pub(crate) use knowledge::{
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
 pub use member::SpaceMemberCounts;
 pub(crate) use member::{
-    GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRepository,
-    reader_active_spaces,
+    GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
+    MemberRepository, reader_active_spaces,
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{

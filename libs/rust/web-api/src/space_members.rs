@@ -5,10 +5,10 @@ use axum::{Json, Router};
 use lorebay_core::{
     AgentMemberTarget, Caller, LibraryState, RemovalConfirmation, SpaceMember, SpaceMemberAgent,
     SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters, SpaceMemberFormer,
-    SpaceMemberGroup, SpaceMemberKind, SpaceRole, TaskKeyword, add_space_member_in,
-    change_agent_member_role_in, change_space_member_role_in, check_space_member_add_role,
-    list_space_members, read_space_agent_member, read_space_member, remove_space_member_in,
-    resolve_space_agent_member, resolve_tenant_person_id,
+    SpaceMemberGroup, SpaceMemberKind, SpaceRole, SpaceVisibility, TaskKeyword,
+    add_space_member_in, change_agent_member_role_in, change_space_member_role_in,
+    check_space_member_add_role, list_space_members, read_space_agent_member, read_space_member,
+    remove_space_member_in, resolve_space_agent_member, resolve_tenant_person_id,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
@@ -41,6 +41,7 @@ pub(crate) struct AddMemberRequest {
         deserialize_with = "present_string",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schema(nullable = false)]
     role: Option<String>,
 }
 
@@ -98,7 +99,7 @@ pub(crate) struct SpaceMemberResponse {
 pub(crate) struct SpaceMembersResponse {
     items: Vec<SpaceMemberGroupResponse>,
     counts: SpaceMemberCountsResponse,
-    #[schema(required = true)]
+    #[schema(required = true, value_type = Option<SpaceVisibility>)]
     visibility: Option<&'static str>,
     next_cursor: Option<String>,
 }

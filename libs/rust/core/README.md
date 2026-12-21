@@ -45,9 +45,11 @@ before operations. The runner owns locking, commit and rollback.
 A host that limits Private spaces enables Entitlements for `CreateSpace` and
 `ChangeSpace` and matches `WriteSubject::SpaceVisibility`. Creates carry the
 resolved org visibility. Edits carry the supplied visibility. Personal writes
-and edits without visibility omit the subject. Call `count_private_spaces`
-on the write transaction after serializing the count for the tenant. It
-includes archived Private spaces. For a change, check the target's current
+and edits without visibility omit the subject. For `CreateSpace`, take
+`lock_tenant_for_person_change` (`FOR NO KEY UPDATE`) before counting. For
+`ChangeSpace` with visibility, Core already holds `lock_tenant_for_space_state`
+(`FOR UPDATE`) when it asks. Call `count_private_spaces` on that transaction.
+The count includes archived Private spaces. Check the target's current
 visibility before charging for a transition to Private.
 
 `run_write` forwards ordered records. Handed transactions call `finish_write`
