@@ -9,7 +9,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::feed_query::{FeedAccess, FeedSpace, Selection, feed_spaces};
+use super::feed_query::{FeedAccess, FeedSpace, Selection, check_feed_policy, feed_spaces};
 use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::space_access::check_caller_namespace;
@@ -257,13 +257,12 @@ pub async fn list_feed(
         serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;
     let binding = cursor_binding(format!("feed:{}", sha256_hex(&scope)), 1, caller);
     let boundary = position.boundary(&binding)?;
-    let target = filters
-        .space
-        .as_deref()
-        .map_or(CallTarget::None, CallTarget::Space);
     state
-        .run_read(caller, "list_feed", target, async |handle| {
+        .run_server_read(async |handle| {
             let tx = handle.transaction();
+            if filters.space.is_none() {
+                check_feed_policy(tx, state, caller, CallTarget::None).await?;
+            }
             let tenant = check_caller_namespace(tx, caller, namespace).await?;
             let tenant_id = require_stored_id(&tenant.id)?;
             let spaces = feed_spaces(handle, state, caller, tenant_id, &filters).await?;

@@ -40,6 +40,21 @@ pub(super) struct FeedSpace {
     pub history: bool,
 }
 
+pub(super) async fn check_feed_policy(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> Result<(), FeedError> {
+    let call = CallContext::builder()
+        .caller(caller)
+        .operation(CallOperation::Read("list_feed"))
+        .target(target)
+        .build();
+    state.allow_call(tx, &call).await??;
+    Ok(())
+}
+
 pub(super) async fn feed_spaces(
     handle: OperationHandle<'_>,
     state: &LibraryState,
@@ -48,15 +63,17 @@ pub(super) async fn feed_spaces(
     filters: &FeedFilters,
 ) -> Result<Vec<FeedSpace>, FeedError> {
     let tx = handle.transaction();
-    let slug = filters.space.as_deref();
-    let explicit = slug.is_some();
+    let reference = filters.space.as_deref();
+    let explicit = reference.is_some();
     let identity = current_identity_query()
         .column(space::Column::LinkToken)
         .filter(space::Column::TenantId.eq(tenant));
-    let query = if let Some(slug) = slug {
+    let query = if let Some(reference) = reference {
         let authorized =
-            check_space(OperationAccess::Read(handle), caller, slug, READ_ROLES).await?;
-        identity.filter(space::Column::Id.eq(authorized.space.id))
+            check_space(OperationAccess::Read(handle), caller, reference, READ_ROLES).await?;
+        let id = authorized.space.id;
+        check_feed_policy(tx, state, caller, CallTarget::Space(&id.to_string())).await?;
+        identity.filter(space::Column::Id.eq(id))
     } else {
         identity.filter(
             space::Column::Id
@@ -69,7 +86,8 @@ pub(super) async fn feed_spaces(
         .all(tx)
         .await?
     {
-        let target = CallTarget::Space(&slug);
+        let space_id = id.to_string();
+        let target = CallTarget::Space(&space_id);
         if !read_operation_allowed(tx, state, caller, target, "get_space").await? {
             if explicit {
                 return Err(FeedError::NotFound);

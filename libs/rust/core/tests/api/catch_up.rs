@@ -11,11 +11,13 @@ use chrono::{TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use lorebay_core::{
-    Event, EventLog, EventWake, FeedError, FeedFilters, FeedPosition, Hint, LiveBus,
-    LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler, NewKnowledgeEntry, Position,
-    Presence, RESYNC_KIND, RecordRef, Refs, Scope, States, applied_position,
-    catch_up_purge_functions, change_index_consumer, create_knowledge_entry, delete_task,
-    event_kinds, finish_task, list_feed, parked_events, read_events, register_positions,
+    DisplayNameChange, Event, EventLog, EventWake, FeedError, FeedFilters, FeedPosition, Hint,
+    KnowledgeChanges, KnowledgeTarget, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob,
+    LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef, Refs, Scope,
+    SpaceChanges, States, VersionedKnowledgeTarget, applied_position, catch_up_purge_functions,
+    change_index_consumer, change_knowledge_entry, change_space, create_knowledge_entry,
+    delete_task, event_kinds, finish_task, list_feed, parked_events, read_events,
+    register_positions,
 };
 use lorebay_database::Database;
 use lorebay_storage::{
@@ -1065,10 +1067,6 @@ async fn check_replaced_result(
 }
 
 async fn check_feed_history(fixture: &Fixture, handler: &dyn LogHandler, first: &Event) {
-    use lorebay_core::{
-        DisplayNameChange, KnowledgeChanges, KnowledgeTarget, VersionedKnowledgeTarget,
-        change_knowledge_entry,
-    };
     fixture
         .state
         .run_write(async |write| {
@@ -1107,12 +1105,13 @@ async fn check_feed_history(fixture: &Fixture, handler: &dyn LogHandler, first: 
     };
     let read = async |state| read_feed(fixture, state, filters.clone()).await;
     assert_eq!(read(&fixture.state).await.items[0].lines[0].folded.len(), 2);
-    let history = refused_read(fixture, "get_knowledge_history");
+    let space_id = first.refs.space_id;
+    let history = refused_read(fixture, "get_knowledge_history", space_id);
     let page = read(&history).await;
     assert_eq!(page.items[0].count, 1);
     assert_eq!(page.items[0].lines[0].changes, [current.id]);
     check_membership_visibility(fixture, handler, &current, filters.clone()).await;
-    let hidden_space = refused_read(fixture, "get_space");
+    let hidden_space = refused_read(fixture, "get_space", space_id);
     assert_eq!(read(&hidden_space).await.total, 0);
     let explicit = list_feed(
         &hidden_space,
@@ -1148,7 +1147,7 @@ async fn check_membership_visibility(
     filters.cards.as_mut().unwrap().insert(alone.id);
     let allowed = read_feed(fixture, &fixture.state, filters.clone()).await;
     assert_eq!(allowed.total, 2);
-    let denied = refused_read(fixture, "list_members");
+    let denied = refused_read(fixture, "list_members", knowledge.refs.space_id);
     let page = read_feed(fixture, &denied, filters.clone()).await;
     assert_eq!(page.total, 1);
     assert_eq!(
@@ -1318,11 +1317,15 @@ async fn check_knowledge_answer(fixture: &Fixture, handler: &dyn LogHandler) {
     assert_eq!(page.items[0].lines[0].text, "answer: Approved");
 }
 
-fn refused_read(fixture: &Fixture, operation: &'static str) -> lorebay_core::LibraryState {
+fn refused_read(
+    fixture: &Fixture,
+    operation: &'static str,
+    space_id: Option<Uuid>,
+) -> lorebay_core::LibraryState {
     fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseRead {
             operation,
-            space_id: None,
+            space_id: space_id.map(|id| id.to_string()),
         })),
         ..Gates::default()
     })
@@ -1367,7 +1370,7 @@ async fn check_question_cards(
             .iter()
             .any(|line| line.text == "answer: Proceed")
     );
-    let denied = refused_read(fixture, "get_request");
+    let denied = refused_read(fixture, "get_request", None);
     let page = read(&denied, filters.clone()).await;
     assert_eq!(page.total, 0);
     assert!(page.items.is_empty());
@@ -1467,10 +1470,18 @@ async fn ask_and_answer(fixture: &Fixture, task: &lorebay_core::CreatedTask) -> 
 }
 
 async fn seed_feed_space(fixture: &Fixture) -> Event {
-    fixture
+    let (other, _) = fixture
         .state
         .run_write(async |write| {
             super::helpers::new_space(write, &fixture.person, "research").await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            let changes = SpaceChanges::new(None, None, Some(other.id), None, None)?;
+            change_space(write, &fixture.person, SPACE, changes).await
         })
         .await
         .unwrap();
