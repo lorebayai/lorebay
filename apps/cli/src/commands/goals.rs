@@ -10,7 +10,7 @@ use crate::addressing::{Space, resolve_sign_in};
 use crate::args::{
     GoalChange, GoalCommand, GoalFilters, GoalGate, GoalReference, GoalSet, OutputMode, Page,
 };
-use crate::constants::{CLI_USAGE, GOAL_GROUP, NAMESPACES, VALIDATION_FAILED};
+use crate::constants::{CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, VALIDATION_FAILED};
 use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
@@ -301,16 +301,28 @@ fn changed_checks(matches: &ArgMatches) -> Result<Vec<Value>> {
                 checks.push(json!({"kind": "target", "target": parse_target(&value)?}));
             }
             _ => {
+                if matches!(flag.as_str(), "kind" | "wording")
+                    && checks.last().is_none_or(|check| check["check"].is_null())
+                {
+                    return Err(usage(format!("Give --{flag} after --edit-check.")));
+                }
                 let check = checks.last_mut().ok_or_else(|| {
                     usage(format!(
                         "Give --{flag} after --check, --target or --edit-check."
                     ))
                 })?;
-                if matches!(flag.as_str(), "kind" | "wording") && check["check"].is_null() {
-                    return Err(usage(format!("Give --{flag} after --edit-check.")));
-                }
                 check_flag(check, &flag, &value)?;
             }
+        }
+    }
+    for check in &checks {
+        if !check["check"].is_null()
+            && ((!check["target"].is_null() && check["kind"] != "target")
+                || (!check["decider"].is_null() && check["kind"] != "judgment"))
+        {
+            return Err(usage(
+                "Give --kind target with --target, or --kind judgment with --decided-by.",
+            ));
         }
     }
     Ok(checks)
@@ -320,11 +332,14 @@ fn check_flag(check: &mut Value, flag: &str, value: &str) -> Result<()> {
     match flag {
         "target" => {
             check["target"] = parse_target(value)?;
-            check["kind"] = json!("target");
+            if check["kind"].is_null() {
+                check["kind"] = json!("target");
+            }
         }
         "decided-by" => {
             check["decider"] = json!(value);
-            if check["kind"].is_null() || check["kind"] == "pass_fail" {
+            if check["kind"].is_null() || (check["check"].is_null() && check["kind"] == "pass_fail")
+            {
                 check["kind"] = json!("judgment");
             }
         }
@@ -362,7 +377,10 @@ async fn change_gates(store: &Store, options: GoalGate, matches: &ArgMatches) ->
     for (index, person) in bind_to_preceding(matches, "person", &["add", "edit"])? {
         request[&parents[index].1]["person"] = json!(people.resolve(&space, &person).await?);
     }
-    for (_, wording) in bind_to_preceding(matches, "wording", &["edit"])? {
+    for (index, wording) in bind_to_preceding(matches, "wording", &["add", "edit"])? {
+        if parents[index].1 != "edit" {
+            return Err(usage("Give --wording after --edit."));
+        }
         request["edit"]["wording"] = json!(wording);
     }
     if !request["add"].is_null() && request["add"]["person"].is_null() {
@@ -412,7 +430,7 @@ async fn drop_goal(
             Some(body["preview"].clone())
         }
         Err(Failure::Server { body, .. })
-            if body["code"] == "goal.state_invalid"
+            if body["code"] == GOAL_STATE_INVALID
                 && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
                     .await? =>
         {

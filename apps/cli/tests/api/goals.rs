@@ -336,6 +336,128 @@ async fn assert_set_refusals(server: &Server, space: &str) {
 }
 
 #[tokio::test]
+async fn goal_change_refuses_conflicting_decider_kind() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let original = get(&server, &path).await;
+    for flags in [
+        vec!["--kind", "pass_fail", "--decided-by", &server.username],
+        vec!["--decided-by", &server.username, "--kind", "pass_fail"],
+    ] {
+        let mut args = vec!["--edit-check", "C-1"];
+        args.extend(flags);
+        args.push("--json");
+        let refused = goal_command(&server, &space, "change", &args).await;
+        assert_json_error(&refused, 2, "cli.usage");
+        assert_eq!(get(&server, &path).await, original);
+    }
+}
+
+#[tokio::test]
+async fn goal_change_refuses_conflicting_target_kind() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let original = get(&server, &path).await;
+    for flags in [
+        vec![
+            "--kind",
+            "pass_fail",
+            "--target",
+            "Load at most 120 ms from 180 ms",
+        ],
+        vec![
+            "--target",
+            "Load at most 120 ms from 180 ms",
+            "--kind",
+            "pass_fail",
+        ],
+    ] {
+        let mut args = vec!["--edit-check", "C-1"];
+        args.extend(flags);
+        args.push("--json");
+        let refused = goal_command(&server, &space, "change", &args).await;
+        assert_json_error(&refused, 2, "cli.usage");
+        assert_eq!(get(&server, &path).await, original);
+    }
+}
+
+#[tokio::test]
+async fn goal_gate_refuses_duplicate_wording() {
+    let (server, space) = knowledge_context().await;
+    assert_success(
+        &set(
+            &server,
+            &space,
+            &[
+                "--check",
+                "Ready",
+                "--gate",
+                "Original",
+                "--person",
+                &server.username,
+            ],
+        )
+        .await,
+    );
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let original = get(&server, &path).await;
+    let refused = goal_command(
+        &server,
+        &space,
+        "gate",
+        &["--edit", "1", "--wording", "A", "--wording", "B", "--json"],
+    )
+    .await;
+    assert_json_error(&refused, 2, "cli.usage");
+    assert_eq!(get(&server, &path).await, original);
+}
+
+#[tokio::test]
+async fn goal_gate_refuses_wording_after_add() {
+    let (server, space) = knowledge_context().await;
+    assert_success(
+        &set(
+            &server,
+            &space,
+            &[
+                "--check",
+                "Ready",
+                "--gate",
+                "Original",
+                "--person",
+                &server.username,
+            ],
+        )
+        .await,
+    );
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let original = get(&server, &path).await;
+    let refused = goal_command(
+        &server,
+        &space,
+        "gate",
+        &[
+            "--edit",
+            "1",
+            "--person",
+            &server.username,
+            "--add",
+            "Refunds",
+            "--wording",
+            "Oops",
+            "--person",
+            &server.username,
+            "--json",
+        ],
+    )
+    .await;
+    assert_json_error(&refused, 2, "cli.usage");
+    assert_eq!(get(&server, &path).await, original);
+}
+
+#[tokio::test]
 async fn goal_change_gate_drop_and_reopen_from_the_terminal() {
     let (server, space) = knowledge_context().await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);

@@ -249,7 +249,7 @@ pub(crate) struct GoalGate {
     #[arg(long, help = "Gate number or ID to edit")]
     pub edit: Option<String>,
     #[arg(long, help = "New wording for the preceding --edit")]
-    pub wording: Vec<String>,
+    pub wording: Option<String>,
     #[arg(long, help = "Person deciding the preceding --add or --edit")]
     pub person: Vec<String>,
     #[arg(long, help = "Gate number or ID to remove")]
