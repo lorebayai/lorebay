@@ -1,6 +1,5 @@
 use std::io::{Cursor, Read};
 use std::iter::once;
-use std::path::{Path, PathBuf};
 use std::slice::from_ref;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -1005,6 +1004,89 @@ async fn exports_refuse_erased_knowledge_before_revocation_and_allow_fresh_downl
     server.stop().await;
 }
 
+#[tokio::test]
+async fn exports_refuse_deleted_link_in_task_result() {
+    let (server, owner, agent) = setup_exports().await;
+    let task = create(&server, &agent, SPACE, "Write report").await;
+    let task_id = task["task_id"].as_str().unwrap();
+    let task_path = format!("{}/tasks/{task_id}", namespace_space_path(SPACE));
+    let address = "https://example.com/report";
+    let link = record(
+        &server,
+        &agent,
+        (Method::POST, &format!("{task_path}/link")),
+        json!({"address":address, "role":"produced"}),
+        StatusCode::CREATED,
+    )
+    .await;
+    record(
+        &server,
+        &agent,
+        (Method::POST, &format!("{task_path}/finish")),
+        json!({"state":"done","result":{"headline":"Report ready"}}),
+        StatusCode::OK,
+    )
+    .await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let path = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
+    ready_export(&server, &owner, &path).await;
+    assert_exported_link(&server, &browser, &path, address).await;
+
+    let db = server.open_database().await;
+    let scopes = export_scopes(&db, export_id(&path)).await;
+    let file = Scope {
+        kind: ScopeKind::File,
+        id: Uuid::parse_str(link["id"].as_str().unwrap()).unwrap(),
+    };
+    if db.get_database_backend() == DbBackend::Postgres {
+        let tx = db.begin().await.unwrap();
+        stage_export_erasure(&tx, file, scopes).await;
+        let concurrent = server.open_database().await;
+        erase_export_source(
+            &concurrent,
+            Scope {
+                kind: ScopeKind::Record,
+                id: Uuid::now_v7(),
+            },
+            scopes,
+        )
+        .await;
+        concurrent.close().await.unwrap();
+        // The deleting transaction stays open past the job's cutoff and the next export's start.
+        sleep(Duration::from_secs(3)).await;
+        let overlapping = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
+        ready_export(&server, &owner, &overlapping).await;
+        assert_exported_link(&server, &browser, &overlapping, address).await;
+        tx.commit().await.unwrap();
+        assert_voided_export(&server, &browser, &overlapping, "Team").await;
+    } else {
+        erase_export_source(&db, file, scopes).await;
+    }
+    assert_voided_export(&server, &browser, &path, "Team").await;
+    db.close().await.unwrap();
+    server.stop().await;
+}
+
+async fn assert_exported_link(server: &Server, browser: &Value, path: &str, address: &str) {
+    let zip = browser_request(server, browser, Method::GET, &format!("{path}/content"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(zip.as_ref())).unwrap();
+    let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
+    let task = manifest["spaces"][0]["tasks"][0]["path"].as_str().unwrap();
+    let result: Value = serde_json::from_slice(&entry(&mut zip, task)).unwrap();
+    assert_eq!(
+        result["results"][0]["result"]["deliverables"][0]["link"]["address"],
+        address
+    );
+}
+
 async fn erase_export_knowledge(
     db: &(impl ConnectionTrait + TransactionTrait),
     knowledge: &Value,
@@ -1061,13 +1143,15 @@ async fn exports_resume_revocation_after_a_committed_batch_and_purge_by_scope() 
     let db = server.open_database().await;
     let scopes = export_scopes(&db, id).await;
     pause_export_revocation(&db, id).await;
-    let version = Scope {
-        kind: ScopeKind::Version,
+    let comment = Scope {
+        kind: ScopeKind::Record,
         id: Uuid::now_v7(),
     };
-    seed_revocation_batch(&db, id, scopes, version).await;
-    index_test_export(&db, scopes.0, id, version).await;
-    let tombstone = erase_export_source(&db, version, scopes).await;
+    let tx = db.begin().await.unwrap();
+    seed_revocation_batch(&tx, id, scopes, comment).await;
+    index_test_export(&tx, scopes.0, id, comment).await;
+    let tombstone = stage_export_erasure(&tx, comment, scopes).await;
+    tx.commit().await.unwrap();
 
     wait_export_count(
         &db,
@@ -1078,8 +1162,9 @@ async fn exports_resume_revocation_after_a_committed_batch_and_purge_by_scope() 
     .await;
     assert_ne!(passed_tombstone(&db).await, Some(tombstone));
     assert_voided_export(&server, &browser, &space, "Team").await;
-    let blob = export_blob(&server, &db, id).await;
-    assert!(blob.is_file());
+    let fresh = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
+    ready_export(&server, &owner, &fresh).await;
+
     db.close().await.unwrap();
     let directory = server.stop().await;
     let db = directory.open_database().await;
@@ -1090,57 +1175,23 @@ async fn exports_resume_revocation_after_a_committed_batch_and_purge_by_scope() 
     })
     .await;
 
-    assert_revocation_finished(&db, tombstone, version, &blob, expired).await;
-    check_export_catch_up(&db, &server, (&owner, &browser), scopes, version).await;
-    check_export_deletion_purge(&db, scopes, export_id(&namespace)).await;
-    db.close().await.unwrap();
-    server.stop().await;
-}
-
-async fn assert_revocation_finished(
-    db: &impl ConnectionTrait,
-    tombstone: Uuid,
-    version: Scope,
-    blob: &Path,
-    expired: [Uuid; 2],
-) {
     wait_export_count(
-        db,
-        "export",
-        field("revoked_by_tombstone_id").eq(tombstone),
-        105,
-    )
-    .await;
-    wait_export_count(
-        db,
+        &db,
         "export_revocation_position",
         field("tombstone_id").eq(tombstone),
         1,
     )
     .await;
-    assert_eq!(
-        export_count(
-            db,
-            "scope_keys",
-            field("scope_kind")
-                .eq("export")
-                .and(field("wrapped_key").is_null())
-        )
-        .await,
-        105
-    );
-    assert_eq!(
-        export_count(db, "export_contents", field("scope_id").eq(version.id)).await,
-        105
-    );
-    timeout(TEST_TIMEOUT, async {
-        while blob.is_file() {
-            sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    assert_voided_export(&server, &browser, &space, "Team").await;
+    check_expired_exports(&db, expired).await;
+    check_export_catch_up(&db, &server, (&owner, &browser), scopes, comment).await;
+    seed_large_contents_index(&db, scopes.0, id).await;
+    check_export_deletion_purge(&db, scopes, export_id(&namespace)).await;
+    db.close().await.unwrap();
+    server.stop().await;
+}
 
+async fn check_expired_exports(db: &impl ConnectionTrait, expired: [Uuid; 2]) {
     for id in expired {
         wait_export_count(db, "export", field("id").eq(id), 0).await;
         assert_eq!(
@@ -1163,13 +1214,6 @@ async fn check_export_catch_up(
     let tx = db.begin().await.unwrap();
     index_test_export(&tx, scopes.0, id, version).await;
     update_export(&tx, id, "caught_up_at", Expr::val(None::<DateTime<Utc>>)).await;
-    update_export(
-        &tx,
-        id,
-        "started_at",
-        Expr::val(Utc::now() - TimeDelta::minutes(1)),
-    )
-    .await;
     tx.commit().await.unwrap();
     wait_export_count(
         db,
@@ -1178,6 +1222,7 @@ async fn check_export_catch_up(
         1,
     )
     .await;
+    assert_voided_export(server, browser, &late, "Team").await;
 }
 
 async fn check_export_deletion_purge(
@@ -1300,22 +1345,31 @@ async fn erase_export_source(
     scope: Scope,
     (tenant, space): (Uuid, Option<Uuid>),
 ) -> Uuid {
-    let registry = ErasureRegistry::new(lorebay_storage::purge_functions(), Vec::new()).unwrap();
     let tx = db.begin().await.unwrap();
+    let tombstone = stage_export_erasure(&tx, scope, (tenant, space)).await;
+    tx.commit().await.unwrap();
+    tombstone
+}
+
+async fn stage_export_erasure(
+    tx: &impl ConnectionTrait,
+    scope: Scope,
+    (tenant, space): (Uuid, Option<Uuid>),
+) -> Uuid {
+    let registry = ErasureRegistry::new(lorebay_storage::purge_functions(), Vec::new()).unwrap();
     let erased = erase(
-        &tx,
+        tx,
         &registry,
         &[Erasure {
             scope,
             tenant_id: (scope.kind != ScopeKind::Account).then_some(tenant),
             space_id: space,
-            cause: if matches!(
-                scope.kind,
-                ScopeKind::Tenant | ScopeKind::Space | ScopeKind::Account
-            ) {
-                ErasureCause::Deletion
-            } else {
-                ErasureCause::Erasure
+            cause: match scope.kind {
+                ScopeKind::Record => ErasureCause::Removal,
+                ScopeKind::File | ScopeKind::Tenant | ScopeKind::Space | ScopeKind::Account => {
+                    ErasureCause::Deletion
+                }
+                _ => ErasureCause::Erasure,
             },
             class: PurgeClass::Hour,
         }],
@@ -1323,7 +1377,6 @@ async fn erase_export_source(
     )
     .await
     .unwrap();
-    tx.commit().await.unwrap();
     erased.tombstone_ids[0]
 }
 
@@ -1414,6 +1467,7 @@ async fn seed_revocation_batch(
         "ready_at",
         "expires_at",
         "retain_until",
+        "revocation_since",
     ];
     let mut rows = Query::insert();
     rows.into_table(table.clone())
@@ -1429,21 +1483,47 @@ async fn seed_revocation_batch(
         .unwrap()
         .unwrap();
     let starter: Uuid = template_row.try_get("", "started_by").unwrap();
-    let times = ["started_at", "ready_at", "expires_at", "retain_until"]
-        .map(|c| template_row.try_get::<DateTime<Utc>>("", c).unwrap());
-    for id in (1..=104).map(Uuid::from_u128) {
+    let times = [
+        "started_at",
+        "ready_at",
+        "expires_at",
+        "retain_until",
+        "revocation_since",
+    ]
+    .map(|c| template_row.try_get::<DateTime<Utc>>("", c).unwrap());
+    let running = Uuid::from_u128(u128::MAX);
+    for id in (1..=103).map(Uuid::from_u128).chain(once(running)) {
         rows.values_panic([
             Expr::val(id),
             Expr::val(tenant),
             Expr::val(space),
             Expr::val(starter),
             Expr::val(times[0]),
-            Expr::val(times[1]),
-            Expr::val(times[2]),
+            Expr::val((id != running).then_some(times[1])),
+            Expr::val((id != running).then_some(times[2])),
             Expr::val(times[3]),
+            Expr::val(times[4]),
         ]);
     }
     db.execute(&rows).await.unwrap();
+    update_export(
+        db,
+        running,
+        "running_scope",
+        Expr::val(space.unwrap().to_string()),
+    )
+    .await;
+    update_export(db, running, "progress_done", Expr::val(-1_i64)).await;
+    index_revocation_batch(db, template, running, tenant, version).await;
+}
+
+async fn index_revocation_batch(
+    db: &impl ConnectionTrait,
+    template: Uuid,
+    running: Uuid,
+    tenant: Uuid,
+    version: Scope,
+) {
     let mut index = Query::insert();
     index
         .into_table(Alias::new("export_contents"))
@@ -1455,11 +1535,28 @@ async fn seed_revocation_batch(
                 .expr(Expr::val(version.kind.as_str()))
                 .expr(Expr::val(version.id))
                 .from(Alias::new("export"))
-                .and_where(field("id").lt(template))
+                .and_where(field("id").lt(template).or(field("id").eq(running)))
                 .to_owned(),
         )
         .unwrap();
     db.execute(&index).await.unwrap();
+}
+
+async fn seed_large_contents_index(db: &impl ConnectionTrait, tenant: Uuid, export: Uuid) {
+    for _ in 0..51 {
+        let mut rows = Query::insert();
+        rows.into_table(Alias::new("export_contents"))
+            .columns(["tenant_id", "export_id", "scope_kind", "scope_id"].map(Alias::new));
+        for _ in 0..200 {
+            rows.values_panic([
+                Expr::val(tenant),
+                Expr::val(export),
+                Expr::val("file"),
+                Expr::val(Uuid::now_v7()),
+            ]);
+        }
+        db.execute(&rows).await.unwrap();
+    }
 }
 
 async fn seed_expired_exports(
@@ -1483,6 +1580,7 @@ async fn seed_expired_exports(
                         "space_id",
                         "started_by",
                         "started_at",
+                        "revocation_since",
                         "ready_at",
                         "expires_at",
                         "retain_until",
@@ -1494,6 +1592,7 @@ async fn seed_expired_exports(
                     Expr::val(tenant),
                     Expr::val(space),
                     Expr::val(starter),
+                    Expr::val(started),
                     Expr::val(started),
                     Expr::val(ready.then_some(started)),
                     Expr::val(ready.then_some(started + TimeDelta::days(7))),
@@ -1567,11 +1666,6 @@ async fn wait_export_count(db: &impl ConnectionTrait, table: &str, filter: Expr,
     })
     .await
     .unwrap();
-}
-
-async fn export_blob(server: &Server, db: &impl ConnectionTrait, id: Uuid) -> PathBuf {
-    let key: String = export_field(db, id, "storage_key").await;
-    server.directory.path().join("data/blobs").join(key)
 }
 
 async fn export_field<T: TryGetable>(db: &impl ConnectionTrait, id: Uuid, column: &str) -> T {

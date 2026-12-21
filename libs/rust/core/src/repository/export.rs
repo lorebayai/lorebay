@@ -3,7 +3,7 @@ use lorebay_storage::{
     ReadGuard, ScopeKind, StoredTombstone, TombstoneCols, matching_tombstone_exists,
 };
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LockBehavior, LockType, OnConflict, Query};
+use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, OnConflict, Query};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, QueryTrait, Select, Set,
@@ -75,13 +75,7 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
                     ),
             )
             .filter(Column::RevokedAt.is_null())
-            .filter(
-                export_is_voided(
-                    export_col(Column::TenantId),
-                    since_export_started(self.connection.get_database_backend()),
-                )
-                .not(),
-            )
+            .filter(export_is_voided().not())
             .order_by_desc(Column::StartedAt)
             .order_by_desc(Column::Id)
             .one(self.connection)
@@ -91,29 +85,49 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
     pub async fn is_voided(&self, row: &Model) -> Result<bool, DbErr> {
         Ok(Entity::find_by_id(row.id)
             .filter(Column::TenantId.eq(row.tenant_id))
-            .filter(export_is_voided(
-                Expr::val(row.tenant_id),
-                Expr::val(revocation_since(row)),
-            ))
+            .filter(export_is_voided())
             .one(self.connection)
             .await?
             .is_some())
     }
 
-    pub async fn lock_build(
+    pub async fn release_voided(&self, tenant: Uuid, scope: &str) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::RunningScope, Expr::val(None::<String>))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::RunningScope.eq(scope))
+            .filter(export_is_voided())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn reserve(&self, id: Uuid, location: &str, total: i64) -> Result<bool, DbErr> {
+        let updated = Entity::update_many()
+            .col_expr(Column::StorageKey, Expr::val(location))
+            .col_expr(Column::ProgressDone, Expr::val(0_i64))
+            .col_expr(Column::ProgressTotal, Expr::val(total))
+            .filter(Column::Id.eq(id))
+            .filter(export_is_voided().not())
+            .exec(self.connection)
+            .await?;
+        Ok(updated.rows_affected != 0)
+    }
+
+    pub async fn lock_attempt(
         &self,
-        row: &Model,
-        now: DateTime<Utc>,
-        lock: LockType,
-    ) -> Result<bool, DbErr> {
-        let mut query = running()
-            .filter(Column::TenantId.eq(row.tenant_id))
-            .filter(Column::Id.eq(row.id))
-            .filter(Column::RetainUntil.gt(now.fixed_offset()));
+        id: Uuid,
+        location: Option<&str>,
+    ) -> Result<Option<Model>, DbErr> {
+        let key = location.map_or_else(
+            || Column::StorageKey.is_null(),
+            |key| Column::StorageKey.eq(key),
+        );
+        let mut query = Entity::find_by_id(id).filter(running()).filter(key);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(lock);
+            query = query.lock_exclusive();
         }
-        Ok(query.one(self.connection).await?.is_some())
+        query.one(self.connection).await
     }
 
     pub async fn insert_contents(
@@ -122,40 +136,26 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
         export_id: Uuid,
         scopes: &[(ScopeKind, Uuid)],
     ) -> Result<(), DbErr> {
-        use contents::Column as C;
-        for chunk in scopes.chunks(200) {
-            contents::Entity::insert_many(chunk.iter().map(|(kind, id)| contents::ActiveModel {
-                tenant_id: Set(tenant_id),
-                export_id: Set(export_id),
-                scope_kind: Set(kind.as_str().to_owned()),
-                scope_id: Set(*id),
-            }))
-            .on_conflict(
-                OnConflict::columns([C::TenantId, C::ExportId, C::ScopeKind, C::ScopeId])
-                    .do_nothing()
-                    .to_owned(),
-            )
-            .exec_without_returning(self.connection)
-            .await?;
-        }
+        contents::Entity::insert_many(scopes.iter().map(|(kind, id)| contents::ActiveModel {
+            tenant_id: Set(tenant_id),
+            export_id: Set(export_id),
+            scope_kind: Set(kind.as_str().to_owned()),
+            scope_id: Set(*id),
+        }))
+        .on_conflict(OnConflict::new().do_nothing().to_owned())
+        .exec_without_returning(self.connection)
+        .await?;
         Ok(())
     }
 
-    pub async fn clear_contents(&self, export_id: Uuid) -> Result<(), DbErr> {
-        contents::Entity::delete_many()
-            .filter(contents::Column::ExportId.eq(export_id))
-            .exec(self.connection)
-            .await?;
-        Ok(())
-    }
-
-    pub async fn delete_contents_batch(&self, exports: &[Uuid], limit: u64) -> Result<bool, DbErr> {
+    pub async fn delete_contents_batch(&self, row: &Model, limit: u64) -> Result<bool, DbErr> {
         use contents::Column as C;
         let key = [C::TenantId, C::ExportId, C::ScopeKind, C::ScopeId];
         let batch = contents::Entity::find()
             .select_only()
             .columns(key)
-            .filter(C::ExportId.is_in(exports.iter().copied()))
+            .filter(C::TenantId.eq(row.tenant_id))
+            .filter(C::ExportId.eq(row.id))
             .limit(limit)
             .into_query();
         let deleted = contents::Entity::delete_many()
@@ -183,6 +183,7 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::RevokedAt.is_null())
             .filter(Column::Id.in_subquery(ids))
+            .filter(Column::RevocationSince.lte(tombstone.created_at))
             .order_by_asc(Column::Id)
             .limit(limit)
             .all(self.connection)
@@ -244,7 +245,9 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
         now: DateTime<Utc>,
         skipped: Vec<Uuid>,
     ) -> Result<Option<Model>, DbErr> {
-        let mut query = running().filter(Column::RetainUntil.gt(now.fixed_offset()));
+        let mut query = Entity::find()
+            .filter(running())
+            .filter(Column::RetainUntil.gt(now.fixed_offset()));
         if !skipped.is_empty() {
             query = query.filter(Column::Id.is_not_in(skipped));
         }
@@ -255,12 +258,18 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
             .await
     }
 
-    pub async fn progress(&self, id: Uuid, done: i64, total: i64) -> Result<bool, DbErr> {
+    pub async fn progress(
+        &self,
+        id: Uuid,
+        location: &str,
+        done: i64,
+        total: i64,
+    ) -> Result<bool, DbErr> {
         let updated = Entity::update_many()
             .col_expr(Column::ProgressDone, Expr::value(done))
             .col_expr(Column::ProgressTotal, Expr::value(total))
             .filter(Column::Id.eq(id))
-            .filter(Column::RunningScope.is_not_null())
+            .filter(attempt(location))
             .exec(self.connection)
             .await?;
         Ok(updated.rows_affected != 0)
@@ -269,15 +278,15 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
     pub async fn finish(
         &self,
         id: Uuid,
+        location: &str,
         row: ActiveModel,
         now: DateTime<Utc>,
     ) -> Result<bool, DbErr> {
         let updated = Entity::update_many()
             .set(row)
             .filter(Column::Id.eq(id))
-            .filter(Column::StorageKey.is_null())
-            .filter(Column::RevokedAt.is_null())
-            .filter(Column::RunningScope.is_not_null())
+            .filter(attempt(location))
+            .filter(export_is_voided().not())
             .filter(Column::RetainUntil.gt(now.fixed_offset()))
             .exec(self.connection)
             .await?;
@@ -306,53 +315,9 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn by_scope(
-        &self,
-        kind: ScopeKind,
-        scope: Uuid,
-        after: Option<Uuid>,
-        limit: u64,
-    ) -> Result<Vec<Model>, DbErr> {
-        let column = if kind == ScopeKind::Tenant {
-            Column::TenantId
-        } else {
-            Column::SpaceId
-        };
-        let mut query = Entity::find().filter(column.eq(scope));
-        if let Some(after) = after {
-            query = query.filter(Column::Id.gt(after));
-        }
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
-        }
-        query
-            .order_by_asc(Column::Id)
-            .limit(limit)
-            .all(self.connection)
-            .await
-    }
-
-    pub async fn delete_running(&self, id: Uuid) -> Result<bool, DbErr> {
-        let deleted = Entity::delete_by_id(id)
-            .filter(Column::RunningScope.is_not_null())
-            .filter(Column::StorageKey.is_null())
-            .exec(self.connection)
-            .await?;
-        Ok(deleted.rows_affected != 0)
-    }
-
-    pub async fn delete_ids(&self, ids: Vec<Uuid>) -> Result<(), DbErr> {
-        if !ids.is_empty() {
-            Entity::delete_many()
-                .filter(Column::Id.is_in(ids))
-                .exec(self.connection)
-                .await?;
-        }
-        Ok(())
-    }
-
     pub async fn referenced_locations(&self, keys: &[String]) -> Result<Vec<String>, DbErr> {
         Entity::find()
+            .filter(Column::ReadyAt.is_not_null())
             .filter(Column::StorageKey.is_in(keys.iter().cloned()))
             .select_only()
             .column(Column::StorageKey)
@@ -362,11 +327,14 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
     }
 }
 
-fn running() -> Select<Entity> {
-    Entity::find()
-        .filter(Column::RevokedAt.is_null())
-        .filter(Column::RunningScope.is_not_null())
-        .filter(Column::StorageKey.is_null())
+fn running() -> Expr {
+    Column::RunningScope
+        .is_not_null()
+        .and(Column::RevokedAt.is_null())
+}
+
+fn attempt(location: &str) -> Expr {
+    running().and(Column::StorageKey.eq(location))
 }
 
 fn uncaught() -> Select<Entity> {
@@ -376,24 +344,9 @@ fn uncaught() -> Select<Entity> {
 fn uncaught_filter() -> Expr {
     Column::ReadyAt
         .is_not_null()
+        .or(Column::RunningScope.is_null())
         .and(Column::CaughtUpAt.is_null())
         .and(Column::RevokedAt.is_null())
-}
-
-pub(crate) fn revocation_since(row: &Model) -> DateTimeWithTimeZone {
-    row.started_at - REVOCATION_LAG
-}
-
-fn since_export_started(backend: DbBackend) -> Expr {
-    let started = export_col(Column::StartedAt);
-    if backend == DbBackend::Postgres {
-        started
-            .sub(Func::cust(Alias::new("make_interval")).args([0, 0, 0, 0, 0, 0, 2].map(Expr::val)))
-    } else {
-        Func::cust(Alias::new("datetime"))
-            .args([started, Expr::val("-2 seconds")])
-            .into()
-    }
 }
 
 fn export_col(column: Column) -> Expr {
@@ -439,16 +392,20 @@ fn passed(tombstone: &TombstoneCols) -> Expr {
     )
 }
 
-fn export_is_voided(tenant_id: Expr, since: Expr) -> Expr {
+fn export_is_voided() -> Expr {
     export_col(Column::RevokedAt)
         .is_not_null()
-        .or(matching_tombstone_exists(tenant_id, since, |tombstone| {
-            contents_match(export_col(Column::Id), &tombstone).and(
-                export_col(Column::CaughtUpAt)
-                    .is_null()
-                    .or(passed(&tombstone).not()),
-            )
-        }))
+        .or(matching_tombstone_exists(
+            export_col(Column::TenantId),
+            export_col(Column::RevocationSince),
+            |tombstone| {
+                contents_match(export_col(Column::Id), &tombstone).and(
+                    export_col(Column::CaughtUpAt)
+                        .is_null()
+                        .or(passed(&tombstone).not()),
+                )
+            },
+        ))
 }
 
 pub(crate) fn export_read_guard(row: &Model, now: DateTime<Utc>) -> ReadGuard {
@@ -468,13 +425,6 @@ pub(crate) fn export_read_guard(row: &Model, now: DateTime<Utc>) -> ReadGuard {
                 .and_where(Column::StorageKey.is_not_null())
                 .to_owned(),
         ),
-        refuse: Expr::exists(
-            query()
-                .and_where(export_is_voided(
-                    Expr::val(row.tenant_id),
-                    Expr::val(revocation_since(row)),
-                ))
-                .to_owned(),
-        ),
+        refuse: Expr::exists(query().and_where(export_is_voided()).to_owned()),
     }
 }

@@ -9,6 +9,7 @@ pub(super) enum Export {
     ProgressTotal,
     ReadyAt,
     RetainUntil,
+    RevocationSince,
     RevokedAt,
     RevokedByTombstoneId,
     RunningScope,

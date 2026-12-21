@@ -612,6 +612,7 @@ pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
     (tenant_id, space_id): (&str, Uuid),
     (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
     results: &[space_task_result::Model],
+    mut note_file: impl FnMut(Uuid, Uuid, Option<Uuid>),
 ) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
     let drafts = results
         .iter()
@@ -622,13 +623,23 @@ pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
         (tenant_id, space_id),
         (task_numbers, agents),
         &drafts,
+        &mut note_file,
     )
     .await?;
     let done = results
         .iter()
         .filter(|row| row.version > 0)
         .collect::<Vec<_>>();
-    map.extend(load_done_deliverables(connection, tenant_id, (task_numbers, agents), &done).await?);
+    map.extend(
+        load_done_deliverables(
+            connection,
+            tenant_id,
+            (task_numbers, agents),
+            &done,
+            &mut note_file,
+        )
+        .await?,
+    );
     Ok(map)
 }
 
@@ -847,6 +858,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
     (tenant_id, space_id): (&str, Uuid),
     (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
     drafts: &[&space_task_result::Model],
+    note_file: &mut impl FnMut(Uuid, Uuid, Option<Uuid>),
 ) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
     let draft_ids: HashMap<_, _> = drafts.iter().map(|row| (row.task_id, row.id)).collect();
     let files = AgentFileRepository::builder()
@@ -871,13 +883,11 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
     for file in files.into_iter().filter(|file| versions.visible(file)) {
         if let Some(result_id) = draft_ids.get(&file.task_id) {
             let number = task_number(task_numbers, file.task_id)?;
-            map.entry(*result_id).or_default().push(file_deliverable(
-                versions.version(file.id),
-                file,
-                number,
-                agents,
-                &people,
-            )?);
+            let version = versions.version(file.id);
+            note_file(*result_id, file.id, version.map(|row| row.id));
+            map.entry(*result_id)
+                .or_default()
+                .push(file_deliverable(version, file, number, agents, &people)?);
         }
     }
     Ok(map)
@@ -888,6 +898,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
     tenant_id: &str,
     (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
     done: &[&space_task_result::Model],
+    note_file: &mut impl FnMut(Uuid, Uuid, Option<Uuid>),
 ) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
     let result_tasks: HashMap<_, _> = done.iter().map(|row| (row.id, row.task_id)).collect();
     let rows = TaskResultDeliverableRepository::builder()
@@ -931,6 +942,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
             if tombstone.is_some() || (file.link_address.is_none() && version.is_none()) {
                 covered_deliverable(&row, tombstone)?
             } else {
+                note_file(result_id, file.id, version.map(|row| row.id));
                 file_deliverable(version, file, number, agents, &people)?
             }
         } else {

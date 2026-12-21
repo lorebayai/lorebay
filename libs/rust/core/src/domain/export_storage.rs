@@ -4,13 +4,16 @@ use std::sync::Arc;
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
     ErasureCause, KeyRange, Location, LocationOwner, ObjectKind, PurgeClass, PurgeFunction,
-    PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, record_bytes_many,
+    PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, queue_erased_bytes, record_bytes_many,
 };
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::sea_query::{Expr, ExprTrait, LockType, Order, Query, SelectStatement};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, QueryResult};
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::agent_file_stores::object_location;
 use super::request_decide::database_now;
+use crate::entity::{export, export_contents as contents};
 use crate::repository::ExportRepository;
 use crate::{Write, WriteOperation, operation::object_refs};
 
@@ -18,7 +21,13 @@ const PURGE_LIMIT: u64 = 1000;
 const EXPIRY_BATCH: u64 = 100;
 
 struct ExportLocations;
-struct ExportPurge(ScopeKind);
+struct ExportPurge(ScopeKind, PurgeTable);
+
+#[derive(Clone, Copy)]
+enum PurgeTable {
+    Contents,
+    Exports,
+}
 
 /// Protects export objects still named in the export table.
 pub fn export_location_owners() -> Vec<Arc<dyn LocationOwner>> {
@@ -27,10 +36,13 @@ pub fn export_location_owners() -> Vec<Arc<dyn LocationOwner>> {
 
 /// Drops exports and queues their bytes after space or tenant deletion.
 pub fn export_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
-    vec![
-        Arc::new(ExportPurge(ScopeKind::Tenant)),
-        Arc::new(ExportPurge(ScopeKind::Space)),
-    ]
+    [ScopeKind::Tenant, ScopeKind::Space]
+        .into_iter()
+        .flat_map(|scope| {
+            [PurgeTable::Contents, PurgeTable::Exports]
+                .map(|table| Arc::new(ExportPurge(scope, table)) as Arc<dyn PurgeFunction>)
+        })
+        .collect()
 }
 
 impl LocationOwner for ExportLocations {
@@ -54,7 +66,11 @@ impl LocationOwner for ExportLocations {
 
 impl PurgeFunction for ExportPurge {
     fn name(&self) -> &'static str {
-        "core.exports"
+        // The registry completes every contents range before deleting its parents.
+        match self.1 {
+            PurgeTable::Contents => "core.export_contents",
+            PurgeTable::Exports => "core.exports",
+        }
     }
 
     fn scope_kind(&self) -> ScopeKind {
@@ -67,12 +83,30 @@ impl PurgeFunction for ExportPurge {
 
     fn split<'a>(
         &'a self,
-        _tx: &'a DatabaseTransaction,
-        _scope: &'a Scope,
-        _after: Option<&'a str>,
-        _limit: u64,
+        tx: &'a DatabaseTransaction,
+        scope: &'a Scope,
+        after: Option<&'a str>,
+        limit: u64,
     ) -> BoxFuture<'a, Result<Vec<KeyRange>, StorageError>> {
-        async { Ok(Vec::new()) }.boxed()
+        async move {
+            let mut query = self.1.range(scope, after, None)?;
+            let bounds = tx
+                .query_all(query.limit(2).offset(limit - 1))
+                .await
+                .map_err(storage_db)?;
+            if bounds.len() < 2 && after.is_none() {
+                return Ok(Vec::new());
+            }
+            Ok(vec![KeyRange {
+                from: after.map(str::to_owned),
+                to: bounds
+                    .first()
+                    .filter(|_| bounds.len() == 2)
+                    .map(|row| self.1.encode(row))
+                    .transpose()?,
+            }])
+        }
+        .boxed()
     }
 
     fn replay<'a>(
@@ -89,42 +123,140 @@ impl PurgeFunction for ExportPurge {
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
         async move {
-            let repo = ExportRepository::builder().connection(tx).build();
-            let after = request
-                .from
-                .map(str::parse)
-                .transpose()
-                .map_err(|_| StorageError::Corrupt)?;
-            let rows = repo
-                .by_scope(request.scope.kind, request.scope.id, after, PURGE_LIMIT)
-                .await
-                .map_err(storage_db)?;
-            let ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
-            if !ids.is_empty()
-                && repo
-                    .delete_contents_batch(&ids, PURGE_LIMIT)
-                    .await
-                    .map_err(storage_db)?
+            let mut query = self.1.range(request.scope, request.from, request.to)?;
+            query.limit(PURGE_LIMIT);
+            if matches!(self.1, PurgeTable::Exports)
+                && tx.get_database_backend() == DbBackend::Postgres
             {
-                return Ok(PurgeStep {
-                    done: false,
-                    last_key: request.from.map(str::to_owned),
-                });
+                query.lock(LockType::Update);
             }
-            let now = database_now(tx).await.map_err(storage_db)?;
-            let locations = rows
-                .iter()
-                .filter_map(|row| row.storage_key.as_deref())
-                .map(location)
-                .collect::<Result<Vec<_>, _>>()?;
-            record_bytes_many(tx, &locations, request.class, now.into(), now.into()).await?;
-            repo.delete_ids(ids).await.map_err(storage_db)?;
+            let rows = tx.query_all(&query).await.map_err(storage_db)?;
+            let last_key = rows.last().map(|row| self.1.encode(row)).transpose()?;
+            if let Some(last) = last_key.as_deref() {
+                self.1.remove(tx, request, &rows, last).await?;
+            }
             Ok(PurgeStep {
                 done: rows.len() < PURGE_LIMIT as usize,
-                last_key: rows.last().map(|row| row.id.to_string()),
+                last_key,
             })
         }
         .boxed()
+    }
+}
+
+impl PurgeTable {
+    fn range(
+        self,
+        scope: &Scope,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<SelectStatement, StorageError> {
+        use contents::Column as C;
+        use export::Column as E;
+        let mut query = Query::select();
+        let column = match scope.kind {
+            ScopeKind::Tenant => E::TenantId,
+            _ => E::SpaceId,
+        };
+        let mut parents = Query::select();
+        parents
+            .column(E::Id)
+            .from(export::Entity)
+            .and_where(column.eq(scope.id));
+        let key = match self {
+            Self::Contents => {
+                let key = [C::ExportId, C::ScopeKind, C::ScopeId];
+                query
+                    .columns(key)
+                    .from(contents::Entity)
+                    .and_where(C::ExportId.in_subquery(parents));
+                if scope.kind == ScopeKind::Tenant {
+                    query.and_where(C::TenantId.eq(scope.id));
+                }
+                query.order_by_columns(key.map(|column| (column, Order::Asc)));
+                Expr::tuple(key.map(Expr::col))
+            }
+            Self::Exports => {
+                query = parents;
+                query.column(E::StorageKey).order_by(E::Id, Order::Asc);
+                Expr::col(E::Id)
+            }
+        };
+        if let Some(from) = from {
+            query.and_where(key.clone().gt(self.decode(from)?));
+        }
+        if let Some(to) = to {
+            query.and_where(key.lte(self.decode(to)?));
+        }
+        Ok(query)
+    }
+
+    fn decode(self, key: &str) -> Result<Expr, StorageError> {
+        let uuid = |value: &str| value.parse::<Uuid>().map_err(|_| StorageError::Corrupt);
+        match self {
+            Self::Contents => {
+                let (export, scope) = key.split_once('/').ok_or(StorageError::Corrupt)?;
+                let (kind, id) = scope.split_once('/').ok_or(StorageError::Corrupt)?;
+                Ok(Expr::tuple([
+                    Expr::val(uuid(export)?),
+                    Expr::val(kind),
+                    Expr::val(uuid(id)?),
+                ]))
+            }
+            Self::Exports => Ok(Expr::val(uuid(key)?)),
+        }
+    }
+
+    fn encode(self, row: &QueryResult) -> Result<String, StorageError> {
+        let id: Uuid = row.try_get_by_index(0).map_err(storage_db)?;
+        Ok(match self {
+            Self::Contents => {
+                let kind: String = row.try_get_by_index(1).map_err(storage_db)?;
+                let scope: Uuid = row.try_get_by_index(2).map_err(storage_db)?;
+                format!("{id}/{kind}/{scope}")
+            }
+            Self::Exports => id.to_string(),
+        })
+    }
+
+    async fn remove(
+        self,
+        tx: &DatabaseTransaction,
+        request: &PurgeRequest<'_>,
+        rows: &[QueryResult],
+        last: &str,
+    ) -> Result<(), StorageError> {
+        use contents::Column as C;
+        let mut delete = Query::delete();
+        match self {
+            Self::Contents => {
+                let keys = self.range(request.scope, request.from, Some(last))?;
+                delete.from_table(contents::Entity).and_where(
+                    Expr::tuple([C::ExportId, C::ScopeKind, C::ScopeId].map(Expr::col))
+                        .in_subquery(keys),
+                );
+            }
+            Self::Exports => {
+                let mut ids = Vec::new();
+                let mut locations = Vec::new();
+                for row in rows {
+                    ids.push(row.try_get_by_index::<Uuid>(0).map_err(storage_db)?);
+                    if let Some(key) = row
+                        .try_get_by_index::<Option<String>>(1)
+                        .map_err(storage_db)?
+                    {
+                        locations.push(location(&key)?);
+                    }
+                }
+                let now = database_now(tx).await.map_err(storage_db)?.fixed_offset();
+                queue_erased_bytes(tx, &locations, request.class, now).await?;
+                delete
+                    .from_table(export::Entity)
+                    .and_where(export::Column::Id.is_in(ids));
+            }
+        }
+        tx.execute(&delete).await.map_err(storage_db)?;
+        Ok(())
     }
 }
 

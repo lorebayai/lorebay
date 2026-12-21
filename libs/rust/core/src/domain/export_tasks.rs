@@ -1,12 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use lorebay_storage::ScopeKind;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::Expr;
-use sea_orm::{
-    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-};
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
 use uuid::Uuid;
 
 use super::agent_names::agent_names;
@@ -40,6 +38,7 @@ pub(super) struct ExportTask {
     pub db_id: Uuid,
     pub id: Uuid,
     pub result_ids: Vec<Uuid>,
+    pub deliverable_scopes: Vec<(ScopeKind, Uuid)>,
     pub task: Task,
     pub checkpoints: Vec<Checkpoint>,
     pub results: Vec<TaskResultVersion>,
@@ -66,33 +65,13 @@ pub(super) async fn read_tasks(
         .connection(tx)
         .snapshot(Some(snapshot))
         .build()
-        .page_by_space_id(space, after, limit)
+        .export_page(space, after, limit)
         .await?;
     let Some(last) = rows.last() else {
         return Ok((Vec::new(), None));
     };
     let next = last.id;
     let tenant = last.tenant_id;
-    let live_ids = task::Entity::find()
-        .filter(task::Column::Id.is_in(rows.iter().map(|row| row.id)))
-        .filter(exportable(
-            ScopeKind::Record,
-            Expr::col((task::Entity, task::Column::Id)),
-        ))
-        .select_only()
-        .column(task::Column::Id)
-        .into_tuple::<Uuid>()
-        .all(tx)
-        .await?
-        .into_iter()
-        .collect::<HashSet<_>>();
-    let rows = rows
-        .into_iter()
-        .filter(|row| live_ids.contains(&row.id))
-        .collect::<Vec<_>>();
-    if rows.is_empty() {
-        return Ok((Vec::new(), Some(next)));
-    }
     project_tasks(handle, state, (tenant, space), rows, next).await
 }
 
@@ -213,9 +192,29 @@ struct TaskContext<'a> {
 struct TaskResults {
     rows: HashMap<Uuid, Vec<result::Model>>,
     hydrated: HashMap<Uuid, TaskResult>,
+    deliverables: HashMap<Uuid, Vec<(Uuid, Option<Uuid>)>>,
     verdicts: HashMap<Uuid, Vec<TaskVerdict>>,
     latest_verdicts: HashMap<Uuid, verdict::Model>,
     requests: HashMap<Uuid, request::Model>,
+}
+
+async fn open_review_requests(
+    tx: &DatabaseTransaction,
+    tasks: &[task::Model],
+) -> Result<HashMap<Uuid, request::Model>> {
+    let done_ids = tasks
+        .iter()
+        .filter(|row| row.state == "done")
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    Ok(PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_results_for_tasks(&done_ids)
+        .await?
+        .into_iter()
+        .filter_map(|row| row.from_task_id.map(|task_id| (task_id, row)))
+        .collect())
 }
 
 impl TaskResults {
@@ -236,8 +235,20 @@ impl TaskResults {
             .all(tx)
             .await?;
         let tenant = tenant.to_string();
-        let hydrated =
-            hydrate_results_for_tasks(tx, (&tenant, space), (&task_numbers, agents), &rows).await?;
+        let mut deliverables = HashMap::<_, Vec<_>>::new();
+        let hydrated = hydrate_results_for_tasks(
+            tx,
+            (&tenant, space),
+            (&task_numbers, agents),
+            &rows,
+            |result, file, version| {
+                deliverables
+                    .entry(result)
+                    .or_default()
+                    .push((file, version));
+            },
+        )
+        .await?;
         let result_versions: HashMap<_, _> = rows.iter().map(|row| (row.id, row.version)).collect();
         let verdict_rows = TaskVerdictRepository::builder()
             .connection(tx)
@@ -254,22 +265,11 @@ impl TaskResults {
         for row in rows {
             grouped.entry(row.task_id).or_default().push(row);
         }
-        let done_ids = tasks
-            .iter()
-            .filter(|row| row.state == "done")
-            .map(|row| row.id)
-            .collect::<Vec<_>>();
-        let requests = PersonRequestRepository::builder()
-            .connection(tx)
-            .build()
-            .open_results_for_tasks(&done_ids)
-            .await?
-            .into_iter()
-            .filter_map(|row| row.from_task_id.map(|task_id| (task_id, row)))
-            .collect();
+        let requests = open_review_requests(tx, tasks).await?;
         Ok(Self {
             rows: grouped,
             hydrated,
+            deliverables,
             verdicts,
             latest_verdicts,
             requests,
@@ -324,11 +324,22 @@ impl TaskResults {
             last_accepted,
         };
         let result_ids = rows.iter().map(|row| row.id).collect();
+        let deliverable_scopes = rows
+            .iter()
+            .filter_map(|row| self.deliverables.remove(&row.id))
+            .flatten()
+            .flat_map(|(file, version)| {
+                [(ScopeKind::File, file)]
+                    .into_iter()
+                    .chain(version.map(|id| (ScopeKind::Version, id)))
+            })
+            .collect();
         let results = self.project_versions(&row, rows, &version_context)?;
         Ok(ExportTask {
             db_id: row.id,
             id,
             result_ids,
+            deliverable_scopes,
             task,
             checkpoints,
             results,

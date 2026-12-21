@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
-use sea_orm::sea_query::{Expr, ExprTrait, OnConflict, Query, SelectStatement};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, OnConflict, Query, SelectStatement};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
@@ -18,6 +18,7 @@ use crate::{
     ScopeChain, ScopeKind, StorageError, Tombstone,
 };
 
+const TOMBSTONE_ORDER_LOCK: i64 = 0x4c4f_5245_544f_4d42;
 const PURGE_DELAY: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -36,7 +37,7 @@ pub async fn erase<C: ConnectionTrait>(
     parts: &ErasureParts,
 ) -> Result<ErasureRecord, StorageError> {
     validate(erasures, registry, parts)?;
-    let now = database_time(tx).await?;
+    let now = erasure_time(tx).await?;
     let entry_id = Uuid::now_v7();
     erasure_entries::Entity::insert(erasure_entries::ActiveModel {
         id: Set(entry_id),
@@ -420,6 +421,58 @@ impl TryFrom<tombstones::Model> for StoredTombstone {
     }
 }
 
+/// Samples a closed prefix of tombstone timestamps, or returns none while an erasure is in flight.
+pub async fn tombstone_watermark(
+    tx: &impl ConnectionTrait,
+) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
+    if tx.get_database_backend() == DbBackend::Postgres {
+        // Erasing writes stamp after taking the shared lock and hold it through commit.
+        let locked = tx
+            .query_one(Query::select().expr_as(
+                Func::cust(Alias::new("pg_try_advisory_xact_lock")).arg(TOMBSTONE_ORDER_LOCK),
+                Alias::new("locked"),
+            ))
+            .await
+            .map_err(database_error)?
+            .ok_or(StorageError::Corrupt)?;
+        if !locked
+            .try_get::<bool>("", "locked")
+            .map_err(database_error)?
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(tombstone_time(tx).await?))
+}
+
+async fn erasure_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone, StorageError> {
+    if tx.get_database_backend() == DbBackend::Postgres {
+        tx.query_one(Query::select().expr(
+            Func::cust(Alias::new("pg_advisory_xact_lock_shared")).arg(TOMBSTONE_ORDER_LOCK),
+        ))
+        .await
+        .map_err(database_error)?;
+    }
+    tombstone_time(tx).await
+}
+
+async fn tombstone_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone, StorageError> {
+    if tx.get_database_backend() != DbBackend::Postgres {
+        return database_time(tx).await;
+    }
+    let row = tx
+        .query_one(
+            Query::select().expr_as(Func::cust(Alias::new("clock_timestamp")), Alias::new("now")),
+        )
+        .await
+        .map_err(database_error)?
+        .ok_or(StorageError::Corrupt)?;
+    Ok(row
+        .try_get::<DateTimeUtc>("", "now")
+        .map_err(database_error)?
+        .into())
+}
+
 /// Finds the next committed tombstone older than the caller's cutoff.
 pub async fn next_tombstone_before(
     tx: &impl ConnectionTrait,
@@ -487,20 +540,23 @@ pub fn matching_tombstone_exists(
     )
 }
 
-/// Finds the first matching tombstone through the given position, inclusive.
+/// Finds the first matching tombstone, optionally stopping at the given position, inclusive.
 pub async fn matching_tombstone_up_to(
     tx: &impl ConnectionTrait,
     tenant_id: Uuid,
     since: DateTimeWithTimeZone,
-    up_to: TombstoneCursor,
+    up_to: Option<TombstoneCursor>,
     extra: impl FnOnce(TombstoneCols) -> Expr,
 ) -> Result<Option<StoredTombstone>, StorageError> {
     use tombstones::{Column as T, Entity};
     let cols = tombstone_cols();
-    Entity::find()
+    let mut query = Entity::find()
         .filter(T::TenantId.eq(tenant_id))
-        .filter(T::CreatedAt.gte(since))
-        .filter(at_or_before(&cols, up_to))
+        .filter(T::CreatedAt.gte(since));
+    if let Some(up_to) = up_to {
+        query = query.filter(at_or_before(&cols, up_to));
+    }
+    query
         .filter(extra(cols))
         .order_by_asc(T::CreatedAt)
         .order_by_asc(T::Id)

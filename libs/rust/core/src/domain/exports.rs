@@ -226,6 +226,8 @@ async fn insert_export(
     let space = access.space_id();
     let running_scope = space.map_or_else(|| "namespace".to_owned(), |id| id.to_string());
     let now = database_now(write.transaction()).await?;
+    // Tombstones ahead of the durable cursor can still be in flight when an export starts.
+    let position = super::export_revocation::load_position(write.transaction(), None).await?;
     let row = Model {
         id: Uuid::now_v7(),
         tenant_id: tenant,
@@ -243,10 +245,14 @@ async fn insert_export(
         revoked_at: None,
         revoked_by_tombstone_id: None,
         caught_up_at: None,
+        revocation_since: position
+            .tombstone_created_at
+            .unwrap_or(DateTime::UNIX_EPOCH.fixed_offset()),
     };
     let repository = ExportRepository::builder()
         .connection(write.transaction())
         .build();
+    repository.release_voided(tenant, &running_scope).await?;
     if !repository
         .insert_if_free(ActiveModel::from(row.clone()))
         .await?
@@ -431,7 +437,9 @@ async fn read_export(
             if content {
                 require_fresh_content(state, tx, caller, &row, &access.name).await?;
             }
-            let voided = matches!(read, ExportRead::Id(_)) && connection.is_voided(&row).await?;
+            let voided = matches!(read, ExportRead::Id(_))
+                && (!content || row.ready_at.is_none())
+                && connection.is_voided(&row).await?;
             Ok(ReadExport {
                 row,
                 access,

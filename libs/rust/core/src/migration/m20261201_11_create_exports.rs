@@ -54,6 +54,7 @@ fn exports() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(Export::RevokedAt))
         .col(uuid_null(Export::RevokedByTombstoneId))
         .col(timestamp_with_time_zone_null(Export::CaughtUpAt))
+        .col(timestamp_with_time_zone(Export::RevocationSince))
         .check((
             Alias::new("export_revoked_check"),
             paired(Export::RevokedAt, Export::RevokedByTombstoneId),
@@ -167,6 +168,7 @@ fn indexes() -> [IndexCreateStatement; 6] {
             .and_where(
                 Expr::col(Export::ReadyAt)
                     .is_not_null()
+                    .or(Expr::col(Export::RunningScope).is_null())
                     .and(Expr::col(Export::CaughtUpAt).is_null())
                     .and(Expr::col(Export::RevokedAt).is_null()),
             )

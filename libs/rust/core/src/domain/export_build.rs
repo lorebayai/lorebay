@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::io::{self, Write as IoWrite};
 use std::iter::once;
 use std::mem::{replace, take};
+use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,13 +16,14 @@ use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_storage::{
     ByteStream, Location, ObjectHeader, ObjectKind, PART_LEN, Part, PartBounds, PurgeClass,
     ScopeChain, ScopeKey, ScopeKind, StorageError, Upload, covering_tombstones,
-    lock_scope_for_publish, non_removal_tombstones, record_bytes, seal_part, sealed_len,
-    take_bytes,
+    lock_scope_for_publish, matching_tombstone_up_to, non_removal_tombstones, queue_erased_bytes,
+    record_bytes, seal_part, sealed_len, take_bytes,
 };
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, Select, Set,
-    sea_query::{Expr, LockType, SelectStatement},
+    sea_query::{Expr, SelectStatement},
 };
 use serde::Serialize;
 use serde_json::json;
@@ -32,12 +34,13 @@ use zip::{CompressionMethod, ZipWriter};
 use super::ApprovalValue;
 use super::agent_file_stores::{content_bytes, version_location, version_scopes};
 use super::export_comments::{ExportCommentTarget, read_record_comments};
-use super::export_storage::lapse_exports;
+use super::export_revocation::revoke;
+use super::export_storage::{lapse_exports, location};
 use super::export_tasks::{ExportTask, read_tasks};
 use super::exports::{READY_LIFETIME, READY_RETENTION, export_scopes, tenant_scope};
 use super::key::{KeyKind, format_key};
 use super::person_request_list::approval_values;
-use super::request_decide::database_now;
+use super::request_decide::{database_now, live_database_now};
 use crate::entity::{
     export, space, space_agent_file as file, space_agent_file_version as version,
     space_knowledge as knowledge, space_person_request as request, space_task as task,
@@ -45,7 +48,8 @@ use crate::entity::{
 use crate::operation::object_refs;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, ExportRepository, KnowledgeVersionRepository,
-    TaskRepository, TenantRepository, current_identity_query, grouped_space_counts, live_versions,
+    TaskRepository, TenantRepository, contents_match, current_identity_query, grouped_space_counts,
+    live_versions,
 };
 use crate::{
     AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind, FileStreams, LibraryState,
@@ -55,6 +59,7 @@ use crate::{
 
 const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
 const BATCH: u64 = 100;
+const INDEX_BATCH: usize = 200;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
 const EXPIRY_INTERVAL: Duration = Duration::from_secs(3600);
 
@@ -157,21 +162,20 @@ async fn build_export(
     let source = context
         .step(state.run_server_read(async |handle| export_source(handle, row).await))
         .await?;
-    let Some(source) = source else {
-        return context.step(remove_missing_export(state, row)).await;
+    let Some(source) = source else { return Ok(()) };
+    let attempt = BuildAttempt {
+        row,
+        location: Location::new(
+            &streams.root,
+            &tenant_scope(row),
+            ObjectKind::Exports,
+            Uuid::now_v7(),
+        )?,
+        chain: ScopeChain::new(export_scopes(row))?,
     };
-    let location = Location::new(
-        &streams.root,
-        &tenant_scope(row),
-        ObjectKind::Exports,
-        Uuid::now_v7(),
-    )?;
-    let chain = ScopeChain::new(export_scopes(row))?;
-    let key = match context.step(streams.keys.for_write(&chain)).await {
+    let key = match context.step(streams.keys.for_write(&attempt.chain)).await {
         Ok(key) => key,
-        Err(StorageError::ScopeErased(_)) => {
-            return context.step(remove_missing_export(state, row)).await;
-        }
+        Err(StorageError::ScopeErased(_)) => return Ok(()),
         Err(error) => return Err(error.into()),
     };
     let progress = Progress {
@@ -180,27 +184,65 @@ async fn build_export(
         updated: Instant::now(),
     };
     if !context
-        .step(reserve_upload(state, row, &location, &progress))
+        .step(state.run_write(async |write| reserve_upload(write, &attempt, progress.total).await))
         .await?
     {
         return Ok(());
     }
-    let Some(size) = write_archive(
-        context,
-        (state, streams),
-        row,
-        (&location, key),
-        (source, progress),
-    )
-    .await?
-    else {
+    if !clear_attempt(context, state, &attempt).await? {
         return Ok(());
-    };
-    context
-        .step(
-            state.run_write(async |write| finish_export(write, row, &chain, &location, size).await),
-        )
-        .await
+    }
+    if let Some(size) =
+        write_archive(context, (state, streams), &attempt, key, (source, progress)).await?
+    {
+        context
+            .step(state.run_write(async |write| finish_export(write, &attempt, size).await))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn clear_attempt(
+    context: &JobContext,
+    state: &LibraryState,
+    attempt: &BuildAttempt<'_>,
+) -> Result<bool> {
+    loop {
+        match context
+            .step(state.run_write(async |write| index_step(write, attempt, IndexStep::Clear).await))
+            .await
+        {
+            Ok(true) => (),
+            Ok(false) => return Ok(true),
+            Err(error) if error.is::<BuildAbandoned>() => return Ok(false),
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+struct BuildAttempt<'a> {
+    row: &'a export::Model,
+    location: Location,
+    chain: ScopeChain,
+}
+
+impl BuildAttempt<'_> {
+    async fn lock(
+        &self,
+        tx: &DatabaseTransaction,
+        key: Option<&str>,
+    ) -> Result<Option<export::Model>> {
+        let repo = ExportRepository::builder().connection(tx).build();
+        let Some(row) = repo.lock_attempt(self.row.id, key).await? else {
+            return Ok(None);
+        };
+        match lock_scope_for_publish(tx, &self.chain).await {
+            Err(StorageError::ScopeErased(_)) => return Ok(None),
+            result => result?,
+        }
+        // Retention takes the same row lock before deleting children.
+        Ok((row.retain_until > live_database_now(tx).await?).then_some(row))
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -210,14 +252,30 @@ struct BuildAbandoned;
 async fn write_archive(
     context: &JobContext,
     (state, streams): (&LibraryState, &FileStreams),
-    row: &export::Model,
-    (location, key): (&Location, ScopeKey),
+    attempt: &BuildAttempt<'_>,
+    key: ScopeKey,
     (source, progress): (Source, Progress),
 ) -> Result<Option<u64>> {
-    let mut archive = Archive::start(context, streams, location, key).await?;
+    let mut archive = Archive::start(context, streams, &attempt.location, key).await?;
     let upload = archive.parts.upload.clone();
     let result = async {
-        populate(&mut archive, state, row, source, progress).await?;
+        populate(&mut archive, state, attempt, source, progress).await?;
+        let building = context
+            .step(state.run_server_read(async |handle| {
+                let repo = ExportRepository::builder()
+                    .connection(handle.transaction())
+                    .build();
+                Ok::<_, anyhow::Error>(
+                    repo.by_id(attempt.row.tenant_id, attempt.row.id)
+                        .await?
+                        .is_some_and(|row| {
+                            row.running_scope.is_some()
+                                && row.storage_key.as_deref() == Some(attempt.location.as_str())
+                        }),
+                )
+            }))
+            .await?;
+        anyhow::ensure!(building, BuildAbandoned);
         archive.complete().await
     }
     .await;
@@ -237,33 +295,71 @@ async fn write_archive(
 }
 
 async fn reserve_upload(
-    state: &LibraryState,
-    row: &export::Model,
-    location: &Location,
-    progress: &Progress,
+    write: &mut Write<'_>,
+    attempt: &BuildAttempt<'_>,
+    total: i64,
 ) -> Result<bool> {
-    state
-        .run_write(async |write| {
-            write.begin_server_operation()?;
-            let tx = write.transaction();
-            let now = database_now(tx).await?;
-            let repo = ExportRepository::builder().connection(tx).build();
-            if !repo.lock_build(row, now, LockType::Update).await? {
-                write.finish_without_record();
-                return Ok(false);
-            }
-            repo.clear_contents(row.id).await?;
-            record_bytes(
-                tx,
-                location,
-                PurgeClass::Hour,
-                (now + TimeDelta::days(1)).into(),
-            )
-            .await?;
-            save_progress(write, row, progress).await?;
-            Ok(true)
-        })
-        .await
+    write.begin_server_operation()?;
+    let tx = write.transaction();
+    let Some(row) = attempt.lock(tx, attempt.row.storage_key.as_deref()).await? else {
+        write.finish_without_record();
+        return Ok(false);
+    };
+    let repo = ExportRepository::builder().connection(tx).build();
+    let now = live_database_now(tx).await?;
+    if !repo
+        .reserve(row.id, attempt.location.as_str(), total)
+        .await?
+    {
+        revoke_blocked(write, &row, now.fixed_offset()).await?;
+        return Ok(false);
+    }
+    if let Some(previous) = row.storage_key.as_deref() {
+        queue_erased_bytes(
+            tx,
+            &[location(previous)?],
+            PurgeClass::Hour,
+            now.fixed_offset(),
+        )
+        .await?;
+    }
+    record_bytes(
+        tx,
+        &attempt.location,
+        PurgeClass::Hour,
+        (now + TimeDelta::days(1)).into(),
+    )
+    .await?;
+    record(write, attempt.row);
+    Ok(true)
+}
+
+enum IndexStep<'a> {
+    Add(&'a [(ScopeKind, Uuid)]),
+    Clear,
+}
+
+async fn index_step(
+    write: &mut Write<'_>,
+    attempt: &BuildAttempt<'_>,
+    step: IndexStep<'_>,
+) -> Result<bool> {
+    write.begin_server_operation()?;
+    let tx = write.transaction();
+    let row = attempt
+        .lock(tx, Some(attempt.location.as_str()))
+        .await?
+        .ok_or(BuildAbandoned)?;
+    let repo = ExportRepository::builder().connection(tx).build();
+    let more = match step {
+        IndexStep::Add(scopes) => {
+            repo.insert_contents(row.tenant_id, row.id, scopes).await?;
+            false
+        }
+        IndexStep::Clear => repo.delete_contents_batch(&row, INDEX_BATCH as u64).await?,
+    };
+    record(write, &row);
+    Ok(more)
 }
 
 async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Result<Option<Source>> {
@@ -350,36 +446,10 @@ async fn count_entries(tx: &DatabaseTransaction, spaces: SelectStatement) -> Res
         .sum())
 }
 
-async fn remove_missing_export(state: &LibraryState, row: &export::Model) -> Result<()> {
-    state
-        .run_write(async |write| {
-            write.begin_server_operation()?;
-            let repo = ExportRepository::builder()
-                .connection(write.transaction())
-                .build();
-            let now = database_now(write.transaction()).await?;
-            if !repo.lock_build(row, now, LockType::Update).await? {
-                write.finish_without_record();
-                return Ok(());
-            }
-            repo.clear_contents(row.id).await?;
-            repo.delete_running(row.id).await?;
-            record(write, row, WriteOperation::DeleteReadyExports);
-            Ok(())
-        })
-        .await
-}
-
-async fn finish_export(
-    write: &mut Write<'_>,
-    row: &export::Model,
-    chain: &ScopeChain,
-    location: &Location,
-    size: u64,
-) -> Result<()> {
+async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: u64) -> Result<()> {
     write.begin_server_operation()?;
     let tx = write.transaction();
-    match lock_tenant_for_write(tx, &row.tenant_id.to_string()).await {
+    match lock_tenant_for_write(tx, &attempt.row.tenant_id.to_string()).await {
         Ok(()) => (),
         Err(TenantError::NotFound) => {
             write.finish_without_record();
@@ -387,38 +457,52 @@ async fn finish_export(
         }
         Err(error) => return Err(error.into()),
     }
-    match lock_scope_for_publish(tx, chain).await {
-        Err(StorageError::ScopeErased(scope)) if scope.kind == ScopeKind::Export => {
-            write.finish_without_record();
-            return Ok(());
-        }
-        result => result?,
-    }
-    let now = database_now(tx).await?;
+    let Some(row) = attempt.lock(tx, Some(attempt.location.as_str())).await? else {
+        write.finish_without_record();
+        return Ok(());
+    };
+    let now = live_database_now(tx).await?;
     let repo = ExportRepository::builder().connection(tx).build();
+    let ready = export::ActiveModel {
+        size: Set(Some(size.try_into()?)),
+        ready_at: Set(Some(now.fixed_offset())),
+        expires_at: Set(Some((now + READY_LIFETIME).fixed_offset())),
+        retain_until: Set((now + READY_RETENTION).fixed_offset()),
+        running_scope: Set(None),
+        progress_done: Set(None),
+        progress_total: Set(None),
+        ..Default::default()
+    };
     if repo
-        .finish(
-            row.id,
-            export::ActiveModel {
-                storage_key: Set(Some(location.as_str().to_owned())),
-                size: Set(Some(size.try_into()?)),
-                ready_at: Set(Some(now.fixed_offset())),
-                expires_at: Set(Some((now + READY_LIFETIME).fixed_offset())),
-                retain_until: Set((now + READY_RETENTION).fixed_offset()),
-                running_scope: Set(None),
-                progress_done: Set(None),
-                progress_total: Set(None),
-                ..Default::default()
-            },
-            now,
-        )
+        .finish(row.id, attempt.location.as_str(), ready, now)
         .await?
     {
         anyhow::ensure!(
-            take_bytes(tx, location).await?,
+            take_bytes(tx, &attempt.location).await?,
             "Export upload is no longer reserved"
         );
-        record(write, row, WriteOperation::AddExportContents);
+        record(write, &row);
+    } else {
+        revoke_blocked(write, &row, now.fixed_offset()).await?;
+    }
+    Ok(())
+}
+
+async fn revoke_blocked(
+    write: &mut Write<'_>,
+    row: &export::Model,
+    now: DateTimeWithTimeZone,
+) -> Result<()> {
+    let tombstone = matching_tombstone_up_to(
+        write.transaction(),
+        row.tenant_id,
+        row.revocation_since,
+        None,
+        |tombstone| contents_match(Expr::val(row.id), &tombstone),
+    )
+    .await?;
+    if let Some(tombstone) = tombstone {
+        revoke(write, row.tenant_id, from_ref(row), &tombstone, now).await?;
     } else {
         write.finish_without_record();
     }
@@ -432,28 +516,9 @@ struct Progress {
     updated: Instant,
 }
 
-async fn save_progress(
-    write: &mut Write<'_>,
-    row: &export::Model,
-    progress: &Progress,
-) -> Result<()> {
-    let repo = ExportRepository::builder()
-        .connection(write.transaction())
-        .build();
-    if repo
-        .progress(row.id, progress.done, progress.total.max(progress.done))
-        .await?
-    {
-        record(write, row, WriteOperation::AddExportContents);
-    } else {
-        write.finish_without_record();
-    }
-    Ok(())
-}
-
-fn record(write: &mut Write<'_>, row: &export::Model, operation: WriteOperation) {
+fn record(write: &mut Write<'_>, row: &export::Model) {
     write.record(
-        operation,
+        WriteOperation::AddExportContents,
         &row.tenant_id.to_string(),
         vec![object_refs("export", row.id, row.space_id)],
     );
@@ -741,13 +806,14 @@ enum Entry {
 async fn populate(
     archive: &mut Archive<'_>,
     state: &LibraryState,
-    row: &export::Model,
+    attempt: &BuildAttempt<'_>,
     source: Source,
     progress: Progress,
 ) -> Result<()> {
+    let row = attempt.row;
     let mut writer = ExportWriter {
         state,
-        row,
+        attempt,
         progress,
         paths: Paths::default(),
     };
@@ -787,7 +853,7 @@ async fn populate(
 
 struct ExportWriter<'a> {
     state: &'a LibraryState,
-    row: &'a export::Model,
+    attempt: &'a BuildAttempt<'a>,
     progress: Progress,
     paths: Paths,
 }
@@ -800,7 +866,7 @@ impl ExportWriter<'_> {
     ) -> Result<ManifestSpace> {
         self.index(archive.context, &[(ScopeKind::Space, id)])
             .await?;
-        let root = if self.row.space_id.is_none() {
+        let root = if self.attempt.row.space_id.is_none() {
             self.paths.unique("", &safe_segment(&slug))
         } else {
             String::new()
@@ -848,7 +914,7 @@ impl ExportWriter<'_> {
             let comments = archive
                 .context
                 .step(self.state.run_server_read(async |handle| {
-                    read_record_comments(handle.transaction(), self.row.tenant_id, space, batch)
+                    read_record_comments(handle.transaction(), self.attempt.row.tenant_id, space, batch)
                         .await
                 }))
                 .await?;
@@ -952,25 +1018,13 @@ impl ExportWriter<'_> {
     }
 
     async fn index(&self, context: &JobContext, scopes: &[(ScopeKind, Uuid)]) -> Result<()> {
-        let building = context
-            .step(self.state.run_write(async |write| {
-                write.begin_server_operation()?;
-                let tx = write.transaction();
-                let repo = ExportRepository::builder().connection(tx).build();
-                if !repo
-                    .lock_build(self.row, database_now(tx).await?, LockType::Share)
-                    .await?
-                {
-                    write.finish_without_record();
-                    return Ok::<_, anyhow::Error>(false);
-                }
-                repo.insert_contents(self.row.tenant_id, self.row.id, scopes)
-                    .await?;
-                record(write, self.row, WriteOperation::AddExportContents);
-                Ok(true)
-            }))
-            .await?;
-        anyhow::ensure!(building, BuildAbandoned);
+        for chunk in scopes.chunks(INDEX_BATCH) {
+            context
+                .step(self.state.run_write(async |write| {
+                    index_step(write, self.attempt, IndexStep::Add(chunk)).await
+                }))
+                .await?;
+        }
         Ok(())
     }
 
@@ -1024,7 +1078,22 @@ impl ExportWriter<'_> {
             context
                 .step(self.state.run_write(async |write| {
                     write.begin_server_operation()?;
-                    save_progress(write, self.row, &self.progress).await
+                    let repo = ExportRepository::builder()
+                        .connection(write.transaction())
+                        .build();
+                    if !repo
+                        .progress(
+                            self.attempt.row.id,
+                            self.attempt.location.as_str(),
+                            self.progress.done,
+                            self.progress.total.max(self.progress.done),
+                        )
+                        .await?
+                    {
+                        return Err(anyhow::Error::from(BuildAbandoned));
+                    }
+                    record(write, self.attempt.row);
+                    Ok(())
                 }))
                 .await?;
             self.progress.updated = Instant::now();
@@ -1242,6 +1311,7 @@ fn page<E: EntityTrait>(query: Select<E>, id: E::Column, after: Option<Uuid>) ->
 fn task_entry(
     ExportTask {
         db_id,
+        deliverable_scopes,
         id,
         result_ids,
         task,
@@ -1267,6 +1337,7 @@ fn task_entry(
     Ok(Entry::Text(Box::new(TextEntry {
         scopes: once((ScopeKind::Record, db_id))
             .chain(result_ids.into_iter().map(|id| (ScopeKind::Version, id)))
+            .chain(deliverable_scopes)
             .collect(),
         parts,
         item,

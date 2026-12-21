@@ -30,13 +30,13 @@ struct Listing<'a> {
 
 impl LocalBlobStore {
     pub(super) fn delete_object(&self, location: &str) -> Result<(), StorageError> {
-        self.unlink_location(location)?;
         let staging = format!("{}.writes/", self.root.prefix());
         if location.starts_with(&staging) {
-            self.remove_staging_parent(location)
-        } else {
-            self.remove_uploads(location)
+            self.unlink_location(location)?;
+            return self.remove_staging_parent(location);
         }
+        self.remove_uploads(location)?;
+        self.unlink_location(location)
     }
 
     pub(super) fn list_objects(

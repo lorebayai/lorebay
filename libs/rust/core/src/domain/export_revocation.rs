@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_storage::{
     ScopeKind, StoredTombstone, TombstoneCursor, erase_export_keys, matching_tombstone_up_to,
-    next_tombstone_before, record_bytes_many,
+    next_tombstone_before, queue_erased_bytes, tombstone_watermark,
 };
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType};
@@ -17,7 +17,7 @@ use super::export_storage::location;
 use super::request_decide::database_now;
 use crate::entity::{export, export_revocation_position as position};
 use crate::operation::object_refs;
-use crate::repository::{ExportRepository, REVOCATION_LAG, contents_match, revocation_since};
+use crate::repository::{ExportRepository, REVOCATION_LAG, contents_match};
 use crate::{LibraryState, Write, WriteOperation};
 
 pub const REVOKE_EXPORTS_LEASE: LeaseKey = LeaseKey::new(19);
@@ -52,27 +52,16 @@ async fn tick(context: &JobContext) -> Result<()> {
         .parts()
         .get::<LibraryState>()
         .context("Core state is missing")?;
-    let cutoff = context
-        .step(state.run_server_read(async |handle| {
-            Ok::<_, anyhow::Error>(
-                (database_now(handle.transaction()).await? - REVOCATION_LAG).fixed_offset(),
-            )
+    let watermark = context
+        .step(state.run_write(async |write| {
+            write.begin_server_operation_as(WriteOperation::RevokeExports)?;
+            let watermark = tombstone_watermark(write.transaction()).await?;
+            write.finish_without_record();
+            Ok::<_, anyhow::Error>(watermark)
         }))
         .await?;
-    while !context.is_stopping() {
-        let next = context
-            .step(state.run_server_read(async |handle| {
-                let tx = handle.transaction();
-                let position = load_position(tx, None).await?;
-                Ok::<_, anyhow::Error>(next_tombstone_before(tx, cursor(&position), cutoff).await?)
-            }))
-            .await?;
-        let Some(tombstone) = next else { break };
-        while !context.is_stopping()
-            && context
-                .step(state.run_write(async |write| revoke_batch(write, &tombstone).await))
-                .await?
-        {}
+    if let Some(watermark) = watermark {
+        drain_tombstones(context, &state, watermark - REVOCATION_LAG).await?;
     }
     while !context.is_stopping() {
         let next = context
@@ -90,6 +79,29 @@ async fn tick(context: &JobContext) -> Result<()> {
         context
             .step(state.run_write(async |write| catch_up(write, &row).await))
             .await?;
+    }
+    Ok(())
+}
+
+async fn drain_tombstones(
+    context: &JobContext,
+    state: &LibraryState,
+    cutoff: DateTimeWithTimeZone,
+) -> Result<()> {
+    while !context.is_stopping() {
+        let next = context
+            .step(state.run_server_read(async |handle| {
+                let tx = handle.transaction();
+                let position = load_position(tx, None).await?;
+                Ok::<_, anyhow::Error>(next_tombstone_before(tx, cursor(&position), cutoff).await?)
+            }))
+            .await?;
+        let Some(tombstone) = next else { break };
+        while !context.is_stopping()
+            && context
+                .step(state.run_write(async |write| revoke_batch(write, &tombstone).await))
+                .await?
+        {}
     }
     Ok(())
 }
@@ -138,8 +150,8 @@ async fn catch_up(write: &mut Write<'_>, row: &export::Model) -> Result<()> {
         && let Some(tombstone) = matching_tombstone_up_to(
             tx,
             row.tenant_id,
-            revocation_since(row),
-            cursor,
+            row.revocation_since,
+            Some(cursor),
             |tombstone| contents_match(Expr::val(row.id), &tombstone),
         )
         .await?
@@ -155,7 +167,7 @@ async fn catch_up(write: &mut Write<'_>, row: &export::Model) -> Result<()> {
     Ok(())
 }
 
-async fn revoke(
+pub(super) async fn revoke(
     write: &mut Write<'_>,
     tenant: Uuid,
     candidates: &[export::Model],
@@ -163,12 +175,6 @@ async fn revoke(
     now: DateTimeWithTimeZone,
 ) -> Result<()> {
     let tx = write.transaction();
-    let keys = candidates
-        .iter()
-        .map(|row| (row.id, tenant, row.space_id))
-        .collect::<Vec<_>>();
-    // Publishing locks the export's key before its export row.
-    erase_export_keys(tx, &keys, now).await?;
     let ids = candidates.iter().map(|row| row.id).collect::<Vec<_>>();
     let repo = ExportRepository::builder().connection(tx).build();
     let rows = repo.lock_unrevoked(tenant, &ids).await?;
@@ -176,12 +182,17 @@ async fn revoke(
         write.finish_without_record();
         return Ok(());
     }
+    let keys = rows
+        .iter()
+        .map(|row| (row.id, tenant, row.space_id))
+        .collect::<Vec<_>>();
+    erase_export_keys(tx, &keys, now).await?;
     let locations = rows
         .iter()
         .filter_map(|row| row.storage_key.as_deref())
         .map(location)
         .collect::<Result<Vec<_>, _>>()?;
-    record_bytes_many(tx, &locations, tombstone.class, now.into(), now).await?;
+    queue_erased_bytes(tx, &locations, tombstone.class, now).await?;
     repo.revoke(tenant, rows.iter().map(|row| row.id), tombstone.id, now)
         .await?;
     record(write, tenant, &rows);
@@ -198,7 +209,7 @@ fn record(write: &mut Write<'_>, tenant: Uuid, rows: &[export::Model]) {
     );
 }
 
-async fn load_position(
+pub(super) async fn load_position(
     tx: &DatabaseTransaction,
     lock: Option<LockType>,
 ) -> Result<position::Model> {
