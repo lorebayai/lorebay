@@ -111,6 +111,8 @@ async fn not_me_read_context(
                 decision_id,
             } => (request_id, decision_id),
         })
+        .collect::<HashSet<_>>()
+        .into_iter()
         .collect();
     let ids: Vec<_> = pairs
         .iter()
@@ -213,11 +215,15 @@ impl NotMeReadContext {
             return Ok(NotMeRead::NotFound);
         };
         let Some(relay) = self.relays.get(&(request_id, decision_id)) else {
-            return Ok(if self.decisions.contains(&(request_id, decision_id)) {
-                NotMeRead::Hidden
-            } else {
-                NotMeRead::NotFound
-            });
+            return Ok(
+                if request.decision_id == Some(decision_id)
+                    || self.decisions.contains(&(request_id, decision_id))
+                {
+                    NotMeRead::Hidden
+                } else {
+                    NotMeRead::NotFound
+                },
+            );
         };
         if relay.person_id != self.reader.id
             || (relay.voided_at.is_none()

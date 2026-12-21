@@ -468,6 +468,11 @@ pub async fn relaying_agent_spaces_in(
     agents: &[Uuid],
     spaces: &[Uuid],
 ) -> Result<HashSet<Uuid>, DbErr> {
+    if agents.is_empty() || spaces.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let agents = unique_ids(agents);
+    let spaces = unique_ids(spaces);
     let repository = crate::repository::MemberRepository::builder()
         .connection(connection)
         .build();

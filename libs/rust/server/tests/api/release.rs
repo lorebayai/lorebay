@@ -1703,6 +1703,22 @@ fn document_operations(document: &Value) -> BTreeSet<String> {
 }
 
 fn assert_document_schemas(document: &Value) {
+    let schemas = &document["components"]["schemas"];
+    if schemas["RequestResolution"].is_object() {
+        for (field, schema) in [("relay", "RequestRelay"), ("not_me", "NotMe")] {
+            assert!(
+                schemas["RequestResolution"]["properties"][field]
+                    .to_string()
+                    .contains(&format!("#/components/schemas/{schema}"))
+            );
+        }
+        for schema in ["RejectRequest", "NotMeRequestInput", "RequestRelay"] {
+            assert!(
+                schemas[schema]["properties"]["quote"].is_object(),
+                "{schema}"
+            );
+        }
+    }
     let mut pending = vec![&document["paths"]];
     let mut seen = BTreeSet::new();
     while let Some(value) = pending.pop() {
@@ -1844,6 +1860,7 @@ get /v1/namespaces/{namespace}/spaces/{space}/requests/{request} web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/not-me web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/restore web_api public

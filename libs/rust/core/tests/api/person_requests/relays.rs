@@ -108,6 +108,47 @@ pub(super) async fn void(
 }
 
 #[tokio::test]
+async fn read_not_me_states_hides_direct_question_decision() {
+    with_sqlite(async |fixture, _| direct_question_state(fixture).await).await;
+    with_postgres(direct_question_state).await;
+}
+
+async fn direct_question_state(fixture: &Fixture) {
+    fixture.space().await;
+    let pending = super::questions::question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Which way?"}),
+    )
+    .await
+    .unwrap()
+    .request;
+    super::questions::answer(
+        fixture,
+        &fixture.person,
+        &pending.details.id,
+        json!({"text":"East"}),
+    )
+    .await
+    .unwrap();
+    let target = target(&pending, decision(fixture, &pending.details.id).await);
+    let states = read_not_me_states(
+        &fixture.database,
+        Uuid::parse_str(&fixture.person.tenant_id).unwrap(),
+        Uuid::parse_str(fixture.person.person_id()).unwrap(),
+        &[target],
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(states[&target], NotMeRead::Hidden),
+        "{:?}",
+        states[&target]
+    );
+}
+
+#[tokio::test]
 async fn read_not_me_states_answers_each_exact_decision() {
     with_sqlite(async |fixture, _| exact_states(fixture).await).await;
     with_postgres(exact_states).await;

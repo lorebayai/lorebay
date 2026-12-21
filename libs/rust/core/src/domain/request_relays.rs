@@ -45,8 +45,13 @@ pub(super) async fn relay_context(
         .ok_or(CallerError::AgentNotFound)?;
     if sign_in.posts {
         let words = refusal_words(write, caller, parent, entry, taking_back).await?;
+        let action = if taking_back {
+            "takes it back"
+        } else {
+            "declines it"
+        };
         return Err(PersonRequestError::RelayNotAllowed(format!(
-            "{} {} posts in a shared channel, so {} declines it at {}.",
+            "{} {} posts in a shared channel, so {} {action} at {}.",
             words.prefix, words.agent, words.person, words.link
         )));
     }

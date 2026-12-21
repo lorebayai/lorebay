@@ -489,6 +489,21 @@ async fn not_me_request_answers_documented_refusals() {
     .await;
     let reopened = read(&server, &sam, pending["id"].as_str().unwrap()).await;
     let declined = relay(&server, &sam, &juno, &reopened).await;
+    let client = server.register_client("Ledger").await;
+    let bot = authorize_for_client_with(&server, &client, &sam, REDIRECT_URI, Some(true))
+        .await
+        .tokens;
+    let problem = assert_problem(
+        take_back(&server, &bot, &declined, Some("Take that back.")).await,
+        StatusCode::FORBIDDEN,
+        "request.relay_not_allowed",
+    )
+    .await;
+    let detail = problem["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("isn't taken back yet") && detail.contains("takes it back at"),
+        "{detail}"
+    );
     assert_problem(
         take_back(&server, &juno, &declined, None).await,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -501,6 +516,33 @@ async fn not_me_request_answers_documented_refusals() {
     )
     .await;
     assert_eq!(result["state"], "open");
+}
+
+#[tokio::test]
+async fn not_me_request_refuses_roles_that_cannot_wait_on_own_request() {
+    let (server, sam, juno, _) = setup_relay().await;
+    let pending = submit(&server, &sam, creation("Own guide")).await;
+    let declined = relay(&server, &sam, &juno, &pending).await;
+    let dana = login(&server, "bob").await;
+    let path = format!("{}/members/alice", namespace_space_path("team"));
+    for role in ["viewer", "contributor"] {
+        assert_eq!(
+            request(&server, &dana, Method::PATCH, &path, json!({"role":role}))
+                .await
+                .status(),
+            StatusCode::OK,
+        );
+        assert_problem(
+            take_back(&server, &sam, &declined, None).await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
+        assert_eq!(
+            read(&server, &dana, pending["id"].as_str().unwrap()).await["state"],
+            "resolved"
+        );
+    }
 }
 
 async fn relay_batch(server: &Server, sam: &Value, juno: &Value, label: &str) -> (Value, Value) {
