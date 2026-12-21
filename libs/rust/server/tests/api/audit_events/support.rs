@@ -37,7 +37,8 @@ use crate::listeners::{configure, request_headers, serve};
 use crate::writes::promote_admin;
 
 pub const POLL_DELAY: Duration = Duration::from_millis(50);
-pub const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+// Another scenario's transaction on the shared Postgres server can hold back the audit projection.
+pub const WAIT_TIMEOUT: Duration = Duration::from_secs(60);
 pub const EXPORT_TIMEOUT: Duration = Duration::from_secs(3);
 pub const WEB_BASE: &str = "https://lorebay.test:8443/web";
 

@@ -254,6 +254,7 @@ async fn assert_deletion_replay(fixture: &Fixture) {
     read_task(state, person, SPACE, &task.key, None)
         .await
         .unwrap();
+    await_committed_uploads(fixture, &deliverable.file_id).await;
     let before = head_position(&fixture.database).await.unwrap();
     replay_deletion_parts(fixture, ScopeKind::File, &file_parts, entitlements.clone()).await;
     assert!(matches!(
@@ -283,6 +284,21 @@ async fn assert_deletion_replay(fixture: &Fixture) {
         .collect();
     assert_eq!(released, [file.id, deliverable.id]);
     assert_eq!(head_position(&fixture.database).await.unwrap(), before);
+}
+
+// Another scenario's transaction on the shared Postgres server can hold back the committed prefix.
+async fn await_committed_uploads(fixture: &Fixture, file_id: &str) {
+    let uploaded = |event: &Event| {
+        event.kind == "file.uploaded"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id.to_string() == file_id)
+    };
+    wait_for_events(&fixture.database, 2, uploaded)
+        .await
+        .unwrap();
 }
 
 async fn read_replayed_file(

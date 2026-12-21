@@ -6,7 +6,7 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
 };
 use reqwest::{Method, StatusCode};
-use sea_orm::TransactionTrait;
+use sea_orm::{SqliteTransactionMode, TransactionOptions, TransactionTrait};
 use serde_json::{Value, json};
 
 use super::helpers::{register, registration};
@@ -103,7 +103,14 @@ async fn assert_version_detail(
 
 async fn erase_version(server: &Server, id: &str) {
     let db = server.open_database().await;
-    let tx = db.begin().await.unwrap();
+    // SQLite fails a read transaction's upgrade to a write at once, with no busy wait, while the server writes.
+    let tx = db
+        .begin_with_options(TransactionOptions {
+            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     let registry = ErasureRegistry::new(
         file_purge_functions(Arc::new(AllowAll)),
         file_location_owners(),

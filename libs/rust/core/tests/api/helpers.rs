@@ -336,7 +336,7 @@ pub async fn wait_for_events(
     matches: impl Fn(&lorebay_core::Event) -> bool,
 ) -> Result<Vec<lorebay_core::Event>> {
     anyhow::ensure!(
-        super::events::eventually(Duration::from_secs(10), async || {
+        super::events::eventually(super::events::WAIT, async || {
             lorebay_core::read_events(database, lorebay_core::Position::START, 1_000)
                 .await
                 .is_ok_and(|events| events.iter().filter(|event| matches(event)).count() >= minimum)
