@@ -27,6 +27,7 @@ use super::spaces::space_identity;
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::{space_agent_file, space_agent_file_version, space_task};
 use crate::operation::OperationAccess;
+use crate::repository::agent_file_version::FileVersionHistoryRow;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, SpaceFileAfter,
     SpaceFileListRequest, TaskFileAfter, TaskRepository, task_file_rank,
@@ -249,7 +250,7 @@ pub async fn read_space_file(
     read_file_text(streams, detail, None, text).await
 }
 
-async fn space_file_at(
+pub(super) async fn space_file_at(
     handle: OperationHandle<'_>,
     caller: &Caller,
     at: FileAt<'_>,
@@ -322,20 +323,7 @@ async fn file_history(
         .build()
         .history(file.id, latest)
         .await?;
-    let covered = FileVisibility::load_covered(
-        tx,
-        file_scopes(file.tenant_id, file)
-            .into_iter()
-            .chain(rows.iter().map(|row| Scope {
-                kind: ScopeKind::Version,
-                id: row.id,
-            })),
-    )
-    .await?;
-    let versions: Vec<_> = rows
-        .iter()
-        .map(|row| (row, FileVisibility::tombstone_at(file, Some(row), &covered)))
-        .collect();
+    let versions = history_tombstones(tx, file, &rows).await?;
     let live = versions
         .iter()
         .filter(|(_, tombstone)| tombstone.is_none())
@@ -365,16 +353,48 @@ async fn file_history(
         .collect()
 }
 
+async fn history_tombstones<'a>(
+    tx: &DatabaseTransaction,
+    file: &space_agent_file::Model,
+    rows: &'a [FileVersionHistoryRow],
+) -> Result<Vec<(&'a FileVersionHistoryRow, Option<&'a str>)>, DbErr> {
+    let parents = file_scopes(file.tenant_id, file);
+    let version_scope = |row: &FileVersionHistoryRow| Scope {
+        kind: ScopeKind::Version,
+        id: row.id,
+    };
+    let covered = FileVisibility::load_covered(
+        tx,
+        parents
+            .iter()
+            .copied()
+            .chain(rows.iter().map(version_scope)),
+    )
+    .await?;
+    let parent_tombstone = parents.iter().find_map(|scope| covered.get(scope).copied());
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let tombstone = row
+                .tombstone
+                .as_deref()
+                .or(parent_tombstone)
+                .or_else(|| covered.get(&version_scope(row)).copied());
+            (row, tombstone)
+        })
+        .collect())
+}
+
 impl FileVersion {
     fn from_row(
-        row: &space_agent_file_version::Model,
+        row: &FileVersionHistoryRow,
         tombstone: Option<&str>,
         names: &HashMap<Uuid, String>,
         people: &HashMap<String, String>,
         marks: &HashMap<Uuid, AgentVendorMark>,
     ) -> Result<Self, AgentFileError> {
         let missing = || DbErr::Type("Incomplete file version".into());
-        let number = row.version_number.ok_or_else(missing)? as u64;
+        let number = row.version_number as u64;
         if let Some(tombstone) = tombstone {
             return Ok(Self::Erased(ErasedFileVersion {
                 number,

@@ -57,7 +57,7 @@ async function readPage<Page extends z.ZodType>(
     ...address,
     ...(cursor && { cursor }),
   }).toString();
-  const response = await fetch(url);
+  const response = await fetch(url, { cache: "no-store" });
   if (!response.ok) throw new Error("Couldn’t read the task’s record.");
   return schema.parse(await response.json());
 }
@@ -324,7 +324,10 @@ export function useResultVersions(
     task.state === "done" && (chosen === undefined || chosen === newest);
   const chosenSavedVersion = preferFreshDone ? undefined : chosen;
   const rawChosenRow =
-    chosenSavedVersion === undefined
+    chosenSavedVersion === undefined ||
+    read.stale ||
+    loading !== undefined ||
+    failure?.version === chosenSavedVersion
       ? undefined
       : read.rows.find(({ version }) => version === chosenSavedVersion);
 
@@ -458,49 +461,33 @@ export function useResultVersions(
       setChosen(undefined);
       return;
     }
-    if (!read.stale && read.rows.some((row) => row.version === version)) {
-      setChosen(version);
-      return;
-    }
     const callSeq = seqRef.current;
     const callScope = activeScopeRef.current;
     inFlight.current = { seq: callSeq, scope: callScope };
+    setChosen(version);
     setLoading(version);
-    let rows = read.stale ? [] : read.rows;
-    const baseCursor = read.stale ? undefined : read.cursor;
-    const oldest = rows.at(-1)?.version;
-    // Versions saved since the last read come before its cursor, so read from the newest again.
-    let next =
-      oldest !== undefined && version > oldest
-        ? undefined
-        : (baseCursor ?? undefined);
-    let cursor = baseCursor;
+    let rows: readonly TaskResultVersion[] = [];
+    let next: string | undefined;
     try {
       for (;;) {
         const page = await fetchVersionPage(next);
         if (!page) return;
         rows = mergeResultRows(rows, page.items);
-        if (
-          page.items.at(-1)?.version === rows.at(-1)?.version ||
-          next === undefined
-        )
-          cursor = page.next_cursor;
         if (rows.some((row) => row.version === version)) {
           setRead({
             scope: task.task_id,
             rows,
-            cursor,
+            cursor: page.next_cursor,
             firstLoaded: true,
             stale: false,
           });
-          setChosen(version);
           break;
         }
         if (page.next_cursor === null) {
           setRead({
             scope: task.task_id,
             rows,
-            cursor,
+            cursor: null,
             firstLoaded: true,
             stale: false,
           });

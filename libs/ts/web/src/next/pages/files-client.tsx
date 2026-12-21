@@ -2,6 +2,7 @@
 
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
+import { Tag } from "@lorebay/ui/tag";
 import {
   Archive,
   AudioLines,
@@ -43,7 +44,6 @@ import {
   duplicateStoredFileNames,
   fileBasename,
   filesSearchParams,
-  selectLatestFileTarget,
   spaceActor,
   spaceFileDownloadHref,
   spaceFileHref,
@@ -53,7 +53,7 @@ import {
   spaceFileRoleLabel,
   type FilesAnswer,
   type FilesQuery,
-  type TaskDelivery,
+  type LatestDelivery,
 } from "./files-data";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import { canActInSpace, type TaskSpaceAccess } from "./task-projection";
@@ -182,8 +182,7 @@ export function FilesClient({
   space,
   query,
   first,
-  extraGroups = [],
-  deliveries = {},
+  deliveries = [],
   readAt,
   timeZone,
 }: {
@@ -198,8 +197,7 @@ export function FilesClient({
   space: { name: string; role: TaskSpaceAccess["role"] };
   query: FilesQuery;
   first: FilesAnswer;
-  extraGroups?: readonly FileGroup[];
-  deliveries?: Readonly<Record<string, TaskDelivery>>;
+  deliveries?: readonly LatestDelivery[];
   readAt: number;
   timeZone: string;
 }) {
@@ -297,20 +295,11 @@ export function FilesClient({
     }
   }
 
-  const seenLatestTasks = new Set<string>();
-  const latestSource = [...first.items, ...extraGroups].filter((group) => {
-    if (seenLatestTasks.has(group.task.task_id)) return false;
-    seenLatestTasks.add(group.task.task_id);
-    return true;
-  });
-
-  const latestCards: LatestResult[] = latestSource
-    .flatMap((group) => {
-      const delivery = deliveries[group.task.task_id];
-      if (!delivery) return [];
-      const target = selectLatestFileTarget(webBase, scene, group);
-      if (!target) return [];
-      const { file: chosen, href } = target;
+  const latestCards: LatestResult[] = deliveries
+    .flatMap((delivery) => {
+      const { task, file: chosen } = delivery;
+      const href = spaceFileHref(webBase, scene, chosen.key, chosen.version);
+      if (!href) return [];
       const deliveredMs = deliveryTimeMs(delivery);
       const minutes = Math.max(
         0,
@@ -326,8 +315,8 @@ export function FilesClient({
           deliveredMs,
           card: {
             id: chosen.id,
-            taskKey: group.task.key,
-            title: group.task.title,
+            taskKey: task.key,
+            title: task.title,
             href,
             space: { id: scene.spaceId, name: space.name },
             goal: "",
@@ -343,7 +332,12 @@ export function FilesClient({
               preview: isImage
                 ? {
                     kind: "image" as const,
-                    src: spaceFileDownloadHref(webBase, scene, chosen.id),
+                    src: spaceFileDownloadHref(
+                      webBase,
+                      scene,
+                      chosen.id,
+                      chosen.version,
+                    ),
                   }
                 : {
                     kind: "kind" as const,
@@ -367,7 +361,11 @@ export function FilesClient({
     )
     .map(({ card }) => card);
 
-  const emptySpace = first.items.length === 0 && !query.task && !query.name;
+  const emptySpace =
+    first.items.length === 0 &&
+    latestCards.length === 0 &&
+    !query.task &&
+    !query.name;
   const prompt =
     canActInSpace(space) && spaceHref
       ? `Add a file to a task in ${space.name}: ${spaceHref}`
@@ -511,7 +509,12 @@ export function FilesClient({
             summary: countFileItems(files) || "0 files",
             rows: visible.map((file) => {
               const targetPath = spaceFileTargetPath(file, duplicateNames);
-              const href = spaceFileHref(webBase, scene, targetPath);
+              const href = spaceFileHref(
+                webBase,
+                scene,
+                targetPath,
+                file.version,
+              );
               const coverKind = file.link
                 ? ("link" as const)
                 : fileNameKind(file.title);
@@ -529,13 +532,26 @@ export function FilesClient({
               return {
                 id: file.id,
                 title: file.title,
-                description: detail,
+                description:
+                  file.version === undefined ? (
+                    detail
+                  ) : (
+                    <span>
+                      <Tag truncate={false}>{`v${String(file.version)}`}</Tag>{" "}
+                      {detail}
+                    </span>
+                  ),
                 cover: {
                   kind: coverKind,
                   image:
                     !file.link &&
                     (file.kind === "image" || coverKind === "image")
-                      ? spaceFileDownloadHref(webBase, scene, file.id)
+                      ? spaceFileDownloadHref(
+                          webBase,
+                          scene,
+                          file.id,
+                          file.version,
+                        )
                       : undefined,
                 },
                 mark: file.link

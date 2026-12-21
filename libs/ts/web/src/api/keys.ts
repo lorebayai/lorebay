@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
+import { fileVersionSelector } from "./files";
 
 const scope = z.object({ id: z.string(), slug: z.string() });
 const object = z.object({
@@ -22,7 +23,7 @@ export const getLink = {
   input: z.object({
     namespace: z.string(),
     token: z.string(),
-    v: z.number().int().positive().optional(),
+    v: z.union([z.number().int().positive(), fileVersionSelector]).optional(),
     r: z.number().int().positive().optional(),
     compare: z.string().optional(),
   }),

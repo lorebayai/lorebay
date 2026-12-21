@@ -95,11 +95,55 @@ async fn assert_version_downloads(
             bytes.as_bytes()
         );
     }
-    for (version, exit) in [("0", 2), ("9223372036854775808", 2), ("99", 4)] {
+    assert_named_version_downloads(server, space, task, &destination).await;
+    for (version, exit) in [
+        ("0", 2),
+        ("01", 2),
+        ("+1", 2),
+        ("1.0", 2),
+        ("9223372036854775808", 2),
+        ("9223372036854775807", 4),
+    ] {
         let output = server
             .run(&[args.as_slice(), &["--version", version]].concat())
             .await;
         assert_eq!(output.status.code(), Some(exit));
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates its own downloaded file and task fixture."
+)]
+async fn assert_named_version_downloads(
+    server: &Server,
+    space: &str,
+    task: &Value,
+    destination: &Path,
+) {
+    let task_path = format!("{}/report.txt", task["key"].as_str().unwrap());
+    let credentials = server.credentials();
+    let web = credentials["bases"]["web"].as_str().unwrap();
+    let address = format!("{web}/team/{space}/files/{task_path}");
+    for (target, scope) in [
+        (task_path.as_str(), &["--space", space][..]),
+        (address.as_str(), &[][..]),
+    ] {
+        let args = [
+            "file",
+            "download",
+            target,
+            "--to",
+            destination.to_str().unwrap(),
+            "--replace",
+            "--version",
+            "1",
+        ];
+        assert_success(&server.run(&[args.as_slice(), scope].concat()).await);
+        assert_eq!(
+            fs::read(destination.join("report.txt")).unwrap(),
+            AGENT_FILE_BYTES.as_bytes()
+        );
     }
 }
 

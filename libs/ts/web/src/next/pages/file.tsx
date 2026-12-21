@@ -1,23 +1,16 @@
 import { host } from "@host";
-import { Button } from "@lorebay/ui/button";
-import { ErrorState } from "@lorebay/ui/error-state";
 import { notFound, redirect } from "next/navigation";
 
-import { getSpaceFile, listSpaceFiles } from "../../api/files";
+import { fileVersionParam } from "../../api/files";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
-import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { viewStateKey } from "../../shell/route-navigation";
+import { readFileView } from "../handlers/file-detail";
 import { DrawnNamespace } from "../layouts/current-namespace";
-import { FileClient } from "./file-client";
+import { FileClient, FileUnavailable } from "./file-client";
 import { FilePanelFailure } from "./file-panel-error";
-import {
-  duplicateStoredFileNames,
-  spaceFilesHref,
-  spaceFileTargetPath,
-} from "./files-data";
+import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import {
@@ -38,39 +31,21 @@ async function readFileRoute(
 ) {
   const rawPath = path.join("/");
   if (!rawPath) notFound();
-  const versions = search.getAll("v");
-  const v = versions[0];
-  if (
-    versions.length > 1 ||
-    (v !== undefined &&
-      (!/^[1-9][0-9]{0,18}$/u.test(v) || BigInt(v) > 9223372036854775807n))
-  )
-    notFound();
+  const selector = fileVersionParam(search);
+  if (!selector?.success) notFound();
+  const v = selector.data;
 
-  const [page, file, timeZone] = await Promise.all([
+  const [page, detail, timeZone] = await Promise.all([
     readSpacePage({ namespace, space }),
-    call(getSpaceFile, { namespace, space, file: rawPath, v }),
+    readFileView({ namespace, space, file: rawPath, v }),
     readFrameTimeZone(),
   ]);
-  if ("tombstone" in file) return { kind: "erased", ...page, file } as const;
-  if (file.space.id !== page.space.id || !file.task) notFound();
-  const taskFiles = await call(listSpaceFiles, {
-    namespace,
-    space,
-    task: file.task.key,
-    limit: 1,
-  });
-  const siblings = taskFiles.items[0]?.files ?? [file];
-
-  return {
-    kind: "open",
-    ...page,
-    file,
-    siblings,
-    rawPath,
-    readAt: Date.now(),
-    timeZone,
-  } as const;
+  if (
+    detail.kind === "open" &&
+    (detail.file.space.id !== page.space.id || !detail.file.task)
+  )
+    notFound();
+  return { ...detail, ...page, rawPath, v, timeZone, readAt: Date.now() };
 }
 
 export async function FileRoute({
@@ -97,85 +72,64 @@ export async function FileRoute({
       <SpacePageFailure address={address} detail={result.detail} />
     );
   if (result.value.kind === "notice") return <LinkNoticePage />;
-  if (result.value.kind === "erased") {
-    const { file, namespace, space, navigation } = result.value;
-    const files = spaceFilesHref(host.bases.web, {
-      namespace: namespace.slug,
-      spaceId: space.id,
-      spaceSlug: space.slug,
-      navigation,
-    });
-    return (
-      <>
-        {layout === "page" && (
-          <DrawnNamespace id={namespace.id} address={address} />
-        )}
-        <ErrorState
-          variant="generic"
-          headingLevel={layout === "panel" ? 2 : 1}
-          title={`File v${String(file.number)}`}
-          detail={[file.tombstone]}
-          back={
-            files && <Button render={<a href={files} />}>Back to Files</Button>
-          }
-        />
-      </>
+  const detail = result.value;
+  const { namespace, space, navigation, rawPath, v, timeZone, readAt } = detail;
+  const url = new URL(address, host.bases.web);
+  if (detail.kind === "open") {
+    const duplicates = duplicateStoredFileNames(detail.siblings ?? []);
+    const canonicalPath = spaceFileTargetPath(detail.file, duplicates);
+    if (rawPath !== canonicalPath) {
+      const target = webAddress(
+        host.bases,
+        routePath("file", {
+          namespace: namespace.slug,
+          space: space.slug,
+          path: canonicalPath,
+        }),
+      );
+      target.search = url.search;
+      redirect(target.href);
+    }
+    redirectToCurrentSpace(
+      address,
+      "file",
+      { ...resolved, path: canonicalPath },
+      space.slug,
     );
   }
-
-  const {
-    namespace,
-    space,
+  const scene = {
+    namespace: namespace.slug,
+    spaceId: space.id,
+    spaceSlug: space.slug,
     navigation,
-    file,
-    siblings,
-    rawPath,
-    readAt,
-    timeZone,
-  } = result.value;
-
-  const duplicates = duplicateStoredFileNames(siblings);
-  const canonicalPath = spaceFileTargetPath(file, duplicates);
-  if (rawPath !== canonicalPath) {
-    const target = webAddress(
-      host.bases,
-      routePath("file", {
-        namespace: namespace.slug,
-        space: space.slug,
-        path: canonicalPath,
-      }),
-    );
-    target.search = new URL(address, host.bases.web).search;
-    redirect(target.href);
-  }
-  redirectToCurrentSpace(
-    address,
-    "file",
-    { ...resolved, path: canonicalPath },
-    space.slug,
-  );
+  };
 
   return (
     <>
       {layout === "page" && (
         <DrawnNamespace id={namespace.id} address={address} />
       )}
-      <FileClient
-        key={viewStateKey(namespace.id, space.id, file.id)}
-        scene={{
-          namespace: namespace.slug,
-          spaceId: space.id,
-          spaceSlug: space.slug,
-          navigation,
-        }}
-        webBase={host.bases.web}
-        reader={namespace.person_id ?? space.caller_person}
-        file={file}
-        siblings={siblings}
-        readAt={readAt}
-        timeZone={timeZone}
-        layout={layout}
-      />
+      {detail.kind === "erased" ? (
+        <FileUnavailable
+          scene={scene}
+          webBase={host.bases.web}
+          layout={layout}
+          version={"number" in detail ? String(detail.number) : v}
+          tombstone={detail.tombstone}
+        />
+      ) : (
+        <FileClient
+          scene={scene}
+          webBase={host.bases.web}
+          reader={namespace.person_id ?? space.caller_person}
+          path={url.pathname}
+          filePath={rawPath}
+          version={v}
+          readAt={readAt}
+          timeZone={timeZone}
+          layout={layout}
+        />
+      )}
     </>
   );
 }

@@ -11,7 +11,7 @@ export async function readCheckFile(
   goalRef: string,
   checkRef: string,
   name: string,
-  version?: number,
+  version?: string,
 ) {
   const goal = await call(getGoal, { ...scope, goal: goalRef });
   let cursor: string | undefined;
@@ -56,7 +56,7 @@ export async function readCheckFile(
 export async function readFilePath(
   scope: Scope,
   path: string,
-  version?: number,
+  version?: string,
 ) {
   if (/^F-[1-9][0-9]*$/iu.test(path) || z.uuid().safeParse(path).success)
     return call(getFile, { ...scope, file: path, v: version });

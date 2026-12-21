@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { goalTerms } from "./decision-review";
 import type { Endpoint } from "./endpoint";
+import { fileVersionSelector } from "./files";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
 const space = z.object({ id: z.string(), slug: z.string() });
@@ -207,7 +208,7 @@ export const listFiles = {
 export const getFile = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
-  input: scope.extend({ file: z.string(), v: version }),
+  input: scope.extend({ file: z.string(), v: fileVersionSelector.optional() }),
   answer: file.extend({
     title: z.string().optional(),
     space: space.optional(),
@@ -224,7 +225,7 @@ export const readFileContent = {
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
   input: scope.extend({
     file: z.string().min(1),
-    v: z.number().int().positive().optional(),
+    v: fileVersionSelector.optional(),
   }),
   answer: z.unknown(),
   surface: "web_api",

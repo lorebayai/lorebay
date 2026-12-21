@@ -36,14 +36,12 @@ function deletedText(version: number | undefined) {
 /** One file's record: what it is, a notice if it needs one, and its content. */
 export function FileCard({
   file,
-  version,
   phone,
   onClose,
   onPrevious,
   onNext,
 }: {
   file: FileRecord;
-  version?: number;
   phone: boolean;
   onClose?: () => void;
   onPrevious?: () => void;
@@ -84,7 +82,7 @@ export function FileCard({
       version={file.version}
       unavailable={
         file.tombstone
-          ? deletedText(file.version ?? version)
+          ? deletedText(file.version)
           : file.preview === "scanning"
             ? "Preparing preview"
             : file.preview === "none"

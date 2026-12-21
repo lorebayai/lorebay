@@ -1,77 +1,42 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 import type { ReadingFile } from "./task-reading";
 import type { TaskSource } from "./task-session";
+import { useFreshRead } from "./use-fresh-read";
 
 export function useResultTexts(
-  source: TaskSource,
+  { webBase, namespace, space, task }: TaskSource,
   files: readonly ReadingFile[],
+  revision: unknown,
 ) {
-  const { webBase, namespace, space } = source;
   const keys = files.map(({ id, version }) => `${id}:${String(version)}`);
-  const keyList = keys.join("\n");
-  const scope = `${webBase}\n${namespace}\n${space}`;
-  const [stored, setStored] = useState<{
-    scope: string;
-    values: Record<string, string | null>;
-  }>({ scope, values: {} });
-
-  useEffect(() => {
-    const askedKeys = keyList ? keyList.split("\n") : [];
-    if (askedKeys.length === 0) return;
-    const wanted = new Set(askedKeys);
-    const controller = new AbortController();
-    const base = `${webBase.replace(/\/+$/u, "")}/web/file-content`;
-    for (const key of askedKeys) {
-      const [file, version] = key.split(":");
-      if (file === undefined || version === undefined) continue;
-      const url = new URL(base);
-      url.search = new URLSearchParams({
-        namespace,
-        space,
-        file,
-        v: version,
-      }).toString();
-      void fetch(url, { signal: controller.signal })
-        .then(async (response) => {
-          if (!response.ok) throw new Error("Couldn’t read the file.");
-          return response.text();
-        })
-        .then(
-          (text) => {
-            if (controller.signal.aborted || !wanted.has(key)) return;
-            setStored((prior) => {
-              const values = prior.scope === scope ? prior.values : {};
-              return { scope, values: { ...values, [key]: text } };
-            });
-          },
-          (error: unknown) => {
-            if (
-              controller.signal.aborted ||
-              (error instanceof DOMException && error.name === "AbortError") ||
-              !wanted.has(key)
-            )
-              return;
-            setStored((prior) => {
-              const values = prior.scope === scope ? prior.values : {};
-              return { scope, values: { ...values, [key]: null } };
-            });
-          },
-        );
-    }
-    return () => {
-      controller.abort();
-    };
-  }, [keyList, namespace, scope, space, webBase]);
-
-  const values = stored.scope === scope ? stored.values : {};
-  const texts = new Map<string, string>();
-  for (const key of keys) {
-    const value = values[key];
-    if (typeof value === "string") texts.set(key, value);
-  }
-  const pending = keys.some((key) => !(key in values));
-  return { texts, pending };
+  const key = keys.length
+    ? JSON.stringify([webBase, namespace, space, task, keys])
+    : undefined;
+  const texts = useFreshRead(key, revision, async (signal) => {
+    const read = await Promise.all(
+      files.map(async ({ id, version }) => {
+        const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-content`);
+        url.search = new URLSearchParams({
+          namespace,
+          space,
+          file: id,
+          v: String(version),
+        }).toString();
+        const text = await fetch(url, { cache: "no-store", signal })
+          .then((response) => (response.ok ? response.text() : null))
+          .catch(() => null);
+        return [`${id}:${String(version)}`, text] as const;
+      }),
+    );
+    return new Map(
+      read.flatMap(([key, text]) =>
+        text === null ? [] : [[key, text] as const],
+      ),
+    );
+  });
+  return {
+    texts: texts ?? new Map<string, string>(),
+    pending: key !== undefined && texts === undefined,
+  };
 }

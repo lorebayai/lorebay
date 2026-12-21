@@ -43,8 +43,8 @@ async fn space_files_keep_task_groups_and_filter_files_before_reading_details() 
     )
     .await;
     assert_file_visibility(&server, &alice, (&first, &by_task), &created[1]).await;
-    assert_version_detail(&server, (&alice, &agent), &first, &created[2]).await;
     assert_link_records(&server, (&alice, &agent), &first).await;
+    assert_version_detail(&server, (&alice, &agent), &first, &created[2]).await;
     server.stop().await;
 }
 
@@ -70,7 +70,15 @@ async fn assert_version_detail(
     assert_eq!(version["hash"], original["hash"]);
     assert_eq!(version["versions"], latest["versions"]);
     assert_eq!(version["versions"][0]["hash"], saved["hash"]);
-    for unknown in ["0", "3", "9223372036854775808"] {
+    for unknown in [
+        "0",
+        "01",
+        "+1",
+        "0x1",
+        "1.0",
+        "9223372036854775808",
+        "9223372036854775807",
+    ] {
         assert_problem(
             list_response(&path, server, alice, &[("v", unknown)]).await,
             StatusCode::NOT_FOUND,
@@ -78,16 +86,19 @@ async fn assert_version_detail(
         )
         .await;
     }
-    erase_version(server, version["versions"][1]["id"].as_str().unwrap()).await;
-    let erased = list_page(server, alice, &path, &[("v", "1")]).await;
+    erase_version(server, version["versions"][0]["id"].as_str().unwrap()).await;
+    let erased = list_page(server, alice, &path, &[("v", "2")]).await;
     assert_eq!(
         erased,
-        json!({"number":1, "tombstone":"File version deleted."})
+        json!({"number":2, "tombstone":"File version deleted."})
     );
     assert_eq!(
-        list_page(server, alice, &path, &[]).await["versions"][1],
+        list_page(server, alice, &path, &[("v", "1")]).await["versions"][0],
         erased
     );
+    let bytes = list_response(&format!("{path}/content"), server, alice, &[("v", "1")]).await;
+    assert_eq!(bytes.status(), StatusCode::OK);
+    assert_eq!(bytes.bytes().await.unwrap(), "x");
 }
 
 async fn erase_version(server: &Server, id: &str) {

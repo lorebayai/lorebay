@@ -1,4 +1,4 @@
-use lorebay_types::is_reserved;
+use lorebay_types::{is_reserved, parse_file_version};
 use reqwest::Method;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -14,7 +14,7 @@ use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::links::{self, Address, Given, Link, ShortLink};
 
-use super::{agent_files, api_path, unsupported};
+use super::{api_path, unsupported};
 
 pub(super) const LINK_WITH_SPACE: &str =
     "--space names the space of a #key reference; an address or a short link names its own.";
@@ -136,7 +136,7 @@ pub(super) async fn named(
             canonical_address(store, &link, &api)?
         }
     };
-    named_address(store, &address, &api, kind).await
+    named_address(store, &address, &api, kind)
 }
 
 // A namespace can be named `localhost`, so `namespace/space#key` is checked before host detection.
@@ -233,12 +233,7 @@ pub(super) fn canonical_address(store: &Store, link: &Value, api: &str) -> Resul
     Ok(address)
 }
 
-async fn named_address(
-    store: &Store,
-    address: &Address,
-    api: &str,
-    kind: RecordKind,
-) -> Result<Named> {
+fn named_address(store: &Store, address: &Address, api: &str, kind: RecordKind) -> Result<Named> {
     refuse_versions(&address.query)?;
     let revision = revision(&address.query)?;
     let parts: Vec<_> = address.segments.iter().map(String::as_str).collect();
@@ -260,8 +255,8 @@ async fn named_address(
             item
         }
         (RecordKind::File, Target::TaskFile { task, name }) => {
-            let space = link_space(store, namespace, slug, api, kind.group())?;
-            agent_files::file_id_on_task(&space, &task, &name).await?
+            link_space(store, namespace, slug, api, kind.group())?;
+            format!("{task}/{name}")
         }
         _ => return Err(kind.wrong_kind()),
     };
@@ -340,20 +335,19 @@ pub(super) fn version_query(query: &[(String, String)]) -> Result<Option<i64>> {
     if query_value(query, COMPARE).is_some() {
         return Err(unsupported(&[COMPARE.to_owned()]));
     }
-    let mut version = None;
-    for (_, value) in query.iter().filter(|(key, _)| key == VERSION_QUERY) {
-        let invalid = || Failure::local(CLI_USAGE, "Choose one positive file version.");
-        let number = value
-            .parse::<i64>()
-            .ok()
-            .filter(|n| *n > 0)
-            .ok_or_else(invalid)?;
-        if version.is_some_and(|last| last != number) {
-            return Err(invalid());
-        }
-        version = Some(number);
+    let mut values = query.iter().filter(|(key, _)| key == VERSION_QUERY);
+    let Some((_, value)) = values.next() else {
+        return Ok(None);
+    };
+    if let Some(version) = parse_file_version(value)
+        && values.next().is_none()
+    {
+        return Ok(Some(version));
     }
-    Ok(version)
+    Err(Failure::local(
+        CLI_USAGE,
+        "Choose one positive file version.",
+    ))
 }
 
 pub(super) fn request_key(query: &[(String, String)]) -> Result<Option<String>> {

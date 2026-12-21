@@ -1,6 +1,7 @@
 pub use bases::*;
 pub use clock::*;
 pub use cursor::*;
+pub use file_version::*;
 pub use hash::*;
 pub use hidden_text::*;
 pub use parts::*;
@@ -19,6 +20,7 @@ pub const PERSONAL_CONTEXT_DISCLOSURE: &str = "Tools that post only to you in th
 mod bases;
 mod clock;
 mod cursor;
+mod file_version;
 mod hash;
 mod hidden_text;
 mod parts;

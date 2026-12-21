@@ -317,15 +317,7 @@ export function ResultPage({ view }: { view: TaskView }) {
         }
       />
     ) : item.file ? (
-      <FileCard
-        file={item.file}
-        version={
-          view.files.some(({ version }) => version !== undefined)
-            ? view.version
-            : undefined
-        }
-        phone={view.phone}
-      />
+      <FileCard file={item.file} phone={view.phone} />
     ) : null
   ) : hasBody ? (
     <DeliveredWork view={view} content={body} />

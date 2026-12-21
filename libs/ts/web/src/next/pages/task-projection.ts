@@ -308,7 +308,7 @@ const emptyDuplicates: ReadonlySet<string> = new Set();
 
 export interface TaskFileOptions {
   duplicateNames?: ReadonlySet<string>;
-  fileHref?: (name: string) => string | undefined;
+  fileHref?: (name: string, version?: number) => string | undefined;
   fileThumbnail?: (file: {
     id: string;
     key: string;
@@ -354,11 +354,12 @@ function taskFile(
     ...record,
     title: file.file_name,
     filename: file.file_name,
-    href: fileHref?.(targetPath),
+    href: fileHref?.(targetPath, file.version),
     thumbnail: kind === "image" ? fileThumbnail?.(file) : undefined,
     kind,
     group: file.role === "requested" ? "review" : "support",
     size: file.size,
+    version: file.version,
     summary: file.summary,
     extracted: file.scanned,
     download: downloadUrl?.(file.id, file.version),
@@ -726,19 +727,11 @@ export function projectTask(
     /** Saved version selected from history or during rework, when not current. */
     selectedRow?: TaskResultVersion;
     historyRows?: readonly TaskResultVersion[];
-    fileHref?: (name: string) => string | undefined;
-    fileThumbnail?: (file: {
-      id: string;
-      key: string;
-      file_name: string;
-      version?: number;
-    }) => string | undefined;
     waitingRequest?: TaskRequestDetail;
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
-    downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
     placedNotes?: ReadonlySet<number>;
-  },
+  } & TaskFileOptions,
 ) {
   const isSponsor = isTaskSponsor(task, reader);
   const completed = selectedRow !== undefined || task.state === "done";
@@ -1078,17 +1071,13 @@ export function deliverableFiles(
       item,
       options.duplicateNames ?? emptyDuplicates,
     );
-    const href = options.fileHref?.(targetPath);
     return {
       id: item.id,
       spaceId: task.space.id,
       taskId: task.task_id,
       title: item.title,
       filename: item.title,
-      href:
-        href && item.version !== undefined
-          ? `${href}?v=${String(item.version)}`
-          : href,
+      href: options.fileHref?.(targetPath, item.version),
       thumbnail:
         kind === "image"
           ? options.fileThumbnail?.({
@@ -1101,6 +1090,7 @@ export function deliverableFiles(
       kind,
       group: item.role === "requested" ? "review" : "support",
       size: item.size ?? undefined,
+      version: item.version,
       summary: item.summary ?? "",
       extracted: item.scanned,
       download: options.downloadUrl?.(item.id, item.version),

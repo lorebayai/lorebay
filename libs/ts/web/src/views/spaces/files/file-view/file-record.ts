@@ -33,6 +33,7 @@ export interface FileCopy {
   date: string;
   size: string;
   author: FileActor;
+  scanned?: boolean;
   state?: "draft" | "final" | "superseded";
   verdict?: "to review" | "delivered" | "returned" | "accepted" | "declined";
   result?: number;
@@ -82,6 +83,8 @@ export interface FileViewRecord {
   live?: { title: string; href: string; question: string };
   versions: readonly FileCopy[];
   text?: string;
+  hiddenRuns?: number;
+  textCut?: string;
   document?: Doc;
   preview?: "unsupported" | "preparing";
   description?: string;

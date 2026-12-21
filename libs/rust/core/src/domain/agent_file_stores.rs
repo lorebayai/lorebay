@@ -34,7 +34,7 @@ use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::pins::purge_file_version_pins;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
-use super::space_files::{ErasedFileVersion, FileDetailBody, file_detail};
+use super::space_files::{ErasedFileVersion, FileDetailBody, file_detail, space_file_at};
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_file_report, check_task};
@@ -1773,13 +1773,7 @@ async fn checked_content(
     at: FileAt<'_>,
     selected: Option<i64>,
 ) -> Result<(file::Model, version::Model), AgentFileError> {
-    let parent = path_file(
-        handle,
-        caller,
-        at.space,
-        ItemRef::parse(KeyKind::File, at.file),
-    )
-    .await?;
+    let parent = space_file_at(handle, caller, at).await?;
     let row = resolve_file_version(handle.transaction(), &parent, selected)
         .await?
         .ok_or(AgentFileError::NotFound)?;

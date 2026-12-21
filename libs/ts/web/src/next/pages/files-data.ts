@@ -127,15 +127,18 @@ export function spaceFileHref(
     "namespace" | "spaceId" | "spaceSlug" | "navigation"
   >,
   path: string,
+  version?: number,
 ): string | undefined {
+  const href = basedRouteHref(base, "file", {
+    namespace: scene.namespace,
+    space: scene.spaceSlug,
+    path,
+  });
+  if (!href) return undefined;
   return allowedRouteHref(
     base,
     scene.navigation,
-    basedRouteHref(base, "file", {
-      namespace: scene.namespace,
-      space: scene.spaceSlug,
-      path,
-    }),
+    version === undefined ? href : `${href}?v=${String(version)}`,
     "file",
     { spaceId: scene.spaceId },
   );
@@ -287,25 +290,35 @@ export function spaceFileTargetPath(
     : file.name;
 }
 
-/** Picks a group's primary stored file and route destination for Latest results, if visible. */
-export function selectLatestFileTarget(
-  base: string,
-  scene: Pick<
-    SceneNavigation,
-    "namespace" | "spaceId" | "spaceSlug" | "navigation"
-  >,
-  group: FileGroup,
-): { file: SpaceFileSummary; href: string } | undefined {
-  const file =
-    group.files.find((entry) => !entry.link && entry.role === "requested") ??
-    group.files.find((entry) => !entry.link);
-  if (!file) return undefined;
-  const href = spaceFileHref(
-    base,
-    scene,
-    spaceFileTargetPath(file, duplicateStoredFileNames(group.files)),
+export type LatestDelivery = TaskDelivery & {
+  task: FileGroup["task"];
+  file: Pick<
+    SpaceFileSummary,
+    "id" | "key" | "title" | "size" | "agent_name"
+  > & {
+    kind: string;
+    version: number;
+  };
+};
+
+export function latestDelivery(task: TaskDetail): LatestDelivery | undefined {
+  const delivery = taskDeliveryFromRecord(task);
+  const result = task.result ?? task.results?.items[0]?.result;
+  const file = result?.deliverables.find(
+    (item) =>
+      "id" in item &&
+      item.role === "requested" &&
+      !item.link &&
+      item.version !== undefined,
   );
-  return href ? { file, href } : undefined;
+  if (!delivery || !file || !("id" in file) || file.version === undefined)
+    return;
+  const { id, key, title, size, kind, agent_name, version } = file;
+  return {
+    ...delivery,
+    task: { task_id: task.task_id, key: task.key, title: task.title },
+    file: { id, key, title, size, kind, agent_name, version },
+  };
 }
 
 export function countFileItems(

@@ -27,14 +27,13 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
         to,
         replace,
     } = command;
-    if version.is_some_and(|number| number == 0 || number > i64::MAX as u64) {
-        return Err(Failure::local(
-            CLI_USAGE,
-            "Choose a positive file version up to 9223372036854775807.",
-        ));
-    }
     let named = records::named(store, space.as_deref(), &file, RecordKind::File).await?;
-    let (space, file) = Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP)?;
+    let (space, file) = match (named.space.as_deref(), named.item.split_once('/')) {
+        (Some(space), Some((task, _))) if records::canonical_key(task, 'T').is_some() => {
+            (Space::resolve(store, space, FILE_GROUP)?, named.item)
+        }
+        _ => Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP)?,
+    };
     if !to.is_dir() {
         return Err(Failure::local(
             CLI_USAGE,
@@ -206,6 +205,15 @@ fn file_output(body: Value) -> Outcome {
             .collect::<Vec<_>>()
             .join("\n");
         values.push(Field::Multiline("Versions", versions));
+    }
+    if let Some(count) = body["hidden_runs"].as_u64().filter(|count| *count > 0) {
+        values.push(Field::SingleLine(
+            "Hidden text",
+            format!("{count} left out"),
+        ));
+    }
+    if let Some(cut) = body["text_cut"].as_str() {
+        values.push(Field::SingleLine("Text preview", cut.to_owned()));
     }
     values.push(Field::Multiline("Text", display_field(&body, "text")));
     Outcome::new(body, Fields::builder().values(values).build())

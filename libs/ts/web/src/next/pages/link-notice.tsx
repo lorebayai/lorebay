@@ -9,6 +9,7 @@ import { readPageRoutes } from "../../server/page-routes";
 import { notFound, redirect } from "next/navigation";
 
 import { getLink } from "../../api/keys";
+import { fileVersionParam } from "../../api/files";
 import { getNamespace } from "../../api/namespaces";
 import {
   getFile,
@@ -59,6 +60,12 @@ function numberParam(query: URLSearchParams, name: string): number | undefined {
   if (!text || !/^[1-9][0-9]*$/u.test(text)) return undefined;
   const number = Number(text);
   return Number.isSafeInteger(number) ? number : undefined;
+}
+
+function noticeFileVersion(query: URLSearchParams) {
+  const parsed = fileVersionParam(query);
+  if (!parsed?.success) notFound();
+  return parsed.data;
 }
 
 function relativePath(path: string): string {
@@ -225,7 +232,7 @@ async function readObject(
       const file = await call(getFile, {
         ...scope,
         file: ref,
-        v: numberParam(query, "v"),
+        v: noticeFileVersion(query),
       });
       return {
         object: {
@@ -285,7 +292,7 @@ async function shortNotice(
   const link = await call(getLink, {
     namespace: namespace.slug,
     token,
-    v: numberParam(query, "v"),
+    v: id === "file_link" ? noticeFileVersion(query) : numberParam(query, "v"),
     r: numberParam(query, "r"),
     compare: query.get("compare") ?? undefined,
   });
@@ -374,7 +381,7 @@ async function resolveNotice(
         : spaceNotice(namespace, read);
     case "file": {
       if (!path) notFound();
-      const file = await readFilePath(scope, path, numberParam(query, "v"));
+      const file = await readFilePath(scope, path, noticeFileVersion(query));
       return {
         object: {
           kind: "file",
@@ -391,7 +398,7 @@ async function resolveNotice(
         key,
         check,
         name,
-        numberParam(query, "v"),
+        noticeFileVersion(query),
       );
       return {
         object: {

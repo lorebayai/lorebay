@@ -1,12 +1,15 @@
 "use client";
 
+import { Button } from "@lorebay/ui/button";
+import { ErrorState } from "@lorebay/ui/error-state";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-import type {
-  FileDetail,
-  FileVersion,
-  SpaceFileSummary,
+import {
+  fileVersionParam,
+  type FileDetail,
+  type FileVersion,
+  type SpaceFileSummary,
 } from "../../api/files";
 import {
   sceneRouteHref,
@@ -37,7 +40,18 @@ import {
   spaceFileRoleLabel,
 } from "./files-data";
 import { useSpacePanelKept } from "../layouts/space-panel";
+import FileLoading from "./file-loading";
+import FilePanelLoading from "./file-panel-loading";
+import type { readFileView } from "../handlers/file-detail";
+import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
+
+type FileScene = {
+  namespace: string;
+  spaceId: string;
+  spaceSlug: string;
+  navigation: RouteNavigation;
+};
 
 const noop = () => {};
 const refusedAction = (): FileActionResult => ({
@@ -104,19 +118,97 @@ function versionCopy(
   return {
     number,
     basis: 1,
-    date: noticeDate(
-      new Date(version.created_at).toISOString(),
-      timeZone,
-      readAt,
-    ),
+    date: noticeDate(version.created_at, timeZone, readAt),
     size: sizeText(version.size),
     author: { ...spaceActor(author.name), harness: author.vendor?.code },
     state: version.state,
+    scanned: version.scanned,
     href: address,
   };
 }
 
+export function FileUnavailable({
+  scene,
+  webBase,
+  layout,
+  version,
+  tombstone,
+}: {
+  scene: FileScene;
+  webBase: string;
+  layout: "page" | "panel";
+  version?: string;
+  tombstone?: string;
+}) {
+  const files = spaceFilesHref(webBase, scene);
+  return (
+    <ErrorState
+      variant="generic"
+      headingLevel={layout === "panel" ? 2 : 1}
+      title={version ? `File v${version}` : "File unavailable"}
+      detail={[tombstone ?? "This file couldn’t be read."]}
+      back={files && <Button render={<a href={files} />}>Back to Files</Button>}
+    />
+  );
+}
+
 export function FileClient({
+  path,
+  filePath,
+  version,
+  ...props
+}: {
+  path: string;
+  filePath: string;
+  version?: string;
+  scene: FileScene;
+  webBase: string;
+  reader: string;
+  readAt: number;
+  timeZone: string;
+  layout: "page" | "panel";
+}) {
+  const currentPath = usePathname();
+  const selector = fileVersionParam(useSearchParams());
+  const active =
+    currentPath === path && selector?.success && selector.data === version;
+  const { scene, webBase, readAt } = props;
+  const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-detail`);
+  url.search = new URLSearchParams({
+    namespace: scene.namespace,
+    space: scene.spaceSlug,
+    file: filePath,
+    ...(version && { v: version }),
+  }).toString();
+  const detail = useFreshRead(
+    active ? url.href : undefined,
+    readAt,
+    async (signal): Promise<Awaited<ReturnType<typeof readFileView>>> => {
+      const response = await fetch(url, { signal, cache: "no-store" });
+      if (!response.ok) throw new Error("Couldn’t read this file.");
+      return (await response.json()) as Awaited<
+        ReturnType<typeof readFileView>
+      >;
+    },
+  );
+  if (!active) return null;
+  if (detail === undefined)
+    return props.layout === "panel" ? <FilePanelLoading /> : <FileLoading />;
+  if (!detail || detail.kind === "erased") {
+    return (
+      <FileUnavailable
+        {...props}
+        version={detail && "number" in detail ? String(detail.number) : version}
+        tombstone={detail?.tombstone}
+      />
+    );
+  }
+  return (
+    <FileDetailView {...props} file={detail.file} siblings={detail.siblings} />
+  );
+}
+
+function FileDetailView({
   scene,
   webBase,
   reader,
@@ -126,12 +218,7 @@ export function FileClient({
   timeZone,
   layout,
 }: {
-  scene: {
-    namespace: string;
-    spaceId: string;
-    spaceSlug: string;
-    navigation: RouteNavigation;
-  };
+  scene: FileScene;
   webBase: string;
   reader: string;
   file: FileDetail;
@@ -189,6 +276,8 @@ export function FileClient({
         : undefined,
     description: file.summary,
     text: file.link ? undefined : file.text,
+    hiddenRuns: file.hidden_runs,
+    textCut: file.text_cut,
     versions: file.link
       ? [
           {
@@ -210,6 +299,7 @@ export function FileClient({
       webBase,
       scene,
       spaceFileTargetPath(item, duplicates),
+      item.version,
     );
     if (href) hrefById.set(item.id, href);
   }

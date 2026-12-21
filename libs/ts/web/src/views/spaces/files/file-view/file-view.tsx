@@ -1232,6 +1232,9 @@ function FileRecordView({
                         <Author actor={version.author} />
                         <span>{keepTogether(version.date)}</span>
                         <span>{keepTogether(version.size)}</span>
+                        {version.scanned === false && (
+                          <span>Not scanned for secrets</span>
+                        )}
                         {version.restoredFrom && (
                           <span>Restored from v{version.restoredFrom}</span>
                         )}
@@ -1897,6 +1900,15 @@ function FileRecordView({
       )}
       <div className={css.layout}>
         <div className={css.previewColumn}>
+          {opening &&
+            file.text !== undefined &&
+            (Boolean(file.hiddenRuns) || file.textCut) && (
+              <Notice>
+                {Boolean(file.hiddenRuns) &&
+                  `${String(file.hiddenRuns)} hidden ${file.hiddenRuns === 1 ? "run" : "runs"} left out. `}
+                {file.textCut}
+              </Notice>
+            )}
           <section className={css.preview} aria-label="File preview">
             {preview}
           </section>
@@ -1913,12 +1925,12 @@ function FileRecordView({
                       <span>correcting {original.name}</span>
                     )}
                   </>
-                ) : original.agent || original.harness ? (
-                  <Agent {...original} small label prefix="Description by" />
+                ) : copy.author.agent || copy.author.harness ? (
+                  <Agent {...copy.author} small label prefix="Description by" />
                 ) : (
                   <>
-                    <Face size="sm" name={original.name} />
-                    <span>Description by {original.name}</span>
+                    <Face size="sm" name={copy.author.name} />
+                    <span>Description by {copy.author.name}</span>
                   </>
                 )}
               </div>

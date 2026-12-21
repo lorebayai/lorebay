@@ -2,6 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
+use lorebay_http::ApiTime;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -921,6 +922,8 @@ async fn assert_get_file_versions(
     assert_eq!(latest["versions"][0]["number"], 2);
     assert_eq!(latest["versions"][1]["number"], 1);
     assert_eq!(latest["versions"][1]["hash"], text_file["hash"]);
+    let created_at = ApiTime::from_millis(latest["completed_at"].as_i64().unwrap());
+    assert_eq!(latest["versions"][0]["created_at"], json!(created_at));
     assert_version_downloads(server, viewer, text_file, raw_md).await;
 }
 

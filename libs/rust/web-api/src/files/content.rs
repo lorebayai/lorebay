@@ -20,7 +20,7 @@ use crate::problems::ApiProblem;
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("file" = String, Path, description = "The file's key or ID"),
+        ("file" = String, Path, description = "The file's key, ID or task key and filename in one segment"),
         ("v" = Option<u64>, Query, description = "The version to read; the latest where none is given."),
         ("Range" = Option<String>, Header, nullable = false, description = "One byte range, such as bytes=0-99, bytes=100-, or bytes=-100. An invalid, multiple, or unsatisfiable range returns the whole file."),
     ),

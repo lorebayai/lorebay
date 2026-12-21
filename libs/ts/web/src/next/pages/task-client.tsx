@@ -11,7 +11,6 @@ import type {
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import {
-  basedRouteHref,
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
@@ -24,7 +23,11 @@ import type {
   Verdict,
 } from "../../views/spaces/tasks/task-page/use-task";
 import { useSpacePanelKept } from "../layouts/space-panel";
-import { isSameSpacePanelHref, spaceFileDownloadHref } from "./files-data";
+import {
+  isSameSpacePanelHref,
+  spaceFileDownloadHref,
+  spaceFileHref,
+} from "./files-data";
 import { FocusedRequestClient } from "./focused-request-client";
 import type { FocusedRequestModel } from "./request-projection";
 import {
@@ -162,7 +165,7 @@ export function TaskClient({
   const completed = selectedRow !== undefined || task.state === "done";
   const shown = completed ? (selectedRow?.result ?? result) : null;
   const files = shown ? readingFiles(shown) : [];
-  const { texts, pending } = useResultTexts(source, files);
+  const { texts, pending } = useResultTexts(source, files, task);
   const read = shown
     ? projectReading({
         result: shown,
@@ -303,12 +306,7 @@ export function TaskClient({
     waitingRequest: activeWaitingRequest,
     taskHref: fullTaskHref,
     requestHref,
-    fileHref: (name) =>
-      basedRouteHref(webBase, "file", {
-        namespace: scene.namespace,
-        space: scene.spaceSlug,
-        path: name,
-      }),
+    fileHref: (name, version) => spaceFileHref(webBase, scene, name, version),
     fileThumbnail: (file) =>
       file.version === undefined
         ? spaceFileDownloadHref(webBase, scene, file.id)

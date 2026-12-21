@@ -4,6 +4,21 @@ import { endpoint } from "./endpoint";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
 
+export const fileVersionSelector = z
+  .string()
+  .refine(
+    (value) =>
+      /^[1-9][0-9]{0,18}$/u.test(value) &&
+      BigInt(value) <= 9223372036854775807n,
+  );
+
+export function fileVersionParam(query: Pick<URLSearchParams, "getAll">) {
+  const [value, extra] = query.getAll("v");
+  return extra !== undefined
+    ? null
+    : fileVersionSelector.optional().safeParse(value);
+}
+
 export const spaceFileKinds = [
   "image",
   "svg",
@@ -156,21 +171,9 @@ export const getSpaceFile = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
   input: scope.extend({
     file: z.string(),
-    v: z.string().optional(),
+    v: fileVersionSelector.optional(),
   }),
   answer: fileDetailSchema,
-  surface: "web_api",
-  caller: "web_session",
-});
-
-export const getFileContent = endpoint({
-  method: "GET",
-  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
-  input: scope.extend({
-    file: z.string(),
-    v: z.number().int().positive().optional(),
-  }),
-  answer: z.never(),
   surface: "web_api",
   caller: "web_session",
 });

@@ -5,6 +5,7 @@ use lorebay_core::{
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
+use lorebay_types::parse_file_version;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
@@ -30,14 +31,15 @@ pub(crate) struct FileFilters {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct FileReadQuery {
-    v: Option<u64>,
+    v: Option<String>,
 }
 
 impl FileReadQuery {
     pub fn version(&self) -> Option<i64> {
         // Keep invalid numbers distinct from an absent selection through the access check.
         self.v
-            .map(|number| i64::try_from(number).unwrap_or_default())
+            .as_deref()
+            .map(|value| parse_file_version(value).unwrap_or_default())
     }
 }
 

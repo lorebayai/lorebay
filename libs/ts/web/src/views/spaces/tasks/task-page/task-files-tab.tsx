@@ -20,11 +20,6 @@ export function TaskFilesTab({
       onCloseFile={view.closeFilePreview}
       onNavigate={view.navigate}
       phone={view.phone}
-      version={
-        view.files.some(({ version }) => version !== undefined)
-          ? view.version
-          : undefined
-      }
       sceneWord={view.scene.word}
     />
   );
