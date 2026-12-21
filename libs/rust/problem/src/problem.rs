@@ -3,7 +3,8 @@ use std::fmt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+use thiserror::Error;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
@@ -96,12 +97,59 @@ pub const COMMENT_TEXT_REMOVED: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 
+/// Host-defined JSON members checked against the reserved problem fields.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ProblemMembers(Map<String, Value>);
+
+impl ProblemMembers {
+    pub fn as_map(&self) -> &Map<String, Value> {
+        &self.0
+    }
+}
+
+/// A host member uses a name reserved by the problem protocol.
+#[derive(Debug, Error)]
+#[error("Reserved problem member '{0}'")]
+pub struct ReservedProblemMember(pub String);
+
+impl TryFrom<Map<String, Value>> for ProblemMembers {
+    type Error = ReservedProblemMember;
+
+    fn try_from(members: Map<String, Value>) -> Result<Self, Self::Error> {
+        const RESERVED: [&str; 15] = [
+            "type",
+            "title",
+            "code",
+            "status",
+            "detail",
+            "exit_code",
+            "errors",
+            "suggestion",
+            "challenge",
+            "reason",
+            "retry_at",
+            "proposal",
+            "removed",
+            "preview",
+            "retiring",
+        ];
+        for name in RESERVED {
+            if members.contains_key(name) {
+                return Err(ReservedProblemMember(name.to_owned()));
+            }
+        }
+        Ok(Self(members))
+    }
+}
+
 /// The details of one failed request, including any retry delay for the response header.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Problem {
     pub code: ErrorCode,
     pub detail: String,
+    #[builder(default = ProblemMembers::default())]
+    pub members: ProblemMembers,
     #[builder(default = Vec::new())]
     pub errors: Vec<InvalidField>,
     #[builder(default = None)]
@@ -133,6 +181,9 @@ pub struct ProblemDocument {
     pub status: u16,
     pub code: String,
     pub detail: String,
+    #[serde(flatten)]
+    #[builder(default = Map::new(), setter(skip))]
+    members: Map<String, Value>,
     #[builder(default = Vec::new())]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<InvalidFieldDocument>,
@@ -190,6 +241,7 @@ impl Problem {
             status: self.code.status,
             code: self.code.code.into(),
             detail: self.detail.clone(),
+            members: self.members.as_map().clone(),
             suggestion: self.suggestion.clone(),
             retry_at: self.retry_at.clone(),
             preview: self.preview.clone(),

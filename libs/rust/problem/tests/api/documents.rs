@@ -1,5 +1,5 @@
-use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PreviewItem, Problem};
-use serde_json::{Result, json, to_value};
+use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PreviewItem, Problem, ProblemMembers};
+use serde_json::{Map, Result, json, to_value};
 
 const MISSING: ErrorCode = ErrorCode {
     code: "not_found.generic",
@@ -63,6 +63,45 @@ fn problem_document_carries_contract_members() {
         "team-2"
     );
     assert_preview_wire_shape(problem).unwrap();
+}
+
+#[test]
+fn problem_document_writes_host_members_beside_its_own() {
+    let problem = Problem::builder()
+        .code(MISSING)
+        .detail("Related records are unavailable.")
+        .members(
+            ProblemMembers::try_from(Map::from_iter([
+                ("affected".into(), json!([{"key": "T-1", "reason": null}])),
+                ("count".into(), json!(1)),
+            ]))
+            .unwrap(),
+        )
+        .build();
+    assert_eq!(
+        to_value(problem.document(ExitCodes::Include)).unwrap(),
+        json!({
+            "type": "about:blank", "title": "Not found", "status": 404,
+            "code": "not_found.generic", "exit_code": 4,
+            "detail": "Related records are unavailable.",
+            "affected": [{"key": "T-1", "reason": null}], "count": 1
+        })
+    );
+}
+
+#[test]
+fn problem_refuses_host_member_named_as_its_own() {
+    let names = "type title code status detail exit_code errors suggestion challenge reason \
+                 retry_at proposal removed preview retiring";
+    for name in names.split_ascii_whitespace() {
+        let error =
+            ProblemMembers::try_from(Map::from_iter([(name.to_owned(), json!("host value"))]))
+                .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("Reserved problem member '{name}'")
+        );
+    }
 }
 
 fn assert_preview_wire_shape(mut problem: Problem) -> Result<()> {

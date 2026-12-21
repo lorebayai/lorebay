@@ -86,6 +86,7 @@ impl HostRequestKind for TestHeldJoinKind {
                 kind: RefusalKind::Rule,
                 code: "test.host_blocked",
                 sentence: "Blocked by host check.".into(),
+                members: Default::default(),
             }))
         })
     }

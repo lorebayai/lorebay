@@ -117,7 +117,7 @@ pub enum SpaceRoleCapError {
     #[error("Person not found")]
     NotFound,
     #[error("Confirm this Space-role cap change.")]
-    Preview(SpaceRoleCapPreview),
+    Preview(Box<SpaceRoleCapPreview>),
     #[error(transparent)]
     Tenant(#[from] TenantError),
 }
@@ -163,9 +163,9 @@ pub async fn change_space_role_cap(
 
     let change = plan_cap_change(write, tenant, &person).await?;
     if let Some(host_preview) = host_preview {
-        return Err(SpaceRoleCapError::Preview(
+        return Err(SpaceRoleCapError::Preview(Box::new(
             preview_change(write, tenant, &person, &change, host_preview).await?,
-        ));
+        )));
     }
     if before == after {
         write.finish_person_unchanged(tenant, &person.id.to_string());

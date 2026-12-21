@@ -97,6 +97,31 @@ test("web/host-pages/surfaces: Expose host releases to a fill and a guarded read
     "1",
   );
   expect(hostRun.backend.counts.extra).toBe(1);
+
+  const problem = {
+    type: "about:blank",
+    title: "Conflict",
+    status: 409,
+    code: "example.record_busy",
+    detail: "This record is busy.",
+    exit_code: 1,
+    reason: "busy",
+  };
+  const members = { affected: [{ key: "T-1", reason: null }], count: 1 };
+  for (const [body, expected] of [
+    [
+      { ...problem, ...members },
+      { kind: "problem", members },
+    ],
+    [problem, { kind: "problem", members: {} }],
+    [{ ...problem, ...members, code: 409 }, { kind: "invalid_answer" }],
+  ]) {
+    hostRun.backend.set({ extraProblem: JSON.stringify(body) });
+    const response = await page.request.get(
+      discovery.bases.web + "/web/fixture",
+    );
+    expect(await response.json()).toStrictEqual(expected);
+  }
 });
 
 test("web/host-pages/roles: Offer a host role only while released", async ({

@@ -9,6 +9,12 @@ omits `preview` for `None` and emits `[]` for `Some(vec![])`.
 
 ## Usage
 
+Hosts can add their own JSON fields to a problem or refusal with
+`.members(ProblemMembers::try_from(map)?)`. A reserved top-level name returns
+`ReservedProblemMember` even when the response would omit that field.
+`Problem::document` writes the fields beside the standard problem fields.
+A confirmation preview nests them in its refusal item's `members` object.
+
 Run from the repository root:
 
 ```bash

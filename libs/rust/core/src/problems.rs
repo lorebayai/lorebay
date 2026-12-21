@@ -3,12 +3,12 @@ use std::time::Duration;
 
 use lorebay_http::{SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     AgentMembershipError, CallerError, CommentError, KnowledgeError, PersonalContextError,
-    PersonalContextSharePreview, PinError, RefusalKind, SpaceAccessError, SpaceRoleCapError,
-    SpaceRoleCapPreview, TenantError,
+    PersonalContextSharePreview, PinError, Refusal, RefusalKind, SpaceAccessError,
+    SpaceRoleCapError, SpaceRoleCapPreview, TenantError,
 };
 
 impl crate::ExportError {
@@ -88,18 +88,7 @@ impl CallerError {
             }
             Self::InvalidSession => (422, "Validation failed", 2),
             Self::PersonRequired => (403, "People only", 1),
-            Self::Refused(refusal) => {
-                let exit_code = if refusal.code == "agent.disconnected" {
-                    3
-                } else {
-                    1
-                };
-                match refusal.kind {
-                    RefusalKind::Conflict => (409, "Conflict", exit_code),
-                    RefusalKind::Limit => (402, "Limit reached", exit_code),
-                    RefusalKind::Rule => (403, "Not allowed", exit_code),
-                }
-            }
+            Self::Refused(refusal) => return refusal.problem(),
         };
         let mut problem = refusal(self.code(), status, title, exit_code, self.to_string());
         if let Self::AgentTooManyWrites { retry_after, .. } = self {
@@ -115,6 +104,57 @@ impl CallerError {
             );
         }
         problem
+    }
+}
+
+impl RefusalKind {
+    fn status_and_title(self) -> (u16, &'static str) {
+        match self {
+            Self::Conflict => (409, "Conflict"),
+            Self::Limit => (402, "Limit reached"),
+            Self::Rule => (403, "Not allowed"),
+        }
+    }
+}
+
+impl Refusal {
+    fn problem(&self) -> Problem {
+        let (status, title) = self.kind.status_and_title();
+        let exit_code = if self.code == "agent.disconnected" {
+            3
+        } else {
+            1
+        };
+        let mut problem = refusal(self.code, status, title, exit_code, self.sentence.clone());
+        problem.members = self.members.clone();
+        problem
+    }
+
+    /// Renders the refusal at the end of a confirmation preview.
+    pub fn preview_item(&self) -> PreviewItem {
+        self.preview_record("refusal")
+    }
+
+    /// Renders the optional host refusal after the account deletion preview's host lines.
+    pub fn account_deletion_preview_item(&self) -> PreviewItem {
+        self.preview_record("host_refusal")
+    }
+
+    fn preview_record(&self, kind: &'static str) -> PreviewItem {
+        let (status, _) = self.kind.status_and_title();
+        let mut record = BTreeMap::from([
+            ("kind".into(), json!(kind)),
+            ("code".into(), json!(self.code)),
+            ("status".into(), json!(status)),
+            ("sentence".into(), json!(self.sentence)),
+        ]);
+        if !self.members.as_map().is_empty() {
+            record.insert(
+                "members".into(),
+                Value::Object(self.members.as_map().clone()),
+            );
+        }
+        PreviewItem::Record(record)
     }
 }
 
@@ -437,11 +477,7 @@ fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewIt
     }
     items.extend(preview.lines.iter().cloned().map(PreviewItem::Line));
     if let Some(refusal) = &preview.refusal {
-        items.push(PreviewItem::Record(BTreeMap::from([
-            ("kind".into(), json!("refusal")),
-            ("code".into(), json!(refusal.code)),
-            ("sentence".into(), json!(refusal.sentence)),
-        ])));
+        items.push(refusal.preview_item());
     }
     items
 }

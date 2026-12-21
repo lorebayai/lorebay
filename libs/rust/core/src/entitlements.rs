@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use lorebay_problem::ProblemMembers;
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DeriveIden, EntityTrait,
@@ -165,6 +166,8 @@ pub struct Refusal {
     pub kind: RefusalKind,
     pub code: &'static str,
     pub sentence: String,
+    #[builder(default = ProblemMembers::default())]
+    pub members: ProblemMembers,
 }
 
 /// A state conflict answers 409, a server's limit 402, and a rule 403.
@@ -538,6 +541,7 @@ async fn space_refusal<C: ConnectionTrait>(
             code: "access.role_not_allowed",
             sentence: "Only the people a Server admin names may create spaces on this server."
                 .to_owned(),
+            members: Default::default(),
         }));
     }
     let Some(max) = settings.max_spaces else {
@@ -563,6 +567,7 @@ async fn space_refusal<C: ConnectionTrait>(
         kind: RefusalKind::Limit,
         code: "space.limit_reached",
         sentence: space_limit_sentence(max),
+        members: Default::default(),
     }))
 }
 

@@ -1934,6 +1934,7 @@ fn rule_refusal(code: &'static str, sentence: String) -> PersonalContextError {
         kind: RefusalKind::Rule,
         code,
         sentence,
+        members: Default::default(),
     }))
 }
 

@@ -94,6 +94,7 @@ impl HostRequestKind for HostKind {
                 kind: RefusalKind::Rule,
                 code: "ref.vendor_blocked",
                 sentence: "This vendor is blocked by the host.".into(),
+                members: Default::default(),
             }))
         })
     }
