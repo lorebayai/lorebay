@@ -20,12 +20,12 @@ use lorebay_auth::{
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
-    AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
-    FileStreams, HostRequestKind, LibraryState, LiveBus, RequestKinds, comment_purge_functions,
-    default_entitlements, export_location_owners, export_purge_functions, file_location_owners,
-    file_purge_functions, log_jobs, moment_fact_purge_functions, personal_context_purge_function,
-    pin_purge_functions, record_deletion_purge_functions, register_positions,
-    render_job_purge_functions,
+    AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventLog, EventWake,
+    EventWakeJob, FileStreams, HostRequestKind, LibraryState, LiveBus, RequestKinds,
+    comment_purge_functions, default_entitlements, export_location_owners, export_purge_functions,
+    file_location_owners, file_purge_functions, log_jobs, moment_fact_purge_functions,
+    personal_context_purge_function, pin_purge_functions, record_deletion_purge_functions,
+    register_positions, render_job_purge_functions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -609,6 +609,8 @@ impl ServerBuilder {
         };
         jobs.push(Arc::new(EventWakeJob::new(wake.clone(), role)));
         jobs.push(Arc::new(LiveOutboxJob::new(bus.clone())));
+        self.parts
+            .insert(EventLog::new(consumers.clone(), wake.clone()));
         self.parts.insert(consumers);
         self.parts.insert(wake);
         Ok(jobs)
@@ -642,6 +644,7 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn Entitlements>>()
             .context("missing Entitlements")?;
+        let events = self.parts.get::<EventLog>().context("missing EventLog")?;
         let erasure = ErasureRegistry::new(
             [
                 purge_functions(),
@@ -649,7 +652,7 @@ impl ServerBuilder {
                 comment_purge_functions(),
                 pin_purge_functions(),
                 render_job_purge_functions(),
-                file_purge_functions(entitlements.clone()),
+                file_purge_functions(entitlements.clone(), events),
                 record_deletion_purge_functions(entitlements),
                 export_purge_functions(),
                 moment_fact_purge_functions(),
@@ -683,11 +686,6 @@ impl ServerBuilder {
             self.config.database_url.clone(),
         )?;
         self.parts.insert(bus.clone());
-        self.register_erasure()?;
-        let erasure = self
-            .parts
-            .get::<ErasureRegistry>()
-            .context("missing ErasureRegistry")?;
         let web_base = self
             .parts
             .get::<Bases>()
@@ -706,6 +704,11 @@ impl ServerBuilder {
         self.parts.insert(directory.clone());
         let consumer_jobs = self.register_consumers(&bus, database, &directory).await?;
         self.jobs.extend(consumer_jobs);
+        self.register_erasure()?;
+        let erasure = self
+            .parts
+            .get::<ErasureRegistry>()
+            .context("missing ErasureRegistry")?;
         self.build_jobs(blobs, &erasure, root.clone(), (&bus, &directory))?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
         self.parts.insert(

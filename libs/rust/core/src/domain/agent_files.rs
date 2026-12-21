@@ -543,7 +543,7 @@ pub(super) async fn insert_registration(
     store.task_id = Set(task.id);
     store.file_id = Set(file.id);
     store.agent_id = Set(Some(require_stored_id(caller.agent()?)?));
-    store.person_id = Set(Some(task.person_id));
+    store.person_id = Set(Some(require_stored_id(caller.person_id())?));
     store.summary = Set(Some(summary));
     store.role = Set(Some(input.role.as_str().to_owned()));
     store.text = Set(text);

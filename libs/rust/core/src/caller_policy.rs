@@ -1,3 +1,4 @@
+use crate::StorageOrigin;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
@@ -357,6 +358,7 @@ impl Entitlements for AllowAll {
         _transaction: &'a DatabaseTransaction,
         _store_id: Uuid,
         _size: Option<u64>,
+        _origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
         ready(Ok(())).boxed()
     }
@@ -365,6 +367,7 @@ impl Entitlements for AllowAll {
         &'a self,
         _transaction: &'a DatabaseTransaction,
         _freed: &'a [FreedBytes],
+        _origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
         ready(Ok(())).boxed()
     }

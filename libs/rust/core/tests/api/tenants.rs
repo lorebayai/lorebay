@@ -1,3 +1,4 @@
+use lorebay_core::StorageOrigin;
 mod agent_controls;
 mod space_role_caps;
 
@@ -3718,15 +3719,17 @@ impl lorebay_core::Entitlements for SpaceAllowance {
         tx: &'a DatabaseTransaction,
         id: Uuid,
         size: Option<u64>,
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
-        lorebay_core::AllowAll.settle_store(tx, id, size)
+        lorebay_core::AllowAll.settle_store(tx, id, size, origin)
     }
 
     fn free_bytes<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
         freed: &'a [lorebay_core::FreedBytes],
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
-        lorebay_core::AllowAll.free_bytes(tx, freed)
+        lorebay_core::AllowAll.free_bytes(tx, freed, origin)
     }
 }

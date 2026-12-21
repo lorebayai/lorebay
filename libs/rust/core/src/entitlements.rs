@@ -64,19 +64,23 @@ pub trait Entitlements: Send + Sync {
         store: &'a StoreAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>>;
 
-    /// Called at a store's commit with its final size in bytes; `None` releases what `check_store` reserved.
+    /// Commits the final size in bytes, or releases the reservation with `None`.
+    /// The origin identifies the write or job that settles the store in this transaction.
     fn settle_store<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
         store_id: Uuid,
         size: Option<u64>,
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>>;
 
-    /// Called at the commit of a write that deletes stored bytes.
+    /// Records removed bytes in the supplied transaction. The origin distinguishes
+    /// a logical free from cleanup after the owning space or tenant was deleted.
     fn free_bytes<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
         freed: &'a [FreedBytes],
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>>;
 }
 
@@ -122,6 +126,16 @@ pub struct FreedBytes {
     pub person_id: String,
     #[builder(default = None)]
     pub agent_id: Option<Uuid>,
+}
+
+/// The write or job that releases a reservation or removes stored bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StorageOrigin {
+    DeletePurgeScopes,
+    DeleteSpaceRows,
+    DeleteTenantRows,
+    EndAbandonedStores,
+    Inline,
 }
 
 /// A limit that binds a tenant or a space, as a limit line shows it.
@@ -337,6 +351,7 @@ impl Entitlements for Unlimited {
         _transaction: &'a DatabaseTransaction,
         _store_id: Uuid,
         _size: Option<u64>,
+        _origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
         ready(Ok(())).boxed()
     }
@@ -345,6 +360,7 @@ impl Entitlements for Unlimited {
         &'a self,
         _transaction: &'a DatabaseTransaction,
         _freed: &'a [FreedBytes],
+        _origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
         ready(Ok(())).boxed()
     }

@@ -82,7 +82,10 @@ pub use request_notifications::*;
 pub use request_reminders::*;
 mod session_delivery;
 pub use session_delivery::*;
+mod storage_totals;
+pub use storage_totals::*;
 mod short_links;
+mod storage_events;
 pub use short_links::*;
 pub use space_access::{
     Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,

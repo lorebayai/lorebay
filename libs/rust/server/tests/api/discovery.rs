@@ -1,3 +1,4 @@
+use lorebay_core::StorageOrigin;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -250,16 +251,18 @@ impl Entitlements for ShownLimits {
         transaction: &'a DatabaseTransaction,
         store_id: Uuid,
         size: Option<u64>,
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
-        AllowAll.settle_store(transaction, store_id, size)
+        AllowAll.settle_store(transaction, store_id, size, origin)
     }
 
     fn free_bytes<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
         freed: &'a [FreedBytes],
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
-        AllowAll.free_bytes(transaction, freed)
+        AllowAll.free_bytes(transaction, freed, origin)
     }
 
     fn audit_enabled<'a>(

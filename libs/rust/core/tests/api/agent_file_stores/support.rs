@@ -1,3 +1,4 @@
+use lorebay_core::StorageOrigin;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -8,8 +9,8 @@ use std::{env, fs};
 use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, StreamExt, TryStream, TryStreamExt, future::BoxFuture, stream};
 use lorebay_core::{
-    AgentFileCompleted, AgentFileDetail, ByteRange, CreatedTask, FileAt, FileDetailBody,
-    comment_purge_functions, file_location_owners, file_purge_functions,
+    AgentFileCompleted, AgentFileDetail, ByteRange, CreatedTask, EventLog, EventWake, FileAt,
+    FileDetailBody, comment_purge_functions, file_location_owners, file_purge_functions,
 };
 use lorebay_core::{
     AgentFileContent, AgentFileError, AgentFileStore, AllowAll, Allowance, Caller, Entitlements,
@@ -30,7 +31,11 @@ use lorebay_storage::{
 use lorebay_testkit::object_store::{TestObjectStore, object_store};
 use lorebay_types::Clock;
 use lorebay_types::SystemClock;
-use sea_orm::{DatabaseConnection, DatabaseExecutor, DatabaseTransaction, TransactionTrait};
+use sea_orm::sea_query::{Alias, ColumnDef, Expr, Query, Table};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseExecutor, DatabaseTransaction, TransactionTrait,
+};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{Fixture, Gate, SPACE, TENANT_ID, agent_file_input, target};
@@ -48,9 +53,11 @@ pub struct StoresRecorded {
     pub fail_settle: bool,
     pub refuse_reports: bool,
     pub refuse_stores: bool,
+    pub receipt_table: Option<Alias>,
     pub checked: Mutex<Vec<(Uuid, u64, Caller)>>,
     pub settled: Mutex<Vec<(Uuid, Option<u64>)>>,
     pub freed: Mutex<Vec<FreedBytes>>,
+    pub origins: Mutex<Vec<(Uuid, StorageOrigin)>>,
 }
 pub struct FixedClock(pub SystemTime);
 pub struct LostPart {
@@ -71,6 +78,15 @@ impl Directory {
 impl Drop for Directory {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl StoresRecorded {
+    pub fn durable() -> Self {
+        Self {
+            receipt_table: Some(Alias::new(RECEIPTS)),
+            ..Self::default()
+        }
     }
 }
 
@@ -148,23 +164,45 @@ impl Entitlements for StoresRecorded {
     }
     fn settle_store<'a>(
         &'a self,
-        _tx: &'a DatabaseTransaction,
+        tx: &'a DatabaseTransaction,
         id: Uuid,
         size: Option<u64>,
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         if self.fail_settle {
             return async { anyhow::bail!("settlement unavailable") }.boxed();
         }
         self.settled.lock().unwrap().push((id, size));
-        async { Ok(()) }.boxed()
+        self.origins.lock().unwrap().push((id, origin));
+        async move {
+            if let Some(table) = self.receipt_table.clone() {
+                receipt(tx, table, origin, json!({"store_id": id, "size": size})).await?;
+            }
+            Ok(())
+        }
+        .boxed()
     }
     fn free_bytes<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
         bytes: &'a [FreedBytes],
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         self.freed.lock().unwrap().extend_from_slice(bytes);
-        AllowAll.free_bytes(tx, bytes)
+        self.origins
+            .lock()
+            .unwrap()
+            .extend(bytes.iter().map(|row| (row.id, origin)));
+        async move {
+            if let Some(table) = self.receipt_table.clone() {
+                for row in bytes {
+                    receipt(tx, table.clone(), origin, json!({
+                        "id": row.id, "bytes": row.bytes, "person_id": row.person_id, "agent_id": row.agent_id
+                    })).await?;
+                }
+            }
+            Ok(())
+        }.boxed()
     }
 }
 
@@ -298,6 +336,16 @@ pub async fn start_named(
     name: &str,
     size: u64,
 ) -> Result<AgentFileStore, AgentFileError> {
+    start_named_as(store, (state, &store.fixture.agent), task, name, size).await
+}
+
+pub(super) async fn start_named_as(
+    store: &StoreFixture,
+    (state, caller): (&LibraryState, &Caller),
+    task: &CreatedTask,
+    name: &str,
+    size: u64,
+) -> Result<AgentFileStore, AgentFileError> {
     let mut file = agent_file_input();
     file.file_name = name.to_owned().try_into().unwrap();
     state
@@ -305,7 +353,7 @@ pub async fn start_named(
             start_agent_file_store(
                 write,
                 &store.streams,
-                &store.fixture.agent,
+                caller,
                 target(task),
                 NewAgentFileStore { file, size },
             )
@@ -320,13 +368,23 @@ pub async fn put(
     offset: u64,
     bytes: Vec<u8>,
 ) -> Result<StoreProgress, AgentFileError> {
+    put_as(store, (&store.fixture.agent, SPACE), file, offset, bytes).await
+}
+
+pub(super) async fn put_as(
+    store: &StoreFixture,
+    (caller, space): (&Caller, &str),
+    file: &AgentFileStore,
+    offset: u64,
+    bytes: Vec<u8>,
+) -> Result<StoreProgress, AgentFileError> {
     put_agent_file_part(
         &store.fixture.state,
         &store.streams,
-        &store.fixture.agent,
+        caller,
         StorePart {
             at: FileAt {
-                space: SPACE,
+                space,
                 file: &file.file_id,
             },
             store: &file.id,
@@ -343,13 +401,23 @@ pub async fn report(
     file: &AgentFileStore,
     sent: u64,
 ) -> Result<AgentFileCompleted, AgentFileError> {
+    report_as(store, state, (&store.fixture.agent, SPACE), file, sent).await
+}
+
+pub(super) async fn report_as(
+    store: &StoreFixture,
+    state: &LibraryState,
+    (caller, space): (&Caller, &str),
+    file: &AgentFileStore,
+    sent: u64,
+) -> Result<AgentFileCompleted, AgentFileError> {
     report_agent_file(
         state,
         &store.streams,
-        &store.fixture.agent,
+        caller,
         StoreReport {
             at: Some(FileAt {
-                space: SPACE,
+                space,
                 file: &file.file_id,
             }),
             store: &file.id,
@@ -391,20 +459,77 @@ pub async fn listing(store: &StoreFixture, prefix: &str) -> Vec<String> {
     result
 }
 pub fn registry() -> ErasureRegistry {
-    store_registry(Arc::new(AllowAll))
+    store_registry(
+        Arc::new(AllowAll),
+        EventLog::new(vec![], EventWake::default()),
+    )
 }
 
-pub fn store_registry(entitlements: Arc<dyn Entitlements>) -> ErasureRegistry {
+pub fn store_registry(entitlements: Arc<dyn Entitlements>, events: EventLog) -> ErasureRegistry {
     ErasureRegistry::new(
         [
             purge_functions(),
             comment_purge_functions(),
-            file_purge_functions(entitlements),
+            file_purge_functions(entitlements, events),
         ]
         .concat(),
         file_location_owners(),
     )
     .unwrap()
+}
+
+const RECEIPTS: &str = "test_storage_receipts";
+
+pub async fn create_receipts(db: &DatabaseConnection) {
+    let tx = db.begin().await.unwrap();
+    tx.execute(
+        &Table::create()
+            .table(Alias::new(RECEIPTS))
+            .col(ColumnDef::new(Alias::new("id")).uuid().primary_key())
+            .col(
+                ColumnDef::new(Alias::new("receipt"))
+                    .json_binary()
+                    .not_null(),
+            )
+            .to_owned(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+pub async fn storage_receipts(db: &DatabaseConnection) -> Vec<Value> {
+    db.query_all(
+        &Query::select()
+            .column(Alias::new("receipt"))
+            .from(Alias::new(RECEIPTS))
+            .to_owned(),
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.try_get_by_index(0).unwrap())
+    .collect()
+}
+
+async fn receipt(
+    tx: &DatabaseTransaction,
+    table: Alias,
+    origin: StorageOrigin,
+    effect: Value,
+) -> anyhow::Result<()> {
+    tx.execute(
+        &Query::insert()
+            .into_table(table)
+            .columns([Alias::new("id"), Alias::new("receipt")])
+            .values([
+                Expr::val(Uuid::now_v7()),
+                Expr::val(json!({"origin": format!("{origin:?}"), "effect": effect})),
+            ])?
+            .to_owned(),
+    )
+    .await?;
+    Ok(())
 }
 pub async fn erase_scope(store: &StoreFixture, scope: Scope) {
     erase_with_cause(store, scope, ErasureCause::Deletion).await;

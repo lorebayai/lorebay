@@ -1,3 +1,4 @@
+use lorebay_core::StorageOrigin;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -130,16 +131,18 @@ impl Entitlements for CreationHost {
         tx: &'a DatabaseTransaction,
         id: Uuid,
         size: Option<u64>,
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
-        AllowAll.settle_store(tx, id, size)
+        AllowAll.settle_store(tx, id, size, origin)
     }
 
     fn free_bytes<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
         freed: &'a [FreedBytes],
+        origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
-        AllowAll.free_bytes(tx, freed)
+        AllowAll.free_bytes(tx, freed, origin)
     }
 }
 

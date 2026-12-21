@@ -4,6 +4,7 @@ use axum::response::Response;
 use futures_util::{FutureExt, future::BoxFuture, stream};
 use lorebay_auth::{AgentCaller, JoinSpaceInput, NamedAgentError, VerifiedCaller};
 use lorebay_core::RemovalConfirmation;
+use lorebay_core::StorageOrigin;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::Parts;
 use std::future::pending;
@@ -6225,6 +6226,7 @@ impl lorebay_core::Entitlements for CreateRoleObserver {
         _transaction: &'a sea_orm::DatabaseTransaction,
         _store_id: uuid::Uuid,
         _size: Option<u64>,
+        _origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
@@ -6233,6 +6235,7 @@ impl lorebay_core::Entitlements for CreateRoleObserver {
         &'a self,
         _transaction: &'a sea_orm::DatabaseTransaction,
         _freed: &'a [lorebay_core::FreedBytes],
+        _origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
@@ -6339,6 +6342,7 @@ impl lorebay_core::Entitlements for JoinLimit {
         _transaction: &'a sea_orm::DatabaseTransaction,
         _store_id: uuid::Uuid,
         _size: Option<u64>,
+        _origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
@@ -6347,6 +6351,7 @@ impl lorebay_core::Entitlements for JoinLimit {
         &'a self,
         _transaction: &'a sea_orm::DatabaseTransaction,
         _freed: &'a [lorebay_core::FreedBytes],
+        _origin: StorageOrigin,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }

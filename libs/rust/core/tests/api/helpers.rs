@@ -1098,9 +1098,18 @@ pub async fn admit_agent(
 }
 
 pub async fn new_task(state: &LibraryState, caller: &Caller, title: &str) -> CreatedTask {
+    new_task_in_space(state, caller, SPACE, title).await
+}
+
+pub async fn new_task_in_space(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    title: &str,
+) -> CreatedTask {
     let title = title.to_owned().try_into().unwrap();
     state
-        .run_write(async |write| create_task(write, caller, SPACE, title).await)
+        .run_write(async |write| create_task(write, caller, space, title).await)
         .await
         .unwrap()
 }
@@ -1547,6 +1556,12 @@ pub async fn with_blob_stores(run: impl AsyncFn(&StoreFixture)) {
             }
             with_blob_store(backend, kind, &run).await;
         }
+    }
+}
+
+pub async fn with_postgres_blob_store(run: impl AsyncFn(&StoreFixture)) {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
+        with_blob_store("postgres", "local", &run).await;
     }
 }
 

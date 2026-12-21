@@ -99,7 +99,24 @@ pub async fn run_retrying_write<T, E, F: Future<Output = Result<T, E>>>(
     write: impl Fn() -> F,
     is_stale: impl Fn(&E) -> bool,
 ) -> Result<T, E> {
-    for _ in 0..3 {
+    retry_write(write, is_stale, 4).await
+}
+
+/// Retries a stale decision up to three total attempts, returning the last error.
+/// Each invocation must start and finish its own transaction.
+pub async fn retry_stale_plan<T, E, F: Future<Output = Result<T, E>>>(
+    write: impl Fn() -> F,
+    is_stale: impl Fn(&E) -> bool,
+) -> Result<T, E> {
+    retry_write(write, is_stale, 3).await
+}
+
+async fn retry_write<T, E, F: Future<Output = Result<T, E>>>(
+    write: impl Fn() -> F,
+    is_stale: impl Fn(&E) -> bool,
+    attempts: usize,
+) -> Result<T, E> {
+    for _ in 1..attempts {
         match write().await {
             Err(error) if is_stale(&error) => (),
             result => return result,

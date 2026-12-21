@@ -292,28 +292,6 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
-    pub async fn by_space_agents(&self, pairs: &[(Uuid, Uuid)]) -> Result<Vec<Model>, DbErr> {
-        let mut members = Vec::new();
-        for chunk in pairs.chunks(super::RESULT_BATCH) {
-            let conditions = chunk
-                .iter()
-                .fold(Condition::any(), |conditions, (space, agent)| {
-                    conditions.add(
-                        Condition::all()
-                            .add(Column::SpaceId.eq(*space))
-                            .add(Column::AgentId.eq(*agent)),
-                    )
-                });
-            members.extend(
-                Entity::find()
-                    .filter(conditions)
-                    .all(self.connection)
-                    .await?,
-            );
-        }
-        Ok(members)
-    }
-
     /// Locks candidate human (`FOR NO KEY UPDATE`) and optional agent (`FOR SHARE`) member rows in ascending ID order.
     pub async fn lock_personal_context_members(
         &self,
