@@ -4,7 +4,14 @@ import {
   observeMotionReduction,
   scrollContainer,
 } from "../../../../shell/list-motion";
-import { createContext, useContext, useLayoutEffect, useRef } from "react";
+import {
+  createContext,
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+} from "react";
 
 export const FeedArrivalContext = createContext<{
   pendingIds: ReadonlySet<string>;
@@ -130,6 +137,32 @@ function observeReading(
       },
     );
   return stop;
+}
+
+export function useFeedReading(
+  list: RefObject<HTMLDivElement | null>,
+  signature: string | undefined,
+  onRead: ((id: string) => void) | undefined,
+) {
+  const mark = useEffectEvent((ids: readonly string[]) => {
+    for (const id of ids) onRead?.(id);
+  });
+  useLayoutEffect(() => {
+    const stream = list.current;
+    const scroller = stream && scrollContainer(stream);
+    if (signature === undefined || !stream || !scroller) return;
+    const unseen = cards(stream).filter((row) =>
+      row.hasAttribute("data-unseen"),
+    );
+    if (!unseen.length) return;
+    return observeReading(
+      stream,
+      scroller,
+      unseen,
+      unseen.flatMap((row) => row.getAnimations()),
+      mark,
+    );
+  }, [list, signature]);
 }
 
 export function useFeedArrivals(pending: boolean) {

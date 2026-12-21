@@ -1,8 +1,15 @@
-import { ChevronRight, type LucideIcon } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { Check, ChevronRight, Ellipsis, type LucideIcon } from "lucide-react";
+import { useId, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
+import { IconButton } from "../../../primitives/icon-button";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "../../../primitives/menu";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import type { FeedCardChange } from "./feed-card";
@@ -29,6 +36,7 @@ export type FeedEntryProps = FeedEntryContent & {
   icon: LucideIcon;
   tint?: TileProps["tone"];
   unseen?: boolean;
+  actions?: { markSeen: () => void };
   onOpen: (trigger: HTMLElement) => void;
 };
 
@@ -97,10 +105,12 @@ export function FeedEntry({
   icon,
   tint,
   unseen,
+  actions,
   onOpen,
   ...detail
 }: FeedEntryProps) {
   const heading = useId();
+  const opener = useRef<HTMLButtonElement>(null);
   return (
     <Card
       className={css.card}
@@ -112,6 +122,7 @@ export function FeedEntry({
         <Tile icon={icon} tone={tint} aria-hidden="true" />
         <h3 id={heading}>
           <Button
+            ref={opener}
             variant="ghost"
             className={css.open}
             onClick={(event) => {
@@ -123,7 +134,35 @@ export function FeedEntry({
           </Button>
         </h3>
         {unseen && (
-          <span className={css.unseen} role="img" aria-label="New change" />
+          <div className={css.meta}>
+            <span className={css.unseen} role="img" aria-label="New change" />
+            {actions && (
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      icon={Ellipsis}
+                      label={`More for ${title}`}
+                      size="sm"
+                    />
+                  }
+                />
+                <MenuContent align="end">
+                  <MenuItem
+                    onSelect={() => {
+                      actions.markSeen();
+                      requestAnimationFrame(() => {
+                        opener.current?.focus({ preventScroll: true });
+                      });
+                    }}
+                  >
+                    <Icon icon={Check} />
+                    Mark this card seen
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            )}
+          </div>
         )}
       </div>
       <FeedEntryDetails {...detail} />

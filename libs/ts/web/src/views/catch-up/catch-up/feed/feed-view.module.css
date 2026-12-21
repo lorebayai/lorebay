@@ -5,6 +5,10 @@
   width: 100%;
 }
 
+.panel {
+  --side-panel-list-overscroll-y: auto;
+}
+
 .loading {
   display: grid;
   gap: var(--space-md);
@@ -59,6 +63,7 @@
 }
 
 .tools,
+.readingActions,
 .asker {
   display: flex;
   flex-wrap: wrap;
@@ -67,8 +72,12 @@
   min-inline-size: 0;
 }
 
-.markAll {
+.readingActions {
   margin-inline-start: auto;
+}
+
+.tools {
+  min-block-size: var(--space-2xl);
 }
 
 .columns {

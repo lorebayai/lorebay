@@ -72,7 +72,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("comments"), false),
     (PINS_SURFACE, true),
     (Surface("personal_spaces"), false),
-    (FEED_SURFACE, false),
-    (ACTIVITY_SURFACE, false),
-    (SEEN_STATE_SURFACE, false),
+    (FEED_SURFACE, true),
+    (ACTIVITY_SURFACE, true),
+    (SEEN_STATE_SURFACE, true),
 ];

@@ -71,6 +71,10 @@
   overscroll-behavior: contain;
 }
 
+.list {
+  overscroll-behavior-y: var(--side-panel-list-overscroll-y, contain);
+}
+
 .pushPanel {
   position: relative;
   min-inline-size: 0;

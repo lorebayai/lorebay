@@ -51,10 +51,12 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { useFeedArrivals } from "./feed-arrivals";
+import { useFeedArrivals, useFeedReading } from "./feed-arrivals";
 import css from "./feed-view.module.css";
 
-export type FeedItem = Omit<FeedEntryProps, "onOpen"> & { id: string };
+export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
+  id: string;
+};
 export type FeedDay = { day: string; cards: readonly FeedItem[] };
 export type FeedRecord = FeedItem & {
   recordByline: string;
@@ -84,7 +86,7 @@ export type FeedViewProps = {
     fields: readonly FilterField[];
     value: FilterSelections;
     onChange: (value: FilterSelections) => void;
-    getCount: (value: FilterSelections) => number;
+    getCount?: (value: FilterSelections) => number;
     phoneOpen?: boolean;
     onMore: () => void;
     expanded: boolean;
@@ -100,7 +102,9 @@ export type FeedViewProps = {
     select: () => void;
   }[];
   onSelect: (id?: string) => void;
+  onMarkCard?: (id: string) => void;
   onMarkAll?: () => void;
+  emptyAction?: Parameters<typeof PageListState>[0]["action"];
   pending?: { label: string; show: () => void };
   earlier?: FeedContinuation;
   more?: FeedContinuation;
@@ -144,7 +148,7 @@ function FeedMore({
   );
 }
 
-function Loading() {
+export function FeedLoading() {
   return (
     <>
       <PageHeader title="Feed" />
@@ -224,8 +228,25 @@ export function FeedView(props: FeedViewProps) {
   const base = props.webBase ?? inheritedBase;
   const { navigation } = props;
   const seen = isReleased("seen_state", navigation.released);
-  const pending = seen ? props.pending : undefined;
+  const pending = isReleased("live", navigation.released)
+    ? props.pending
+    : undefined;
   const { list: stream, show } = useFeedArrivals(Boolean(pending));
+  useFeedReading(
+    stream,
+    seen && props.onMarkCard && !props.selected
+      ? JSON.stringify(
+          props.days.flatMap(({ cards }) =>
+            cards.map(({ id, changes, folds }) => [
+              id,
+              changes.map((change) => change.id),
+              folds?.map((fold) => fold.changes.map((change) => change.id)),
+            ]),
+          ),
+        )
+      : undefined,
+    props.onMarkCard,
+  );
   const moreState = props.more?.kind;
   const pagedCards = useRef<ReadonlySet<string>>(undefined);
   const currentCards = useEffectEvent(() =>
@@ -253,7 +274,7 @@ export function FeedView(props: FeedViewProps) {
     )
   )
     return null;
-  if (props.state === "loading") return <Loading />;
+  if (props.state === "loading") return <FeedLoading />;
   if (props.state !== "ready") {
     return (
       <AddressStateView
@@ -300,10 +321,18 @@ export function FeedView(props: FeedViewProps) {
             key={card.id}
             className={css.streamCard}
             data-feed-card={card.id}
+            data-unseen={seen && card.unseen ? "" : undefined}
           >
             <FeedEntry
               {...card}
               unseen={seen && card.unseen}
+              actions={
+                props.onMarkCard && {
+                  markSeen: () => {
+                    props.onMarkCard?.(card.id);
+                  },
+                }
+              }
               onOpen={(trigger) => {
                 opener.current = trigger;
                 props.onSelect(card.id);
@@ -365,6 +394,7 @@ export function FeedView(props: FeedViewProps) {
           <PageListState
             title="Nothing happened yet"
             line="Changes that people and agents make in your spaces will appear here."
+            action={props.emptyAction}
           />
         )}
         {props.listState === "caught-up" && (
@@ -556,24 +586,26 @@ export function FeedView(props: FeedViewProps) {
             {muted.label}
           </Button>
         )}
-        {!props.phone && markAll && (
-          <Button className={css.markAll} variant="ghost" onClick={markAll}>
-            Mark all seen
-          </Button>
+        {(pending || (!props.phone && markAll)) && (
+          <div className={css.readingActions}>
+            {pending && (
+              <Button
+                size="page-action"
+                onClick={(event) => {
+                  show(event, pending.show);
+                }}
+              >
+                {pending.label}
+              </Button>
+            )}
+            {!props.phone && markAll && (
+              <Button variant="ghost" onClick={markAll}>
+                Mark all seen
+              </Button>
+            )}
+          </div>
         )}
       </div>
-      {pending && (
-        <div>
-          <Button
-            size="page-action"
-            onClick={(event) => {
-              show(event, pending.show);
-            }}
-          >
-            {pending.label}
-          </Button>
-        </div>
-      )}
       {props.receipt && <p role="status">{props.receipt}</p>}
       {props.phone ? (
         <>
@@ -587,7 +619,7 @@ export function FeedView(props: FeedViewProps) {
           </SidePanel>
         </>
       ) : (
-        <SidePanel {...pane} list={list}>
+        <SidePanel {...pane} className={css.panel} list={list}>
           {record}
         </SidePanel>
       )}

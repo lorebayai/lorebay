@@ -14,7 +14,7 @@ use crate::tasks::helpers::{create, plan};
 
 #[tokio::test]
 async fn activity_release_opens_space_feed_and_keeps_namespace_feed_closed() {
-    let server = Server::configured(|settings| settings["release"]["activity"] = json!(true)).await;
+    let server = Server::configured(|settings| settings["release"]["feed"] = json!(false)).await;
     let owner = server.tokens().await;
     let space = create_space(&server, &owner, "Field research").await;
     let path = namespace_path("/feed");
@@ -73,8 +73,8 @@ async fn activity_release_opens_space_feed_and_keeps_namespace_feed_closed() {
 }
 
 #[tokio::test]
-async fn feed_release_opens_both_namespace_and_space_reads() {
-    let server = Server::configured(|settings| settings["release"]["feed"] = json!(true)).await;
+async fn default_release_opens_both_namespace_and_space_feed_reads() {
+    let server = Server::configured(|_| {}).await;
     let owner = server.tokens().await;
     let space = create_space(&server, &owner, "Field research").await;
     let path = namespace_path("/feed");
@@ -86,8 +86,9 @@ async fn feed_release_opens_both_namespace_and_space_reads() {
 }
 
 #[tokio::test]
-async fn seen_state_is_default_off() {
-    let server = Server::configured(|_| {}).await;
+async fn seen_state_off_returns_feature_unsupported() {
+    let server =
+        Server::configured(|settings| settings["release"]["seen_state"] = json!(false)).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let path = "/v1/namespaces/team/since-you-looked?read=changed_spaces";
     let response = internal_seen(&server, &browser, path).await;
@@ -114,8 +115,7 @@ async fn seen_state_is_default_off() {
 
 #[tokio::test]
 async fn seen_state_is_internal_and_browser_only() {
-    let server =
-        Server::configured(|settings| settings["release"]["seen_state"] = json!(true)).await;
+    let server = Server::configured(|_| {}).await;
     let cli = server.tokens().await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let agent = server.authorize_agent("Research agent").await.tokens;
@@ -225,8 +225,7 @@ async fn internal_seen(server: &Server, tokens: &Value, path: &str) -> reqwest::
 
 #[tokio::test]
 async fn mark_seen_refreshes_display_state_across_browser_sessions() -> anyhow::Result<()> {
-    let server =
-        Server::configured(|settings| settings["release"]["seen_state"] = json!(true)).await;
+    let server = Server::configured(|_| {}).await;
     let cli = server.tokens().await;
     let space = create_space(&server, &cli, "Team").await;
     let agent = server.authorize_agent("Research agent").await.tokens;

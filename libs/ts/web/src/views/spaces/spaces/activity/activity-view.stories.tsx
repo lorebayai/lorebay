@@ -169,6 +169,18 @@ export const Activity: Story = {
   args: { state: "default", activity: true },
 };
 
+export const NewWhileReading: Story = {
+  name: "New while reading",
+  args: { state: "new-while-reading", activity: true },
+};
+
+export const NewWhileReadingPhone: Story = {
+  ...NewWhileReading,
+  name: "New while reading on a phone",
+  args: { ...NewWhileReading.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const CachedActivityRetry: Story = {
   name: "Retry cached activity",
   args: { state: "offline", activity: true },
