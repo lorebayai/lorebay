@@ -51,7 +51,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { useFeedArrivals, useFeedReading } from "./feed-arrivals";
+import { useFeedArrivals } from "./feed-arrivals";
 import css from "./feed-view.module.css";
 
 export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
@@ -109,7 +109,12 @@ export type FeedViewProps = {
   overflow?: boolean;
   retryRefresh?: () => void;
   emptyAction?: Parameters<typeof PageListState>[0]["action"];
-  pending?: { label: string; show: () => void; disabled?: boolean };
+  pending?: {
+    label: string;
+    show: () => void;
+    disabled?: boolean;
+    recovery?: boolean;
+  };
   earlier?: FeedContinuation;
   more?: FeedContinuation;
   related?: readonly { href: string; label: string }[];
@@ -232,12 +237,11 @@ export function FeedView(props: FeedViewProps) {
   const base = props.webBase ?? inheritedBase;
   const { navigation } = props;
   const seen = isReleased("seen_state", navigation.released);
-  const pending = isReleased("live", navigation.released)
-    ? props.pending
-    : undefined;
-  const { list: stream, show } = useFeedArrivals(Boolean(pending));
-  useFeedReading(
-    stream,
+  const arrivals =
+    isReleased("live", navigation.released) || props.pending?.recovery;
+  const pending = arrivals ? props.pending : undefined;
+  const { list: stream, show } = useFeedArrivals(
+    Boolean(pending),
     seen && !!props.onMarkCard && !props.selected,
     props.phone,
     props.onMarkCard,
@@ -587,10 +591,9 @@ export function FeedView(props: FeedViewProps) {
             {muted.label}
           </Button>
         )}
-        {(isReleased("live", navigation.released) ||
-          (!props.phone && markAll)) && (
+        {(arrivals || (!props.phone && markAll)) && (
           <div className={css.readingActions}>
-            {isReleased("live", navigation.released) && (
+            {arrivals && (
               <div className={css.arrivalSlot}>
                 {pending && (
                   <Button

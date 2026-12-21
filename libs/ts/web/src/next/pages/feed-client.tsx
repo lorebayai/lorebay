@@ -38,9 +38,9 @@ import { useFeedMarks } from "./feed-reading";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
 
-type Space = { id: string; slug: string; name: string };
+type Space = { id: string; slug: string; name: string; archived: boolean };
 type Scope = FeedScope & { activity?: "1" };
-type Row = { card: FeedCard; asOf?: string; unseen: boolean };
+type Row = { card: FeedCard; asOf?: string; markId?: string; unseen: boolean };
 
 function searchFor({ namespace, space, agent, person, kind, activity }: Scope) {
   const search = new URLSearchParams({ namespace });
@@ -58,8 +58,20 @@ function changes(card: FeedCard) {
   return card.lines.flatMap((line) => line.changes);
 }
 
-function version({ card }: Row) {
-  return [card.id, ...changes(card)].join(",");
+function version({ card, markId }: Row) {
+  return [markId ?? card.id, ...changes(card)].join(",");
+}
+
+function markFor(row: Row, asOf: string) {
+  return {
+    space: row.card.space.slug,
+    mark: {
+      kind: "card" as const,
+      card: row.markId ?? row.card.id,
+      as_of: asOf,
+      mutes: "apply" as const,
+    },
+  };
 }
 
 function order(a: FeedCard, b: FeedCard) {
@@ -107,12 +119,17 @@ function covered(previous: FeedCard, current: FeedCard) {
   };
 }
 
+type BulkPosition = { asOf: string; versions: Set<string> };
+
 type Stream = {
   source: FeedData;
   shown: Row[];
   staged: Row[];
   head?: FeedCard;
-  bulk?: string;
+  bulk?: BulkPosition;
+  nextBulk?: BulkPosition;
+  recoverBulk?: boolean;
+  access: Map<string, boolean>;
   cursor: string | null;
   relatedIds: string[];
   pages: number;
@@ -120,13 +137,24 @@ type Stream = {
   awaitingBulkRead?: boolean;
 };
 
-function stream(data: FeedData): Stream {
+function stream(data: FeedData, access: Map<string, boolean>): Stream {
+  const shown = rows(data);
+  const asOf =
+    data.items.every(({ space }) => access.has(space.id)) &&
+    data.relatedIds.every((id) => access.has(id))
+      ? data.asOf
+      : undefined;
+  const bulk = asOf
+    ? { asOf, versions: new Set(shown.map(version)) }
+    : undefined;
   return {
     source: data,
-    shown: rows(data),
+    shown,
     staged: [],
     head: data.items[0],
-    bulk: data.asOf,
+    bulk,
+    nextBulk: bulk,
+    access,
     cursor: data.cursor,
     relatedIds: data.relatedIds,
     pages: 0,
@@ -396,7 +424,12 @@ export function FeedClient({
   const [query, change] = useAddressQuery(current, searchFor);
   const applied = searchFor(query).toString() === searchFor(current).toString();
   const live = isReleased("live", navigation.released);
-  const [view, draw] = useState(() => stream(data));
+  const access = new Map(
+    (space ? [space] : spaces)
+      .filter(({ id }) => !data.spaceId || id === data.spaceId)
+      .map(({ id, archived }) => [id, archived]),
+  );
+  const [view, draw] = useState(() => stream(data, access));
   const [selectedId, select] = useState<string>();
   const [expanded, expand] = useState(false);
   const [continuation, setContinuation] = useState<{
@@ -404,15 +437,15 @@ export function FeedClient({
     kind: "loading" | "failed";
   }>();
   const [optimistic, setOptimistic] = useState(new Set<string>());
+  const acknowledged = useRef(new Set<string>());
   const [receipt, setReceipt] = useState<string>();
   const [refreshFailed, setRefreshFailed] = useState(false);
   const loadRequest = useRef<AbortController>(undefined);
   const refreshRequest = useRef<AbortController>(undefined);
   const reading = view.source !== data || Boolean(view.awaitingBulkRead);
-  const spaceIds = new Set(spaces.map(({ id }) => id));
-  const allowed = (card: FeedCard) =>
-    space ? card.space.id === space.id : spaceIds.has(card.space.id);
-  const shown = view.shown.filter(({ card }) => allowed(card));
+  const allowed = (card: FeedCard) => access.has(card.space.id);
+  const retained = view.shown.filter(({ card }) => allowed(card));
+  const shown = view.awaitingBulkRead ? [] : retained;
   const history = (view.earlier?.items ?? []).filter(allowed);
   const pending = view.staged.filter(({ card }) => allowed(card));
   const historyBase = view.awaitingBulkRead
@@ -425,155 +458,187 @@ export function FeedClient({
     setContinuation(undefined);
   }
 
-  const reconcile = useEffectEvent((controller: AbortController) => {
+  const reconcile = useEffectEvent(async ({ signal }: AbortController) => {
     if (view.source === data) return;
-    const { signal } = controller;
-    const previous = new Map(shown.map((row) => [row.card.id, row]));
-    const retained = [
-      ...new Set([...previous.keys(), ...history.map(({ id }) => id)]),
-    ];
-    void Promise.all(
-      retained
-        .reduce<string[][]>((batches, id, index) => {
-          if (index % 100 === 0) batches.push([]);
-          batches.at(-1)?.push(id);
-          return batches;
-        }, [])
-        .map(async (batch) => {
-          for (let attempt = 0; attempt < 2; attempt++) {
-            try {
-              return await readPage<RetainedCard[]>(
-                webBase,
-                current,
-                "card_states",
-                {
-                  cards: batch.join(","),
-                  ...(data.asOf ? { seen: "1" } : {}),
-                },
-                signal,
-              );
-            } catch {
-              if (signal.aborted) break;
-            }
-          }
-          return undefined;
-        }),
-    ).then(async (results) => {
-      const at = stream(data);
-      let fresh = at.shown;
-      let moreFailed = false;
-      try {
-        for (let index = 0; index < view.pages && at.cursor; index++) {
-          const page: FeedPage = await readPage(
-            webBase,
-            current,
-            data.asOf ? "more" : "earlier",
-            { cursor: at.cursor },
-            signal,
-          );
-          fresh = combine(fresh, rows(page));
-          at.cursor = page.cursor;
-          at.pages++;
-        }
-      } catch {
-        moreFailed = true;
+    const settled = [...acknowledged.current];
+    const previous = new Map(retained.map((row) => [row.card.id, row]));
+    const held = new Map(pending.map((row) => [row.card.id, row]));
+    const at = stream(data, access);
+    let fresh = at.shown;
+    let moreFailed = false;
+    try {
+      for (let index = 0; index < view.pages && at.cursor; index++) {
+        const page: FeedPage = await readPage(
+          webBase,
+          current,
+          data.asOf ? "more" : "earlier",
+          { cursor: at.cursor },
+          signal,
+        );
+        fresh = combine(rows(page), fresh);
+        at.cursor = page.cursor;
+        at.pages++;
       }
-      if (signal.aborted) return;
-      const latest = new Map(fresh.map((row) => [row.card.id, row]));
-      const held = new Set(pending.map(({ card }) => card.id));
-      const updated: Row[] = [];
-      const earlier: FeedCard[] = [];
-      const staged = new Map<string, Row>();
-      const arrival = (row: Row, old?: Row) =>
+    } catch {
+      moreFailed = true;
+    }
+    const batches: string[][] = [];
+    const requested = new Set([
+      ...previous.keys(),
+      ...held.keys(),
+      ...history.map(({ id }) => id),
+    ]);
+    for (const id of requested) {
+      if (batches.length === 0 || batches.at(-1)?.length === 100)
+        batches.push([]);
+      batches.at(-1)?.push(id);
+    }
+    const results = await Promise.all(
+      batches.map(async (batch) => {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            return await readPage<RetainedCard[]>(
+              webBase,
+              current,
+              "card_states",
+              { cards: batch.join(","), ...(data.asOf ? { seen: "1" } : {}) },
+              signal,
+            );
+          } catch {
+            if (signal.aborted) break;
+          }
+        }
+        return undefined;
+      }),
+    );
+    if (signal.aborted) return;
+
+    const latest = new Map(fresh.map((row) => [row.card.id, row]));
+    const ready: Row[] = [];
+    const earlier: FeedCard[] = [];
+    const staged: Row[] = [];
+    const resolved = new Map<string, string>();
+    const withheld: Row[] = [];
+    let stalePosition = fresh.some(({ card }) => !allowed(card));
+
+    function place(row: Row, old?: Row, unseen: string[] = []) {
+      if (view.awaitingBulkRead && !row.unseen) return;
+      const { card } = row;
+      const updated =
+        old && changes(card).some((id) => !changes(old.card).includes(id));
+      const sealed = row.asOf || !data.asOf;
+      const arrival =
         live &&
         (old
-          ? changes(row.card).some((id) => !changes(old.card).includes(id))
-          : held.has(row.card.id) ||
-            !view.head ||
-            order(row.card, view.head) < 0);
-
-      let selection: string | undefined;
-      for (const { card, unseen } of results.flatMap((batch) => batch ?? [])) {
-        if (!allowed(card)) continue;
-        const aliases = card.requested_ids ?? [card.id];
-        const old =
-          previous.get(card.id) ??
-          aliases.map((id) => previous.get(id)).find(Boolean);
-        if (
-          selectedId === card.id ||
-          (selectedId && aliases.includes(selectedId))
-        )
-          selection = card.id;
-        const current = latest.get(card.id);
-        const position = current ?? old;
-        const row = {
-          card,
-          unseen: changes(card).some((id) => unseen.includes(id)),
-          asOf:
-            position && version(position) === version({ card, unseen: false })
-              ? position.asOf
-              : undefined,
-        };
-        if (current) latest.set(card.id, row);
-        if (!old) {
-          if (!row.unseen && view.earlier) earlier.push(card);
-          continue;
-        }
-        if (arrival(row, old)) {
-          const card = covered(old.card, row.card);
-          if (row.unseen || !data.asOf) staged.set(row.card.id, row);
-          if (card.lines.length)
-            updated.push({
-              card,
-              unseen: unseen.some((id) => changes(card).includes(id)),
-              asOf: old.card.id === card.id ? old.asOf : undefined,
+          ? updated
+          : held.has(card.id) || !view.head || order(card, view.head) < 0);
+      if ((row.unseen || !data.asOf) && (arrival || !sealed)) {
+        if (sealed) staged.push(row);
+        else withheld.push(row);
+        if (old && !view.awaitingBulkRead) {
+          const retained = covered(old.card, card);
+          if (retained.lines.length)
+            ready.push({
+              card: retained,
+              asOf:
+                changes(retained).length === changes(old.card).length
+                  ? old.asOf
+                  : undefined,
+              markId: old.markId ?? old.card.id,
+              unseen: changes(retained).some((id) => unseen.includes(id)),
             });
-        } else {
-          updated.push(row);
         }
+      } else {
+        ready.push(row);
       }
-      for (const row of latest.values())
-        if (
-          (row.unseen || !data.asOf) &&
-          arrival(row, previous.get(row.card.id))
-        )
-          staged.set(row.card.id, row);
-      const ready = [...latest.values()].filter(
-        ({ card }) => !staged.has(card.id),
+    }
+
+    for (const { card, unseen } of results.flatMap((batch) => batch ?? [])) {
+      if (!allowed(card)) continue;
+      const aliases = card.requested_ids ?? [card.id];
+      const old =
+        previous.get(card.id) ??
+        aliases.map((id) => previous.get(id)).find(Boolean);
+      const page = latest.get(card.id);
+      if (page) latest.delete(card.id);
+      for (const id of aliases) {
+        resolved.set(id, card.id);
+        if (id !== card.id && latest.delete(id)) stalePosition = true;
+      }
+      const row = {
+        card,
+        unseen: changes(card).some((id) => unseen.includes(id)),
+      };
+      const position = [page, old, held.get(card.id)].find(
+        (candidate) => candidate?.asOf && version(candidate) === version(row),
       );
-      const failed = moreFailed || results.some((batch) => !batch);
-      draw({
-        ...at,
-        shown: combine(ready, updated),
-        staged: [...staged.values()],
-        head: view.head ?? (staged.size ? undefined : at.head),
-        bulk: staged.size ? view.bulk : at.bulk,
-        relatedIds: staged.size
-          ? [...new Set([...view.relatedIds, ...at.relatedIds])]
-          : at.relatedIds,
-        earlier:
-          view.earlier && !failed
-            ? { ...view.earlier, items: earlier }
-            : undefined,
-      });
-      select((before) =>
-        before === selectedId
-          ? (selection ??
-            (fresh.some(({ card }) => card.id === selectedId)
-              ? selectedId
-              : undefined))
-          : before,
-      );
-      setContinuation(undefined);
-      setOptimistic(new Set());
-      setRefreshFailed(failed);
+      if (page && version(page) !== version(row)) stalePosition = true;
+      if (old || page || held.has(card.id))
+        place({ ...row, asOf: position?.asOf }, old, unseen);
+      else if (!row.unseen && view.earlier) earlier.push(card);
+    }
+    for (const id of requested) {
+      if (latest.delete(id)) stalePosition = true;
+    }
+    for (const row of latest.values()) if (allowed(row.card)) place(row);
+
+    const failed = moreFailed || results.some((batch) => !batch);
+    const lostAccess =
+      [...view.access].some(([id, archived]) => access.get(id) !== archived) ||
+      shown.some(({ card }) => !resolved.has(card.id));
+    const recoverBulk = Boolean(
+      data.asOf && (view.recoverBulk || lostAccess || stalePosition),
+    );
+    const nextBulk =
+      stalePosition || withheld.length || failed ? undefined : at.bulk;
+    const nextShown = combine(ready, []);
+    const nextEarlier =
+      view.earlier && !failed ? { ...view.earlier, items: earlier } : undefined;
+    draw({
+      ...at,
+      shown: nextShown,
+      staged: combine(staged, []),
+      head: view.head ?? (staged.length ? undefined : at.head),
+      bulk: recoverBulk
+        ? undefined
+        : staged.length || withheld.length
+          ? view.bulk
+          : nextBulk,
+      nextBulk,
+      recoverBulk,
+      relatedIds: (staged.length
+        ? [...new Set([...view.relatedIds, ...at.relatedIds])]
+        : at.relatedIds
+      ).filter((id) => access.has(id)),
+      earlier: nextEarlier,
     });
+    const drawable = new Set([
+      ...nextShown.map(({ card }) => card.id),
+      ...(nextEarlier?.items ?? []).map(({ id }) => id),
+    ]);
+    select((id) => {
+      if (!id) return;
+      const canonical = resolved.get(id) ?? id;
+      return drawable.has(canonical) ? canonical : undefined;
+    });
+    setContinuation(undefined);
+    for (const key of settled) acknowledged.current.delete(key);
+    if (settled.length)
+      setOptimistic(
+        (before) =>
+          new Set([...before].filter((key) => !settled.includes(key))),
+      );
+    setRefreshFailed(
+      failed || Boolean(stalePosition && data.asOf && !nextBulk),
+    );
   });
 
   useEffect(() => {
     const controller = new AbortController();
     refreshRequest.current = controller;
-    reconcile(controller);
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) void reconcile(controller);
+    });
     return () => {
       controller.abort();
     };
@@ -590,31 +655,37 @@ export function FeedClient({
 
   const enqueue = useFeedMarks(webBase, scope.namespace, (results) => {
     const bulk = results.find(({ key }) => key === "all");
-    if (bulk?.ok) {
+    if (bulk) {
       refreshRequest.current?.abort();
       cancelLoad();
-      draw((before) => ({
-        ...before,
-        shown: [],
-        cursor: null,
-        relatedIds: [],
-        pages: 0,
-        earlier: undefined,
-        bulk: undefined,
-        awaitingBulkRead: true,
-      }));
-      select(undefined);
+      draw((before) =>
+        bulk.ok
+          ? {
+              ...before,
+              cursor: null,
+              relatedIds: [],
+              pages: 0,
+              earlier: undefined,
+              bulk: undefined,
+              awaitingBulkRead: true,
+            }
+          : {
+              ...before,
+              bulk: undefined,
+              nextBulk: undefined,
+              recoverBulk: true,
+            },
+      );
+      if (bulk.ok) select(undefined);
     }
-    const failed = results.filter(({ ok }) => !ok);
-    if (failed.length) {
+    for (const { key, ok } of results) if (ok) acknowledged.current.add(key);
+    const failed = new Set(
+      results.filter(({ ok }) => !ok).map(({ key }) => key),
+    );
+    if (failed.size) {
       setReceipt("Couldn’t mark changes seen. Try again.");
       setOptimistic(
-        (before) =>
-          new Set(
-            [...before].filter(
-              (key) => !failed.some((entry) => entry.key === key),
-            ),
-          ),
+        (before) => new Set([...before].filter((key) => !failed.has(key))),
       );
     }
     router.refresh();
@@ -628,33 +699,38 @@ export function FeedClient({
 
   function markCard(id: string) {
     const row = shown.find(({ card }) => card.id === id);
-    if (!row?.asOf || !unseen(row)) return;
+    if (!applied || !row?.asOf || !unseen(row)) return;
     const key = version(row);
-    if (
-      enqueue(key, {
-        space: row.card.space.slug,
-        mark: { kind: "card", card: id, as_of: row.asOf, mutes: "apply" },
-      })
-    ) {
+    if (enqueue(key, markFor(row, row.asOf))) {
       setOptimistic((before) => new Set([...before, key]));
       setReceipt(undefined);
     }
   }
 
   function markAll() {
-    if (!view.bulk || !applied || reading || optimistic.has("all")) return;
+    const position = view.bulk;
+    if (!position || !applied || reading || optimistic.has("all")) return;
     cancelLoad();
     const { agent, person, kind, space } = scope;
+    const extra = shown.flatMap((row) =>
+      unseen(row) && row.asOf && !position.versions.has(version(row))
+        ? [markFor(row, row.asOf)]
+        : [],
+    );
     if (
-      enqueue("all", {
-        space,
-        mark: {
-          kind: "all",
-          as_of: view.bulk,
-          mutes: "apply",
-          filters: { agent, person, kind },
+      enqueue(
+        "all",
+        {
+          space,
+          mark: {
+            kind: "all",
+            as_of: position.asOf,
+            mutes: "apply",
+            filters: { agent, person, kind },
+          },
         },
-      })
+        ...extra,
+      )
     ) {
       setOptimistic((before) => new Set([...before, "all"]));
       setReceipt(undefined);
@@ -662,28 +738,36 @@ export function FeedClient({
   }
 
   function continuationKind(mode: "earlier" | "more") {
-    if (reading || !applied) return "loading";
+    if (reading || !applied || optimistic.has("all")) return "loading";
     return continuation?.mode === mode ? continuation.kind : "more";
   }
 
   async function load(mode: "earlier" | "more") {
-    if (loadRequest.current || reading || !applied) return;
+    if (loadRequest.current || reading || !applied || optimistic.has("all"))
+      return;
     const controller = new AbortController();
     loadRequest.current = controller;
     setContinuation({ mode, kind: "loading" });
-    const skip = new Set([
-      ...shown.map(({ card }) => card.id),
-      ...pending.map(({ card }) => card.id),
-      ...history.map(({ id }) => id),
-    ]);
     const earlier = mode === "earlier";
-    const displayedChanges = new Set(
-      [...shown, ...pending].flatMap(({ card }) => changes(card)),
+    const displayed = new Map(
+      [...shown, ...pending].map((row) => [row.card.id, row]),
     );
-    const newCard = (card: FeedCard) =>
-      allowed(card) &&
-      !skip.has(card.id) &&
-      (!earlier || !changes(card).some((id) => displayedChanges.has(id)));
+    const displayedChanges = new Set(
+      [...displayed.values()].flatMap(({ card }) => changes(card)),
+    );
+    const newCard = (card: FeedCard) => {
+      if (!allowed(card)) return false;
+      if (earlier)
+        return (
+          !displayed.has(card.id) &&
+          !history.some(({ id }) => id === card.id) &&
+          !changes(card).some((id) => displayedChanges.has(id))
+        );
+      const old = displayed.get(card.id);
+      return (
+        !old || !old.asOf || version(old) !== version({ card, unseen: true })
+      );
+    };
     const preloaded =
       earlier && !view.earlier
         ? (historyBase?.items ?? []).filter(newCard)
@@ -726,6 +810,8 @@ export function FeedClient({
             },
       );
       setContinuation(undefined);
+      if (!earlier && data.asOf && !view.nextBulk && page.items.length)
+        router.refresh();
     } catch {
       if (!controller.signal.aborted) setContinuation({ mode, kind: "failed" });
     } finally {
@@ -900,26 +986,35 @@ export function FeedClient({
         ? markAll
         : undefined,
     markAllDisabled: !applied || reading || optimistic.has("all"),
-    pending: pending.length
-      ? {
-          label: `${pending.length.toString()} new · Show`,
-          disabled: !applied || reading || optimistic.has("all"),
-          show: () => {
-            if (!applied || reading || optimistic.has("all")) return;
-            cancelLoad();
-            let unseenCount = 0;
-            draw({
-              ...stream(data),
-              shown: combine(pending, shown).filter(
+    pending:
+      pending.length ||
+      (view.recoverBulk && view.nextBulk && shown.some(unseen))
+        ? {
+            label: pending.length
+              ? `${pending.length.toString()} new · Show`
+              : "Show",
+            recovery: Boolean(view.recoverBulk),
+            disabled: !applied || reading || optimistic.has("all"),
+            show: () => {
+              if (!applied || reading || optimistic.has("all")) return;
+              cancelLoad();
+              let unseenCount = 0;
+              const next = combine(pending, shown).filter(
                 (row) => space || !row.unseen || ++unseenCount <= 50,
-              ),
-              earlier: view.earlier,
-              cursor: view.cursor,
-              pages: view.pages,
-            });
-          },
-        }
-      : undefined,
+              );
+              draw({
+                ...view,
+                shown: next,
+                staged: [],
+                head: next[0]?.card,
+                bulk: view.nextBulk,
+                recoverBulk: false,
+                relatedIds: data.relatedIds.filter((id) => access.has(id)),
+              });
+              if (data.asOf && !view.nextBulk) router.refresh();
+            },
+          }
+        : undefined,
     more: view.cursor
       ? {
           kind: continuationKind("more"),

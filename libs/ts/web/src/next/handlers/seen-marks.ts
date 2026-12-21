@@ -40,9 +40,10 @@ const batch = z.strictObject({
 async function write(
   input: z.output<typeof seenMarkRequest>,
   deadline: number,
+  started = Date.now(),
 ) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const remaining = deadline - Date.now();
+    const remaining = deadline - (attempt === 0 ? started : Date.now());
     if (remaining < 2000) break;
     try {
       const options = {
@@ -90,18 +91,19 @@ export async function POST(request: Request): Promise<Response> {
         })),
       );
       if (marks.length > 100) return emptyResponse(400);
-      const results: boolean[] = [];
-      for (let start = 0; start < marks.length; start += 4) {
-        const writes = marks
-          .slice(start, start + 4)
-          .map((mark) => write(mark, deadline));
-        results.push(
-          ...(await Promise.allSettled(writes)).map(
-            ({ status }) => status === "fulfilled",
-          ),
-        );
-      }
-      return Response.json(results, { headers: privateHeaders });
+      const started = Date.now();
+      const group = deadline - started >= 2000 ? marks.slice(0, 4) : [];
+      const outcomes = await Promise.allSettled(
+        group.map((mark) => write(mark, deadline, started)),
+      );
+      const results = outcomes.map(({ status }) => status === "fulfilled");
+      const unattempted = marks
+        .slice(group.length)
+        .map((_, index) => group.length + index);
+      return Response.json(
+        unattempted.length ? { results, unattempted } : results,
+        { headers: privateHeaders },
+      );
     }
     const parsed = seenMarkRequest.safeParse(body);
     if (!parsed.success) return emptyResponse(400);

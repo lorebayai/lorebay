@@ -94,14 +94,11 @@ export async function readRetained(
   const unseen = new Map(
     states?.items.map(({ id, unseen_changes }) => [id, unseen_changes]),
   );
-  return page.items.map((card) => ({
-    card,
-    unseen: [
-      ...new Set(
-        (card.requested_ids ?? [card.id]).flatMap((id) => unseen.get(id) ?? []),
-      ),
-    ],
-  }));
+  return page.items.flatMap((card) => {
+    const ids = card.requested_ids ?? [card.id];
+    if (seen && !ids.some((id) => unseen.has(id))) return [];
+    return [{ card, unseen: ids.flatMap((id) => unseen.get(id) ?? []) }];
+  });
 }
 
 async function seenItems(scope: FeedScope, items: FeedCard[]) {
@@ -247,6 +244,7 @@ export async function readFeed(
     : [];
   return {
     items: unseen?.items ?? ordinary.items,
+    spaceId: ordinary.space?.id,
     asOf: unseen?.asOf,
     cursor: unseen ? (activity ? unseen.cursor : null) : ordinary.next_cursor,
     relatedIds:

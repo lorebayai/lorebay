@@ -76,10 +76,11 @@ export default async function FeedPage({
     if (!filters) return { invalid: true } as const;
     const scope = { namespace: namespace.slug, ...filters };
     const seen = isReleased("seen_state", navigation.released);
-    const [data, timeZone, spaces, discovery] = await Promise.all([
+    const [data, timeZone, spaces, archived, discovery] = await Promise.all([
       readFeed(scope, seen, Boolean(space)),
       readFrameTimeZone(),
       space ? [] : readAllSpaces(namespace.slug),
+      space ? [] : readAllSpaces(namespace.slug, "archived"),
       space && host.slots.spaceBanner ? readDiscovery() : undefined,
     ]);
     return {
@@ -89,7 +90,10 @@ export default async function FeedPage({
       scope,
       data,
       timeZone,
-      spaces,
+      spaces: [
+        ...spaces.map((item) => ({ ...item, archived: false })),
+        ...archived.map((item) => ({ ...item, archived: true })),
+      ],
       discovery,
       seen,
     };
@@ -128,7 +132,7 @@ export default async function FeedPage({
         data={data}
         scope={scope}
         spaces={spaces}
-        space={space}
+        space={space && { ...space, archived: space.state === "archived" }}
         navigation={navigation}
         webBase={host.bases.web}
         timeZone={timeZone}
