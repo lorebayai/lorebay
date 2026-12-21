@@ -92,6 +92,7 @@ enum ErasureJournalMark {
     Id,
     Mark,
     Table,
+    TombstoneCutoff,
     UpdatedAt,
 }
 
@@ -238,6 +239,7 @@ fn journal_mark_table() -> TableCreateStatement {
                 .timestamp_with_time_zone()
                 .not_null(),
         )
+        .col(ColumnDef::new(M::TombstoneCutoff).timestamp_with_time_zone())
         .check((
             Alias::new("erasure_journal_mark_id_check"),
             Expr::col(M::Id).eq(true),
