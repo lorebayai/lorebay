@@ -29,8 +29,7 @@
           "path": [0]
         },
         "save": {
-          "task": ["key"],
-          "task_id": ["task_id"]
+          "task": ["key"]
         }
       },
       "expect": [
@@ -47,13 +46,9 @@
     },
     {
       "action": {
-        "tool": "get_task",
-        "arguments": {
-          "task_id": "{task_id}",
-          "include_results": true
-        },
+        "cli": ["task", "show", "{task}", "--space", "{space}", "--results"],
         "save": {
-          "draft_history": ["results", "items"]
+          "draft_history": []
         }
       },
       "expect": [
@@ -101,13 +96,9 @@
     },
     {
       "action": {
-        "tool": "get_task",
-        "arguments": {
-          "task_id": "{task_id}",
-          "include_results": true
-        },
+        "cli": ["task", "show", "{task}", "--space", "{space}", "--results"],
         "save": {
-          "results_history": ["results", "items"]
+          "results_history": []
         }
       },
       "expect": [

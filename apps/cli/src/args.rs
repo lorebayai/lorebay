@@ -1247,12 +1247,20 @@ pub(crate) enum TaskCommand {
         #[arg(long, help = "Reviewer username or ID")]
         reviewer: String,
     },
-    /// Show task fields, result version, state attribution and files with their agents.
+    /// Show task fields and the latest result, or list every result version with --results.
     Show {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
         #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
+        #[arg(long, help = "List every result version, newest first, each in full")]
+        results: bool,
+        #[arg(
+            long,
+            requires = "results",
+            help = "Continue after the cursor from a previous part"
+        )]
+        after: Option<String>,
     },
     /// Record a verification pass or failure on one Verified item of a finished task.
     #[command(group(ArgGroup::new("verdict").required(true).args(["pass", "fail"])))]

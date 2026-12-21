@@ -49,8 +49,7 @@
           "cli": ["task", "show", "T-2", "--space", "{space}"]
         },
         "save": {
-          "task": ["key"],
-          "task_id": ["task_id"]
+          "task": ["key"]
         }
       }
     },
@@ -106,13 +105,9 @@
     },
     {
       "action": {
-        "tool": "get_task",
-        "arguments": {
-          "task_id": "{task_id}",
-          "include_results": true
-        },
+        "cli": ["task", "show", "{task}", "--space", "{space}", "--results"],
         "save": {
-          "results_history": ["results", "items"]
+          "results_history": []
         }
       },
       "expect": [

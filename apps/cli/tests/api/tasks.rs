@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 use crate::helpers::{
     SECOND_USERNAME, Server, abandon_task, append_checkpoint, assert_planned_task_output,
     assert_success, assert_task_error, assert_task_opened, assert_unknown_links, assert_usage,
-    assert_waiting_task_listed, body, create, create_task, human_files, human_time, list_items,
-    output_args, read_task, space_path, task_context, task_id_from_show, task_key, task_pages,
-    task_waiting_for_review, task_with_agent_files, team, terminal_answer,
+    assert_waiting_task_listed, body, create, create_task, finish_attempts, human_files,
+    human_time, list_items, next_command, output_args, read_task, result_page, space_path,
+    task_context, task_id_from_show, task_key, task_pages, task_waiting_for_review,
+    task_with_agent_files, team, terminal_answer,
 };
 
 #[tokio::test]
@@ -1513,4 +1514,158 @@ async fn assert_qualified_localhost_is_a_reference(server: &Server, space: &str)
         .await;
     let stderr = String::from_utf8_lossy(&shown.stderr);
     assert!(!stderr.contains("link"), "{stderr}");
+}
+
+#[tokio::test]
+async fn task_show_results_lists_every_version_newest_first() {
+    let (server, space, agent) = task_context().await;
+    let retry = server.agent("Retry agent").await;
+    let task = create_task(&server, &space, &agent, "Two attempts").await;
+    finish_attempts(&server, &space, &task, &[&agent, &retry]).await;
+    let args = ["task", "show", "T-1", "--space", &space, "--results"];
+    let output = server.run(&output_args("json", &args)).await;
+    assert_success(&output);
+    assert!(output.stderr.is_empty());
+    assert!(next_command(&output).is_none());
+    let items = list_items(&output);
+    assert_eq!(
+        json!(items),
+        result_page(&server, &space, "T-1").await["items"]
+    );
+    assert_eq!(items[0]["version"], 2);
+    assert_eq!(items[0]["agent_name"], "Retry agent");
+    assert_eq!(items[0]["result"]["headline"], "Attempt 2");
+    assert_eq!(items[1]["version"], 1);
+    assert_eq!(items[1]["agent_name"], "Task agent");
+    assert_eq!(items[1]["review"], "changes_requested");
+    assert_eq!(items[1]["review_words"], "returned");
+    assert_eq!(items[1]["verdicts"][0]["reason"], "Attempt 1 needs work");
+    let expected = items.iter().map(|item| {
+        let version = item["version"].as_u64().unwrap();
+        let mut text = format!(
+            "v{version} · {} · {} for {} · {}\nHeadline: Attempt {version}\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: Step {version}\nConfidence: None stated.",
+            item["review_words"].as_str().unwrap(), item["agent_name"].as_str().unwrap(),
+            item["person"].as_str().unwrap(), item["created_at"].as_str().unwrap());
+        if version == 1 {
+            let verdict = &item["verdicts"][0];
+            text.push_str(&format!("\nVerdicts: \n  {} ({}, {})",
+                verdict["words"].as_str().unwrap(), verdict["channel"].as_str().unwrap(),
+                verdict["at"].as_str().unwrap()));
+        }
+        text
+    }).collect::<Vec<_>>().join("\n\n");
+    let human = server.run(&args).await;
+    assert_success(&human);
+    assert!(human.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(human.stdout).unwrap(),
+        format!("{expected}\n")
+    );
+}
+
+#[tokio::test]
+async fn task_show_results_continues_past_one_page() {
+    let (server, space, agent) = task_context().await;
+    let task = create_task(&server, &space, &agent, "Many attempts").await;
+    finish_attempts(&server, &space, &task, &[&agent; 26]).await;
+    for mode in ["human", "json"] {
+        let (first, last) = task_pages(
+            &server,
+            &["task", "show", "T-1", "--space", &space, "--results"],
+            mode,
+        )
+        .await;
+        if mode == "json" {
+            let items = list_items(&first);
+            let versions: Vec<_> = items
+                .iter()
+                .map(|item| item["version"].as_u64().unwrap())
+                .collect();
+            assert_eq!(versions, (2..=26).rev().collect::<Vec<_>>());
+            let last_items = list_items(&last);
+            assert_eq!(last_items.len(), 1);
+            assert_eq!(last_items[0]["version"], 1);
+            for item in items.iter().chain(&last_items) {
+                assert_eq!(
+                    item["result"]["headline"],
+                    format!("Attempt {}", item["version"])
+                );
+            }
+        } else {
+            let text = String::from_utf8(first.stdout).unwrap();
+            assert!(text.ends_with("\n25 of 26 shown.\n"));
+            let heads: Vec<_> = text.lines().filter(|line| line.starts_with('v')).collect();
+            assert_eq!(heads.len(), 25);
+            for (head, version) in heads.iter().zip((2..=26).rev()) {
+                assert!(head.starts_with(&format!("v{version} · ")));
+            }
+            let text = String::from_utf8(last.stdout).unwrap();
+            assert!(text.starts_with("v1 · "));
+            assert!(!text.contains("shown."));
+        }
+    }
+}
+
+#[tokio::test]
+async fn task_show_results_reads_one_version_none_or_refuses() {
+    let server = team().await;
+    let space = create(&server, "Results").await;
+    let agent = server.agent("Task agent").await;
+    let draft = create_task(&server, &space, &agent, "Draft only").await;
+    let path = format!(
+        "{}/tasks/{}",
+        space_path(&space),
+        draft["task_id"].as_str().unwrap()
+    );
+    let result = json!({"result":{"headline":"Draft"}});
+    server
+        .json(Method::PATCH, &path, result, agent["access_token"].as_str())
+        .await;
+    let args = ["task", "show", "T-1", "--space", &space, "--results"];
+    for mode in ["human", "json"] {
+        let output = server.run(&output_args(mode, &args)).await;
+        assert_success(&output);
+        assert!(output.stderr.is_empty());
+        let expected = if mode == "json" { "" } else { "\n" };
+        assert_eq!(output.stdout, expected.as_bytes());
+    }
+    let plain = server
+        .run(&["task", "show", "T-1", "--space", &space, "--json"])
+        .await;
+    assert_success(&plain);
+    assert_eq!(body(&plain)["result"]["headline"], "Draft");
+    assert_eq!(body(&plain)["result_version"], 0);
+    let task = create_task(&server, &space, &agent, "One ending").await;
+    finish_attempts(&server, &space, &task, &[&agent]).await;
+    let args = ["task", "show", "T-2", "--space", &space, "--results"];
+    let output = server.run(&output_args("json", &args)).await;
+    assert_success(&output);
+    assert!(output.stderr.is_empty());
+    assert!(next_command(&output).is_none());
+    let items = list_items(&output);
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0],
+        result_page(&server, &space, "T-2").await["items"][0]
+    );
+    assert_eq!(items[0]["version"], 1);
+    let human = server.run(&args).await;
+    assert_success(&human);
+    assert!(human.stderr.is_empty());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.starts_with("v1 · "));
+    assert_eq!(text.lines().filter(|line| line.starts_with('v')).count(), 1);
+    assert!(!text.contains("shown."));
+    let qualified = format!("team/{space}");
+    let args = [
+        "task",
+        "show",
+        "T-2",
+        "--space",
+        &qualified,
+        "--results",
+        "--json",
+    ];
+    let refused = server.run_as(SECOND_USERNAME, &args).await;
+    assert_task_error(&refused, "json", "not_found.generic");
 }

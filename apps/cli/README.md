@@ -32,7 +32,7 @@ cargo run -p lorebay-cli -- member add alice --space acme/team
 cargo run -p lorebay-cli -- member change alice --role contributor --space acme/team
 cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --state working --keyword review --space acme/team
-cargo run -p lorebay-cli -- task show T-1 --space acme/team
+cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
 cargo run -p lorebay-cli -- task history T-1 --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
