@@ -124,7 +124,7 @@ async fn changes(
     if ids.is_empty() {
         return Ok(grouped);
     }
-    let rows = readable_changes(access.tenant, ids, filters, spaces)
+    let rows = readable_changes(access.tenant, Some(ids), filters, spaces)
         .order_by_desc(change::Column::EventTime)
         .order_by_desc(change::Column::ChangeId)
         .into_model::<ResolvedChange>()

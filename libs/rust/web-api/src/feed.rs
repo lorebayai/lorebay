@@ -1,91 +1,187 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::str::FromStr;
 
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
 use lorebay_core::{
-    CallerError, FeedError, FeedFilters, FeedPage, FeedPosition, SpaceAccessError, list_feed,
+    CallerError, FeedError, FeedFilters, FeedPage, FeedPosition, SeenMutes, SeenRead,
+    SpaceAccessError, list_feed,
 };
+use lorebay_http::{CALLER_BROWSER_ONLY, malformed};
 use lorebay_problem::ProblemDocument;
-use serde::de::{Error, IgnoredAny, MapAccess, Visitor};
+use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
-use uuid::Uuid;
 
 use crate::extract::{ApiPath, ApiQuery};
 use crate::problems::ApiProblem;
 use crate::{ApiCaller, WebApiState};
 
-#[derive(Default)]
-pub(crate) struct FeedQuery {
-    filters: FeedFilters,
-    position: FeedPosition,
-    too_many_cards: bool,
+pub(crate) struct CatchUpQuery {
+    fields: BTreeMap<String, Vec<String>>,
+    strict: bool,
 }
 
-impl<'de> Deserialize<'de> for FeedQuery {
+impl<'de> Deserialize<'de> for CatchUpQuery {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(QueryFields)
+        struct Fields;
+        impl<'de> Visitor<'de> for Fields {
+            type Value = CatchUpQuery;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("seen-state query parameters")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<CatchUpQuery, M::Error> {
+                let mut fields = BTreeMap::<_, Vec<_>>::new();
+                while let Some((key, value)) = map.next_entry()? {
+                    fields.entry(key).or_default().push(value);
+                }
+                Ok(CatchUpQuery {
+                    fields,
+                    strict: false,
+                })
+            }
+        }
+        deserializer.deserialize_map(Fields)
     }
 }
 
-struct QueryFields;
-
-impl<'de> Visitor<'de> for QueryFields {
-    type Value = FeedQuery;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("Feed query parameters")
+impl CatchUpQuery {
+    fn feed(mut self) -> Result<(FeedFilters, FeedPosition), ApiProblem> {
+        if self
+            .fields
+            .iter()
+            .any(|(key, values)| !matches!(key.as_str(), "cards" | "kind") && values.len() > 1)
+        {
+            return Err(malformed().into());
+        }
+        let mut filters = self.filters()?;
+        filters.since = self.one("since")?;
+        filters.include_muted = self.one("include_muted")?.unwrap_or_default();
+        if self.fields.contains_key("cards") {
+            filters.cards = Some(self.list("cards")?.into_iter().collect());
+        }
+        let position = FeedPosition {
+            limit: self.one("limit")?,
+            cursor: self.one("cursor")?,
+            before: self.one("before")?,
+            before_card: self.one("before_card")?,
+        };
+        Ok((filters, position))
     }
 
-    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<FeedQuery, M::Error> {
-        let mut query = FeedQuery::default();
-        let mut seen = HashSet::new();
-        let mut card_count = 0;
-        while let Some(key) = map.next_key::<String>()? {
-            if !matches!(key.as_str(), "kind" | "cards") && !seen.insert(key.clone()) {
-                return Err(M::Error::custom("Repeated Feed query parameter"));
-            }
-            match key.as_str() {
-                "space" => query.filters.space = Some(map.next_value()?),
-                "goal" => query.filters.goal = Some(map.next_value()?),
-                "agent" => query.filters.agent = Some(map.next_value()?),
-                "person" => query.filters.person = Some(map.next_value()?),
-                "kind" => {
-                    query.filters.kinds.insert(map.next_value()?);
-                }
-                "since" => query.filters.since = Some(map.next_value()?),
-                "cards" => {
-                    let cards = query.filters.cards.get_or_insert_with(BTreeSet::new);
-                    read_cards::<M::Error>(&map.next_value::<String>()?, cards, &mut card_count)?;
-                }
-                "include_muted" => query.filters.include_muted = map.next_value()?,
-                "limit" => query.position.limit = Some(map.next_value()?),
-                "cursor" => query.position.cursor = Some(map.next_value()?),
-                "before" => query.position.before = Some(map.next_value()?),
-                "before_card" => query.position.before_card = Some(map.next_value()?),
-                _ => {
-                    map.next_value::<IgnoredAny>()?;
-                }
-            }
+    fn filters(&mut self) -> Result<FeedFilters, ApiProblem> {
+        Ok(FeedFilters {
+            space: self.one("space")?,
+            goal: self.one("goal")?,
+            agent: self.one("agent")?,
+            person: self.one("person")?,
+            kinds: self.kinds(),
+            ..Default::default()
+        })
+    }
+
+    fn kinds(&mut self) -> BTreeSet<String> {
+        self.fields
+            .remove("kind")
+            .unwrap_or_default()
+            .into_iter()
+            .collect()
+    }
+
+    pub(crate) fn seen(mut self) -> Result<SeenRead, ApiProblem> {
+        self.strict = true;
+        let read = match self.one::<String>("read")?.as_deref() {
+            Some("unseen_cards") => SeenRead::UnseenCards {
+                filters: self.filters()?,
+                mutes: self.mutes()?,
+                limit: self.one("limit")?,
+                cursor: self.one("cursor")?,
+            },
+            Some("card_states") => SeenRead::CardStates {
+                cards: self.list("cards")?,
+                mutes: self.mutes()?,
+            },
+            Some("counts") => SeenRead::Counts {
+                space: self.one("space")?,
+                spaces: self.list("spaces")?,
+                kinds: self.kinds(),
+                bars: self.one("bars")?,
+            },
+            Some("changed_spaces") => SeenRead::ChangedSpaces {
+                spaces: self.list("spaces")?,
+                limit: self.one("limit")?,
+                cursor: self.one("cursor")?,
+            },
+            Some("halos") => SeenRead::Halos {
+                ids: self.list("ids")?,
+            },
+            Some("live_view") => SeenRead::LiveView {
+                space: self.one("space")?.ok_or_else(|| invalid("space"))?,
+                goal: self.one("goal")?,
+                task: self.one("task")?,
+            },
+            _ => return Err(invalid("read")),
+        };
+        if let Some((field, _)) = self.fields.first_key_value() {
+            return Err(invalid(field));
         }
-        query.too_many_cards = card_count > 100;
-        Ok(query)
+        Ok(read)
+    }
+
+    fn one<T: FromStr>(&mut self, field: &str) -> Result<Option<T>, ApiProblem> {
+        match self.fields.remove(field).as_deref() {
+            None => Ok(None),
+            Some([value]) if !self.strict || !value.is_empty() => {
+                value.parse().map(Some).map_err(|_| self.invalid(field))
+            }
+            _ => Err(self.invalid(field)),
+        }
+    }
+
+    fn list<T: FromStr>(&mut self, field: &str) -> Result<Vec<T>, ApiProblem> {
+        let values = self.fields.remove(field).unwrap_or_default();
+        let mut list = Vec::new();
+        for value in values.iter().flat_map(|value| value.split(',')) {
+            if list.len() == 100 {
+                return Err(ApiProblem::invalid(
+                    field,
+                    "invalid",
+                    "Give at most 100 values.",
+                ));
+            }
+            if value.is_empty() {
+                return Err(self.invalid(field));
+            }
+            list.push(value.parse().map_err(|_| self.invalid(field))?);
+        }
+        Ok(list)
+    }
+
+    fn invalid(&self, field: &str) -> ApiProblem {
+        if self.strict {
+            invalid(field)
+        } else {
+            malformed().into()
+        }
+    }
+
+    fn mutes(&mut self) -> Result<SeenMutes, ApiProblem> {
+        match self.one::<String>("mutes")?.as_deref() {
+            None | Some("apply") => Ok(SeenMutes::Apply),
+            Some("show") => Ok(SeenMutes::Show),
+            _ => Err(invalid("mutes")),
+        }
     }
 }
 
-fn read_cards<E: Error>(
-    value: &str,
-    cards: &mut BTreeSet<Uuid>,
-    count: &mut usize,
-) -> Result<(), E> {
-    for id in value.split(',') {
-        *count += 1;
-        // Bound parsing so the handler can report the card limit as a validation error.
-        if *count <= 100 {
-            cards.insert(id.parse::<Uuid>().map_err(E::custom)?);
-        }
-    }
-    Ok(())
+fn invalid(field: &str) -> ApiProblem {
+    ApiProblem::invalid(
+        field,
+        "invalid",
+        "Give a valid argument for this seen-state read.",
+    )
 }
 
 #[utoipa::path(
@@ -123,29 +219,18 @@ pub(crate) async fn list<S: WebApiState>(
     State(state): State<S>,
     ApiCaller(caller): ApiCaller,
     ApiPath(namespace): ApiPath<String>,
-    ApiQuery(query): ApiQuery<FeedQuery>,
+    ApiQuery(query): ApiQuery<CatchUpQuery>,
 ) -> Result<Json<FeedPage>, ApiProblem> {
-    if query.too_many_cards {
-        return Err(ApiProblem::invalid(
-            "cards",
-            "invalid",
-            "Give at most 100 card IDs.",
-        ));
-    }
-    list_feed(
-        state.library(),
-        &caller,
-        &namespace,
-        query.filters,
-        query.position,
-    )
-    .await
-    .map(Json)
-    .map_err(feed_problem)
+    let (filters, position) = query.feed()?;
+    list_feed(state.library(), &caller, &namespace, filters, position)
+        .await
+        .map(Json)
+        .map_err(feed_problem)
 }
 
-fn feed_problem(error: FeedError) -> ApiProblem {
+pub(crate) fn feed_problem(error: FeedError) -> ApiProblem {
     match error {
+        FeedError::BrowserOnly => ApiProblem::new(CALLER_BROWSER_ONLY, error.to_string()),
         FeedError::PersonOnly(_) => {
             let mut problem = CallerError::PersonRequired.problem();
             problem.detail = error.to_string();

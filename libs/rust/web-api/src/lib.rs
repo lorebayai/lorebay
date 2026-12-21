@@ -8,6 +8,7 @@ pub use files::{UploadSlots, routes as file_routes};
 pub use openapi::openapi;
 pub use pins::pin_routes;
 pub use routes::*;
+pub use seen_state::seen_state_routes;
 pub use web_api_state::*;
 
 mod caller;
@@ -27,6 +28,7 @@ mod personal_context;
 mod pins;
 mod problems;
 mod routes;
+mod seen_state;
 mod space_members;
 mod spaces;
 mod tasks;

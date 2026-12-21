@@ -340,12 +340,12 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     sign_in sign_up recovery social_sign_in second_step sign_in_security
     profile notifications unsubscribe inbox me_tab
     live presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
-    agent_view agent_registry connector space_pages files_page space_settings comments pins personal_spaces feed activity";
-pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces feed activity";
+    agent_view agent_registry connector space_pages files_page space_settings comments pins personal_spaces feed activity seen_state";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces feed activity seen_state";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
-    previews rich_previews seen_state knowledge_search file_search space_looks
+    previews rich_previews knowledge_search file_search space_looks
     knowledge_view library_view web_uploads trim figures
     home overview live_view goal_page goals_timeline goal_check_forms
     copy_done_condition achievement_requests template_suggestions step_up
@@ -1355,6 +1355,7 @@ async fn assert_release_documents() {
         json!({"pins":false}),
         json!({"activity":true}),
         json!({"feed":true}),
+        json!({"seen_state":true}),
         json!({"audit_log":false}),
         json!({"live":false}),
         json!({"presence":false}),
@@ -1779,6 +1780,7 @@ get /v1/namespaces/{namespace}/inbox web_api,inbox public
 get /v1/namespaces/{namespace}/inbox/counts web_api,inbox internal-only
 post /v1/namespaces/{namespace}/inbox/mark-read web_api,inbox internal-only
 get /v1/namespaces/{namespace}/inbox/{update} web_api,inbox public
+get /v1/namespaces/{namespace}/since-you-looked web_api,seen_state internal-only
 get /v1/namespaces/{namespace}/links/{token} web_api,short_links public
 get /v1/namespaces/{namespace}/people web_api public
 post /v1/namespaces/{namespace}/people web_api internal
