@@ -1,5 +1,12 @@
+use std::sync::Arc;
+
 use base64::{Engine, prelude::BASE64_STANDARD};
+use lorebay_core::{AllowAll, file_location_owners, file_purge_functions};
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
+};
 use reqwest::{Method, StatusCode};
+use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 
 use super::helpers::{register, registration};
@@ -36,8 +43,79 @@ async fn space_files_keep_task_groups_and_filter_files_before_reading_details() 
     )
     .await;
     assert_file_visibility(&server, &alice, (&first, &by_task), &created[1]).await;
+    assert_version_detail(&server, (&alice, &agent), &first, &created[2]).await;
     assert_link_records(&server, (&alice, &agent), &first).await;
     server.stop().await;
+}
+
+async fn assert_version_detail(
+    server: &Server,
+    (alice, agent): (&Value, &Value),
+    task: &Value,
+    original: &Value,
+) {
+    let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({
+        "name":"notes.md", "size":21, "description":"Updated notes", "content":"Revised<!--draft--> x", "encoding":"utf-8"
+    })).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let saved: Value = response.json().await.unwrap();
+    assert_eq!(saved["id"], original["id"]);
+    let root = format!("{}/files", namespace_space_path(SPACE));
+    let path = format!("{root}/{}%2Fnotes.md", task["key"].as_str().unwrap());
+    let latest = list_page(server, alice, &path, &[]).await;
+    let version = list_page(server, alice, &path, &[("v", "1")]).await;
+    assert_eq!(latest["text"], "Revised x");
+    assert_eq!(latest["hidden_runs"], 1);
+    assert_eq!(version["text"], "x");
+    assert_eq!(version["hash"], original["hash"]);
+    assert_eq!(version["versions"], latest["versions"]);
+    assert_eq!(version["versions"][0]["hash"], saved["hash"]);
+    for unknown in ["0", "3", "9223372036854775808"] {
+        assert_problem(
+            list_response(&path, server, alice, &[("v", unknown)]).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+    erase_version(server, version["versions"][1]["id"].as_str().unwrap()).await;
+    let erased = list_page(server, alice, &path, &[("v", "1")]).await;
+    assert_eq!(
+        erased,
+        json!({"number":1, "tombstone":"File version deleted."})
+    );
+    assert_eq!(
+        list_page(server, alice, &path, &[]).await["versions"][1],
+        erased
+    );
+}
+
+async fn erase_version(server: &Server, id: &str) {
+    let db = server.open_database().await;
+    let tx = db.begin().await.unwrap();
+    let registry = ErasureRegistry::new(
+        file_purge_functions(Arc::new(AllowAll)),
+        file_location_owners(),
+    )
+    .unwrap();
+    erase(
+        &tx,
+        &registry,
+        &[Erasure {
+            scope: Scope {
+                kind: ScopeKind::Version,
+                id: id.parse().unwrap(),
+            },
+            tenant_id: None,
+            space_id: None,
+            cause: ErasureCause::Deletion,
+            class: PurgeClass::Hour,
+        }],
+        &ErasureParts::new(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn assert_link_records(server: &Server, (alice, agent): (&Value, &Value), first: &Value) {

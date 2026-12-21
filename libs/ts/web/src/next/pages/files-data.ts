@@ -170,11 +170,13 @@ export function spaceFileDownloadHref(
   base: string,
   scene: Pick<SceneNavigation, "namespace" | "spaceSlug">,
   fileId: string,
+  version?: number,
 ): string {
   const params = new URLSearchParams({
     namespace: scene.namespace,
     space: scene.spaceSlug,
   });
+  if (version !== undefined) params.set("v", String(version));
   return `${base.replace(/\/+$/u, "")}/web/downloads/${encodeURIComponent(fileId)}?${params.toString()}`;
 }
 

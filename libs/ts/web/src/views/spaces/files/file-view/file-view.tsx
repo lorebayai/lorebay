@@ -134,6 +134,7 @@ export interface FileViewProps extends SceneNavigation {
   link?: LinkCardRecord;
   mayReportLink?: boolean;
   showVersions?: boolean;
+  canCompare?: boolean;
   viewer: string;
   namespaceId?: string;
   allFilesHref?: string;
@@ -680,6 +681,7 @@ function FileRecordView({
   link: requestedLink,
   mayReportLink,
   showVersions = true,
+  canCompare = true,
   viewer,
   namespaceId,
   allFilesHref,
@@ -739,7 +741,9 @@ function FileRecordView({
   const [dismissedCommentLink, setDismissedCommentLink] = useState<string>();
   const at = files.findIndex(({ id }) => id === address.record);
   const file = files[at];
-  const versions = file?.versions.filter(({ deleted }) => !deleted) ?? [];
+  const versions =
+    file?.versions.filter(({ deleted, tombstone }) => !deleted && !tombstone) ??
+    [];
   const first =
     previews && address.compare
       ? versions.find(({ number }) => number === address.compare?.[0])
@@ -1193,7 +1197,7 @@ function FileRecordView({
             <h2>
               Versions <span>{file.versions.length}</span>
             </h2>
-            {previews && !comparing && versions.length >= 2 && (
+            {canCompare && previews && !comparing && versions.length >= 2 && (
               <Button
                 size={size}
                 variant="ghost"
@@ -1211,14 +1215,17 @@ function FileRecordView({
               <Row
                 key={version.number}
                 leading={null}
+                href={routeHref(version.href, "file")}
                 title={
                   version.deleted
                     ? `File v${String(version.number)} deleted`
-                    : `File v${String(version.number)}${version.result ? ` · in result ${String(version.result)}, ${version.verdict ?? ""}` : ""}`
+                    : `File v${String(version.number)}${version.result ? ` · in result ${String(version.result)}, ${version.verdict ?? ""}` : version.state ? ` · ${version.state}` : ""}`
                 }
                 reason={
                   <span className={css.versionFacts}>
-                    {version.deleted ? (
+                    {version.tombstone ? (
+                      <span>{version.tombstone}</span>
+                    ) : version.deleted ? (
                       <span>{tombstoneWords(version.deleted)}</span>
                     ) : (
                       <>
@@ -1232,7 +1239,7 @@ function FileRecordView({
                     )}
                   </span>
                 }
-                selected={!comparing && address.version === version.number}
+                selected={!comparing && copy.number === version.number}
                 onOpen={() => {
                   change({ record: file.id, version: version.number });
                 }}
@@ -1750,6 +1757,9 @@ function FileRecordView({
                     word={verdictWords[copy.verdict]}
                     tone={copy.verdict === "to review" ? "attention" : "quiet"}
                   />
+                )}
+                {showVersions && !comparing && copy.state && (
+                  <Dot word={copy.state} />
                 )}
                 {scanNotice}
                 {showLegend && (

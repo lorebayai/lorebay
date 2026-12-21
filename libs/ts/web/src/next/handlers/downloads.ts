@@ -21,6 +21,7 @@ const querySchema = z
   .object({
     namespace: liveSlug,
     space: liveSlug,
+    v: z.coerce.number().int().positive().optional(),
   })
   .strict();
 
@@ -37,7 +38,7 @@ export async function GET(
   const url = new URL(request.url);
   const address =
     request.headers.get(addressHeader) ?? `${url.pathname}${url.search}`;
-  let target: { version: string; namespace: string; space: string } | undefined;
+  let target: (z.output<typeof querySchema> & { version: string }) | undefined;
 
   try {
     if (!(await getViewer())) {
@@ -55,7 +56,8 @@ export async function GET(
       version === ".." ||
       /[/\\\p{Cc}]/u.test(version) ||
       search.getAll("namespace").length > 1 ||
-      search.getAll("space").length > 1
+      search.getAll("space").length > 1 ||
+      search.getAll("v").length > 1
     ) {
       return emptyResponse(400);
     }
@@ -63,11 +65,7 @@ export async function GET(
     const query = querySchema.safeParse(Object.fromEntries(search));
     if (!query.success) return emptyResponse(400);
 
-    target = {
-      version,
-      namespace: query.data.namespace,
-      space: query.data.space,
-    };
+    target = { version, ...query.data };
 
     if (!isReleased("space_pages", await readReleasedSurfaces())) {
       return emptyResponse(404);
@@ -79,6 +77,7 @@ export async function GET(
         namespace: target.namespace,
         space: target.space,
         file: target.version,
+        v: target.v,
       },
       request,
     );
@@ -120,6 +119,8 @@ export async function GET(
           path: target.version,
         }),
       );
+      if (target.v !== undefined)
+        redirectTarget.searchParams.set("v", String(target.v));
       return NextResponse.redirect(redirectTarget, {
         status: 303,
         headers: privateHeaders,

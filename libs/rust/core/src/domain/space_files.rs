@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::slice::from_ref;
 
 use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
@@ -9,14 +9,19 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_stores::{
-    erased_version, file_scopes, resolve_file_version, version_scopes, version_tombstone,
+    file_scopes, read_file_detail, read_file_text, version_scopes, version_tombstone,
 };
 use super::agent_files::{file_agent, link_person_names, path_file};
 use super::agent_names::{agent_name, agent_names};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
+use super::knowledge_proposals::{
+    KnowledgeProposalActor, KnowledgeProposalVendor, vendor_from_mark,
+};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::people::people_names;
+use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
 use crate::domain::stored::{valid_wire_time, wire_time};
@@ -27,8 +32,8 @@ use crate::repository::{
     SpaceFileListRequest, TaskFileAfter, TaskRepository, task_file_rank,
 };
 use crate::{
-    AgentFile, AgentFileError, CallTarget, Caller, LibraryState, OperationHandle, Page,
-    PageOptions, SpaceIdentity,
+    AgentFile, AgentFileError, AgentFileRead, AgentVendorMark, CallTarget, Caller, FileAt,
+    FileStreams, FileVersionState, LibraryState, OperationHandle, Page, PageOptions, SpaceIdentity,
 };
 
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
@@ -84,6 +89,7 @@ pub struct AgentFileDetail {
     pub space: SpaceIdentity,
     pub task: Option<FileTaskIdentity>,
     pub attached_to: Option<serde_json::Value>,
+    pub versions: Vec<FileVersion>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -98,6 +104,38 @@ pub enum FileDetailBody {
 pub struct ErasedFileVersion {
     pub number: u64,
     pub tombstone: String,
+}
+
+pub type FileVersionActor = KnowledgeProposalActor;
+pub type FileVersionVendor = KnowledgeProposalVendor;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FileVersionAuthor {
+    Agent {
+        id: String,
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        vendor: Option<FileVersionVendor>,
+        #[serde(rename = "for")]
+        for_person: FileVersionActor,
+    },
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum FileVersion {
+    Erased(ErasedFileVersion),
+    Live {
+        id: String,
+        number: u64,
+        created_at: i64,
+        author: FileVersionAuthor,
+        size: i64,
+        hash: String,
+        scanned: bool,
+        state: FileVersionState,
+    },
 }
 
 pub async fn list_space_files(
@@ -192,31 +230,60 @@ pub async fn list_task_files(
 
 pub async fn read_space_file(
     state: &LibraryState,
+    streams: &FileStreams,
     caller: &Caller,
-    space: &str,
-    file: &str,
-) -> Result<FileDetailBody, AgentFileError> {
-    state
+    at: FileAt<'_>,
+    version: Option<i64>,
+) -> Result<AgentFileRead, AgentFileError> {
+    let (detail, text) = state
         .run_read(
             caller,
             "get_file",
-            CallTarget::Space(space),
+            CallTarget::Space(at.space),
             async |handle| {
-                let file =
-                    path_file(handle, caller, space, ItemRef::parse(KeyKind::File, file)).await?;
-                let tx = handle.transaction();
-                let version = resolve_file_version(tx, &file, None).await?;
-                if let Some(erased) = erased_version(tx, version.as_ref()).await? {
-                    return Ok(FileDetailBody::Erased(erased));
-                }
-                let detail = file_detail(tx, &caller.tenant_id, file, version.as_ref()).await?;
-                Ok(FileDetailBody::Live(Box::new(detail)))
+                let file = space_file_at(handle, caller, at).await?;
+                read_file_detail(state, handle.transaction(), caller, &file, version).await
             },
         )
-        .await
+        .await?;
+    read_file_text(streams, detail, None, text).await
+}
+
+async fn space_file_at(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    at: FileAt<'_>,
+) -> Result<space_agent_file::Model, AgentFileError> {
+    let Some((task, name)) = at.file.split_once('/') else {
+        return path_file(
+            handle,
+            caller,
+            at.space,
+            ItemRef::parse(KeyKind::File, at.file),
+        )
+        .await;
+    };
+    let space = check_space(OperationAccess::Read(handle), caller, at.space, READ_ROLES).await?;
+    let ItemRef::Key(number) = ItemRef::parse(KeyKind::Task, task) else {
+        return Err(AgentFileError::NotFound);
+    };
+    let tx = handle.transaction();
+    let task = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_number(&space.space.id.to_string(), number)
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .by_task_and_name(task.id, name, false)
+        .await?
+        .ok_or(AgentFileError::NotFound)
 }
 
 pub(super) async fn file_detail(
+    state: &LibraryState,
     tx: &DatabaseTransaction,
     tenant_id: &str,
     file: space_agent_file::Model,
@@ -230,18 +297,111 @@ pub(super) async fn file_detail(
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let people = link_person_names(tx, tenant_id, from_ref(&file)).await?;
+    let names = agent_names(tx, &[task.space_id]).await?;
+    let versions = file_history(state, tx, &file, &names).await?;
     Ok(AgentFileDetail {
-        file: file_summary(
-            file,
-            version,
-            task.number,
-            &agent_names(tx, &[task.space_id]).await?,
-            &people,
-        )?,
+        file: file_summary(file, version, task.number, &names, &people)?,
         space: identity,
         task: Some(task.into()),
         attached_to: None,
+        versions,
     })
+}
+
+async fn file_history(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    file: &space_agent_file::Model,
+    names: &HashMap<Uuid, String>,
+) -> Result<Vec<FileVersion>, AgentFileError> {
+    let Some(latest) = file.latest_version else {
+        return Ok(Vec::new());
+    };
+    let rows = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .history(file.id, latest)
+        .await?;
+    let covered = FileVisibility::load_covered(
+        tx,
+        file_scopes(file.tenant_id, file)
+            .into_iter()
+            .chain(rows.iter().map(|row| Scope {
+                kind: ScopeKind::Version,
+                id: row.id,
+            })),
+    )
+    .await?;
+    let versions: Vec<_> = rows
+        .iter()
+        .map(|row| (row, FileVisibility::tombstone_at(file, Some(row), &covered)))
+        .collect();
+    let live = versions
+        .iter()
+        .filter(|(_, tombstone)| tombstone.is_none())
+        .map(|(row, _)| *row);
+    let agents: Vec<_> = live
+        .clone()
+        .filter_map(|row| row.agent_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let people: Vec<_> = live
+        .filter_map(|row| row.person_id.map(|id| id.to_string()))
+        .collect();
+    let people = people_names(tx, &file.tenant_id.to_string(), &people).await?;
+    let now = live_database_now(tx).await?;
+    let mut marks = HashMap::new();
+    for batch in agents.chunks(RESULT_BATCH) {
+        marks.extend(
+            state
+                .agent_vendor_marks(tx, file.tenant_id, batch, now)
+                .await?,
+        );
+    }
+    versions
+        .into_iter()
+        .map(|(row, tombstone)| FileVersion::from_row(row, tombstone, names, &people, &marks))
+        .collect()
+}
+
+impl FileVersion {
+    fn from_row(
+        row: &space_agent_file_version::Model,
+        tombstone: Option<&str>,
+        names: &HashMap<Uuid, String>,
+        people: &HashMap<String, String>,
+        marks: &HashMap<Uuid, AgentVendorMark>,
+    ) -> Result<Self, AgentFileError> {
+        let missing = || DbErr::Type("Incomplete file version".into());
+        let number = row.version_number.ok_or_else(missing)? as u64;
+        if let Some(tombstone) = tombstone {
+            return Ok(Self::Erased(ErasedFileVersion {
+                number,
+                tombstone: tombstone.to_owned(),
+            }));
+        }
+        let agent = file_agent(row.agent_id)?;
+        let person = row.person_id.ok_or_else(missing)?.to_string();
+        Ok(Self::Live {
+            id: row.id.to_string(),
+            number,
+            created_at: wire_time(row.completed_at.ok_or_else(missing)?),
+            author: FileVersionAuthor::Agent {
+                id: agent.to_string(),
+                name: agent_name(names, agent)?,
+                vendor: marks.get(&agent).map(vendor_from_mark),
+                for_person: FileVersionActor {
+                    name: people.get(&person).cloned().ok_or_else(missing)?,
+                    id: person,
+                },
+            },
+            size: row.size.ok_or_else(missing)?,
+            hash: row.content_hash.clone().ok_or_else(missing)?,
+            scanned: row.scanned.ok_or_else(missing)?,
+            state: FileVersionState::from_db(row.state.as_deref().ok_or_else(missing)?)?,
+        })
+    }
 }
 
 pub(super) fn file_summary(

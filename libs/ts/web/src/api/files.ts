@@ -90,18 +90,49 @@ const spaceIdentitySchema = z.object({
   name: z.string(),
 });
 
+const erasedVersionSchema = z.object({
+  number: z.number().int().positive(),
+  tombstone: z.string(),
+});
+
+const fileVersionSchema = z.union([
+  erasedVersionSchema,
+  z.object({
+    id: z.string(),
+    number: z.number().int().positive(),
+    created_at: z.string(),
+    author: z.object({
+      kind: z.literal("agent"),
+      id: z.string(),
+      name: z.string(),
+      vendor: z
+        .object({ code: z.string().optional(), name: z.string() })
+        .optional(),
+      for: z.object({ id: z.string(), name: z.string() }),
+    }),
+    size: z.number().int().nonnegative(),
+    hash: z.string(),
+    scanned: z.boolean(),
+    state: z.enum(["draft", "final", "superseded"]),
+  }),
+]);
+
 const liveFileDetailSchema = spaceFileSummarySchema.extend({
   space: spaceIdentitySchema,
   task: fileTaskSchema.nullable(),
   attached_to: z.unknown().nullable(),
+  versions: z.array(fileVersionSchema).readonly(),
+  hidden_runs: z.number().int().nonnegative().optional(),
+  text_cut: z.string().optional(),
 });
 
 export const fileDetailSchema = z.union([
   liveFileDetailSchema,
-  z.object({ number: z.number().int().positive(), tombstone: z.string() }),
+  erasedVersionSchema,
 ]);
 
 export type FileDetail = z.output<typeof liveFileDetailSchema>;
+export type FileVersion = z.output<typeof fileVersionSchema>;
 
 export const listSpaceFiles = endpoint({
   method: "GET",
@@ -125,6 +156,7 @@ export const getSpaceFile = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
   input: scope.extend({
     file: z.string(),
+    v: z.string().optional(),
   }),
   answer: fileDetailSchema,
   surface: "web_api",
@@ -136,6 +168,7 @@ export const getFileContent = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
   input: scope.extend({
     file: z.string(),
+    v: z.number().int().positive().optional(),
   }),
   answer: z.never(),
   surface: "web_api",

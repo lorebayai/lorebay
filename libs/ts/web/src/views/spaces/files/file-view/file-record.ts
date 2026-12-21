@@ -33,12 +33,15 @@ export interface FileCopy {
   date: string;
   size: string;
   author: FileActor;
+  state?: "draft" | "final" | "superseded";
   verdict?: "to review" | "delivered" | "returned" | "accepted" | "declined";
   result?: number;
   verified?: readonly Tested[];
   checkIds?: readonly string[];
   restoredFrom?: number;
   deleted?: FileTombstone;
+  tombstone?: string;
+  href?: string;
   source?: string;
   preview?: FileThumbnailPreview;
   picture?: {

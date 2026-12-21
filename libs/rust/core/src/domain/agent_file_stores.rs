@@ -737,7 +737,7 @@ pub async fn read_agent_file(
     file_id: &str,
     version: Option<i64>,
 ) -> Result<AgentFileRead, AgentFileError> {
-    let (mut detail, download, text_ref) = state
+    let (detail, download, text_ref) = state
         .run_read(
             caller,
             "get_file",
@@ -745,6 +745,17 @@ pub async fn read_agent_file(
             async |handle| read_agent_file_record(state, handle, caller, file_id, version).await,
         )
         .await?;
+    read_file_text(streams, detail, download, text_ref).await
+}
+
+pub(super) type FileTextRef = (Location, u64, ScopeChain);
+
+pub(super) async fn read_file_text(
+    streams: &FileStreams,
+    mut detail: FileDetailBody,
+    download: Option<String>,
+    text_ref: Option<FileTextRef>,
+) -> Result<AgentFileRead, AgentFileError> {
     if let Some((location, plain_size, chain)) = text_ref {
         let key = streams.keys.for_read(&chain).await?;
         let rendered = read_texts_object(streams, &key, &location, plain_size).await?;
@@ -772,14 +783,7 @@ async fn read_agent_file_record(
     caller: &Caller,
     file_id: &str,
     version: Option<i64>,
-) -> Result<
-    (
-        FileDetailBody,
-        Option<String>,
-        Option<(Location, u64, ScopeChain)>,
-    ),
-    AgentFileError,
-> {
+) -> Result<(FileDetailBody, Option<String>, Option<FileTextRef>), AgentFileError> {
     handle
         .check_live_tenant(&caller.tenant_id)
         .await
@@ -793,13 +797,11 @@ async fn read_agent_file_record(
     )
     .await
     .map_err(unknown_file)?;
-    let row = resolve_file_version(handle.transaction(), &parent, version).await?;
-    if let Some(erased) = erased_version(handle.transaction(), row.as_ref()).await? {
-        return Ok((FileDetailBody::Erased(erased), None, None));
-    }
-    let text_ref = row.as_ref().map(scanned_text_ref).transpose()?.flatten();
-    let download = if let Some(row) = &row {
-        let number = row.version_number.ok_or(StorageError::Corrupt)?;
+    let (detail, text_ref) =
+        read_file_detail(state, handle.transaction(), caller, &parent, version).await?;
+    let download = if let FileDetailBody::Live(detail) = &detail
+        && let Some(number) = detail.file.file.version
+    {
         let address = content_address(
             handle,
             caller,
@@ -812,14 +814,23 @@ async fn read_agent_file_record(
     } else {
         None
     };
-    let detail = file_detail(
-        handle.transaction(),
-        &caller.tenant_id,
-        parent,
-        row.as_ref(),
-    )
-    .await?;
-    Ok((FileDetailBody::Live(Box::new(detail)), download, text_ref))
+    Ok((detail, download, text_ref))
+}
+
+pub(super) async fn read_file_detail(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    parent: &file::Model,
+    version: Option<i64>,
+) -> Result<(FileDetailBody, Option<FileTextRef>), AgentFileError> {
+    let row = resolve_file_version(tx, parent, version).await?;
+    if let Some(erased) = erased_version(tx, row.as_ref()).await? {
+        return Ok((FileDetailBody::Erased(erased), None));
+    }
+    let text_ref = row.as_ref().map(scanned_text_ref).transpose()?.flatten();
+    let detail = file_detail(state, tx, &caller.tenant_id, parent.clone(), row.as_ref()).await?;
+    Ok((FileDetailBody::Live(Box::new(detail)), text_ref))
 }
 
 async fn file_space(
@@ -2481,9 +2492,7 @@ async fn reserve_extracted_text(
     Ok(live)
 }
 
-fn scanned_text_ref(
-    row: &version::Model,
-) -> Result<Option<(Location, u64, ScopeChain)>, AgentFileError> {
+fn scanned_text_ref(row: &version::Model) -> Result<Option<FileTextRef>, AgentFileError> {
     if row.scanned != Some(true) {
         return Ok(None);
     }

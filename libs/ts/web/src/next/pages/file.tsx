@@ -1,4 +1,6 @@
 import { host } from "@host";
+import { Button } from "@lorebay/ui/button";
+import { ErrorState } from "@lorebay/ui/error-state";
 import { notFound, redirect } from "next/navigation";
 
 import { getSpaceFile, listSpaceFiles } from "../../api/files";
@@ -13,7 +15,7 @@ import { FileClient } from "./file-client";
 import { FilePanelFailure } from "./file-panel-error";
 import {
   duplicateStoredFileNames,
-  isFileKeyOrId,
+  spaceFilesHref,
   spaceFileTargetPath,
 } from "./files-data";
 import LinkNoticePage from "./link-notice";
@@ -30,60 +32,28 @@ export type FileRouteParams = {
   path: string[];
 };
 
-async function readFileRoute({ namespace, space, path }: FileRouteParams) {
+async function readFileRoute(
+  { namespace, space, path }: FileRouteParams,
+  search: URLSearchParams,
+) {
   const rawPath = path.join("/");
   if (!rawPath) notFound();
-
-  if (isFileKeyOrId(rawPath)) {
-    const [page, file, timeZone] = await Promise.all([
-      readSpacePage({ namespace, space }),
-      call(getSpaceFile, { namespace, space, file: rawPath }),
-      readFrameTimeZone(),
-    ]);
-    if ("tombstone" in file || file.space.id !== page.space.id || !file.task)
-      notFound();
-    const taskFiles = await call(listSpaceFiles, {
-      namespace,
-      space,
-      task: file.task.key,
-      limit: 1,
-    });
-    const siblings = taskFiles.items[0]?.files ?? [file];
-    return {
-      kind: "open",
-      ...page,
-      file,
-      siblings,
-      rawPath,
-      readAt: Date.now(),
-      timeZone,
-    } as const;
-  }
-
-  const [page, listed, timeZone] = await Promise.all([
-    readSpacePage({ namespace, space }),
-    call(listSpaceFiles, { namespace, space, name: rawPath, limit: 1 }),
-    readFrameTimeZone(),
-  ]);
-  const summary = listed.items[0]?.files.find(
-    (item) => !item.link && item.name === rawPath,
-  );
-  if (!summary) notFound();
-
-  const file = await call(getSpaceFile, {
-    namespace,
-    space,
-    file: summary.id,
-  });
+  const versions = search.getAll("v");
+  const v = versions[0];
   if (
-    "tombstone" in file ||
-    file.space.id !== page.space.id ||
-    !file.task ||
-    file.link ||
-    file.name !== rawPath
+    versions.length > 1 ||
+    (v !== undefined &&
+      (!/^[1-9][0-9]{0,18}$/u.test(v) || BigInt(v) > 9223372036854775807n))
   )
     notFound();
 
+  const [page, file, timeZone] = await Promise.all([
+    readSpacePage({ namespace, space }),
+    call(getSpaceFile, { namespace, space, file: rawPath, v }),
+    readFrameTimeZone(),
+  ]);
+  if ("tombstone" in file) return { kind: "erased", ...page, file } as const;
+  if (file.space.id !== page.space.id || !file.task) notFound();
   const taskFiles = await call(listSpaceFiles, {
     namespace,
     space,
@@ -115,7 +85,10 @@ export async function FileRoute({
   const result = await guardedRead(address, async () => {
     const access = await gate("file");
     if (access.kind === "notice") return { kind: "notice" } as const;
-    return readFileRoute(resolved);
+    return readFileRoute(
+      resolved,
+      new URL(address, host.bases.web).searchParams,
+    );
   });
   if (result.kind === "failed")
     return layout === "panel" ? (
@@ -124,6 +97,31 @@ export async function FileRoute({
       <SpacePageFailure address={address} detail={result.detail} />
     );
   if (result.value.kind === "notice") return <LinkNoticePage />;
+  if (result.value.kind === "erased") {
+    const { file, namespace, space, navigation } = result.value;
+    const files = spaceFilesHref(host.bases.web, {
+      namespace: namespace.slug,
+      spaceId: space.id,
+      spaceSlug: space.slug,
+      navigation,
+    });
+    return (
+      <>
+        {layout === "page" && (
+          <DrawnNamespace id={namespace.id} address={address} />
+        )}
+        <ErrorState
+          variant="generic"
+          headingLevel={layout === "panel" ? 2 : 1}
+          title={`File v${String(file.number)}`}
+          detail={[file.tombstone]}
+          back={
+            files && <Button render={<a href={files} />}>Back to Files</Button>
+          }
+        />
+      </>
+    );
+  }
 
   const {
     namespace,

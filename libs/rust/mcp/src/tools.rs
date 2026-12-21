@@ -3,10 +3,10 @@ use lorebay_core::{
     LibraryState, ListedDirectoryPerson, Page, ReturnTaskInput, TaskError, TaskGroups, TaskRead,
     TaskTarget, TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task,
     add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
-    decode_task_id, encode_task_id, finish_task, get_agent_file_download, list_arrivals,
-    list_directory_people, list_space_members, list_spaces_in, list_task_groups, plan_task,
-    read_checkpoint, read_review_outcome, read_space, read_task_by_id, read_task_history,
-    read_task_verdict, read_verified_item, return_task, review_task, verify_task,
+    decode_task_id, encode_task_id, finish_task, list_arrivals, list_directory_people,
+    list_space_members, list_spaces_in, list_task_groups, plan_task, read_checkpoint,
+    read_review_outcome, read_space, read_task_by_id, read_task_history, read_task_verdict,
+    read_verified_item, return_task, review_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -61,9 +61,7 @@ pub(super) async fn call(
         }
         ToolName::ListFiles => files::list(state, caller, &arguments).await,
         ToolName::GetFile => files::read(state, streams, caller, &arguments).await,
-        ToolName::GetAgentFileUrl => value(
-            get_agent_file_download(state, caller, &arguments.string("file_id")?, None).await?,
-        ),
+        ToolName::GetAgentFileUrl => files::download_url(state, caller, &arguments).await,
         ToolName::ListKnowledge => knowledge::list(state, caller, &arguments).await,
         ToolName::GetKnowledge => knowledge::read(state, caller, &arguments).await,
         ToolName::ProposeKnowledge => {

@@ -10,16 +10,16 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, AgentFile, AgentFileError, AgentFileStore, AllowAll, Allowance,
-    COMMENT_ADDED, COMMENT_DELETED, COMMENT_EDITED, CallContext, Caller, CallerPolicy,
-    CallerResolver, Comment, CommentCall, CommentEdit, CommentError, CommentRecordRef,
-    CommentReplay, CommentTarget, CreatedTask, Event, EventError, EventLog, EventRetentionJob,
-    EventScopes, EventWake, HandlerVersion, LibraryState, LinkAddress, NewAgentFileLink,
-    NewComment, NotificationObjectKind, NotificationReadCandidate, OrgRole, PersonIdentities,
-    Position, RecordRef, Refs, States, TaskError, WriteOperation, add_comment, applied_position,
-    delete_agent_file, delete_comment, delete_task, edit_comment, event_scopes, finish_task,
-    head_position, link_agent_file, list_comments, parked_events, prepare_comment_call,
-    read_comment_notifications_in, read_events, read_space_file, read_task,
+    Actor, ActorChannel, ActorKind, AgentFile, AgentFileError, AgentFileRead, AgentFileStore,
+    AllowAll, Allowance, COMMENT_ADDED, COMMENT_DELETED, COMMENT_EDITED, CallContext, Caller,
+    CallerPolicy, CallerResolver, Comment, CommentCall, CommentEdit, CommentError,
+    CommentRecordRef, CommentReplay, CommentTarget, CreatedTask, Event, EventError, EventLog,
+    EventRetentionJob, EventScopes, EventWake, FileAt, HandlerVersion, LibraryState, LinkAddress,
+    NewAgentFileLink, NewComment, NotificationObjectKind, NotificationReadCandidate, OrgRole,
+    PersonIdentities, Position, RecordRef, Refs, States, TaskError, WriteOperation, add_comment,
+    applied_position, delete_agent_file, delete_comment, delete_task, edit_comment, event_scopes,
+    finish_task, head_position, link_agent_file, list_comments, parked_events,
+    prepare_comment_call, read_comment_notifications_in, read_events, read_space_file, read_task,
     record_deletion_purge_functions, remove_position, replay_comment, retire_position,
     unapplied_parks,
 };
@@ -250,16 +250,14 @@ async fn assert_deletion_replay(fixture: &Fixture) {
     let task_parts = deletion_replay_parts(&tx, tenant, ScopeKind::Record).await;
     tx.rollback().await.unwrap();
 
-    read_space_file(state, person, SPACE, &file.key)
-        .await
-        .unwrap();
+    read_replayed_file(fixture, &file.key).await.unwrap();
     read_task(state, person, SPACE, &task.key, None)
         .await
         .unwrap();
     let before = head_position(&fixture.database).await.unwrap();
     replay_deletion_parts(fixture, ScopeKind::File, &file_parts, entitlements.clone()).await;
     assert!(matches!(
-        read_space_file(state, person, SPACE, &file.key).await,
+        read_replayed_file(fixture, &file.key).await,
         Err(AgentFileError::NotFound)
     ));
     read_task(state, person, SPACE, &task.key, None)
@@ -285,6 +283,20 @@ async fn assert_deletion_replay(fixture: &Fixture) {
         .collect();
     assert_eq!(released, [file.id, deliverable.id]);
     assert_eq!(head_position(&fixture.database).await.unwrap(), before);
+}
+
+async fn read_replayed_file(
+    fixture: &Fixture,
+    file: &str,
+) -> Result<AgentFileRead, AgentFileError> {
+    read_space_file(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.person,
+        FileAt { space: SPACE, file },
+        None,
+    )
+    .await
 }
 
 async fn store_replay_file(fixture: &Fixture, task: &CreatedTask) -> AgentFileStore {

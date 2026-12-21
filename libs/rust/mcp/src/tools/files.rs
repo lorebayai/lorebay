@@ -2,9 +2,9 @@ use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileCompleted, CallTarget, Caller, FileAt, FileStreams, LibraryState, SpaceFileFilters,
     StartedAgentFile, StorePart, StoreReport, TargetKind, WriteOperation, complete_agent_file,
-    link_agent_file, list_space_files, list_task_files, prepare_agent_file_report,
-    put_agent_file_part, read_agent_file, read_linked_agent_file, read_started_agent_file,
-    report_agent_file, start_agent_file_store,
+    get_agent_file_download, link_agent_file, list_space_files, list_task_files,
+    prepare_agent_file_report, put_agent_file_part, read_agent_file, read_linked_agent_file,
+    read_started_agent_file, report_agent_file, start_agent_file_store,
 };
 use lorebay_http::WriteResult;
 use serde_json::Value;
@@ -40,6 +40,22 @@ pub(super) async fn read(
             streams,
             caller,
             &arguments.id("file_id")?,
+            arguments.file_version(),
+        )
+        .await?,
+    )
+}
+
+pub(super) async fn download_url(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    value(
+        get_agent_file_download(
+            state,
+            caller,
+            &arguments.string("file_id")?,
             arguments.file_version(),
         )
         .await?,

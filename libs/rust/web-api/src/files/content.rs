@@ -4,20 +4,13 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{ByteRange, FileContentRead, read_agent_file_content};
 use lorebay_problem::ProblemDocument;
-use serde::Deserialize;
 
 use super::headers::download_headers;
+use super::records::FileReadQuery;
 use super::upload::FilePath;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::problems::ApiProblem;
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ContentQuery {
-    #[serde(default)]
-    v: Option<u64>,
-}
 
 #[utoipa::path(
     get,
@@ -75,7 +68,7 @@ pub(super) async fn content<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<FilePath>,
-    ApiQuery(query): ApiQuery<ContentQuery>,
+    ApiQuery(query): ApiQuery<FileReadQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiProblem> {
     let file = read_agent_file_content(
@@ -86,9 +79,7 @@ pub(super) async fn content<S: WebApiState>(
             space: &path.space,
             key: &path.file,
             range: range(&headers),
-            version: query
-                .v
-                .map(|number| i64::try_from(number).unwrap_or_default()),
+            version: query.version(),
         },
     )
     .await?;

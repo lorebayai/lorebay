@@ -51,6 +51,15 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .await
     }
 
+    pub async fn history(&self, file: Uuid, latest: i64) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::FileId.eq(file))
+            .filter(Column::VersionNumber.lte(latest))
+            .order_by_desc(Column::VersionNumber)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn latest_for_files(
         &self,
         files: &[file::Model],

@@ -1078,6 +1078,7 @@ export function deliverableFiles(
       item,
       options.duplicateNames ?? emptyDuplicates,
     );
+    const href = options.fileHref?.(targetPath);
     return {
       id: item.id,
       spaceId: task.space.id,
@@ -1085,9 +1086,9 @@ export function deliverableFiles(
       title: item.title,
       filename: item.title,
       href:
-        existing && "version" in existing && existing.version === item.version
-          ? options.fileHref?.(targetPath)
-          : undefined,
+        href && item.version !== undefined
+          ? `${href}?v=${String(item.version)}`
+          : href,
       thumbnail:
         kind === "image"
           ? options.fileThumbnail?.({

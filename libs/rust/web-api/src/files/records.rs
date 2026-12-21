@@ -1,7 +1,7 @@
 use axum::{Json, extract::State};
 use lorebay_core::{
-    AgentFileDetail, FileDetailBody, FileTaskIdentity, SpaceFileFilters, SpaceFileSummary,
-    TaskFileGroup, list_space_files, read_space_file,
+    AgentFileRead, FileAt, FileDetailBody, FileTaskIdentity, FileVersion, FileVersionAuthor,
+    SpaceFileFilters, SpaceFileSummary, TaskFileGroup, list_space_files, read_space_file,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -25,6 +25,20 @@ use crate::times::api_time;
 pub(crate) struct FileFilters {
     name: Option<String>,
     task: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FileReadQuery {
+    v: Option<u64>,
+}
+
+impl FileReadQuery {
+    pub fn version(&self) -> Option<i64> {
+        // Keep invalid numbers distinct from an absent selection through the access check.
+        self.v
+            .map(|number| i64::try_from(number).unwrap_or_default())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -137,17 +151,106 @@ pub(crate) struct LiveFileDetailResponse {
     task: Option<FileTaskResponse>,
     #[schema(required = true)]
     attached_to: Option<serde_json::Value>,
+    versions: Vec<FileVersionResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hidden_runs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_cut: Option<String>,
 }
 
-impl TryFrom<AgentFileDetail> for LiveFileDetailResponse {
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct FileVersionActorResponse {
+    id: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct FileVersionVendorResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    strength: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum FileVersionAuthorResponse {
+    Agent {
+        id: String,
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        vendor: Option<FileVersionVendorResponse>,
+        #[serde(rename = "for")]
+        for_person: FileVersionActorResponse,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+enum FileVersionResponse {
+    Erased(ErasedVersionResponse),
+    Live {
+        id: String,
+        number: u64,
+        created_at: ApiTime,
+        author: Box<FileVersionAuthorResponse>,
+        size: i64,
+        hash: String,
+        scanned: bool,
+        state: ApiFileVersionState,
+    },
+}
+
+impl TryFrom<FileVersion> for FileVersionResponse {
     type Error = ApiProblem;
-    fn try_from(file: AgentFileDetail) -> Result<Self, Self::Error> {
-        Ok(Self {
-            file: file.file.try_into()?,
-            space: file.space.into(),
-            task: file.task.map(Into::into),
-            attached_to: file.attached_to,
-        })
+
+    fn try_from(version: FileVersion) -> Result<Self, Self::Error> {
+        match version {
+            FileVersion::Erased(version) => Ok(Self::Erased(ErasedVersionResponse {
+                number: version.number,
+                tombstone: version.tombstone,
+            })),
+            FileVersion::Live {
+                id,
+                number,
+                created_at,
+                author,
+                size,
+                hash,
+                scanned,
+                state,
+            } => {
+                let FileVersionAuthor::Agent {
+                    id: agent,
+                    name,
+                    vendor,
+                    for_person,
+                } = author;
+                Ok(Self::Live {
+                    id,
+                    number,
+                    created_at: api_time(created_at)?,
+                    size,
+                    hash,
+                    scanned,
+                    state: state.into(),
+                    author: Box::new(FileVersionAuthorResponse::Agent {
+                        id: agent,
+                        name,
+                        vendor: vendor.map(|mark| FileVersionVendorResponse {
+                            code: mark.code,
+                            name: mark.name,
+                            strength: mark.strength.map(|strength| strength.as_str()),
+                        }),
+                        for_person: FileVersionActorResponse {
+                            id: for_person.id,
+                            name: for_person.name,
+                        },
+                    }),
+                })
+            }
+        }
     }
 }
 
@@ -165,16 +268,28 @@ pub(crate) enum FileDetailResponse {
     Live(Box<LiveFileDetailResponse>),
 }
 
-impl TryFrom<FileDetailBody> for FileDetailResponse {
+impl TryFrom<AgentFileRead> for FileDetailResponse {
     type Error = ApiProblem;
 
-    fn try_from(body: FileDetailBody) -> Result<Self, Self::Error> {
-        match body {
+    fn try_from(read: AgentFileRead) -> Result<Self, Self::Error> {
+        match read.detail {
             FileDetailBody::Erased(version) => Ok(Self::Erased(ErasedVersionResponse {
                 number: version.number,
                 tombstone: version.tombstone,
             })),
-            FileDetailBody::Live(detail) => Ok(Self::Live(Box::new((*detail).try_into()?))),
+            FileDetailBody::Live(detail) => Ok(Self::Live(Box::new(LiveFileDetailResponse {
+                file: detail.file.try_into()?,
+                space: detail.space.into(),
+                task: detail.task.map(Into::into),
+                attached_to: detail.attached_to,
+                versions: detail
+                    .versions
+                    .into_iter()
+                    .map(TryInto::try_into)
+                    .collect::<Result<_, _>>()?,
+                hidden_runs: read.hidden_runs,
+                text_cut: read.text_cut,
+            }))),
         }
     }
 }
@@ -231,7 +346,8 @@ pub(crate) async fn list<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("file" = String, Path, description = "The file's key or ID"),
+        ("file" = String, Path, description = "The file's key, ID, or task key and file name in one encoded segment"),
+        ("v" = Option<u64>, Query, description = "The version to read. Defaults to the latest version."),
     ),
     responses(
         (status = 200, body = FileDetailResponse),
@@ -244,17 +360,27 @@ pub(crate) async fn list<S: WebApiState>(
         (status = 409, description = "file.version_deleted", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; storage.keys_unavailable", body = ProblemDocument, content_type = "application/problem+json"),
     )
 )]
 pub(crate) async fn read<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<FilePath>,
+    ApiQuery(query): ApiQuery<FileReadQuery>,
 ) -> Result<Json<FileDetailResponse>, ApiProblem> {
     Ok(Json(
-        read_space_file(state.library(), &caller, &path.space, &path.file)
-            .await?
-            .try_into()?,
+        read_space_file(
+            state.library(),
+            state.file_streams(),
+            &caller,
+            FileAt {
+                space: &path.space,
+                file: &path.file,
+            },
+            query.version(),
+        )
+        .await?
+        .try_into()?,
     ))
 }

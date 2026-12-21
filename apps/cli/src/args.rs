@@ -84,12 +84,18 @@ pub(crate) enum AgentCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentFileCommand {
-    /// Download the current file into a directory.
+    /// Download a file into a directory.
     Download {
         #[arg(long, help = "Space containing the file")]
         space: Option<String>,
         #[arg(help = "File key, ID, text reference, address or short link")]
         file: String,
+        #[arg(
+            long,
+            value_name = "N",
+            help = "Version to download (defaults to the latest)"
+        )]
+        version: Option<u64>,
         #[arg(long, default_value = ".", help = "Existing destination directory")]
         to: PathBuf,
         #[arg(long, help = "Replace an existing file of the same name")]
