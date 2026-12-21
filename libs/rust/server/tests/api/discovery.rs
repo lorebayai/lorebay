@@ -1,5 +1,6 @@
 use lorebay_core::StorageOrigin;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -18,7 +19,8 @@ use lorebay_core::{
 use lorebay_server::{Capability, HostRoute, Listener, Server};
 use lorebay_types::{Secret, Surface, Unsupported};
 use sea_orm::prelude::DateTimeUtc;
-use sea_orm::{DatabaseExecutor, DatabaseTransaction};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -184,6 +186,68 @@ fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T>> {
 #[derive(Default)]
 pub(super) struct ShownLimits {
     pub(super) private_space_limit: Option<u64>,
+    pub(super) member_calls: Option<Arc<MemberCalls>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MemberCall {
+    Allow(String, String),
+    Policy {
+        reference: String,
+        space: String,
+        name: String,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct MemberCalls {
+    pub(super) calls: Mutex<Vec<MemberCall>>,
+    pub(super) deny: AtomicBool,
+    pub(super) stale_attempts: AtomicUsize,
+    pub(super) replacement: Mutex<Option<Uuid>>,
+}
+
+impl MemberCalls {
+    async fn allow(&self, tx: &DatabaseTransaction, ask: &WriteAsk<'_>) -> Result<()> {
+        let space = ask.space_id.context("AddMember names its space")?;
+        let person = match ask.subject {
+            Some(WriteSubject::Person(person)) => person,
+            Some(
+                WriteSubject::Account(_)
+                | WriteSubject::AddPerson(_)
+                | WriteSubject::PersonChange { .. }
+                | WriteSubject::SpaceRoleCap { .. }
+                | WriteSubject::SpaceVisibility(_)
+                | WriteSubject::Tenant(_),
+            )
+            | None => anyhow::bail!("AddMember must name the joining person"),
+        };
+        let allowed = MemberCall::Allow(space.to_owned(), person.to_owned());
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(allowed);
+        if self
+            .stale_attempts
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            let replacement = self
+                .replacement
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .context("replacement space")?;
+            tx.execute(
+                &Query::update()
+                    .table(Alias::new("space_slug"))
+                    .value(Alias::new("space_id"), replacement)
+                    .and_where(Expr::col(Alias::new("slug")).eq("team"))
+                    .to_owned(),
+            )
+            .await?;
+        }
+        Ok(())
+    }
 }
 
 impl Entitlements for ShownLimits {
@@ -193,6 +257,11 @@ impl Entitlements for ShownLimits {
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
+            if ask.operation == WriteOperation::AddMember
+                && let Some(calls) = &self.member_calls
+            {
+                calls.allow(transaction, ask).await?;
+            }
             if let Some(limit) = self.private_space_limit
                 && ask.subject == Some(WriteSubject::SpaceVisibility(SpaceVisibility::Private))
             {
@@ -214,10 +283,14 @@ impl Entitlements for ShownLimits {
     fn capabilities(&self) -> EntitlementsCapabilities {
         EntitlementsCapabilities {
             limits_shown: true,
-            operations: if self.private_space_limit.is_some() {
-                &[WriteOperation::ChangeSpace]
-            } else {
-                &[]
+            operations: match (
+                self.private_space_limit.is_some(),
+                self.member_calls.is_some(),
+            ) {
+                (true, true) => &[WriteOperation::ChangeSpace, WriteOperation::AddMember],
+                (true, false) => &[WriteOperation::ChangeSpace],
+                (false, true) => &[WriteOperation::AddMember],
+                (false, false) => &[],
             },
         }
     }

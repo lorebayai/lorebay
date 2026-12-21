@@ -15,21 +15,25 @@ use crate::domain::request_routing::{
 use crate::domain::space_state::space_hold_at;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::{
-    PersonalContextScope, delete_revision_private_rows, erase_personal_context,
-    has_revision_private_rows, role_in_space, stored_joining_role, stored_visibility, tenant_space,
+    PersonalContextScope, check_active_person, delete_revision_private_rows,
+    erase_personal_context, has_revision_private_rows, role_in_space, stored_joining_role,
+    stored_visibility, tenant_space,
 };
 use crate::entity::{member, space, space_person};
 use crate::operation::object_refs;
 use crate::repository::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
     MemberRepository, PersonRepository, PersonalContextRepository, SpaceRepository,
+    TenantRepository,
 };
 use crate::{
     AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallTarget, Caller,
-    CallerError, LibraryState, PageOptions, PageSizeError, SpaceAccessError, SpaceEntry,
-    SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility, TaskKeyword, Write, WriteOperation,
-    agent_work_reason, end_agent_work, end_sponsored_agent_work, lock_tenant_for_write, open_space,
-    person_name_search_key, require_live_tenant, resolve_space,
+    CallerError, LibraryState, OperationHandle, PageOptions, PageSizeError, Preview,
+    SpaceAccessError, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility,
+    TargetSpace, TaskKeyword, TenantError, TenantKind, Write, WriteAsk, WriteOperation,
+    WriteSubject, agent_work_reason, end_agent_work, end_sponsored_agent_work,
+    lock_tenant_for_write, open_space, person_name_search_key, require_live_tenant, resolve_space,
+    retry_stale_plan,
 };
 
 /// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
@@ -295,6 +299,7 @@ pub fn check_space_member_add_role(
     }
 }
 
+/// Adds a person, restarting the whole write if its admission facts change.
 pub async fn add_space_member(
     state: &LibraryState,
     caller: &Caller,
@@ -303,12 +308,86 @@ pub async fn add_space_member(
     role: impl Into<Option<SpaceRole>>,
 ) -> Result<MemberAddition, SpaceMemberError> {
     let role = role.into();
+    retry_stale_plan(
+        || {
+            state.run_write(async |write| {
+                add_space_member_in(write, caller, slug, (username, None), role)
+                    .await
+                    .map(|(addition, _)| addition)
+            })
+        },
+        |error| matches!(error, SpaceMemberError::Access(SpaceAccessError::StalePlan)),
+    )
+    .await
+}
+
+/// Asks about an eligible addition in a read snapshot, including without operation registration.
+pub async fn preview_add_member(
+    state: &LibraryState,
+    caller: &Caller,
+    reference: &str,
+    username: &str,
+    role: impl Into<Option<SpaceRole>>,
+) -> Result<Preview, SpaceMemberError> {
+    let role = role.into();
     state
-        .run_write(async |write| {
-            add_space_member_in(write, caller, slug, (username, None), role)
-                .await
-                .map(|(addition, _)| addition)
+        .run_read_after(
+            caller,
+            (WriteOperation::AddMember, CallTarget::Space(reference)),
+            async |handle| member_add_space(handle, caller, reference, role).await,
+            async |handle, space| {
+                let target =
+                    member_add_target(handle.transaction(), caller, space, (username, None))
+                        .await?;
+                if target.active().is_some() {
+                    return Ok(Preview::default());
+                }
+                Ok(state
+                    .preview_entitlements(
+                        handle.transaction(),
+                        &target.ask(caller, &target.person.id.to_string()),
+                    )
+                    .await?)
+            },
+        )
+        .await
+}
+
+/// Resolves a space and grantable role before the transport claims a write key.
+pub async fn resolve_add_member_space(
+    state: &LibraryState,
+    caller: &Caller,
+    reference: &str,
+    role: Option<SpaceRole>,
+) -> Result<Uuid, SpaceMemberError> {
+    state
+        .run_server_read(async |handle| {
+            Ok(member_add_space(handle, caller, reference, role).await?.id)
         })
+        .await
+}
+
+pub(crate) async fn authorize_add_member_repeat(
+    state: &LibraryState,
+    caller: &Caller,
+    (reference, pinned): (&str, Uuid),
+    role: Option<SpaceRole>,
+) -> Result<(), SpaceMemberError> {
+    state
+        .run_read_after(
+            caller,
+            (WriteOperation::AddMember, CallTarget::Space(reference)),
+            async |handle| {
+                let observed = member_add_space(handle, caller, reference, role)
+                    .await
+                    .map_err(stale_if_changed)?;
+                if observed.id != pinned {
+                    return Err(SpaceAccessError::StalePlan.into());
+                }
+                Ok(())
+            },
+            async |_, ()| Ok(()),
+        )
         .await
 }
 
@@ -319,49 +398,309 @@ pub async fn add_space_member_in(
     person: (&str, Option<Uuid>),
     role: impl Into<Option<SpaceRole>>,
 ) -> Result<(MemberAddition, Uuid), SpaceMemberError> {
-    caller.person()?;
-    let role = role.into();
-    write
-        .begin_operation(caller, WriteOperation::AddMember, CallTarget::Space(slug))
-        .await??;
-    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
-    // Removal locks the person before changing member rows, so locking the person first avoids deadlock.
-    let target = lock_member_person(write.transaction(), caller, person).await?;
-    let (authorized, _) = check_locked_space(write.transaction(), caller, slug).await?;
-    if let Some(role) = role {
-        check_space_member_add_role(authorized.role, role)?;
+    add_member_in(write, caller, (slug, None), person, role.into()).await
+}
+
+/// Adds a member to a space pinned by the transport before it claims a key.
+pub async fn add_space_member_at_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (reference, pinned): (&str, Uuid),
+    username: &str,
+    role: Option<SpaceRole>,
+) -> Result<(MemberAddition, Uuid), SpaceMemberError> {
+    add_member_in(
+        write,
+        caller,
+        (reference, Some(pinned)),
+        (username, None),
+        role,
+    )
+    .await
+}
+
+#[derive(PartialEq)]
+struct MemberAddSpace {
+    id: Uuid,
+    checked: TargetSpace,
+    slug: String,
+    visibility: Option<SpaceVisibility>,
+    caller_role: SpaceRole,
+    grant: SpaceRole,
+}
+
+#[derive(PartialEq)]
+struct MemberAddTarget {
+    space: MemberAddSpace,
+    person: space_person::Model,
+    membership: Option<member::Model>,
+}
+
+impl MemberAddTarget {
+    fn active(&self) -> Option<&member::Model> {
+        self.membership.as_ref().filter(|row| row.state == "active")
     }
-    let account = target.ok_or(SpaceMemberError::UserNotFound)?;
-    let space_id = require_stored_id(&authorized.space.id)?;
-    let (resolved, _) = tenant_space(write.transaction(), caller, slug).await?;
-    if resolved.id != space_id {
+
+    fn ask<'a>(&'a self, caller: &'a Caller, person_id: &'a str) -> WriteAsk<'a> {
+        WriteAsk {
+            operation: WriteOperation::AddMember,
+            caller: Some(caller),
+            space_id: Some(&self.space.checked.id),
+            subject: Some(WriteSubject::Person(person_id)),
+        }
+    }
+}
+
+async fn member_add_space(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &str,
+    role: Option<SpaceRole>,
+) -> Result<MemberAddSpace, SpaceMemberError> {
+    caller.person()?;
+    check_active_person(handle, caller).await?;
+    if reference.contains('\0') {
+        return Err(SpaceAccessError::NotFound.into());
+    }
+    let tx = handle.transaction();
+    let (space, slug) = tenant_space(tx, caller, reference).await?;
+    let id = space.id.to_string();
+    let caller_role = role_in_space(tx, caller, &id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    if space.state == "archived" {
+        return Err(SpaceAccessError::Archived { space: space.name }.into());
+    }
+    if let Some(hold) = space_hold_at(tx, &space).await? {
+        return Err(hold.refusal().into());
+    }
+    let grant = role.map_or_else(|| stored_joining_role(&space.joining_role), Ok)?;
+    check_space_member_add_role(caller_role, grant)?;
+    Ok(MemberAddSpace {
+        id: space.id,
+        checked: TargetSpace {
+            id,
+            name: space.name,
+        },
+        slug,
+        visibility: stored_visibility(space.visibility.as_deref())?,
+        caller_role,
+        grant,
+    })
+}
+
+async fn member_add_target(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space: MemberAddSpace,
+    (username, bound): (&str, Option<Uuid>),
+) -> Result<MemberAddTarget, SpaceMemberError> {
+    let people = PersonRepository::builder().connection(tx).build();
+    let target = if let Ok(id) = Uuid::parse_str(username) {
+        Some(
+            people
+                .by_id(&caller.tenant_id, &id.to_string())
+                .await?
+                .ok_or(SpaceAccessError::NotFound)?,
+        )
+    } else {
+        people
+            .active_by_username(&caller.tenant_id, username)
+            .await?
+    };
+    if caller.tenant_kind == TenantKind::Personal
+        && target
+            .as_ref()
+            .is_none_or(|person| person.id.to_string() != caller.person_id)
+    {
+        let tenant = TenantRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(&caller.tenant_id)
+            .await?
+            .ok_or(SpaceAccessError::NotFound)?;
+        return Err(
+            SpaceAccessError::from(TenantError::PersonalNamespace { name: tenant.name }).into(),
+        );
+    }
+    let person = target
+        .filter(|person| person.removed_at.is_none())
+        .ok_or(SpaceMemberError::UserNotFound)?;
+    if bound.is_some_and(|id| id != person.id) {
         return Err(SpaceAccessError::StalePlan.into());
     }
-    let space = open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
-    let role = role.map_or_else(|| stored_joining_role(&space.joining_role), Ok)?;
-    check_space_member_add_role(authorized.role, role)?;
-    let person_id = account.id;
-    let existing = MemberRepository::builder()
-        .connection(write.transaction())
+    let membership = MemberRepository::builder()
+        .connection(tx)
         .build()
-        .any_by_space_and_account(&authorized.space.id, &person_id.to_string())
+        .any_by_space_and_account(&space.checked.id, &person.id.to_string())
         .await?;
-    if let Some(existing) = existing.as_ref().filter(|row| row.state == "active") {
-        write.finish_without_record();
-        return existing_member(account, existing).map(|addition| (addition, person_id));
+    Ok(MemberAddTarget {
+        space,
+        person,
+        membership,
+    })
+}
+
+async fn add_member_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (reference, pinned): (&str, Option<Uuid>),
+    subject: (&str, Option<Uuid>),
+    role: Option<SpaceRole>,
+) -> Result<(MemberAddition, Uuid), SpaceMemberError> {
+    caller.person()?;
+    let tx = write.transaction();
+    let caller = admission_caller(write.state().read_caller(tx, caller).await)?;
+    let handle = OperationHandle::Read(tx);
+    let observed = member_add_space(handle, &caller, reference, role).await;
+    let space = if let Some(id) = pinned {
+        let space = observed.map_err(stale_if_changed)?;
+        if space.id != id {
+            return Err(SpaceAccessError::StalePlan.into());
+        }
+        space
+    } else {
+        observed?
+    };
+    write
+        .begin_add_member(&caller, reference, &space.checked)
+        .await??;
+    write.check_space(&space.checked.id)?;
+    let tx = write.transaction();
+    let plan = member_add_target(tx, &caller, space, subject).await?;
+    let refreshed = admission_caller(write.state().refresh_caller(tx, &caller).await)
+        .map_err(stale_if_changed)?;
+    check_admission_caller(&caller, &refreshed)?;
+    lock_tenant_for_write(tx, &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)
+        .map_err(SpaceMemberError::from)
+        .map_err(stale_if_changed)?;
+    recheck_member_add(tx, &caller, (reference, role), subject, &plan).await?;
+    if plan.active().is_none() {
+        let id = plan.person.id.to_string();
+        let ask = plan.ask(&caller, &id);
+        write
+            .allow_write(&caller, ask.operation, ask.space_id, ask.subject)
+            .await??;
     }
-    let tenant_id = require_stored_id(&caller.tenant_id)?;
-    let roles = PersonMemberRoles::of(&account, role)?;
-    save_person_member(write, existing, (tenant_id, space_id, person_id), roles).await?;
+    let tx = write.transaction();
+    let person_id = plan.person.id;
+    lock_member_person(tx, &caller, (subject.0, Some(person_id)))
+        .await?
+        .ok_or(SpaceAccessError::StalePlan)?;
+    MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_space(&plan.space.checked.id)
+        .await?;
+    let refreshed =
+        admission_caller(write.state().read_caller(tx, &caller).await).map_err(stale_if_changed)?;
+    check_admission_caller(&caller, &refreshed)?;
+    recheck_member_add(tx, &caller, (reference, role), subject, &plan).await?;
+    finish_member_add(write, &caller, plan).await
+}
+
+fn admission_caller(result: anyhow::Result<Option<Caller>>) -> Result<Caller, SpaceMemberError> {
+    let caller = result.map_err(|error| match error.downcast::<CallerError>() {
+        Ok(error) => SpaceMemberError::from(error),
+        Err(error) => match error.downcast::<TenantError>() {
+            Ok(error) => SpaceAccessError::from(error).into(),
+            Err(error) => error.into(),
+        },
+    })?;
+    caller.ok_or_else(|| SpaceAccessError::NotFound.into())
+}
+
+fn check_admission_caller(expected: &Caller, refreshed: &Caller) -> Result<(), SpaceAccessError> {
+    if expected != refreshed {
+        return Err(SpaceAccessError::StalePlan);
+    }
+    Ok(())
+}
+
+fn stale_if_changed(error: SpaceMemberError) -> SpaceMemberError {
+    match error {
+        SpaceMemberError::NotFound
+        | SpaceMemberError::UserNotFound
+        | SpaceMemberError::Caller(CallerError::AccountDeleted)
+        | SpaceMemberError::Access(
+            SpaceAccessError::NotFound
+            | SpaceAccessError::Archived { .. }
+            | SpaceAccessError::Held { .. }
+            | SpaceAccessError::PermissionRequired
+            | SpaceAccessError::Tenant(TenantError::NotFound | TenantError::PersonalNamespace { .. }),
+        ) => SpaceAccessError::StalePlan.into(),
+        error => error,
+    }
+}
+
+async fn recheck_member_add(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (reference, role): (&str, Option<SpaceRole>),
+    subject: (&str, Option<Uuid>),
+    plan: &MemberAddTarget,
+) -> Result<(), SpaceMemberError> {
+    let space = member_add_space(OperationHandle::Read(tx), caller, reference, role)
+        .await
+        .map_err(stale_if_changed)?;
+    if plan.space != space {
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    let current = member_add_target(tx, caller, space, subject)
+        .await
+        .map_err(stale_if_changed)?;
+    if *plan != current {
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    Ok(())
+}
+
+async fn finish_member_add(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    plan: MemberAddTarget,
+) -> Result<(MemberAddition, Uuid), SpaceMemberError> {
+    let person_id = plan.person.id;
+    let id = plan.space.id;
+    let reference = SpaceReference {
+        id: plan.space.checked.id,
+    };
+    let authorized = check_role(write.transaction(), caller, reference, MANAGE_ROLES)
+        .await
+        .map_err(SpaceMemberError::from)
+        .map_err(stale_if_changed)?;
+    if authorized.role != plan.space.caller_role {
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    let space = open_space(write, id, SpaceEntry::Target(authorized.role))
+        .await
+        .map_err(SpaceMemberError::from)
+        .map_err(stale_if_changed)?;
+    if let Some(existing) = plan.membership.as_ref().filter(|row| row.state == "active") {
+        write.finish_without_record();
+        return existing_member(plan.person, existing).map(|addition| (addition, person_id));
+    }
+    let role = plan.space.grant;
+    let roles = PersonMemberRoles::of(&plan.person, role)?;
+    save_person_member(
+        write,
+        plan.membership,
+        (space.tenant_id, id, person_id),
+        roles,
+    )
+    .await?;
     write.record(
         WriteOperation::AddMember,
         &caller.tenant_id,
-        vec![object_refs("person", person_id, Some(space_id))],
+        vec![object_refs("person", person_id, Some(id))],
     );
     Ok((
-        member_addition(person_member(account, role, roles.through_reach()), true),
+        member_addition(
+            person_member(plan.person, role, roles.through_reach()),
+            true,
+        ),
         person_id,
     ))
 }

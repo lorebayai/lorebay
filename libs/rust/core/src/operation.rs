@@ -664,6 +664,27 @@ impl LibraryState {
             .await
     }
 
+    /// Checks the caller policy for a person addition in the supplied read snapshot.
+    pub async fn check_person_add_policy(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+        origin: PersonAddVia,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        self.allow_call(
+            transaction,
+            &CallContext {
+                caller,
+                operation: CallOperation::Write(WriteOperation::AddPerson),
+                target: CallTarget::None,
+                space: None,
+                person_add: Some(origin),
+                new_agent: false,
+            },
+        )
+        .await
+    }
+
     pub(crate) async fn relay_sign_in(
         &self,
         transaction: &DatabaseTransaction,
@@ -1608,63 +1629,90 @@ impl<'a> Write<'a> {
         target: CallTarget<'_>,
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        let person_add = match subject {
-            Some(WriteSubject::AddPerson(offer)) => Some(offer.via),
-            _ => (operation == WriteOperation::AddPerson).then_some(PersonAddVia::Caller),
-        };
+        self.begin_operation_with_space(caller, operation, (target, None), subject)
+            .await
+    }
+
+    pub(crate) async fn begin_add_member(
+        &mut self,
+        caller: &Caller,
+        reference: &str,
+        checked: &TargetSpace,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        self.begin_operation_with_space(
+            caller,
+            WriteOperation::AddMember,
+            (CallTarget::Space(reference), Some(checked)),
+            None,
+        )
+        .await
+    }
+
+    async fn begin_operation_with_space(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        (target, checked): (CallTarget<'_>, Option<&TargetSpace>),
+        subject: Option<WriteSubject<'_>>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        let person_add = person_add_origin(operation, subject);
         let asked = self.caller_policy_asked.take();
         let removal_allowed = self.take_person_removal_approval(caller, operation, target, subject);
         self.begin(Some(caller))?;
         self.task_operation = Some(operation);
         self.current_operation = Some(operation);
         self.task_time = OnceLock::new();
-        let space = self.plan_space(caller, target).await?;
+        let planned = if let Some(checked) = checked {
+            self.planned_space = Some(Some(require_stored_id(&checked.id)?));
+            None
+        } else {
+            self.plan_space(caller, target).await?
+        };
+        let space = checked.or(planned.as_ref());
         let matches_asked = target == CallTarget::None
             && asked.is_some_and(|asked| {
                 asked.caller == *caller
                     && asked.operation == operation
                     && asked.person_add == person_add
             });
-        let matches_first = self.first_authorized_caller.as_ref() == Some(caller)
+        let first = self.first_authorized_caller.as_ref() == Some(caller)
             && self.created_tenants.contains(&caller.tenant_id);
-        if !matches_asked && !matches_first {
-            let call = CallContext {
-                caller,
-                operation: CallOperation::Write(operation),
-                target,
-                space: space.as_ref(),
-                person_add,
-                new_agent: false,
-            };
-            if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
-                return Ok(Err(refused));
-            }
-        }
-        let entitled = if matches!(
-            operation,
-            WriteOperation::ChangeSpace | WriteOperation::RestoreSpace
-        ) || removal_allowed
-        {
-            // Space changes and restores ask after Core checks access and state.
-            Ok(())
-        } else {
-            self.allow_write(
-                caller,
-                operation,
-                space.as_ref().map(|space| space.id.as_str()),
-                subject,
-            )
-            .await?
+        let call = CallContext {
+            caller,
+            operation: CallOperation::Write(operation),
+            target,
+            space,
+            person_add,
+            new_agent: false,
         };
-        if entitled.is_ok()
-            && let Err(refused) = self.charge_operation(caller, operation).await?
+        if !(matches_asked || first)
+            && let Err(refused) = self.state.allow_call(self.transaction, &call).await?
         {
             return Ok(Err(refused));
         }
-        if self.operations == 1 && entitled.is_ok() {
+        let defer_allowance = matches!(
+            operation,
+            WriteOperation::AddMember | WriteOperation::ChangeSpace | WriteOperation::RestoreSpace
+        ) || removal_allowed;
+        if !defer_allowance
+            && let Err(refused) = self
+                .allow_write(
+                    caller,
+                    operation,
+                    space.map(|space| space.id.as_str()),
+                    subject,
+                )
+                .await?
+        {
+            return Ok(Err(refused));
+        }
+        if let Err(refused) = self.charge_operation(caller, operation).await? {
+            return Ok(Err(refused));
+        }
+        if self.operations == 1 {
             self.first_authorized_caller = Some(caller.clone());
         }
-        Ok(entitled)
+        Ok(Ok(()))
     }
 
     /// Starts a space-creation write on behalf of an already verified named agent.
@@ -1861,12 +1909,21 @@ impl<'a> Write<'a> {
         subject: Option<WriteSubject<'_>>,
     ) -> bool {
         let removal = self.person_removal_allowed.take();
+        let person = match subject {
+            Some(WriteSubject::Person(person)) => Some(person),
+            Some(
+                WriteSubject::Account(_)
+                | WriteSubject::AddPerson(_)
+                | WriteSubject::PersonChange { .. }
+                | WriteSubject::SpaceRoleCap { .. }
+                | WriteSubject::SpaceVisibility(_)
+                | WriteSubject::Tenant(_),
+            )
+            | None => None,
+        };
         operation == WriteOperation::RemovePerson
             && target == CallTarget::None
-            && removal.is_some_and(|(who, id)| {
-                who == *caller
-                    && matches!(subject, Some(WriteSubject::Person(person)) if person == id)
-            })
+            && removal.is_some_and(|(who, id)| who == *caller && person == Some(id.as_str()))
     }
 
     /// Checks removal Entitlements before credential changes, with caller policy already allowed.
@@ -2769,6 +2826,24 @@ fn allowed(allowance: Allowance) -> Result<(), CallerError> {
         Allowance::Allowed => Ok(()),
         Allowance::Hold(_) => Err(CallerError::AgentRequired),
         Allowance::Refused(refusal) => Err(CallerError::Refused(refusal)),
+    }
+}
+
+fn person_add_origin(
+    operation: WriteOperation,
+    subject: Option<WriteSubject<'_>>,
+) -> Option<PersonAddVia> {
+    match subject {
+        Some(WriteSubject::AddPerson(offer)) => Some(offer.via),
+        Some(
+            WriteSubject::Account(_)
+            | WriteSubject::Person(_)
+            | WriteSubject::PersonChange { .. }
+            | WriteSubject::SpaceRoleCap { .. }
+            | WriteSubject::SpaceVisibility(_)
+            | WriteSubject::Tenant(_),
+        )
+        | None => (operation == WriteOperation::AddPerson).then_some(PersonAddVia::Caller),
     }
 }
 

@@ -292,7 +292,7 @@ impl From<TenantError> for ApiProblem {
 impl From<SpaceAccessError> for ApiProblem {
     fn from(error: SpaceAccessError) -> Self {
         if let Some(problem) = error.problem() {
-            return problem.into();
+            return Self(problem.into(), matches!(error, SpaceAccessError::StalePlan));
         }
         match error {
             SpaceAccessError::Tenant(error) => error.into(),

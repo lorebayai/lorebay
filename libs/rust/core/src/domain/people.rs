@@ -768,11 +768,19 @@ async fn add_person_with_subject(
     caller.person()?;
     write.check_tenant(&caller.tenant_id)?;
     let setup_link = match subject {
-        Some(WriteSubject::AddPerson(PersonAddOffer {
-            via: PersonAddVia::SetupLink { id, .. },
-            ..
-        })) => Some(id),
-        _ => None,
+        Some(WriteSubject::AddPerson(offer)) => match offer.via {
+            PersonAddVia::SetupLink { id, .. } => Some(id),
+            PersonAddVia::Caller | PersonAddVia::Server => None,
+        },
+        Some(
+            WriteSubject::Account(_)
+            | WriteSubject::Person(_)
+            | WriteSubject::PersonChange { .. }
+            | WriteSubject::SpaceRoleCap { .. }
+            | WriteSubject::SpaceVisibility(_)
+            | WriteSubject::Tenant(_),
+        )
+        | None => None,
     };
     let target = PersonAddTarget::builder()
         .tenant(caller.tenant_id.as_str())

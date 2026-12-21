@@ -48,8 +48,20 @@ impl Entitlements for DaemonEntitlements {
     ) -> BoxFuture<'a, Result<Preview>> {
         Box::pin(async move {
             let mut preview = self.0.preview(connection, ask).await?;
-            if let (WriteOperation::RemovePerson, Some(WriteSubject::Person(id)), Some(caller)) =
-                (ask.operation, ask.subject, ask.caller)
+            let person = match ask.subject {
+                Some(WriteSubject::Person(id)) => Some(id),
+                Some(
+                    WriteSubject::Account(_)
+                    | WriteSubject::AddPerson(_)
+                    | WriteSubject::PersonChange { .. }
+                    | WriteSubject::SpaceRoleCap { .. }
+                    | WriteSubject::SpaceVisibility(_)
+                    | WriteSubject::Tenant(_),
+                )
+                | None => None,
+            };
+            if let (WriteOperation::RemovePerson, Some(id), Some(caller)) =
+                (ask.operation, person, ask.caller)
             {
                 let connection = match connection {
                     DatabaseExecutor::Connection(connection) => {

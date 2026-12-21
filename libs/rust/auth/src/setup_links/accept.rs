@@ -4,8 +4,8 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CallerError, Person, PersonAddOffer, PersonAddVia, PersonDetails,
-    PersonError, TenantError, TenantKind, Write, WriteOutcome, lock_tenant_for_person_change,
-    person_by_id, resolve_tenant_slug,
+    PersonError, Preview, TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteOutcome,
+    WriteSubject, lock_tenant_for_person_change, person_by_id, resolve_tenant_slug,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -58,6 +58,57 @@ pub struct SetupLinkAccepted {
     pub joined: SetupLinkJoined,
     pub org: String,
     pub role: Option<String>,
+}
+
+/// Previews the verified setup offer in the supplied read snapshot.
+/// An active member needs no allowance. The caller owns the transaction.
+pub async fn preview_add_person(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    request: &SetupLinkAcceptance,
+) -> Result<Preview, SetupLinkError> {
+    let context = read_context_in(state, tx, request).await?;
+    state
+        .library
+        .check_person_add_policy(tx, &context.caller, context.origin)
+        .await??;
+    let account = AccountRepository { connection: tx }
+        .by_id(request.account_id)
+        .await?;
+    check_account_deletion(tx, request.account_id).await?;
+    let account = account.ok_or(SetupLinkError::NotFound)?;
+    let link = SetupLinkRepository { connection: tx }
+        .by_id(request.link)
+        .await?
+        .filter(|link| link.tenant_id == request.tenant_id)
+        .ok_or(SetupLinkError::NotFound)?;
+    let proof = acceptance_proof(
+        tx,
+        state,
+        &link,
+        (request.code.as_ref(), ProofAccess::Read),
+        &account,
+    )
+    .await?;
+    check_offer(
+        &link,
+        request.revision,
+        proof.as_ref(),
+        DateTime::<Utc>::from(state.clock.now()),
+    )?;
+    if let Some(link) = account_link(tx, request.account_id, request.tenant_id).await? {
+        let person = existing_person(tx, &context, &link).await?;
+        if person.removed_at.is_none() {
+            return Ok(Preview::default());
+        }
+    }
+    let ask = WriteAsk {
+        operation: WriteOperation::AddPerson,
+        caller: Some(&context.caller),
+        space_id: None,
+        subject: Some(WriteSubject::AddPerson(verified_offer(&context, &link)?)),
+    };
+    Ok(state.library.preview_entitlements(tx, &ask).await?)
 }
 
 impl SetupLinkJoined {
@@ -271,9 +322,16 @@ async fn apply_acceptance(
         .await
         .map_err(tenant_error)?;
     let link = lock_setup_link(write.transaction(), context.tenant_id, acceptance.link).await?;
-    let confirm = acceptance_proof(write.transaction(), state, &link, acceptance, &account).await?;
+    let confirm = acceptance_proof(
+        write.transaction(),
+        state,
+        &link,
+        (acceptance.code.as_ref(), ProofAccess::Lock),
+        &account,
+    )
+    .await?;
     let now = DateTime::<Utc>::from(state.clock.now());
-    check_offer(&link, acceptance, confirm.as_ref(), now)?;
+    check_offer(&link, acceptance.revision, confirm.as_ref(), now)?;
     let (joined, role) = join_person(write, context, account, &link).await?;
     use_link(write.transaction(), link, now).await?;
     if let Some(confirm) = confirm {
@@ -354,17 +412,22 @@ async fn lock_setup_link(
     .ok_or(SetupLinkError::NotFound)
 }
 
+enum ProofAccess {
+    Lock,
+    Read,
+}
+
 async fn acceptance_proof(
     tx: &DatabaseTransaction,
     state: &AuthState,
     link: &setup_link::Model,
-    acceptance: &Acceptance,
+    (code, access): (Option<&Secret<String>>, ProofAccess),
     account: &account::Model,
 ) -> Result<Option<setup_link_confirm::Model>, SetupLinkError> {
     if link.signed_up_account_id.is_some_and(|id| id != account.id) {
         return Err(SetupLinkError::NotFound);
     }
-    let original_code = acceptance.code.as_ref().is_some_and(|code| {
+    let original_code = code.is_some_and(|code| {
         let hash = state
             .identity
             .hash_key
@@ -372,28 +435,38 @@ async fn acceptance_proof(
         verify_slices_are_equal(hash.as_bytes(), link.code_hash.as_bytes()).is_ok()
     });
     let original_offer = if link.email_key.is_some() {
-        (acceptance.code.is_none() || original_code)
-            && super::read::matches_address(state, link, account)
+        (code.is_none() || original_code) && super::read::matches_address(state, link, account)
     } else {
         original_code
     };
     if original_offer {
         return Ok(None);
     }
-    let code = acceptance.code.as_ref().ok_or(SetupLinkError::NotFound)?;
+    let code = code.ok_or(SetupLinkError::NotFound)?;
     let hash = sha256_hex(code.expose());
     let confirms = SetupLinkConfirmRepository { connection: tx };
-    let confirm = confirms
-        .lock_for_acceptance(link.tenant_id, link.id, account.id, &hash)
-        .await?
-        .filter(|row| verify_slices_are_equal(hash.as_bytes(), row.code_hash.as_bytes()).is_ok())
-        .ok_or(SetupLinkError::NotFound)?;
+    let confirm = match access {
+        ProofAccess::Lock => {
+            confirms
+                .lock_for_acceptance(link.tenant_id, link.id, account.id, &hash)
+                .await?
+        }
+        ProofAccess::Read => confirms
+            .by_code_hash(account.id, &hash)
+            .await?
+            .map(|(confirm, _)| confirm)
+            .filter(|confirm| {
+                confirm.tenant_id == link.tenant_id && confirm.setup_link_id == link.id
+            }),
+    }
+    .filter(|row| verify_slices_are_equal(hash.as_bytes(), row.code_hash.as_bytes()).is_ok())
+    .ok_or(SetupLinkError::NotFound)?;
     Ok(Some(confirm))
 }
 
 fn check_offer(
     link: &setup_link::Model,
-    acceptance: &Acceptance,
+    revision: i32,
     confirm: Option<&setup_link_confirm::Model>,
     now: DateTime<Utc>,
 ) -> Result<(), SetupLinkError> {
@@ -404,10 +477,10 @@ fn check_offer(
     } else if link.used_at.is_some() || link.expires_at <= now {
         return Err(SetupLinkError::Ended);
     }
-    if acceptance.revision < link.revision {
+    if revision < link.revision {
         return Err(SetupLinkError::Changed);
     }
-    if acceptance.revision > link.revision {
+    if revision > link.revision {
         return Err(SetupLinkError::NotFound);
     }
     Ok(())
@@ -437,22 +510,8 @@ async fn join_person(
     }
     .lock_no_key_update(account.id, context.tenant_id)
     .await?;
-    // The caller policy ruled on this person before the locks.
-    if existing
-        .as_ref()
-        .is_some_and(|link| link.person_id != person_id)
-    {
-        return Err(SetupLinkError::Changed);
-    }
     let name = if let Some(existing) = &existing {
-        let person = person_by_id(
-            write.transaction(),
-            &context.caller.tenant_id,
-            context.caller.person_id(),
-        )
-        .await
-        .map_err(tenant_error)?
-        .ok_or_else(|| anyhow!("missing linked org person"))?;
+        let person = existing_person(write.transaction(), context, existing).await?;
         if person.removed_at.is_none() {
             return Ok((SetupLinkJoined::AlreadyIn(person), existing.role.clone()));
         }
@@ -461,18 +520,15 @@ async fn join_person(
         account.name
     };
     let username = read_personal_slug(write.transaction(), account.namespace_tenant_id).await?;
-    let role = OrgRole::parse(&link.role).ok_or_else(|| anyhow!("invalid setup-link role"))?;
+    let offer = verified_offer(context, link)?;
+    let role = offer.role;
     let join = OrgJoin::builder()
         .account_id(account.id)
         .tenant_id(context.caller.tenant_id.as_str())
         .person_id(person_id)
         .details(PersonDetails::new(username, name)?)
         .new_link_role(role)
-        .setup_offer(Some(PersonAddOffer {
-            account: account.id,
-            role,
-            via: context.origin,
-        }))
+        .setup_offer(Some(offer))
         .caller(Some(&context.caller))
         .has_link(existing.is_some())
         .build();
@@ -490,6 +546,32 @@ async fn join_person(
         SetupLinkJoined::Added(person),
         Some(role.as_str().to_owned()),
     ))
+}
+
+async fn existing_person(
+    tx: &DatabaseTransaction,
+    context: &AcceptanceContext,
+    link: &account_person::Model,
+) -> Result<Person, SetupLinkError> {
+    // The caller policy ruled on this person before the account link was locked.
+    if link.person_id.to_string() != context.caller.person_id {
+        return Err(SetupLinkError::Changed);
+    }
+    person_by_id(tx, &context.caller.tenant_id, context.caller.person_id())
+        .await
+        .map_err(tenant_error)?
+        .ok_or_else(|| anyhow!("missing linked org person").into())
+}
+
+fn verified_offer(
+    context: &AcceptanceContext,
+    link: &setup_link::Model,
+) -> Result<PersonAddOffer, SetupLinkError> {
+    Ok(PersonAddOffer {
+        account: context.account_id,
+        role: OrgRole::parse(&link.role).ok_or_else(|| anyhow!("invalid setup-link role"))?,
+        via: context.origin,
+    })
 }
 
 async fn use_link(

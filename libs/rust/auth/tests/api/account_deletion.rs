@@ -2313,18 +2313,33 @@ impl PeopleEntitlements {
         connection: &C,
         ask: &WriteAsk<'_>,
     ) -> Result<Option<Refusal>> {
-        let (person, role) = match (ask.operation, ask.subject) {
-            (WriteOperation::RemovePerson, Some(WriteSubject::Person(person))) => {
+        if !matches!(
+            ask.operation,
+            WriteOperation::RemovePerson | WriteOperation::ChangePerson
+        ) {
+            return Ok(None);
+        }
+        let (person, role) = match ask.subject {
+            Some(WriteSubject::Person(person)) if ask.operation == WriteOperation::RemovePerson => {
                 (person, RoleChange::Unchanged)
             }
-            (
-                WriteOperation::ChangePerson,
-                Some(WriteSubject::PersonChange { person_id, role }),
-            ) => (person_id, role),
-            (WriteOperation::RemovePerson | WriteOperation::ChangePerson, _) => {
+            Some(WriteSubject::PersonChange { person_id, role })
+                if ask.operation == WriteOperation::ChangePerson =>
+            {
+                (person_id, role)
+            }
+            Some(
+                WriteSubject::Account(_)
+                | WriteSubject::AddPerson(_)
+                | WriteSubject::Person(_)
+                | WriteSubject::PersonChange { .. }
+                | WriteSubject::SpaceRoleCap { .. }
+                | WriteSubject::SpaceVisibility(_)
+                | WriteSubject::Tenant(_),
+            )
+            | None => {
                 anyhow::bail!("people write must name its person and delta")
             }
-            _ => return Ok(None),
         };
         let caller = ask.caller.context("people caller")?;
         let stored = org_role_in(connection, &caller.tenant_id, person).await?;
