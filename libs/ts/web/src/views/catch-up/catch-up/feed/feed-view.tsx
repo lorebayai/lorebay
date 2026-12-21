@@ -287,15 +287,11 @@ export function FeedView(props: FeedViewProps) {
     );
   }
 
-  const { days, scope, selected, filter } = props;
-  // On a phone the list ends at "You’re caught up".
-  const { earlierDays, earlier } = props.phone
-    ? { earlierDays: [], earlier: undefined }
-    : props;
+  const { days, earlierDays, earlier, scope, selected, filter } = props;
   const hasCards =
     days.some(({ cards }) => cards.length > 0) ||
     earlierDays.some(({ cards }) => cards.length > 0);
-  const rail = hasCards && !selected ? props.spaces : undefined;
+  const rail = !props.phone && hasCards && !selected ? props.spaces : undefined;
   const muted = isReleased("mutes", navigation.released)
     ? props.muted
     : undefined;

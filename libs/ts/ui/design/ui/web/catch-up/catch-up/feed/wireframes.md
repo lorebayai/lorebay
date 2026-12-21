@@ -41,7 +41,7 @@ Stories in Storybook
 Earlier stays in one place under the cards. While a batch loads, it says so.
 A batch that fails leaves the cards as they are, with Try again and what
 failed under it. After the last batch, "End of list." takes its place. On a
-phone the list ends at "You're caught up", with no Earlier.
+phone, Earlier opens the seen cards in the same column as the unseen cards.
 
 Stories in Storybook
 
