@@ -2,13 +2,135 @@ use super::helpers::*;
 use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
     REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
-    call_error, create_space, list_page, login, namespace_space_path, request, two_people,
+    call_error, create_space, list_page, login, namespace_path, namespace_space_path, request,
+    two_people,
 };
 use crate::tasks::helpers as tasks;
+use chrono::DateTime;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use std::{iter::once, time::Duration};
+use tokio::time::{sleep, timeout};
 
 const WORDS: &str = "Please decline this change; we no longer need it.";
+
+async fn historical_decline_subject(server: &Server, sam: &Value) -> (Value, Value) {
+    create_space(server, sam, "Team").await;
+    let harbor = authorize_for(server, sam, "Harbor").await;
+    let juno = authorize_claude_agent(server, sam, "Juno").await;
+    call(
+        server,
+        &harbor,
+        "list_arrivals",
+        json!({"session_id":"sess-h"}),
+    )
+    .await;
+    let mut input = creation("Historical guide");
+    input["rationale"] = json!("Improve the guide");
+    let pending = submit(server, &harbor, input).await;
+    let declined = relay(server, sam, &juno, &pending).await;
+    body(
+        take_back(server, sam, &declined, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    (harbor, pending)
+}
+
+#[tokio::test]
+async fn asking_agent_hears_original_decline_after_not_me() {
+    let server = two_people().await;
+    let sam = server.tokens().await;
+    let (harbor, pending) = historical_decline_subject(&server, &sam).await;
+    let first = call(
+        &server,
+        &harbor,
+        "list_arrivals",
+        json!({"session_id":"sess-h"}),
+    )
+    .await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    let item = &first["items"][0];
+    let hhmm = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
+        .unwrap()
+        .format("%H:%M");
+    assert_eq!(item["kind"], "answer");
+    assert_eq!(item["key"], pending["key"]);
+    assert_eq!(
+        item["words"],
+        format!(
+            "{} declined by alice at {hhmm}",
+            pending["key"].as_str().unwrap()
+        )
+    );
+    reject(&server, &sam, pending["key"].as_str().unwrap()).await;
+    let second = call(
+        &server,
+        &harbor,
+        "list_arrivals",
+        json!({"session_id":"sess-h","seen":item["id"]}),
+    )
+    .await;
+    assert_eq!(second["items"].as_array().unwrap().len(), 1);
+    let next = &second["items"][0];
+    let hhmm = DateTime::parse_from_rfc3339(next["at"].as_str().unwrap())
+        .unwrap()
+        .format("%H:%M");
+    assert_ne!(next["id"], item["id"]);
+    assert_eq!(
+        next["words"],
+        format!(
+            "{} declined by alice at {hhmm}: 'Superseded'",
+            pending["key"].as_str().unwrap()
+        )
+    );
+}
+
+#[tokio::test]
+async fn feed_answer_lines_keep_their_own_decisions_after_not_me() {
+    let server = Server::configured(|s| s["release"]["activity"] = json!(true)).await;
+    let sam = server.tokens().await;
+    let (_, pending) = historical_decline_subject(&server, &sam).await;
+    approve(&server, &sam, pending["key"].as_str().unwrap()).await;
+    let mut last_feed = Value::Null;
+    let result = timeout(Duration::from_secs(10), async {
+        loop {
+            let feed = list_page(
+                &server,
+                &sam,
+                &namespace_path("/feed"),
+                &[("space", "team")],
+            )
+            .await;
+            let answers: Vec<_> = feed["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|card| card["lines"].as_array().unwrap())
+                .flat_map(|line| once(line).chain(line["folded"].as_array().into_iter().flatten()))
+                .filter(|line| {
+                    line["kind"] == "answer" && line["records"][0]["id"] == pending["id"]
+                })
+                .map(|line| line["text"].clone())
+                .collect();
+            last_feed = feed;
+            if answers.len() == 2 {
+                break answers;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(
+        result.is_ok(),
+        "Activity did not index both answers: {last_feed}"
+    );
+    let lines = result.unwrap();
+    assert_eq!(
+        lines,
+        vec![json!("answer: Approved"), json!("answer: Declined")]
+    );
+}
 
 async fn setup_relay() -> (Server, Value, Value, Value) {
     let server = two_people().await;

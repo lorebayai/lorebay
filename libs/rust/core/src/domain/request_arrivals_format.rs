@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::entity::{
     agent_arrival, space_knowledge_proposal, space_person_request, space_request_assignment,
-    space_task,
+    space_request_relay, space_task,
 };
 use crate::{RequestAudience, ServerWordsInput};
 
@@ -27,6 +27,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
     pub words_input: &'a ServerWordsInput,
     pub audience: RequestAudience,
 }
@@ -295,10 +296,31 @@ fn knowledge_answer_words(
     label: &str,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
-    let proposal = lookups.proposals.get(&request.id).and_then(|list| {
-        row.source_id
-            .and_then(|decision| list.iter().find(|item| item.decision_id == Some(decision)))
-            .or_else(|| list.iter().find(|item| item.status != "pending"))
+    let exact = row.source_id.and_then(|id| {
+        lookups.proposals.get(&request.id).and_then(|list| {
+            list.iter()
+                .find(|proposal| proposal.decision_id == Some(id))
+        })
+    });
+    if exact.is_none()
+        && let Some(relay) = row
+            .source_id
+            .and_then(|id| lookups.relays.get(&id))
+            .filter(|relay| {
+                relay.tenant_id == request.tenant_id
+                    && relay.request_id == request.id
+                    && relay.operation == "decline_knowledge"
+            })
+    {
+        let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
+        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
+        return format!("{label} declined by {decider} at {hhmm}");
+    }
+    let proposal = exact.or_else(|| {
+        lookups
+            .proposals
+            .get(&request.id)
+            .and_then(|list| list.iter().find(|proposal| proposal.status != "pending"))
     });
     let approved = proposal.is_none_or(|item| item.status == "approved");
     let decider_id = proposal

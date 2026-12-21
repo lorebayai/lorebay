@@ -1,5 +1,10 @@
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
+    AgentDepartureInput, AgentMembershipEffect, CallTarget, DecisionTarget, NewSpace, NotMeRead,
+    NotMeRequestInput, PersonRequest, PersonRequestTarget, WriteOperation, add_space_member,
+    end_agent_work, not_me_request, read_not_me_states, remove_agent, submit_person_requests,
+};
+use lorebay_core::{
     Caller, CreatedTask, DeclineReason, DisplayNameChange, KnowledgeChanges, KnowledgeTarget,
     KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, PersonGrantChanges,
     PersonRequestContent, PersonRequestError, PersonRequestFilters, PersonRequestRejection,
@@ -10,9 +15,9 @@ use lorebay_core::{
     read_person_request_by_proposal_id, reject_person_request, remove_person, remove_space_member,
     revise_person_request, submit_person_request,
 };
-use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockBehavior, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
-use tokio::{task::JoinHandle, time::timeout};
+use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
@@ -1383,4 +1388,539 @@ async fn assert_cross_duplicate_outcome(fixture: &Fixture, sub: &DuplicateRaceSu
             Some(expected_dup.as_str())
         );
     }
+}
+
+#[tokio::test]
+async fn agent_relay_and_not_me_take_member_rows_in_id_order() {
+    let mut conflicts = Vec::new();
+    for taking_back in [false, true] {
+        with_postgres(async |fixture| {
+            let (request, decision) = member_order_subject(fixture, taking_back).await;
+            let held = fixture.database.begin().await.unwrap();
+            hold_relay_sponsor(&held, fixture, &request).await;
+            let (send, mut pids) = mpsc::unbounded_channel();
+            let (state, agent) = super::relays::relay_state(
+                fixture,
+                Gates {
+                    report_pid: Some(send),
+                    ..Gates::default()
+                },
+            );
+            let request_id = request.details.id.clone();
+            let writing = tokio::spawn(async move {
+                relay_race_write(&state, &agent, &request_id, decision).await
+            });
+            fixture.wait_for_lock(next_pid(&mut pids).await).await;
+            let probe = fixture.database.begin().await.unwrap();
+            let available = probe_relay_member(&probe, fixture, &request).await;
+            probe.rollback().await.unwrap();
+            held.rollback().await.unwrap();
+            timeout(TIMEOUT, writing).await.unwrap().unwrap().unwrap();
+            if !matches!(available, Ok(Some(_))) {
+                conflicts.push(format!("taking_back={taking_back}: {available:?}"));
+            }
+        })
+        .await;
+    }
+    assert!(
+        conflicts.is_empty(),
+        "agent member must remain unlocked before the sponsor: {conflicts:?}"
+    );
+}
+
+async fn member_order_subject(
+    fixture: &Fixture,
+    taking_back: bool,
+) -> (PersonRequest, Option<Uuid>) {
+    let (state, agent) = super::relays::setup(fixture).await;
+    let request = super::submit(&state, &fixture.person, "Lock order")
+        .await
+        .unwrap()
+        .person_request;
+    let decision = if taking_back {
+        super::relays::decline(&state, &agent, SPACE, &request.details.id).await;
+        let current = read_person_request(&state, &fixture.person, SPACE, &request.details.id)
+            .await
+            .unwrap();
+        Some(
+            Uuid::parse_str(&current.details.resolution.unwrap().not_me.unwrap().decision).unwrap(),
+        )
+    } else {
+        None
+    };
+    (request, decision)
+}
+
+async fn hold_relay_sponsor(tx: &DatabaseTransaction, fixture: &Fixture, request: &PersonRequest) {
+    let lock = Query::select()
+        .column(Asterisk)
+        .from(Alias::new("member"))
+        .and_where(
+            Expr::col(Alias::new("space_id"))
+                .eq(Uuid::parse_str(&request.details.space.as_ref().unwrap().id).unwrap()),
+        )
+        .and_where(
+            Expr::col(Alias::new("account_id"))
+                .eq(Uuid::parse_str(fixture.person.person_id()).unwrap()),
+        )
+        .and_where(Expr::col(Alias::new("agent_id")).is_null())
+        .lock_exclusive()
+        .to_owned();
+    assert!(tx.query_one(&lock).await.unwrap().is_some());
+}
+
+async fn probe_relay_member(
+    tx: &DatabaseTransaction,
+    fixture: &Fixture,
+    request: &PersonRequest,
+) -> Result<Option<sea_orm::QueryResult>, sea_orm::DbErr> {
+    let lock = Query::select()
+        .column(Asterisk)
+        .from(Alias::new("member"))
+        .and_where(
+            Expr::col(Alias::new("space_id"))
+                .eq(Uuid::parse_str(&request.details.space.as_ref().unwrap().id).unwrap()),
+        )
+        .and_where(
+            Expr::col(Alias::new("agent_id"))
+                .eq(Uuid::parse_str(fixture.agent.agent().unwrap()).unwrap()),
+        )
+        .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+        .to_owned();
+    tx.query_one(&lock).await
+}
+
+async fn relay_race_write(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &str,
+    decision: Option<Uuid>,
+) -> Result<(), PersonRequestError> {
+    let current = read_person_request(state, caller, SPACE, request).await?;
+    if let Some(decision) = decision {
+        state
+            .run_write(async |write| {
+                not_me_request(
+                    write,
+                    caller,
+                    PersonRequestTarget::Id(request),
+                    NotMeRequestInput {
+                        decision: decision.to_string(),
+                        quote: Some("That wasn't my decision.".into()),
+                    },
+                )
+                .await
+            })
+            .await?;
+    } else {
+        let proposal = &current.details.proposals[0];
+        let mut rejection = PersonRequestRejection::new(proposal.hash.clone(), None, None, None)?;
+        rejection.quote = caller
+            .is_agent()
+            .then(|| "Please decline this change.".into());
+        state
+            .run_write(async |write| {
+                reject_person_request(write, caller, SPACE, &proposal.id, rejection).await
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+struct RelayRace {
+    state: LibraryState,
+    dana: Caller,
+    harbor: Caller,
+    request: PersonRequest,
+    decision: Uuid,
+}
+
+async fn relay_race_subject(
+    fixture: &Fixture,
+    mut contents: Vec<PersonRequestContent>,
+    changing: bool,
+) -> RelayRace {
+    let (state, juno) = super::relays::setup(fixture).await;
+    if changing {
+        contents = vec![published_relay_change(&state, &fixture.person).await];
+    }
+    let dana = person(fixture, "dana").await.unwrap();
+    member(fixture, "dana", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let harbor = fixture.agent_named(&dana, "Harbor").await;
+    let batch = state
+        .run_write(async |write| {
+            submit_person_requests(write, &harbor, PersonRequestSource::Space(SPACE), contents)
+                .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(batch.len(), 1);
+    let request = batch.into_iter().next().unwrap().person_request;
+    super::relays::decline(&state, &juno, SPACE, &request.details.id).await;
+    let decision = super::relays::decision(fixture, &request.details.id).await;
+    RelayRace {
+        state,
+        dana,
+        harbor,
+        request,
+        decision,
+    }
+}
+
+async fn published_relay_change(state: &LibraryState, caller: &Caller) -> PersonRequestContent {
+    let entry = state
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                caller,
+                SPACE,
+                NewKnowledgeEntry::new("Published".into(), None, "Summary".into(), "Body".into())?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let created = match entry {
+        KnowledgeWriteOutcome::Direct(created) => Some(created),
+        KnowledgeWriteOutcome::Proposed(_) => None,
+    }
+    .unwrap();
+    PersonRequestContent::Change {
+        target: VersionedKnowledgeTarget::new(
+            KnowledgeTarget::from_reference(created.entry.id).unwrap(),
+            1,
+        )
+        .unwrap(),
+        changes: KnowledgeChanges::new(
+            None,
+            DisplayNameChange::Keep,
+            Some("Revised".into()),
+            None,
+            None,
+        )
+        .unwrap(),
+        rationale: Some("Improve guide".into()),
+    }
+}
+
+async fn race_not_me(
+    state: LibraryState,
+    caller: Caller,
+    request: String,
+    decision: Uuid,
+) -> Result<(), PersonRequestError> {
+    state
+        .run_write(async |write| {
+            not_me_request(
+                write,
+                &caller,
+                PersonRequestTarget::Id(&request),
+                NotMeRequestInput {
+                    decision: decision.to_string(),
+                    quote: None,
+                },
+            )
+            .await
+        })
+        .await
+        .map(|_| ())
+}
+
+async fn race_withdraw(
+    state: LibraryState,
+    caller: Caller,
+    request: String,
+    departing: bool,
+) -> anyhow::Result<()> {
+    if departing {
+        remove_space_member(
+            &state,
+            &caller,
+            SPACE,
+            "dana",
+            RemovalConfirmation::Confirmed,
+        )
+        .await?;
+    } else {
+        state
+            .run_write(async |write| {
+                lorebay_core::withdraw_person_request(
+                    write,
+                    &caller,
+                    PersonRequestTarget::Id(&request),
+                    None,
+                )
+                .await
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn not_me_and_withdrawal_serialize_in_either_order() {
+    for (departing, not_me_first) in [(false, false), (false, true), (true, false), (true, true)] {
+        with_postgres(async |fixture| {
+            let sub = relay_race_subject(
+                fixture,
+                vec![create("First").unwrap(), create("Second").unwrap()],
+                false,
+            )
+            .await;
+            let pause = Pause::default();
+            let first = fixture.state_with(Gates {
+                before_commit: Some(pause.gate()),
+                ..Gates::default()
+            });
+            let (second, mut pids) = fixture.state_reporting_pid();
+            let closer = if departing {
+                fixture.person.clone()
+            } else {
+                sub.harbor.clone()
+            };
+            let request = sub.request.details.id.clone();
+            let (voided, closed) = if not_me_first {
+                let voided = tokio::spawn(race_not_me(
+                    first,
+                    fixture.person.clone(),
+                    request.clone(),
+                    sub.decision,
+                ));
+                pause.reached().await;
+                let closed =
+                    tokio::spawn(race_withdraw(second, closer, request.clone(), departing));
+                fixture.wait_for_lock(next_pid(&mut pids).await).await;
+                (voided, closed)
+            } else {
+                let closed = tokio::spawn(race_withdraw(first, closer, request.clone(), departing));
+                pause.reached().await;
+                let voided = tokio::spawn(race_not_me(
+                    second,
+                    fixture.person.clone(),
+                    request.clone(),
+                    sub.decision,
+                ));
+                fixture.wait_for_lock(next_pid(&mut pids).await).await;
+                (voided, closed)
+            };
+            pause.release();
+            timeout(TIMEOUT, closed).await.unwrap().unwrap().unwrap();
+            let result = timeout(TIMEOUT, voided).await.unwrap().unwrap();
+            if not_me_first {
+                result.unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().code(), "person_request.not_found");
+            }
+            assert_relay_race_closed(fixture, &sub, not_me_first).await;
+        })
+        .await;
+    }
+}
+
+async fn assert_relay_race_closed(fixture: &Fixture, sub: &RelayRace, voided: bool) {
+    let current = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &sub.request.details.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(current.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(
+        current.details.proposals[0].status.as_str(),
+        if voided { "withdrawn" } else { "rejected" }
+    );
+    let target = DecisionTarget::Request {
+        request_id: Uuid::parse_str(&sub.request.details.id).unwrap(),
+        decision_id: sub.decision,
+    };
+    let states = read_not_me_states(
+        &fixture.database,
+        Uuid::parse_str(&fixture.person.tenant_id).unwrap(),
+        Uuid::parse_str(fixture.person.person_id()).unwrap(),
+        &[target],
+    )
+    .await
+    .unwrap();
+    if voided {
+        let state = match &states[&target] {
+            NotMeRead::State(state) => Some(state),
+            _ => None,
+        }
+        .unwrap();
+        assert_eq!(state.state, "voided");
+        assert_eq!(
+            state.voided_by.as_ref().unwrap().id,
+            fixture.person.person_id()
+        );
+    } else {
+        assert!(matches!(states[&target], NotMeRead::Hidden));
+    }
+}
+
+#[tokio::test]
+async fn agent_departure_and_decision_on_reopened_request_finish_in_turn_host_disconnect() {
+    with_postgres(async |fixture| assert_reopened_departure_order(fixture, false).await).await;
+}
+
+#[tokio::test]
+async fn agent_departure_and_decision_on_reopened_request_finish_in_turn_sponsor_departure() {
+    with_postgres(async |fixture| assert_reopened_departure_order(fixture, true).await).await;
+}
+
+async fn reopened_departure_subject(fixture: &Fixture, sponsored: bool) -> RelayRace {
+    let sub = relay_race_subject(fixture, vec![create("Reopened").unwrap()], sponsored).await;
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::create_space(
+                write,
+                &fixture.person,
+                NewSpace::new("Other".into(), None).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        "other",
+        "dana",
+        SpaceRole::Contributor,
+    )
+    .await
+    .unwrap();
+    fixture.join_agent(&sub.harbor, "other").await;
+    if sponsored {
+        remove_space_member(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            "dana",
+            RemovalConfirmation::Confirmed,
+        )
+        .await
+        .unwrap();
+    } else {
+        remove_agent(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            sub.harbor.agent().unwrap(),
+            true,
+        )
+        .await
+        .unwrap();
+    }
+    super::relays::void(
+        &sub.state,
+        &fixture.person,
+        &sub.request.details.id,
+        sub.decision,
+    )
+    .await;
+    sub
+}
+
+async fn reopened_departure(
+    state: LibraryState,
+    sub: RelayRace,
+    sponsored: bool,
+    caller: Caller,
+) -> anyhow::Result<u64> {
+    if sponsored {
+        state
+            .run_write(async |write| {
+                remove_person(write, &sub.dana.tenant_id, sub.dana.person_id()).await
+            })
+            .await?;
+        Ok(0)
+    } else {
+        let input = AgentDepartureInput {
+            agent_id: sub.harbor.agent().unwrap().into(),
+            space_id: None,
+            cause: "agent_disconnected".into(),
+            reason: "Harbor disconnected".into(),
+            actor_id: None,
+            now: lorebay_types::now_millis()?,
+            membership: AgentMembershipEffect::Remove,
+        };
+        let effects = state
+            .run_write(async |write| {
+                write
+                    .begin_operation(
+                        &caller,
+                        WriteOperation::RemoveAgent,
+                        CallTarget::Space(SPACE),
+                    )
+                    .await??;
+                Ok::<_, anyhow::Error>(end_agent_work(write, &sub.harbor.tenant_id, &input).await?)
+            })
+            .await?;
+        Ok(effects.requests)
+    }
+}
+
+async fn assert_reopened_departure_order(fixture: &Fixture, sponsored: bool) {
+    let sub = reopened_departure_subject(fixture, sponsored).await;
+    let request = sub.request.details.id.clone();
+    let held = fixture.database.begin().await.unwrap();
+    let (table, id, lock) = if sponsored {
+        (
+            "space_knowledge_proposal",
+            &sub.request.details.proposals[0].id,
+            LockType::Update,
+        )
+    } else {
+        ("space_person_request", &request, LockType::NoKeyUpdate)
+    };
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new(table))
+            .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(id).unwrap()))
+            .lock(lock),
+    )
+    .await
+    .unwrap();
+    let (departing, mut departure_pid) = fixture.state_reporting_pid();
+    let departure = tokio::spawn(reopened_departure(
+        departing,
+        sub,
+        sponsored,
+        fixture.person.clone(),
+    ));
+    fixture
+        .wait_for_lock(next_pid(&mut departure_pid).await)
+        .await;
+    let (deciding, mut decision_pid) = fixture.state_reporting_pid();
+    let caller = fixture.person.clone();
+    let deciding_id = request.clone();
+    let decline =
+        tokio::spawn(async move { relay_race_write(&deciding, &caller, &deciding_id, None).await });
+    fixture
+        .wait_for_lock(next_pid(&mut decision_pid).await)
+        .await;
+    held.rollback().await.unwrap();
+    let effects = timeout(TIMEOUT, departure).await.unwrap().unwrap();
+    let rejected = timeout(TIMEOUT, decline).await.unwrap().unwrap();
+    if !sponsored {
+        assert_eq!(effects.unwrap(), 1);
+    } else {
+        effects.unwrap();
+    }
+    let error = rejected.unwrap_err();
+    assert_eq!(error.code(), "request.already_withdrawn", "{error:?}");
+    let current = read_person_request(&fixture.state, &fixture.person, SPACE, &request)
+        .await
+        .unwrap();
+    assert_eq!(current.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(
+        current.details.proposals[0].status,
+        PersonRequestStatus::Withdrawn
+    );
 }

@@ -162,11 +162,18 @@ async fn departure_rollback(fixture: &Fixture) {
         ..Gates::default()
     });
     let transaction = fixture.database.begin().await.unwrap();
+    let space = Uuid::parse_str(
+        &read_space(&fixture.state, &fixture.person, SPACE)
+            .await
+            .unwrap()
+            .id,
+    )
+    .unwrap();
     let preview = preview_sponsored_agent_departure(
         &transaction,
         &fixture.person.tenant_id,
         fixture.person.person_id(),
-        (None, AgentMembershipEffect::Remove),
+        (Some(space), AgentMembershipEffect::Remove),
     )
     .await
     .unwrap();
@@ -183,7 +190,7 @@ async fn departure_rollback(fixture: &Fixture) {
                 write,
                 &fixture.person.tenant_id,
                 fixture.person.person_id(),
-                (None, AgentMembershipEffect::Remove),
+                (space, AgentMembershipEffect::Remove),
                 "sponsor_removed",
             )
             .await?;

@@ -341,7 +341,7 @@ async fn decision_person_request(
     ),
     PersonRequestError,
 > {
-    let space = check_space_membership(write.access(), caller, space, READ_ROLES, true).await?;
+    let space = check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
     if operation == WriteOperation::ApprovePersonRequest {
         caller.person()?;
     }

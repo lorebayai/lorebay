@@ -399,7 +399,7 @@ async fn not_me_parent(
             super::key::ItemRef::parse(KeyKind::Request, request),
         ),
     };
-    let space = check_space_membership(write.access(), caller, &space, READ_ROLES, true).await?;
+    let space = check_space_membership(write.access(), caller, &space, READ_ROLES, false).await?;
     if space.role == SpaceRole::Viewer {
         return Err(super::SpaceAccessError::PermissionRequired.into());
     }

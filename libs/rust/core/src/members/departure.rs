@@ -18,11 +18,11 @@ use crate::domain::{
 use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
+    DepartureSpaces, MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
 };
 use crate::{
     AgentRemovalPreview, Caller, LibraryState, MEMBER_LEFT, MEMBER_REMOVED, PreviewPerson,
-    SpaceEntry, SpaceRole, Write, WriteOperation, end_sponsored_agent_work,
+    SpaceEntry, SpaceRole, Write, WriteOperation, end_org_sponsored_agent_work,
 };
 
 use super::PersonMemberRoles;
@@ -47,14 +47,8 @@ pub(crate) async fn depart_memberships(
     let (promotions, people) =
         planned_owner_promotions(write.transaction(), tenant, &memberships, &roster).await?;
     assign_owners(write, tenant, &promotions, &roster, &people).await?;
-    let effects = end_sponsored_agent_work(
-        write,
-        tenant,
-        person,
-        (None, crate::AgentMembershipEffect::Remove),
-        cause,
-    )
-    .await?;
+    let locked = spaces.iter().copied().collect::<BTreeSet<_>>();
+    let effects = end_org_sponsored_agent_work(write, tenant, person, cause, &locked).await?;
     withdraw_host_joins(write, tenant, person, cause).await?;
     remove_departed_memberships(write.transaction(), person, &memberships).await?;
     let kind = if cause == "person_left" {
@@ -434,11 +428,30 @@ async fn departure_spaces(
             .map(|member| member.space_id)
             .collect()
     };
+    let scope = DepartureSpaces::Tenant(require_stored_id(tenant)?, None);
+    let sponsored = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .current_agents(scope, None, Some(require_stored_id(person)?))
+        .await?;
+    let agents = sponsored
+        .iter()
+        .filter_map(|row| row.agent_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_for_departure(&[], &[], &agents, scope)
+        .await?;
     let spaces: Vec<_> = memberships
         .iter()
         .map(|member| member.space_id)
         .chain(approvals.iter().filter_map(|request| request.space_id))
         .chain(attached_spaces)
+        .chain(sponsored.iter().map(|row| row.space_id))
+        .chain(requests.iter().filter_map(|row| row.space_id))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();

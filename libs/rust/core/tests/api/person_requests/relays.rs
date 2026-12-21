@@ -15,8 +15,12 @@ use super::super::helpers::{
 
 const WORDS: &str = "Please decline this change.";
 
-async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
+pub(super) async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
     fixture.space().await;
+    relay_state(fixture, Gates::default())
+}
+
+pub(super) fn relay_state(fixture: &Fixture, mut gates: Gates) -> (LibraryState, Caller) {
     let resolver = Arc::new(TestCallerResolver::default());
     let id = Uuid::now_v7().to_string();
     resolver.set_relay_sign_in(
@@ -32,10 +36,8 @@ async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
             },
         },
     );
-    let state = fixture.state_with(Gates {
-        caller: Some(resolver),
-        ..Gates::default()
-    });
+    gates.caller = Some(resolver);
+    let state = fixture.state_with(gates);
     let agent = Caller {
         agent_sign_in_id: Some(id),
         channel: Some(ActorChannel::Mcp),
@@ -44,7 +46,7 @@ async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
     (state, agent)
 }
 
-async fn decline(state: &LibraryState, caller: &Caller, space: &str, request: &str) {
+pub(super) async fn decline(state: &LibraryState, caller: &Caller, space: &str, request: &str) {
     let current = read_person_request(state, caller, space, request)
         .await
         .unwrap();
@@ -60,7 +62,7 @@ async fn decline(state: &LibraryState, caller: &Caller, space: &str, request: &s
         .unwrap();
 }
 
-async fn decision(fixture: &Fixture, request: &str) -> Uuid {
+pub(super) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
     let request = Uuid::parse_str(request).unwrap();
     read_events(&fixture.database, Position::START, 1_000)
         .await
@@ -81,7 +83,7 @@ async fn decision(fixture: &Fixture, request: &str) -> Uuid {
         .unwrap()
 }
 
-async fn void(
+pub(super) async fn void(
     state: &LibraryState,
     caller: &Caller,
     request: &str,

@@ -13,13 +13,14 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{
     agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval,
     space_knowledge_proposal, space_person_request, space_request_assignment, space_request_hold,
-    space_task,
+    space_request_relay, space_task,
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
     AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, KnowledgeProposalRepository,
     MemberRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
-    SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository,
+    RequestRelayRepository, SpaceSlugRepository, TaskRepository, WaitingAccess,
+    WaitingRequestRepository,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
@@ -308,6 +309,7 @@ struct LoadedLookups {
     requests: HashMap<Uuid, space_person_request::Model>,
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    relays: HashMap<Uuid, space_request_relay::Model>,
     expired_picks: HashSet<Uuid>,
     pending_approvals: HashSet<Uuid>,
     projected_requests: HashMap<Uuid, PersonRequestListItem>,
@@ -548,6 +550,7 @@ async fn load_lookups(
     let tasks = load_tasks(tx, rows, &requests).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let proposals = load_proposals_by_request(tx, rows, &requests).await?;
+    let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
     let expired_picks = RequestHoldRepository::builder()
         .connection(tx)
         .build()
@@ -573,10 +576,42 @@ async fn load_lookups(
         requests,
         assignments,
         proposals,
+        relays,
         expired_picks,
         pending_approvals,
         projected_requests: HashMap::new(),
     })
+}
+
+async fn load_missed_relays(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+    requests: &HashMap<Uuid, space_person_request::Model>,
+    proposals: &HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+) -> Result<HashMap<Uuid, space_request_relay::Model>, DbErr> {
+    let ids = rows
+        .iter()
+        .filter(|row| row.kind == "answer")
+        .filter_map(|row| {
+            let request = requests.get(&row.request_id?)?;
+            let id = row.source_id?;
+            (request.kind == "knowledge"
+                && !proposals.get(&request.id).is_some_and(|list| {
+                    list.iter().any(|proposal| proposal.decision_id == Some(id))
+                }))
+            .then_some(id)
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    Ok(RequestRelayRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect())
 }
 
 async fn load_tasks(
@@ -935,6 +970,7 @@ fn assemble_items(
         requests: &lookups.requests,
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
+        relays: &lookups.relays,
         words_input: &context.words_input,
         audience: context.audience,
     };
