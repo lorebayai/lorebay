@@ -47,6 +47,7 @@ export type FilterField = {
   /** Other field IDs cleared when an option is selected. */
   clears?: readonly string[];
   options: readonly FilterOption[];
+  optionsFor?: (draft: FilterSelections) => readonly FilterOption[];
 };
 
 export type FilterSearch = {
@@ -380,7 +381,11 @@ function StagedFilterBar({
   const [draft, setDraft] = useState(value);
   const matches = getResultCount?.(draft);
   const active = selectionCount(value);
-  const selected = [...fields, ...selectionOnlyFields].flatMap((field) =>
+  const draftFields = fields.map((field) => ({
+    ...field,
+    options: field.optionsFor?.(draft) ?? field.options,
+  }));
+  const selected = [...draftFields, ...selectionOnlyFields].flatMap((field) =>
     (draft[field.id] ?? []).map((option) => ({
       field,
       option,
@@ -468,7 +473,7 @@ function StagedFilterBar({
                 </div>
               </fieldset>
             )}
-            {fields.map((field) => (
+            {draftFields.map((field) => (
               <fieldset key={field.id} className={styles.section}>
                 <legend>{field.label}</legend>
                 {field.single ? (

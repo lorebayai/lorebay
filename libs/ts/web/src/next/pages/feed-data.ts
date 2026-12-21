@@ -1,11 +1,20 @@
 import { z } from "zod";
 
-import { getUnseenCards, listFeed } from "../../api/catch-up";
+import { getAgent } from "../../api/agents";
+import { listPeople } from "../../api/people";
+
+import {
+  getCardStates,
+  getUnseenCards,
+  listFeed,
+  type FeedCard,
+} from "../../api/catch-up";
 import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
 import type { Search } from "./query-values";
 
-const kinds = {
+export const kindOptions = {
+  goal_updates: "Goal updates",
   results: "Results",
   answers: "Answers",
   knowledge: "Knowledge",
@@ -17,31 +26,116 @@ export const feedFilters = z.object({
   agent: z.uuid().optional(),
   person: z.uuid().optional(),
   kind: z
-    .string()
+    .union([z.string(), z.array(z.string()).min(1)])
     .optional()
     .transform((value) =>
       [
         ...new Set(
-          value?.split(",").filter((kind) => Object.hasOwn(kinds, kind)),
+          (value === undefined ? [] : [value].flat()).flatMap((part) =>
+            part.split(","),
+          ),
         ),
       ].sort(),
+    )
+    .pipe(
+      z.array(z.enum(Object.keys(kindOptions) as (keyof typeof kindOptions)[])),
     ),
 });
 
-export type FeedFilters = z.output<typeof feedFilters>;
+export type FeedFilters = Omit<z.output<typeof feedFilters>, "kind"> & {
+  kind: string[];
+};
 export type FeedScope = FeedFilters & { namespace: string };
+export type FeedPage = {
+  items: FeedCard[];
+  cursor: string | null;
+  asOf?: string;
+};
+export type RetainedCard = { card: FeedCard; unseen: string[] };
 
-export function feedQuery(search: Search, space?: string): FeedFilters {
-  return feedFilters.parse({
-    space: space ?? liveSlug.safeParse(search.space).data,
-    agent: z.uuid().safeParse(search.agent).data,
-    person: z.uuid().safeParse(search.person).data,
-    kind: typeof search.kind === "string" ? search.kind : undefined,
+export function feedQuery(
+  search: Search,
+  space?: string,
+): FeedFilters | undefined {
+  if (search.goal !== undefined) return;
+  const result = feedFilters.safeParse({
+    space: search.space,
+    agent: search.agent,
+    person: search.person,
+    kind: search.kind,
+  });
+  if (
+    !result.success ||
+    (space && result.data.space && result.data.space !== space)
+  )
+    return;
+  return { ...result.data, space: space ?? result.data.space };
+}
+
+function readList(scope: FeedScope, cursor?: string) {
+  return call(listFeed, { ...scope, limit: 25, cursor });
+}
+
+export async function readRetained(
+  scope: FeedScope,
+  cards: string[],
+  seen: boolean,
+): Promise<RetainedCard[]> {
+  const [page, states] = await Promise.all([
+    call(listFeed, { ...scope, cards, limit: cards.length }),
+    seen
+      ? call(getCardStates, {
+          namespace: scope.namespace,
+          cards,
+          mutes: "apply",
+        })
+      : undefined,
+  ]);
+  const unseen = new Map(
+    states?.items.map(({ id, unseen_changes }) => [id, unseen_changes]),
+  );
+  return page.items.map((card) => ({
+    card,
+    unseen: [
+      ...new Set(
+        (card.requested_ids ?? [card.id]).flatMap((id) => unseen.get(id) ?? []),
+      ),
+    ],
+  }));
+}
+
+async function seenItems(scope: FeedScope, items: FeedCard[]) {
+  if (!items.length) return items;
+  const { items: states } = await call(getCardStates, {
+    namespace: scope.namespace,
+    cards: items.map(({ id }) => id),
+    mutes: "apply",
+  });
+  const unseen = new Map(
+    states.map(({ id, unseen_changes }) => [id, new Set(unseen_changes)]),
+  );
+  return items.filter(({ id, lines }) => {
+    const changes = unseen.get(id);
+    return (
+      changes &&
+      !lines.some((line) => line.changes.some((change) => changes.has(change)))
+    );
   });
 }
 
-export function readEarlier(scope: FeedScope, cursor?: string) {
-  return call(listFeed, { ...scope, limit: 25, cursor });
+export async function readEarlier(
+  scope: FeedScope,
+  cursor: string,
+  history: boolean,
+): Promise<FeedPage> {
+  let next: string | null = cursor;
+  do {
+    const page = await readList(scope, next);
+    const items = history ? await seenItems(scope, page.items) : page.items;
+    next = page.next_cursor;
+    if (items.length) return { items, cursor: next };
+  } while (next);
+  return { items: [], cursor: null };
 }
 
 export async function readUnseen(
@@ -71,7 +165,7 @@ export async function readUnseen(
       )
     ) {
       return {
-        items: hydrated.map((card) => ({ ...card, asOf: as_of })),
+        items: hydrated,
         asOf: as_of,
         cursor: next_cursor,
         relatedIds: more?.map(({ id }) => id) ?? [],
@@ -86,67 +180,88 @@ export async function readFeed(
   seen: boolean,
   activity: boolean,
 ) {
-  const [unseen, earlier, unfiltered] = await Promise.all([
+  const [unseen, ordinary, unfiltered] = await Promise.all([
     seen ? readUnseen(scope, activity ? 25 : 50) : undefined,
-    readEarlier(scope),
+    readList(scope),
     scope.agent || scope.person || scope.kind.length
-      ? readEarlier({
-          namespace: scope.namespace,
-          space: scope.space,
-          kind: [],
-        })
+      ? readList({ namespace: scope.namespace, space: scope.space, kind: [] })
       : undefined,
   ]);
+  const actorSource = [...ordinary.items, ...(unfiltered?.items ?? [])].map(
+    ({ space, lines }) => ({
+      space: space.slug,
+      actors: lines.flatMap(({ actor }) => (actor ? [actor] : [])),
+    }),
+  );
+  const present = actorSource.flatMap(({ actors }) => actors);
+  const [selectedAgent, selectedPerson] = await Promise.all([
+    scope.agent && !present.some(({ id }) => id === scope.agent)
+      ? call(getAgent, {
+          namespace: scope.namespace,
+          agent: scope.agent,
+        }).catch(() => undefined)
+      : undefined,
+    scope.person &&
+    !present.some(
+      ({ id, sponsor }) => id === scope.person || sponsor?.id === scope.person,
+    )
+      ? call(listPeople, {
+          namespace: scope.namespace,
+          person_id: [scope.person],
+          limit: 1,
+        })
+          .then(({ items }) => items[0])
+          .catch(() => undefined)
+      : undefined,
+  ]);
+  if (selectedAgent)
+    actorSource.push({
+      space: scope.space ?? "",
+      actors: [
+        {
+          kind: "agent",
+          id: selectedAgent.id,
+          name: selectedAgent.name,
+          sponsor: null,
+        },
+      ],
+    });
+  if (selectedPerson)
+    actorSource.push({
+      space: scope.space ?? "",
+      actors: [
+        {
+          kind: "person",
+          id: selectedPerson.id,
+          name: selectedPerson.name,
+          sponsor: null,
+        },
+      ],
+    });
   const ids = new Set(unseen?.items.map(({ id }) => id));
-  const actors = {
-    person: new Map<string, string>(),
-    agent: new Map<string, string>(),
-  };
-  for (const card of [
-    ...(unseen?.items ?? []),
-    ...earlier.items,
-    ...(unfiltered?.items ?? []),
-  ]) {
-    for (const line of card.lines.flatMap((line) => [line, ...line.folded])) {
-      if (line.actor)
-        actors[line.actor.kind].set(line.actor.id, line.actor.name);
-      const sponsor = line.actor?.sponsor;
-      if (sponsor) actors.person.set(sponsor.id, sponsor.name);
-    }
-  }
+  const history = unseen
+    ? await seenItems(
+        scope,
+        ordinary.items.filter(({ id }) => !ids.has(id)),
+      )
+    : [];
   return {
-    items: unseen?.items ?? earlier.items,
+    items: unseen?.items ?? ordinary.items,
     asOf: unseen?.asOf,
-    more: unseen ? (activity ? unseen.cursor : null) : earlier.next_cursor,
+    cursor: unseen ? (activity ? unseen.cursor : null) : ordinary.next_cursor,
     relatedIds:
-      !activity && unseen?.cursor && earlier.space
-        ? [earlier.space.id]
+      !activity && unseen?.cursor && ordinary.space
+        ? [ordinary.space.id]
         : (unseen?.relatedIds ?? []),
     earlier: seen
-      ? {
-          items: earlier.items.filter(({ id }) => !ids.has(id)),
-          cursor: earlier.next_cursor,
-        }
+      ? { items: history, cursor: ordinary.next_cursor }
       : undefined,
-    total: earlier.total,
-    fields: [
-      {
-        id: "kind",
-        label: "Kind",
-        options: Object.entries(kinds).map(([value, label]) => ({
-          value,
-          label,
-        })),
-      },
-      ...(["person", "agent"] as const).map((id) => ({
-        id,
-        label: id === "person" ? "Person" : "Agent",
-        single: true,
-        options: [...actors[id]]
-          .map(([value, label]) => ({ value, label }))
-          .sort((a, b) => a.label.localeCompare(b.label)),
-      })),
-    ],
+    total: ordinary.total,
+    kinds: Object.entries(kindOptions).map(([value, label]) => ({
+      value,
+      label,
+    })),
+    actorSource,
   };
 }
 

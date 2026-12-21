@@ -56,6 +56,7 @@ import css from "./feed-view.module.css";
 
 export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
   id: string;
+  readingVersion?: string;
 };
 export type FeedDay = { day: string; cards: readonly FeedItem[] };
 export type FeedRecord = FeedItem & {
@@ -104,8 +105,11 @@ export type FeedViewProps = {
   onSelect: (id?: string) => void;
   onMarkCard?: (id: string) => void;
   onMarkAll?: () => void;
+  markAllDisabled?: boolean;
+  overflow?: boolean;
+  retryRefresh?: () => void;
   emptyAction?: Parameters<typeof PageListState>[0]["action"];
-  pending?: { label: string; show: () => void };
+  pending?: { label: string; show: () => void; disabled?: boolean };
   earlier?: FeedContinuation;
   more?: FeedContinuation;
   related?: readonly { href: string; label: string }[];
@@ -234,17 +238,8 @@ export function FeedView(props: FeedViewProps) {
   const { list: stream, show } = useFeedArrivals(Boolean(pending));
   useFeedReading(
     stream,
-    seen && props.onMarkCard && !props.selected
-      ? JSON.stringify(
-          props.days.flatMap(({ cards }) =>
-            cards.map(({ id, changes, folds }) => [
-              id,
-              changes.map((change) => change.id),
-              folds?.map((fold) => fold.changes.map((change) => change.id)),
-            ]),
-          ),
-        )
-      : undefined,
+    seen && !!props.onMarkCard && !props.selected,
+    props.phone,
     props.onMarkCard,
   );
   const moreState = props.more?.kind;
@@ -321,6 +316,7 @@ export function FeedView(props: FeedViewProps) {
             key={card.id}
             className={css.streamCard}
             data-feed-card={card.id}
+            data-reading-version={card.readingVersion}
             data-unseen={seen && card.unseen ? "" : undefined}
           >
             <FeedEntry
@@ -361,11 +357,11 @@ export function FeedView(props: FeedViewProps) {
             }}
           />
         )}
-        {!!related?.length && (
+        {(props.overflow || !!related?.length) && (
           <section aria-label="More changes in your spaces">
             <CardTitle>More changes in your spaces</CardTitle>
             <div className={css.relatedLinks}>
-              {related.map(({ href, label }) => (
+              {related?.map(({ href, label }) => (
                 <Button
                   key={href}
                   render={<a href={href} />}
@@ -539,7 +535,12 @@ export function FeedView(props: FeedViewProps) {
         actions={
           props.phone &&
           markAll && (
-            <Button variant="ghost" size="page-action" onClick={markAll}>
+            <Button
+              variant="ghost"
+              size="page-action"
+              onClick={markAll}
+              disabled={props.markAllDisabled}
+            >
               Mark all seen
             </Button>
           )
@@ -586,20 +587,30 @@ export function FeedView(props: FeedViewProps) {
             {muted.label}
           </Button>
         )}
-        {(pending || (!props.phone && markAll)) && (
+        {(isReleased("live", navigation.released) ||
+          (!props.phone && markAll)) && (
           <div className={css.readingActions}>
-            {pending && (
-              <Button
-                size="page-action"
-                onClick={(event) => {
-                  show(event, pending.show);
-                }}
-              >
-                {pending.label}
-              </Button>
+            {isReleased("live", navigation.released) && (
+              <div className={css.arrivalSlot}>
+                {pending && (
+                  <Button
+                    size="page-action"
+                    disabled={pending.disabled}
+                    onClick={(event) => {
+                      show(event, pending.show);
+                    }}
+                  >
+                    {pending.label}
+                  </Button>
+                )}
+              </div>
             )}
             {!props.phone && markAll && (
-              <Button variant="ghost" onClick={markAll}>
+              <Button
+                variant="ghost"
+                onClick={markAll}
+                disabled={props.markAllDisabled}
+              >
                 Mark all seen
               </Button>
             )}
@@ -607,6 +618,14 @@ export function FeedView(props: FeedViewProps) {
         )}
       </div>
       {props.receipt && <p role="status">{props.receipt}</p>}
+      {props.retryRefresh && (
+        <div>
+          <span role="status">Couldn’t refresh changes.</span>{" "}
+          <Button size="sm" variant="ghost" onClick={props.retryRefresh}>
+            Try again
+          </Button>
+        </div>
+      )}
       {props.phone ? (
         <>
           {list}

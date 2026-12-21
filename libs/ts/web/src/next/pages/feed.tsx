@@ -72,10 +72,9 @@ export default async function FeedPage({
       route,
       address,
     );
-    const scope = {
-      namespace: namespace.slug,
-      ...feedQuery(await searchParams, space?.slug),
-    };
+    const filters = feedQuery(await searchParams, space?.slug);
+    if (!filters) return { invalid: true } as const;
+    const scope = { namespace: namespace.slug, ...filters };
     const seen = isReleased("seen_state", navigation.released);
     const [data, timeZone, spaces, discovery] = await Promise.all([
       readFeed(scope, seen, Boolean(space)),
@@ -99,6 +98,17 @@ export default async function FeedPage({
   if (result.kind === "failed")
     return <SpacePageFailure address={address} detail={result.detail} />;
   if (!result.value) return <LinkNoticePage />;
+  if ("invalid" in result.value) {
+    const retry = new URL(address, host.bases.web);
+    for (const filter of ["agent", "person", "space", "kind", "goal"])
+      retry.searchParams.delete(filter);
+    return (
+      <SpacePageFailure
+        address={retry.href}
+        detail="The Feed filters are invalid."
+      />
+    );
+  }
   const {
     namespace,
     space,

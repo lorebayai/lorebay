@@ -1,30 +1,37 @@
 import { z } from "zod";
 
-import { getCardStates } from "../../api/catch-up";
 import { liveSlug } from "../../live/scope";
-import { call } from "../../server/caller";
-import { feedFilters, readEarlier, readUnseen } from "../pages/feed-data";
+import {
+  feedFilters,
+  readEarlier,
+  readRetained,
+  readUnseen,
+} from "../pages/feed-data";
 import { browserRead } from "./browser-read";
 
+const cardIds = z
+  .string()
+  .transform((value) => value.split(","))
+  .pipe(z.array(z.uuid()).min(1).max(100))
+  .optional();
 const query = feedFilters
   .extend({
     namespace: liveSlug,
     activity: z.literal("1").optional(),
     mode: z.enum(["earlier", "more", "card_states"]),
     cursor: z.string().min(1).optional(),
-    cards: z
-      .string()
-      .transform((value) => value.split(","))
-      .pipe(z.array(z.uuid()).min(1).max(100))
-      .optional(),
+    cards: cardIds,
+    seen: z.literal("1").optional(),
   })
   .strict()
   .refine(
-    ({ activity, space, mode, cards, cursor }) =>
+    ({ activity, space, mode, cards, cursor, seen }) =>
       (!activity || Boolean(space)) &&
       (mode === "card_states"
         ? Boolean(cards) && !cursor
-        : !cards && Boolean(cursor)),
+        : !cards &&
+          Boolean(cursor) &&
+          (mode === "earlier" || Boolean(activity && !seen))),
   );
 
 export function GET(request: Request) {
@@ -32,19 +39,30 @@ export function GET(request: Request) {
   return browserRead(
     request,
     query,
-    async ({ mode, cards, cursor, namespace, space, agent, person, kind }) => {
-      const input = { namespace, space, agent, person, kind };
+    async ({
+      mode,
+      cards,
+      cursor,
+      seen,
+      namespace,
+      space,
+      agent,
+      person,
+      kind,
+    }) => {
+      const scope = { namespace, space, agent, person, kind };
       if (mode === "card_states" && cards)
-        return (
-          await call(getCardStates, {
-            namespace: input.namespace,
-            cards,
-            mutes: "apply",
-          })
-        ).items;
-      if (mode === "more") return readUnseen(input, 25, cursor);
-      const page = await readEarlier(input, cursor);
-      return { items: page.items, cursor: page.next_cursor };
+        return readRetained(scope, cards, Boolean(seen));
+      if (!cursor) throw new Error("Missing feed cursor");
+      if (mode === "more") {
+        const {
+          items,
+          asOf,
+          cursor: next,
+        } = await readUnseen(scope, 25, cursor);
+        return { items, asOf, cursor: next };
+      }
+      return readEarlier(scope, cursor, Boolean(seen));
     },
     activity ? "activity" : "feed",
   );

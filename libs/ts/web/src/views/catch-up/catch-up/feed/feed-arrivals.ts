@@ -33,11 +33,12 @@ function cards(list: HTMLElement) {
 function observeReading(
   stream: HTMLElement,
   scroller: HTMLElement,
-  arrivals: readonly HTMLElement[],
+  arrivals: readonly HTMLElement[] | undefined,
   motion: readonly Animation[],
   onRead: (ids: readonly string[]) => void,
 ) {
   const unread = new Set(arrivals);
+  const submitted = new Set<HTMLElement>();
   const coverage = new Map<HTMLElement, number>();
   const documentScroll = scroller === document.scrollingElement;
   const target = documentScroll ? document : scroller;
@@ -57,7 +58,9 @@ function observeReading(
       ? innerWidth
       : Math.min(innerWidth, viewport.right);
     const read: string[] = [];
-    for (const row of unread) {
+    for (const row of arrivals ? unread : cards(stream)) {
+      if (!arrivals && (!row.hasAttribute("data-unseen") || submitted.has(row)))
+        continue;
       if (!stream.contains(row)) {
         unread.delete(row);
         coverage.delete(row);
@@ -90,10 +93,11 @@ function observeReading(
       if (down && visibleTo === rect.height && row.dataset.feedCard) {
         read.push(row.dataset.feedCard);
         unread.delete(row);
+        submitted.add(row);
         coverage.delete(row);
       }
     }
-    if (!unread.size) stop();
+    if (arrivals && !unread.size) stop();
     if (read.length) onRead(read);
   }
 
@@ -115,8 +119,35 @@ function observeReading(
     checkCoverage(down);
   }
 
+  const observer = arrivals
+    ? undefined
+    : new MutationObserver((changes) => {
+        for (const change of changes) {
+          if (
+            change.target instanceof HTMLElement &&
+            change.type === "attributes"
+          ) {
+            submitted.delete(change.target);
+            coverage.delete(change.target);
+          }
+        }
+        for (const row of [...coverage.keys(), ...submitted]) {
+          if (stream.contains(row)) continue;
+          coverage.delete(row);
+          submitted.delete(row);
+        }
+        checkCoverage(false);
+      });
+  observer?.observe(stream, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ["data-unseen", "data-reading-version"],
+  });
+
   function stop() {
     stopped = true;
+    observer?.disconnect();
     target.removeEventListener("scroll", onScroll);
     window.removeEventListener("blur", resetCoverage);
     window.removeEventListener("focus", onFocus);
@@ -141,7 +172,8 @@ function observeReading(
 
 export function useFeedReading(
   list: RefObject<HTMLDivElement | null>,
-  signature: string | undefined,
+  enabled: boolean,
+  phone: boolean,
   onRead: ((id: string) => void) | undefined,
 ) {
   const mark = useEffectEvent((ids: readonly string[]) => {
@@ -150,19 +182,9 @@ export function useFeedReading(
   useLayoutEffect(() => {
     const stream = list.current;
     const scroller = stream && scrollContainer(stream);
-    if (signature === undefined || !stream || !scroller) return;
-    const unseen = cards(stream).filter((row) =>
-      row.hasAttribute("data-unseen"),
-    );
-    if (!unseen.length) return;
-    return observeReading(
-      stream,
-      scroller,
-      unseen,
-      unseen.flatMap((row) => row.getAnimations()),
-      mark,
-    );
-  }, [list, signature]);
+    if (!enabled || !stream || !scroller) return;
+    return observeReading(stream, scroller, undefined, [], mark);
+  }, [list, enabled, phone]);
 }
 
 export function useFeedArrivals(pending: boolean) {
