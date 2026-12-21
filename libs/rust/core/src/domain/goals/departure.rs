@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::slice::from_ref;
 
 use anyhow::Context;
 use serde_json::json;
@@ -6,8 +7,9 @@ use uuid::Uuid;
 
 use crate::domain::stored::stored_time;
 use crate::entity::member;
+use crate::members::goal_departure_roster;
 use crate::operation::object_refs;
-use crate::repository::{GoalRepository, MemberRepository};
+use crate::repository::GoalRepository;
 use crate::{GOAL_OWNER_CHANGED, SpaceAccessError, Write};
 
 pub(crate) async fn pass_ineligible_goals(
@@ -17,11 +19,8 @@ pub(crate) async fn pass_ineligible_goals(
     person: Uuid,
     (cause, removing_lead): (&str, Option<Uuid>),
 ) -> Result<(), SpaceAccessError> {
-    let roster = MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .active_in_spaces(tenant, spaces)
-        .await?;
+    let roster =
+        goal_departure_roster(write.state(), write.transaction(), tenant, spaces, None).await?;
     let eligible: HashSet<_> = roster
         .iter()
         .filter(|member| member.account_id == person && member.role != "viewer")
@@ -35,7 +34,7 @@ pub(crate) async fn pass_ineligible_goals(
     let rows = GoalRepository::builder()
         .connection(write.transaction())
         .build()
-        .owned_in_spaces(&spaces, person)
+        .owned_in_spaces(&spaces, from_ref(&person))
         .await?;
     if rows.is_empty() {
         return Ok(());

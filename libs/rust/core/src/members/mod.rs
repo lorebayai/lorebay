@@ -62,5 +62,7 @@ mod reach;
 mod rules;
 
 mod departure;
-pub(crate) use departure::{assign_owners, depart_memberships, successor_people};
+pub(crate) use departure::{
+    assign_owners, depart_memberships, goal_departure_roster, successor_people,
+};
 pub(crate) use person_roles::{PersonMemberRoles, parse_role};

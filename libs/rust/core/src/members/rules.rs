@@ -411,7 +411,7 @@ pub async fn change_space_member_role_in(
         ("role_changed", None),
     )
     .await?;
-    if roles.authorized() == SpaceRole::Viewer {
+    if roles.authorized() != SpaceRole::Owner {
         pass_ineligible_goals(
             write,
             &caller.tenant_id,

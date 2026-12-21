@@ -77,11 +77,11 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
     pub async fn owned_in_spaces(
         &self,
         spaces: &[Uuid],
-        person: Uuid,
+        people: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(Column::OwnerPersonId.eq(person))
+            .filter(Column::OwnerPersonId.is_in(people.iter().copied()))
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::NoKeyUpdate);

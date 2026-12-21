@@ -460,7 +460,7 @@ async fn apply_change(
             changed_spaces.push(space_id);
         }
         promotions.extend(space.successors.iter().map(|&id| (space_id, id)));
-        if space.lowered() && space.roles.authorized() == SpaceRole::Viewer {
+        if space.lowered() {
             goal_spaces.push(space_id);
         }
         if !space.archived && space.lowered() {

@@ -32,6 +32,7 @@ use super::PersonMemberRoles;
 
 /// Checks goal succession before deferred person removal, holding tenant, person, member and goal locks until commit.
 pub async fn check_person_goal_departure(
+    state: &LibraryState,
     transaction: &DatabaseTransaction,
     tenant: &str,
     person: &str,
@@ -48,10 +49,37 @@ pub async fn check_person_goal_departure(
     let memberships = members.memberships(person).await?;
     let spaces = departure_spaces(transaction, tenant, person, &memberships).await?;
     members.lock_spaces(&spaces).await?;
-    let memberships = members.memberships(person).await?;
-    let mut roster = members.active_in_spaces(tenant, &spaces).await?;
+    goal_departure_roster(state, transaction, tenant, &spaces, Some(departing.id)).await?;
+    Ok(())
+}
+
+pub(crate) async fn goal_departure_roster(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    spaces: &[Uuid],
+    departing: Option<Uuid>,
+) -> Result<Vec<member::Model>, SpaceAccessError> {
+    let mut roster = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_spaces(tenant, spaces)
+        .await?;
+    let mut excluded = state
+        .pending_account_deletion_people_in(transaction, require_stored_id(tenant)?)
+        .await?;
+    excluded.extend(departing);
+    if excluded.is_empty() {
+        return Ok(roster);
+    }
+    let memberships: Vec<_> = roster
+        .iter()
+        .filter(|row| excluded.contains(&row.account_id))
+        .cloned()
+        .collect();
+    roster.retain(|row| !excluded.contains(&row.account_id));
     let (promotions, people) =
-        planned_owner_promotions(transaction, tenant, &memberships, &roster).await?;
+        planned_owner_promotions(transaction, tenant, &memberships, &roster, &excluded).await?;
     let people = people.iter().map(|row| (row.id, row)).collect();
     let mut promoted = Vec::new();
     for (space, person) in promotions {
@@ -59,11 +87,10 @@ pub async fn check_person_goal_departure(
             promoted.push((space, person));
         }
     }
-    roster.retain(|member| member.account_id != departing.id);
     let goals = GoalRepository::builder()
         .connection(transaction)
         .build()
-        .owned_in_spaces(&spaces, departing.id)
+        .owned_in_spaces(spaces, &excluded)
         .await?;
     for goal in goals {
         let promoted = promoted
@@ -72,7 +99,7 @@ pub async fn check_person_goal_departure(
             .map(|(_, person)| *person);
         goal_successor(&roster, goal.space_id, promoted)?;
     }
-    Ok(())
+    Ok(roster)
 }
 
 pub(crate) async fn depart_memberships(
@@ -93,7 +120,7 @@ pub(crate) async fn depart_memberships(
     memberships = repository.memberships(person).await?;
     let roster = repository.active_in_spaces(tenant, &spaces).await?;
     let (promotions, people) =
-        planned_owner_promotions(write.transaction(), tenant, &memberships, &roster).await?;
+        planned_owner_promotions(write.transaction(), tenant, &memberships, &roster, &[]).await?;
     assign_owners(write, tenant, &promotions, &roster, &people).await?;
     let locked = spaces.iter().copied().collect::<BTreeSet<_>>();
     let effects = end_org_sponsored_agent_work(write, tenant, person, cause, &locked).await?;
@@ -128,6 +155,7 @@ async fn planned_owner_promotions(
     tenant: &str,
     memberships: &[member::Model],
     roster: &[member::Model],
+    excluded: &[Uuid],
 ) -> anyhow::Result<(Vec<(Uuid, Uuid)>, Vec<space_person::Model>)> {
     let mut rosters = BTreeMap::<_, Vec<_>>::new();
     for member in roster {
@@ -148,11 +176,12 @@ async fn planned_owner_promotions(
         .flat_map(|(_, _, ids)| ids.iter().map(ToString::to_string))
         .collect();
     let mut people_by_id = people.by_ids(tenant, &ids).await?;
-    let fallback = if successors.iter().any(|(_, _, admins)| admins.is_empty()) {
+    let mut fallback = if successors.iter().any(|(_, _, admins)| admins.is_empty()) {
         people.ownerless_candidates(tenant).await?
     } else {
         Vec::new()
     };
+    fallback.retain(|person| !excluded.contains(&person.id));
     let promotions = successors
         .into_iter()
         .flat_map(|(space, departing, admins)| {
@@ -341,7 +370,7 @@ async fn preview_handoffs(
         .filter(|row| spaces.binary_search(&row.space_id).is_ok())
         .collect();
     let (promotions, people) =
-        planned_owner_promotions(transaction, tenant, &memberships, &roster).await?;
+        planned_owner_promotions(transaction, tenant, &memberships, &roster, &[]).await?;
     let people = people.iter().map(|row| (row.id, row)).collect();
     let mut new_owners = BTreeMap::<Uuid, Vec<_>>::new();
     for (space, successor) in promotions {

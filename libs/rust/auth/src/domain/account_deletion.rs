@@ -62,7 +62,7 @@ pub async fn delete_account(
     account_id: Uuid,
 ) -> Result<(), AccountDeletionError> {
     let transaction = state.database.begin_write().await?;
-    let result = start_deletion(&transaction, account_id).await;
+    let result = start_deletion(state, &transaction, account_id).await;
     let started = finish_write(
         &state.library,
         transaction,
@@ -197,6 +197,7 @@ pub(super) async fn run_deletion_step(
 }
 
 async fn start_deletion(
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,
 ) -> Result<PreparedWrite<bool>, AccountDeletionError> {
@@ -220,7 +221,8 @@ async fn start_deletion(
     {
         return Ok(PreparedWrite::empty(false));
     }
-    check_account_goal_departures(transaction, account_id, account.namespace_tenant_id).await?;
+    check_account_goal_departures(state, transaction, account_id, account.namespace_tenant_id)
+        .await?;
     record_deletion_start(transaction, account_id, &changes).await?;
     let record = account_scoped_record(
         WriteOperation::DeleteAccount,
@@ -232,6 +234,7 @@ async fn start_deletion(
 }
 
 async fn check_account_goal_departures(
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     account: Uuid,
     personal: Uuid,
@@ -253,6 +256,7 @@ async fn check_account_goal_departures(
     }
     for link in live {
         check_person_goal_departure(
+            &state.library,
             transaction,
             &link.tenant_id.to_string(),
             &link.person_id.to_string(),
