@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    ActorChannel, Caller, DecisionTarget, LibraryState, NotMeRead, NotMeRequestInput,
+    ActorChannel, Caller, DecisionTarget, Event, LibraryState, NotMeRead, NotMeRequestInput,
     PersonRequest, PersonRequestRejection, PersonRequestTarget, Position, RelaySignIn, RelayVendor,
     SpaceRole, not_me_request, read_events, read_not_me_states, read_person_request,
     reject_person_request, withdraw_person_request,
@@ -10,7 +10,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gates, SPACE, TestCallerResolver, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, TestCallerResolver, wait_for_events, with_postgres, with_sqlite,
 };
 
 const WORDS: &str = "Please decline this change.";
@@ -64,21 +64,22 @@ pub(super) async fn decline(state: &LibraryState, caller: &Caller, space: &str, 
 
 pub(super) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
     let request = Uuid::parse_str(request).unwrap();
-    read_events(&fixture.database, Position::START, 1_000)
+    let is_decision = |event: &Event| {
+        matches!(
+            event.kind.as_str(),
+            "request.resolved" | "knowledge.declined"
+        ) && event
+            .refs
+            .record
+            .as_ref()
+            .is_some_and(|record| record.id == request)
+    };
+    wait_for_events(&fixture.database, 1, is_decision)
         .await
         .unwrap()
         .into_iter()
         .rev()
-        .find(|event| {
-            matches!(
-                event.kind.as_str(),
-                "request.resolved" | "knowledge.declined"
-            ) && event
-                .refs
-                .record
-                .as_ref()
-                .is_some_and(|record| record.id == request)
-        })
+        .find(is_decision)
         .map(|event| serde_json::from_value(event.metadata["decision"].clone()).unwrap())
         .unwrap()
 }
