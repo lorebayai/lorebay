@@ -8,7 +8,8 @@ const discoveryCounts = z.strictObject({
   people: z.number().int().nonnegative(),
   agents: z.number().int().nonnegative(),
 });
-const memberCounts = discoveryCounts.extend({
+const memberCounts = z.object({
+  ...discoveryCounts.shape,
   by_role: z.object({
     owner: z.number().int().nonnegative(),
     admin: z.number().int().nonnegative(),

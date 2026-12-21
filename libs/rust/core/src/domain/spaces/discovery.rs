@@ -15,7 +15,7 @@ use crate::domain::{
 };
 use crate::members::{SpaceMemberCounts, may_join_open};
 use crate::operation::OperationAccess;
-use crate::repository::{MemberRepository, SpaceRepository};
+use crate::repository::{MemberRepository, OutsideSpaceRow, SpaceRepository};
 use crate::{
     CallTarget, Caller, LibraryState, MembershipPosition, OperationHandle, Page, PageOptions,
     SpaceAccessError, TenantKind,
@@ -83,7 +83,7 @@ pub async fn list_spaces_in(
     q: Option<&TaskKeyword>,
     view: SpaceView,
 ) -> Result<Page<ListedSpace>, SpaceError> {
-    list_spaces_filtered(state, caller, options, q, view, None).await
+    list_spaces_filtered(state, caller, options, q, (view, None)).await
 }
 
 /// Lists memberships first, then eligible Open spaces and identities accessible through Reach.
@@ -92,8 +92,7 @@ pub async fn list_spaces_filtered(
     caller: &Caller,
     options: PageOptions,
     q: Option<&TaskKeyword>,
-    view: SpaceView,
-    visibility: Option<SpaceVisibility>,
+    (view, visibility): (SpaceView, Option<SpaceVisibility>),
 ) -> Result<Page<ListedSpace>, SpaceError> {
     options.validate()?;
     let hash = space_cursor_scope(caller, q, view, visibility)?;
@@ -193,17 +192,26 @@ async fn found_space_page(
         );
         encode_keyset(binding, key, id)
     });
+    let items = build_found_spaces(handle, caller, found).await?;
+    Ok(Page { items, next_cursor })
+}
+
+async fn build_found_spaces(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    found: Vec<OutsideSpaceRow>,
+) -> Result<Vec<ListedSpace>, SpaceError> {
     let open_ids: Vec<_> = found
         .iter()
         .filter(|row| row.joinable)
         .map(|row| row.id)
         .collect();
     let mut counts = MemberRepository::builder()
-        .connection(tx)
+        .connection(handle.transaction())
         .build()
         .space_member_counts(&caller.tenant_id, &open_ids)
         .await?;
-    let items = found
+    found
         .into_iter()
         .map(|row| {
             let identity = FoundSpace {
@@ -223,8 +231,7 @@ async fn found_space_page(
                 ListedSpace::Found(identity)
             })
         })
-        .collect::<Result<_, SpaceError>>()?;
-    Ok(Page { items, next_cursor })
+        .collect()
 }
 
 /// Reads the space at the caller's current level of access.
@@ -238,7 +245,7 @@ pub async fn get_space_with_reach(
             caller,
             "get_space",
             CallTarget::Space(slug),
-            async |handle| read_directory_space(state, handle, caller, slug).await,
+            async |handle| read_directory_space(state, handle, caller, slug, true).await,
         )
         .await
 }
@@ -248,6 +255,7 @@ pub(in crate::domain) async fn read_directory_space(
     handle: OperationHandle<'_>,
     caller: &Caller,
     slug: &str,
+    include_summary: bool,
 ) -> Result<ListedSpace, SpaceError> {
     match check_space(
         OperationAccess::Read(handle),
@@ -270,7 +278,7 @@ pub(in crate::domain) async fn read_directory_space(
         Err(SpaceAccessError::NotFound)
             if !caller.is_agent() && caller.tenant_kind == TenantKind::Org =>
         {
-            read_outside_space(handle, caller, slug).await
+            read_outside_space(handle, caller, slug, include_summary).await
         }
         Err(error) => Err(error.into()),
     }
@@ -280,6 +288,7 @@ async fn read_outside_space(
     handle: OperationHandle<'_>,
     caller: &Caller,
     reference: &str,
+    include_summary: bool,
 ) -> Result<ListedSpace, SpaceError> {
     check_active_person(handle, caller).await?;
     let tx = handle.transaction();
@@ -299,7 +308,7 @@ async fn read_outside_space(
         name: space.name,
         visibility,
     };
-    if joinable {
+    if joinable && include_summary {
         let counts = members
             .space_member_counts(&caller.tenant_id, &[space.id])
             .await?
@@ -313,7 +322,7 @@ async fn read_outside_space(
             joinable: Some(true),
         }));
     }
-    if person_for(handle, caller).await?.reach {
+    if joinable || person_for(handle, caller).await?.reach {
         return Ok(ListedSpace::Found(identity));
     }
     Err(SpaceAccessError::NotFound.into())

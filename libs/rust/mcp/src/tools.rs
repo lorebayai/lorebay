@@ -155,8 +155,7 @@ async fn spaces(
             caller,
             arguments.page()?,
             arguments.spaces_q()?.as_ref(),
-            arguments.spaces_view()?,
-            arguments.spaces_visibility()?,
+            (arguments.spaces_view()?, arguments.spaces_visibility()?),
         )
         .await?,
     )?;

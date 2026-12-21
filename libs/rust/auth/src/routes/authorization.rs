@@ -6,8 +6,8 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{
-    Caller, FoundLink, LinkKind, SpaceError, TenantError, VendorMark, find_link, read_namespace,
-    read_space_link, short_link_address, space_address, valid_link_token,
+    Caller, FoundLink, LinkKind, LinkedSpace, SpaceError, TenantError, VendorMark, find_link,
+    read_namespace, read_space_link, short_link_address, space_address, valid_link_token,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
@@ -658,7 +658,7 @@ async fn space_link(
     let reader = link_reader(state, caller, tenant_id)
         .await?
         .ok_or_else(not_found_problem)?;
-    let space = read_space_link(&state.library, &reader, token)
+    let link = read_space_link(&state.library, &reader, token)
         .await
         .map_err(|error| match error {
             SpaceError::Access(_) | SpaceError::Tenant(TenantError::NotFound) => {
@@ -666,16 +666,11 @@ async fn space_link(
             }
             other => other.into(),
         })?;
-    let web = &state.library.settings().web_base;
-    Ok((
-        no_store_headers(),
-        Json(serde_json::json!({
-            "kind": "space",
-            "id": space.id,
-            "short_link": short_link_address(web, LinkKind::Space, token),
-            "address": space_address(web, &space.namespace.slug, &space.slug),
-            "namespace": space.namespace,
-            "space": {
+    let (id, slug, space) = match &link.space {
+        LinkedSpace::Member(space) => (
+            &space.id,
+            &space.slug,
+            serde_json::json!({
                 "id": space.id,
                 "slug": space.slug,
                 "name": space.name,
@@ -683,7 +678,20 @@ async fn space_link(
                 "archived_by": space.archived_by,
                 "archived_at": space.archived_at,
                 "hold": space.hold,
-            },
+            }),
+        ),
+        LinkedSpace::Found(space) => (&space.id, &space.slug, serde_json::json!(space)),
+    };
+    let web = &state.library.settings().web_base;
+    Ok((
+        no_store_headers(),
+        Json(serde_json::json!({
+            "kind": "space",
+            "id": id,
+            "short_link": short_link_address(web, LinkKind::Space, token),
+            "address": space_address(web, &link.namespace.slug, slug),
+            "namespace": link.namespace,
+            "space": space,
             "notice": null,
         })),
     )

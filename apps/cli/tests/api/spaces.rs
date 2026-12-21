@@ -69,12 +69,9 @@ async fn member_add_lets_second_person_list_space() {
             expected["caller_person"] = json!(SECOND_USERNAME);
             assert_eq!(list_items(&list), vec![expected]);
         } else {
-            assert_eq!(
-                String::from_utf8(list.stdout).unwrap(),
-                format!(
-                    "Slug\tName\tAbout\tRole\tVisibility\tPeople\tAgents\n{space}\tTeam\t\tviewer\tOpen\t2\t0\n"
-                )
-            );
+            let heading = "Slug\tName\tAbout\tRole\tVisibility\tPeople\tAgents";
+            let expected = format!("{heading}\n{space}\tTeam\t\tviewer\tOpen\t2\t0\n");
+            assert_eq!(String::from_utf8(list.stdout).unwrap(), expected);
         }
     }
 }
@@ -545,6 +542,92 @@ async fn commands_preserve_server_validation_and_hidden_space_errors() {
             .run(&["space", "list", "--page-size", "0", "--json"])
             .await,
     );
+    assert_outsider_open_and_join(&server).await;
+}
+
+async fn assert_outsider_open_and_join(server: &Server) {
+    let slug = create(server, "Open plans").await;
+    let address = format!("{}/team/{slug}", server.url);
+    let record = server.run(&["space", "show", &slug, "--json"]).await;
+    assert_success(&record);
+    let record = body(&record);
+    #[expect(
+        clippy::unwrap_used,
+        reason = "The open scenario requires the issued link."
+    )]
+    let short = record["short_link"].as_str().unwrap();
+    for link in [&address, short] {
+        let opened = server
+            .run_as(SECOND_USERNAME, &["open", link, "--json"])
+            .await;
+        assert_success(&opened);
+        assert_eq!(body(&opened)["joinable"], true);
+        let shown = server.run_as(SECOND_USERNAME, &["open", link]).await;
+        assert_success(&shown);
+        assert!(
+            String::from_utf8_lossy(&shown.stdout).contains("lorebay space join 'team/open-plans'")
+        );
+    }
+    for link in [
+        format!("{address}/feed"),
+        format!("{address}/files"),
+        format!("{address}/goals"),
+        format!("{address}/knowledge"),
+        format!("{address}/members"),
+        format!("{address}/settings"),
+        format!("{address}/tasks"),
+        format!("{address}/goals/G-1/history"),
+        format!("{address}?request=R-1"),
+        format!("{short}?request=R-1"),
+    ] {
+        let hidden = server
+            .run_as(SECOND_USERNAME, &["open", &link, "--json"])
+            .await;
+        assert_task_error(&hidden, "json", "not_found.generic");
+    }
+    assert_outsider_context(server, &slug).await;
+}
+
+async fn assert_outsider_context(server: &Server, slug: &str) {
+    let revision = uuid::Uuid::now_v7().to_string();
+    let context = [
+        "context",
+        "set",
+        "--space",
+        slug,
+        "--revision",
+        &revision,
+        "--text",
+        "Private notes",
+        "--json",
+    ];
+    let cold = server.run_as(SECOND_USERNAME, &context).await;
+    assert_task_error(&cold, "json", "not_found.generic");
+    let joined = server
+        .run_as(SECOND_USERNAME, &["space", "join", slug, "--json"])
+        .await;
+    assert_success(&joined);
+    assert_eq!(body(&joined)["role"], "contributor");
+    assert_success(
+        &server
+            .run_as(SECOND_USERNAME, &["space", "show", slug, "--json"])
+            .await,
+    );
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "remove",
+                SECOND_USERNAME,
+                "--space",
+                slug,
+                "--yes",
+                "--json",
+            ])
+            .await,
+    );
+    let warm = server.run_as(SECOND_USERNAME, &context).await;
+    assert_task_error(&warm, "json", "not_found.generic");
 }
 
 #[expect(

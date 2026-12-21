@@ -6,6 +6,7 @@ import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
+import { readSpace } from "../../server/space";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { guardedRead } from "./read-guard";
@@ -24,6 +25,7 @@ export default async function SpaceLinkPage({
     const { slug: namespace } = await pageNamespace();
     const link = await call(getLink, { namespace, token });
     if (link.kind !== "space") notFound();
+    await readSpace(link.namespace.slug, link.space.id);
     return { kind: "space", address: link.address } as const;
   });
   if (result.kind === "failed")

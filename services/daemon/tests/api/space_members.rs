@@ -3,6 +3,7 @@ use crate::helpers::done_result;
 use crate::helpers::promote_person_admin;
 use crate::idempotency;
 use crate::person_requests::helpers as requests;
+use crate::personal_context::pc_path;
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers as tasks;
 use crate::users::rename_person;
@@ -94,6 +95,221 @@ async fn assert_foreign_join_denial(server: &Server, person: &Value, expected: &
                 .unwrap();
             assert_eq!(&join_not_found(response).await, expected);
         }
+    }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The same person retries after removal, org re-entry, a Reach grant and a lead's add."
+)]
+async fn person_a_lead_removed_cannot_find_or_rejoin_until_added_back() {
+    let (server, owner, space) = setup_with_space().await;
+    let bob = login(&server, "bob").await;
+    let original_person = person_id(&server, &owner, "bob").await;
+    let key = join_as_viewer_then_change_default(&server, &owner, &bob).await;
+    change(&server, &owner, "bob", "contributor").await;
+    let pc = pc_path();
+    let before = list_page(&server, &bob, &pc, &[]).await;
+    let saved = request(
+        &server,
+        &bob,
+        Method::POST,
+        &pc,
+        json!({
+            "revision": before["revision"], "text": "Remember the previous membership."
+        }),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let saved = saved.json::<Value>().await.unwrap();
+
+    let old = namespace_space_path("team");
+    let preview = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &format!("{old}/members/bob"),
+        json!({"confirm":false}),
+    )
+    .await;
+    assert_problem(
+        preview,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(
+        mutation(&server, &owner, Method::DELETE, "bob", "")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let rename = request(
+        &server,
+        &owner,
+        Method::PATCH,
+        &old,
+        json!({"slug":"current-team"}),
+    )
+    .await;
+    assert_eq!(rename.status(), StatusCode::OK);
+    assert_removed_from_discovery(&server, &bob, &space, &key).await;
+    let directory = server.stop().await;
+    let server = Server::restart_with_users(directory, &USERS[..1]).await;
+    let directory = server.stop().await;
+    let server = Server::restart_with_users(directory, USERS).await;
+    let owner = server.tokens().await;
+    let bob = login(&server, "bob").await;
+    assert_eq!(person_id(&server, &owner, "bob").await, original_person);
+    assert_removed_from_discovery(&server, &bob, &space, &key).await;
+
+    api_helpers::grant_reach(&server, &owner, "bob").await;
+    let identity =
+        json!({"id":space["id"], "slug":"current-team", "name":"Team", "visibility":"open"});
+    assert_eq!(
+        list_page(&server, &bob, &namespace_space_path("current-team"), &[]).await,
+        identity
+    );
+    assert_eq!(
+        list(&server, &bob, &namespace_path("/spaces")).await,
+        json!([identity])
+    );
+    let retry = idempotency::send(
+        &server,
+        &bob,
+        (Method::POST, &format!("{old}/join"), &key),
+        json!({}),
+    )
+    .await;
+    join_not_found(retry).await;
+    add(&server, &owner, "bob", "viewer").await;
+    let context = list_page(&server, &bob, &pc, &[]).await;
+    assert_eq!(context["text"], Value::Null);
+    assert_ne!(context["revision"], saved["revision"]);
+    server.stop().await;
+}
+
+async fn person_id(server: &Server, caller: &Value, username: &str) -> Value {
+    list(server, caller, &namespace_path("/people"))
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == username)
+        .unwrap()["id"]
+        .clone()
+}
+
+async fn join_as_viewer_then_change_default(server: &Server, owner: &Value, bob: &Value) -> String {
+    let space = namespace_space_path("team");
+    let join = format!("{space}/join");
+    let settings = async |role: &str| {
+        assert_eq!(
+            request(
+                server,
+                owner,
+                Method::PATCH,
+                &space,
+                json!({"joining_role":role})
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+    };
+    settings("viewer").await;
+    let key = uuid::Uuid::now_v7().to_string();
+    let first = idempotency::send(server, bob, (Method::POST, &join, &key), json!({})).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(first.headers()["cache-control"], "private, no-store");
+    let first = first.json::<Value>().await.unwrap();
+    assert_eq!(
+        first,
+        json!({"outcome":"done", "type":"human", "username":"bob", "name":"bob",
+        "role":"viewer", "space_role_cap":null, "through_reach":false})
+    );
+    settings("admin").await;
+    let repeat = idempotency::send(server, bob, (Method::POST, &join, &key), json!({})).await;
+    assert_eq!(repeat.status(), StatusCode::OK);
+    assert_eq!(repeat.json::<Value>().await.unwrap(), first);
+    key
+}
+
+async fn assert_removed_from_discovery(server: &Server, bob: &Value, space: &Value, key: &str) {
+    let missing = namespace_space_path("missing");
+    let expected =
+        join_not_found(request(server, bob, Method::GET, &missing, Value::Null).await).await;
+    let id = space["id"].as_str().unwrap();
+    for slug in ["team", "current-team", id] {
+        let target = namespace_space_path(slug);
+        for suffix in [
+            "",
+            "/members",
+            "/join-prompt?tool=other",
+            "/personal-context",
+        ] {
+            let response = request(
+                server,
+                bob,
+                Method::GET,
+                &format!("{target}{suffix}"),
+                Value::Null,
+            )
+            .await;
+            assert_eq!(join_not_found(response).await, expected);
+        }
+        let path = format!("{target}/join");
+        assert_eq!(
+            join_not_found(
+                idempotency::send(server, bob, (Method::POST, &path, key), json!({})).await
+            )
+            .await,
+            expected
+        );
+    }
+    let token = space["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let link = namespace_path(&format!("/links/{token}"));
+    assert_eq!(
+        join_not_found(request(server, bob, Method::GET, &link, Value::Null).await).await,
+        expected
+    );
+    let found = list_page(
+        server,
+        bob,
+        &namespace_path("/spaces"),
+        &[("q", "team"), ("visibility", "open")],
+    )
+    .await;
+    assert_eq!(found, json!({"items":[], "next_cursor":null}));
+    assert_removed_from_live(server, &expected).await;
+}
+
+async fn assert_removed_from_live(server: &Server, expected: &Value) {
+    let web = server
+        .create_session(
+            "127.0.0.1",
+            Some(api_helpers::DEVICE_A),
+            None,
+            api_helpers::password_session("bob", api_helpers::TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(web.status(), StatusCode::CREATED);
+    let web = web.json::<Value>().await.unwrap();
+    for slug in ["current-team", "missing"] {
+        let live = format!("{}/changes", namespace_space_path(slug));
+        let opened = server
+            .internal(Method::GET, &live, "127.0.0.1")
+            .bearer_auth(web["access_token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(&join_not_found(opened).await, expected);
     }
 }
 
@@ -1475,7 +1691,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     let bob = login(&server, "bob").await;
     add(&server, &owner, "bob", "contributor").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
-    crate::spaces::create_with_visibility(&server, &owner, "Second team", "private").await;
+    create_with_visibility(&server, &owner, "Second team", "private").await;
     let response = request(
         &server,
         &owner,

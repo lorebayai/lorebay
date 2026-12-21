@@ -65,7 +65,7 @@ pub(crate) use person_request::{
 };
 pub(crate) use personal_context::PersonalContextRepository;
 pub(crate) use short_link::ShortLinkRepository;
-pub(crate) use space::{SpaceRepository, current_identity_query};
+pub(crate) use space::{OutsideSpaceRow, SpaceRepository, current_identity_query};
 pub(crate) use space_agent_delivery::{
     DeliveryKey, SpaceAgentDeliveryRepository, delivery_active_update, pair_columns,
 };

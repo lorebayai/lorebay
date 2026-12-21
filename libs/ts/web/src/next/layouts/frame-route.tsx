@@ -394,9 +394,9 @@ export default function FrameRoute({
   useLiveStream(
     {
       namespace: isReleased("live", frame.released) ? namespace.slug : "",
-      space: match?.params.space,
+      space: currentSpace ? openSpace : undefined,
       liveView:
-        match?.id === "goal_live" || match?.id === "task_live"
+        currentSpace && (match?.id === "goal_live" || match?.id === "task_live")
           ? match.params.key
           : undefined,
       switcher,

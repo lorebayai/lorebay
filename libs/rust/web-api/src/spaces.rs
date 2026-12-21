@@ -601,8 +601,7 @@ pub(crate) async fn list<S: WebApiState>(
         &caller,
         page_options(&page),
         q.as_ref(),
-        query.view,
-        visibility,
+        (query.view, visibility),
     )
     .await?;
     Ok(Json(api_page::<ListedSpace, ListedSpaceResponse>(page)?))

@@ -416,7 +416,7 @@ pub(crate) fn stored_joining_role(value: &str) -> Result<SpaceRole, DbErr> {
     SpaceRole::try_from(value).map_err(|error| DbErr::Type(error.to_string()))
 }
 
-async fn space_namespace(
+pub(super) async fn space_namespace(
     transaction: &DatabaseTransaction,
     tenant_id: &str,
 ) -> Result<SpaceNamespace, SpaceError> {
@@ -787,6 +787,8 @@ async fn space_page_in(
     };
     let (spaces, has_more) = if operation == SESSION_START_OPERATION {
         session_space_page(state, handle, caller, request).await?
+    } else if caller.tenant_kind == TenantKind::Personal && (q.is_some() || visibility.is_some()) {
+        (Vec::new(), false)
     } else {
         let mut memberships = caller_memberships(handle, caller, request).await?;
         let has_more = memberships.len() as u64 > options.page_size;

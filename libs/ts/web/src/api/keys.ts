@@ -16,6 +16,10 @@ const object = z.object({
 });
 const key = z.object({ key: z.string() });
 const path = z.object({ path: z.string() });
+const linkedSpace = scope.extend({
+  name: z.string(),
+  visibility: z.enum(["open", "private"]).optional(),
+});
 
 export const getLink = {
   method: "GET",
@@ -36,6 +40,7 @@ export const getLink = {
     object.extend({ kind: z.enum(["goal", "suggestion"]), ...key.shape }),
     object.extend({
       kind: z.literal("space"),
+      space: linkedSpace,
       key: z.string().optional(),
       path: z.string().optional(),
     }),

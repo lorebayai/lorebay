@@ -1,12 +1,13 @@
 use sea_orm::{ConnectionTrait, DbErr};
 
 use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, random_link_token};
-use super::space_access::{READ_ROLES, check_space};
-use super::spaces::{build_space, person_for};
+use super::spaces::{read_directory_space, space_namespace};
 use super::stored::stored_id;
-use crate::operation::OperationAccess;
 use crate::repository::{ShortLinkRepository, SpaceRepository};
-use crate::{CallTarget, Caller, LibraryState, Space, SpaceAccessError, SpaceError};
+use crate::{
+    CallTarget, Caller, FoundSpace, LibraryState, ListedSpace, Space, SpaceAccessError, SpaceError,
+    SpaceNamespace,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LinkKind {
@@ -18,6 +19,16 @@ pub enum LinkKind {
 pub enum FoundLink {
     ConsentHandOff,
     Space { tenant_id: String },
+}
+
+pub struct SpaceLink {
+    pub namespace: SpaceNamespace,
+    pub space: LinkedSpace,
+}
+
+pub enum LinkedSpace {
+    Found(FoundSpace),
+    Member(Box<Space>),
 }
 
 /// Accepts exactly eight lowercase Crockford Base32 characters.
@@ -80,7 +91,7 @@ pub async fn read_space_link(
     state: &LibraryState,
     caller: &Caller,
     token: &str,
-) -> Result<Space, SpaceError> {
+) -> Result<SpaceLink, SpaceError> {
     if !valid_link_token(token) {
         return Err(SpaceAccessError::NotFound.into());
     }
@@ -97,22 +108,23 @@ pub async fn read_space_link(
                     .await?
                     .filter(|space| Some(space.tenant_id) == stored_id(&caller.tenant_id))
                     .ok_or(SpaceAccessError::NotFound)?;
-                let authorized = check_space(
-                    OperationAccess::Read(handle),
-                    caller,
-                    &space.id.to_string(),
-                    READ_ROLES,
-                )
-                .await?;
-                let caller_person = person_for(handle, caller).await?;
-                build_space(
-                    handle.transaction(),
-                    state.settings(),
-                    &caller.tenant_id,
-                    authorized,
-                    caller_person,
-                )
-                .await
+                let listed =
+                    read_directory_space(state, handle, caller, &space.id.to_string(), false)
+                        .await?;
+                let (namespace, space) = match listed {
+                    ListedSpace::Member(space) => (
+                        space.namespace.clone(),
+                        LinkedSpace::Member(Box::new(space)),
+                    ),
+                    ListedSpace::Found(space)
+                    | ListedSpace::Open(crate::OpenSpace {
+                        identity: space, ..
+                    }) => (
+                        space_namespace(handle.transaction(), &caller.tenant_id).await?,
+                        LinkedSpace::Found(space),
+                    ),
+                };
+                Ok(SpaceLink { namespace, space })
             },
         )
         .await
