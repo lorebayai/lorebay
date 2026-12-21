@@ -100,6 +100,11 @@ pub(crate) fn reference<S: Clone + Send + Sync + 'static>(document: OpenApi) -> 
 struct ServerDocument;
 
 fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
+    if path == "/v1/namespaces/{namespace}/feed" {
+        return released.contains(Surface("web_api"))
+            && (released.contains(lorebay_core::FEED_SURFACE)
+                || released.contains(lorebay_core::ACTIVITY_SURFACE));
+    }
     if matches!(path, "/v1/me/account" | "/v1/me/bot-checks") {
         return core_surfaces(path, method)
             .iter()

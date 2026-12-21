@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use lorebay_core::PINS_SURFACE;
+use lorebay_core::{ACTIVITY_SURFACE, FEED_SURFACE, PINS_SURFACE};
 use lorebay_types::{Released, Surface};
 
 use crate::ServerConfig;
@@ -72,4 +72,6 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("comments"), false),
     (PINS_SURFACE, true),
     (Surface("personal_spaces"), false),
+    (FEED_SURFACE, false),
+    (ACTIVITY_SURFACE, false),
 ];

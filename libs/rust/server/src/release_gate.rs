@@ -8,13 +8,16 @@ use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::MethodRouter;
 use lorebay_auth::{AuthState, MCP_SURFACE, WEB_API_SURFACE, verify_web_api_bearer};
-use lorebay_core::{COMMENTS_SURFACE, CallerError, entry_comment_address};
+use lorebay_core::{
+    ACTIVITY_SURFACE, COMMENTS_SURFACE, CallerError, FEED_SURFACE, entry_comment_address,
+};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, feature_unsupported};
 use lorebay_mcp::McpState;
 use lorebay_types::{Released, Surface};
 use lorebay_web_api::WebApiError;
 use typed_builder::TypedBuilder;
+use url::form_urlencoded;
 
 use crate::{AppState, MethodSurface, fallback};
 
@@ -60,6 +63,34 @@ pub(crate) fn gate_method(
         (state.clone(), surface, verifier),
         check,
     ))
+}
+
+pub(crate) fn gate_feed(router: Router<AppState>, state: &AppState) -> Router<AppState> {
+    let released = Released::from_ref(state);
+    if released.contains(FEED_SURFACE) {
+        return router;
+    }
+    router.layer(from_fn_with_state(state.clone(), check_feed))
+}
+
+async fn check_feed(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let activity = request.uri().query().is_some_and(|query| {
+        form_urlencoded::parse(query.as_bytes()).any(|(name, _)| name == "space")
+    });
+    let surface = if activity {
+        ACTIVITY_SURFACE
+    } else {
+        FEED_SURFACE
+    };
+    if Released::from_ref(&state).contains(surface) {
+        return next.run(request).await;
+    }
+    check(
+        State((state, surface, Some(WEB_API_SURFACE))),
+        request,
+        next,
+    )
+    .await
 }
 
 pub(crate) fn gate_entry_comments(router: Router<AppState>, state: &AppState) -> Router<AppState> {

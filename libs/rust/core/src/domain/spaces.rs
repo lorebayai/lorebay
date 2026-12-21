@@ -225,6 +225,8 @@ pub struct Space {
     pub archived_at: Option<ApiTime>,
     #[builder(default = None)]
     pub hold: Option<crate::SpaceHold>,
+    #[builder(default = false)]
+    pub held: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -333,6 +335,7 @@ async fn build_spaces(
                 archived_by: identity.archived_by.clone(),
                 archived_at: identity.archived_at,
                 hold: identity.hold.clone(),
+                held: identity.hold.is_some(),
             })
         })
         .collect()

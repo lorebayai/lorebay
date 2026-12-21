@@ -1,0 +1,382 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::feed_query::{FeedSpace, Selection, feed_spaces};
+use super::feed_render::hydrate;
+use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use crate::domain::space_access::check_caller_namespace;
+use crate::domain::stored::require_stored_id;
+use crate::entity::{member, space_person};
+use crate::{CallTarget, Caller, CallerError, LibraryState, SpaceAccessError, TenantError};
+
+pub const FEED_SURFACE: lorebay_types::Surface = lorebay_types::Surface("feed");
+pub const ACTIVITY_SURFACE: lorebay_types::Surface = lorebay_types::Surface("activity");
+
+#[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedFilters {
+    #[builder(default = None)]
+    pub space: Option<String>,
+    #[builder(default = None)]
+    pub goal: Option<String>,
+    #[builder(default = None)]
+    pub agent: Option<Uuid>,
+    #[builder(default = None)]
+    pub person: Option<Uuid>,
+    #[builder(default = BTreeSet::new())]
+    pub kinds: BTreeSet<String>,
+    #[builder(default = None)]
+    pub since: Option<DateTime<Utc>>,
+    #[builder(default = None)]
+    pub cards: Option<BTreeSet<Uuid>>,
+    #[builder(default = false)]
+    pub include_muted: bool,
+}
+
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedPosition {
+    #[builder(default = None)]
+    pub limit: Option<usize>,
+    #[builder(default = None)]
+    pub cursor: Option<String>,
+    #[builder(default = None)]
+    pub before: Option<DateTime<Utc>>,
+    #[builder(default = None)]
+    pub before_card: Option<Uuid>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum FeedError {
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Database(#[from] sea_orm::DbErr),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("{1}")]
+    Invalid(&'static str, &'static str),
+    #[error("The record could not be found.")]
+    NotFound,
+    #[error("Feed is available to people only.")]
+    PersonOnly,
+    #[error(transparent)]
+    Space(#[from] SpaceAccessError),
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedPage {
+    pub namespace: FeedIdentity,
+    pub space: Option<FeedIdentity>,
+    pub items: Vec<FeedCard>,
+    pub total: usize,
+    pub next_cursor: Option<String>,
+    pub next_before: Option<FeedBefore>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedIdentity {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedBefore {
+    #[schema(format = DateTime)]
+    pub at: String,
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub card: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedCard {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(value_type = Vec<String>)]
+    pub requested_ids: Vec<Uuid>,
+    pub space: FeedIdentity,
+    pub record: FeedAnchor,
+    #[schema(format = DateTime)]
+    pub newest_at: String,
+    #[schema(format = DateTime)]
+    pub first_at: String,
+    pub count: usize,
+    pub lines: Vec<FeedLine>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedAnchor {
+    pub kind: String,
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub key: Option<String>,
+    pub title: String,
+    pub state: Option<String>,
+    pub short_link: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedLine {
+    pub kind: &'static str,
+    pub actor: Option<FeedActor>,
+    pub text: String,
+    #[schema(format = DateTime)]
+    pub at: String,
+    pub records: Vec<FeedRecord>,
+    pub counts: BTreeMap<String, usize>,
+    #[schema(value_type = Vec<String>)]
+    pub changes: Vec<Uuid>,
+    #[schema(no_recursion)]
+    pub folded: Vec<FeedLine>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedActor {
+    pub kind: &'static str,
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub name: String,
+    pub sponsor: Option<FeedPerson>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedPerson {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedRecord {
+    pub kind: String,
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub version: Option<i64>,
+    pub key: Option<String>,
+    pub path: Option<String>,
+    pub short_link: Option<String>,
+}
+
+pub(super) type FeedKey = (i64, Uuid);
+
+pub(super) fn wire_time(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+}
+
+impl FeedFilters {
+    fn validate(&self) -> Result<(), FeedError> {
+        if self.goal.is_some() && self.space.is_none() {
+            return Err(FeedError::Invalid("goal", "Give a space with the goal."));
+        }
+        if self.cards.as_ref().is_some_and(|ids| ids.len() > 100) {
+            return Err(FeedError::Invalid("cards", "Give at most 100 card IDs."));
+        }
+        if self.kinds.iter().any(|kind| {
+            !matches!(
+                kind.as_str(),
+                "goal_updates" | "results" | "answers" | "knowledge" | "people_and_live_views"
+            )
+        }) {
+            return Err(FeedError::Invalid("kind", "Choose a Feed change kind."));
+        }
+        Ok(())
+    }
+}
+
+impl FeedPosition {
+    fn boundary(&self, binding: &CursorBinding) -> Result<Option<FeedKey>, FeedError> {
+        let invalid = FeedError::Invalid("cursor", "Give a cursor from this Feed selection.");
+        if self.cursor.is_some() && self.before.is_some() {
+            return Err(FeedError::Invalid(
+                "before",
+                "Choose either before or cursor.",
+            ));
+        }
+        if let Some(position) = decode_keyset(binding, self.cursor.as_deref(), invalid)? {
+            return match position.sort_key {
+                SortKey::Integer(ms) => Ok(Some((ms, position.id))),
+                _ => Err(FeedError::Invalid("cursor", "Give a Feed cursor.")),
+            };
+        }
+        if self.before.is_none() && self.before_card.is_some() {
+            return Err(FeedError::Invalid(
+                "before_card",
+                "Give a time with the card ID.",
+            ));
+        }
+        if self
+            .before
+            .is_some_and(|at| !at.timestamp_subsec_nanos().is_multiple_of(1_000_000))
+        {
+            return Err(FeedError::Invalid(
+                "before",
+                "Give a time to the millisecond or second.",
+            ));
+        }
+        Ok(self.before.map(|time| {
+            (
+                time.timestamp_millis(),
+                self.before_card.unwrap_or(Uuid::nil()),
+            )
+        }))
+    }
+}
+
+/// Reads Feed cards in one tenant using the caller's current space and record access.
+pub async fn list_feed(
+    state: &LibraryState,
+    caller: &Caller,
+    namespace: &str,
+    filters: FeedFilters,
+    position: FeedPosition,
+) -> Result<FeedPage, FeedError> {
+    if caller.is_agent() {
+        return Err(FeedError::PersonOnly);
+    }
+    filters.validate()?;
+    let limit = position.limit.unwrap_or(25);
+    if !(1..=100).contains(&limit) {
+        return Err(FeedError::Invalid("limit", "Choose a limit from 1 to 100."));
+    }
+    let scope =
+        serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(format!("feed:{}", sha256_hex(&scope)), 1, caller);
+    let boundary = position.boundary(&binding)?;
+    let target = filters
+        .space
+        .as_deref()
+        .map_or(CallTarget::None, CallTarget::Space);
+    state
+        .run_read(caller, "list_feed", target, async |handle| {
+            let tx = handle.transaction();
+            let tenant = check_caller_namespace(tx, caller, namespace).await?;
+            let tenant_id = require_stored_id(&tenant.id)?;
+            let spaces =
+                feed_spaces(handle, state, caller, tenant_id, filters.space.as_deref()).await?;
+            // Goals have no readable records yet.
+            if filters.goal.is_some() {
+                return Err(FeedError::NotFound);
+            }
+            check_people_filters(tx, tenant_id, &spaces, &filters).await?;
+            let namespace = FeedIdentity {
+                id: tenant_id,
+                slug: tenant.slug,
+                name: tenant.name,
+            };
+            let space = filters
+                .space
+                .as_ref()
+                .and_then(|_| spaces.first())
+                .map(|space| space.identity.clone());
+            let mut selection = Selection::read(tx, tenant_id, &spaces, &filters, boundary).await?;
+            let items = hydrate(
+                (tx, state, caller),
+                &mut selection,
+                &spaces,
+                &filters,
+                limit + 1,
+            )
+            .await?;
+            finish_page((namespace, space), items, selection.total, limit, &binding)
+        })
+        .await
+}
+
+async fn check_people_filters(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant: Uuid,
+    spaces: &[FeedSpace],
+    filters: &FeedFilters,
+) -> Result<(), FeedError> {
+    if let Some(person) = filters.person
+        && space_person::Entity::find_by_id(person)
+            .filter(space_person::Column::TenantId.eq(tenant))
+            .one(tx)
+            .await?
+            .is_none()
+    {
+        return Err(FeedError::NotFound);
+    }
+    if let Some(agent) = filters.agent {
+        let mut readable = false;
+        for chunk in spaces.chunks(100) {
+            readable |= member::Entity::find()
+                .filter(member::Column::TenantId.eq(tenant))
+                .filter(member::Column::AgentId.eq(agent))
+                .filter(member::Column::SpaceId.is_in(chunk.iter().map(|space| space.identity.id)))
+                .one(tx)
+                .await?
+                .is_some();
+        }
+        if !readable {
+            return Err(FeedError::NotFound);
+        }
+    }
+    Ok(())
+}
+
+fn finish_page(
+    (namespace, space): (FeedIdentity, Option<FeedIdentity>),
+    mut items: Vec<(FeedKey, FeedCard)>,
+    total: usize,
+    limit: usize,
+    binding: &CursorBinding,
+) -> Result<FeedPage, FeedError> {
+    let next = if items.len() > limit {
+        let ((ms, id), _) = items[limit - 1];
+        let next_ms = items[limit].0.0;
+        let second = ms.div_euclid(1000) * 1000;
+        let timestamp = if second > next_ms { second } else { ms };
+        let at = DateTime::from_timestamp_millis(timestamp)
+            .ok_or_else(|| anyhow::anyhow!("Feed position is outside the timestamp range"))?
+            .to_rfc3339_opts(
+                if second > next_ms {
+                    SecondsFormat::Secs
+                } else {
+                    SecondsFormat::Millis
+                },
+                true,
+            );
+        let before = FeedBefore {
+            at,
+            card: (ms == next_ms).then_some(id),
+        };
+        Some((encode_keyset(binding, SortKey::Integer(ms), id), before))
+    } else {
+        None
+    };
+    let (next_cursor, next_before) = next.map_or((None, None), |(cursor, before)| {
+        (Some(cursor), Some(before))
+    });
+    items.truncate(limit);
+    Ok(FeedPage {
+        namespace,
+        space,
+        items: items.into_iter().map(|(_, item)| item).collect(),
+        total,
+        next_cursor,
+        next_before,
+    })
+}

@@ -340,14 +340,14 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     sign_in sign_up recovery social_sign_in second_step sign_in_security
     profile notifications unsubscribe inbox me_tab
     live presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
-    agent_view agent_registry connector space_pages files_page space_settings comments pins personal_spaces";
-pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
+    agent_view agent_registry connector space_pages files_page space_settings comments pins personal_spaces feed activity";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces feed activity";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     previews rich_previews seen_state knowledge_search file_search space_looks
     knowledge_view library_view web_uploads trim figures
-    home feed activity overview live_view goal_page goals_timeline goal_check_forms
+    home overview live_view goal_page goals_timeline goal_check_forms
     copy_done_condition achievement_requests template_suggestions step_up
     mutes space_order admin_links search_by_key search_by_name tokens server_settings
     suggestions board goal_map returned_failed target_readings opened_signal";
@@ -1353,46 +1353,52 @@ async fn assert_release_documents() {
         json!({"inbox":false}),
         json!({"comments":true}),
         json!({"pins":false}),
+        json!({"activity":true}),
+        json!({"feed":true}),
         json!({"audit_log":false}),
         json!({"live":false}),
         json!({"presence":false}),
         json!({"api_reference":false}),
     ] {
-        let mut fixture = Fixture::new().await;
-        configure(&mut fixture.config);
-        for (surface, on) in overrides.as_object().unwrap() {
-            fixture
-                .config
-                .release
-                .insert(surface.clone(), on.as_bool().unwrap());
-        }
-        let (serving, (public, internal, _)) = serve(Server::builder(fixture.config.clone())).await;
-        let discovery = mounted_body(
-            &mounted_request(internal, ("GET", "/v1/discovery", None, "", "")).await,
-            200,
-        );
-        assert_eq!(surfaces_on(&discovery, "pins"), overrides["pins"] != false);
-        assert_config_documents(public.unwrap(), internal, &overrides, &discovery, "").await;
-        let activity_email = default_notifier(&fixture.config.notifier)
-            .capabilities()
-            .offers_email(EmailClass::Activity);
-        assert_documented_routes(
-            public.unwrap(),
-            internal,
-            &discovery,
-            DOCUMENTED_ROUTES,
-            activity_email,
-        )
-        .await;
-        if overrides["sign_in"] == false {
-            assert_closed_setup_link_routes(internal).await;
-        }
-        assert_current_session_surface(internal, &discovery).await;
-        assert_settings_basic_auth(internal, &overrides).await;
-        serving.abort();
-        let _ = serving.await;
-        fixture.close().await;
+        assert_release_configuration(overrides).await;
     }
+}
+
+async fn assert_release_configuration(overrides: Value) {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    for (surface, on) in overrides.as_object().unwrap() {
+        fixture
+            .config
+            .release
+            .insert(surface.clone(), on.as_bool().unwrap());
+    }
+    let (serving, (public, internal, _)) = serve(Server::builder(fixture.config.clone())).await;
+    let discovery = mounted_body(
+        &mounted_request(internal, ("GET", "/v1/discovery", None, "", "")).await,
+        200,
+    );
+    assert_eq!(surfaces_on(&discovery, "pins"), overrides["pins"] != false);
+    assert_config_documents(public.unwrap(), internal, &overrides, &discovery, "").await;
+    let activity_email = default_notifier(&fixture.config.notifier)
+        .capabilities()
+        .offers_email(EmailClass::Activity);
+    assert_documented_routes(
+        public.unwrap(),
+        internal,
+        &discovery,
+        DOCUMENTED_ROUTES,
+        activity_email,
+    )
+    .await;
+    if overrides["sign_in"] == false {
+        assert_closed_setup_link_routes(internal).await;
+    }
+    assert_current_session_surface(internal, &discovery).await;
+    assert_settings_basic_auth(internal, &overrides).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
 }
 
 async fn assert_closed_setup_link_routes(internal: SocketAddr) {
@@ -1573,7 +1579,10 @@ async fn assert_documented_routes(
     for row in routes.lines() {
         let columns: Vec<_> = row.split_whitespace().collect();
         let feature = unavailable_feature(discovery, &columns, activity_email);
-        let path = filled_path(&columns[1].replace("{namespace}", "team"));
+        let mut path = filled_path(&columns[1].replace("{namespace}", "team"));
+        if path.ends_with("/feed") && surfaces_on(discovery, "activity") {
+            path.push_str("?space=team");
+        }
         for (address, prefix) in [(internal, ""), (public, "/api")] {
             if address == public && columns[3] == "internal" {
                 continue;
@@ -1726,6 +1735,7 @@ fn assert_document_schemas(document: &Value) {
 }
 
 const DOCUMENTED_ROUTES: &str = "get /v1/namespaces/{namespace}/changes web_api,live internal-only
+get /v1/namespaces/{namespace}/feed web_api,feed|activity public
 get /v1/namespaces/{namespace}/spaces/{space}/changes web_api,live internal-only
 get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers web_api,presence internal-only
 get /v1/namespaces/{namespace}/spaces/{space}/viewers web_api,presence internal-only

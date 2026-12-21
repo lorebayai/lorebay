@@ -4,7 +4,7 @@ use utoipa::openapi::path::Operation;
 use utoipa::openapi::{OpenApi as Document, RefOr};
 
 use crate::{
-    comments, exports, files, knowledge, namespaces, person_requests, personal_context, pins,
+    comments, exports, feed, files, knowledge, namespaces, person_requests, personal_context, pins,
     space_members, spaces, tasks,
 };
 
@@ -86,6 +86,7 @@ use crate::{
     personal_context::propose,
     personal_context::approve,
     personal_context::decline,
+    feed::list,
     exports::create,
     exports::by_scope,
     exports::by_id,

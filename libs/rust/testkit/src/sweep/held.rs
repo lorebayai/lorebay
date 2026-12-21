@@ -45,6 +45,8 @@ pub(super) async fn run(
         .host
         .set_space_hold(&target.namespace.id, scope, Some((REASON, SENTENCE)))
         .await?;
+    let held = read(server, &path, &target.owner.browser).await?;
+    ensure!(held["held"] == true, "the space read shows an open hold");
     let session = tool(
         server, &target.namespace, &target.agent, "get_session_start",
         json!({"space_id":target.space["id"], "agent_id":target.agent_id, "session_id":"hold-review"}),

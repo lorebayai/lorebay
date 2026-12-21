@@ -597,3 +597,290 @@ impl LiveBus for Hints {
         Box::pin(ready(Err(anyhow!("the change index publishes hints"))))
     }
 }
+
+#[tokio::test]
+async fn feed_pages_matching_cards_across_spaces_and_resolves_bridged_ids() {
+    with_postgres(check_feed).await;
+    with_sqlite(async |fixture, _| check_feed(fixture).await).await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario compares both sides of the same card merge"
+)]
+async fn check_feed(fixture: &Fixture) {
+    use lorebay_core::{FeedFilters, FeedPosition, list_feed};
+    let (_, events) = seed_purge_events(fixture).await;
+    let result = events
+        .iter()
+        .find(|event| event.kind == "task.finished")
+        .unwrap();
+    let knowledge = events
+        .iter()
+        .find(|event| event.kind == "knowledge.written")
+        .unwrap();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let handler = consumer.after_commit().unwrap();
+
+    let base = Utc::now();
+    let times = [
+        base,
+        base + TimeDelta::minutes(20),
+        base + TimeDelta::minutes(40),
+    ];
+    let mut group = times.map(|at| {
+        let mut event = feed_event(result, at);
+        event.kind = "task.started".into();
+        event
+    });
+    group[1].actor = knowledge.actor.clone();
+    apply_batch(
+        &fixture.runtime,
+        handler,
+        &[group[2].clone(), group[0].clone()],
+    )
+    .await
+    .unwrap();
+    let before = list_feed(
+        &fixture.state,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        before.items.iter().map(|card| card.id).collect::<Vec<_>>(),
+        [group[2].id, group[0].id]
+    );
+    apply_batch(&fixture.runtime, handler, from_ref(&group[1]))
+        .await
+        .unwrap();
+
+    let selected = FeedFilters {
+        cards: Some(BTreeSet::from([group[2].id, group[0].id])),
+        ..FeedFilters::default()
+    };
+    let merged = list_feed(
+        &fixture.state,
+        &fixture.person,
+        "team",
+        selected,
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let card = &merged.items[0];
+    assert_eq!(merged.total, 1);
+    assert_eq!(card.id, group[0].id);
+    assert_eq!(
+        card.requested_ids.iter().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from([group[0].id, group[2].id])
+    );
+    let folded = &card.lines[0];
+    assert_eq!(folded.actor.as_ref().unwrap().kind, "agent");
+    assert_eq!(
+        folded
+            .folded
+            .iter()
+            .flat_map(|line| line.changes.iter().copied())
+            .collect::<Vec<_>>(),
+        [group[2].id, group[0].id]
+    );
+    assert_eq!(card.lines[1].changes, [group[1].id]);
+
+    check_arrival_orders(fixture, handler, &group).await;
+    check_feed_pages(fixture, handler, knowledge, result, base).await;
+}
+
+async fn check_arrival_orders(fixture: &Fixture, handler: &dyn LogHandler, events: &[Event; 3]) {
+    use lorebay_core::{FeedFilters, FeedPosition, list_feed};
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for (index, order) in (1..).zip(orders) {
+        let changes = events
+            .each_ref()
+            .map(|event| feed_event(event, event.occurred_at + TimeDelta::hours(2 * index)));
+        for i in order {
+            apply_batch(&fixture.runtime, handler, from_ref(&changes[i]))
+                .await
+                .unwrap();
+        }
+        let filters = FeedFilters {
+            since: Some(changes[0].occurred_at),
+            ..FeedFilters::default()
+        };
+        let page = list_feed(
+            &fixture.state,
+            &fixture.person,
+            "team",
+            filters,
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!((page.items[0].id, page.items[0].count), (changes[0].id, 3));
+    }
+}
+
+fn feed_event(event: &Event, at: chrono::DateTime<Utc>) -> Event {
+    let mut event = event.clone();
+    event.id = Uuid::now_v7();
+    event.occurred_at = at;
+    event
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "both paging forms read the same two-space selection"
+)]
+async fn check_feed_pages(
+    fixture: &Fixture,
+    handler: &dyn LogHandler,
+    knowledge: &Event,
+    result: &Event,
+    base: chrono::DateTime<Utc>,
+) {
+    use lorebay_core::{FeedFilters, FeedPosition, list_feed};
+    let remote = seed_feed_space(fixture).await;
+    let at =
+        chrono::DateTime::from_timestamp_millis((base + TimeDelta::hours(2)).timestamp_millis())
+            .unwrap();
+    let top = feed_event(&remote, at + TimeDelta::microseconds(101));
+    let tied = feed_event(knowledge, at + TimeDelta::microseconds(900));
+    let erased = feed_event(result, base - TimeDelta::hours(8));
+    let earlier = (1..=130)
+        .flat_map(|offset| {
+            let at = at - TimeDelta::hours(2 * offset);
+            [feed_event(knowledge, at), feed_event(&remote, at)]
+        })
+        .collect::<Vec<_>>();
+    apply_batch(&fixture.runtime, handler, &earlier)
+        .await
+        .unwrap();
+    apply_batch(
+        &fixture.runtime,
+        handler,
+        &[top.clone(), tied.clone(), erased],
+    )
+    .await
+    .unwrap();
+    mark(
+        fixture,
+        result,
+        ErasureScope {
+            kind: ScopeKind::Version,
+            id: version(result),
+        },
+        ErasureCause::Erasure,
+    )
+    .await;
+    mark(
+        fixture,
+        &remote,
+        ErasureScope {
+            kind: ScopeKind::Version,
+            id: version(&remote),
+        },
+        ErasureCause::Removal,
+    )
+    .await;
+
+    let read = async |filters, position| {
+        list_feed(&fixture.state, &fixture.person, "team", filters, position)
+            .await
+            .unwrap()
+    };
+    let filters = FeedFilters {
+        kinds: BTreeSet::from(["knowledge".into(), "results".into()]),
+        ..FeedFilters::default()
+    };
+    let first = read(
+        filters.clone(),
+        FeedPosition {
+            limit: Some(1),
+            ..FeedPosition::default()
+        },
+    )
+    .await;
+    let before = first.next_before.unwrap();
+    assert_eq!(first.total, 262);
+    assert_eq!(first.items[0].id, top.id.max(tied.id));
+    assert_eq!(before.card, Some(first.items[0].id));
+    let printed = read(
+        filters.clone(),
+        FeedPosition {
+            before: Some(before.at.parse().unwrap()),
+            before_card: before.card,
+            ..FeedPosition::default()
+        },
+    )
+    .await;
+    let cursor = read(
+        filters,
+        FeedPosition {
+            cursor: first.next_cursor,
+            ..FeedPosition::default()
+        },
+    )
+    .await;
+    assert_eq!(printed.total, first.total);
+    assert_eq!(printed.items[0].id, top.id.min(tied.id));
+    assert_eq!(
+        printed.items.iter().map(|card| card.id).collect::<Vec<_>>(),
+        cursor.items.iter().map(|card| card.id).collect::<Vec<_>>()
+    );
+    let remote_card = [&first.items[0], &printed.items[0]]
+        .into_iter()
+        .find(|card| card.id == top.id)
+        .unwrap();
+    assert_eq!(remote_card.lines[0].records[0].path, None);
+    assert!(
+        remote_card.lines[0]
+            .text
+            .contains("Removed Knowledge entry")
+    );
+}
+
+async fn seed_feed_space(fixture: &Fixture) -> Event {
+    fixture
+        .state
+        .run_write(async |write| {
+            super::helpers::new_space(write, &fixture.person, "research").await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                &fixture.person,
+                "research",
+                NewKnowledgeEntry::new(
+                    "Research notes".into(),
+                    None,
+                    "Summary".into(),
+                    "Body".into(),
+                )?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    wait_for_events(&fixture.database, 2, |event| {
+        event.kind == "knowledge.written"
+    })
+    .await
+    .unwrap()
+    .pop()
+    .unwrap()
+}

@@ -1167,7 +1167,7 @@ fn expected_space(
         "short_link": created["short_link"],
         "state": "active",
         "archived_by": null,
-        "archived_at": null, "hold": null,
+        "archived_at": null, "hold": null, "held": false,
         "role": role,
         "space_role_cap": null,
         "caller_person": caller_person,
