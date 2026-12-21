@@ -10,7 +10,7 @@ import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import {
-  readAllSpaces,
+  readSpaceDirectory,
   readFrameProjection,
   readFrameTimeZone,
 } from "../../server/frame";
@@ -49,7 +49,7 @@ async function Spaces({
 }) {
   const result = await guardedRead(address, async () => {
     const [listed, { frame }, { namespace, navigation }] = await Promise.all([
-      readAllSpaces(slug),
+      readSpaceDirectory(slug),
       readFrameProjection(),
       readNamespaceNavigation(),
     ]);

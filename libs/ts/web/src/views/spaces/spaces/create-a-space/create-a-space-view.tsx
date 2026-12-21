@@ -113,7 +113,10 @@ export function CreateASpaceView({
           ? ""
           : "Enter an address with lowercase letters, numbers and hyphens.";
   const shownRefusal =
-    refusal && name.trim() === refusal.draft.name && slug === refusal.draft.slug
+    refusal &&
+    name.trim() === refusal.draft.name &&
+    slug === refusal.draft.slug &&
+    visibility === refusal.draft.visibility
       ? refusal
       : undefined;
   const nameMessage =

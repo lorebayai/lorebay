@@ -95,6 +95,7 @@ export interface OrgSpacesViewProps {
   canJoinAsOwner: boolean;
   canRestore: boolean;
   showVisibility?: boolean;
+  showArchivedFilter?: boolean;
   create?: Omit<
     CreateASpaceViewProps,
     | "phone"
@@ -199,6 +200,7 @@ export function OrgSpacesView({
   canJoinAsOwner,
   canRestore,
   showVisibility = true,
+  showArchivedFilter = true,
   create,
   receipt,
   onQuery,
@@ -288,7 +290,7 @@ export function OrgSpacesView({
     routeIsVisible(navigation, "space") &&
     !space.joined &&
     !space.archived &&
-    (space.visibility === "Open" || canJoinAsOwner);
+    (space.visibility === "Open" ? space.joinable !== false : canJoinAsOwner);
   const selection: DirectorySelection | undefined =
     !dialog || unavailable || loading || state === "error"
       ? undefined
@@ -514,6 +516,7 @@ export function OrgSpacesView({
   function browse(space: DirectorySpace) {
     const href = openHref(space);
     const privateSpace = space.visibility === "Private";
+    const identityOnly = !space.joined && space.joinable === false;
     const details = (
       <>
         <bdi>{space.name}</bdi>
@@ -523,10 +526,12 @@ export function OrgSpacesView({
     return (
       <li className={css.joinableRow} key={space.id}>
         <div className={css.identity}>
-          {looks && <SpaceTile space={space} />}
+          {looks && !identityOnly && <SpaceTile space={space} />}
           <div className={css.identityText}>
             <h3>
-              {href ? (
+              {identityOnly && !mayJoin(space) ? (
+                <bdi>{space.name}</bdi>
+              ) : href ? (
                 <a
                   className={css.name}
                   href={href}
@@ -557,6 +562,8 @@ export function OrgSpacesView({
                 <LockKeyhole size={14} aria-hidden="true" />
                 Private
               </p>
+            ) : identityOnly ? (
+              <p className={css.visibility}>Open</p>
             ) : null}
             {(!privateSpace || href) && space.about && <p>{space.about}</p>}
           </div>
@@ -655,11 +662,13 @@ export function OrgSpacesView({
             </SelectTrigger>
             <SelectContent aria-label="Space visibility">
               <SelectList>
-                {Object.entries(filters).map(([key, label]) => (
-                  <SelectItem key={key} value={key}>
-                    {label}
-                  </SelectItem>
-                ))}
+                {Object.entries(filters)
+                  .filter(([key]) => showArchivedFilter || key !== "archived")
+                  .map(([key, label]) => (
+                    <SelectItem key={key} value={key}>
+                      {label}
+                    </SelectItem>
+                  ))}
               </SelectList>
             </SelectContent>
           </Select>

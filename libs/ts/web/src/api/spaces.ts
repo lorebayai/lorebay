@@ -3,7 +3,7 @@ import { z } from "zod";
 import { endpoint, type Endpoint } from "./endpoint";
 import { spaceRole } from "./space-members";
 
-const visibility = z.enum(["open", "private"]);
+export const spaceVisibility = z.enum(["open", "private"]);
 const discoveryCounts = z.strictObject({
   people: z.number().int().nonnegative(),
   agents: z.number().int().nonnegative(),
@@ -24,7 +24,7 @@ export const foundSpace = z.strictObject({
   id: z.string(),
   slug: z.string(),
   name: z.string(),
-  visibility,
+  visibility: spaceVisibility,
 });
 export const openSpace = foundSpace.extend({
   visibility: z.literal("open"),
@@ -36,7 +36,7 @@ export const memberSpace = z.object({
   slug: z.string(),
   name: z.string(),
   role: spaceRole,
-  visibility: visibility.nullable(),
+  visibility: spaceVisibility.nullable(),
   about: z.string().nullable(),
   counts: memberCounts,
 });
@@ -50,7 +50,7 @@ export const listSpaces = {
     cursor: z.string().optional(),
     view: z.literal("archived").optional(),
     q: z.string().optional(),
-    visibility: visibility.optional(),
+    visibility: spaceVisibility.optional(),
   }),
   answer: z.object({
     items: z.array(z.union([memberSpace, openSpace, foundSpace])),
@@ -74,11 +74,27 @@ export const createSpace = endpoint({
     namespace: z.string(),
     name: z.string(),
     slug: z.string(),
+    visibility: spaceVisibility.optional(),
   }),
   answer: z.object({
     id: z.string(),
     slug: z.string(),
     name: z.string(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const joinSpace = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/join",
+  input: z.strictObject({ namespace: z.string(), space: z.uuid() }),
+  answer: z.object({
+    outcome: z.literal("done"),
+    type: z.literal("human"),
+    username: z.string(),
+    name: z.string(),
+    role: spaceRole,
   }),
   surface: "web_api",
   caller: "web_session",

@@ -1,6 +1,7 @@
 "use client";
 
 import type { DirectorySpace } from "@lorebay/ui/space-card";
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SpacePageLoading } from "@lorebay/ui/space-list";
 import { useRouter } from "next/navigation";
 import { startTransition, useRef, useState } from "react";
@@ -18,7 +19,7 @@ import {
   OrgSpacesView,
   type DirectoryDialogState,
 } from "../../views/spaces/spaces/org-spaces/org-spaces-view";
-import { createSpaceAction } from "../actions/space";
+import { createSpaceAction, joinSpaceAction } from "../actions/space";
 import { FocusedRequestClient } from "./focused-request-client";
 import { namespaceSearch, type NamespaceQuery } from "./namespace-projection";
 import { networkResult } from "./network-result";
@@ -35,6 +36,10 @@ type CreationState = {
   pending: boolean;
   refusal?: CreateASpaceViewProps["refusal"];
 };
+
+type JoinFeedback = WriteOutcome & { accepted?: string };
+const unavailable =
+  "Lorebay couldn’t get the result of this change. Try again.";
 
 export function NamespaceLoading() {
   return <SpacePageLoading page="org-spaces" release={0} phone={usePhone()} />;
@@ -63,9 +68,11 @@ export function NamespaceClient({
   const [creation, setCreation] = useState<CreationState>({ pending: false });
   const [unresolvedSlug, setUnresolvedSlug] = useState<string | undefined>();
   const pending = useRef(false);
-  const attempt = useRef<
-    { name: string; slug: string; key: string } | undefined
-  >(undefined);
+  const attempt = useRef<(SpaceDraft & { key: string }) | undefined>(undefined);
+  const joining = useRef(new Set<string>());
+  const joinKeys = useRef(new Map<string, string>());
+  const [joins, setJoins] = useState<Record<string, JoinFeedback>>({});
+  const [receipt, setReceipt] = useState<string>();
   const [shown, change] = useAddressQuery(query, namespaceSearch);
   const [searchDraft, setSearchDraft] = useState({
     source: shown.q,
@@ -80,6 +87,20 @@ export function NamespaceClient({
     });
   }
   const canCreate = navigation.permissions?.has("write_content") ?? false;
+  const confirmed = Object.entries(joins).find(
+    ([id, result]) =>
+      result.accepted !== undefined &&
+      spaces.some((space) => space.id === id && space.joined) &&
+      navigation.spaces?.some((space) => space.id === id),
+  );
+  if (confirmed) {
+    const [id, result] = confirmed;
+    const remaining = { ...joins };
+    delete remaining[id];
+    setJoins(remaining);
+    setReceipt(`You joined ${result.accepted ?? "the space"}.`);
+    if (dialog?.kind === "space" && dialog.id === id) setDialog(undefined);
+  }
 
   function addressUnavailable(slug: string) {
     if (slug === "settings") return "reserved" as const;
@@ -96,11 +117,11 @@ export function NamespaceClient({
     setCreation({ pending: true });
     if (
       attempt.current?.name !== draft.name ||
-      attempt.current.slug !== draft.slug
+      attempt.current.slug !== draft.slug ||
+      attempt.current.visibility !== draft.visibility
     ) {
       attempt.current = {
-        name: draft.name,
-        slug: draft.slug,
+        ...draft,
         key: newIdempotencyKey(),
       };
     }
@@ -112,9 +133,10 @@ export function NamespaceClient({
             namespace,
             name: draft.name,
             slug: draft.slug,
+            visibility: draft.visibility === "Private" ? "private" : "open",
             idempotencyKey: key,
           }),
-        "Lorebay couldn’t get the result of this change. Try again.",
+        unavailable,
       );
       if (result.ok) {
         attempt.current = undefined;
@@ -159,12 +181,56 @@ export function NamespaceClient({
         pending: false,
         refusal: {
           draft,
-          message: "Lorebay couldn’t get the result of this change. Try again.",
+          message: unavailable,
         },
       });
       throw error;
     } finally {
       pending.current = false;
+    }
+  }
+
+  async function handleJoin(space: DirectorySpace) {
+    const { id } = space;
+    if (
+      !space.joinable ||
+      joins[id]?.kind === "pending" ||
+      joining.current.has(id)
+    )
+      return;
+    joining.current.add(id);
+    const key = joinKeys.current.get(id) ?? newIdempotencyKey();
+    joinKeys.current.set(id, key);
+    setJoins((current) => ({ ...current, [id]: { kind: "pending" } }));
+    setReceipt(undefined);
+    try {
+      const result = await networkResult(
+        () => joinSpaceAction({ namespace, space: id, idempotencyKey: key }),
+        unavailable,
+      );
+      if (result.ok) {
+        joinKeys.current.delete(id);
+        setJoins((current) => ({
+          ...current,
+          [id]: { kind: "pending", accepted: space.name },
+        }));
+        startTransition(() => {
+          router.refresh();
+        });
+        return;
+      }
+      const unresolved = result.code === "unavailable";
+      if (!unresolved) joinKeys.current.delete(id);
+      setJoins((current) => ({
+        ...current,
+        [id]: {
+          kind: unresolved ? "unknown" : "refused",
+          message: "detail" in result ? result.detail : undefined,
+        },
+      }));
+      if (result.code === "not_found.generic") router.refresh();
+    } finally {
+      joining.current.delete(id);
     }
   }
 
@@ -183,18 +249,19 @@ export function NamespaceClient({
         phone={phone}
         spaces={spaces}
         query={searchDraft.value}
-        filter="all"
-        showVisibility={false}
+        filter={shown.visibility ?? "all"}
+        showArchivedFilter={false}
         page={shown.page - 1}
-        morePage={0}
+        morePage={shown.morePage - 1}
+        joins={joins}
+        receipt={receipt}
         dialog={dialog}
-        canJoin={false}
+        canJoin
         canJoinAsOwner={false}
         canRestore={false}
         create={
           canCreate
             ? {
-                showVisibility: false,
                 pending: creation.pending,
                 refusal: creation.refusal,
                 addressUnavailable,
@@ -208,25 +275,29 @@ export function NamespaceClient({
           setSearchDraft({ source: shown.q, value: draft });
           change({ q: words(draft) });
         }}
-        onFilter={noop}
+        onFilter={(next) => {
+          change({
+            visibility:
+              next === "open" || next === "private" ? next : undefined,
+          });
+        }}
         onPage={(next) => {
           change({ page: next + 1 });
         }}
-        onMorePage={noop}
+        onMorePage={(next) => {
+          change({ morePage: next + 1 });
+        }}
         onDialog={(next) => {
-          if (!pending.current) {
-            setUnresolvedSlug(undefined);
-            if (next?.kind === "create") {
-              attempt.current = undefined;
-              setCreation({ pending: false });
-            }
-          }
+          if (!pending.current && next?.kind === "create")
+            setCreation({ pending: false });
           setDialog(next);
         }}
         onRetry={() => {
           router.refresh();
         }}
-        onJoin={noop}
+        onJoin={(space) => {
+          void handleJoin(space);
+        }}
         onRestore={noop}
         onCreate={(draft) => {
           void handleCreate(draft);
