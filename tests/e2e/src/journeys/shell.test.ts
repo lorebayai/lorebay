@@ -374,9 +374,10 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         expect(csvPath).toBeTruthy();
         const csv = await readFile(csvPath, "utf8");
         expect(csv.startsWith("event_id,occurred_at,kind,")).toBe(true);
-        await expect(
-          auditEvents.getByText(/Exported the audit log/).first(),
-        ).toBeVisible();
+        const exportEntry = auditEvents
+          .getByText(/Exported the audit log/)
+          .first();
+        await expect(exportEntry).toBeVisible();
 
         if (canReadPermissions && nonAdminSession) {
           const created = await asPerson(
@@ -402,15 +403,14 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
 
         await shell.usePhone();
         try {
+          await expect(exportEntry).toBeVisible();
+          await shell.openSettingsIndex();
           await expect(
-            signedIn.getByText("Open the audit log on a computer."),
+            signedIn.getByRole("navigation", {
+              name: `${org.name} settings`,
+              exact: true,
+            }),
           ).toBeVisible();
-          await signedIn
-            .getByRole("link", {
-              name: new RegExp(`^Back to ${escapeRegExp(org.name)} settings$`),
-            })
-            .click();
-          await signedIn.waitForURL(at(web, `${org.slug}/settings`).href);
         } finally {
           await signedIn.setViewportSize({ width: 1280, height: 720 });
         }
