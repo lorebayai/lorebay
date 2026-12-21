@@ -11,13 +11,15 @@ use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use lorebay_core::{
+    AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
     DisplayNameChange, Event, EventLog, EventWake, FeedError, FeedFilters, FeedPosition, Hint,
     KnowledgeChanges, KnowledgeTarget, LibraryState, LiveBus, LiveBusCapabilities, LiveMessage,
     LogConsumerJob, LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef,
     Refs, Scope, SeenMark, SeenMutes, SeenRead, SpaceChanges, States, VersionedKnowledgeTarget,
-    applied_position, catch_up_purge_functions, change_index_consumer, change_knowledge_entry,
-    change_space, create_knowledge_entry, delete_task, event_kinds, finish_task,
-    get_since_you_looked, list_feed, mark_seen, parked_events, read_events, register_positions,
+    WriteOperation, applied_position, catch_up_purge_functions, change_index_consumer,
+    change_knowledge_entry, change_space, create_knowledge_entry, delete_task, event_kinds,
+    finish_task, get_since_you_looked, list_feed, mark_seen, parked_events, read_events,
+    register_positions,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -1644,15 +1646,13 @@ async fn check_seen_reads(fixture: &Fixture) {
     assert!(items.contains(&json!({"id": old.id, "unseen": false, "unseen_changes": []})));
     let claims = seen_claims(&states["as_of"]);
     let spans = claims["cards"].as_array().unwrap();
-    for span in [
-        json!([old.id, old.occurred_at, old.occurred_at]),
-        json!([tail.id, first.occurred_at, tail.occurred_at]),
+    for (id, first, last) in [
+        (old.id, old.occurred_at, old.occurred_at),
+        (tail.id, first.occurred_at, tail.occurred_at),
     ] {
-        assert!(
-            spans
-                .iter()
-                .any(|entry| entry.as_array().unwrap()[..3] == span.as_array().unwrap()[..])
-        );
+        let span = spans.iter().find(|span| span["id"] == json!(id)).unwrap();
+        assert_eq!(span["first"], json!(first));
+        assert_eq!(span["last"], json!(last));
     }
     assert_seen_objects(read, task.task_id.expose(), &note).await;
     assert_counts_space_filters(fixture, &state).await;
@@ -1765,6 +1765,15 @@ async fn assert_aged_card(fixture: &Fixture, old: &Event) {
         let counts = read(space_counts()).await;
         assert_eq!(counts["total"], usize::from(unseen));
         assert!(counts["current_goals"].is_null());
+        if !unseen {
+            let card = json!({"kind":"card","card":old.id,"as_of":reply["as_of"],"mutes":"apply"});
+            assert_eq!(
+                send_mark(&state, &mark_caller(fixture), Some(SPACE), card)
+                    .await
+                    .unwrap(),
+                0
+            );
+        }
     }
 }
 
@@ -1830,15 +1839,13 @@ async fn assert_seen_page(
     assert!(second.get("more").is_none());
     assert!(second["next_cursor"].is_null());
     let claims = seen_claims(&second["as_of"]);
-    assert_eq!(claims["v"], 2);
+    assert_eq!(claims["v"], 3);
     assert_eq!(claims["read_kind"], "unseen_cards");
     assert_eq!(claims["mutes"], "show");
-    assert_eq!(
-        claims["cards"][0].as_array().unwrap()[..3],
-        json!([first.id, first.occurred_at, tail.occurred_at])
-            .as_array()
-            .unwrap()[..]
-    );
+    let span = &claims["cards"][0];
+    assert_eq!(span["id"], json!(first.id));
+    assert_eq!(span["first"], json!(first.occurred_at));
+    assert_eq!(span["last"], json!(tail.occurred_at));
 }
 
 async fn assert_seen_objects(
@@ -2157,22 +2164,23 @@ async fn check_denied_marks(
         seen_state: true,
         hash_key: Some(seen_key()),
         caller_policy: Some(Arc::new(RefuseRead {
-            operation: "get_task",
+            operation: "get_space",
             space_id: None,
         })),
         ..Gates::default()
     });
     let sealed = read_seen(&read, caller, seen_cards(None)).await;
-    assert!(matches!(
+    assert_eq!(
         send_mark(
             &state,
             caller,
             None,
             json!({"kind":"all", "as_of":sealed["as_of"], "mutes":"apply"})
         )
-        .await,
-        Err(FeedError::Invalid("as_of", _))
-    ));
+        .await
+        .unwrap(),
+        0
+    );
     let denied = refused_read(fixture, "get_since_you_looked", None);
     let records = json!({"kind":"records", "records":[task]});
     assert!(matches!(
@@ -2280,6 +2288,42 @@ async fn check_open_answer(fixture: &Fixture) {
     assert_eq!(counts["total"], 1);
     assert_eq!(counts["by_kind"]["answers"], 0);
     assert_eq!(counts["by_kind"]["knowledge"], 1);
+    index_change_at(fixture, &answer, at).await.unwrap();
+    check_deleted_live_view(fixture, &state, &caller, &task).await;
+}
+
+async fn check_deleted_live_view(
+    fixture: &Fixture,
+    state: &LibraryState,
+    caller: &lorebay_core::Caller,
+    task: &lorebay_core::CreatedTask,
+) {
+    let task_id = task.task_id.expose();
+    let header = read_seen(
+        state,
+        caller,
+        SeenRead::LiveView {
+            space: SPACE.into(),
+            goal: None,
+            task: Some(task_id.into()),
+        },
+    )
+    .await;
+    assert_eq!(header["by_subkind"]["answer"], 1);
+    let all = json!({"kind":"all","as_of":header["as_of"],"task":task_id});
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
+        .await
+        .unwrap();
+    assert!(matches!(
+        send_mark(state, caller, Some(SPACE), all).await,
+        Err(FeedError::NotFound)
+    ));
+    assert_eq!(
+        read_seen(state, caller, space_counts()).await["by_kind"]["answers"],
+        1
+    );
 }
 
 #[tokio::test]
@@ -2311,12 +2355,7 @@ async fn check_mark_parts(fixture: &Fixture) {
         read_seen(&state, &caller, space_counts()).await["total"],
         1_001
     );
-    let all = json!({"kind":"all","as_of":read["as_of"],"mutes":"apply"});
-    assert_eq!(
-        send_mark(&state, &caller, None, all.clone()).await.unwrap(),
-        1_001
-    );
-    assert_eq!(send_mark(&state, &caller, None, all).await.unwrap(), 0);
+    check_mark_authorizations(fixture, &caller, event, at, &read).await;
     assert_eq!(read_seen(&state, &caller, space_counts()).await["total"], 0);
     index_change_at(fixture, event, at).await.unwrap();
     assert_eq!(
@@ -2337,6 +2376,64 @@ async fn check_mark_parts(fixture: &Fixture) {
         send_mark(&state, &caller, Some(SPACE), records).await,
         Err(FeedError::Caller(lorebay_core::CallerError::AccountDeleted))
     ));
+}
+
+#[derive(Default)]
+struct MarkPolicy {
+    spaces: Mutex<Vec<Option<Uuid>>>,
+}
+
+impl CallerPolicy for MarkPolicy {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        if call.operation == CallOperation::Write(WriteOperation::MarkSeen) {
+            assert_eq!(call.target, CallTarget::None);
+            self.spaces
+                .lock()
+                .unwrap()
+                .push(call.space.map(|space| space.id.parse().unwrap()));
+        }
+        Box::pin(ready(Ok(Allowance::Allowed)))
+    }
+}
+
+async fn check_mark_authorizations(
+    fixture: &Fixture,
+    caller: &Caller,
+    event: &Event,
+    at: DateTime<Utc>,
+    read: &serde_json::Value,
+) {
+    let policy = Arc::new(MarkPolicy::default());
+    let state = fixture.state_with(Gates {
+        clock: Some(Arc::new(FixedClock(at.into()))),
+        seen_state: true,
+        hash_key: Some(seen_key()),
+        caller_policy: Some(policy.clone()),
+        ..Gates::default()
+    });
+    let all = json!({"kind":"all","as_of":read["as_of"],"mutes":"apply"});
+    assert_eq!(
+        send_mark(&state, caller, None, all.clone()).await.unwrap(),
+        1_001
+    );
+    assert_eq!(send_mark(&state, caller, None, all).await.unwrap(), 0);
+    assert_eq!(
+        *policy.spaces.lock().unwrap(),
+        [event.refs.space_id, event.refs.space_id, None],
+        "Each writing part authorizes its space once and a replay skips those parts"
+    );
 }
 
 fn mark_caller(fixture: &Fixture) -> lorebay_core::Caller {

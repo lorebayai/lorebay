@@ -625,7 +625,6 @@ impl ObjectIds {
 }
 
 pub(super) fn unseen(person: Uuid, joined_at: DateTime<Utc>) -> Cond {
-    use seen::Column as S;
     let attribution = person_actor(col(C::ActorKind), col(C::ActorPersonId));
     Cond::all()
         .add(C::EventTime.gt(joined_at.fixed_offset()))
@@ -634,18 +633,21 @@ pub(super) fn unseen(person: Uuid, joined_at: DateTime<Utc>) -> Cond {
                 .add(attribution.not())
                 .add(C::ActorPersonId.ne(person)),
         )
-        .add(
-            Expr::exists(
-                Query::select()
-                    .expr(Expr::val(1))
-                    .from(seen::Entity)
-                    .and_where(col(S::TenantId).eq(col(C::TenantId)))
-                    .and_where(S::PersonId.eq(person))
-                    .and_where(col(S::ChangeId).eq(col(C::ChangeId)))
-                    .to_owned(),
-            )
-            .not(),
-        )
+        .add(not_seen(person))
+}
+
+pub(super) fn not_seen(person: Uuid) -> Expr {
+    use seen::Column as S;
+    Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from(seen::Entity)
+            .and_where(col(S::TenantId).eq(col(C::TenantId)))
+            .and_where(S::PersonId.eq(person))
+            .and_where(col(S::ChangeId).eq(col(C::ChangeId)))
+            .to_owned(),
+    )
+    .not()
 }
 
 // Agents carry their sponsor's ID, but only a person's own changes count as their own.
@@ -744,7 +746,7 @@ pub(super) async fn first_permitted_change(
     access: &FeedAccess<'_>,
     query: Select<change::Entity>,
     order: Order,
-) -> Result<Option<DateTime<Utc>>, FeedError> {
+) -> Result<Option<(DateTime<Utc>, Uuid)>, FeedError> {
     let ascending = matches!(order, Order::Asc);
     let query = query
         .select_only()
@@ -764,7 +766,7 @@ pub(super) async fn first_permitted_change(
     {
         let allowed = allowed_records(access, once(&row.record)).await?;
         if row.record.readable(&allowed) {
-            return Ok(Some(row.event_time.with_timezone(&Utc)));
+            return Ok(Some((row.event_time.with_timezone(&Utc), row.change_id)));
         }
         for refused in row
             .record

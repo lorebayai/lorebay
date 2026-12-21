@@ -53,6 +53,10 @@ async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() 
         .initial_display_revision(8)
         .build();
     let mut existing = hub.open(scopes, Arc::new(AllowAll), expiry());
+    assert_eq!(
+        next_frame(&mut existing).await,
+        Frame::Resync(Some(vec![PageScope::Person]))
+    );
     revisions.value.store(9, Ordering::Release);
     let delivered = hint(
         Scope::Account {
@@ -82,7 +86,10 @@ async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() 
         Frame::Resync(Some(vec![PageScope::Person]))
     );
     assert_timer(connected, Duration::from_secs(5));
-    assert!(fresh.next().now_or_never().is_none());
+    assert_eq!(
+        next_frame(&mut fresh).await,
+        Frame::Resync(Some(vec![PageScope::Person]))
+    );
     stop.cancel();
     Ok(())
 }

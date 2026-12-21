@@ -1421,7 +1421,7 @@ enum JoinPass {
     Repeat,
 }
 
-impl Write<'_> {
+impl<'a> Write<'a> {
     pub(crate) fn clock_time(&self) -> DateTime<Utc> {
         self.state.read_time()
     }
@@ -1525,6 +1525,34 @@ impl Write<'_> {
     ) -> InterfaceResult<Result<(), CallerError>> {
         self.begin_operation_on(caller, operation, target, None)
             .await
+    }
+
+    /// Authorizes a display write against the space held by the mark's transaction.
+    pub(crate) async fn begin_mark_seen(
+        &mut self,
+        caller: &Caller,
+        target: CallTarget<'_>,
+        space: Option<&TargetSpace>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        let operation = WriteOperation::MarkSeen;
+        self.begin(Some(caller))?;
+        self.current_operation = Some(operation);
+        let call = CallContext::builder()
+            .caller(caller)
+            .operation(CallOperation::Write(operation))
+            .target(target)
+            .space(space)
+            .build();
+        if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
+            return Ok(Err(refused));
+        }
+        if let Err(refused) = self
+            .allow_write(caller, operation, space.map(|s| s.id.as_str()), None)
+            .await?
+        {
+            return Ok(Err(refused));
+        }
+        self.charge_operation(caller, operation).await
     }
 
     /// As `begin_operation`, and gives Entitlements what the operation acts on.
@@ -2368,7 +2396,7 @@ impl Write<'_> {
             .retain(|(pending_tenant, _)| *pending_tenant != tenant_id);
     }
 
-    pub(crate) fn handle(&self) -> OperationHandle<'_> {
+    pub(crate) fn handle(&self) -> OperationHandle<'a> {
         OperationHandle::Write(self.transaction)
     }
 

@@ -202,6 +202,14 @@ const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
 ];
 
 async fn indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let order = super::index(
+        "indexed_change_write_order_idx",
+        IndexedChange,
+        [InstanceNumber, WriteOrder],
+    )
+    .unique()
+    .to_owned();
+    manager.create_index(order).await?;
     for &(table, indexes) in INDEXES {
         for (index, columns) in indexes {
             manager

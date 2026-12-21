@@ -1,6 +1,5 @@
 use std::cmp::max;
-use std::collections::{BTreeSet, HashSet};
-use std::mem::take;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::slice::from_ref;
 use std::time::Duration;
 
@@ -11,34 +10,35 @@ use lorebay_storage::{
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Cond, Expr, ExprTrait, OnConflict, Order, Query};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, QueryTrait, Set,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
+    QueryTrait, Set,
 };
 use serde::Deserialize;
 use tokio::time::{Instant, timeout_at};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::as_of::{AsOf, Coverage, ReadKind};
+use super::as_of::{AsOf, CardSpan, ReadKind};
 use super::feed::{FeedError, FeedFilters};
 use super::feed_query::{
     FeedAccess, FeedSpace, ObjectIds, RecordRead, allow_targets, card_matches, feed_access,
-    first_permitted_change, readable_changes,
+    first_permitted_change, not_seen, readable_changes,
 };
 use super::grouping::LIVE_INSTANCE;
 use super::seen_reads::{
-    ChangeCursor, OPERATION as READ_OPERATION, Reader, RecentChange, Scan, SeenMutes,
+    ChangeCursor, HORIZON, OPERATION as READ_OPERATION, Reader, RecentChange, SeenMutes,
     require_seen_state,
 };
+use crate::domain::space_access::{SpaceAccessError, tenant_space};
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
     indexed_change as change, last_look, seen_change as seen, space, space_knowledge as knowledge,
     space_knowledge_proposal as proposal, space_person_request as request, space_task as task,
 };
-use crate::repository::{MemberRepository, PersonRepository};
+use crate::repository::{MemberRepository, PersonRepository, SpaceRepository};
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, CallerError, Hint, LibraryState,
-    OperationHandle, Scope, TargetSpace, Write, WriteOperation, decode_task_id,
-    lock_tenant_for_write,
+    CallTarget, Caller, CallerError, Hint, LibraryState, OperationHandle, Scope, TargetSpace,
+    Write, WriteOperation, decode_task_id, lock_tenant_for_write,
 };
 use change::Column as C;
 
@@ -118,6 +118,7 @@ pub async fn mark_seen_and_drain(
         namespace,
         space,
         person: require_stored_id(caller.person_id())?,
+        tenant: require_stored_id(&caller.tenant_id)?,
         account: require_stored_id(
             caller
                 .account_id
@@ -141,6 +142,7 @@ struct Marker<'a> {
     namespace: &'a str,
     space: Option<&'a str>,
     person: Uuid,
+    tenant: Uuid,
     account: Uuid,
 }
 
@@ -159,9 +161,20 @@ struct Part {
     next: Option<ChangeCursor>,
 }
 
-struct Snapshot {
-    filters: FeedFilters,
-    batches: Vec<(Uuid, Vec<Uuid>)>,
+struct SealedMark {
+    token: AsOf,
+    space: Option<Uuid>,
+    card: Option<CardSpan>,
+}
+
+#[derive(thiserror::Error, Debug)]
+enum SealedPartError {
+    #[error(transparent)]
+    Feed(#[from] FeedError),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("The mark can no longer write in this space")]
+    Skipped,
 }
 
 impl Marker<'_> {
@@ -198,35 +211,36 @@ impl Marker<'_> {
     }
 
     async fn run_sealed(&self, mark: &SeenMark) -> Result<(u64, bool), FeedError> {
-        let pinned = self
-            .state
-            .run_write(async |write| {
-                self.begin(write).await?;
-                let access = self.access(write.handle()).await?;
-                let id = if let Some(reference) = self.space {
-                    let id = access.space_id(reference).await?;
-                    write.check_planned_space(id)?;
-                    Some(id)
-                } else {
-                    None
-                };
-                write.finish_without_record();
-                Ok::<_, FeedError>(id)
-            })
-            .await?;
-        let snapshot = self.snapshot(mark, pinned).await?;
+        let sealed = self.sealed_mark(mark).await?;
+        let proof = sealed
+            .card
+            .as_ref()
+            .map_or(&sealed.token.coverage, |card| &card.coverage);
         let mut progress = Progress::default();
-        let mut batches = snapshot.batches.iter().peekable();
-        while let Some((id, ids)) = batches.next() {
+        let mut attempted = false;
+        let since = max(self.state.read_time(), sealed.token.read_at) - HORIZON;
+        if let Some(newest) = proof.newest.filter(|newest| *newest >= since) {
+            let mut orders = proof.spans.iter().flat_map(|(&first, &last)| first..=last);
+            loop {
+                let batch = orders.by_ref().take(PART).collect::<Vec<_>>();
+                if batch.is_empty() {
+                    break;
+                }
+                let pending = self.pending(&sealed, &batch, (since, newest)).await?;
+                attempted |= !pending.is_empty();
+                self.mark_pending((mark, &sealed), pending, &mut progress)
+                    .await?;
+            }
+        }
+        if !attempted {
+            self.run_sealed_part(mark, &sealed, sealed.space, &[])
+                .await?;
+        }
+        if progress.changed && self.state.live_bus.is_some() {
             self.state
                 .run_write(async |write| {
-                    if let Some(part) = self.sealed_part(write, *id, ids, &snapshot.filters).await?
-                    {
-                        progress.add(&part);
-                    }
-                    if batches.peek().is_none() {
-                        self.publish(write, &mut progress).await?;
-                    }
+                    write.begin_server_operation_as(WriteOperation::MarkSeen)?;
+                    self.publish(write, &mut progress).await?;
                     write.finish_without_record();
                     Ok::<_, FeedError>(())
                 })
@@ -235,8 +249,53 @@ impl Marker<'_> {
         Ok((progress.marked, progress.published))
     }
 
-    fn target(&self) -> CallTarget<'_> {
-        self.space.map_or(CallTarget::None, CallTarget::Space)
+    async fn mark_pending(
+        &self,
+        (mark, sealed): (&SeenMark, &SealedMark),
+        pending: BTreeMap<Uuid, Vec<Uuid>>,
+        progress: &mut Progress,
+    ) -> Result<(), FeedError> {
+        for (space, ids) in pending {
+            if let Some(part) = self
+                .run_sealed_part(mark, sealed, Some(space), &ids)
+                .await?
+            {
+                progress.add(&part);
+            }
+        }
+        Ok(())
+    }
+
+    async fn pending(
+        &self,
+        sealed: &SealedMark,
+        orders: &[i64],
+        (since, newest): (DateTime<Utc>, DateTime<Utc>),
+    ) -> Result<BTreeMap<Uuid, Vec<Uuid>>, FeedError> {
+        self.state
+            .run_server_read(async |handle| {
+                let mut query = change::Entity::find()
+                    .filter(C::InstanceNumber.eq(sealed.token.instance))
+                    .filter(C::TenantId.eq(self.tenant))
+                    .filter(C::WriteOrder.is_in(orders.iter().copied()))
+                    .filter(C::EventTime.between(since.fixed_offset(), newest.fixed_offset()))
+                    .filter(not_seen(self.person));
+                if let Some(space) = sealed.space {
+                    query = query.filter(C::SpaceId.eq(space));
+                }
+                let mut spaces = BTreeMap::<_, Vec<_>>::new();
+                for (space, change) in query
+                    .select_only()
+                    .columns([C::SpaceId, C::ChangeId])
+                    .into_tuple::<(Uuid, Uuid)>()
+                    .all(handle.transaction())
+                    .await?
+                {
+                    spaces.entry(space).or_default().push(change);
+                }
+                Ok(spaces)
+            })
+            .await
     }
 
     async fn access<'a>(
@@ -254,16 +313,15 @@ impl Marker<'_> {
         .0)
     }
 
-    async fn begin(&self, write: &mut Write<'_>) -> Result<(), FeedError> {
-        write
-            .begin_operation(self.caller, WriteOperation::MarkSeen, self.target())
-            .await??;
-        let tx = write.transaction();
+    async fn lock_caller(&self, tx: &DatabaseTransaction) -> Result<(), FeedError> {
         self.state
             .display_accounts()
             .lock_display_account_in_transaction(tx, self.account)
             .await??;
         lock_tenant_for_write(tx, &self.caller.tenant_id).await?;
+        if self.state.refresh_caller(tx, self.caller).await?.as_ref() != Some(self.caller) {
+            return Err(FeedError::NotFound);
+        }
         let active = PersonRepository::builder()
             .connection(tx)
             .build()
@@ -286,28 +344,52 @@ impl Marker<'_> {
         Ok(())
     }
 
-    async fn selected_space(
+    async fn lock_space(
         &self,
-        write: &Write<'_>,
-        access: &FeedAccess<'_>,
-        id: Uuid,
-        filters: &FeedFilters,
-    ) -> Result<Option<FeedSpace>, FeedError> {
-        if let Some(reference) = self.space {
-            if access.space_id(reference).await? != id {
-                return Err(FeedError::NotFound);
+        tx: &DatabaseTransaction,
+        pinned: Option<Uuid>,
+    ) -> Result<Option<(Uuid, TargetSpace, DateTimeWithTimeZone)>, FeedError> {
+        let id = match self.space {
+            Some(reference) if !reference.contains('\0') => {
+                match tenant_space(tx, self.caller, reference).await {
+                    Ok((space, _)) if pinned.is_none_or(|id| id == space.id) => space.id,
+                    Ok(_) | Err(SpaceAccessError::NotFound) => return Ok(None),
+                    Err(error) => return Err(error.into()),
+                }
             }
-            write.check_planned_space(id)?;
-        }
-        let Some(member) = MemberRepository::builder()
-            .connection(access.tx)
+            Some(_) => return Ok(None),
+            None => match pinned {
+                Some(id) => id,
+                None => return Ok(None),
+            },
+        };
+        let Some(space) = SpaceRepository::builder()
+            .connection(tx)
             .build()
-            .share_person(id, self.caller.person_id())
+            .share_by_id(self.tenant, id)
             .await?
-            .filter(|member| member.tenant_id == access.tenant)
         else {
             return Ok(None);
         };
+        let space = TargetSpace {
+            id: id.to_string(),
+            name: space.name,
+        };
+        Ok(MemberRepository::builder()
+            .connection(tx)
+            .build()
+            .share_person(id, self.caller.person_id())
+            .await?
+            .filter(|member| member.tenant_id == self.tenant)
+            .map(|member| (id, space, member.created_at)))
+    }
+
+    async fn readable_space(
+        &self,
+        access: &FeedAccess<'_>,
+        (id, joined): (Uuid, DateTimeWithTimeZone),
+        filters: &FeedFilters,
+    ) -> Result<Option<FeedSpace>, FeedError> {
         let row = access
             .space_candidates(
                 READ_OPERATION,
@@ -320,34 +402,8 @@ impl Marker<'_> {
         let Some(mut space) = access.readable_space(row, filters, READ_OPERATION).await? else {
             return Ok(None);
         };
-        space.joined_at = Some(member.created_at);
-        if self.space.is_none() && !self.allowed_space(write, access, &space).await? {
-            return Ok(None);
-        }
+        space.joined_at = Some(joined);
         Ok(Some(space))
-    }
-
-    async fn allowed_space(
-        &self,
-        write: &Write<'_>,
-        access: &FeedAccess<'_>,
-        space: &FeedSpace,
-    ) -> Result<bool, FeedError> {
-        let space = TargetSpace {
-            id: space.identity.id.to_string(),
-            name: space.identity.name.clone(),
-        };
-        let call = CallContext::builder()
-            .caller(self.caller)
-            .operation(CallOperation::Write(WriteOperation::MarkSeen))
-            .target(CallTarget::Space(&space.id))
-            .space(Some(&space))
-            .build();
-        Ok(self.state.allow_call(access.tx, &call).await?.is_ok()
-            && write
-                .allow_write(self.caller, WriteOperation::MarkSeen, Some(&space.id), None)
-                .await?
-                .is_ok())
     }
 
     async fn direct_part(
@@ -357,23 +413,24 @@ impl Marker<'_> {
         (pinned, cursor): (Option<Uuid>, Option<ChangeCursor>),
         opened_at: DateTime<Utc>,
     ) -> Result<(Uuid, Part), FeedError> {
-        self.begin(write).await?;
+        self.lock_caller(write.transaction()).await?;
+        let locked = self.lock_space(write.transaction(), pinned).await?;
         let access = self.access(write.handle()).await?;
         let now = self.state.read_time();
         let reference = self.space.ok_or(FeedError::Invalid(
             "mark",
             "Give this mark on its space's path.",
         ))?;
-        let id = match pinned {
-            Some(id) => id,
-            None => access.space_id(reference).await?,
-        };
+        let (id, target, joined) = locked.ok_or(FeedError::NotFound)?;
         let filters = FeedFilters {
             space: Some(id.to_string()),
             ..Default::default()
         };
+        write
+            .begin_mark_seen(self.caller, CallTarget::Space(reference), Some(&target))
+            .await??;
         let space = self
-            .selected_space(write, &access, id, &filters)
+            .readable_space(&access, (id, joined), &filters)
             .await?
             .ok_or(FeedError::NotFound)?;
         let selection = direct_selection(&access, id, mark).await?;
@@ -405,26 +462,63 @@ impl Marker<'_> {
         Ok((id, part))
     }
 
+    async fn run_sealed_part(
+        &self,
+        mark: &SeenMark,
+        sealed: &SealedMark,
+        id: Option<Uuid>,
+        changes: &[Uuid],
+    ) -> Result<Option<Part>, FeedError> {
+        let result = self
+            .state
+            .run_write(async |write| {
+                let part = self.sealed_part(write, (mark, sealed), id, changes).await?;
+                if part.is_none() && id.is_some() {
+                    return Err(SealedPartError::Skipped);
+                }
+                write.finish_without_record();
+                Ok(part)
+            })
+            .await;
+        match result {
+            Ok(part) => Ok(part),
+            Err(SealedPartError::Skipped) => Ok(None),
+            Err(SealedPartError::Feed(error)) => Err(error),
+            Err(SealedPartError::Internal(error)) => Err(error.into()),
+        }
+    }
+
     async fn sealed_part(
         &self,
         write: &mut Write<'_>,
-        id: Uuid,
-        ids: &[Uuid],
-        filters: &FeedFilters,
+        (mark, sealed): (&SeenMark, &SealedMark),
+        id: Option<Uuid>,
+        changes: &[Uuid],
     ) -> Result<Option<Part>, FeedError> {
-        self.begin(write).await?;
+        self.lock_caller(write.transaction()).await?;
+        let locked = self.lock_space(write.transaction(), id).await?;
         let access = self.access(write.handle()).await?;
-        let now = self.state.read_time();
-        let Some(space) = self.selected_space(write, &access, id, filters).await? else {
-            return if self.space.is_some() {
-                Err(FeedError::NotFound)
-            } else {
-                Ok(None)
-            };
+        if id.is_none() {
+            write
+                .begin_mark_seen(self.caller, CallTarget::None, None)
+                .await??;
+            return Ok(None);
+        }
+        let Some((id, target, joined)) = locked else {
+            return self.unavailable_space();
         };
+        let route = self.space.map_or(CallTarget::None, CallTarget::Space);
+        write
+            .begin_mark_seen(self.caller, route, Some(&target))
+            .await??;
+        let filters = &sealed.token.filters;
+        let Some(space) = self.readable_space(&access, (id, joined), filters).await? else {
+            return self.unavailable_space();
+        };
+        let (condition, task) = sealed.selection(&access, mark, &space).await?;
         let reader = Reader {
             access,
-            now,
+            now: max(self.state.read_time(), sealed.token.read_at),
             person: self.person,
             spaces: from_ref(&space),
             filters,
@@ -434,15 +528,28 @@ impl Marker<'_> {
                 &space,
                 (
                     None,
-                    Cond::all().add(C::ChangeId.is_in(ids.iter().copied())),
+                    condition.add(C::ChangeId.is_in(changes.iter().copied())),
                 ),
                 None,
                 PART as u64,
             )
             .await?;
+        if rows.is_empty()
+            && let Some(card) = &sealed.card
+        {
+            check_card_endpoint(&reader.access, &space, filters, card).await?;
+        }
         Ok(Some(
-            self.persist(&reader, &space, (rows, &[]), None).await?,
+            self.persist(&reader, &space, (rows, task.as_slice()), None)
+                .await?,
         ))
+    }
+
+    fn unavailable_space(&self) -> Result<Option<Part>, FeedError> {
+        if self.space.is_some() {
+            return Err(FeedError::NotFound);
+        }
+        Ok(None)
     }
 
     async fn persist(
@@ -518,53 +625,32 @@ impl Marker<'_> {
         Ok(())
     }
 
-    async fn snapshot(&self, mark: &SeenMark, pinned: Option<Uuid>) -> Result<Snapshot, FeedError> {
+    async fn sealed_mark(&self, mark: &SeenMark) -> Result<SealedMark, FeedError> {
         self.state
             .run_server_read(async |handle| {
                 let access = self.access(handle).await?;
-                let filters = FeedFilters {
-                    space: self.space.map(str::to_owned),
-                    ..Default::default()
-                };
-                // Open the token before applying its filters to the shared resolver.
                 let (encoded, card) = match mark {
                     SeenMark::All { as_of, .. } => (as_of, None),
                     SeenMark::Card { as_of, card, .. } => (as_of, Some(*card)),
                     _ => return Err(INVALID_POSITION),
                 };
-                let token = AsOf::open(&access, self.person, encoded)?;
-                let id = match pinned {
-                    Some(id)
-                        if access.space_id(self.space.ok_or(INVALID_POSITION)?).await? == id =>
-                    {
-                        Some(id)
-                    }
-                    None => None,
-                    _ => return Err(FeedError::NotFound),
-                };
-                let mut condition = token_bound(&token)?;
-                let proof = if let Some(card) = card {
-                    let (extra, proof) = card_bound(&access, mark, &token, id, card)?;
-                    condition = condition.add(extra);
-                    proof
+                let mut token = AsOf::open(&access, self.person, encoded)?;
+                // TODO(#1186): Translate exact coverage before a rebuilt instance replaces the live one.
+                if token.instance != LIVE_INSTANCE {
+                    return Err(INVALID_POSITION);
+                }
+                let space = if let Some(reference) = self.space {
+                    Some(access.space_id(reference).await?)
                 } else {
-                    condition = condition.add(all_bound(&access, mark, &token, id).await?);
-                    token.coverage.as_deref().ok_or(INVALID_POSITION)?
+                    None
                 };
-                let selection = FeedFilters {
-                    space: filters.space,
-                    ..token.filters.clone()
+                let card = if let Some(id) = card {
+                    Some(card_span(mark, &mut token, space, id)?)
+                } else {
+                    check_all(&access, mark, &token, space).await?;
+                    None
                 };
-                let mut spaces = access.spaces(&selection, READ_OPERATION, None).await?;
-                spaces.sort_unstable_by_key(|space| space.identity.id);
-                let reader = Reader {
-                    access,
-                    now: token.read_at,
-                    person: self.person,
-                    spaces: &spaces,
-                    filters: &token.filters,
-                };
-                verify_coverage(&reader, condition, proof, card.is_some()).await
+                Ok(SealedMark { token, space, card })
             })
             .await
     }
@@ -652,35 +738,71 @@ impl Progress {
     }
 }
 
-fn token_bound(token: &AsOf) -> Result<Cond, FeedError> {
-    let bound = if token.instance == LIVE_INSTANCE {
-        let order = i64::from_str_radix(&token.write_order, 16).map_err(|_| INVALID_POSITION)?;
-        C::WriteOrder.lte(order)
-    } else {
-        // TODO(#1186): A retired instance falls back to the read's exact event-time boundary.
-        C::EventTime.lte(token.read_at.fixed_offset())
-    };
-    Ok(Cond::all().add(bound))
+impl SealedMark {
+    async fn selection(
+        &self,
+        access: &FeedAccess<'_>,
+        mark: &SeenMark,
+        space: &FeedSpace,
+    ) -> Result<(Cond, Option<Uuid>), FeedError> {
+        let id = space.identity.id;
+        let order =
+            i64::from_str_radix(&self.token.write_order, 16).map_err(|_| INVALID_POSITION)?;
+        let bound = Cond::all().add(C::WriteOrder.lte(order));
+        if let Some(card) = &self.card {
+            return Ok((bound.add(card_changes(access.tenant, id, card)), None));
+        }
+        if let SeenMark::All {
+            task: Some(task), ..
+        } = mark
+        {
+            let confirmed = access
+                .live_task(OperationHandle::Write(access.tx), id, task)
+                .await?;
+            if self.token.target != Some(confirmed) {
+                return Err(INVALID_POSITION);
+            }
+            return Ok((bound.add(C::TaskId.eq(confirmed)), Some(confirmed)));
+        }
+        Ok((bound, None))
+    }
 }
 
-fn card_bound<'a>(
+fn card_changes(tenant: Uuid, space: Uuid, card: &CardSpan) -> Cond {
+    Cond::all()
+        .add(card_matches(tenant, space, card.id))
+        .add(C::EventTime.between(card.first.fixed_offset(), card.last.fixed_offset()))
+}
+
+async fn check_card_endpoint(
     access: &FeedAccess<'_>,
+    space: &FeedSpace,
+    filters: &FeedFilters,
+    card: &CardSpan,
+) -> Result<(), FeedError> {
+    let id = space.identity.id;
+    let endpoint = readable_changes(access.tenant, None, filters, from_ref(space))
+        .filter(C::SpaceId.eq(id))
+        .filter(C::ChangeId.eq(card.endpoint))
+        .filter(card_changes(access.tenant, id, card));
+    first_permitted_change(access, endpoint, Order::Desc)
+        .await?
+        .ok_or(FeedError::NotFound)?;
+    Ok(())
+}
+
+fn card_span(
     mark: &SeenMark,
-    token: &'a AsOf,
-    id: Option<Uuid>,
+    token: &mut AsOf,
+    space: Option<Uuid>,
     card: Uuid,
-) -> Result<(Cond, &'a str), FeedError> {
-    let Some(space) = id else {
+) -> Result<CardSpan, FeedError> {
+    let Some(space) = space else {
         return Err(FeedError::Invalid(
             "mark",
             "Give this mark on its space's path.",
         ));
     };
-    let (_, first, last, proof) = token
-        .cards
-        .iter()
-        .find(|span| span.0 == card)
-        .ok_or(INVALID_POSITION)?;
     if !matches!(mark, SeenMark::Card { mutes, .. } if *mutes == token.mutes)
         || token
             .filters
@@ -690,20 +812,20 @@ fn card_bound<'a>(
     {
         return Err(INVALID_POSITION);
     }
-    Ok((
-        Cond::all()
-            .add(card_matches(access.tenant, space, card))
-            .add(C::EventTime.between(first.fixed_offset(), last.fixed_offset())),
-        proof,
-    ))
+    let index = token
+        .cards
+        .iter()
+        .position(|span| span.id == card)
+        .ok_or(INVALID_POSITION)?;
+    Ok(token.cards.swap_remove(index))
 }
 
-async fn all_bound(
+async fn check_all(
     access: &FeedAccess<'_>,
     mark: &SeenMark,
     token: &AsOf,
     space: Option<Uuid>,
-) -> Result<Cond, FeedError> {
+) -> Result<(), FeedError> {
     let SeenMark::All {
         space: filter_space,
         goal,
@@ -736,76 +858,10 @@ async fn all_bound(
         return Err(INVALID_POSITION);
     }
     match (&token.read_kind, token.target, task, space) {
-        (ReadKind::UnseenCards, None, None, _) if mutes.is_some() => Ok(Cond::all()),
-        (ReadKind::LiveView, Some(target), Some(task), Some(space)) => {
-            if access
-                .live_task(OperationHandle::Read(access.tx), space, task)
-                .await?
-                != target
-            {
-                return Err(INVALID_POSITION);
-            }
-            Ok(Cond::all().add(C::TaskId.eq(target)))
-        }
+        (ReadKind::UnseenCards, None, None, _) if mutes.is_some() => Ok(()),
+        (ReadKind::LiveView, Some(_), Some(_), Some(_)) => Ok(()),
         _ => Err(INVALID_POSITION),
     }
-}
-
-async fn verify_coverage(
-    reader: &Reader<'_>,
-    condition: Cond,
-    proof: &str,
-    card: bool,
-) -> Result<Snapshot, FeedError> {
-    let mut coverage = Coverage::default();
-    let mut batches = Vec::new();
-    for space in reader.spaces {
-        let id = space.identity.id;
-        let mut ids = Vec::new();
-        let mut readable = false;
-        reader
-            .scan(
-                space,
-                (None, condition.clone(), Scan::RecentCards),
-                false,
-                |row| {
-                    readable = true;
-                    coverage.add(row.change_id);
-                    if row.unseen {
-                        ids.push(row.change_id);
-                        if ids.len() == PART {
-                            batches.push((id, take(&mut ids)));
-                        }
-                    }
-                    true
-                },
-            )
-            .await?;
-        if card
-            && !readable
-            && first_permitted_change(
-                &reader.access,
-                readable_changes(reader.access.tenant, None, reader.filters, from_ref(space))
-                    .filter(C::SpaceId.eq(id))
-                    .filter(condition.clone()),
-                Order::Desc,
-            )
-            .await?
-            .is_none()
-        {
-            return Err(FeedError::NotFound);
-        }
-        if !ids.is_empty() {
-            batches.push((id, ids));
-        }
-    }
-    if coverage.finish() != proof {
-        return Err(INVALID_POSITION);
-    }
-    Ok(Snapshot {
-        filters: reader.filters.clone(),
-        batches,
-    })
 }
 
 struct DirectSelection {

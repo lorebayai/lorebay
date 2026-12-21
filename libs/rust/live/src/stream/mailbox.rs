@@ -327,7 +327,7 @@ impl Queue {
     }
 
     fn new(scopes: BTreeMap<PageScope, Scope>, display_revision: i64) -> Self {
-        Self {
+        let mut queue = Self {
             access: BTreeSet::new(),
             denied: BTreeSet::new(),
             end: None,
@@ -345,8 +345,8 @@ impl Queue {
                 })
                 .collect(),
             hints: VecDeque::new(),
-            display_revision,
-            recovery_revision: display_revision,
+            display_revision: 0,
+            recovery_revision: 0,
             next_resync: None,
             overflowed: false,
             presence_required: PresenceGenerations::default(),
@@ -355,7 +355,10 @@ impl Queue {
             resync: BTreeSet::new(),
             resync_ready: BTreeSet::new(),
             retry_at: None,
-        }
+        };
+        // The page can have read its state before the stream sampled this revision.
+        queue.recover_display_revision(display_revision);
+        queue
     }
 
     fn push_hint(&mut self, hint: &Hint, resync: bool, revision: Option<i64>) {
