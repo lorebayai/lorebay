@@ -122,6 +122,20 @@ pub async fn head_position(connection: &impl ConnectionTrait) -> Result<Position
         .unwrap_or(Position::START))
 }
 
+pub(crate) async fn outline_event_id(
+    tx: &impl ConnectionTrait,
+    at: Position,
+) -> Result<Option<Uuid>, DbErr> {
+    Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::Xid.eq(at.xid))
+        .filter(Column::Seq.eq(at.seq))
+        .into_tuple()
+        .one(tx)
+        .await
+}
+
 /// The position just before the oldest retained event in the committed prefix, or `Position::START`.
 /// Use the read pool or a transaction with no pending event appends.
 pub async fn backfill_position(connection: &impl ConnectionTrait) -> Result<Position, EventError> {

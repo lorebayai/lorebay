@@ -1,19 +1,21 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
+use lorebay_storage::{ErasureCause, Scope as StorageScope, ScopeKind, covering_tombstones};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{KeyKind, parse_key};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, check_active_person, check_caller_namespace, check_space,
-    roles_in_spaces,
+    read_operation_allowed, roles_in_spaces,
 };
+use crate::entity::space_task;
 use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, TaskRepository};
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OperationHandle,
-    Scope, TaskAccessError, TaskError, TenantError,
+    Scope, TargetKind, TaskAccessError, TaskError, TenantError,
 };
 
 /// Space and optional live-view scopes resolved when opening a browser change stream.
@@ -22,6 +24,44 @@ use crate::{
 pub struct LiveOpen {
     pub space_id: Option<Uuid>,
     pub live_view_id: Option<Uuid>,
+}
+
+pub(super) async fn can_read_live_task(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+) -> Result<bool, TaskError> {
+    let tx = handle.transaction();
+    let space = task.space_id.to_string();
+    let id = super::encode_task_id(task.random_id);
+    for target in [
+        CallTarget::Space(&space),
+        CallTarget::Object(TargetKind::Task, &id),
+    ] {
+        if !read_operation_allowed(tx, state, caller, target, "get_task").await? {
+            return Ok(false);
+        }
+    }
+    let scopes = [
+        StorageScope {
+            kind: ScopeKind::Tenant,
+            id: task.tenant_id,
+        },
+        StorageScope {
+            kind: ScopeKind::Space,
+            id: task.space_id,
+        },
+        StorageScope {
+            kind: ScopeKind::Record,
+            id: task.id,
+        },
+    ];
+    Ok(covering_tombstones(tx, &scopes)
+        .await
+        .map_err(anyhow::Error::from)?
+        .iter()
+        .all(|row| row.cause == ErasureCause::Removal))
 }
 
 /// Resolves the namespace, optional space, and optional live-view task in one read snapshot.
