@@ -363,6 +363,7 @@ export const openSpaceNotice = {
   address: spaceWithJoin.address,
   frame: "shell",
   joinSpace: `${world.org.slug}/${opsRead.slug}`,
+  membershipRequired: true,
   appFrame: {
     ...defaultNoticeFrame,
     spaces: joinedSpaces,

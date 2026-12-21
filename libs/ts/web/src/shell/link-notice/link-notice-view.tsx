@@ -8,6 +8,7 @@ import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Icon } from "@lorebay/ui/icon";
 import { Logo } from "@lorebay/ui/logo";
 import { ManualCopyHint } from "@lorebay/ui/manual-copy";
+import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { Seal } from "@lorebay/ui/seal";
 import { StatusLabel } from "@lorebay/ui/status-label";
@@ -66,6 +67,7 @@ export type LinkNoticeViewProps = {
   change?: NoticeChange;
   join?: string;
   joinSpace?: string;
+  membershipRequired?: boolean;
   settings?: boolean;
 } & (
   | { frame: "shell"; back?: never }
@@ -104,7 +106,6 @@ function NoticeCommand({
   );
 }
 
-/** Shows the readable identity and CLI access for a page whose surface is off. */
 export function LinkNoticeView({
   object,
   address,
@@ -112,6 +113,7 @@ export function LinkNoticeView({
   change,
   join,
   joinSpace,
+  membershipRequired = false,
   frame,
   back,
   settings = false,
@@ -127,7 +129,7 @@ export function LinkNoticeView({
     sentence: string;
     commands: readonly string[];
   }[] = [];
-  if (object || settings) {
+  if (!membershipRequired && (object || settings)) {
     groups.push({
       id: "read",
       sentence:
@@ -191,12 +193,18 @@ export function LinkNoticeView({
         (record.space ? `${kind.label} in ${record.space}` : kind.label);
   const body = (
     <>
-      <CapabilityLine
-        cause="unsupported"
-        className={frame === "standalone" && !object ? styles.lead : undefined}
-      >
-        This server's web doesn't show this page.
-      </CapabilityLine>
+      {membershipRequired ? (
+        <Notice>You&apos;re not in this space yet.</Notice>
+      ) : (
+        <CapabilityLine
+          cause="unsupported"
+          className={
+            frame === "standalone" && !object ? styles.lead : undefined
+          }
+        >
+          This server's web doesn't show this page.
+        </CapabilityLine>
+      )}
       {groups.map(({ id, sentence, commands }) => (
         <div className={styles.group} key={id}>
           <p>{sentence}</p>

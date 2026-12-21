@@ -133,6 +133,17 @@ export const Space: Story = {
 export const OpenSpace: Story = {
   name: "Link notice for an Open space you can join",
   args: openSpaceNotice,
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText("You're not in this space yet."),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText("To join it, use the Lorebay CLI:"),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByText(/Read it through your agent/),
+    ).not.toBeInTheDocument();
+  },
 };
 
 export const AgentJoinRequest: Story = {

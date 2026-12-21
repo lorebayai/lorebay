@@ -30,6 +30,7 @@ import {
 } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
+import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -532,7 +533,7 @@ export default async function LinkNoticePage({
     const namespace = frame === "shell" ? await pageNamespace() : undefined;
     const requestQuery =
       match.id === "namespace" ? parsed.searchParams.get("request") : null;
-    const notice =
+    const notice: Notice =
       namespace && requestQuery
         ? await requestNotice(namespace.slug, undefined, requestQuery)
         : namespace && (match.id === "namespace" || match.id === "home")
@@ -543,7 +544,10 @@ export default async function LinkNoticePage({
               access.kind === "open" && audience === "space_lead",
               requestRef,
             );
-    return { namespace, notice };
+    const membershipRequired =
+      notice.joinSpace !== undefined &&
+      (await readReleasedSurfaces()).has(readPageRoutes().space.surface);
+    return { namespace, notice, membershipRequired };
   });
   if (page.kind === "failed" && settingsRouteScope(entry))
     return (
@@ -562,7 +566,7 @@ export default async function LinkNoticePage({
         retryHref={full.href}
       />,
     );
-  const { namespace, notice } = page.value;
+  const { namespace, notice, membershipRequired } = page.value;
   return wrap(
     <>
       {namespace && <DrawnNamespace id={namespace.id} address={address} />}
@@ -570,6 +574,7 @@ export default async function LinkNoticePage({
         {...notice}
         address={notice.address ?? full.href}
         {...(frame === "shell" ? { frame } : { frame, back: noticeWayBack() })}
+        membershipRequired={membershipRequired}
         settings={Boolean(settingsRouteScope(entry))}
       />
     </>,

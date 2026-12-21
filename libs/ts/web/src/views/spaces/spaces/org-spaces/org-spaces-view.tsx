@@ -526,7 +526,7 @@ export function OrgSpacesView({
     return (
       <li className={css.joinableRow} key={space.id}>
         <div className={css.identity}>
-          {looks && !identityOnly && <SpaceTile space={space} />}
+          {looks && <SpaceTile space={space} />}
           <div className={css.identityText}>
             <h3>
               {identityOnly && !mayJoin(space) ? (
