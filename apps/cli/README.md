@@ -18,6 +18,7 @@ cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
 cargo run -p lorebay-cli -- goal list --space acme/team
+cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space acme/team --yes
 cargo run -p lorebay-cli -- space list --json
 cargo run -p lorebay-cli -- space create Team
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
@@ -73,8 +74,7 @@ The `--device` flag has no effect. Commands that need a fresh sign-in open the b
 `member list` nests agents in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve`/`decline` decide Approvals or single Knowledge proposals;
 `approve` also opens browser for join Approvals (`--no-wait` exits 5).
-`request answer` takes text or `--option <id>`, reads Question, binds version,
-prints a receipt. Revision names the parent and `--proposal-id`.
+`request answer` binds versions, prints receipts; revise with `--proposal-id`.
 Task, Knowledge, request, goal, file and pin targets take text references such
 as `acme/team#T-1` or addresses. Short links require server support. Keys and
 IDs need `--space` unless answering, approving or withdrawing by request ID.

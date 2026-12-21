@@ -7,34 +7,59 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::addressing::{Space, resolve_sign_in};
-use crate::args::{GoalCommand, GoalFilters, GoalSet, Page};
-use crate::constants::{CLI_USAGE, GOAL_GROUP, NAMESPACES};
-use crate::credentials::Store;
+use crate::args::{
+    GoalChange, GoalCommand, GoalFilters, GoalGate, GoalReference, GoalSet, OutputMode, Page,
+};
+use crate::constants::{CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, VALIDATION_FAILED};
+use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
-use crate::http::Http;
+use crate::http::{Http, invalid_response};
 use crate::output::{self, Outcome, Render};
+use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind};
+use super::space_members;
 use super::{Listing, api_path, display_value, page_outcome, read_page, spaces};
 
 pub(super) async fn run(
     command: GoalCommand,
     store: &Store,
+    mode: OutputMode,
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        GoalCommand::Change(options) => {
+            change(store, *options, goal_matches(matches, "change")?).await
+        }
+        GoalCommand::Drop {
+            target,
+            reason,
+            yes,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            drop_goal(&space, &goal, &reason, yes, mode).await
+        }
+        GoalCommand::Gate(options) => {
+            change_gates(store, options, goal_matches(matches, "gate")?).await
+        }
+        GoalCommand::Reopen(target) => {
+            let (space, goal) = goal_named(store, &target).await?;
+            let body = Http::new()?
+                .authorized(
+                    &space.session,
+                    Method::POST,
+                    &space.path(&[GOALS, &goal, "reopen"])?,
+                    None,
+                )
+                .await?;
+            Ok(terms_outcome(body, None))
+        }
         GoalCommand::List {
             space,
             filters,
             page,
         } => list(store, space.as_deref(), filters, page).await,
-        GoalCommand::Set(options) => {
-            let matches = matches
-                .subcommand_matches(GOAL_GROUP)
-                .and_then(|matches| matches.subcommand_matches("set"))
-                .ok_or_else(|| usage("Could not read the goal flags."))?;
-            set(store, options, matches).await
-        }
+        GoalCommand::Set(options) => set(store, options, goal_matches(matches, "set")?).await,
         GoalCommand::Show {
             goal,
             space,
@@ -133,6 +158,350 @@ impl People {
             ))),
         }
     }
+}
+
+fn goal_matches<'a>(matches: &'a ArgMatches, verb: &str) -> Result<&'a ArgMatches> {
+    matches
+        .subcommand_matches(GOAL_GROUP)
+        .and_then(|matches| matches.subcommand_matches(verb))
+        .ok_or_else(|| usage("Could not read the goal flags."))
+}
+
+async fn goal_named(store: &Store, target: &GoalReference) -> Result<(Space, String)> {
+    let named = records::named(
+        store,
+        target.space.as_deref(),
+        &target.goal,
+        RecordKind::Goal,
+    )
+    .await?;
+    Space::item(store, named.space.as_deref(), &named.item, GOAL_GROUP)
+}
+
+async fn change(store: &Store, options: GoalChange, matches: &ArgMatches) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, &options.target_goal).await?;
+    let mut request = change_body(&options)?;
+    let mut checks = changed_checks(matches)?;
+    bind_people(&space, &mut People::builder().build(), &mut checks).await?;
+    request["checks"] = json!(checks);
+    let http = Http::new()?;
+    let body = if let Some(version) = options.version {
+        request["version"] = json!(version);
+        http.authorized(
+            &space.session,
+            Method::PATCH,
+            &space.path(&[GOALS, &goal])?,
+            Some(&request),
+        )
+        .await?
+    } else {
+        change_current(&space, &goal, request).await?
+    };
+    Ok(terms_outcome(body, Some("changed")))
+}
+
+fn change_body(options: &GoalChange) -> Result<Value> {
+    let mut request = json!({"remove": options.remove});
+    for (field, value) in [
+        ("title", &options.title),
+        ("outcome", &options.outcome),
+        ("constraints", &options.constraints),
+        ("due", &options.due),
+        ("cadence", &options.cadence),
+    ] {
+        if let Some(value) = value {
+            if field == "due" {
+                parse_due(value)?;
+            }
+            request[field] = if field == "constraints" && value.is_empty() {
+                Value::Null
+            } else {
+                json!(value)
+            };
+        }
+    }
+    if let Some(budget) = &options.budget {
+        request["budget"] = parse_budget(budget)?;
+    }
+    if options.no_budget {
+        request["budget"] = Value::Null;
+    }
+    Ok(request)
+}
+
+async fn change_current(space: &Space, goal: &str, mut request: Value) -> Result<Value> {
+    let store = &space.session.store;
+    let http = Http::new()?;
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let result = async {
+        let target = match write.target(store).await? {
+            Some(target) => target,
+            None => {
+                let current = http
+                    .authorized(
+                        &space.session,
+                        Method::GET,
+                        &space.path(&[GOALS, goal])?,
+                        None,
+                    )
+                    .await?;
+                let id = current["id"]
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .ok_or_else(invalid_response)?;
+                let version = current["terms"]["version"]
+                    .as_i64()
+                    .filter(|version| *version > 0)
+                    .ok_or_else(invalid_response)?;
+                write
+                    .bind_target(
+                        store,
+                        WriteTarget::builder().id(id).version(Some(version)).build(),
+                    )
+                    .await?
+            }
+        };
+        request["version"] = json!(target.version);
+        http.authorized_write(
+            &space.session,
+            (
+                Method::PATCH,
+                &space.path(&[GOALS, &target.id.to_string()])?,
+            ),
+            &request,
+            &write,
+        )
+        .await
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
+}
+
+fn changed_checks(matches: &ArgMatches) -> Result<Vec<Value>> {
+    let mut checks: Vec<Value> = Vec::new();
+    for (_, flag, value) in positioned(
+        matches,
+        &[
+            "check",
+            "target",
+            "edit-check",
+            "wording",
+            "evidence",
+            "decided-by",
+            "kind",
+        ],
+    ) {
+        match flag.as_str() {
+            "check" => checks.push(json!({"wording": value, "kind": "pass_fail"})),
+            "edit-check" => checks.push(json!({"check": value})),
+            "target" if checks.last().is_none_or(|check| check["check"].is_null()) => {
+                checks.push(json!({"kind": "target", "target": parse_target(&value)?}));
+            }
+            _ => {
+                if matches!(flag.as_str(), "kind" | "wording")
+                    && checks.last().is_none_or(|check| check["check"].is_null())
+                {
+                    return Err(usage(format!("Give --{flag} after --edit-check.")));
+                }
+                let check = checks.last_mut().ok_or_else(|| {
+                    usage(format!(
+                        "Give --{flag} after --check, --target or --edit-check."
+                    ))
+                })?;
+                check_flag(check, &flag, &value)?;
+            }
+        }
+    }
+    for check in &checks {
+        if !check["check"].is_null()
+            && ((!check["target"].is_null() && check["kind"] != "target")
+                || (!check["decider"].is_null() && check["kind"] != "judgment"))
+        {
+            return Err(usage(
+                "Give --kind target with --target, or --kind judgment with --decided-by.",
+            ));
+        }
+    }
+    Ok(checks)
+}
+
+fn check_flag(check: &mut Value, flag: &str, value: &str) -> Result<()> {
+    match flag {
+        "target" => {
+            check["target"] = parse_target(value)?;
+            if check["kind"].is_null() {
+                check["kind"] = json!("target");
+            }
+        }
+        "decided-by" => {
+            check["decider"] = json!(value);
+            if check["kind"].is_null() || (check["check"].is_null() && check["kind"] == "pass_fail")
+            {
+                check["kind"] = json!("judgment");
+            }
+        }
+        "evidence" => {
+            check["evidence_needed"] = if value.is_empty() {
+                Value::Null
+            } else {
+                json!(value)
+            };
+        }
+        _ => {
+            check[flag] = json!(value);
+        }
+    }
+    Ok(())
+}
+
+async fn change_gates(store: &Store, options: GoalGate, matches: &ArgMatches) -> Result<Outcome> {
+    if options.add.is_none() && options.edit.is_none() && options.remove.is_none() {
+        return Err(usage("Give --add, --edit or --remove."));
+    }
+    let (space, goal) = goal_named(store, &options.target).await?;
+    let mut request = json!({});
+    if let Some(wording) = options.add {
+        request["add"] = json!({"wording": wording});
+    }
+    if let Some(gate) = options.edit {
+        request["edit"] = json!({"gate": gate});
+    }
+    if let Some(gate) = options.remove {
+        request["remove"] = json!(gate);
+    }
+    let parents = positioned(matches, &["add", "edit"]);
+    let mut people = People::builder().build();
+    for (index, person) in bind_to_preceding(matches, "person", &["add", "edit"])? {
+        request[&parents[index].1]["person"] = json!(people.resolve(&space, &person).await?);
+    }
+    for (index, wording) in bind_to_preceding(matches, "wording", &["add", "edit"])? {
+        if parents[index].1 != "edit" {
+            return Err(usage("Give --wording after --edit."));
+        }
+        request["edit"]["wording"] = json!(wording);
+    }
+    if !request["add"].is_null() && request["add"]["person"].is_null() {
+        return Err(usage("Give --person after --add."));
+    }
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::PATCH,
+            &space.path(&[GOALS, &goal, "gates"])?,
+            Some(&request),
+        )
+        .await?;
+    let mut lines = vec![format!(
+        "{} terms v{}",
+        display_value(&body["key"]),
+        display_value(&body["terms"]["version"])
+    )];
+    lines.extend(gate_lines(&body));
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+async fn drop_goal(
+    space: &Space,
+    goal: &str,
+    reason: &str,
+    yes: bool,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let http = Http::new()?;
+    let path = space.path(&[GOALS, goal, "drop"])?;
+    let result = http
+        .authorized_without_key(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&json!({"reason": reason, "confirm": false})),
+        )
+        .await;
+    let preview = match result {
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            Some(body["preview"].clone())
+        }
+        Err(Failure::Server { body, .. })
+            if body["code"] == GOAL_STATE_INVALID
+                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
+                    .await? =>
+        {
+            None
+        }
+        Err(error) => return Err(error),
+        Ok(_) => return Err(invalid_response()),
+    };
+    if let Some(preview) = preview {
+        space_members::print_preview(&preview, mode, yes)?;
+        if !yes {
+            if matches!(mode, OutputMode::Human) {
+                output::hint(&format!("{goal} stays read-only with your reason."))?;
+            }
+            output::confirm("Drop", goal).map_err(|error| {
+                if matches!(mode, OutputMode::Json) {
+                    error.local_with_preview(preview)
+                } else {
+                    error
+                }
+            })?;
+        }
+    }
+    let body = http
+        .authorized(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&json!({"reason": reason, "confirm": true})),
+        )
+        .await?;
+    let lines = vec![record_line(&body)];
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+fn terms_outcome(body: Value, attribution: Option<&str>) -> Outcome {
+    let lines = vec![record_line(&body), terms_line(&body, attribution)];
+    Outcome::new(body, GoalLines::builder().lines(lines).build())
+}
+
+fn terms_line(body: &Value, attribution: Option<&str>) -> String {
+    let terms = &body["terms"];
+    let mut line = format!("Terms v{}", display_value(&terms["version"]));
+    if let Some(attribution) = attribution {
+        line.push_str(&format!(
+            " · {attribution} by {} · {}",
+            display_value(&terms["made"]["by"]["name"]),
+            display_value(&terms["made"]["at"])
+        ));
+    }
+    line
+}
+
+fn gate_lines(body: &Value) -> Vec<String> {
+    body["terms"]["gates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(index, gate)| {
+            format!(
+                "{}. {} · asks {}",
+                index + 1,
+                attributed_text(&gate["wording"]),
+                display_value(&gate["person"]["name"])
+            )
+        })
+        .collect()
 }
 
 async fn member_pages(space: &Space) -> Result<Vec<Value>> {
@@ -364,12 +733,9 @@ fn checks(matches: &ArgMatches) -> Result<Vec<Value>> {
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    for (flag, field) in [("decided-by", "decider"), ("evidence", "evidence_needed")] {
+    for flag in ["decided-by", "evidence"] {
         for (index, value) in bind_to_preceding(matches, flag, &["check", "target"])? {
-            checks[index][field] = json!(value);
-            if flag == "decided-by" && checks[index]["kind"] == "pass_fail" {
-                checks[index]["kind"] = json!("judgment");
-            }
+            check_flag(&mut checks[index], flag, &value)?;
         }
     }
     Ok(checks)
@@ -496,11 +862,16 @@ fn state_words(state: &str) -> String {
 }
 
 fn record_line(body: &Value) -> String {
+    let state = if body["state"] == "dropped" {
+        format!("Dropped: '{}'", display_value(&body["finished"]["reason"]))
+    } else {
+        state_words(body["state"].as_str().unwrap_or_default())
+    };
     format!(
         "{} · {} · {} · {}",
         display_value(&body["key"]),
         display_value(&body["title"]),
-        state_words(body["state"].as_str().unwrap_or_default()),
+        state,
         display_value(&body["short_link"])
     )
 }
@@ -522,15 +893,7 @@ fn attributed_text(value: &Value) -> String {
 
 fn goal_lines(body: &Value) -> Vec<String> {
     let terms = &body["terms"];
-    let mut lines = vec![
-        record_line(body),
-        format!(
-            "Terms v{} · made by {} · {}",
-            display_value(&terms["version"]),
-            display_value(&terms["made"]["by"]["name"]),
-            display_value(&terms["made"]["at"])
-        ),
-    ];
+    let mut lines = vec![record_line(body), terms_line(body, Some("made"))];
     lines.push(attributed_text(&terms["outcome"]));
     if !terms["constraints"].is_null() {
         lines.push(attributed_text(&terms["constraints"]));
@@ -550,14 +913,7 @@ fn goal_lines(body: &Value) -> Vec<String> {
             display_value(&check["state_line"])
         ));
     }
-    for (index, gate) in terms["gates"].as_array().into_iter().flatten().enumerate() {
-        lines.push(format!(
-            "{}. {} · asks {}",
-            index + 1,
-            attributed_text(&gate["wording"]),
-            display_value(&gate["person"]["name"])
-        ));
-    }
+    lines.extend(gate_lines(body));
     lines.push(health_line(&body["health"]));
     for fired in body["health"]["fired"].as_array().into_iter().flatten() {
         lines.push(health_line(fired));

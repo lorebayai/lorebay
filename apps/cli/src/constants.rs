@@ -29,6 +29,7 @@ pub(crate) const FAILURE_EXIT: u8 = 1;
 pub(crate) const FEATURE_UNSUPPORTED: &str = "server.feature_unsupported";
 pub(crate) const FILE_GROUP: &str = "file";
 pub(crate) const GOAL_GROUP: &str = "goal";
+pub(crate) const GOAL_STATE_INVALID: &str = "goal.state_invalid";
 pub(crate) const KNOWLEDGE_GROUP: &str = "knowledge";
 pub(crate) const KNOWLEDGE_PATH_TAKEN: &str = "knowledge.path_taken";
 pub(crate) const REQUEST_GROUP: &str = "request";
