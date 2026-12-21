@@ -648,9 +648,8 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     pub async fn reactivate_owners(
         &self,
         members: &[(Uuid, PersonMemberRoles)],
-        now: i64,
+        time: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        let time = stored_time(now)?;
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for &(id, roles) in members {
             groups

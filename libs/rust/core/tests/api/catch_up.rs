@@ -1764,13 +1764,23 @@ fn seen_key() -> lorebay_types::HashKey {
     lorebay_types::HashKey::from_hex(&"a".repeat(64)).unwrap()
 }
 
-fn seen_at(fixture: &Fixture, at: DateTime<Utc>) -> LibraryState {
+pub(super) fn seen_at(fixture: &Fixture, at: DateTime<Utc>) -> LibraryState {
     fixture.state_with(Gates {
         clock: Some(Arc::new(FixedClock(at.into()))),
         seen_state: true,
         hash_key: Some(seen_key()),
         ..Gates::default()
     })
+}
+
+pub(super) async fn index_change_at(
+    fixture: &Fixture,
+    event: &Event,
+    at: DateTime<Utc>,
+) -> Result<()> {
+    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let handler = consumer.after_commit().unwrap();
+    apply_batch(&fixture.runtime, handler, &[feed_event(event, at)]).await
 }
 
 fn seen_claims(as_of: &serde_json::Value) -> serde_json::Value {
@@ -2049,7 +2059,7 @@ async fn check_seen_point(fixture: &Fixture) {
     );
 }
 
-fn space_counts() -> SeenRead {
+pub(super) fn space_counts() -> SeenRead {
     SeenRead::Counts {
         space: Some(SPACE.into()),
         spaces: Vec::new(),
@@ -2066,7 +2076,7 @@ fn changed_spaces() -> SeenRead {
     }
 }
 
-async fn read_seen(
+pub(super) async fn read_seen(
     state: &lorebay_core::LibraryState,
     caller: &lorebay_core::Caller,
     read: SeenRead,

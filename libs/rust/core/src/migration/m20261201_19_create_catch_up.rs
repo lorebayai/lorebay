@@ -4,6 +4,8 @@ use sea_orm_migration::schema::{
     timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
+use crate::domain::person_actor;
+
 use super::identifiers::CatchUp::{self, *};
 
 #[derive(DeriveMigrationName)]
@@ -159,7 +161,7 @@ const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
     (
         IndexedChange,
         &[
-            ("card", &[InstanceNumber, CardId, EventTime]),
+            ("card", &[InstanceNumber, CardId, EventTime, ChangeId]),
             (
                 "object",
                 &[InstanceNumber, TenantId, ObjectKind, ObjectId, EventTime],
@@ -219,6 +221,20 @@ async fn indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .col((time, IndexOrder::Desc))
         .col((id, IndexOrder::Desc))
         .to_owned();
+        manager.create_index(index).await?;
+    }
+    let attribution = person_actor(Expr::col(ActorKind), Expr::col(ActorPersonId));
+    let scope = [InstanceNumber, TenantId, SpaceId];
+    let mut people = super::index(
+        "indexed_change_space_person_actor_idx",
+        IndexedChange,
+        scope,
+    );
+    people.col(ActorPersonId).cond_where(attribution.clone());
+    let mut other = super::index("indexed_change_space_other_actor_idx", IndexedChange, scope);
+    other.cond_where(attribution.not());
+    for mut index in [people, other] {
+        index.col(RecordKind).col(RecordId).col(EventTime);
         manager.create_index(index).await?;
     }
     Ok(())

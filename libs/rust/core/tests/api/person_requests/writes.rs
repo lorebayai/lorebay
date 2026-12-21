@@ -1,4 +1,5 @@
 use anyhow::Context;
+use chrono::{TimeDelta, Timelike, Utc};
 use futures_util::future::try_join_all;
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
@@ -32,6 +33,7 @@ use std::time::{Duration, SystemTime};
 use tokio::time::timeout;
 use uuid::Uuid;
 
+use super::super::catch_up::{index_change_at, read_seen, seen_at, space_counts};
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
     Fixture, Gates, Pause, Records, SPACE, admit_agent, complete, page, put, register, target,
@@ -1099,13 +1101,14 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     let confirm = RemovalConfirmation::Confirmed;
     remove_space_member(&fixture.state, &fixture.person, SPACE, "dave", confirm).await?;
     let pending = proposal(fixture, &fixture.person, "Guide").await?;
-    fixture
-        .state
+    let state = succession_boundary(fixture).await?;
+    state
         .run_write(async |write| {
             remove_person(write, &fixture.person.tenant_id, &fixture.person.person_id).await
         })
         .await?;
     assert_eq!(role(fixture, &bob).await?, Some(SpaceRole::Owner));
+    assert_eq!(read_seen(&state, &bob, space_counts()).await["total"], 0);
     assert_eq!(role(fixture, &carol).await?, Some(SpaceRole::Owner));
     assert_eq!(role(fixture, &dave).await?, None);
     change_space_member_role(&fixture.state, &bob, SPACE, "bob", SpaceRole::Contributor).await?;
@@ -1114,11 +1117,11 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
         .state
         .run_write(async |write| remove_person(write, &bob.tenant_id, &bob.person_id).await)
         .await?;
-    fixture
-        .state
+    state
         .run_write(async |write| remove_person(write, &carol.tenant_id, &carol.person_id).await)
         .await?;
     assert_eq!(role(fixture, &dave).await?, Some(SpaceRole::Owner));
+    assert_eq!(read_seen(&state, &dave, space_counts()).await["total"], 0);
     assert_taker_reactivated(fixture, &dave).await?;
     let handed = read_person_request(
         &fixture.state,
@@ -1141,6 +1144,31 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
         .collect();
     assert_eq!(ids, [bob.person_id, carol.person_id, dave.person_id].into());
     Ok(())
+}
+
+async fn succession_boundary(fixture: &Fixture) -> anyhow::Result<LibraryState> {
+    fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                new_entry("BeforeSuccession")?,
+            )
+            .await
+        })
+        .await?;
+    let events = committed_request_events(fixture, "knowledge.written", 1).await?;
+    let change = events
+        .iter()
+        .find(|event| event.kind == "knowledge.written")
+        .unwrap();
+    let join = (Utc::now() + TimeDelta::seconds(1))
+        .with_nanosecond(123_800_000)
+        .unwrap();
+    index_change_at(fixture, change, join - TimeDelta::microseconds(600)).await?;
+    Ok(seen_at(fixture, join))
 }
 
 async fn assert_taker_reactivated(fixture: &Fixture, dave: &Caller) -> anyhow::Result<()> {

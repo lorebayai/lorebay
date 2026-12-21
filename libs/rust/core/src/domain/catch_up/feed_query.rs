@@ -1,5 +1,6 @@
 use std::cmp::{Reverse, max};
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::iter::once;
 use std::slice::from_ref;
 use std::vec::IntoIter;
 
@@ -301,23 +302,6 @@ pub(super) async fn requested_cards(
     Ok(Some(requested))
 }
 
-pub(super) async fn card_aliases(
-    access: &FeedAccess<'_>,
-    space: Uuid,
-    id: Uuid,
-) -> Result<Vec<Uuid>, DbErr> {
-    card::Entity::find()
-        .select_only()
-        .column(D::Id)
-        .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
-        .filter(D::TenantId.eq(access.tenant))
-        .filter(D::SpaceId.eq(space))
-        .filter(D::MergedInto.eq(id))
-        .into_tuple()
-        .all(access.tx)
-        .await
-}
-
 pub(super) fn live_cards(tenant: Uuid) -> Select<card::Entity> {
     card::Entity::find()
         .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
@@ -562,32 +546,168 @@ pub(super) fn task_key() -> Expr {
     ]))
 }
 
-pub(super) fn since_join(person: Uuid, joined_at: DateTime<Utc>) -> Cond {
+pub(super) fn unseen(person: Uuid, joined_at: DateTime<Utc>) -> Cond {
+    use seen::Column as S;
+    let attribution = person_actor(col(C::ActorKind), col(C::ActorPersonId));
     Cond::all()
         .add(C::EventTime.gt(joined_at.fixed_offset()))
         .add(
             Cond::any()
-                .add(C::ActorKind.is_null())
-                .add(C::ActorKind.ne("person"))
-                .add(C::ActorPersonId.is_null())
+                .add(attribution.not())
                 .add(C::ActorPersonId.ne(person)),
+        )
+        .add(
+            Expr::exists(
+                Query::select()
+                    .expr(Expr::val(1))
+                    .from(seen::Entity)
+                    .and_where(col(S::TenantId).eq(col(C::TenantId)))
+                    .and_where(S::PersonId.eq(person))
+                    .and_where(col(S::ChangeId).eq(col(C::ChangeId)))
+                    .to_owned(),
+            )
+            .not(),
         )
 }
 
-pub(super) fn unseen(person: Uuid, joined_at: DateTime<Utc>) -> Cond {
-    use seen::Column as S;
-    since_join(person, joined_at).add(
-        Expr::exists(
-            Query::select()
-                .expr(Expr::val(1))
-                .from(seen::Entity)
-                .and_where(col(S::TenantId).eq(col(C::TenantId)))
-                .and_where(S::PersonId.eq(person))
-                .and_where(col(S::ChangeId).eq(col(C::ChangeId)))
-                .to_owned(),
-        )
-        .not(),
+// Agents carry their sponsor's ID, but only a person's own changes count as their own.
+pub(crate) fn person_actor(kind: Expr, person: Expr) -> Cond {
+    Cond::all()
+        .add(kind.clone().is_not_null())
+        .add(kind.eq(Expr::Constant("person".into())))
+        .add(person.is_not_null())
+}
+
+pub(super) async fn has_peer_change(
+    access: &FeedAccess<'_>,
+    space: &FeedSpace,
+    filters: &FeedFilters,
+    (person, joined_at): (Uuid, DateTimeWithTimeZone),
+) -> Result<bool, FeedError> {
+    let attribution = person_actor(col(C::ActorKind), col(C::ActorPersonId));
+    let actor = C::ActorPersonId;
+    let keys = change::Entity::find()
+        .filter(C::InstanceNumber.eq(LIVE_INSTANCE))
+        .filter(C::TenantId.eq(access.tenant))
+        .filter(C::SpaceId.eq(space.identity.id));
+    let visible = readable_changes(access.tenant, None, filters, from_ref(space))
+        .filter(C::SpaceId.eq(space.identity.id))
+        .filter(C::EventTime.gt(joined_at));
+    let people = keys.clone().filter(attribution.clone());
+    let visible_people = visible.clone().filter(attribution.clone());
+    for range in [actor.lt(person), actor.gt(person)] {
+        let actors = people
+            .clone()
+            .filter(range)
+            .select_only()
+            .column(actor)
+            .order_by_asc(actor);
+        let mut next = actors.clone();
+        while let Some(id) = next.into_tuple::<Uuid>().one(access.tx).await? {
+            if actor_has_change(
+                access,
+                people.clone().filter(actor.eq(id)),
+                visible_people.clone().filter(actor.eq(id)),
+            )
+            .await?
+            {
+                return Ok(true);
+            }
+            next = actors.clone().filter(actor.gt(id));
+        }
+    }
+    let non_person = attribution.not();
+    actor_has_change(
+        access,
+        keys.filter(non_person.clone()),
+        visible.filter(non_person),
     )
+    .await
+}
+
+async fn actor_has_change(
+    access: &FeedAccess<'_>,
+    keys: Select<change::Entity>,
+    visible: Select<change::Entity>,
+) -> Result<bool, FeedError> {
+    let keys = keys
+        .select_only()
+        .columns([C::RecordKind, C::RecordId])
+        .order_by_asc(C::RecordKind)
+        .order_by_asc(C::RecordId);
+    let mut next = keys.clone();
+    // Seeking by record lets a refusal bypass all of that record's changes.
+    while let Some((kind, id)) = next.into_tuple::<(String, Uuid)>().one(access.tx).await? {
+        let record = visible
+            .clone()
+            .filter(C::RecordKind.eq(&kind))
+            .filter(C::RecordId.eq(id))
+            .select_only()
+            .columns([C::RecordKind, C::RecordId])
+            .expr_as(task_key(), "task_key")
+            .into_model::<ChangeAccess>()
+            .one(access.tx)
+            .await?;
+        if let Some(record) = record {
+            let allowed = allowed_records(access, once(&record)).await?;
+            if record.readable(&allowed) {
+                return Ok(true);
+            }
+        }
+        let key = Expr::tuple([col(C::RecordKind), col(C::RecordId)]);
+        next = keys
+            .clone()
+            .filter(key.gt(Expr::tuple([Expr::val(kind), Expr::val(id)])));
+    }
+    Ok(false)
+}
+
+pub(super) async fn first_permitted_change(
+    access: &FeedAccess<'_>,
+    query: Select<change::Entity>,
+    order: Order,
+) -> Result<Option<DateTime<Utc>>, FeedError> {
+    let ascending = matches!(order, Order::Asc);
+    let query = query
+        .select_only()
+        .columns([C::EventTime, C::ChangeId, C::RecordKind, C::RecordId])
+        .expr_as(task_key(), "task_key")
+        .order_by(C::EventTime, order.clone())
+        .order_by(C::ChangeId, order);
+    let mut after = Cond::all();
+    let mut excluded = Cond::all();
+    while let Some(row) = query
+        .clone()
+        .filter(after.clone())
+        .filter(excluded.clone())
+        .into_model::<ChangeEndpoint>()
+        .one(access.tx)
+        .await?
+    {
+        let allowed = allowed_records(access, once(&row.record)).await?;
+        if row.record.readable(&allowed) {
+            return Ok(Some(row.event_time.with_timezone(&Utc)));
+        }
+        for refused in row
+            .record
+            .targets()
+            .filter(|target| !allowed.contains(target))
+        {
+            excluded = excluded.add(refused.excluded());
+        }
+        // A long card can contain more refused targets than fit in one query.
+        if excluded.len() >= BATCH as usize {
+            let key = Expr::tuple([col(C::EventTime), col(C::ChangeId)]);
+            let bound = Expr::tuple([Expr::val(row.event_time), Expr::val(row.change_id)]);
+            after = Cond::all().add(if ascending {
+                key.gt(bound)
+            } else {
+                key.lt(bound)
+            });
+            excluded = Cond::all();
+        }
+    }
+    Ok(None)
 }
 
 fn task_change() -> Cond {
@@ -698,6 +818,14 @@ struct LatestChange {
 }
 
 #[derive(sea_orm::FromQueryResult)]
+struct ChangeEndpoint {
+    event_time: DateTimeWithTimeZone,
+    change_id: Uuid,
+    #[sea_orm(nested)]
+    record: ChangeAccess,
+}
+
+#[derive(sea_orm::FromQueryResult)]
 pub(super) struct ChangeAccess {
     record_kind: String,
     record_id: Uuid,
@@ -709,6 +837,17 @@ pub(super) enum RecordRead {
     Knowledge(Uuid),
     Request(Uuid),
     Task(Uuid),
+}
+
+impl RecordRead {
+    fn excluded(self) -> Expr {
+        let (kind, id) = match self {
+            Self::Knowledge(id) => ("knowledge", id),
+            Self::Request(id) => ("request", id),
+            Self::Task(id) => return task_key().ne(id),
+        };
+        C::RecordKind.ne(kind).or(C::RecordId.ne(id))
+    }
 }
 
 impl ChangeAccess {

@@ -1,6 +1,5 @@
-use std::cmp::{Reverse, max, min};
+use std::cmp::{Reverse, max};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::iter::once;
 use std::slice::from_ref;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -18,13 +17,14 @@ use super::feed::{
     CHANGE_KINDS, FeedError, FeedFilters, FeedKey, FeedPageRequest, FeedPosition, wire_time,
 };
 use super::feed_query::{
-    BATCH, ChangeAccess, FeedAccess, FeedSpace, allowed_records, card_aliases, col, feed_access,
-    readable_changes, requested_cards, resolved_card, since_join, task_key, unseen,
+    BATCH, ChangeAccess, FeedAccess, FeedSpace, allowed_records, col, feed_access,
+    first_permitted_change, has_peer_change, live_cards, readable_changes, requested_cards,
+    resolved_card, task_key, unseen,
 };
 use crate::domain::{
     space_access::read_operation_allowed, stored::require_stored_id, tasks::task_in_space,
 };
-use crate::entity::{indexed_change as change, last_look, space};
+use crate::entity::{change_card as card, indexed_change as change, last_look, space};
 use crate::repository::SpaceSlugRepository;
 use crate::{
     ActorChannel, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TaskAccessError,
@@ -342,9 +342,7 @@ impl RecentChange {
 
 #[derive(Clone, Copy)]
 enum Scan {
-    History,
     RecentCards,
-    SinceJoin,
     Unseen,
 }
 
@@ -387,6 +385,7 @@ impl Reader<'_> {
     ) -> Option<Select<change::Entity>> {
         let mut query = readable_changes(self.access.tenant, cards, self.filters, from_ref(space))
             .filter(C::SpaceId.eq(space.identity.id))
+            .filter(C::EventTime.gte((self.now - HORIZON).fixed_offset()))
             .filter(extra)
             .select_only()
             .columns([
@@ -401,23 +400,13 @@ impl Reader<'_> {
             ])
             .expr_as(task_key(), "task_key")
             .expr_as(resolved_card(), "resolved_id");
-        if matches!(mode, Scan::Unseen | Scan::RecentCards) {
-            query = query.filter(C::EventTime.gte((self.now - HORIZON).fixed_offset()));
-        }
-        let joined = || space.joined_at.map(|joined| joined.with_timezone(&Utc));
+        let unseen = unseen(self.person, space.joined_at?.with_timezone(&Utc));
         let flag = match mode {
             Scan::Unseen => {
-                query = query.filter(unseen(self.person, joined()?));
+                query = query.filter(unseen);
                 Expr::val(true)
             }
-            Scan::RecentCards => Expr::case(unseen(self.person, joined()?), true)
-                .finally(false)
-                .into(),
-            Scan::SinceJoin => {
-                query = query.filter(since_join(self.person, joined()?));
-                Expr::val(false)
-            }
-            Scan::History => Expr::val(false),
+            Scan::RecentCards => Expr::case(unseen, true).finally(false).into(),
         };
         Some(query.expr_as(flag, "unseen"))
     }
@@ -426,16 +415,13 @@ impl Reader<'_> {
         &self,
         space: &FeedSpace,
         (cards, extra, mode): (Option<&[Uuid]>, Cond, Scan),
-        (ascending, probe): (bool, bool),
+        probe: bool,
         mut visit: impl FnMut(RecentChange) -> bool,
     ) -> Result<(), FeedError> {
         let Some(query) = self.change_query(space, cards, extra, mode) else {
             return Ok(());
         };
-        let order = if ascending { Order::Asc } else { Order::Desc };
-        let query = query
-            .order_by(C::EventTime, order.clone())
-            .order_by(C::ChangeId, order);
+        let query = query.order_by_desc(C::EventTime).order_by_desc(C::ChangeId);
         let mut size = if probe { 1 } else { BATCH };
         let mut after = None;
         loop {
@@ -443,11 +429,7 @@ impl Reader<'_> {
             if let Some((at, id)) = after {
                 let key = Expr::tuple([col(C::EventTime), col(C::ChangeId)]);
                 let bound = Expr::tuple([Expr::val(at), Expr::val(id)]);
-                query = query.filter(if ascending {
-                    key.gt(bound)
-                } else {
-                    key.lt(bound)
-                });
+                query = query.filter(key.lt(bound));
             }
             let rows = query
                 .into_model::<RecentChange>()
@@ -470,16 +452,10 @@ impl Reader<'_> {
         }
     }
 
-    async fn first_change(
-        &self,
-        space: &FeedSpace,
-        extra: Cond,
-        mode: Scan,
-        ascending: bool,
-    ) -> Result<Option<DateTime<Utc>>, FeedError> {
-        let mut found = None;
-        self.scan(space, (None, extra, mode), (ascending, true), |row| {
-            found = Some(row.event_time.with_timezone(&Utc));
+    async fn has_unseen_change(&self, space: &FeedSpace) -> Result<bool, FeedError> {
+        let mut found = false;
+        self.scan(space, (None, Cond::all(), Scan::Unseen), true, |_| {
+            found = true;
             false
         })
         .await?;
@@ -495,28 +471,23 @@ impl Reader<'_> {
         if ids.is_some_and(<[Uuid]>::is_empty) {
             return Ok(windows);
         }
-        self.scan(
-            space,
-            (ids, Cond::all(), Scan::RecentCards),
-            (false, false),
-            |row| {
-                let at = row.event_time.with_timezone(&Utc);
-                let window = windows
-                    .entry(row.resolved_id)
-                    .or_insert_with(|| CardWindow {
-                        first: at,
-                        last: at,
-                        unseen: false,
-                        changes: Vec::new(),
-                    });
-                window.first = at;
-                window.unseen |= row.unseen;
-                if row.unseen && ids.is_some() {
-                    window.changes.push(row.change_id);
-                }
-                true
-            },
-        )
+        self.scan(space, (ids, Cond::all(), Scan::RecentCards), false, |row| {
+            let at = row.event_time.with_timezone(&Utc);
+            let window = windows
+                .entry(row.resolved_id)
+                .or_insert_with(|| CardWindow {
+                    first: at,
+                    last: at,
+                    unseen: false,
+                    changes: Vec::new(),
+                });
+            window.first = at;
+            window.unseen |= row.unseen;
+            if row.unseen && ids.is_some() {
+                window.changes.push(row.change_id);
+            }
+            true
+        })
         .await?;
         Ok(windows)
     }
@@ -676,23 +647,30 @@ impl Reader<'_> {
         if recent.is_some() {
             return Ok(recent);
         }
-        let mut span: Option<(DateTime<Utc>, DateTime<Utc>)> = None;
-        let aliases = card_aliases(&self.access, space.identity.id, id).await?;
-        for card in once(id).chain(aliases) {
-            let part = || Cond::all().add(C::CardId.eq(card));
-            let Some(first) = self
-                .first_change(space, part(), Scan::History, true)
-                .await?
-            else {
-                continue;
-            };
-            let last = self
-                .first_change(space, part(), Scan::History, false)
-                .await?
-                .unwrap_or(first);
-            span = Some(span.map_or((first, last), |(lo, hi)| (min(lo, first), max(hi, last))));
-        }
-        Ok(span.map(|(first, last)| CardWindow {
+        use card::Column as D;
+        let Some((lo, hi)) = live_cards(self.access.tenant)
+            .filter(D::SpaceId.eq(space.identity.id))
+            .filter(D::Id.eq(id))
+            .select_only()
+            .columns([D::FirstAt, D::LastAt])
+            .into_tuple::<(DateTimeWithTimeZone, DateTimeWithTimeZone)>()
+            .one(self.access.tx)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let changes = readable_changes(self.access.tenant, None, self.filters, from_ref(space))
+            .filter(C::SpaceId.eq(space.identity.id))
+            .filter(C::EventTime.between(lo, hi))
+            .filter(resolved_card().eq(id));
+        let Some(first) = first_permitted_change(&self.access, changes.clone(), Order::Asc).await?
+        else {
+            return Ok(None);
+        };
+        let last = first_permitted_change(&self.access, changes, Order::Desc)
+            .await?
+            .unwrap_or(first);
+        Ok(Some(CardWindow {
             first,
             last,
             unseen: false,
@@ -710,15 +688,10 @@ impl Reader<'_> {
         let single = self.filters.space.is_some();
         for space in self.spaces {
             let mut counts = empty_counts();
-            self.scan(
-                space,
-                (None, Cond::all(), Scan::Unseen),
-                (false, false),
-                |row| {
-                    *counts.entry(row.kind).or_default() += 1;
-                    true
-                },
-            )
+            self.scan(space, (None, Cond::all(), Scan::Unseen), false, |row| {
+                *counts.entry(row.kind).or_default() += 1;
+                true
+            })
             .await?;
             let count = counts.values().sum();
             if single || count > 0 {
@@ -759,16 +732,13 @@ impl Reader<'_> {
     async fn current_goals(&self) -> Result<Option<Uuid>, FeedError> {
         let mut latest = None;
         for space in self.spaces {
-            if let Some(joined_at) = space.joined_at {
-                if self
-                    .first_change(space, Cond::all(), Scan::SinceJoin, false)
-                    .await?
-                    .is_some()
-                {
-                    return Ok(None);
-                }
-                latest = max(latest, Some((joined_at, space.identity.id)));
+            let Some(joined_at) = space.joined_at else {
+                continue;
+            };
+            if has_peer_change(&self.access, space, self.filters, (self.person, joined_at)).await? {
+                return Ok(None);
             }
+            latest = max(latest, Some((joined_at, space.identity.id)));
         }
         Ok(latest.map(|(_, id)| id))
     }
@@ -813,11 +783,7 @@ impl Reader<'_> {
                 else {
                     continue;
                 };
-                if self
-                    .first_change(&space, Cond::all(), Scan::Unseen, false)
-                    .await?
-                    .is_none()
-                {
+                if !self.has_unseen_change(&space).await? {
                     continue;
                 }
                 if ids.is_empty() && items.len() == page.limit {
@@ -853,15 +819,10 @@ impl Reader<'_> {
             .add(C::ObjectKind.eq("task").and(task_key().is_in(tasks)));
         let mut counts = Counts::new();
         for space in self.spaces {
-            self.scan(
-                space,
-                (None, filter.clone(), Scan::Unseen),
-                (false, false),
-                |row| {
-                    *counts.entry(row.public_id()).or_default() += 1;
-                    true
-                },
-            )
+            self.scan(space, (None, filter.clone(), Scan::Unseen), false, |row| {
+                *counts.entry(row.public_id()).or_default() += 1;
+                true
+            })
             .await?;
         }
         Ok(SeenState::Halos {
@@ -898,7 +859,7 @@ impl Reader<'_> {
         self.scan(
             space,
             (None, Cond::all().add(C::TaskId.eq(task_id)), Scan::Unseen),
-            (false, false),
+            false,
             |row| {
                 if objects.len() < 1_000 {
                     objects.insert(row.public_id());
