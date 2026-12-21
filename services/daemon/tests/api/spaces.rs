@@ -262,7 +262,7 @@ async fn create_space_fails_when_name_is_empty() {
 }
 
 #[tokio::test]
-async fn list_spaces_returns_only_spaces_caller_is_in() {
+async fn list_spaces_pages_members_by_name_without_private_outsiders() {
     let path = namespace_path("/spaces");
     let server = two_people().await;
     let alice = server.tokens().await;
@@ -271,7 +271,7 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
         list_page(&server, &alice, &path, &[]).await,
         json!({"items": [], "next_cursor": null})
     );
-    create_space(&server, &bob, "Bob only").await;
+    create_with_visibility(&server, &bob, "Bob only", "private").await;
     let (mut expected, filtered_expected) = seed_alice_spaces(&server, &alice).await;
     let agent = server.authorize_agent("Research agent").await;
     for space in &mut expected {
@@ -335,7 +335,7 @@ async fn seed_alice_spaces(server: &Server, alice: &Value) -> (Vec<Value>, Vec<V
 }
 
 async fn assert_bob_and_limits(server: &Server, path: &str, alice: &Value, bob: &Value) {
-    let bob_spaces = list_page(server, bob, path, &[]).await;
+    let bob_spaces = list_page(server, bob, path, &[("visibility", "private")]).await;
     assert_eq!(bob_spaces["items"].as_array().unwrap().len(), 1);
     assert_eq!(bob_spaces["items"][0]["slug"], "bob-only");
     assert_eq!(bob_spaces["items"][0]["caller_person"], "bob");

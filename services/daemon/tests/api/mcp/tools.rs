@@ -71,10 +71,10 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     join_agent_in_space(&server, &person, &agent, "second", "Research agent").await;
     join_agent_in_space(&server, &person, &agent, "third", "Research agent").await;
     let mut rows = Vec::new();
-    let mut arguments = json!({"limit":1});
+    let mut arguments = json!({"limit":1, "visibility":"open"});
     loop {
         let page = call(&server, &agent, "list_spaces", arguments.clone()).await;
-        let mut query = vec![("limit", "1")];
+        let mut query = vec![("limit", "1"), ("visibility", "open")];
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
