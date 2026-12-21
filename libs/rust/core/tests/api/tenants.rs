@@ -27,7 +27,7 @@ use lorebay_core::{
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
-use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Query, Table};
+use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, Query, Table};
 use sea_orm::{
     ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DbBackend, TransactionTrait,
 };
@@ -3089,25 +3089,18 @@ async fn check_refused_private_writes(
     custom: &LibraryState,
     duplicate: SpaceChanges,
 ) -> anyhow::Result<()> {
-    use lorebay_core::{count_private_spaces, head_position};
+    use lorebay_core::count_private_spaces;
     let (state, owner) = (&fixture.state, &fixture.person);
     let tenant = Uuid::parse_str(&owner.tenant_id)?;
-    let cursor = head_position(&fixture.database).await?;
+    let event_count = persisted_event_count(&fixture.database).await?;
     let before = read_space(state, owner, SPACE).await?;
-    let create = create_space_as_owner(
-        custom,
-        owner,
-        NewSpace::new("Another private space".into(), None)?
-            .with_visibility(SpaceVisibility::Private),
-    )
-    .await
-    .err()
-    .context("expected a refusal")?;
-    let change = change_access(custom, owner, SPACE, duplicate)
-        .await
-        .err()
-        .context("expected a refusal")?;
-    for error in [create, change] {
+    let private = NewSpace::new("Another private space".into(), None)?
+        .with_visibility(SpaceVisibility::Private);
+    for result in [
+        create_space_as_owner(custom, owner, private).await,
+        change_access(custom, owner, SPACE, duplicate).await,
+    ] {
+        let error = result.err().context("expected a refusal")?;
         assert_eq!(error.code(), "space.capacity");
         assert_eq!(
             error.to_string(),
@@ -3115,8 +3108,9 @@ async fn check_refused_private_writes(
         );
     }
     assert_eq!(count_private_spaces(&fixture.database, tenant).await?, 1);
+    let other_tenant = Uuid::parse_str(FIRST_TENANT_ID)?;
     assert_eq!(
-        count_private_spaces(&fixture.database, Uuid::parse_str(FIRST_TENANT_ID)?).await?,
+        count_private_spaces(&fixture.database, other_tenant).await?,
         0
     );
     let after = read_space(state, owner, SPACE).await?;
@@ -3127,8 +3121,17 @@ async fn check_refused_private_writes(
             .await
             .is_err()
     );
-    assert_eq!(head_position(&fixture.database).await?, cursor);
+    assert_eq!(persisted_event_count(&fixture.database).await?, event_count);
     Ok(())
+}
+
+async fn persisted_event_count(connection: &impl ConnectionTrait) -> anyhow::Result<i64> {
+    let count = Query::select()
+        .expr(Func::count(Expr::col(Alias::new("id"))))
+        .from(Alias::new("event"))
+        .to_owned();
+    let row = connection.query_one(&count).await?;
+    Ok(row.context("expected event count")?.try_get_by_index(0)?)
 }
 
 #[tokio::test]
@@ -3352,7 +3355,7 @@ async fn archive_space_cannot_switch_targets_or_restore_without_allowance() {
 }
 
 async fn check_archive_allowance(fixture: &Fixture) -> anyhow::Result<()> {
-    use lorebay_core::{archive_space, head_position};
+    use lorebay_core::archive_space;
     fixture.space().await;
     let (state, owner) = (&fixture.state, &fixture.person);
     let first = read_space(state, owner, SPACE).await?;
@@ -3375,11 +3378,7 @@ async fn check_archive_allowance(fixture: &Fixture) -> anyhow::Result<()> {
         })),
         ..Gates::default()
     });
-    wait_for_events(&fixture.database, 1, |event| {
-        event.operation == "ChangeSpace"
-    })
-    .await?;
-    let cursor = head_position(&fixture.database).await?;
+    let event_count = persisted_event_count(&fixture.database).await?;
     assert_eq!(
         archive_space(&custom, owner, SPACE, true)
             .await
@@ -3392,12 +3391,12 @@ async fn check_archive_allowance(fixture: &Fixture) -> anyhow::Result<()> {
     for id in [&first.id, &second.id] {
         assert_eq!(read_space(state, owner, id).await?.state, "active");
     }
-    assert_eq!(head_position(&fixture.database).await?, cursor);
+    assert_eq!(persisted_event_count(&fixture.database).await?, event_count);
     check_restore_allowance(fixture, &custom).await
 }
 
 async fn check_restore_allowance(fixture: &Fixture, custom: &LibraryState) -> anyhow::Result<()> {
-    use lorebay_core::{archive_space, head_position, restore_space};
+    use lorebay_core::{archive_space, restore_space};
     let (state, owner) = (&fixture.state, &fixture.person);
     let admin = org_member(state, &Default::default(), owner, "operator", &[SPACE])
         .await
@@ -3413,8 +3412,7 @@ async fn check_restore_allowance(fixture: &Fixture, custom: &LibraryState) -> an
         "access.role_not_allowed"
     );
     archive_space(state, owner, SPACE, true).await?;
-    wait_for_events(&fixture.database, 1, |event| event.kind == "space.archived").await?;
-    let cursor = head_position(&fixture.database).await?;
+    let event_count = persisted_event_count(&fixture.database).await?;
     assert_eq!(
         restore_space(state, &admin, SPACE)
             .await
@@ -3429,7 +3427,7 @@ async fn check_restore_allowance(fixture: &Fixture, custom: &LibraryState) -> an
         .context("expected refusal")?;
     assert_eq!(refusal.code(), "space.capacity");
     assert_eq!(read_space(state, owner, SPACE).await?.state, "archived");
-    assert_eq!(head_position(&fixture.database).await?, cursor);
+    assert_eq!(persisted_event_count(&fixture.database).await?, event_count);
     Ok(())
 }
 
