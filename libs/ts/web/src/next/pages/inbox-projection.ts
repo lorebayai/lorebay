@@ -51,6 +51,7 @@ const verbs = {
   decline_task: "Declined",
   approve_knowledge: "Approved",
   decline_knowledge: "Declined",
+  dismiss_knowledge: "Dismissed",
   approve_goal: "Approved",
   confirm_goal: "Confirmed",
   not_yet_goal: "Not yet",
@@ -117,7 +118,9 @@ type KnowledgeProposal = Extract<
   DecisionReview,
   { kind: "knowledge" }
 >["proposals"][number];
-type SettledProposal = KnowledgeProposal & { state: "approved" | "declined" };
+type SettledProposal = KnowledgeProposal & {
+  state: "approved" | "declined" | "dismissed";
+};
 export type SettledProposals = Readonly<
   Record<string, Readonly<Record<string, SettledProposal>>>
 >;
@@ -176,7 +179,8 @@ export function decisionActions(
     const binding = bindingOf(row, decision);
     if (
       decision.operation === "approve_knowledge" ||
-      decision.operation === "decline_knowledge"
+      decision.operation === "decline_knowledge" ||
+      decision.operation === "dismiss_knowledge"
     ) {
       const proposal = decision.bound.proposal;
       if (typeof proposal !== "string") continue;

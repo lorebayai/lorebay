@@ -80,6 +80,16 @@ struct TakeBackContext {
     old_path_free: bool,
 }
 
+impl TakeBackContext {
+    fn removes_entry(&self) -> bool {
+        self.locked.proposal.action == "create"
+            || self
+                .previous
+                .as_ref()
+                .is_some_and(|row| row.kind == "deletion")
+    }
+}
+
 pub async fn not_me_knowledge(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -215,11 +225,8 @@ async fn take_back_context(
     check_take_back_waiter(write, caller, &locked, path).await?;
     let previous = if number > 1 {
         versions
-            .by_pairs(&[(entry.id, number - 1)])
+            .find_by_number(&entry.id.to_string(), number - 1)
             .await?
-            .into_iter()
-            .filter(|row| row.kind == "content" && row.version < number)
-            .max_by_key(|row| row.version)
     } else {
         None
     };
@@ -312,7 +319,7 @@ async fn take_back_preview(
         person_name(write, locked.parent.tenant_id, locked.parent.requested_by).await?
     };
     let mut preview = match path {
-        TakeBackPath::InForce if locked.proposal.action == "create" => {
+        TakeBackPath::InForce if context.removes_entry() => {
             format!("Removes {name} and reopens {asker}'s change")
         }
         TakeBackPath::InForce => format!(
@@ -396,7 +403,7 @@ async fn restore_in_force(
 ) -> Result<(entry::Model, request::Model), PersonRequestError> {
     let locked = &context.locked;
     let before = EntrySnapshot::read(write.transaction(), &locked.entry).await?;
-    let changes = if locked.proposal.action == "create" {
+    let changes = if context.removes_entry() {
         None
     } else {
         Some(restore_changes(context)?)
@@ -409,7 +416,7 @@ async fn restore_in_force(
         context.version.version,
     )
     .await?;
-    if locked.proposal.action == "create" {
+    if context.removes_entry() {
         super::pins::remove_entry_pins(write.transaction(), &entry).await?;
         stale_open_proposals(
             write,

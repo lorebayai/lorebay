@@ -134,6 +134,10 @@ export const targetWrites = {
         (value) => (value.reason === "duplicate") === !!value.duplicate_of,
       ),
   ),
+  dismiss_knowledge: write(
+    proposalPath + "/dismiss",
+    proposal.omit({ hash: true }).strict(),
+  ),
   approve_goal: write(goalPath + "/approve", goal.extend({ version }).strict()),
   confirm_goal: write(
     goalPath + "/confirm",

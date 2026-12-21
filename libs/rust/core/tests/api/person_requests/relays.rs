@@ -2,10 +2,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use lorebay_core::{
-    ActorChannel, Caller, DecisionTarget, Event, LibraryState, NotMeRead, NotMeRequestInput,
-    PersonRequest, PersonRequestRejection, PersonRequestTarget, Position, RelaySignIn, RelayVendor,
-    SpaceRole, not_me_request, read_events, read_not_me_states, read_person_request,
-    reject_person_request, withdraw_person_request,
+    ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeTarget,
+    KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead, NotMeRequestInput,
+    PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestRejection,
+    PersonRequestSource, PersonRequestTarget, Position, RelaySignIn, RelayVendor, SpaceRole,
+    VersionedKnowledgeTarget, delete_knowledge_entry, not_me_knowledge, not_me_request,
+    read_events, read_not_me_states, read_person_request, reject_person_request,
+    submit_person_request, withdraw_person_request,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -803,4 +806,117 @@ async fn reversing_approval(
         .await
         .unwrap();
     take_back_approval(state, &fixture.person, entry, 1).await
+}
+
+#[tokio::test]
+async fn not_me_knowledge_removes_relayed_restore_of_deleted_entry() {
+    with_sqlite(async |fixture, _| take_back_restored_entry(fixture).await).await;
+    with_postgres(take_back_restored_entry).await;
+}
+
+async fn relayed_restore(fixture: &Fixture, state: &LibraryState, agent: &Caller) -> PersonRequest {
+    let pending = super::submit(state, &fixture.person, "Restored guide")
+        .await
+        .unwrap()
+        .person_request;
+    let pending = relay_approval(state, &fixture.person, &pending, 0).await;
+    let entry = &pending.details.proposals[0].target.id;
+    state
+        .run_write(async |write| {
+            delete_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(
+                    KnowledgeTarget::from_reference(entry.clone()).unwrap(),
+                    1,
+                )
+                .unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let pending = state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.person,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(
+                        KnowledgeTarget::from_reference(entry.clone()).unwrap(),
+                        2,
+                    )
+                    .unwrap(),
+                    changes: KnowledgeChanges::new(
+                        None,
+                        lorebay_core::DisplayNameChange::Keep,
+                        Some("Summary".into()),
+                        Some("Proposed".into()),
+                        None,
+                    )
+                    .unwrap(),
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request;
+    relay_approval(state, agent, &pending, 0).await
+}
+
+async fn take_back_restored_entry(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = relayed_restore(fixture, &state, &agent).await;
+    let entry = &pending.details.proposals[0].target.id;
+    let input = NotMeKnowledgeInput {
+        version: 3,
+        confirm: false,
+        quote: None,
+    };
+    let preview = state
+        .run_write(async |write| {
+            not_me_knowledge(
+                write,
+                &fixture.person,
+                SPACE,
+                KnowledgeTarget::from_reference(entry.clone()).unwrap(),
+                input,
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&preview, PersonRequestError::ConfirmRequired { preview }
+        if preview == "Removes Restored guide and reopens alice's change"),
+        "{preview:?}"
+    );
+    let taken_back = take_back_approval(&state, &fixture.person, entry, 3).await;
+    assert_eq!(taken_back.entry.version, Some(4));
+    assert_eq!(taken_back.entry.kind, Some(KnowledgeVersionKind::Deletion));
+    assert_eq!(taken_back.request.details.status.as_str(), "pending");
+    assert_eq!(
+        taken_back.request.details.waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    assert_eq!(
+        taken_back.request.details.proposals[0].status.as_str(),
+        "pending"
+    );
+    let current = lorebay_core::read_knowledge_entry(
+        &state,
+        &fixture.person,
+        SPACE,
+        KnowledgeTarget::from_reference(entry.clone()).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(current.kind, Some(KnowledgeVersionKind::Deletion));
+    assert_eq!(current.version, Some(4));
+    let reopened = relay_approval(&state, &fixture.person, &taken_back.request, 0).await;
+    assert_eq!(reopened.details.status.as_str(), "resolved");
 }

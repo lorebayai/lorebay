@@ -17,18 +17,20 @@ export function hasReview(
         review.task.result.version === decision.bound.version
       );
     case "approve_knowledge":
-    case "decline_knowledge": {
+    case "decline_knowledge":
+    case "dismiss_knowledge": {
       const proposal =
         review?.kind === "knowledge" &&
         review.proposals.find(
           ({ id, change }) =>
             id === decision.bound.proposal &&
-            change.hash === decision.bound.hash,
+            (decision.operation === "dismiss_knowledge" ||
+              change.hash === decision.bound.hash),
         );
       return Boolean(
         proposal &&
         proposal.state === "open" &&
-        (decision.operation === "decline_knowledge" ||
+        (decision.operation !== "approve_knowledge" ||
           (proposal.complete &&
             !proposal.rule_change &&
             !proposal.out_of_date)),

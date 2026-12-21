@@ -34,6 +34,7 @@ import { collectPages, mergeEntry, projectEntry } from "./knowledge";
 export interface ProposalChangeBinding {
   proposalUuid: string;
   hash: string;
+  dismissal: "decline" | "dismiss";
   requestId: string;
   entryPath: string;
 }
@@ -68,7 +69,7 @@ const canApproveProposal = (p: KnowledgeProposalItem) =>
   hasOp(p.decisions, "approve_knowledge");
 
 const canDeclineProposal = (p: KnowledgeProposalItem) =>
-  hasOp(p.decisions, "decline_knowledge");
+  hasOp(p.decisions, "decline_knowledge", "dismiss_knowledge");
 
 const canApproveRequest = (req: SpaceRequest) =>
   hasOp(req.decisions, "approve_knowledge") ||
@@ -410,7 +411,7 @@ export async function readKnowledgeReviewData({
     const { age, hours } = ageAndHours(req.created_at, nowMs);
     const canApprove = canApproveRequest(req);
     const canDeclineOwn =
-      hasOp(req.decisions, "decline_knowledge") ||
+      hasOp(req.decisions, "decline_knowledge", "dismiss_knowledge") ||
       req.proposals.some(canDeclineProposal);
     const allDecided = req.proposals.every(
       (p) => p.status !== "pending" && p.status !== "stale",
@@ -424,11 +425,13 @@ export async function readKnowledgeReviewData({
       : undefined;
     const condition: ReviewProposal["condition"] = withdrawn
       ? "decided"
-      : !allDecided && !canApprove
-        ? canDeclineOwn
-          ? "own-party"
-          : "viewer"
-        : undefined;
+      : req.proposals.some((p) => hasOp(p.decisions, "dismiss_knowledge"))
+        ? "reversing"
+        : !allDecided && !canApprove
+          ? canDeclineOwn
+            ? "own-party"
+            : "viewer"
+          : undefined;
     const first = req.proposals[0];
     const changes: ReviewChange[] = req.proposals.map((item) => {
       const baseEntry = baseEntries.get(baseKeyOf(item));
@@ -465,6 +468,9 @@ export async function readKnowledgeReviewData({
       bindings[item.id] = {
         proposalUuid: item.id,
         hash: item.hash,
+        dismissal: hasOp(item.decisions, "dismiss_knowledge")
+          ? "dismiss"
+          : "decline",
         requestId: requestKey,
         entryPath: item.target.path || (item.new_path ?? ""),
       };

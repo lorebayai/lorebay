@@ -874,7 +874,8 @@ export function InboxClient({
         if (
           intent.kind === "decision" &&
           (intent.operation === "approve_knowledge" ||
-            intent.operation === "decline_knowledge")
+            intent.operation === "decline_knowledge" ||
+            intent.operation === "dismiss_knowledge")
         )
           void refresh(latest.current.filters);
         return false;
@@ -1173,10 +1174,15 @@ export function InboxClient({
         const terminal = { outcome: { ...outcome, message: value.detail } };
         if (
           intent.operation === "approve_knowledge" ||
-          intent.operation === "decline_knowledge"
+          intent.operation === "decline_knowledge" ||
+          intent.operation === "dismiss_knowledge"
         ) {
           const state =
-            intent.operation === "approve_knowledge" ? "approved" : "declined";
+            intent.operation === "approve_knowledge"
+              ? "approved"
+              : intent.operation === "dismiss_knowledge"
+                ? "dismissed"
+                : "declined";
           const review =
             focusedRequest?.row.id === subject.id &&
             focusedRequest.review &&
@@ -1187,7 +1193,9 @@ export function InboxClient({
             review?.kind === "knowledge"
               ? review.proposals.find(
                   ({ id, change }) =>
-                    id === binding.targetId && change.hash === binding.version,
+                    id === binding.targetId &&
+                    (intent.operation === "dismiss_knowledge" ||
+                      change.hash === binding.version),
                 )
               : undefined;
           if (proposal)
