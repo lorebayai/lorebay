@@ -1,5 +1,6 @@
 use chrono::NaiveDate;
 use clap::ArgMatches;
+use lorebay_types::is_reserved;
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -75,6 +76,7 @@ pub(super) async fn read(space: &Space, goal: &str, version: Option<i64>) -> Res
 const GOALS: &str = "goals";
 const MEMBERS: &str = "members";
 const TITLE_LIMIT: usize = 200;
+const USERNAME_MAX_BYTES: usize = 63;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -217,6 +219,15 @@ async fn list_query(
     space: Option<&Space>,
     filters: GoalFilters,
 ) -> Result<Vec<(&'static str, String)>> {
+    if space.is_none()
+        && let Some(owner) = filters.owner.as_deref()
+        && Uuid::parse_str(owner).is_err()
+        && !valid_username(owner)
+    {
+        return Err(usage(
+            "Use an owner username or ID. Add --space to resolve a display name.",
+        ));
+    }
     let mut query = Vec::new();
     for (name, value) in [
         ("view", filters.view),
@@ -236,6 +247,15 @@ async fn list_query(
         }
     }
     Ok(query)
+}
+
+fn valid_username(value: &str) -> bool {
+    let edge = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    value.len() <= USERNAME_MAX_BYTES
+        && value.bytes().next().is_some_and(edge)
+        && value.bytes().next_back().is_some_and(edge)
+        && value.bytes().all(|byte| edge(byte) || byte == b'-')
+        && !is_reserved(value)
 }
 
 async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Outcome> {

@@ -174,7 +174,10 @@ pub(crate) struct GoalFilters {
     pub state: Option<String>,
     #[arg(long, help = "Filter by health")]
     pub health: Option<String>,
-    #[arg(long, help = "Owner username, ID or unique display name")]
+    #[arg(
+        long,
+        help = "Owner username or ID; a unique display name requires --space"
+    )]
     pub owner: Option<String>,
     #[arg(long, help = "Pursuing agent")]
     pub pursuer: Option<String>,

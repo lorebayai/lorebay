@@ -120,6 +120,40 @@ async fn get(server: &Server, path: &str) -> Value {
 }
 
 #[tokio::test]
+async fn goal_list_refuses_display_name_without_space() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    for owner in ["Alice Smith", "alice_smith", "-alice", "alice-", ""] {
+        let output = server
+            .run(&["goal", "list", &format!("--owner={owner}"), "--json"])
+            .await;
+        assert_json_error(&output, 2, "cli.usage");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Add --space"));
+    }
+    let goal = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    for owner in [&server.username, goal["owner"]["id"].as_str().unwrap()] {
+        let output = server
+            .run(&["goal", "list", "--owner", owner, "--json"])
+            .await;
+        assert_success(&output);
+        assert_eq!(list_items(&output)[0]["id"], goal["id"]);
+    }
+    let output = server
+        .run(&[
+            "goal",
+            "list",
+            "--space",
+            &space,
+            "--owner",
+            &server.username.to_uppercase(),
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert_eq!(list_items(&output)[0]["id"], goal["id"]);
+}
+
+#[tokio::test]
 async fn goal_set_binds_deciders_targets_and_gates_to_their_flags() {
     let (server, space) = knowledge_context().await;
     let mut member = vec!["member", "add", SECOND_USERNAME, "--role", "contributor"];
