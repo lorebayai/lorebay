@@ -1,4 +1,5 @@
 use std::io::{Cursor, Read};
+use std::slice::from_ref;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{Method, RequestBuilder, StatusCode};
@@ -10,17 +11,20 @@ use uuid::Uuid;
 use zip::ZipArchive;
 
 use super::agent_files::helpers::{complete, registration};
+use super::comments::add;
 use super::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
     create_password_session_ok, create_space, done_result, list_page, login, namespace_path,
     namespace_space_path, password_session, request,
 };
 use super::idempotency::send as send_keyed;
+use super::knowledge::helpers::{by_key, change};
 use super::tasks::helpers::{SPACE, append, create, space_member};
 
 const KNOWLEDGE: &str = "# Release notes\n\nRecord the verified choices.\n";
 const CONTEXT: &str = "Only in my context";
 const PROPOSAL: &str = "Only in the proposal";
+const REMOVED_COMMENT_TEXT: &str = "The previous estimate was obsolete.";
 const PART: usize = 8 * 1024 * 1024;
 
 #[tokio::test]
@@ -337,6 +341,7 @@ fn assert_zip(
     assert_eq!(manifest["scope"], "space");
     let space = &manifest["spaces"][0];
     assert_eq!(space["slug"], SPACE);
+    assert!(space.get("comments").is_none());
     assert!(
         ["state", "archived_by", "archived_at"]
             .iter()
@@ -699,4 +704,257 @@ async fn record(
     let value = response.json::<Value>().await.unwrap();
     assert_eq!(received, status, "{value}");
     value
+}
+
+#[tokio::test]
+async fn create_export_includes_record_comments() {
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["identity"]["fresh_sign_in_for"] = json!("15m");
+            config["release"]["comments"] = json!(true);
+        },
+    )
+    .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    create_space(&server, &owner, "Quiet").await;
+    space_member(&server, &owner, Method::POST, "admin").await;
+    let agent = authorize_for(&server, &owner, "Research agent").await;
+    let (knowledge, task, file) = seed_export(&server, &owner, &agent, b"Release report").await;
+    let history = seed_comment_history(&server, &owner, &knowledge).await;
+    let space = namespace_space_path(SPACE);
+    let task_path = format!("{space}/tasks/{}/comments", task["key"].as_str().unwrap());
+    let (result_comments, removed_mention) =
+        seed_result_comments(&server, &owner, &task_path).await;
+    let file_path = format!("{space}/files/{}/comments", file["key"].as_str().unwrap());
+    let file_comment = add(
+        &server,
+        &owner,
+        &file_path,
+        json!({"body":"The original report."}),
+    )
+    .await;
+    seed_excluded_comments(&server, &owner, &agent).await;
+
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let expected = [
+        ("entries", history.as_slice()),
+        ("tasks", result_comments.as_slice()),
+        ("files", from_ref(&file_comment)),
+    ];
+    for (body, prefix) in [(json!({"space":SPACE}), ""), (json!({"org":true}), "team/")] {
+        let path = start_keyed_export(&server, &browser, body).await;
+        ready_export(&server, &owner, &path).await;
+        let bytes = browser_request(&server, &browser, Method::GET, &format!("{path}/content"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_export_comments(&bytes, prefix, &expected, &removed_mention);
+    }
+    server.stop().await;
+}
+
+async fn seed_result_comments(server: &Server, owner: &Value, path: &str) -> ([Value; 3], String) {
+    let starter = add(server, owner, path, json!({"body":"Review the result."})).await;
+    let bob = login(server, "bob").await;
+    let original = add(
+        server,
+        &bob,
+        path,
+        json!({"body":format!("@alice {REMOVED_COMMENT_TEXT}"),"reply_to":starter["number"]}),
+    )
+    .await;
+    let reply = add(
+        server,
+        owner,
+        path,
+        json!({"body":"Verified.","reply_to":original["number"]}),
+    )
+    .await;
+    let removed = record(
+        server,
+        owner,
+        (
+            Method::DELETE,
+            &format!("{path}/{}/text", original["number"]),
+        ),
+        json!({"confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+    let mention = original["mentions"][0]["id"].as_str().unwrap();
+    (
+        [starter, removed["comment"].clone(), reply],
+        format!("@{{person:{mention}}}"),
+    )
+}
+
+async fn seed_comment_history(server: &Server, owner: &Value, knowledge: &Value) -> [Value; 2] {
+    let record_path = by_key(knowledge["key"].as_str().unwrap());
+    let path = format!("{record_path}/comments");
+    let starter = add(server, owner, &path, json!({"body":"Start the review."})).await;
+    change(
+        server,
+        owner,
+        &record_path,
+        json!({"content":"Revised release notes."}),
+    )
+    .await;
+    let latest = add(server, owner, &path, json!({"body":"Version two."})).await;
+    let historical = add(
+        server,
+        owner,
+        &path,
+        json!({"body":"@bob Version one.","version":1,"reply_to":starter["number"]}),
+    )
+    .await;
+    record(
+        server,
+        owner,
+        (Method::DELETE, &format!("{path}/{}", starter["number"])),
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(historical["thread"], starter["number"]);
+    assert_eq!(historical["version"]["number"], 1);
+    assert_eq!(latest["version"]["number"], 2);
+    assert_eq!(
+        historical["body"],
+        format!(
+            "@{{person:{}}} Version one.",
+            historical["mentions"][0]["id"].as_str().unwrap()
+        )
+    );
+    [historical, latest]
+}
+
+async fn seed_excluded_comments(server: &Server, owner: &Value, agent: &Value) {
+    let space = namespace_space_path(SPACE);
+    let task = create(server, agent, SPACE, "Review the source").await;
+    let link = record(
+        server,
+        agent,
+        (
+            Method::POST,
+            &format!("{space}/tasks/{}/link", task["key"].as_str().unwrap()),
+        ),
+        json!({"address":"https://example.com/report"}),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = format!("{space}/files/{}/comments", link["key"].as_str().unwrap());
+    add(
+        server,
+        owner,
+        &path,
+        json!({"body":"Only on the linked file."}),
+    )
+    .await;
+
+    let proposal = record(server, owner, (Method::POST, &format!("{space}/knowledge/propose")),
+        json!({"proposals":[{"action":"create","path":"draft.md","summary":"Draft","content":"Draft notes."}]}),
+        StatusCode::CREATED).await;
+    let id = proposal["requests"][0]["proposals"][0]["id"]
+        .as_str()
+        .unwrap();
+    let path = format!("{space}/knowledge/proposals/{id}/comments");
+    add(
+        server,
+        owner,
+        &path,
+        json!({"body":"Only on the proposal."}),
+    )
+    .await;
+}
+
+fn assert_export_comments(
+    bytes: &[u8],
+    prefix: &str,
+    expected: &[(&str, &[Value])],
+    removed_mention: &str,
+) {
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    assert_removed_comment_text_excluded(&mut zip, removed_mention);
+    let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
+    let spaces = manifest["spaces"].as_array().unwrap();
+    let space = spaces.iter().find(|space| space["slug"] == SPACE).unwrap();
+    if !prefix.is_empty() {
+        let quiet = spaces
+            .iter()
+            .find(|space| space["slug"] == "quiet")
+            .unwrap();
+        assert!(quiet.get("comments").is_none());
+    }
+    assert_eq!(
+        zip.file_names()
+            .map(Result::unwrap)
+            .filter(|path| path.contains("comments/"))
+            .count(),
+        expected.len()
+    );
+    let index = space["comments"].as_array().unwrap();
+    assert_eq!(index.len(), expected.len());
+    for &(section, comments) in expected {
+        let kind = &comments[0]["record"]["kind"];
+        let item = index.iter().find(|item| item["kind"] == *kind).unwrap();
+        let key = item["key"].as_str().unwrap();
+        let path = format!("{prefix}comments/{key}.json");
+        let exported = space[section]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["key"] == key)
+            .unwrap();
+        assert_eq!(
+            *item,
+            json!({"id":exported["id"],"kind":kind,"key":key,"path":path,"count":comments.len()})
+        );
+        let mut record = comments[0]["record"].clone();
+        record["key"] = json!(key);
+        let comments: Vec<_> = comments
+            .iter()
+            .cloned()
+            .map(|mut comment| {
+                comment.as_object_mut().unwrap().remove("mentions");
+                for field in ["removed_by", "removed_at"] {
+                    if comment[field] == Value::Null {
+                        comment.as_object_mut().unwrap().remove(field);
+                    }
+                }
+                comment["version"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("is_latest");
+                comment["record"] = record.clone();
+                comment
+            })
+            .collect();
+        let document: Value = serde_json::from_slice(&entry(&mut zip, &path)).unwrap();
+        assert_eq!(document, json!({"record":record,"comments":comments}));
+    }
+}
+
+fn assert_removed_comment_text_excluded(zip: &mut ZipArchive<Cursor<&[u8]>>, mention: &str) {
+    for index in 0..zip.len() {
+        let mut file = zip.by_index(index).unwrap();
+        let mut data = Vec::new();
+        file.read_to_end(&mut data).unwrap();
+        let name = file.name().unwrap();
+        for removed in [REMOVED_COMMENT_TEXT, mention] {
+            assert!(
+                !name.contains(removed)
+                    && !data
+                        .windows(removed.len())
+                        .any(|window| window == removed.as_bytes()),
+                "Removed text must stay out of the archive"
+            );
+        }
+    }
 }

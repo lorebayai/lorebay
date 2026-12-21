@@ -32,7 +32,9 @@ use crate::{
 };
 
 pub(super) struct ExportTask {
+    pub db_id: Uuid,
     pub id: Uuid,
+    pub result_ids: Vec<Uuid>,
     pub task: Task,
     pub checkpoints: Vec<Checkpoint>,
     pub results: Vec<TaskResultVersion>,
@@ -281,8 +283,25 @@ impl TaskResults {
             open_result: open_result.as_ref(),
             last_accepted,
         };
-        let results = rows
-            .into_iter()
+        let result_ids = rows.iter().map(|row| row.id).collect();
+        let results = self.project_versions(&row, rows, &version_context)?;
+        Ok(ExportTask {
+            db_id: row.id,
+            id,
+            result_ids,
+            task,
+            checkpoints,
+            results,
+        })
+    }
+
+    fn project_versions(
+        &mut self,
+        task: &task::Model,
+        rows: Vec<result::Model>,
+        context: &ResultVersionContext<'_>,
+    ) -> Result<Vec<TaskResultVersion>> {
+        rows.into_iter()
             .map(|result_row| {
                 let hydrated = self
                     .hydrated
@@ -290,20 +309,10 @@ impl TaskResults {
                     .context("Missing hydrated task result")?;
                 let verdicts = self.verdicts.remove(&result_row.id).unwrap_or_default();
                 Ok(result_version(
-                    &row,
-                    result_row,
-                    hydrated,
-                    verdicts,
-                    &version_context,
+                    task, result_row, hydrated, verdicts, context,
                 )?)
             })
-            .collect::<Result<_>>()?;
-        Ok(ExportTask {
-            id,
-            task,
-            checkpoints,
-            results,
-        })
+            .collect()
     }
 
     fn apply_review(
