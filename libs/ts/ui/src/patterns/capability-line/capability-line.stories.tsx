@@ -53,9 +53,6 @@ export const Dark: Story = {
 };
 
 export const RightToLeft: Story = {
-  render: (args) => (
-    <div dir="rtl">
-      <CapabilityLine {...args} />
-    </div>
-  ),
+  globals: { direction: "rtl" },
+  render: (args) => <CapabilityLine {...args} />,
 };

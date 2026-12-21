@@ -20,7 +20,7 @@ const meta = {
   title: "Patterns/SettingsLayout",
   component: SettingsLayout,
   parameters: { layout: "fullscreen" },
-  tags: ["autodocs"],
+  tags: ["autodocs", "rtl"],
 } satisfies Meta<typeof SettingsLayout>;
 
 export default meta;

@@ -17,11 +17,17 @@ tasks:
   lint:
     toolchains: ["javascript", "node", "typescript"]
     deps: ["@lorebay/ui:tokens"]
-    inputs: ["@group(web)"]
+    inputs:
+      - "@group(web)"
+      - project: "^"
+        filter: ["src/**/*", "package.json", ".storybook/**/*"]
   typecheck:
     toolchains: ["javascript", "node", "typescript"]
     deps: ["@lorebay/ui:tokens"]
-    inputs: ["@group(web)"]
+    inputs:
+      - "@group(web)"
+      - project: "^"
+        filter: ["src/**/*", "package.json", ".storybook/**/*"]
   stylelint:
     toolchains: ["javascript", "node", "typescript"]
     command: 'stylelint --allow-empty-input "src/**/*.css"'
@@ -42,7 +48,7 @@ tasks:
       - "@group(typescript)"
       - "@group(web)"
       - project: "^"
-        filter: ["src/**/*", "package.json"]
+        filter: ["src/**/*", "package.json", ".storybook/**/*"]
   build-storybook:
     toolchains: ["javascript", "node", "typescript"]
     command: "storybook build"
@@ -53,6 +59,6 @@ tasks:
       - "@group(typescript)"
       - "@group(web)"
       - project: "^"
-        filter: ["src/**/*", "package.json"]
+        filter: ["src/**/*", "package.json", ".storybook/**/*"]
     outputs:
       - "storybook-static"

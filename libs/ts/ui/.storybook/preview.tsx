@@ -1,5 +1,6 @@
 "use client";
 
+import { directionGlobalType, withDirection } from "./direction";
 import type { Preview } from "@storybook/react-vite";
 import { useEffect, type ReactNode } from "react";
 import "../src/styles/styles.css";
@@ -32,6 +33,7 @@ function FoundationGlobals({
 
 const preview = {
   globalTypes: {
+    direction: directionGlobalType,
     theme: {
       description: "Color theme",
       toolbar: {
@@ -56,7 +58,7 @@ const preview = {
       },
     },
   },
-  initialGlobals: { theme: "system", motion: "system" },
+  initialGlobals: { direction: "ltr", theme: "system", motion: "system" },
   decorators: [
     (Story, context) => (
       <FoundationGlobals
@@ -66,6 +68,7 @@ const preview = {
         <Story />
       </FoundationGlobals>
     ),
+    withDirection,
   ],
   parameters: {
     backgrounds: { disable: true },

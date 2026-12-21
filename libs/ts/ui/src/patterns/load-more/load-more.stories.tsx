@@ -116,9 +116,6 @@ export const Dark: Story = {
 };
 
 export const RightToLeft: Story = {
-  render: (args) => (
-    <div dir="rtl">
-      <EventList {...args} />
-    </div>
-  ),
+  globals: { direction: "rtl" },
+  render: (args) => <EventList {...args} />,
 };

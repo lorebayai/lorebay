@@ -37,7 +37,7 @@ function Example({
 const meta = {
   title: "Patterns/Breadcrumb",
   component: Breadcrumb,
-  tags: ["autodocs"],
+  tags: ["autodocs", "rtl"],
   parameters: { layout: "fullscreen" },
   args: path,
   render: (args) => <Example {...args} />,

@@ -291,5 +291,6 @@ const withoutScript = (
 );
 export const WithoutScript: Story = { render: () => withoutScript };
 export const WithoutScriptRightToLeft: Story = {
-  render: () => <div dir="rtl">{withoutScript}</div>,
+  globals: { direction: "rtl" },
+  render: () => withoutScript,
 };

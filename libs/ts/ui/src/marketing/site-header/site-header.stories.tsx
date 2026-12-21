@@ -1,60 +1,7 @@
-import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
-import { useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
+import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button } from "../../primitives/button";
 import { Section, SectionHeading } from "../section";
 import { SiteHeader, SiteHeaderLink } from "./site-header";
-
-const rootDirectionListeners = new Set<() => void>();
-
-function notifyRootDirection() {
-  for (const listener of rootDirectionListeners) {
-    listener();
-  }
-}
-
-function subscribeRootDirection(listener: () => void) {
-  rootDirectionListeners.add(listener);
-  return () => {
-    rootDirectionListeners.delete(listener);
-  };
-}
-
-function getRootDirectionReady() {
-  return document.documentElement.getAttribute("dir") === "rtl";
-}
-
-function RightToLeftStory({ children }: { children: ReactNode }) {
-  const ready = useSyncExternalStore(
-    subscribeRootDirection,
-    getRootDirectionReady,
-    () => false,
-  );
-
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    const hadDir = root.hasAttribute("dir");
-    const previousDir = root.getAttribute("dir");
-    root.setAttribute("dir", "rtl");
-    notifyRootDirection();
-
-    return () => {
-      if (hadDir && previousDir !== null) {
-        root.setAttribute("dir", previousDir);
-      } else {
-        root.removeAttribute("dir");
-      }
-      notifyRootDirection();
-    };
-  }, []);
-
-  return ready ? <>{children}</> : null;
-}
-
-const rightToLeft: Decorator = (Story) => (
-  <RightToLeftStory>
-    <Story />
-  </RightToLeftStory>
-);
 
 const meta = {
   title: "Marketing/SiteHeader",
@@ -170,7 +117,7 @@ export const MenuOpenOnPhoneLongContent: Story = {
 
 export const MenuOpenOnPhoneRightToLeft: Story = {
   ...MenuOpenOnPhone,
-  decorators: [rightToLeft],
+  globals: { ...MenuOpenOnPhone.globals, direction: "rtl" },
   parameters: { docs: { story: { inline: false } } },
 };
 
@@ -196,7 +143,7 @@ export const AlignedWithSection: Story = {
 
 export const AlignedWithSectionRightToLeft: Story = {
   ...AlignedWithSection,
-  decorators: [rightToLeft],
+  globals: { ...AlignedWithSection.globals, direction: "rtl" },
   parameters: { docs: { story: { inline: false } } },
 };
 

@@ -3,7 +3,12 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
 
-export type Story = { book: Book; id: string; phone: boolean };
+export type Story = {
+  book: Book;
+  id: string;
+  phone: boolean;
+  rightToLeft: boolean;
+};
 type Book = keyof typeof books;
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
@@ -37,13 +42,17 @@ export function listStories(): Story[] {
       );
     }
     const { entries } = JSON.parse(readFileSync(index, "utf8")) as {
-      entries: Record<string, { id: string; type: string; name: string }>;
+      entries: Record<
+        string,
+        { id: string; type: string; name: string; tags?: string[] }
+      >;
     };
     return Object.values(entries)
       .filter((entry) => entry.type === "story")
       .map((entry) => ({
         book,
         id: entry.id,
+        rightToLeft: (entry.tags ?? []).includes("rtl"),
         // A story renamed for its reviewers, such as "Worst case", keeps "phone" in its export's ID.
         phone:
           /\bphone\b/i.test(entry.name) ||
