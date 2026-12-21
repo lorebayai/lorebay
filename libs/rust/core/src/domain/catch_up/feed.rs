@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice::from_ref;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
@@ -8,13 +9,15 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::feed_query::{FeedSpace, Selection, feed_spaces};
+use super::feed_query::{FeedAccess, FeedSpace, Selection, feed_spaces};
 use super::feed_render::hydrate;
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::space_access::check_caller_namespace;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{member, space_person};
-use crate::{CallTarget, Caller, CallerError, LibraryState, SpaceAccessError, TenantError};
+use crate::{
+    CallTarget, Caller, CallerError, LibraryState, SpaceAccessError, TenantError, people_names,
+};
 
 pub const FEED_SURFACE: lorebay_types::Surface = lorebay_types::Surface("feed");
 pub const ACTIVITY_SURFACE: lorebay_types::Surface = lorebay_types::Surface("activity");
@@ -66,16 +69,15 @@ pub enum FeedError {
     Invalid(&'static str, &'static str),
     #[error("The record could not be found.")]
     NotFound,
-    #[error("Feed is available to people only.")]
-    PersonOnly,
+    #[error("lorebay feed runs only as a person. Ask {0} to run it from their own CLI sign-in.")]
+    PersonOnly(String),
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
     #[error(transparent)]
     Tenant(#[from] TenantError),
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct FeedPage {
     pub namespace: FeedIdentity,
     pub space: Option<FeedIdentity>,
@@ -85,8 +87,7 @@ pub struct FeedPage {
     pub next_before: Option<FeedBefore>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct FeedIdentity {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
@@ -94,8 +95,7 @@ pub struct FeedIdentity {
     pub name: String,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct FeedBefore {
     #[schema(format = DateTime)]
     pub at: String,
@@ -103,8 +103,7 @@ pub struct FeedBefore {
     pub card: Option<Uuid>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct FeedCard {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
@@ -121,20 +120,17 @@ pub struct FeedCard {
     pub lines: Vec<FeedLine>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct FeedAnchor {
     pub kind: String,
-    #[schema(value_type = String, format = "uuid")]
-    pub id: Uuid,
+    pub id: String,
     pub key: Option<String>,
     pub title: String,
     pub state: Option<String>,
     pub short_link: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct FeedLine {
     pub kind: &'static str,
     pub actor: Option<FeedActor>,
@@ -149,8 +145,7 @@ pub struct FeedLine {
     pub folded: Vec<FeedLine>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct FeedActor {
     pub kind: &'static str,
     #[schema(value_type = String, format = "uuid")]
@@ -159,8 +154,7 @@ pub struct FeedActor {
     pub sponsor: Option<FeedPerson>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct FeedPerson {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
@@ -171,8 +165,7 @@ pub struct FeedPerson {
 #[builder(field_defaults(setter(into)))]
 pub struct FeedRecord {
     pub kind: String,
-    #[schema(value_type = String, format = "uuid")]
-    pub id: Uuid,
+    pub id: String,
     pub version: Option<i64>,
     pub key: Option<String>,
     pub path: Option<String>,
@@ -182,7 +175,7 @@ pub struct FeedRecord {
 pub(super) type FeedKey = (i64, Uuid);
 
 pub(super) fn wire_time(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+    time.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 impl FeedFilters {
@@ -207,6 +200,12 @@ impl FeedFilters {
 
 impl FeedPosition {
     fn boundary(&self, binding: &CursorBinding) -> Result<Option<FeedKey>, FeedError> {
+        if self.before.is_none() && self.before_card.is_some() {
+            return Err(FeedError::Invalid(
+                "before_card",
+                "Give a time with the card ID.",
+            ));
+        }
         let invalid = FeedError::Invalid("cursor", "Give a cursor from this Feed selection.");
         if self.cursor.is_some() && self.before.is_some() {
             return Err(FeedError::Invalid(
@@ -219,12 +218,6 @@ impl FeedPosition {
                 SortKey::Integer(ms) => Ok(Some((ms, position.id))),
                 _ => Err(FeedError::Invalid("cursor", "Give a Feed cursor.")),
             };
-        }
-        if self.before.is_none() && self.before_card.is_some() {
-            return Err(FeedError::Invalid(
-                "before_card",
-                "Give a time with the card ID.",
-            ));
         }
         if self
             .before
@@ -253,7 +246,7 @@ pub async fn list_feed(
     position: FeedPosition,
 ) -> Result<FeedPage, FeedError> {
     if caller.is_agent() {
-        return Err(FeedError::PersonOnly);
+        return Err(FeedError::PersonOnly(sponsor_name(state, caller).await?));
     }
     filters.validate()?;
     let limit = position.limit.unwrap_or(25);
@@ -290,16 +283,33 @@ pub async fn list_feed(
                 .as_ref()
                 .and_then(|_| spaces.first())
                 .map(|space| space.identity.clone());
-            let mut selection = Selection::read(tx, tenant_id, &spaces, &filters, boundary).await?;
-            let items = hydrate(
-                (tx, state, caller),
-                &mut selection,
-                &spaces,
-                &filters,
-                limit + 1,
+            let access = FeedAccess {
+                tx,
+                state,
+                caller,
+                tenant: tenant_id,
+            };
+            let mut selection =
+                Selection::read(&access, &spaces, &filters, boundary, limit + 1).await?;
+            let items = hydrate(&access, &mut selection, &spaces, &filters, limit + 1).await?;
+            finish_page((namespace, space), items, selection.total, limit, &binding)
+        })
+        .await
+}
+
+async fn sponsor_name(state: &LibraryState, caller: &Caller) -> Result<String, FeedError> {
+    state
+        .run_server_read(async |handle| {
+            let mut names = people_names(
+                handle.transaction(),
+                &caller.tenant_id,
+                from_ref(&caller.person_id),
             )
             .await?;
-            finish_page((namespace, space), items, selection.total, limit, &binding)
+            let sponsor = names
+                .remove(caller.person_id())
+                .unwrap_or_else(|| "your sponsor".into());
+            Ok(sponsor)
         })
         .await
 }

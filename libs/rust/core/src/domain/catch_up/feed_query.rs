@@ -1,16 +1,19 @@
+use std::cmp::{Reverse, max};
 use std::collections::{BinaryHeap, HashMap};
+use std::slice::from_ref;
 use std::vec::IntoIter;
 
 use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, ExprTrait, Func, JoinType};
+use sea_orm::sea_query::{Cond, Expr, ExprTrait, Func, JoinType};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    Select,
+    QueryTrait, Select,
 };
 use uuid::Uuid;
 
 use super::feed::{FeedError, FeedFilters, FeedIdentity, FeedKey};
+use super::feed_render::Records;
 use super::grouping::LIVE_INSTANCE;
 use crate::domain::space_access::{READ_ROLES, check_space, read_operation_allowed};
 use crate::domain::stored::require_stored_id;
@@ -56,10 +59,14 @@ pub(super) async fn feed_spaces(
         .all(tx)
         .await?
     {
-        if explicit
-            || read_operation_allowed(tx, state, caller, CallTarget::Space(&slug), "list_feed")
-                .await?
-        {
+        let target = CallTarget::Space(&slug);
+        if !read_operation_allowed(tx, state, caller, target, "get_space").await? {
+            if explicit {
+                return Err(FeedError::NotFound);
+            }
+            continue;
+        }
+        if explicit || read_operation_allowed(tx, state, caller, target, "list_feed").await? {
             spaces.push(FeedSpace {
                 identity: FeedIdentity { id, slug, name },
                 token,
@@ -76,30 +83,37 @@ pub(super) struct Selection {
     spaces: Vec<IntoIter<FeedKey>>,
 }
 
+pub(super) struct FeedAccess<'a> {
+    pub tx: &'a DatabaseTransaction,
+    pub state: &'a LibraryState,
+    pub caller: &'a Caller,
+    pub tenant: Uuid,
+}
+
 impl Selection {
     pub async fn read(
-        tx: &DatabaseTransaction,
-        tenant: Uuid,
+        access: &FeedAccess<'_>,
         spaces: &[FeedSpace],
         filters: &FeedFilters,
         boundary: Option<FeedKey>,
-    ) -> Result<Self, DbErr> {
-        let requested = requested_cards(tx, tenant, filters).await?;
+        limit: usize,
+    ) -> Result<Self, FeedError> {
         let mut selection = Self {
             total: 0,
-            requested,
+            requested: requested_cards(access.tx, access.tenant, filters).await?,
             heap: BinaryHeap::new(),
             spaces: Vec::new(),
         };
         for space in spaces {
-            let query = eligible(tenant, filters).filter(C::SpaceId.eq(space.identity.id));
-            let ranked = rank_space(tx, query, selection.requested.as_ref(), filters.since).await?;
-            selection.total += ranked.len();
-            let mut keys = ranked
-                .into_iter()
-                .filter(|key| boundary.is_none_or(|bound| *key < bound))
-                .collect::<Vec<_>>();
-            keys.sort_unstable_by(|a, b| b.cmp(a));
+            let (total, keys) = rank_space(
+                access,
+                space,
+                filters,
+                selection.requested.as_ref(),
+                (boundary, limit),
+            )
+            .await?;
+            selection.total += total;
             let mut keys = keys.into_iter();
             if let Some(key) = keys.next() {
                 selection.heap.push((key, selection.spaces.len()));
@@ -147,14 +161,32 @@ async fn requested_cards(
     Ok(Some(requested))
 }
 
-pub(super) fn resolved_card() -> Expr {
+pub(super) fn live_cards(tenant: Uuid) -> Select<card::Entity> {
+    card::Entity::find()
+        .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
+        .filter(D::TenantId.eq(tenant))
+        .filter(D::MergedInto.is_null())
+}
+
+fn resolved_card() -> Expr {
     Expr::expr(Func::coalesce([
         Expr::col((card::Entity, D::MergedInto)),
         Expr::col((change::Entity, C::CardId)),
     ]))
 }
 
-pub(super) fn eligible(tenant: Uuid, filters: &FeedFilters) -> Select<change::Entity> {
+pub(super) fn card_changes(
+    tenant: Uuid,
+    ids: &[Uuid],
+    filters: &FeedFilters,
+) -> Select<change::Entity> {
+    let aliases = card::Entity::find()
+        .select_only()
+        .column(D::Id)
+        .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
+        .filter(D::TenantId.eq(tenant))
+        .filter(D::MergedInto.is_in(ids.iter().copied()))
+        .into_query();
     let mut query = change::Entity::find()
         .join(
             JoinType::InnerJoin,
@@ -164,7 +196,13 @@ pub(super) fn eligible(tenant: Uuid, filters: &FeedFilters) -> Select<change::En
                 .into(),
         )
         .filter(C::InstanceNumber.eq(LIVE_INSTANCE))
-        .filter(C::TenantId.eq(tenant));
+        .filter(C::TenantId.eq(tenant))
+        .filter(
+            Cond::any()
+                .add(C::CardId.is_in(ids.iter().copied()))
+                .add(C::CardId.in_subquery(aliases)),
+        )
+        .expr_as(resolved_card(), "resolved_id");
     for (kind, column) in [
         (ScopeKind::Tenant, C::TenantId),
         (ScopeKind::Space, C::SpaceId),
@@ -192,49 +230,143 @@ pub(super) fn eligible(tenant: Uuid, filters: &FeedFilters) -> Select<change::En
     query
 }
 
+#[derive(Clone, sea_orm::FromQueryResult)]
+pub(super) struct ChangeRef {
+    pub space_id: Uuid,
+    pub record_kind: String,
+    pub record_id: Uuid,
+    pub version_id: Option<Uuid>,
+    pub outermost_id: Option<Uuid>,
+}
+
+#[derive(sea_orm::FromQueryResult)]
+struct LatestChange {
+    resolved_id: Uuid,
+    newest: DateTimeWithTimeZone,
+    #[sea_orm(nested)]
+    record: ChangeRef,
+}
+
 async fn rank_space(
-    tx: &DatabaseTransaction,
-    query: Select<change::Entity>,
+    access: &FeedAccess<'_>,
+    space: &FeedSpace,
+    filters: &FeedFilters,
     requested: Option<&HashMap<Uuid, Vec<Uuid>>>,
-    since: Option<chrono::DateTime<chrono::Utc>>,
-) -> Result<Vec<FeedKey>, DbErr> {
-    let mut newest = HashMap::new();
-    let mut after = None::<(DateTimeWithTimeZone, Uuid)>;
-    let mut query = query
-        .select_only()
-        .columns([C::EventTime, C::ChangeId])
-        .expr_as(resolved_card(), "resolved_id")
-        .order_by_desc(C::EventTime)
-        .order_by_desc(C::ChangeId)
-        .limit(BATCH);
-    if let Some(since) = since {
-        query = query.filter(C::EventTime.gte(since.fixed_offset()));
+    (boundary, limit): (Option<FeedKey>, usize),
+) -> Result<(usize, Vec<FeedKey>), FeedError> {
+    let mut cards = live_cards(access.tenant).filter(D::SpaceId.eq(space.identity.id));
+    if let Some(ids) = requested {
+        cards = cards.filter(D::Id.is_in(ids.keys().copied()));
     }
-    if let Some(requested) = requested {
-        query = query.filter(resolved_card().is_in(requested.keys().copied()));
+    if let Some(since) = filters.since {
+        cards = cards.filter(D::LastAt.gte(since.fixed_offset()));
     }
+    let mut best = BinaryHeap::new();
+    let mut total = 0;
+    let mut after = None;
     loop {
-        let mut part = query.clone();
-        if let Some((at, id)) = after {
-            part = part.filter(
-                Expr::tuple([
-                    Expr::col((change::Entity, C::EventTime)),
-                    Expr::col((change::Entity, C::ChangeId)),
-                ])
-                .lt(Expr::tuple([Expr::val(at), Expr::val(id)])),
-            );
+        let part = seek_cards(cards.clone(), after, access.tx).await?;
+        let ids = part.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        let ranked = rank_cards(access, space, &ids, filters).await?;
+        total += ranked.len();
+        for key in ranked
+            .into_iter()
+            .filter(|key| boundary.is_none_or(|bound| *key < bound))
+        {
+            best.push(Reverse(key));
+            if best.len() > limit {
+                best.pop();
+            }
         }
-        let rows = part
-            .into_tuple::<(DateTimeWithTimeZone, Uuid, Uuid)>()
-            .all(tx)
-            .await?;
-        for (at, _, id) in &rows {
-            newest.entry(*id).or_insert(at.timestamp_millis());
-        }
-        if rows.len() < BATCH as usize {
+        if part.len() < BATCH as usize {
             break;
         }
-        after = rows.last().map(|(at, change, _)| (*at, *change));
+        after = part.last().copied();
+    }
+    Ok((
+        total,
+        best.into_sorted_vec()
+            .into_iter()
+            .map(|Reverse(key)| key)
+            .collect(),
+    ))
+}
+
+async fn seek_cards(
+    mut cards: Select<card::Entity>,
+    after: Option<(Uuid, DateTimeWithTimeZone)>,
+    tx: &DatabaseTransaction,
+) -> Result<Vec<(Uuid, DateTimeWithTimeZone)>, DbErr> {
+    if let Some((id, at)) = after {
+        cards = cards.filter(
+            Expr::tuple([Expr::col(D::LastAt), Expr::col(D::Id)])
+                .lt(Expr::tuple([Expr::val(at), Expr::val(id)])),
+        );
+    }
+    cards
+        .select_only()
+        .columns([D::Id, D::LastAt])
+        .order_by_desc(D::LastAt)
+        .order_by_desc(D::Id)
+        .limit(BATCH)
+        .into_tuple()
+        .all(tx)
+        .await
+}
+
+async fn rank_cards(
+    access: &FeedAccess<'_>,
+    space: &FeedSpace,
+    ids: &[Uuid],
+    filters: &FeedFilters,
+) -> Result<Vec<FeedKey>, FeedError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    // One newest time per record and version suffices to decide a card's eligibility.
+    let mut query = card_changes(access.tenant, ids, filters)
+        .select_only()
+        .expr_as(resolved_card(), "resolved_id")
+        .expr_as(
+            Func::max(Expr::col((change::Entity, C::EventTime))),
+            "newest",
+        )
+        .columns([
+            C::SpaceId,
+            C::RecordKind,
+            C::RecordId,
+            C::VersionId,
+            C::OutermostId,
+        ])
+        .group_by(resolved_card());
+    for column in [
+        C::SpaceId,
+        C::RecordKind,
+        C::RecordId,
+        C::VersionId,
+        C::OutermostId,
+    ] {
+        query = query.group_by(column);
+    }
+    if let Some(since) = filters.since {
+        query = query.filter(C::EventTime.gte(since.fixed_offset()));
+    }
+    let candidates = query.into_model::<LatestChange>().all(access.tx).await?;
+    let records = Records::load(
+        access,
+        from_ref(space),
+        candidates.iter().map(|row| &row.record),
+        [],
+    )
+    .await?;
+    let mut newest = HashMap::new();
+    for row in candidates
+        .into_iter()
+        .filter(|row| records.readable(&row.record))
+    {
+        let at = row.newest.timestamp_millis();
+        let latest = newest.entry(row.resolved_id).or_insert(at);
+        *latest = max(at, *latest);
     }
     Ok(newest.into_iter().map(|(id, at)| (at, id)).collect())
 }

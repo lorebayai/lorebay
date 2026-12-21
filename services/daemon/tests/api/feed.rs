@@ -39,3 +39,16 @@ async fn activity_release_opens_space_feed_and_keeps_namespace_feed_closed() {
     .await;
     server.stop().await;
 }
+
+#[tokio::test]
+async fn feed_release_opens_both_namespace_and_space_reads() {
+    let server = Server::configured(|settings| settings["release"]["feed"] = json!(true)).await;
+    let owner = server.tokens().await;
+    let space = create_space(&server, &owner, "Field research").await;
+    let path = namespace_path("/feed");
+    let feed = list_page(&server, &owner, &path, &[]).await;
+    assert!(feed["space"].is_null());
+    let filtered = list_page(&server, &owner, &path, &[("space", "field-research")]).await;
+    assert_eq!(filtered["space"]["id"], space["id"]);
+    server.stop().await;
+}

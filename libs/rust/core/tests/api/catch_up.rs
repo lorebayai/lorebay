@@ -11,10 +11,11 @@ use chrono::{TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use lorebay_core::{
-    Event, EventLog, EventWake, Hint, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob,
-    LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef, Refs, Scope, States,
-    applied_position, catch_up_purge_functions, change_index_consumer, create_knowledge_entry,
-    delete_task, event_kinds, finish_task, parked_events, read_events, register_positions,
+    Event, EventLog, EventWake, FeedError, FeedFilters, FeedPosition, Hint, LiveBus,
+    LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler, NewKnowledgeEntry, Position,
+    Presence, RESYNC_KIND, RecordRef, Refs, Scope, States, applied_position,
+    catch_up_purge_functions, change_index_consumer, create_knowledge_entry, delete_task,
+    event_kinds, finish_task, list_feed, parked_events, read_events, register_positions,
 };
 use lorebay_database::Database;
 use lorebay_storage::{
@@ -29,7 +30,9 @@ use uuid::Uuid;
 use super::events::harness::{
     EventsDatabase, WAIT, append, event, eventually, on_both_backends, run_job, start_retention_at,
 };
-use super::helpers::{Fixture, SPACE, target, wait_for_events, with_postgres, with_sqlite};
+use super::helpers::{
+    Fixture, Gates, RefuseRead, SPACE, target, wait_for_events, with_postgres, with_sqlite,
+};
 
 #[tokio::test]
 async fn registered_change_index_advances_past_foreign_history_and_parks_core_versions() {
@@ -609,8 +612,7 @@ async fn feed_pages_matching_cards_across_spaces_and_resolves_bridged_ids() {
     reason = "the scenario compares both sides of the same card merge"
 )]
 async fn check_feed(fixture: &Fixture) {
-    use lorebay_core::{FeedFilters, FeedPosition, list_feed};
-    let (_, events) = seed_purge_events(fixture).await;
+    let (task, events) = seed_purge_events(fixture).await;
     let result = events
         .iter()
         .find(|event| event.kind == "task.finished")
@@ -674,6 +676,8 @@ async fn check_feed(fixture: &Fixture) {
     let card = &merged.items[0];
     assert_eq!(merged.total, 1);
     assert_eq!(card.id, group[0].id);
+    assert_eq!(card.record.id, task.task_id.expose().as_str());
+    assert_eq!(card.lines[0].folded[0].records[0].id, card.record.id);
     assert_eq!(
         card.requested_ids.iter().copied().collect::<BTreeSet<_>>(),
         BTreeSet::from([group[0].id, group[2].id])
@@ -691,11 +695,12 @@ async fn check_feed(fixture: &Fixture) {
     assert_eq!(card.lines[1].changes, [group[1].id]);
 
     check_arrival_orders(fixture, handler, &group).await;
-    check_feed_pages(fixture, handler, knowledge, result, base).await;
+    check_feed_pages(fixture, handler, knowledge, (&task, result), base).await;
+    check_feed_history(fixture, handler, knowledge).await;
+    check_question_cards(fixture, handler, &task, result, base - TimeDelta::days(30)).await;
 }
 
 async fn check_arrival_orders(fixture: &Fixture, handler: &dyn LogHandler, events: &[Event; 3]) {
-    use lorebay_core::{FeedFilters, FeedPosition, list_feed};
     let orders = [
         [0, 1, 2],
         [0, 2, 1],
@@ -746,10 +751,9 @@ async fn check_feed_pages(
     fixture: &Fixture,
     handler: &dyn LogHandler,
     knowledge: &Event,
-    result: &Event,
+    (task, result): (&lorebay_core::CreatedTask, &Event),
     base: chrono::DateTime<Utc>,
 ) {
-    use lorebay_core::{FeedFilters, FeedPosition, list_feed};
     let remote = seed_feed_space(fixture).await;
     let at =
         chrono::DateTime::from_timestamp_millis((base + TimeDelta::hours(2)).timestamp_millis())
@@ -757,6 +761,13 @@ async fn check_feed_pages(
     let top = feed_event(&remote, at + TimeDelta::microseconds(101));
     let tied = feed_event(knowledge, at + TimeDelta::microseconds(900));
     let erased = feed_event(result, base - TimeDelta::hours(8));
+    let starter = Event {
+        states: Some(States {
+            before: Some("working".into()),
+            after: Some("failed".into()),
+        }),
+        ..feed_event(result, erased.occurred_at - TimeDelta::minutes(5))
+    };
     let earlier = (1..=130)
         .flat_map(|offset| {
             let at = at - TimeDelta::hours(2 * offset);
@@ -769,10 +780,11 @@ async fn check_feed_pages(
     apply_batch(
         &fixture.runtime,
         handler,
-        &[top.clone(), tied.clone(), erased],
+        &[top.clone(), tied.clone(), erased.clone(), starter.clone()],
     )
     .await
     .unwrap();
+    check_result_card(fixture, handler, task, &starter, &erased).await;
     mark(
         fixture,
         result,
@@ -812,7 +824,7 @@ async fn check_feed_pages(
     )
     .await;
     let before = first.next_before.unwrap();
-    assert_eq!(first.total, 262);
+    assert_eq!(first.total, 263);
     assert_eq!(first.items[0].id, top.id.max(tied.id));
     assert_eq!(before.card, Some(first.items[0].id));
     let printed = read(
@@ -824,8 +836,21 @@ async fn check_feed_pages(
         },
     )
     .await;
+    let orphan = list_feed(
+        &fixture.state,
+        &fixture.person,
+        "team",
+        filters.clone(),
+        FeedPosition {
+            cursor: first.next_cursor.clone(),
+            before_card: before.card,
+            ..FeedPosition::default()
+        },
+    )
+    .await;
+    assert!(matches!(orphan, Err(FeedError::Invalid("before_card", _))));
     let cursor = read(
-        filters,
+        filters.clone(),
         FeedPosition {
             cursor: first.next_cursor,
             ..FeedPosition::default()
@@ -842,12 +867,304 @@ async fn check_feed_pages(
         .into_iter()
         .find(|card| card.id == top.id)
         .unwrap();
+    assert_eq!(
+        remote_card.newest_at,
+        at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+    let later = printed
+        .items
+        .iter()
+        .find(|card| card.id == starter.id)
+        .unwrap();
+    assert_eq!(later.count, 1);
+    assert_eq!(later.lines[0].changes, [starter.id]);
+    assert_eq!(
+        later.newest_at,
+        starter
+            .occurred_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
     assert_eq!(remote_card.lines[0].records[0].path, None);
     assert!(
         remote_card.lines[0]
             .text
             .contains("Removed Knowledge entry")
     );
+}
+
+async fn check_result_card(
+    fixture: &Fixture,
+    handler: &dyn LogHandler,
+    task: &lorebay_core::CreatedTask,
+    starter: &Event,
+    delivered: &Event,
+) {
+    use lorebay_core::{ReturnTaskInput, TaskReason, return_task};
+    fixture
+        .state
+        .run_write(async |write| {
+            return_task(
+                write,
+                &fixture.person,
+                target(task),
+                ReturnTaskInput::builder()
+                    .version(1)
+                    .reason(TaskReason::try_from("Check the totals".to_owned()).unwrap())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let returned = wait_for_events(&fixture.database, 1, |event| event.kind == "task.returned")
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|event| event.kind == "task.returned")
+        .unwrap();
+    let returned = feed_event(&returned, delivered.occurred_at + TimeDelta::minutes(1));
+    apply_batch(&fixture.runtime, handler, from_ref(&returned))
+        .await
+        .unwrap();
+    let filters = FeedFilters {
+        cards: Some(BTreeSet::from([starter.id])),
+        kinds: BTreeSet::from(["results".into()]),
+        ..FeedFilters::default()
+    };
+    let read = async || {
+        read_feed(fixture, &fixture.state, filters.clone())
+            .await
+            .items
+            .remove(0)
+    };
+    let card = read().await;
+    assert_eq!(card.lines[0].actor.as_ref().unwrap().kind, "person");
+    assert_eq!(card.lines[0].text, "task returned: v1 · Check the totals");
+    assert_eq!(card.lines[1].actor.as_ref().unwrap().kind, "agent");
+    assert_eq!(card.lines[1].folded[0].changes, [delivered.id]);
+    mark(
+        fixture,
+        delivered,
+        ErasureScope {
+            kind: ScopeKind::Version,
+            id: version(delivered),
+        },
+        ErasureCause::Removal,
+    )
+    .await;
+    let card = read().await;
+    assert_eq!(card.count, 3);
+    assert_eq!(card.lines[0].text, "task returned: Removed");
+    assert_eq!(card.lines[1].text, "result delivered: Removed");
+}
+
+async fn check_feed_history(fixture: &Fixture, handler: &dyn LogHandler, first: &Event) {
+    use lorebay_core::{
+        DisplayNameChange, KnowledgeChanges, KnowledgeTarget, VersionedKnowledgeTarget,
+        change_knowledge_entry,
+    };
+    fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some("K-1".into()))?, 1)?,
+                KnowledgeChanges::new(
+                    None,
+                    DisplayNameChange::Keep,
+                    None,
+                    Some("Revised body".into()),
+                    None,
+                )?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let edited = wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "knowledge.edited"
+    })
+    .await
+    .unwrap()
+    .pop()
+    .unwrap();
+    let older = feed_event(first, first.occurred_at + TimeDelta::days(90));
+    let current = feed_event(&edited, older.occurred_at + TimeDelta::minutes(1));
+    apply_batch(&fixture.runtime, handler, &[older.clone(), current.clone()])
+        .await
+        .unwrap();
+    let filters = FeedFilters {
+        cards: Some(BTreeSet::from([older.id])),
+        ..FeedFilters::default()
+    };
+    let read = async |state| read_feed(fixture, state, filters.clone()).await;
+    let allowed = read(&fixture.state).await;
+    assert_eq!(allowed.items[0].lines[0].folded.len(), 2);
+    let history = refused_read(fixture, "get_knowledge_history");
+    let page = read(&history).await;
+    assert_eq!(page.items[0].count, 1);
+    assert_eq!(page.items[0].lines[0].changes, [current.id]);
+    let hidden_space = refused_read(fixture, "get_space");
+    assert_eq!(read(&hidden_space).await.total, 0);
+    let explicit = list_feed(
+        &hidden_space,
+        &fixture.person,
+        "team",
+        FeedFilters::builder().space(SPACE.to_owned()).build(),
+        FeedPosition::default(),
+    )
+    .await;
+    assert!(matches!(explicit, Err(FeedError::NotFound)));
+}
+
+fn refused_read(fixture: &Fixture, operation: &'static str) -> lorebay_core::LibraryState {
+    fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation,
+            space_id: None,
+        })),
+        ..Gates::default()
+    })
+}
+
+async fn check_question_cards(
+    fixture: &Fixture,
+    handler: &dyn LogHandler,
+    task: &lorebay_core::CreatedTask,
+    result: &Event,
+    at: chrono::DateTime<Utc>,
+) {
+    let [opened, answered]: [Event; 2] = ask_and_answer(fixture, task).await.try_into().unwrap();
+    let opened = feed_event(&opened, at);
+    let answered = feed_event(&answered, at + TimeDelta::minutes(10));
+    let starter = Event {
+        kind: "task.started".into(),
+        ..feed_event(result, at - TimeDelta::minutes(10))
+    };
+    apply_batch(
+        &fixture.runtime,
+        handler,
+        &[opened, answered.clone(), starter.clone()],
+    )
+    .await
+    .unwrap();
+    let filters = FeedFilters {
+        cards: Some(BTreeSet::from([starter.id])),
+        since: Some(answered.occurred_at),
+        ..FeedFilters::default()
+    };
+    let read = async |state, filters| read_feed(fixture, state, filters).await;
+    let page = read(&fixture.state, filters.clone()).await;
+    assert_eq!(page.total, 1);
+    assert_eq!(
+        page.items[0].count, 3,
+        "since retains earlier readable changes on a qualifying card"
+    );
+    assert!(
+        page.items[0]
+            .lines
+            .iter()
+            .any(|line| line.text == "answer: Proceed")
+    );
+    let denied = refused_read(fixture, "get_request");
+    let page = read(&denied, filters.clone()).await;
+    assert_eq!(page.total, 0);
+    assert!(page.items.is_empty());
+    let page = read(
+        &denied,
+        FeedFilters {
+            since: None,
+            ..filters.clone()
+        },
+    )
+    .await;
+    assert_eq!(page.items[0].count, 1);
+    assert_eq!(page.items[0].lines[0].changes, [starter.id]);
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
+        .await
+        .unwrap();
+    let page = read(&fixture.state, filters).await;
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].id, starter.id);
+    assert_eq!(page.items[0].record.kind, "space");
+}
+
+async fn read_feed(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+    filters: FeedFilters,
+) -> lorebay_core::FeedPage {
+    list_feed(
+        state,
+        &fixture.person,
+        "team",
+        filters,
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn ask_and_answer(fixture: &Fixture, task: &lorebay_core::CreatedTask) -> Vec<Event> {
+    use lorebay_core::{
+        AskQuestion, AskQuestionOption, RequestAnswer, answer_request, ask_question,
+    };
+    let option = AskQuestionOption::builder()
+        .label("Proceed".to_owned())
+        .build();
+    let input = AskQuestion::builder()
+        .to(fixture.person.person_id.clone())
+        .question("Which route?".to_owned())
+        .options(vec![option])
+        .task_id(Some(task.task_id.clone()))
+        .build();
+    let question = fixture
+        .state
+        .run_write(async |write| ask_question(write, &fixture.agent, SPACE, input).await)
+        .await
+        .unwrap();
+    let question_id = &question.request.details.id;
+    let id = Uuid::parse_str(question_id).unwrap();
+    let option = match &question.request.details.words {
+        Some(lorebay_core::RequestWords::Question(words)) => words.options.first(),
+        _ => None,
+    }
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            answer_request(
+                write,
+                &fixture.person,
+                SPACE,
+                question_id,
+                RequestAnswer {
+                    option: Some(option.id.clone()),
+                    ..RequestAnswer::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let matches = |event: &Event| {
+        matches!(event.kind.as_str(), "request.created" | "request.resolved")
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == id)
+    };
+    wait_for_events(&fixture.database, 2, matches)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(matches)
+        .collect()
 }
 
 async fn seed_feed_space(fixture: &Fixture) -> Event {

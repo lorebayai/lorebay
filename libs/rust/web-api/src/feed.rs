@@ -3,7 +3,9 @@ use std::fmt;
 
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
-use lorebay_core::{FeedError, FeedFilters, FeedPage, FeedPosition, SpaceAccessError, list_feed};
+use lorebay_core::{
+    CallerError, FeedError, FeedFilters, FeedPage, FeedPosition, SpaceAccessError, list_feed,
+};
 use lorebay_problem::ProblemDocument;
 use serde::de::{Error, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -97,7 +99,7 @@ fn read_cards<E: Error>(
         ("agent" = Option<String>, Query),
         ("person" = Option<String>, Query),
         ("kind" = Option<Vec<String>>, Query, style = Form, explode),
-        ("since" = Option<String>, Query, description = "Earliest change time, in RFC 3339"),
+        ("since" = Option<String>, Query, description = "Only cards with a matching change at or after this RFC 3339 time"),
         ("before" = Option<String>, Query, description = "Resume before this RFC 3339 time"),
         ("before_card" = Option<String>, Query, description = "Card ID to break a tie at before"),
         ("cards" = Option<Vec<String>>, Query, style = Form, explode),
@@ -144,15 +146,11 @@ pub(crate) async fn list<S: WebApiState>(
 
 fn feed_problem(error: FeedError) -> ApiProblem {
     match error {
-        FeedError::PersonOnly => ApiProblem::new(
-            lorebay_problem::ErrorCode {
-                code: "caller.person_only",
-                status: 403,
-                title: "People only",
-                exit_code: 1,
-            },
-            error.to_string(),
-        ),
+        FeedError::PersonOnly(_) => {
+            let mut problem = CallerError::PersonRequired.problem();
+            problem.detail = error.to_string();
+            problem.into()
+        }
         FeedError::NotFound | FeedError::Space(SpaceAccessError::NotFound) => {
             ApiProblem::not_found()
         }
