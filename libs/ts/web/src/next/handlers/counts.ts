@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import { getNamespace } from "../../api/namespaces";
 import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
@@ -7,12 +9,20 @@ import { readNamespaces } from "../../server/namespace";
 import { getViewer } from "../../server/session";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
+const switcherSpaces = z.array(z.uuid()).min(1).max(100);
+
 export async function GET(request: Request): Promise<Response> {
   try {
     if (!(await getViewer())) return emptyResponse(401);
     const query = new URL(request.url).searchParams;
     const namespace = liveSlug.safeParse(query.get("namespace"));
     if (!namespace.success) return emptyResponse(400);
+    const spaces = query.getAll("spaces");
+    const checked =
+      spaces.length === 0
+        ? undefined
+        : switcherSpaces.safeParse(spaces.flatMap((value) => value.split(",")));
+    if (checked && !checked.success) return emptyResponse(400);
 
     const namespaceId = query.get("namespace_id");
     const record = await call(getNamespace, {
@@ -35,7 +45,11 @@ export async function GET(request: Request): Promise<Response> {
       ...record,
       permissions: new Set(record.permissions),
     });
-    const counts = await readFrameCounts(record.slug, availability);
+    const counts = await readFrameCounts(
+      record.slug,
+      availability,
+      checked?.data,
+    );
     return Response.json(counts, { headers: privateHeaders });
   } catch (error) {
     return readFailure(error);

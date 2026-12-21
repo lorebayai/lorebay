@@ -1,5 +1,6 @@
 "use client";
 
+import { Opening } from "../../shell/opening";
 import { useRouter } from "next/navigation";
 import {
   useContext,
@@ -494,7 +495,7 @@ export function SpaceMembersClient({
       ? removal.refusal
       : undefined;
 
-  return (
+  const view = (
     <MembersView
       phone={phone}
       navigation={navigation}
@@ -538,5 +539,15 @@ export function SpaceMembersClient({
         router.refresh();
       }}
     />
+  );
+  return (
+    <>
+      <Opening
+        namespace={namespace.slug}
+        space={space.slug}
+        object={{ kind: "space", id: space.id }}
+      />
+      {view}
+    </>
   );
 }

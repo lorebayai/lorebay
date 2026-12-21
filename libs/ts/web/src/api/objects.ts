@@ -28,6 +28,8 @@ export const getSpace = {
       role: spaceRole.nullish(),
       caller_person: z.string(),
       about: z.string().nullish(),
+      state: z.string().optional(),
+      held: z.boolean().optional(),
       agent_ok: z.boolean().optional(),
       agent_role: spaceRole.optional(),
     }),

@@ -10,6 +10,7 @@ import type {
   VerdictTaskResult,
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
+import { Opening } from "../../shell/opening";
 import {
   sceneRouteHref,
   type SceneNavigation,
@@ -354,6 +355,17 @@ export function TaskClient({
   }
   return (
     <>
+      {(layout === "page" || panelOpen) && (
+        <Opening
+          namespace={scene.namespace}
+          space={scene.spaceSlug}
+          object={{ kind: "task", id: task.task_id }}
+          request={
+            focusedRequest?.id ??
+            (chapter === undefined ? activeWaitingRequest?.id : undefined)
+          }
+        />
+      )}
       <TaskPageView
         {...scene}
         {...projected}

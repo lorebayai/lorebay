@@ -47,6 +47,7 @@ export interface KnowledgeReviewData {
   hiddenRules: number;
   bindings: Readonly<Record<string, ProposalChangeBinding>>;
   focusedKey?: string;
+  focusedRequestId?: string;
   ruleLimit?: RuleLimit;
 }
 
@@ -576,6 +577,7 @@ export async function readKnowledgeReviewData({
     hiddenRules,
     bindings,
     ...(focusedKey ? { focusedKey } : {}),
+    ...(focus ? { focusedRequestId: focus.id } : {}),
     ...(ruleLimit ? { ruleLimit } : {}),
   };
 }

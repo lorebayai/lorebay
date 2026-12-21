@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Opening } from "../../shell/opening";
 import {
   cloneElement,
   useEffect,
@@ -1299,6 +1300,14 @@ function KnowledgeWorkspace({
 
   return (
     <>
+      {currentEntry && (
+        <Opening
+          namespace={scene.namespace}
+          space={scene.spaceSlug}
+          object={{ kind: "knowledge", id: currentEntry.id }}
+          request={review?.focusedRequestId}
+        />
+      )}
       <KnowledgeView
         {...scene}
         webBase={webBase}

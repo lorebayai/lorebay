@@ -69,6 +69,7 @@ interface CallOptions {
   timeZone?: string;
   token?: string | null;
   range?: string;
+  timeoutMs?: number;
 }
 
 type ReadEndpoint<In extends z.ZodType, Out extends z.ZodType> = Endpoint<
@@ -345,7 +346,7 @@ async function readResponse<In extends z.ZodType, Out extends z.ZodType>(
   options: CallOptions,
   proxy?: ProxyCall,
 ): Promise<{ status: number; answer: z.output<Out> }> {
-  const signal = AbortSignal.timeout(10_000);
+  const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000);
   const response = await send(
     endpoint,
     input,
