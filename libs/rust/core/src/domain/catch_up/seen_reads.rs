@@ -795,6 +795,7 @@ impl Reader<'_> {
         limit: Option<usize>,
         cursor: Option<String>,
     ) -> Result<SeenState, FeedError> {
+        let ids = &Vec::from_iter(ids.iter().copied().collect::<BTreeSet<_>>());
         let page = FeedPosition {
             limit,
             cursor,
