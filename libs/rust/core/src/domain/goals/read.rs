@@ -19,7 +19,7 @@ use crate::domain::stored::require_stored_id;
 use crate::entity::{space_goal, space_goal_terms};
 use crate::repository::{
     GoalCheckRepository, GoalPageQuery, GoalRepository, GoalTermCheckRepository,
-    GoalTermsRepository, MemberRepository, SpaceSlugRepository,
+    GoalTermsRepository, MemberRepository, SpaceSlugRepository, goal_rank,
 };
 use crate::{
     CallTarget, Caller, LibraryState, LinkKind, OperationAccess, OperationHandle, PageOptions,
@@ -228,6 +228,8 @@ pub(super) async fn render(
         &checks,
     )
     .await?;
+    let title = terms.title.clone();
+    let health = render_health((tx, state), &row, &terms).await?;
     let checks = words::checks(&identities, &checks, &names)?;
     let terms = words::terms(&terms, checks, &names)?;
     Ok(Goal {
@@ -238,20 +240,20 @@ pub(super) async fn render(
             id: row.space_id,
             slug: space.slug.clone(),
         },
-        title: row.title.clone(),
+        title,
         state: enum_value(&row.state)?,
         kind: enum_value(&row.kind)?,
         owner: words::person(&names, row.owner_person_id)?,
         checks_passed: format!("Checks 0 of {}", terms.checks.len()),
         spend: words::spend(terms.budget.clone()),
         terms,
-        health: words::health(&row)?,
+        health,
         pursuer: None,
         next_update_due: None,
         waiting: Vec::new(),
         changes_waiting: None,
         confirmation: None,
-        finished: None,
+        finished: words::finished(&row, &names)?,
         passed_on: words::passed_on(&row, &names)?,
         created_at: words::api_time(row.created_at),
         updated_at: words::api_time(row.updated_at),
@@ -265,7 +267,7 @@ async fn no_agent(
     space: &AuthorizedSpace,
     goal: &Goal,
 ) -> Result<Option<GoalNoAgent>, GoalError> {
-    if space.role == SpaceRole::Viewer {
+    if space.role == SpaceRole::Viewer || goal.state != GoalState::Active {
         return Ok(None);
     }
     let agents = MemberRepository::builder()
@@ -374,6 +376,7 @@ async fn list_in_spaces(
             deadline: query.order.as_deref() == Some("deadline"),
             after,
             limit: page.page_size + 1,
+            finished_since: (state.read_time() - chrono::Duration::days(30)).fixed_offset(),
         })
         .await?;
     let more = rows.len() as u64 > page.page_size;
@@ -438,15 +441,7 @@ fn cursor_sort(
             .and_then(|terms| terms.deadline.clone())
             .unwrap_or_else(|| "9999-12-31".into())
     } else {
-        match row.health.as_deref() {
-            Some("off_track") => "0",
-            Some("blocked_goal") => "1",
-            Some("at_risk") => "2",
-            Some("update_missing") => "3",
-            Some("proposed") => "5",
-            _ => "4",
-        }
-        .into()
+        goal_rank(&row.state, row.health.as_deref()).to_string()
     };
     serde_json::to_string(&(sort, row.number)).map_err(|error| anyhow::Error::from(error).into())
 }
@@ -488,18 +483,16 @@ async fn summaries(
                     LinkKind::Goal,
                     &row.link_token,
                 ),
-                space: GoalSpace {
-                    id: row.space_id,
-                    slug: slugs
-                        .get(&row.space_id)
-                        .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("Missing goal space slug"))?,
-                },
+                space: summary_space(&row, &slugs)?,
                 title: row.title.clone(),
                 state: enum_value(&row.state)?,
                 kind: enum_value(&row.kind)?,
                 owner: words::person(&names, row.owner_person_id)?,
-                health: words::health(&row)?,
+                health: words::health(
+                    &row,
+                    terms.deadline.as_deref(),
+                    state.read_time().date_naive(),
+                )?,
                 checks_passed: format!(
                     "Checks 0 of {}",
                     checks
@@ -511,7 +504,7 @@ async fn summaries(
                 pursuer: None,
                 update_age: None,
                 confirmation: None,
-                finished: None,
+                finished: words::finished(&row, &names)?,
                 passed_on: words::passed_on(&row, &names)?,
             })
         })
@@ -557,5 +550,43 @@ fn page_cursor(
             .map(|(sort, row)| encode_keyset(binding, SortKey::Text(sort), row.id))
     } else {
         None
+    })
+}
+
+async fn render_health(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    row: &space_goal::Model,
+    terms: &space_goal_terms::Model,
+) -> Result<GoalHealth, GoalError> {
+    if terms.version == row.terms_version {
+        return words::health(
+            row,
+            terms.deadline.as_deref(),
+            state.read_time().date_naive(),
+        );
+    }
+    let current = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(row.id, row.terms_version)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    words::health(
+        row,
+        current.deadline.as_deref(),
+        state.read_time().date_naive(),
+    )
+}
+
+fn summary_space(
+    row: &space_goal::Model,
+    slugs: &HashMap<Uuid, String>,
+) -> Result<GoalSpace, GoalError> {
+    Ok(GoalSpace {
+        id: row.space_id,
+        slug: slugs
+            .get(&row.space_id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Missing goal space slug"))?,
     })
 }

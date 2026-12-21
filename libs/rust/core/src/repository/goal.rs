@@ -1,5 +1,5 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockType, Order};
+use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockBehavior, LockType, Order, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect,
@@ -12,6 +12,7 @@ use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::stored::stored_id;
 use crate::entity::space_goal::{ActiveModel, Column, Entity, Model};
 use crate::entity::space_goal_terms as terms;
+use crate::entity::space_hold as hold;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -30,11 +31,81 @@ pub(crate) struct GoalPageQuery<'a> {
     pub deadline: bool,
     pub after: Option<(String, i64, Uuid)>,
     pub limit: u64,
+    pub finished_since: DateTimeWithTimeZone,
 }
 
 impl<C: ConnectionTrait> GoalRepository<'_, C> {
     pub async fn insert(&self, row: ActiveModel) -> Result<Model, DbErr> {
         row.insert(self.connection).await
+    }
+
+    pub async fn update(&self, row: ActiveModel) -> Result<Model, DbErr> {
+        row.update(self.connection).await
+    }
+
+    pub async fn lock_in_space(
+        &self,
+        space: Uuid,
+        reference: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        let Some(condition) =
+            ItemRef::parse(KeyKind::Goal, reference).condition(Column::Number, Column::Id)
+        else {
+            return Ok(None);
+        };
+        let mut query = Entity::find()
+            .filter(Column::SpaceId.eq(space))
+            .filter(condition);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn try_lock(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn health_candidates(
+        &self,
+        now: DateTimeWithTimeZone,
+        after: Option<(DateTimeWithTimeZone, Uuid)>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let held = Query::select()
+            .expr(Expr::val(1))
+            .from(hold::Entity)
+            .and_where(
+                Expr::col((hold::Entity, hold::Column::TenantId))
+                    .equals((Entity, Column::TenantId)),
+            )
+            .and_where(hold::Column::SpaceId.is_null().or(
+                Expr::col((hold::Entity, hold::Column::SpaceId)).equals((Entity, Column::SpaceId)),
+            ))
+            .and_where(hold::Column::EndedAt.is_null())
+            .to_owned();
+        let mut query = Entity::find()
+            .filter(Column::State.eq("active"))
+            .filter(Column::HealthDueAt.lte(now))
+            .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
+            .filter(Column::SpaceId.in_subquery(super::space::active_space_ids()))
+            .filter(Expr::exists(held).not());
+        if let Some((at, id)) = after {
+            query = query.filter(
+                Column::HealthDueAt
+                    .gt(at)
+                    .or(Column::HealthDueAt.eq(at).and(Column::Id.gt(id))),
+            );
+        }
+        query
+            .order_by_asc(Column::HealthDueAt)
+            .order_by_asc(Column::Id)
+            .limit(2)
+            .all(self.connection)
+            .await
     }
 
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
@@ -119,7 +190,12 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
         let id = Expr::col((Entity, Column::Id));
         let mut query = page_query()
             .filter(Column::SpaceId.is_in(input.spaces.iter().copied()))
-            .filter(Column::State.is_in(input.states.iter().copied()));
+            .filter(Column::State.is_in(input.states.iter().copied()))
+            .filter(
+                Column::State
+                    .is_not_in(["achieved", "dropped"])
+                    .or(Column::FinishedAt.gte(input.finished_since)),
+            );
         if let Some(owner) = input.owner {
             query = query.filter(Column::OwnerPersonId.eq(owner));
         }
@@ -165,15 +241,35 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
     }
 }
 
+pub(crate) const GOAL_RANKS: [(&str, i32); 5] = [
+    ("off_track", 0),
+    ("blocked_goal", 1),
+    ("at_risk", 2),
+    ("update_missing", 3),
+    ("proposed", 5),
+];
+pub(crate) const NO_HEALTH_RANK: i32 = 4;
+pub(crate) const FINISHED_RANK: i32 = 6;
+
+pub(crate) fn goal_rank(state: &str, health: Option<&str>) -> i32 {
+    if matches!(state, "achieved" | "dropped") {
+        return FINISHED_RANK;
+    }
+    GOAL_RANKS
+        .iter()
+        .find(|(value, _)| Some(*value) == health)
+        .map_or(NO_HEALTH_RANK, |(_, rank)| *rank)
+}
+
 fn health_rank() -> Expr {
-    let health = Expr::col((Entity, Column::Health));
-    Expr::case(health.clone().eq("off_track"), 0)
-        .case(health.clone().eq("blocked_goal"), 1)
-        .case(health.clone().eq("at_risk"), 2)
-        .case(health.clone().eq("update_missing"), 3)
-        .case(health.eq("proposed"), 5)
-        .finally(4)
-        .into()
+    let mut case = Expr::case(
+        Expr::col((Entity, Column::State)).is_in(["achieved", "dropped"]),
+        FINISHED_RANK,
+    );
+    for (value, rank) in GOAL_RANKS {
+        case = case.case(Expr::col((Entity, Column::Health)).eq(value), rank);
+    }
+    case.finally(NO_HEALTH_RANK).into()
 }
 
 fn page_query() -> sea_orm::Select<Entity> {

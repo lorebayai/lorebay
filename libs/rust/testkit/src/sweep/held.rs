@@ -155,7 +155,16 @@ async fn refused_person_writes(
     for &(operation, method, suffix) in PERSON_WRITES {
         if !matches!(
             operation,
-            "ChangeSpace" | "RotateJoinCode" | "AddPin" | "MovePin" | "RemovePin" | "SetGoal"
+            "ChangeSpace"
+                | "RotateJoinCode"
+                | "AddPin"
+                | "MovePin"
+                | "RemovePin"
+                | "SetGoal"
+                | "ChangeGoal"
+                | "ChangeGoalGates"
+                | "DropGoal"
+                | "ReopenGoal"
         ) {
             continue;
         }

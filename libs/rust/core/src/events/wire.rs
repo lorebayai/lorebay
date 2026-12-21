@@ -29,6 +29,26 @@ use crate::{
     WriteOperation, WriteScope, read_role,
 };
 
+/// Records goal.terms_changed.
+pub const GOAL_TERMS_CHANGED: EventKind = EventKind {
+    name: "goal.terms_changed",
+    version: 1,
+};
+/// Records goal.dropped.
+pub const GOAL_DROPPED: EventKind = EventKind {
+    name: "goal.dropped",
+    version: 1,
+};
+/// Records goal.reopened.
+pub const GOAL_REOPENED: EventKind = EventKind {
+    name: "goal.reopened",
+    version: 1,
+};
+/// Records goal.health_changed.
+pub const GOAL_HEALTH_CHANGED: EventKind = EventKind {
+    name: "goal.health_changed",
+    version: 1,
+};
 /// A person set a finite goal.
 pub const GOAL_SET: EventKind = EventKind {
     name: "goal.set",
@@ -341,6 +361,10 @@ pub fn event_kinds() -> BTreeMap<String, Vec<i16>> {
 }
 
 const CORE_KINDS: &[EventKind] = &[
+    GOAL_TERMS_CHANGED,
+    GOAL_DROPPED,
+    GOAL_REOPENED,
+    GOAL_HEALTH_CHANGED,
     GOAL_SET,
     GOAL_OWNER_CHANGED,
     AGENT_DECLINED,
@@ -432,6 +456,11 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddPin => "AddPin",
+        WriteOperation::ChangeGoal => "ChangeGoal",
+        WriteOperation::ChangeGoalGates => "ChangeGoalGates",
+        WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
+        WriteOperation::DropGoal => "DropGoal",
+        WriteOperation::ReopenGoal => "ReopenGoal",
         WriteOperation::SetGoal => "SetGoal",
         WriteOperation::MovePin => "MovePin",
         WriteOperation::RemovePin => "RemovePin",
@@ -543,6 +572,10 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordSpaceContextDelivery => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddPin => Some(PIN_ADDED),
+        WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
+        WriteOperation::DropGoal => Some(GOAL_DROPPED),
+        WriteOperation::ReopenGoal => Some(GOAL_REOPENED),
+        WriteOperation::ChangeGoalHealth => Some(GOAL_HEALTH_CHANGED),
         WriteOperation::SetGoal => Some(GOAL_SET),
         WriteOperation::MovePin => Some(PIN_MOVED),
         WriteOperation::RemovePin => Some(PIN_REMOVED),
@@ -708,6 +741,11 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         WriteOperation::AcceptTask
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddPin
+        | WriteOperation::ChangeGoal
+        | WriteOperation::ChangeGoalGates
+        | WriteOperation::ChangeGoalHealth
+        | WriteOperation::DropGoal
+        | WriteOperation::ReopenGoal
         | WriteOperation::SetGoal
         | WriteOperation::MovePin
         | WriteOperation::RemovePin

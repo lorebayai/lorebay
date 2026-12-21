@@ -29,6 +29,13 @@ impl MigrationTrait for Migration {
                 [SpaceGoal::SpaceId, SpaceGoal::State],
             ))
             .await?;
+        manager
+            .create_index(index(
+                "space_goal_health_due_at_id_idx",
+                SpaceGoal::Table,
+                [SpaceGoal::HealthDueAt, SpaceGoal::Id],
+            ))
+            .await?;
         Ok(())
     }
 }
@@ -50,6 +57,11 @@ fn goal() -> TableCreateStatement {
         .col(big_integer(Revision))
         .col(big_integer(NextCheckNumber).default(1))
         .col(text_null(Health))
+        .col(json_binary_null(HealthRules))
+        .col(timestamp_with_time_zone_null(HealthDueAt))
+        .col(timestamp_with_time_zone_null(FinishedAt))
+        .col(uuid_null(FinishedByPersonId))
+        .col(text_null(DropReason))
         .col(timestamp_with_time_zone(ActiveSince))
         .col(uuid_null(PassedFromPersonId))
         .col(text_null(PassedCause))
@@ -99,6 +111,13 @@ fn goal_constraints(table: &mut TableCreateStatement) {
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
         ));
+    table.foreign_key(&mut composite_fk(
+        "space_goal_tenant_id_finished_by_person_id_fkey",
+        SpaceGoal::Table,
+        (TenantId, FinishedByPersonId),
+        SpacePerson::Table,
+        (SpacePerson::TenantId, SpacePerson::Id),
+    ));
     goal_checks(table);
 }
 
@@ -110,6 +129,7 @@ fn terms() -> TableCreateStatement {
         .col(uuid(TenantId))
         .col(uuid(GoalId))
         .col(big_integer(Version))
+        .col(text(Title))
         .col(json_binary(Outcome))
         .col(json_binary_null(Constraints))
         .col(text_null(Deadline))
@@ -301,6 +321,21 @@ fn goal_checks(table: &mut TableCreateStatement) {
                 "proposed",
             ]),
         ))
+        .check((
+            "space_goal_finished_check",
+            Expr::col(State)
+                .is_in(["achieved", "dropped"])
+                .eq(Expr::col(FinishedAt).is_not_null())
+                .and(
+                    Expr::col(FinishedByPersonId)
+                        .is_null()
+                        .eq(Expr::col(FinishedAt).is_null()),
+                ),
+        ))
+        .check((
+            "space_goal_drop_reason_check",
+            length(DropReason).between(1, 2_000),
+        ))
         .check(("space_goal_link_token_check", length(LinkToken).eq(8)))
         .check(("space_goal_title_check", length(Title).between(1, 200)))
         .check((
@@ -312,6 +347,10 @@ fn goal_checks(table: &mut TableCreateStatement) {
 fn terms_checks(table: &mut TableCreateStatement) {
     use SpaceGoalTerms::*;
     table
+        .check((
+            "space_goal_terms_title_check",
+            length(Title).between(1, 200),
+        ))
         .check((
             "space_goal_terms_period_check",
             Expr::col(Period).is_in(["day", "week", "two_weeks", "month"]),

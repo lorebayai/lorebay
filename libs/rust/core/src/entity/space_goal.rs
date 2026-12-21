@@ -31,6 +31,13 @@ pub struct Model {
     pub next_check_number: i64,
     #[sea_orm(column_type = "Text", nullable)]
     pub health: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub health_rules: Option<Json>,
+    pub health_due_at: Option<DateTimeWithTimeZone>,
+    pub finished_at: Option<DateTimeWithTimeZone>,
+    pub finished_by_person_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub drop_reason: Option<String>,
     pub active_since: DateTimeWithTimeZone,
     pub passed_from_person_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
@@ -56,6 +63,14 @@ pub enum Relation {
     SpaceGoalTermCheck,
     #[sea_orm(has_many = "super::space_goal_terms::Entity")]
     SpaceGoalTerms,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::FinishedByPersonId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson3,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::OwnerPersonId)",

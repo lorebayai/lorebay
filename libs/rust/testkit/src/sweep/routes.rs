@@ -11,6 +11,22 @@ use super::{Ledger, record, text};
 // Audited against auth::routes, audit::routes, web_api::routes and file_routes.
 // The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
+    (
+        "PATCH",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}",
+    ),
+    (
+        "PATCH",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
     (
@@ -699,6 +715,12 @@ fn namespace_payload(
         request.json(&json!({"mark":{"kind":"records","records":[target.task["task_id"]]}}))
     } else if template.ends_with("/inbox/mark-read") {
         request.json(&json!({"update":"up_7k2m","read":true}))
+    } else if *method == Method::PATCH && template.ends_with("/goals/{goal}") {
+        request.json(&json!({"version":1,"due":"2099-12-30"}))
+    } else if *method == Method::PATCH && template.ends_with("/goals/{goal}/gates") {
+        request.json(&json!({"add":{"wording":"Ask first","person":target.owner.username}}))
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/drop") {
+        request.json(&json!({"reason":"Not needed","confirm":true}))
     } else if *method == Method::POST && template.ends_with("/goals") {
         request.json(&goal_body())
     } else if *method == Method::POST && template.ends_with("/pins") {

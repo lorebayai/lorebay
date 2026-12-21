@@ -2,7 +2,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{assert_problem, call, call_error, create_space, list_page, login, request};
+use crate::helpers::{
+    Server, assert_problem, call, call_error, create_space, list_page, login, request,
+};
 use crate::idempotency::send;
 use crate::tasks::helpers::{setup, space_member};
 
@@ -94,4 +96,152 @@ async fn keyed_set_goal_hides_a_private_space_from_an_outsider_agent() {
         assert_eq!(problem["detail"], "Viewers in Team don't set goals.");
     }
     server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_writes_answer_on_the_web_api_and_read_the_same_through_mcp() {
+    let (server, person, agent) = setup().await;
+    let mut terms = input();
+    terms["constraints"] = json!("Ask before spending");
+    request(&server, &person, Method::POST, GOALS, terms)
+        .await
+        .error_for_status()
+        .unwrap();
+    let path = format!("{GOALS}/G-1");
+    let key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let response = send(
+            &server,
+            &person,
+            (Method::PATCH, &path, &key),
+            json!({"version":1,"title":"Changed launch"}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["terms"]["version"],
+            2
+        );
+    }
+    let response = request(
+        &server,
+        &person,
+        Method::PATCH,
+        &path,
+        json!({"version":2,"constraints":null}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let value: Value = response.json().await.unwrap();
+    assert_eq!(value["terms"]["version"], 3);
+    assert_eq!(value["terms"]["constraints"], Value::Null);
+    finish_goal_writes(&server, &person, &agent, &path).await;
+    server.stop().await;
+}
+
+async fn finish_goal_writes(server: &Server, person: &Value, agent: &Value, path: &str) {
+    let response = request(
+        server,
+        person,
+        Method::PATCH,
+        &format!("{path}/gates"),
+        json!({"add":{"wording":"Ask first","person":"alice"}}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["terms"]["version"],
+        4
+    );
+    let response = request(
+        server,
+        person,
+        Method::POST,
+        &format!("{path}/drop"),
+        json!({"reason":"Partner pulled out"}),
+    )
+    .await;
+    let preview = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(preview["preview"], json!([]));
+    let response = request(
+        server,
+        person,
+        Method::POST,
+        &format!("{path}/drop"),
+        json!({"reason":"Partner pulled out","confirm":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<Value>().await.unwrap()["state"], "dropped");
+    reopen_and_read(server, person, agent, path).await;
+}
+
+#[tokio::test]
+async fn keyed_goal_writes_hide_a_private_space_from_an_outsider_agent() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    create_space(&server, &person, "Private goals").await;
+    let private = "/v1/namespaces/team/spaces/private-goals/goals";
+    request(&server, &person, Method::POST, private, input())
+        .await
+        .error_for_status()
+        .unwrap();
+    for key in [None, Some(Uuid::now_v7().to_string())] {
+        let path = format!("{private}/G-1");
+        let body = json!({"version":1,"title":"Changed"});
+        let response = if let Some(key) = key {
+            send(&server, &agent, (Method::PATCH, &path, &key), body).await
+        } else {
+            request(&server, &agent, Method::PATCH, &path, body).await
+        };
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
+    let response = send(
+        &server,
+        &agent,
+        (
+            Method::PATCH,
+            &format!("{GOALS}/G-1"),
+            &Uuid::now_v7().to_string(),
+        ),
+        json!({"version":1,"title":"Changed"}),
+    )
+    .await;
+    let problem = assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
+    assert_eq!(
+        problem["detail"],
+        format!(
+            "G-1 is not changed. Only {} can edit G-1.",
+            goal["owner"]["name"].as_str().unwrap()
+        )
+    );
+    server.stop().await;
+}
+
+async fn reopen_and_read(server: &Server, person: &Value, agent: &Value, path: &str) {
+    let response = request(
+        server,
+        person,
+        Method::POST,
+        &format!("{path}/reopen"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let reopened: Value = response.json().await.unwrap();
+    assert_eq!(reopened["terms"]["version"], 5);
+    let read = list_page(server, agent, path, &[]).await;
+    assert_eq!(
+        read,
+        call(server, agent, "get_goal", json!({"goal_id":reopened["id"]})).await
+    );
 }

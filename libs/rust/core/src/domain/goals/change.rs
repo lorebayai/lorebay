@@ -1,0 +1,781 @@
+use std::collections::HashSet;
+
+use sea_orm::{IntoActiveModel, Set};
+use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::health;
+use super::input::{clean, deciding_person, invalid, validate_check, validate_terms};
+use super::read::render;
+use super::write::{enum_text, quoted};
+use super::{
+    GoalChanges, GoalCheckChange, GoalCheckKind, GoalError, GoalGateChanges, GoalWrite,
+    NewGoalCheck, NewGoalTarget,
+};
+use crate::domain::id::primary_key;
+use crate::domain::key::{ItemRef, KeyKind, format_key};
+use crate::domain::request_decide::channel;
+use crate::domain::space_access::{
+    AuthorizedSpace, READ_ROLES, check_space, check_space_membership,
+};
+use crate::domain::stored::{require_stored_id, stored_id};
+use crate::entity::{space_goal, space_goal_check, space_goal_term_check, space_goal_terms};
+use crate::operation::object_refs;
+use crate::repository::{
+    GoalCheckRepository, GoalRepository, GoalTermCheckRepository, GoalTermsRepository,
+    PersonRepository,
+};
+use crate::{
+    CallTarget, Caller, OperationAccess, OperationHandle, SpaceAccessError, SpaceEntry, SpaceError,
+    TargetKind, Write, WriteOperation, open_space,
+};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct Draft {
+    pub terms: space_goal_terms::Model,
+    pub checks: Vec<space_goal_term_check::Model>,
+    pub next_number: i64,
+}
+
+/// Changes an active goal's terms at the supplied current version.
+pub async fn change_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    goal: &str,
+    mut changes: GoalChanges,
+) -> Result<GoalWrite, GoalError> {
+    let (authorized, row) =
+        lock_owned_goal(write, caller, space, goal, WriteOperation::ChangeGoal).await?;
+    require_state(write, &row).await?;
+    if row.terms_version != changes.version {
+        return Err(GoalError::VersionChanged {
+            goal: goal_key(&row),
+            current: row.terms_version,
+            given: changes.version,
+        });
+    }
+    let mut draft = draft(write, &row).await?;
+    validate_terms(&mut changes, health::now(write)?.date_naive())?;
+    change_terms(&mut draft.terms, caller, &changes);
+    change_checks(write, (caller, &authorized), &row, &mut draft, changes).await?;
+    next_version(write, caller, &row, &mut draft).await?;
+    save_version(
+        write,
+        (caller, &authorized),
+        row,
+        draft,
+        WriteOperation::ChangeGoal,
+    )
+    .await
+}
+
+/// Adds, edits and removes ask-first gates in one new terms version.
+pub async fn change_goal_gates(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    goal: &str,
+    changes: GoalGateChanges,
+) -> Result<GoalWrite, GoalError> {
+    let (authorized, row) =
+        lock_owned_goal(write, caller, space, goal, WriteOperation::ChangeGoalGates).await?;
+    require_state(write, &row).await?;
+    if changes.add.is_none() && changes.edit.is_none() && changes.remove.is_none() {
+        return Err(invalid("gates", "Give a gate to add, edit or remove."));
+    }
+    let mut draft = draft(write, &row).await?;
+    let mut gates = draft
+        .terms
+        .gates
+        .as_array()
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("Invalid goal gates"))?;
+    change_gates(write, (caller, &authorized), &row, &mut gates, changes).await?;
+    draft.terms.gates = json!(gates);
+    next_version(write, caller, &row, &mut draft).await?;
+    save_version(
+        write,
+        (caller, &authorized),
+        row,
+        draft,
+        WriteOperation::ChangeGoalGates,
+    )
+    .await
+}
+
+pub(super) async fn lock_owned_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    goal: &str,
+    operation: WriteOperation,
+) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
+    write
+        .begin_operation(caller, operation, CallTarget::Space(space))
+        .await??;
+    let mut authorized =
+        check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
+    let row = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_in_space(authorized.space.id, goal)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    require_owner(write.handle(), caller, &row).await?;
+    authorized.space = open_space(
+        write,
+        authorized.space.id,
+        SpaceEntry::Target(authorized.role),
+    )
+    .await?;
+    Ok((authorized, row))
+}
+
+pub(crate) async fn authorize_owner_repeat(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> Result<(), SpaceError> {
+    let CallTarget::Object(TargetKind::Goal, id) = target else {
+        return Err(SpaceAccessError::NotFound.into());
+    };
+    let row = GoalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(id)
+        .await?
+        .filter(|row| Some(row.tenant_id) == stored_id(&caller.tenant_id))
+        .ok_or(SpaceAccessError::NotFound)?;
+    check_space(
+        OperationAccess::Read(handle),
+        caller,
+        &row.space_id.to_string(),
+        READ_ROLES,
+    )
+    .await?;
+    require_owner(handle, caller, &row).await?;
+    Ok(())
+}
+
+async fn require_owner(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+) -> Result<(), SpaceAccessError> {
+    if !caller.is_agent() && Some(row.owner_person_id) == stored_id(caller.person_id()) {
+        return Ok(());
+    }
+    let owner = PersonRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&caller.tenant_id, &row.owner_person_id.to_string())
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?
+        .name;
+    let goal = goal_key(row);
+    Err(if caller.is_agent() {
+        SpaceAccessError::GoalPersonRequired { goal, owner }
+    } else {
+        SpaceAccessError::GoalEditOwnerRequired { goal, owner }
+    })
+}
+
+pub(super) fn goal_key(row: &space_goal::Model) -> String {
+    format_key(KeyKind::Goal, row.number)
+}
+
+pub(super) async fn require_state(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+) -> Result<(), GoalError> {
+    let reopen = write.current_operation() == Some(WriteOperation::ReopenGoal);
+    if (!reopen && row.state == "active")
+        || (reopen && matches!(row.state.as_str(), "achieved" | "dropped"))
+    {
+        return Ok(());
+    }
+    let key = goal_key(row);
+    let detail = match row.state.as_str() {
+        "active" => format!("{key} is already active."),
+        "achieved" | "dropped" => format!("{key} is {}. Reopen it to change it.", row.state),
+        "declined" => format!(
+            "{key} was declined, so it can't be {}.",
+            if reopen { "reopened" } else { "changed" }
+        ),
+        "proposed" => format!(
+            "{key} isn't started yet. It's still proposed, so agents wait until {} approves it.",
+            PersonRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .by_id(&row.tenant_id.to_string(), &row.owner_person_id.to_string())
+                .await?
+                .ok_or(GoalError::NotFound)?
+                .name
+        ),
+        _ => return Err(anyhow::anyhow!("Invalid goal state").into()),
+    };
+    Err(GoalError::StateInvalid(detail))
+}
+
+pub(super) async fn draft(write: &Write<'_>, row: &space_goal::Model) -> Result<Draft, GoalError> {
+    let terms = GoalTermsRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .at_version(row.id, row.terms_version)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let checks = GoalTermCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .at_version(row.id, row.terms_version)
+        .await?;
+    Ok(Draft {
+        terms,
+        checks,
+        next_number: row.next_check_number,
+    })
+}
+
+fn change_terms(terms: &mut space_goal_terms::Model, caller: &Caller, changes: &GoalChanges) {
+    if let Some(title) = &changes.title {
+        terms.title.clone_from(title);
+    }
+    if let Some(outcome) = &changes.outcome {
+        terms.outcome = quoted(outcome, caller);
+    }
+    if let Some(constraints) = &changes.constraints {
+        terms.constraints = constraints.as_deref().map(|text| quoted(text, caller));
+    }
+    if let Some(due) = &changes.due {
+        terms.deadline = Some(due.clone());
+    }
+    if let Some(cadence) = &changes.cadence {
+        terms.cadence.clone_from(cadence);
+    }
+    if let Some(budget) = &changes.budget {
+        terms.budget_amount = budget.as_ref().map(|budget| budget.amount);
+        terms.budget_unit = budget.as_ref().map(|budget| budget.unit.clone());
+        terms.budget_words = budget
+            .as_ref()
+            .and_then(|budget| budget.words.as_deref())
+            .map(|text| quoted(text, caller));
+    }
+}
+
+async fn change_checks(
+    write: &Write<'_>,
+    (caller, space): (&Caller, &AuthorizedSpace),
+    row: &space_goal::Model,
+    draft: &mut Draft,
+    changes: GoalChanges,
+) -> Result<(), GoalError> {
+    let identities = GoalCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goal(row.id)
+        .await?;
+    let CheckEdits { edits, remove } = resolve_checks(row, draft, &identities, changes)?;
+    let mut added = Vec::new();
+    for (index, change) in edits {
+        let number = index
+            .and_then(|index| {
+                identities
+                    .iter()
+                    .find(|id| id.id == draft.checks[index].check_id)
+            })
+            .map_or(draft.next_number, |id| id.number);
+        let current = index.map(|index| &draft.checks[index]);
+        let check = merged_check(write, caller, space, (current, change), number).await?;
+        if let Some(index) = index {
+            draft.checks[index] = check;
+        } else {
+            let mut check = check;
+            check.check_id = primary_key();
+            added.push(new_identity(write, row, check.check_id, draft.next_number)?);
+            draft.next_number += 1;
+            draft.checks.push(check);
+        }
+    }
+    GoalCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert_many(added)
+        .await?;
+    draft.checks = draft
+        .checks
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !remove.contains(index))
+        .map(|(_, check)| check.clone())
+        .collect();
+    Ok(())
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct CheckEdits {
+    edits: Vec<(Option<usize>, GoalCheckChange)>,
+    remove: HashSet<usize>,
+}
+
+fn resolve_checks(
+    row: &space_goal::Model,
+    draft: &Draft,
+    identities: &[space_goal_check::Model],
+    changes: GoalChanges,
+) -> Result<CheckEdits, GoalError> {
+    let mut seen = HashSet::new();
+    let mut edits = Vec::new();
+    for change in changes.checks {
+        let index = change
+            .check
+            .as_deref()
+            .map(|reference| check_index(row, draft, identities, reference, "checks.check"))
+            .transpose()?;
+        if let Some(index) = index {
+            check_once(&mut seen, index, identities, draft, "checks.check")?;
+        }
+        edits.push((index, change));
+    }
+    let mut remove = HashSet::new();
+    for reference in changes.remove {
+        let index = check_index(row, draft, identities, &reference, "remove")?;
+        check_once(&mut seen, index, identities, draft, "remove")?;
+        remove.insert(index);
+    }
+    if draft.checks.len() + edits.iter().filter(|(index, _)| index.is_none()).count()
+        == remove.len()
+    {
+        return Err(invalid("remove", "Keep at least one check."));
+    }
+    Ok(CheckEdits { edits, remove })
+}
+
+fn new_identity(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    id: Uuid,
+    number: i64,
+) -> Result<space_goal_check::ActiveModel, GoalError> {
+    Ok(space_goal_check::ActiveModel {
+        id: Set(id),
+        tenant_id: Set(row.tenant_id),
+        goal_id: Set(row.id),
+        number: Set(number),
+        created_at: Set(health::now(write)?.fixed_offset()),
+    })
+}
+
+fn check_index(
+    row: &space_goal::Model,
+    draft: &Draft,
+    identities: &[space_goal_check::Model],
+    reference: &str,
+    field: &'static str,
+) -> Result<usize, GoalError> {
+    let identity =
+        identities
+            .iter()
+            .find(|identity| match ItemRef::parse(KeyKind::Check, reference) {
+                ItemRef::Id(id) => Some(identity.id) == stored_id(id),
+                ItemRef::Key(number) => identity.number == number,
+            });
+    identity
+        .and_then(|identity| {
+            draft
+                .checks
+                .iter()
+                .position(|check| check.check_id == identity.id)
+        })
+        .ok_or_else(|| invalid(field, format!("{} has no {reference}.", goal_key(row))))
+}
+
+fn check_once(
+    seen: &mut HashSet<usize>,
+    index: usize,
+    identities: &[space_goal_check::Model],
+    draft: &Draft,
+    field: &'static str,
+) -> Result<(), GoalError> {
+    if seen.insert(index) {
+        return Ok(());
+    }
+    let number = identities
+        .iter()
+        .find(|id| id.id == draft.checks[index].check_id)
+        .ok_or_else(|| anyhow::anyhow!("Missing goal check identity"))?
+        .number;
+    Err(invalid(
+        field,
+        format!("C-{number} is named twice. Give each check one change."),
+    ))
+}
+
+fn stored_check(row: &space_goal_term_check::Model) -> Result<NewGoalCheck, GoalError> {
+    Ok(NewGoalCheck {
+        wording: Some(text_words(&row.wording)?),
+        evidence_needed: row.evidence_needed.as_ref().map(text_words).transpose()?,
+        kind: Some(super::words::enum_value(&row.kind)?),
+        target: if row.kind == "target" {
+            Some(NewGoalTarget {
+                name: row
+                    .target_name
+                    .clone()
+                    .ok_or_else(|| anyhow::anyhow!("Missing target name"))?,
+                unit: row
+                    .target_unit
+                    .clone()
+                    .ok_or_else(|| anyhow::anyhow!("Missing target unit"))?,
+                direction: super::words::enum_value(
+                    row.target_direction
+                        .as_deref()
+                        .ok_or_else(|| anyhow::anyhow!("Missing target direction"))?,
+                )?,
+                baseline: row
+                    .target_baseline
+                    .ok_or_else(|| anyhow::anyhow!("Missing baseline"))?,
+                baseline_unit: None,
+                target: row
+                    .target_value
+                    .ok_or_else(|| anyhow::anyhow!("Missing target"))?,
+            })
+        } else {
+            None
+        },
+        decider: row.decider_person_id.map(|id| id.to_string()),
+    })
+}
+
+fn text_words(value: &Value) -> Result<String, GoalError> {
+    Ok(value["parts"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Invalid goal text"))?
+        .iter()
+        .map(|part| {
+            part["quoted"]
+                .as_str()
+                .or_else(|| part["inferred"].as_str())
+                .unwrap_or_default()
+        })
+        .collect())
+}
+
+async fn merged_check(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    (current, change): (Option<&space_goal_term_check::Model>, GoalCheckChange),
+    number: i64,
+) -> Result<space_goal_term_check::Model, GoalError> {
+    if current.is_some()
+        && change.wording.is_none()
+        && change.evidence_needed.is_none()
+        && change.kind.is_none()
+        && change.target.is_none()
+        && change.decider.is_none()
+    {
+        return Err(invalid(
+            "checks",
+            format!("Give C-{number} its new wording, kind, target, decider or evidence."),
+        ));
+    }
+    let mut input = current
+        .map(stored_check)
+        .transpose()?
+        .unwrap_or(NewGoalCheck {
+            wording: None,
+            evidence_needed: None,
+            kind: None,
+            target: None,
+            decider: None,
+        });
+    let decider_changed =
+        change.decider.is_some() || change.kind.is_some_and(|kind| Some(kind) != input.kind);
+    merge_input(&mut input, change);
+    validate_check(
+        &mut input,
+        usize::try_from(number).map_err(anyhow::Error::from)?,
+    )?;
+    let decider = if input.kind == Some(GoalCheckKind::Judgment) {
+        if decider_changed || current.is_none() {
+            Some(
+                deciding_person(write.transaction(), caller, space, input.decider.as_deref())
+                    .await?,
+            )
+        } else {
+            current.and_then(|row| row.decider_person_id)
+        }
+    } else {
+        None
+    };
+    check_row(caller, current, input, decider)
+}
+
+fn merge_input(input: &mut NewGoalCheck, change: GoalCheckChange) {
+    if let Some(kind) = change.kind {
+        if kind != GoalCheckKind::Target {
+            input.target = None;
+        }
+        if kind != GoalCheckKind::Judgment || input.kind != Some(kind) {
+            input.decider = None;
+        }
+        input.kind = Some(kind);
+    }
+    if change.target.is_some() && change.wording.is_none() {
+        input.wording = None;
+    }
+    if let Some(wording) = change.wording {
+        input.wording = Some(wording);
+    }
+    if let Some(evidence) = change.evidence_needed {
+        input.evidence_needed = evidence;
+    }
+    if let Some(target) = change.target {
+        input.target = Some(target);
+    }
+    if let Some(decider) = change.decider {
+        input.decider = Some(decider);
+    }
+}
+
+fn check_row(
+    caller: &Caller,
+    current: Option<&space_goal_term_check::Model>,
+    input: NewGoalCheck,
+    decider: Option<Uuid>,
+) -> Result<space_goal_term_check::Model, GoalError> {
+    let target = input.target.as_ref();
+    let wording = quoted(
+        input
+            .wording
+            .as_deref()
+            .ok_or_else(|| invalid("checks.wording", "Give words."))?,
+        caller,
+    );
+    let mut row = space_goal_term_check::Model {
+        goal_id: Uuid::nil(),
+        version: 0,
+        check_id: Uuid::nil(),
+        tenant_id: Uuid::nil(),
+        position: 0,
+        wording,
+        wording_version: 0,
+        evidence_needed: input
+            .evidence_needed
+            .as_deref()
+            .map(|text| quoted(text, caller)),
+        kind: enum_text(input.kind.unwrap_or(GoalCheckKind::PassFail))?,
+        target_name: target.map(|target| target.name.clone()),
+        target_unit: target.map(|target| target.unit.clone()),
+        target_direction: target
+            .map(|target| enum_text(target.direction))
+            .transpose()?,
+        target_baseline: target.map(|target| target.baseline),
+        target_value: target.map(|target| target.target),
+        decider_person_id: decider,
+    };
+    if let Some(current) = current {
+        preserve_check(current, &mut row, &input.evidence_needed)?;
+    }
+    Ok(row)
+}
+
+pub(super) async fn next_version(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    draft: &mut Draft,
+) -> Result<(), GoalError> {
+    let version = row.terms_version + 1;
+    let now = health::now(write)?.fixed_offset();
+    draft.terms.id = primary_key();
+    draft.terms.version = version;
+    draft.terms.made_by_person_id = require_stored_id(caller.person_id())?;
+    draft.terms.made_channel = channel(caller).into();
+    draft.terms.made_at = now;
+    draft.terms.created_at = now;
+    GoalTermsRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(draft.terms.clone().into_active_model())
+        .await?;
+    let mut checks = Vec::new();
+    for (position, check) in draft.checks.iter_mut().enumerate() {
+        check.goal_id = row.id;
+        check.tenant_id = row.tenant_id;
+        check.version = version;
+        check.position = i32::try_from(position).map_err(anyhow::Error::from)?;
+        if check.wording_version == 0 {
+            check.wording_version = version;
+        }
+        checks.push(check.clone().into_active_model());
+    }
+    GoalTermCheckRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert_many(checks)
+        .await?;
+    Ok(())
+}
+
+async fn save_version(
+    write: &mut Write<'_>,
+    (caller, space): (&Caller, &AuthorizedSpace),
+    row: space_goal::Model,
+    draft: Draft,
+    operation: WriteOperation,
+) -> Result<GoalWrite, GoalError> {
+    let derived = health::for_goal(&row, &draft.terms, health::now(write)?);
+    let mut active = row.clone().into_active_model();
+    active.title = Set(draft.terms.title);
+    active.terms_version = Set(draft.terms.version);
+    active.next_check_number = Set(draft.next_number);
+    active.revision = Set(row.revision + 1);
+    active.updated_at = Set(health::now(write)?.fixed_offset());
+    health::apply(write, &row, &mut active, derived)?;
+    let updated = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(active)
+        .await?;
+    write.record_metadata(
+        operation,
+        &caller.tenant_id,
+        vec![object_refs("goal", row.id, Some(row.space_id))],
+        [
+            ("from_version".into(), json!(row.terms_version)),
+            ("to_version".into(), json!(updated.terms_version)),
+        ]
+        .into(),
+    );
+    render(
+        (write.transaction(), write.state(), caller),
+        updated,
+        space,
+        None,
+    )
+    .await
+}
+
+async fn change_gates(
+    write: &Write<'_>,
+    (caller, space): (&Caller, &AuthorizedSpace),
+    row: &space_goal::Model,
+    gates: &mut Vec<Value>,
+    changes: GoalGateChanges,
+) -> Result<(), GoalError> {
+    let edit = changes
+        .edit
+        .as_ref()
+        .map(|edit| gate_index(row, gates, &edit.gate, "edit.gate"))
+        .transpose()?;
+    let remove = changes
+        .remove
+        .as_deref()
+        .map(|reference| gate_index(row, gates, reference, "remove"))
+        .transpose()?;
+    if let Some(index) = edit {
+        if remove == Some(index) {
+            return Err(invalid(
+                "remove",
+                format!(
+                    "Gate {} is both edited and removed. Give it one change.",
+                    index + 1
+                ),
+            ));
+        }
+        let edit = changes
+            .edit
+            .ok_or_else(|| anyhow::anyhow!("Missing gate edit"))?;
+        if edit.wording.is_none() && edit.person.is_none() {
+            return Err(invalid(
+                "edit",
+                format!("Give gate {} new wording or a person.", index + 1),
+            ));
+        }
+        if let Some(mut wording) = edit.wording {
+            clean(&mut wording, "edit.wording", 2_000)?;
+            gates[index]["wording"] = quoted(&wording, caller);
+        }
+        if let Some(person) = edit.person {
+            gates[index]["person_id"] =
+                json!(gate_person(write, caller, space, &person, "edit.person").await?);
+        }
+    }
+    if let Some(index) = remove {
+        gates.remove(index);
+    }
+    if let Some(mut add) = changes.add {
+        clean(&mut add.wording, "add.wording", 2_000)?;
+        gates.push(json!({"id":primary_key(),"wording":quoted(&add.wording, caller),"person_id":gate_person(write, caller, space, &add.person, "add.person").await?}));
+    }
+    Ok(())
+}
+
+fn gate_index(
+    row: &space_goal::Model,
+    gates: &[Value],
+    reference: &str,
+    field: &'static str,
+) -> Result<usize, GoalError> {
+    gates
+        .iter()
+        .enumerate()
+        .find(|(index, gate)| {
+            reference.parse::<usize>().ok() == Some(index + 1)
+                || gate["id"].as_str() == Some(reference)
+        })
+        .map(|(index, _)| index)
+        .ok_or_else(|| invalid(field, format!("{} has no gate {reference}.", goal_key(row))))
+}
+
+async fn gate_person(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    person: &str,
+    field: &'static str,
+) -> Result<Uuid, GoalError> {
+    deciding_person(write.transaction(), caller, space, Some(person))
+        .await
+        .map_err(|error| match error {
+            GoalError::DeciderNotAllowed(refusal) => invalid(field, refusal.to_string()),
+            error => error,
+        })
+}
+
+fn preserve_check(
+    current: &space_goal_term_check::Model,
+    row: &mut space_goal_term_check::Model,
+    evidence: &Option<String>,
+) -> Result<(), GoalError> {
+    row.goal_id = current.goal_id;
+    row.tenant_id = current.tenant_id;
+    row.check_id = current.check_id;
+    if text_words(&current.wording)? == text_words(&row.wording)? {
+        row.wording.clone_from(&current.wording);
+    }
+    if current
+        .evidence_needed
+        .as_ref()
+        .map(text_words)
+        .transpose()?
+        == *evidence
+    {
+        row.evidence_needed.clone_from(&current.evidence_needed);
+    }
+    let mut comparable = row.clone();
+    comparable.wording_version = current.wording_version;
+    comparable.version = current.version;
+    comparable.position = current.position;
+    comparable
+        .evidence_needed
+        .clone_from(&current.evidence_needed);
+    if &comparable == current {
+        row.wording_version = current.wording_version;
+    }
+    Ok(())
+}

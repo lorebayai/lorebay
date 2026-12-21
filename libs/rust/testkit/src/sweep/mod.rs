@@ -223,6 +223,11 @@ macro_rules! isolation_sweep {
     ($start:path $(, $assert:path)?) => {
         $crate::__isolation_write_cases! {
             AcceptTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept"),
+            ChangeGoal => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}"),
+            ChangeGoalGates => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates"),
+            DropGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop"),
+            ReopenGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen"),
+            ChangeGoalHealth => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             SetGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
             AddPin => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
             MovePin => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}/move"),

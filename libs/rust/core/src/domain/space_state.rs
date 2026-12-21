@@ -254,6 +254,11 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | AddCheckpoint
         | AddComment
         | AddPin
+        | ChangeGoal
+        | ChangeGoalGates
+        | ChangeGoalHealth
+        | DropGoal
+        | ReopenGoal
         | SetGoal
         | MovePin
         | RemovePin
@@ -389,6 +394,11 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | AddComment
         | AddMember
         | AddPin
+        | ChangeGoal
+        | ChangeGoalGates
+        | ChangeGoalHealth
+        | DropGoal
+        | ReopenGoal
         | SetGoal
         | AddRequestReminders
         | AnswerRequest

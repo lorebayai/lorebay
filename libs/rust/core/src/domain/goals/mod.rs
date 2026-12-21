@@ -8,11 +8,19 @@ use uuid::Uuid;
 use super::comments::PersonRef;
 use crate::{CallerError, SpaceAccessError, TenantError};
 
+pub(crate) use change::authorize_owner_repeat;
+pub use change::{change_goal, change_goal_gates};
 pub(crate) use departure::{goal_successor, pass_ineligible_goals};
+pub use finish::{drop_goal, reopen_goal};
+pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub use write::set_goal;
 
+mod change;
 mod departure;
+mod finish;
+mod health;
+mod health_job;
 mod input;
 mod read;
 mod words;
@@ -937,10 +945,14 @@ pub enum GoalError {
     Database(#[from] sea_orm::DbErr),
     #[error("{0}")]
     DeciderNotAllowed(DeciderRefusal),
+    #[error("Confirm dropping {goal}.")]
+    DropPreview { goal: String, preview: Vec<String> },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Record not found.")]
     NotFound,
+    #[error("{0}")]
+    StateInvalid(String),
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("Not recorded: the baseline of C-{check} is in {given}, not {expected}.")]
@@ -951,6 +963,14 @@ pub enum GoalError {
     },
     #[error("{field}: {detail}")]
     Validation { field: String, detail: String },
+    #[error(
+        "{goal}'s terms are at v{current} now; this change was made against v{given}. Read {goal} again and send version {current}."
+    )]
+    VersionChanged {
+        goal: String,
+        current: i64,
+        given: i64,
+    },
 }
 
 /// Why a named person cannot decide a check.
@@ -962,4 +982,83 @@ pub enum DeciderRefusal {
     NotMember { space: String },
     #[error("Not saved: Viewers in {space} can't decide a check.")]
     Viewer { space: String },
+}
+
+/// Changes to current terms; omitted fields preserve their values.
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalChanges {
+    /// The current terms version.
+    pub version: i64,
+    /// The replacement title.
+    pub title: Option<String>,
+    /// The replacement outcome.
+    pub outcome: Option<String>,
+    /// A deadline today or later in UTC.
+    pub due: Option<String>,
+    /// The replacement update interval.
+    pub cadence: Option<String>,
+    /// Omission preserves constraints; inner None clears them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub constraints: Option<Option<String>>,
+    /// Omission preserves the budget; inner None clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Option<NewGoalBudget>>,
+    /// Checks to add or edit.
+    pub checks: Vec<GoalCheckChange>,
+    /// Current check keys or IDs to remove.
+    pub remove: Vec<String>,
+}
+
+/// An edit to a current check, or a new check without a reference.
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalCheckChange {
+    /// A current check key or ID; omission adds a check.
+    pub check: Option<String>,
+    /// The replacement check words.
+    pub wording: Option<String>,
+    /// Omission preserves evidence wording; inner None clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_needed: Option<Option<String>>,
+    /// The replacement evaluation kind.
+    pub kind: Option<GoalCheckKind>,
+    /// The complete replacement target.
+    pub target: Option<NewGoalTarget>,
+    /// The replacement judgment decider by ID or username.
+    pub decider: Option<String>,
+}
+
+/// Gate changes resolved against the current terms before applying them.
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalGateChanges {
+    /// A gate to append.
+    pub add: Option<NewGoalGate>,
+    /// A gate to edit in place.
+    pub edit: Option<GoalGateEdit>,
+    /// A gate ID or current one-based position to remove.
+    pub remove: Option<String>,
+}
+
+/// An edit to one current ask-first gate.
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalGateEdit {
+    /// The gate ID or current one-based position.
+    pub gate: String,
+    /// The replacement wording.
+    pub wording: Option<String>,
+    /// The replacement deciding person by ID or username.
+    pub person: Option<String>,
+}
+
+/// A reason and confirmation for dropping a goal.
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalDrop {
+    /// A one-line reason of at most 2,000 characters.
+    pub reason: String,
+    /// True confirms the preview and applies the drop.
+    pub confirm: bool,
 }

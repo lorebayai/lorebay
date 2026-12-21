@@ -27,6 +27,7 @@ pub(super) async fn names<C: ConnectionTrait>(
     for row in rows {
         ids.insert(row.owner_person_id.to_string());
         ids.extend(row.passed_from_person_id.map(|id| id.to_string()));
+        ids.extend(row.finished_by_person_id.map(|id| id.to_string()));
     }
     for row in terms {
         ids.insert(row.made_by_person_id.to_string());
@@ -82,14 +83,60 @@ pub(super) fn enum_value<T: DeserializeOwned>(value: &str) -> Result<T, GoalErro
         .map_err(|error| anyhow::Error::from(error).into())
 }
 
-pub(super) fn health(row: &goal::Model) -> Result<GoalHealth, GoalError> {
+pub(super) fn health(
+    row: &goal::Model,
+    deadline: Option<&str>,
+    today: chrono::NaiveDate,
+) -> Result<GoalHealth, GoalError> {
+    let rules: Vec<super::health::HealthRule> = row
+        .health_rules
+        .as_ref()
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(anyhow::Error::from)?
+        .unwrap_or_default();
+    let deadline =
+        deadline.and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
+    let key = format_key(KeyKind::Goal, row.number);
+    let reason = if row.state == "dropped" {
+        format!(
+            "Dropped: '{}'",
+            row.drop_reason.as_deref().unwrap_or_default()
+        )
+    } else {
+        rules.first().map_or_else(
+            || "New · no agent yet".into(),
+            |rule| rule.reason(deadline, today, &key),
+        )
+    };
     Ok(GoalHealth {
         health: row.health.as_deref().map(enum_value).transpose()?,
-        reason: "New · no agent yet".into(),
+        reason,
         stated: None,
-        fired: Vec::new(),
+        fired: rules
+            .iter()
+            .skip(1)
+            .map(|rule| GoalHealthReason {
+                health: rule.health(),
+                reason: rule.reason(deadline, today, &key),
+            })
+            .collect(),
         history: Vec::new(),
     })
+}
+
+pub(super) fn finished(
+    row: &goal::Model,
+    names: &Names,
+) -> Result<Option<GoalFinished>, GoalError> {
+    match (row.finished_at, row.finished_by_person_id) {
+        (Some(at), Some(by)) => Ok(Some(GoalFinished {
+            at: api_time(at),
+            by: person(names, by)?,
+            reason: row.drop_reason.clone(),
+        })),
+        _ => Ok(None),
+    }
 }
 
 pub(super) fn spend(budget: Option<GoalBudget>) -> GoalSpend {

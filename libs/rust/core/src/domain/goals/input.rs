@@ -2,7 +2,9 @@ use chrono::NaiveDate;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
-use super::{DeciderRefusal, GoalCheckKind, GoalError, NewGoal, NewGoalCheck};
+use super::{
+    DeciderRefusal, GoalChanges, GoalCheckKind, GoalError, NewGoal, NewGoalBudget, NewGoalCheck,
+};
 use crate::domain::space_access::{AuthorizedSpace, SpaceRole};
 use crate::domain::stored::stored_id;
 use crate::domain::task_result_sections::validate_nonempty_no_nul;
@@ -23,42 +25,15 @@ pub(super) fn validate(input: &mut NewGoal, today: NaiveDate) -> Result<(), Goal
     clean(&mut input.title, "title", TITLE_MAX_CHARACTERS)?;
     clean(&mut input.outcome, "outcome", TEXT_LIMIT)?;
     optional(&mut input.constraints, "constraints")?;
-    let due = NaiveDate::parse_from_str(&input.due, "%Y-%m-%d")
-        .map_err(|_| invalid("due", "Use YYYY-MM-DD."))?;
-    if due < today || due.format("%Y-%m-%d").to_string() != input.due {
-        return Err(invalid(
-            "due",
-            "Choose a date today or later, in YYYY-MM-DD.",
-        ));
-    }
+    validate_due(&input.due, today)?;
     if input.checks.is_empty() {
         return Err(invalid("checks", "Give at least one check."));
     }
-    if !matches!(
-        input.cadence.as_deref(),
-        None | Some("daily" | "weekly" | "two_weeks" | "monthly")
-    ) {
-        return Err(invalid(
-            "cadence",
-            "Choose daily, weekly, two_weeks or monthly.",
-        ));
-    }
+    validate_cadence(input.cadence.as_deref())?;
     for (index, check) in input.checks.iter_mut().enumerate() {
         validate_check(check, index + 1)?;
     }
-    if let Some(budget) = &mut input.budget {
-        if !budget.amount.is_finite() || budget.amount < 0.0 {
-            return Err(invalid(
-                "budget.amount",
-                "Give a finite, non-negative amount.",
-            ));
-        }
-        clean(&mut budget.unit, "budget.unit", UNIT_LIMIT)?;
-        let words = budget
-            .words
-            .get_or_insert_with(|| format!("{} {}", budget.amount, budget.unit));
-        clean(words, "budget.words", TEXT_LIMIT)?;
-    }
+    validate_budget(&mut input.budget)?;
     for gate in &mut input.gates {
         clean(&mut gate.wording, "gates.wording", TEXT_LIMIT)?;
     }
@@ -79,7 +54,7 @@ pub(super) fn clean(text: &mut String, field: &'static str, limit: usize) -> Res
     Ok(())
 }
 
-fn optional(text: &mut Option<String>, field: &'static str) -> Result<(), GoalError> {
+pub(super) fn optional(text: &mut Option<String>, field: &'static str) -> Result<(), GoalError> {
     if text.as_ref().is_some_and(|s| s.trim().is_empty()) {
         *text = None;
     }
@@ -89,7 +64,7 @@ fn optional(text: &mut Option<String>, field: &'static str) -> Result<(), GoalEr
     Ok(())
 }
 
-fn validate_check(check: &mut NewGoalCheck, number: usize) -> Result<(), GoalError> {
+pub(super) fn validate_check(check: &mut NewGoalCheck, number: usize) -> Result<(), GoalError> {
     let kind = check.kind.unwrap_or(GoalCheckKind::PassFail);
     if kind == GoalCheckKind::Target {
         let target = check
@@ -189,4 +164,77 @@ pub(super) async fn deciding_person(
         })),
         Some(_) => Ok(id),
     }
+}
+
+pub(super) fn validate_terms(changes: &mut GoalChanges, today: NaiveDate) -> Result<(), GoalError> {
+    if changes.title.is_none()
+        && changes.outcome.is_none()
+        && changes.constraints.is_none()
+        && changes.due.is_none()
+        && changes.cadence.is_none()
+        && changes.budget.is_none()
+        && changes.checks.is_empty()
+        && changes.remove.is_empty()
+    {
+        return Err(invalid("version", "Give at least one change."));
+    }
+    if let Some(title) = &mut changes.title {
+        clean(title, "title", TITLE_MAX_CHARACTERS)?;
+    }
+    if let Some(outcome) = &mut changes.outcome {
+        clean(outcome, "outcome", TEXT_LIMIT)?;
+    }
+    if let Some(constraints) = &mut changes.constraints {
+        optional(constraints, "constraints")?;
+    }
+    if let Some(due) = &changes.due {
+        validate_due(due, today)?;
+    }
+    validate_cadence(changes.cadence.as_deref())?;
+    if let Some(budget) = &mut changes.budget {
+        validate_budget(budget)?;
+    }
+    Ok(())
+}
+
+fn validate_due(value: &str, today: NaiveDate) -> Result<(), GoalError> {
+    let due = NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .map_err(|_| invalid("due", "Use YYYY-MM-DD."))?;
+    if due < today || due.format("%Y-%m-%d").to_string() != value {
+        return Err(invalid(
+            "due",
+            "Choose a date today or later, in YYYY-MM-DD.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_cadence(value: Option<&str>) -> Result<(), GoalError> {
+    if !matches!(
+        value,
+        None | Some("daily" | "weekly" | "two_weeks" | "monthly")
+    ) {
+        return Err(invalid(
+            "cadence",
+            "Choose daily, weekly, two_weeks or monthly.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_budget(value: &mut Option<NewGoalBudget>) -> Result<(), GoalError> {
+    if let Some(budget) = value {
+        if !budget.amount.is_finite() || budget.amount < 0.0 {
+            return Err(invalid(
+                "budget.amount",
+                "Give a finite, non-negative amount.",
+            ));
+        }
+        clean(&mut budget.unit, "budget.unit", UNIT_LIMIT)?;
+        let words = budget
+            .words
+            .get_or_insert_with(|| format!("{} {}", budget.amount, budget.unit));
+        clean(words, "budget.words", TEXT_LIMIT)?;
+    }
+    Ok(())
 }

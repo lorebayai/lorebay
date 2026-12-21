@@ -437,6 +437,7 @@ async fn assert_openapi(address: SocketAddr) {
         "{public_response}"
     );
     for document in [&document, &body(&public_response)] {
+        assert_goal_write_openapi(document);
         assert_write_outcome_openapi(document);
         assert_cli_step_openapi(document);
         assert_eq!(
@@ -445,6 +446,78 @@ async fn assert_openapi(address: SocketAddr) {
         );
     }
     assert_spaces_openapi(&body(&public_response));
+}
+
+fn assert_goal_write_openapi(document: &Value) {
+    let mut invalid = Vec::new();
+    for (suffix, method) in [
+        ("", "patch"),
+        ("/gates", "patch"),
+        ("/drop", "post"),
+        ("/reopen", "post"),
+    ] {
+        let path = format!("/v1/namespaces/{{namespace}}/spaces/{{space}}/goals/{{goal}}{suffix}");
+        let operation = &document["paths"][&path][method];
+        let responses = &operation["responses"];
+        let parameters = operation["parameters"].as_array().unwrap();
+        if !parameters
+            .iter()
+            .any(|p| p["name"] == "Idempotency-Key" && p["in"] == "header")
+        {
+            invalid.push(format!("{path}: missing Idempotency-Key header"));
+        }
+        for code in ["idempotency.key_reused", "idempotency.key_expired"] {
+            if !responses["422"]["description"]
+                .as_str()
+                .is_some_and(|s| s.contains(code))
+                || responses["409"]["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains(code)
+            {
+                invalid.push(format!(
+                    "{path}: {code} must be documented under 422, not 409"
+                ));
+            }
+        }
+        for (status, response) in responses.as_object().unwrap() {
+            if status != "200" && !response["content"]["application/problem+json"].is_object() {
+                invalid.push(format!(
+                    "{path}: {status} must use application/problem+json"
+                ));
+            }
+        }
+    }
+    invalid.extend(goal_request_schema_problems(document));
+    assert!(invalid.is_empty(), "{}", invalid.join("\n"));
+}
+
+fn goal_request_schema_problems(document: &Value) -> Vec<String> {
+    let mut invalid = Vec::new();
+    for (suffix, method, names) in [
+        (
+            "/{goal}",
+            "patch",
+            &["title", "outcome", "due", "cadence"][..],
+        ),
+        ("", "post", &["title", "outcome", "due"][..]),
+    ] {
+        let path = format!("/v1/namespaces/{{namespace}}/spaces/{{space}}/goals{suffix}");
+        let reference = document["paths"][&path][method]["requestBody"]["content"]
+            ["application/json"]["schema"]["$ref"].as_str().unwrap();
+        let fields = &document
+            .pointer(reference.strip_prefix('#').unwrap())
+            .unwrap()["properties"];
+        for field in names {
+            if fields[field]["type"] != "string" {
+                invalid.push(format!(
+                    "{path}: {field} must be a non-nullable string: {}",
+                    fields[field]
+                ));
+            }
+        }
+    }
+    invalid
 }
 
 fn assert_agent_write_limit_openapi(document: &Value) {
