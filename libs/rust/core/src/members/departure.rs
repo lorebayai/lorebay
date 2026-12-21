@@ -10,7 +10,7 @@ use crate::domain::request_routing::{
     preview_departure_handoffs, preview_recipients,
 };
 use crate::domain::space_state::open_spaces;
-use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::stored::require_stored_id;
 use crate::domain::{
     SponsoredDeparturePreview, effectively_pending_ids, live_database_now,
     preview_org_sponsored_agent_departures,
@@ -468,8 +468,7 @@ pub(crate) async fn assign_owners(
     let (mut reactivated, mut existing, mut additions) = (Vec::new(), Vec::new(), Vec::new());
     let mut records = Vec::new();
     let people = people.iter().map(|row| (row.id, row)).collect();
-    let promotion_now = lorebay_types::now_millis()?;
-    let timestamp = stored_time(promotion_now)?;
+    let timestamp = write.clock_time().fixed_offset();
     for &(space, person) in promotions {
         let roles = owner_roles(&people, person)?;
         let operation = if let Some(member) = roster.get(&(space, person)) {
@@ -496,7 +495,7 @@ pub(crate) async fn assign_owners(
         .build();
     repository.update_person_roles(&existing, timestamp).await?;
     repository
-        .reactivate_owners(&reactivated, promotion_now)
+        .reactivate_owners(&reactivated, timestamp)
         .await?;
     repository.insert_many(additions).await?;
     // Each promotion keeps its own record in promotion order.

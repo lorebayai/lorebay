@@ -1,3 +1,4 @@
+mod as_of;
 mod consumer;
 mod feed;
 mod feed_query;
@@ -5,8 +6,11 @@ mod feed_render;
 mod grouping;
 mod mapping;
 mod purge;
+mod seen_reads;
 
 pub use consumer::change_index_consumer;
 pub use purge::catch_up_purge_functions;
 
 pub use feed::*;
+pub(crate) use feed_query::person_actor;
+pub use seen_reads::*;

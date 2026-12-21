@@ -543,7 +543,7 @@ pub(crate) async fn create_begun_space(
         now,
     )
     .await?;
-    let roles = insert_owner(write, &caller_person, space.id, now).await?;
+    let roles = insert_owner(write, &caller_person, space.id).await?;
     write.record(
         WriteOperation::CreateSpace,
         &space.tenant_id.to_string(),
@@ -1319,10 +1319,9 @@ async fn insert_owner(
     write: &Write<'_>,
     person: &space_person::Model,
     space_id: Uuid,
-    now: i64,
 ) -> Result<PersonMemberRoles, SpaceError> {
     let roles = PersonMemberRoles::of(person, SpaceRole::Owner)?;
-    let now = stored_time(now)?;
+    let now = write.clock_time().fixed_offset();
     let mut model = member::ActiveModel {
         agent_id: Set(None),
         agent_name: Set(None),

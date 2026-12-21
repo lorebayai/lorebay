@@ -13,6 +13,7 @@ use super::{Ledger, record, text};
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/namespaces/{namespace}/changes"),
     ("GET", "/v1/namespaces/{namespace}/feed"),
+    ("GET", "/v1/namespaces/{namespace}/since-you-looked"),
     ("POST", "/v1/namespaces/{namespace}/exports"),
     ("GET", "/v1/namespaces/{namespace}/exports"),
     ("GET", "/v1/namespaces/{namespace}/exports/{export}"),
@@ -606,11 +607,15 @@ pub async fn namespace_routes(
         server.host.setup_links(),
         released("inbox"),
         released("feed"),
+        released("seen_state"),
     );
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
         if *method == "GET" && template.ends_with("/exports") {
             path.push_str(&format!("?space={}", text(&target.space, "slug")?));
+        }
+        if template.ends_with("/since-you-looked") {
+            path.push_str("?read=changed_spaces");
         }
         let method = Method::from_bytes(method.as_bytes())?;
         for base in [&server.internal, &server.public_api] {
@@ -904,7 +909,7 @@ async fn namespace_response(
     target: &Target,
     route: (&Method, &str, bool),
     kind: AuthKind,
-    config: (SetupLinks, bool, bool),
+    config: (SetupLinks, bool, bool, bool),
 ) -> Result<()> {
     if let Some((status, code)) = namespace_problem(target, route, kind, config) {
         problem(response, status, code).await?;
@@ -917,7 +922,7 @@ fn namespace_problem(
     target: &Target,
     (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
-    (setup_links, inbox_released, feed_released): (SetupLinks, bool, bool),
+    (setup_links, inbox_released, feed_released, seen_released): (SetupLinks, bool, bool, bool),
 ) -> Option<(StatusCode, &'static str)> {
     if template.ends_with("/sign-ins/current/claim-renewals") {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
@@ -939,6 +944,14 @@ fn namespace_problem(
     }
     if public && (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read")) {
         return Some((StatusCode::NOT_FOUND, "not_found.generic"));
+    }
+    if template.ends_with("/since-you-looked") {
+        return match (public, seen_released, kind) {
+            (true, _, _) => Some((StatusCode::NOT_FOUND, "not_found.generic")),
+            (_, false, _) => Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")),
+            (_, _, AuthKind::BrowserSession) => None,
+            _ => Some((StatusCode::FORBIDDEN, "caller.browser_only")),
+        };
     }
     if public && kind == AuthKind::BrowserSession {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));

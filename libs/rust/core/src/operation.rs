@@ -551,6 +551,14 @@ impl LibraryState {
         Ok(lorebay_types::unix_millis(self.clock.now())?)
     }
 
+    pub(crate) fn read_time(&self) -> DateTime<Utc> {
+        self.clock.now().into()
+    }
+
+    pub(crate) fn as_of_key(&self) -> [u8; 32] {
+        self.hash_key.keyed_digest("catch_up_as_of", "v1")
+    }
+
     pub fn settings(&self) -> &LibrarySettings {
         &self.settings
     }
@@ -1353,6 +1361,10 @@ enum JoinPass {
 }
 
 impl Write<'_> {
+    pub(crate) fn clock_time(&self) -> DateTime<Utc> {
+        self.state.read_time()
+    }
+
     pub(crate) fn clock_millis(&self) -> InterfaceResult<i64> {
         self.state.now_millis()
     }

@@ -10,7 +10,7 @@ use axum::middleware::{Next, from_fn, from_fn_with_state, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
-use lorebay_core::PINS_SURFACE;
+use lorebay_core::{PINS_SURFACE, SEEN_STATE_SURFACE};
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
     apply_listener, apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
@@ -52,6 +52,16 @@ impl Routers {
         let internal = api
             .merge(web)
             .merge(internal_auth_routes(&state))
+            .merge(verified_internal_routes(
+                &state,
+                WEB_API_SURFACE,
+                gate(
+                    lorebay_web_api::seen_state_routes(),
+                    &state,
+                    SEEN_STATE_SURFACE,
+                    Some(WEB_API_SURFACE),
+                ),
+            ))
             .merge(
                 Router::new().route("/openapi.json", openapi_route(state.documents.full.clone())),
             )
@@ -136,6 +146,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "requests",
     "session-start",
     "sign-ins",
+    "since-you-looked",
     "spaces",
     "tasks",
 ];
@@ -344,6 +355,10 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             .route(
                 "/namespaces/{namespace}/inbox/mark-read",
                 any(fallback::not_found),
+            )
+            .route(
+                "/namespaces/{namespace}/since-you-looked",
+                any(fallback::not_found),
             );
     }
     v1
@@ -472,15 +487,17 @@ fn transport(state: &AppState) -> Router<AppState> {
 }
 
 fn private_headers(router: Router) -> Router {
-    router.layer(from_fn(private_headers_on_personal_context))
+    router.layer(from_fn(private_route_headers))
 }
 
-async fn private_headers_on_personal_context(request: Request, next: Next) -> Response {
-    let private = request
-        .uri()
-        .path()
-        .split('/')
-        .any(|segment| segment == "personal-context");
+async fn private_route_headers(request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let mut segments = path.rsplit('/');
+    let seen_state = matches!(
+        (segments.next(), segments.nth(1), segments.next()),
+        (Some("since-you-looked"), Some("namespaces"), Some("v1"))
+    );
+    let private = seen_state || path.split('/').any(|segment| segment == "personal-context");
     let mut response = next.run(request).await;
     if private {
         response

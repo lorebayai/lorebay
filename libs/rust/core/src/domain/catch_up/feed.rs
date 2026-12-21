@@ -4,25 +4,22 @@ use std::slice::from_ref;
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::feed_query::{FeedAccess, FeedSpace, Selection, check_feed_policy, feed_spaces};
+use super::feed_query::{FeedSpace, Selection, feed_access};
 use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use crate::domain::space_access::check_caller_namespace;
-use crate::domain::stored::require_stored_id;
 use crate::entity::{member, space_person};
-use crate::{
-    CallTarget, Caller, CallerError, LibraryState, SpaceAccessError, TenantError, people_names,
-};
+use crate::{Caller, CallerError, LibraryState, SpaceAccessError, TenantError, people_names};
 
 pub const FEED_SURFACE: lorebay_types::Surface = lorebay_types::Surface("feed");
 pub const ACTIVITY_SURFACE: lorebay_types::Surface = lorebay_types::Surface("activity");
+pub(super) const LIST_FEED: &str = "list_feed";
 
-#[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct FeedFilters {
     #[builder(default = None)]
@@ -59,6 +56,8 @@ pub struct FeedPosition {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum FeedError {
+    #[error("{0}")]
+    BrowserOnly(String),
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -71,6 +70,8 @@ pub enum FeedError {
     NotFound,
     #[error("lorebay feed runs only as a person. Ask {0} to run it from their own CLI sign-in.")]
     PersonOnly(String),
+    #[error("Seen state is unavailable here.")]
+    SeenStateUnsupported,
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
     #[error(transparent)]
@@ -173,25 +174,43 @@ pub struct FeedRecord {
 }
 
 pub(super) type FeedKey = (i64, Uuid);
+pub(super) const CHANGE_KINDS: [&str; 5] = [
+    "goal_updates",
+    "results",
+    "answers",
+    "knowledge",
+    "people_and_live_views",
+];
+
+pub(super) struct FeedPageRequest {
+    pub limit: usize,
+    pub boundary: Option<FeedKey>,
+    binding: CursorBinding,
+}
+
+impl FeedPageRequest {
+    pub fn cursor(&self, (ms, id): FeedKey) -> String {
+        encode_keyset(&self.binding, SortKey::Integer(ms), id)
+    }
+}
 
 pub(super) fn wire_time(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 impl FeedFilters {
-    fn validate(&self) -> Result<(), FeedError> {
+    pub(super) fn validate(&self) -> Result<(), FeedError> {
         if self.goal.is_some() && self.space.is_none() {
             return Err(FeedError::Invalid("goal", "Give a space with the goal."));
         }
         if self.cards.as_ref().is_some_and(|ids| ids.len() > 100) {
             return Err(FeedError::Invalid("cards", "Give at most 100 card IDs."));
         }
-        if self.kinds.iter().any(|kind| {
-            !matches!(
-                kind.as_str(),
-                "goal_updates" | "results" | "answers" | "knowledge" | "people_and_live_views"
-            )
-        }) {
+        if self
+            .kinds
+            .iter()
+            .any(|kind| !CHANGE_KINDS.contains(&kind.as_str()))
+        {
             return Err(FeedError::Invalid("kind", "Choose a Feed change kind."));
         }
         Ok(())
@@ -199,6 +218,27 @@ impl FeedFilters {
 }
 
 impl FeedPosition {
+    pub(super) fn page(
+        &self,
+        caller: &Caller,
+        name: &str,
+        filters: &impl Serialize,
+        default: usize,
+    ) -> Result<FeedPageRequest, FeedError> {
+        let limit = self.limit.unwrap_or(default);
+        if !(1..=100).contains(&limit) {
+            return Err(FeedError::Invalid("limit", "Choose a limit from 1 to 100."));
+        }
+        let scope =
+            serde_json::to_string(&(&caller.tenant_id, filters)).map_err(anyhow::Error::from)?;
+        let binding = cursor_binding(format!("{name}:{}", sha256_hex(&scope)), 1, caller);
+        Ok(FeedPageRequest {
+            limit,
+            boundary: self.boundary(&binding)?,
+            binding,
+        })
+    }
+
     fn boundary(&self, binding: &CursorBinding) -> Result<Option<FeedKey>, FeedError> {
         if self.before.is_none() && self.before_card.is_some() {
             return Err(FeedError::Invalid(
@@ -249,55 +289,34 @@ pub async fn list_feed(
         return Err(FeedError::PersonOnly(sponsor_name(state, caller).await?));
     }
     filters.validate()?;
-    let limit = position.limit.unwrap_or(25);
-    if !(1..=100).contains(&limit) {
-        return Err(FeedError::Invalid("limit", "Choose a limit from 1 to 100."));
-    }
-    let scope =
-        serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(format!("feed:{}", sha256_hex(&scope)), 1, caller);
-    let boundary = position.boundary(&binding)?;
+    let page = position.page(caller, "feed", &filters, 25)?;
     state
         .run_server_read(async |handle| {
-            let tx = handle.transaction();
-            if filters.space.is_none() {
-                check_feed_policy(tx, state, caller, CallTarget::None).await?;
-            }
-            let tenant = check_caller_namespace(tx, caller, namespace).await?;
-            let tenant_id = require_stored_id(&tenant.id)?;
-            let spaces = feed_spaces(handle, state, caller, tenant_id, &filters).await?;
-            // Goals have no readable records yet.
-            if filters.goal.is_some() {
-                return Err(FeedError::NotFound);
-            }
-            check_people_filters(tx, tenant_id, &spaces, &filters).await?;
-            let namespace = FeedIdentity {
-                id: tenant_id,
-                slug: tenant.slug,
-                name: tenant.name,
-            };
+            let (access, namespace) = feed_access(
+                handle,
+                state,
+                caller,
+                namespace,
+                (filters.space.as_deref(), LIST_FEED),
+            )
+            .await?;
+            let spaces = access.spaces(&filters, LIST_FEED, None).await?;
             let space = filters
                 .space
                 .as_ref()
                 .and_then(|_| spaces.first())
                 .map(|space| space.identity.clone());
-            let access = FeedAccess {
-                tx,
-                state,
-                caller,
-                tenant: tenant_id,
-            };
             let mut selection =
-                Selection::read(&access, &spaces, &filters, boundary, limit + 1).await?;
+                Selection::read(&access, &spaces, &filters, page.boundary, page.limit + 1).await?;
             let Hydrated { items, words } =
-                hydrate(&access, &mut selection, &spaces, &filters, limit).await?;
-            let namespace = words.identity(namespace, [tenant_scope(tenant_id)]);
+                hydrate(&access, &mut selection, &spaces, &filters, page.limit).await?;
+            let namespace = words.identity(namespace, [tenant_scope(access.tenant)]);
             let space = space.map(|space| {
-                let scopes = [tenant_scope(tenant_id), space_scope(space.id)];
+                let scopes = [tenant_scope(access.tenant), space_scope(space.id)];
                 words.identity(space, scopes)
             });
             let next = selection.next();
-            finish_page((namespace, space), items, selection.total, next, &binding)
+            finish_page((namespace, space), items, selection.total, next, &page)
         })
         .await
 }
@@ -319,7 +338,7 @@ async fn sponsor_name(state: &LibraryState, caller: &Caller) -> Result<String, F
         .await
 }
 
-async fn check_people_filters(
+pub(super) async fn check_people_filters(
     tx: &sea_orm::DatabaseTransaction,
     tenant: Uuid,
     spaces: &[FeedSpace],
@@ -357,7 +376,7 @@ fn finish_page(
     items: Vec<(FeedKey, FeedCard)>,
     total: usize,
     next: Option<FeedKey>,
-    binding: &CursorBinding,
+    page: &FeedPageRequest,
 ) -> Result<FeedPage, FeedError> {
     let next = if let Some((&((ms, id), _), (next_ms, _))) = items.last().zip(next) {
         let second = ms.div_euclid(1000) * 1000;
@@ -376,7 +395,7 @@ fn finish_page(
             at,
             card: (ms == next_ms).then_some(id),
         };
-        Some((encode_keyset(binding, SortKey::Integer(ms), id), before))
+        Some((page.cursor((ms, id)), before))
     } else {
         None
     };
