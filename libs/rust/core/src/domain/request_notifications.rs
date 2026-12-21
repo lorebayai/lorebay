@@ -56,7 +56,7 @@ pub struct RequestNotificationFacts {
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct QuestionKey {
+pub(super) struct QuestionKey {
     requested_by: Uuid,
     requester_agent_id: Option<Uuid>,
     prompt: Option<String>,
@@ -426,7 +426,7 @@ fn open_question_waiting_on(row: &spr::Model, person_id: Uuid) -> bool {
     row.kind == "question" && row.status == "pending" && row.waits_on == Some(person_id)
 }
 
-fn question_key(row: &spr::Model) -> QuestionKey {
+pub(super) fn question_key(row: &spr::Model) -> QuestionKey {
     QuestionKey {
         requested_by: row.requested_by,
         requester_agent_id: row.requester_agent_id,

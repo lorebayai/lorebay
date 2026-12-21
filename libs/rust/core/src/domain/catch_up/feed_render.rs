@@ -1,0 +1,932 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::Hash;
+
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
+    QuerySelect,
+};
+use uuid::Uuid;
+
+use super::feed::{
+    FeedActor, FeedAnchor, FeedCard, FeedError, FeedFilters, FeedIdentity, FeedKey, FeedLine,
+    FeedPerson, FeedRecord, wire_time,
+};
+use super::feed_query::{
+    ChangeAccess, FeedAccess, FeedSpace, RecordRead, Selection, allow_targets, allowed_records,
+    live_cards, readable_changes,
+};
+use super::mapping::scopes;
+use crate::LibraryState;
+use crate::domain::key::{KeyKind, format_key};
+use crate::domain::person_request_list::{
+    knowledge_decision_outcome, request_blocking, request_wire_kind,
+};
+use crate::domain::request_decide::decision_outcome;
+use crate::domain::request_notifications::{QuestionKey, question_key};
+use crate::domain::short_links::{LinkKind, short_link_address};
+use crate::encode_task_id;
+use crate::entity::{
+    change_card as card, indexed_change as change, member, space_knowledge as knowledge,
+    space_knowledge_proposal as proposal, space_knowledge_version as version,
+    space_person as person, space_person_request as request, space_task as task,
+    space_task_result as result, space_task_verdict as verdict,
+};
+use crate::repository::TaskVerdictRepository;
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use sea_orm::sea_query::{
+    Alias, Expr, ExprTrait, Func, NullOrdering, Order, Query, WindowStatement,
+};
+
+pub(super) struct Hydrated {
+    pub items: Vec<(FeedKey, FeedCard)>,
+    pub words: Words,
+}
+
+pub(super) async fn hydrate(
+    access: &FeedAccess<'_>,
+    selection: &mut Selection,
+    spaces: &[FeedSpace],
+    filters: &FeedFilters,
+    count: usize,
+) -> Result<Hydrated, FeedError> {
+    let keys = selection.take(count).collect::<Vec<_>>();
+    let ids = keys.iter().map(|(_, id)| *id).collect::<Vec<_>>();
+    let cards = if ids.is_empty() {
+        Vec::new()
+    } else {
+        live_cards(access.tenant)
+            .filter(card::Column::Id.is_in(ids.iter().copied()))
+            .all(access.tx)
+            .await?
+    };
+    let page_spaces = page_spaces(spaces, &cards);
+    let mut changes = changes(access, filters, &ids, &page_spaces).await?;
+    let records = Records::load(
+        access,
+        changes.values().flatten(),
+        cards.iter(),
+        filters
+            .space
+            .as_ref()
+            .and_then(|_| spaces.first())
+            .map(|space| space.identity.id),
+    )
+    .await?;
+    let cards = cards
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect::<HashMap<_, _>>();
+    let mut items = Vec::new();
+    for key in keys {
+        let Some(card) = cards.get(&key.1) else {
+            continue;
+        };
+        let Some(space) = page_spaces
+            .iter()
+            .find(|space| space.identity.id == card.space_id)
+        else {
+            continue;
+        };
+        let rows = changes.remove(&card.id).unwrap_or_default();
+        if let Some(mut item) = render_card(access.state, &records, space, card, &rows) {
+            if let Some(ids) = selection
+                .requested
+                .as_ref()
+                .and_then(|ids| ids.get(&card.id))
+            {
+                item.requested_ids.clone_from(ids);
+            }
+            items.push((key, item));
+        }
+    }
+    Ok(Hydrated {
+        items,
+        words: records.words,
+    })
+}
+
+fn page_spaces(spaces: &[FeedSpace], cards: &[card::Model]) -> Vec<FeedSpace> {
+    let ids = cards.iter().map(|row| row.space_id).collect::<HashSet<_>>();
+    spaces
+        .iter()
+        .filter(|space| ids.contains(&space.identity.id))
+        .cloned()
+        .collect()
+}
+
+async fn changes(
+    access: &FeedAccess<'_>,
+    filters: &FeedFilters,
+    ids: &[Uuid],
+    spaces: &[FeedSpace],
+) -> Result<HashMap<Uuid, Vec<change::Model>>, FeedError> {
+    let mut grouped = HashMap::<_, Vec<_>>::new();
+    if ids.is_empty() {
+        return Ok(grouped);
+    }
+    let rows = readable_changes(access.tenant, ids, filters, spaces)
+        .order_by_desc(change::Column::EventTime)
+        .order_by_desc(change::Column::ChangeId)
+        .into_model::<ResolvedChange>()
+        .all(access.tx)
+        .await?;
+    let allowed = allowed_records(access, rows.iter().map(|row| &row.access)).await?;
+    for row in rows.into_iter().filter(|row| row.access.readable(&allowed)) {
+        grouped.entry(row.resolved_id).or_default().push(row.change);
+    }
+    Ok(grouped)
+}
+
+#[derive(sea_orm::FromQueryResult)]
+struct ResolvedChange {
+    resolved_id: Uuid,
+    #[sea_orm(nested)]
+    change: change::Model,
+    #[sea_orm(nested)]
+    access: ChangeAccess,
+}
+
+#[derive(Default)]
+struct Records {
+    tasks: HashMap<Uuid, task::Model>,
+    entries: HashMap<Uuid, knowledge::Model>,
+    versions: HashMap<Uuid, VersionIdentity>,
+    results: HashMap<Uuid, result::Model>,
+    requests: HashMap<Uuid, request::Model>,
+    people: HashMap<Uuid, person::Model>,
+    agents: HashMap<(Uuid, Uuid), member::Model>,
+    verdicts: HashMap<Uuid, Vec<verdict::Model>>,
+    proposals: HashMap<Uuid, ProposalDecision>,
+    words: Words,
+}
+
+#[derive(Default)]
+pub(super) struct Words(HashMap<Scope, ErasureCause>);
+
+impl Words {
+    async fn load(access: &FeedAccess<'_>, scopes: &[Scope]) -> anyhow::Result<Self> {
+        let mut words = Self::default();
+        for tombstone in covering_tombstones(access.tx, scopes).await? {
+            let cause = words.0.entry(tombstone.scope).or_insert(tombstone.cause);
+            if *cause == ErasureCause::Removal {
+                *cause = tombstone.cause;
+            }
+        }
+        Ok(words)
+    }
+
+    fn cause(&self, scopes: impl IntoIterator<Item = Scope>) -> Option<ErasureCause> {
+        scopes
+            .into_iter()
+            .filter_map(|scope| self.0.get(&scope).copied())
+            .max_by_key(|cause| *cause != ErasureCause::Removal)
+    }
+
+    fn visible<T>(
+        &self,
+        scopes: impl IntoIterator<Item = Scope>,
+        read: impl FnOnce() -> T,
+    ) -> Option<T> {
+        self.cause(scopes).is_none().then(read)
+    }
+
+    pub fn identity(
+        &self,
+        mut identity: FeedIdentity,
+        scopes: impl IntoIterator<Item = Scope>,
+    ) -> FeedIdentity {
+        identity.name = self
+            .visible(scopes, || identity.name)
+            .unwrap_or_else(|| "Removed".into());
+        identity
+    }
+}
+
+#[derive(sea_orm::FromQueryResult)]
+struct ProposalDecision {
+    id: Uuid,
+    request_id: Uuid,
+    knowledge_id: Uuid,
+    status: String,
+    reject_reason: Option<String>,
+}
+
+#[derive(sea_orm::FromQueryResult)]
+struct VersionIdentity {
+    id: Uuid,
+    kind: String,
+}
+
+macro_rules! load {
+    ($tx:expr, $tenant:expr, $ids:expr, $table:ident, $column:ident $(, $select:expr)?) => {{
+        let mut rows = Vec::new();
+        for ids in $ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().chunks(200) {
+            let query = $table::Entity::find()
+                .filter($table::Column::TenantId.eq($tenant))
+                .filter($table::Column::$column.is_in(ids.iter().copied()));
+            $(let query = ($select)(query);)?
+            rows.extend(query.all($tx).await?);
+        }
+        rows
+    }};
+}
+
+macro_rules! by_id {
+    ($rows:expr) => {
+        $rows.into_iter().map(|row| (row.id, row)).collect()
+    };
+}
+
+impl Records {
+    async fn load<'a>(
+        access: &FeedAccess<'_>,
+        rows: impl Iterator<Item = &'a change::Model> + Clone,
+        cards: impl Iterator<Item = &'a card::Model> + Clone,
+        explicit_space: Option<Uuid>,
+    ) -> Result<Self, FeedError> {
+        let FeedAccess { tx, tenant, .. } = *access;
+        let refs = |kind| rows.clone().filter(move |row| row.record_kind == kind);
+        let ids = |kind| refs(kind).map(|row| row.record_id);
+        let task_ids = ids("task").chain(
+            cards
+                .clone()
+                .filter(|card| card.anchor_kind == "task")
+                .map(|card| card.anchor_id),
+        );
+        let agents = load_agents(
+            access,
+            refs("agent")
+                .map(|row| (row.space_id, row.record_id))
+                .chain(
+                    rows.clone()
+                        .filter_map(|row| Some((row.space_id, row.actor_agent_id?))),
+                ),
+        )
+        .await?;
+        let people = ids("person").chain(rows.clone().filter_map(|row| row.actor_person_id));
+        let delivered = refs("task")
+            .filter(|row| row.subkind == "result_delivered")
+            .filter_map(|row| row.version_id);
+        let mut records = Self {
+            tasks: by_id!(load!(tx, tenant, task_ids, task, Id)),
+            entries: by_id!(load!(tx, tenant, ids("knowledge"), knowledge, Id)),
+            versions: by_id!(load!(
+                tx,
+                tenant,
+                refs("knowledge").filter_map(|row| row.version_id),
+                version,
+                Id,
+                version_identities
+            )),
+            results: by_id!(load!(tx, tenant, delivered, result, Id)),
+            requests: by_id!(load!(tx, tenant, ids("request"), request, Id)),
+            people: by_id!(load!(tx, tenant, people, person, Id)),
+            agents,
+            verdicts: load_verdicts(access, rows.clone()).await?,
+            ..Self::default()
+        };
+        records.proposals = records.load_proposals(access, rows.clone()).await?;
+        records
+            .check_anchors(access, refs("task"), cards.clone())
+            .await?;
+        let mut scopes = records.scopes(rows, cards, explicit_space);
+        scopes.push(tenant_scope(tenant));
+        records.words = Words::load(access, &scopes).await?;
+        Ok(records)
+    }
+
+    fn scopes<'a>(
+        &self,
+        rows: impl Iterator<Item = &'a change::Model> + Clone,
+        cards: impl Iterator<Item = &'a card::Model> + Clone,
+        explicit_space: Option<Uuid>,
+    ) -> Vec<Scope> {
+        rows.clone()
+            .flat_map(scopes)
+            .chain(rows.flat_map(actor_scopes))
+            .chain(cards.flat_map(|row| {
+                [
+                    Some(tenant_scope(row.tenant_id)),
+                    Some(space_scope(row.space_id)),
+                    (row.anchor_kind == "task").then(|| record_scope(row.anchor_id)),
+                ]
+                .into_iter()
+                .flatten()
+            }))
+            .chain(explicit_space.map(space_scope))
+            .chain(
+                self.verdicts
+                    .values()
+                    .flatten()
+                    .map(|row| record_scope(row.id)),
+            )
+            .chain(self.proposals.values().flat_map(proposal_scopes))
+            .collect()
+    }
+
+    async fn check_anchors<'a>(
+        &mut self,
+        access: &FeedAccess<'_>,
+        task_rows: impl Iterator<Item = &'a change::Model>,
+        cards: impl Iterator<Item = &'a card::Model>,
+    ) -> anyhow::Result<()> {
+        let readable = task_rows.map(|row| row.record_id).collect::<HashSet<_>>();
+        let anchors = cards
+            .filter(|card| card.anchor_kind == "task")
+            .filter(|card| !readable.contains(&card.anchor_id))
+            .filter_map(|card| self.tasks.get(&card.anchor_id))
+            .map(|task| RecordRead::Task(task.random_id))
+            .collect::<HashSet<_>>();
+        let allowed = allow_targets(access, anchors).await?;
+        self.tasks.retain(|id, task| {
+            readable.contains(id) || allowed.contains(&RecordRead::Task(task.random_id))
+        });
+        Ok(())
+    }
+
+    async fn load_proposals<'a>(
+        &self,
+        access: &FeedAccess<'_>,
+        rows: impl Iterator<Item = &'a change::Model>,
+    ) -> Result<HashMap<Uuid, ProposalDecision>, DbErr> {
+        use proposal::Column as P;
+        let ids = rows
+            .filter(|row| row.subkind == "answer")
+            .filter_map(|row| self.requests.get(&row.record_id))
+            .filter(|request| request.kind == "knowledge")
+            .map(|request| request.id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mut proposals = HashMap::new();
+        let columns = [
+            P::Id,
+            P::RequestId,
+            P::KnowledgeId,
+            P::Status,
+            P::RejectReason,
+        ];
+        let rank = Alias::new("decision_rank");
+        let order = WindowStatement::partition_by(P::RequestId)
+            .order_by_with_nulls(P::DecidedAt, Order::Desc, NullOrdering::Last)
+            .order_by(P::CreatedAt, Order::Desc)
+            .order_by(P::Id, Order::Desc)
+            .take();
+        for batch in ids.chunks(200) {
+            let decisions = Query::select()
+                .columns(columns)
+                .from(proposal::Entity)
+                .expr_window_as(
+                    Func::cust(Alias::new("row_number")),
+                    order.clone(),
+                    rank.clone(),
+                )
+                .and_where(P::TenantId.eq(access.tenant))
+                .and_where(P::RequestId.is_in(batch.iter().copied()))
+                .and_where(P::Status.is_in(["approved", "rejected"]))
+                .to_owned();
+            let query = Query::select()
+                .columns(columns)
+                .from_subquery(decisions, Alias::new("proposal_decisions"))
+                .and_where(Expr::col(rank.clone()).eq(1))
+                .to_owned();
+            for decision in access.tx.query_all(&query).await? {
+                let row = ProposalDecision::from_query_result(&decision, "")?;
+                proposals.insert(row.request_id, row);
+            }
+        }
+        Ok(proposals)
+    }
+
+    fn knowledge_version(
+        &self,
+        row: &change::Model,
+    ) -> Option<(&knowledge::Model, &VersionIdentity)> {
+        let entry = self.entries.get(&row.record_id)?;
+        let version = self.versions.get(&row.version_id?)?;
+        Some((entry, version))
+    }
+
+    fn task_anchor(&self, card: &card::Model) -> Option<FeedAnchor> {
+        let task = self
+            .tasks
+            .get(&card.anchor_id)
+            .filter(|task| card.anchor_kind == "task" && task.space_id == card.space_id)?;
+        let cause = self.words.cause([
+            tenant_scope(task.tenant_id),
+            space_scope(task.space_id),
+            record_scope(task.id),
+        ]);
+        if cause.is_some_and(|cause| cause != ErasureCause::Removal) {
+            return None;
+        }
+        Some(FeedAnchor {
+            kind: "task".into(),
+            id: encode_task_id(task.random_id),
+            key: Some(format_key(KeyKind::Task, task.number)),
+            title: if cause.is_some() {
+                "Removed".into()
+            } else {
+                task.title.clone()
+            },
+            state: cause.is_none().then(|| task.state.clone()),
+            short_link: None,
+        })
+    }
+
+    fn actor(&self, row: &change::Model) -> Option<FeedActor> {
+        if let Some(id) = row.actor_agent_id {
+            return Some(FeedActor {
+                kind: "agent",
+                id,
+                name: self.agent_name(row.tenant_id, row.space_id, id)?,
+                sponsor: row.actor_person_id.and_then(|id| self.person(id)),
+            });
+        }
+        let person = self.person(row.actor_person_id?)?;
+        Some(FeedActor {
+            kind: "person",
+            id: person.id,
+            name: person.name,
+            sponsor: None,
+        })
+    }
+
+    fn agent_name(&self, tenant: Uuid, space: Uuid, id: Uuid) -> Option<String> {
+        self.words
+            .visible(
+                [tenant_scope(tenant), space_scope(space), record_scope(id)],
+                || self.agents.get(&(space, id))?.agent_name.clone(),
+            )
+            .flatten()
+    }
+
+    fn person(&self, id: Uuid) -> Option<FeedPerson> {
+        let row = self.people.get(&id)?;
+        self.words
+            .visible([tenant_scope(row.tenant_id), record_scope(id)], || {
+                FeedPerson {
+                    id,
+                    name: row.name.clone(),
+                }
+            })
+    }
+
+    fn line(&self, row: &change::Model) -> Option<FeedLine> {
+        let mut record = FeedRecord {
+            kind: row.record_kind.clone(),
+            id: row.record_id.to_string(),
+            key: None,
+            path: None,
+            version: None,
+            short_link: None,
+        };
+        let removed = self.words.cause(scopes(row)).is_some();
+        let (kind, words) = match row.record_kind.as_str() {
+            "task" => self.task_words(row, &mut record, removed)?,
+            "knowledge" => (
+                "knowledge",
+                self.knowledge_words(row, &mut record, removed)?,
+            ),
+            "request" => self.request_words(row, &mut record, removed)?,
+            "agent" if !removed => (
+                "people",
+                self.agent_name(row.tenant_id, row.space_id, row.record_id)?,
+            ),
+            "person" if !removed => ("people", self.person(row.record_id)?.name),
+            _ => ("people", "Removed".into()),
+        };
+        let action = row.subkind.replace('_', " ");
+        Some(FeedLine {
+            kind,
+            actor: (!removed).then(|| self.actor(row)).flatten(),
+            text: format!("{action}: {words}"),
+            at: wire_time(row.event_time.to_utc()),
+            records: vec![record],
+            counts: BTreeMap::from([(row.subkind.clone(), 1)]),
+            changes: vec![row.change_id],
+            folded: Vec::new(),
+        })
+    }
+
+    fn task_words(
+        &self,
+        row: &change::Model,
+        record: &mut FeedRecord,
+        removed: bool,
+    ) -> Option<(&'static str, String)> {
+        let task = self.tasks.get(&row.record_id)?;
+        record.id = encode_task_id(task.random_id);
+        record.key = Some(format_key(KeyKind::Task, task.number));
+        let kind = if row.subkind == "task_started" {
+            "live_view"
+        } else {
+            "task_ended"
+        };
+        record.version = row.version_number;
+        if removed {
+            return Some((kind, "Removed".into()));
+        }
+        let words = if let Some((id, version)) = row.version_id.zip(row.version_number) {
+            if let Some(verdict) = verdict_kind(row) {
+                let version = format!("v{version}");
+                self.verdict_reason(row, id, verdict)
+                    .map_or_else(|| version.clone(), |reason| format!("{version} · {reason}"))
+            } else {
+                self.results
+                    .get(&id)
+                    .and_then(|result| result.headline.clone())
+                    .unwrap_or_else(|| task.title.clone())
+            }
+        } else {
+            match row.subkind.as_str() {
+                "task_failed" => task.failure_tried.clone(),
+                "task_canceled" => task.cancel_words.clone(),
+                _ => None,
+            }
+            .unwrap_or_else(|| task.title.clone())
+        };
+        Some((kind, words))
+    }
+
+    fn verdict_reason(&self, row: &change::Model, result: Uuid, kind: &str) -> Option<String> {
+        let matches = self.verdicts.get(&result)?.iter().filter(|verdict| {
+            verdict.space_id == row.space_id
+                && verdict.verdict == kind
+                && row.actor_person_id == Some(verdict.decided_by)
+        });
+        let mut matches = matches.filter(|verdict| {
+            row.values.get("verdict_id").is_none() || verdict_id(row) == Some(verdict.id)
+        });
+        let verdict = matches.next()?;
+        // Rows indexed before verdict IDs were kept can only name an unambiguous verdict.
+        if matches.next().is_some() {
+            return None;
+        }
+        self.words
+            .visible([record_scope(verdict.id)], || {
+                verdict.reason.clone().or_else(|| {
+                    verdict
+                        .decline_reason
+                        .as_ref()
+                        .map(|reason| reason.replace('_', " "))
+                })
+            })
+            .flatten()
+    }
+
+    fn knowledge_words(
+        &self,
+        row: &change::Model,
+        record: &mut FeedRecord,
+        removed: bool,
+    ) -> Option<String> {
+        let (entry, version) = self.knowledge_version(row)?;
+        record.key = Some(format_key(KeyKind::Knowledge, entry.number));
+        record.version = row.version_number;
+        let removed = removed || entry.deleted_at.is_some() || version.kind == "deletion";
+        record.path = (!removed).then(|| entry.path.clone());
+        Some(
+            record
+                .path
+                .clone()
+                .unwrap_or_else(|| "Removed Knowledge entry".into()),
+        )
+    }
+
+    fn identical_question(&self, line: &FeedLine) -> Option<(Option<Uuid>, QuestionKey)> {
+        let id = Uuid::parse_str(&line.records.first()?.id).ok()?;
+        let row = self.requests.get(&id)?;
+        let scopes = [record_scope(id), tenant_scope(row.tenant_id)]
+            .into_iter()
+            .chain(row.space_id.map(space_scope));
+        (line.kind == "request_opened" && row.kind == "question")
+            .then(|| {
+                self.words
+                    .visible(scopes, || (row.waits_on, question_key(row)))
+            })
+            .flatten()
+    }
+
+    fn request_words(
+        &self,
+        row: &change::Model,
+        record: &mut FeedRecord,
+        removed: bool,
+    ) -> Option<(&'static str, String)> {
+        let request = self.requests.get(&row.record_id)?;
+        record.key = request
+            .number
+            .map(|number| format_key(KeyKind::Request, number));
+        let kind = if row.subkind == "answer" {
+            "answer"
+        } else {
+            "request_opened"
+        };
+        let words = if removed {
+            "Removed".into()
+        } else if kind == "answer" {
+            self.answer(request)
+        } else {
+            let label = request_wire_kind(request);
+            let mut words = if request_blocking(request) {
+                format!("{label} · Blocking")
+            } else {
+                label.to_owned()
+            };
+            // Result requests keep a snapshot of the headline. Name the version without quoting it.
+            if request.kind == "result" {
+                words.push_str(&format!(" v{}", request.target_version));
+            } else if let Some(prompt) = &request.prompt {
+                words.push_str(": ");
+                words.push_str(prompt);
+            }
+            words
+        };
+        Some((kind, words))
+    }
+
+    fn answer(&self, request: &request::Model) -> String {
+        self.proposals.get(&request.id).map_or_else(
+            || decision_outcome(request),
+            |row| {
+                let reason = self
+                    .words
+                    .visible(proposal_scopes(row), || row.reject_reason.as_deref())
+                    .flatten();
+                knowledge_decision_outcome(&row.status, reason).1
+            },
+        )
+    }
+}
+
+fn version_identities(
+    query: sea_orm::Select<version::Entity>,
+) -> sea_orm::Selector<sea_orm::SelectModel<VersionIdentity>> {
+    use version::Column as V;
+    query.select_only().columns([V::Id, V::Kind]).into_model()
+}
+
+async fn load_agents(
+    access: &FeedAccess<'_>,
+    pairs: impl Iterator<Item = (Uuid, Uuid)>,
+) -> Result<HashMap<(Uuid, Uuid), member::Model>, DbErr> {
+    let pairs = pairs
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut agents = HashMap::new();
+    for batch in pairs.chunks(200) {
+        for row in member::Entity::find()
+            .filter(member::Column::TenantId.eq(access.tenant))
+            .filter(
+                Expr::tuple([
+                    Expr::col(member::Column::SpaceId),
+                    Expr::col(member::Column::AgentId),
+                ])
+                .in_tuples(batch.iter().copied()),
+            )
+            .all(access.tx)
+            .await?
+        {
+            if let Some(agent) = row.agent_id {
+                agents.insert((row.space_id, agent), row);
+            }
+        }
+    }
+    Ok(agents)
+}
+
+async fn load_verdicts<'a>(
+    access: &FeedAccess<'_>,
+    rows: impl Iterator<Item = &'a change::Model>,
+) -> Result<HashMap<Uuid, Vec<verdict::Model>>, DbErr> {
+    let mut ids = Vec::new();
+    let mut legacy = Vec::new();
+    for row in rows.filter(|row| verdict_kind(row).is_some()) {
+        if let Some(id) = verdict_id(row) {
+            ids.push(id);
+        } else if row.values.get("verdict_id").is_none() {
+            legacy.extend(row.version_id);
+        }
+    }
+    let repo = TaskVerdictRepository::builder()
+        .connection(access.tx)
+        .build();
+    let mut verdicts = HashMap::<_, Vec<_>>::new();
+    for row in repo
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .chain(repo.for_results(&legacy).await?)
+    {
+        let matches = verdicts.entry(row.task_result_id).or_default();
+        if !matches
+            .iter()
+            .any(|known: &verdict::Model| known.id == row.id)
+        {
+            matches.push(row);
+        }
+    }
+    Ok(verdicts)
+}
+
+fn verdict_id(row: &change::Model) -> Option<Uuid> {
+    Uuid::parse_str(row.values["verdict_id"].as_str()?).ok()
+}
+
+pub(super) fn tenant_scope(id: Uuid) -> Scope {
+    Scope {
+        kind: ScopeKind::Tenant,
+        id,
+    }
+}
+
+pub(super) fn space_scope(id: Uuid) -> Scope {
+    Scope {
+        kind: ScopeKind::Space,
+        id,
+    }
+}
+
+fn actor_scopes(row: &change::Model) -> impl Iterator<Item = Scope> {
+    row.actor_person_id
+        .into_iter()
+        .chain(row.actor_agent_id)
+        .map(record_scope)
+}
+
+fn proposal_scopes(row: &ProposalDecision) -> [Scope; 2] {
+    [record_scope(row.id), record_scope(row.knowledge_id)]
+}
+
+fn record_scope(id: Uuid) -> Scope {
+    Scope {
+        kind: ScopeKind::Record,
+        id,
+    }
+}
+
+fn verdict_kind(row: &change::Model) -> Option<&'static str> {
+    match row.subkind.as_str() {
+        "verdict_accepted" => Some("accepted"),
+        "verdict_declined" => Some("declined"),
+        "task_returned" => Some("changes_requested"),
+        _ => None,
+    }
+}
+
+fn render_card(
+    state: &LibraryState,
+    records: &Records,
+    space: &FeedSpace,
+    card: &card::Model,
+    rows: &[change::Model],
+) -> Option<FeedCard> {
+    let scopes = [tenant_scope(card.tenant_id), space_scope(card.space_id)];
+    let identity = records.words.identity(space.identity.clone(), scopes);
+    let record = records.task_anchor(card).unwrap_or_else(|| FeedAnchor {
+        kind: "space".into(),
+        id: identity.id.to_string(),
+        key: None,
+        title: identity.name.clone(),
+        state: None,
+        short_link: (records.words.cause(scopes).is_none()
+            && state
+                .settings()
+                .released
+                .contains(crate::SHORT_LINKS_SURFACE))
+        .then(|| short_link_address(&state.settings().web_base, LinkKind::Space, &space.token)),
+    });
+    let lines = rows
+        .iter()
+        .filter_map(|row| records.line(row))
+        .collect::<Vec<_>>();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(FeedCard {
+        id: card.id,
+        requested_ids: Vec::new(),
+        space: identity,
+        record,
+        newest_at: wire_time(rows.first()?.event_time.to_utc()),
+        first_at: wire_time(rows.last()?.event_time.to_utc()),
+        count: rows.len(),
+        lines: fold(records, lines),
+    })
+}
+
+fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
+    let lines = group(
+        lines,
+        |line| {
+            let record = line.records.first()?;
+            let delivery = line.counts.contains_key("result_delivered");
+            (record.version.is_some() && (record.kind == "knowledge" || delivery))
+                .then(|| (record.kind.clone(), record.id.clone()))
+        },
+        |lines| {
+            let latest = lines
+                .iter()
+                .rev()
+                .max_by_key(|line| line.records[0].version)
+                .unwrap_or(&lines[0]);
+            if lines
+                .iter()
+                .all(|line| line.records[0].version == latest.records[0].version)
+            {
+                return lines;
+            }
+            let text = format!("{} · replaced an earlier version", latest.text);
+            vec![combine(lines, text)]
+        },
+    );
+    let lines = group(
+        lines,
+        |line| records.identical_question(line),
+        |lines| {
+            let text = format!("{} identical questions", lines.len());
+            vec![combine(lines, text)]
+        },
+    );
+    group(
+        lines,
+        |line| {
+            line.actor
+                .as_ref()
+                .filter(|actor| actor.kind == "agent")
+                .map(|actor| actor.id)
+        },
+        |lines| {
+            let name = lines[0]
+                .actor
+                .as_ref()
+                .map_or("", |actor| actor.name.as_str());
+            let count: usize = lines.iter().map(|line| line.changes.len()).sum();
+            let text = format!("{name} · {count} changes");
+            vec![combine(lines, text)]
+        },
+    )
+}
+
+fn group<K: Eq + Hash>(
+    lines: Vec<FeedLine>,
+    key: impl Fn(&FeedLine) -> Option<K>,
+    fold: impl Fn(Vec<FeedLine>) -> Vec<FeedLine>,
+) -> Vec<FeedLine> {
+    let mut groups = Vec::<Vec<_>>::new();
+    let mut indices = HashMap::new();
+    for line in lines {
+        let index = key(&line).map_or(groups.len(), |key| {
+            *indices.entry(key).or_insert(groups.len())
+        });
+        if index == groups.len() {
+            groups.push(Vec::new());
+        }
+        groups[index].push(line);
+    }
+    groups
+        .into_iter()
+        .flat_map(|lines| if lines.len() == 1 { lines } else { fold(lines) })
+        .collect()
+}
+
+fn combine(lines: Vec<FeedLine>, text: String) -> FeedLine {
+    let mut counts = BTreeMap::new();
+    let mut records = Vec::new();
+    let mut named = HashSet::new();
+    for line in &lines {
+        for (kind, count) in &line.counts {
+            *counts.entry(kind.clone()).or_default() += count;
+        }
+        for record in &line.records {
+            if named.insert(record) {
+                records.push(record.clone());
+            }
+        }
+    }
+    FeedLine {
+        kind: "fold",
+        actor: lines[0]
+            .actor
+            .as_ref()
+            .filter(|actor| {
+                lines.iter().all(|line| {
+                    line.actor
+                        .as_ref()
+                        .is_some_and(|child| child.kind == actor.kind && child.id == actor.id)
+                })
+            })
+            .cloned(),
+        text,
+        at: lines[0].at.clone(),
+        records,
+        counts,
+        changes: lines
+            .iter()
+            .flat_map(|line| line.changes.iter().copied())
+            .collect(),
+        folded: lines,
+    }
+}

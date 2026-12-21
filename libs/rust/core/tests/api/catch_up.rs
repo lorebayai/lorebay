@@ -11,10 +11,13 @@ use chrono::{TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use lorebay_core::{
-    Event, EventLog, EventWake, Hint, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob,
-    LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef, Refs, Scope, States,
-    applied_position, catch_up_purge_functions, change_index_consumer, create_knowledge_entry,
-    delete_task, event_kinds, finish_task, parked_events, read_events, register_positions,
+    DisplayNameChange, Event, EventLog, EventWake, FeedError, FeedFilters, FeedPosition, Hint,
+    KnowledgeChanges, KnowledgeTarget, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob,
+    LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef, Refs, Scope,
+    SpaceChanges, States, VersionedKnowledgeTarget, applied_position, catch_up_purge_functions,
+    change_index_consumer, change_knowledge_entry, change_space, create_knowledge_entry,
+    delete_task, event_kinds, finish_task, list_feed, parked_events, read_events,
+    register_positions,
 };
 use lorebay_database::Database;
 use lorebay_storage::{
@@ -29,7 +32,9 @@ use uuid::Uuid;
 use super::events::harness::{
     EventsDatabase, WAIT, append, event, eventually, on_both_backends, run_job, start_retention_at,
 };
-use super::helpers::{Fixture, SPACE, target, wait_for_events, with_postgres, with_sqlite};
+use super::helpers::{
+    Fixture, Gates, RefuseRead, SPACE, target, wait_for_events, with_postgres, with_sqlite,
+};
 
 #[tokio::test]
 async fn registered_change_index_advances_past_foreign_history_and_parks_core_versions() {
@@ -623,4 +628,913 @@ impl LiveBus for Hints {
     fn subscribe(&self) -> BoxFuture<'_, Result<BoxStream<'static, LiveMessage>>> {
         Box::pin(ready(Err(anyhow!("the change index publishes hints"))))
     }
+}
+
+#[tokio::test]
+async fn feed_pages_matching_cards_across_spaces_and_resolves_bridged_ids() {
+    with_postgres(check_feed).await;
+    with_sqlite(async |fixture, _| check_feed(fixture).await).await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario compares both sides of the same card merge"
+)]
+async fn check_feed(fixture: &Fixture) {
+    let (task, events) = seed_purge_events(fixture).await;
+    let result = events
+        .iter()
+        .find(|event| event.kind == "task.finished")
+        .unwrap();
+    let knowledge = events
+        .iter()
+        .find(|event| event.kind == "knowledge.written")
+        .unwrap();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let handler = consumer.after_commit().unwrap();
+
+    let base = Utc::now();
+    let times = [
+        base,
+        base + TimeDelta::minutes(20),
+        base + TimeDelta::minutes(40),
+    ];
+    let mut group = times.map(|at| {
+        let mut event = feed_event(result, at);
+        event.kind = "task.started".into();
+        event
+    });
+    group[1].actor = knowledge.actor.clone();
+    apply_batch(
+        &fixture.runtime,
+        handler,
+        &[group[2].clone(), group[0].clone()],
+    )
+    .await
+    .unwrap();
+    let before = list_feed(
+        &fixture.state,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        before.items.iter().map(|card| card.id).collect::<Vec<_>>(),
+        [group[2].id, group[0].id]
+    );
+    apply_batch(&fixture.runtime, handler, from_ref(&group[1]))
+        .await
+        .unwrap();
+
+    let selected = FeedFilters {
+        cards: Some(BTreeSet::from([group[2].id, group[0].id])),
+        ..FeedFilters::default()
+    };
+    let merged = list_feed(
+        &fixture.state,
+        &fixture.person,
+        "team",
+        selected,
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let card = &merged.items[0];
+    assert_eq!(merged.total, 1);
+    assert_eq!(card.id, group[0].id);
+    assert_eq!(card.record.id, task.task_id.expose().as_str());
+    assert_eq!(card.lines[0].folded[0].records[0].id, card.record.id);
+    assert_eq!(
+        card.requested_ids.iter().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from([group[0].id, group[2].id])
+    );
+    let folded = &card.lines[0];
+    assert_eq!(folded.actor.as_ref().unwrap().kind, "agent");
+    assert_eq!(
+        folded
+            .folded
+            .iter()
+            .flat_map(|line| line.changes.iter().copied())
+            .collect::<Vec<_>>(),
+        [group[2].id, group[0].id]
+    );
+    assert_eq!(card.lines[1].changes, [group[1].id]);
+
+    check_arrival_orders(fixture, handler, &group).await;
+    check_feed_pages(fixture, handler, knowledge, (&task, result), base).await;
+    check_feed_history(fixture, handler, knowledge).await;
+    check_question_cards(fixture, handler, &task, result, base - TimeDelta::days(30)).await;
+    check_knowledge_answer(fixture, handler).await;
+    check_feed_identities(fixture, handler).await;
+}
+
+async fn check_arrival_orders(fixture: &Fixture, handler: &dyn LogHandler, events: &[Event; 3]) {
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for (index, order) in (1..).zip(orders) {
+        let changes = events
+            .each_ref()
+            .map(|event| feed_event(event, event.occurred_at + TimeDelta::hours(2 * index)));
+        for i in order {
+            apply_batch(&fixture.runtime, handler, from_ref(&changes[i]))
+                .await
+                .unwrap();
+        }
+        let filters = FeedFilters {
+            since: Some(changes[0].occurred_at),
+            ..FeedFilters::default()
+        };
+        let page = list_feed(
+            &fixture.state,
+            &fixture.person,
+            "team",
+            filters,
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!((page.items[0].id, page.items[0].count), (changes[0].id, 3));
+    }
+}
+
+fn feed_event(event: &Event, at: chrono::DateTime<Utc>) -> Event {
+    let mut event = event.clone();
+    event.id = Uuid::now_v7();
+    event.occurred_at = at;
+    event
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "both paging forms read the same two-space selection"
+)]
+async fn check_feed_pages(
+    fixture: &Fixture,
+    handler: &dyn LogHandler,
+    knowledge: &Event,
+    (task, result): (&lorebay_core::CreatedTask, &Event),
+    base: chrono::DateTime<Utc>,
+) {
+    let remote = seed_feed_space(fixture).await;
+    let at =
+        chrono::DateTime::from_timestamp_millis((base + TimeDelta::hours(2)).timestamp_millis())
+            .unwrap();
+    let top = feed_event(&remote, at + TimeDelta::microseconds(101));
+    let tied = feed_event(knowledge, at + TimeDelta::microseconds(900));
+    let erased = feed_event(result, base - TimeDelta::hours(8));
+    let starter = Event {
+        states: Some(States {
+            before: Some("working".into()),
+            after: Some("failed".into()),
+        }),
+        ..feed_event(result, erased.occurred_at - TimeDelta::minutes(5))
+    };
+    let earlier = (1..=130)
+        .flat_map(|offset| {
+            let at = at - TimeDelta::hours(2 * offset);
+            [feed_event(knowledge, at), feed_event(&remote, at)]
+        })
+        .collect::<Vec<_>>();
+    apply_batch(&fixture.runtime, handler, &earlier)
+        .await
+        .unwrap();
+    apply_batch(
+        &fixture.runtime,
+        handler,
+        &[top.clone(), tied.clone(), erased.clone(), starter.clone()],
+    )
+    .await
+    .unwrap();
+    check_result_card(fixture, handler, task, &starter, &erased).await;
+    mark(
+        fixture,
+        result,
+        ErasureScope {
+            kind: ScopeKind::Version,
+            id: version(result),
+        },
+        ErasureCause::Erasure,
+    )
+    .await;
+    mark(
+        fixture,
+        &remote,
+        ErasureScope {
+            kind: ScopeKind::Version,
+            id: version(&remote),
+        },
+        ErasureCause::Removal,
+    )
+    .await;
+
+    let read = async |filters, position| {
+        list_feed(&fixture.state, &fixture.person, "team", filters, position)
+            .await
+            .unwrap()
+    };
+    let filters = FeedFilters {
+        kinds: BTreeSet::from(["knowledge".into(), "results".into()]),
+        ..FeedFilters::default()
+    };
+    let first = read(
+        filters.clone(),
+        FeedPosition {
+            limit: Some(1),
+            ..FeedPosition::default()
+        },
+    )
+    .await;
+    let before = first.next_before.unwrap();
+    assert_eq!(first.total, 263);
+    assert_eq!(first.items[0].id, top.id.max(tied.id));
+    assert_eq!(before.card, Some(first.items[0].id));
+    let printed = read(
+        filters.clone(),
+        FeedPosition {
+            before: Some(before.at.parse().unwrap()),
+            before_card: before.card,
+            ..FeedPosition::default()
+        },
+    )
+    .await;
+    let orphan = list_feed(
+        &fixture.state,
+        &fixture.person,
+        "team",
+        filters.clone(),
+        FeedPosition {
+            cursor: first.next_cursor.clone(),
+            before_card: before.card,
+            ..FeedPosition::default()
+        },
+    )
+    .await;
+    assert!(matches!(orphan, Err(FeedError::Invalid("before_card", _))));
+    let cursor = read(
+        filters.clone(),
+        FeedPosition {
+            cursor: first.next_cursor,
+            ..FeedPosition::default()
+        },
+    )
+    .await;
+    assert_eq!(printed.total, first.total);
+    assert_eq!(printed.items[0].id, top.id.min(tied.id));
+    assert_eq!(
+        printed.items.iter().map(|card| card.id).collect::<Vec<_>>(),
+        cursor.items.iter().map(|card| card.id).collect::<Vec<_>>()
+    );
+    let remote_card = [&first.items[0], &printed.items[0]]
+        .into_iter()
+        .find(|card| card.id == top.id)
+        .unwrap();
+    assert_eq!(
+        remote_card.newest_at,
+        at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+    let later = printed
+        .items
+        .iter()
+        .find(|card| card.id == starter.id)
+        .unwrap();
+    assert_eq!(later.count, 1);
+    assert_eq!(later.lines[0].changes, [starter.id]);
+    assert_eq!(
+        later.newest_at,
+        starter
+            .occurred_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+    assert_eq!(remote_card.lines[0].records[0].path, None);
+    assert!(
+        remote_card.lines[0]
+            .text
+            .contains("Removed Knowledge entry")
+    );
+}
+
+async fn check_result_card(
+    fixture: &Fixture,
+    handler: &dyn LogHandler,
+    task: &lorebay_core::CreatedTask,
+    starter: &Event,
+    delivered: &Event,
+) {
+    use lorebay_core::{ReturnTaskInput, TaskReason, return_task};
+    let opened = index_result_request(fixture, handler, task, delivered).await;
+    fixture
+        .state
+        .run_write(async |write| {
+            return_task(
+                write,
+                &fixture.person,
+                target(task),
+                ReturnTaskInput::builder()
+                    .version(1)
+                    .reason(TaskReason::try_from("Check the totals".to_owned()).unwrap())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let returned = wait_for_events(&fixture.database, 1, |event| event.kind == "task.returned")
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|event| event.kind == "task.returned")
+        .unwrap();
+    let returned = feed_event(&returned, delivered.occurred_at + TimeDelta::minutes(1));
+    apply_batch(&fixture.runtime, handler, from_ref(&returned))
+        .await
+        .unwrap();
+    let filters = FeedFilters {
+        cards: Some(BTreeSet::from([starter.id])),
+        kinds: BTreeSet::from(["results".into()]),
+        ..FeedFilters::default()
+    };
+    let read = async || {
+        read_feed(fixture, &fixture.state, filters.clone())
+            .await
+            .items
+            .remove(0)
+    };
+    let card = read().await;
+    assert_eq!(card.lines[0].actor.as_ref().unwrap().kind, "person");
+    assert_eq!(card.lines[0].text, "task returned: v1 · Check the totals");
+    assert_eq!(card.lines[1].actor.as_ref().unwrap().kind, "agent");
+    assert_eq!(card.lines[1].folded[0].changes, [delivered.id]);
+    check_replaced_result(fixture, handler, task, delivered, &filters).await;
+    remove_feed_words(fixture, delivered, ScopeKind::Version, version(delivered)).await;
+    let card = read().await;
+    assert_eq!(card.count, 3);
+    assert_eq!(card.lines[0].text, "task returned: Removed");
+    assert_eq!(card.lines[1].text, "result delivered: Removed");
+    assert_review_request(fixture, filters, opened).await;
+}
+
+async fn assert_review_request(fixture: &Fixture, filters: FeedFilters, opened: Uuid) {
+    let answers = read_feed(
+        fixture,
+        &fixture.state,
+        FeedFilters {
+            kinds: BTreeSet::from(["answers".into()]),
+            ..filters
+        },
+    )
+    .await;
+    assert_eq!(answers.items[0].lines[0].changes, [opened]);
+    assert_eq!(answers.items[0].lines[0].text, "request opened: result v1");
+}
+
+async fn index_result_request(
+    fixture: &Fixture,
+    handler: &dyn LogHandler,
+    task: &lorebay_core::CreatedTask,
+    delivered: &Event,
+) -> Uuid {
+    use lorebay_core::{ReviewTaskInput, ReviewerRef, review_task};
+    let reviewer = super::add_space_admin(fixture, "feed-reviewer", "Feed Reviewer").await;
+    fixture
+        .state
+        .run_write(async |write| {
+            review_task(
+                write,
+                &fixture.agent,
+                target(task),
+                ReviewTaskInput {
+                    reviewer: ReviewerRef::IdOrUsername(reviewer),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let opened = wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "request.created" && event.metadata["kind"] == "result"
+    })
+    .await
+    .unwrap()
+    .into_iter()
+    .find(|event| event.kind == "request.created" && event.metadata["kind"] == "result")
+    .unwrap();
+    let opened = feed_event(&opened, delivered.occurred_at);
+    apply_batch(&fixture.runtime, handler, from_ref(&opened))
+        .await
+        .unwrap();
+    opened.id
+}
+
+async fn check_replaced_result(
+    fixture: &Fixture,
+    handler: &dyn LogHandler,
+    task: &lorebay_core::CreatedTask,
+    delivered: &Event,
+    filters: &FeedFilters,
+) {
+    use lorebay_core::claim_task;
+    let other = fixture.agent_named(&fixture.agent, "Next Worker").await;
+    fixture
+        .state
+        .run_write(async |write| claim_task(write, &other, target(task)).await)
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| finish_task(write, &other, target(task), super::ended()).await)
+        .await
+        .unwrap();
+    let events = wait_for_events(&fixture.database, 2, |event| event.kind == "task.finished")
+        .await
+        .unwrap();
+    let replacement = events
+        .iter()
+        .find(|event| event.kind == "task.finished" && event.refs.version == Some(2))
+        .unwrap();
+    let replacement = feed_event(replacement, delivered.occurred_at + TimeDelta::minutes(2));
+    apply_batch(&fixture.runtime, handler, from_ref(&replacement))
+        .await
+        .unwrap();
+    let read = async || read_feed(fixture, &fixture.state, filters.clone()).await;
+    let page = read().await;
+    let line = &page.items[0].lines[0];
+    assert!(line.actor.is_none());
+    assert_eq!(
+        line.folded[0].actor.as_ref().unwrap().id,
+        other.agent_id().unwrap()
+    );
+    assert_eq!(
+        line.folded[1].actor.as_ref().unwrap().id,
+        fixture.agent.agent_id().unwrap()
+    );
+    let scope = ErasureScope {
+        kind: ScopeKind::Version,
+        id: version(&replacement),
+    };
+    mark(fixture, &replacement, scope, ErasureCause::Removal).await;
+    let page = read().await;
+    let line = &page.items[0].lines[0];
+    assert_eq!(
+        line.text,
+        "result delivered: Removed · replaced an earlier version"
+    );
+    assert_eq!(line.folded[0].records[0].version, Some(2));
+    assert_eq!(line.folded[1].records[0].version, Some(1));
+    mark(fixture, &replacement, scope, ErasureCause::Erasure).await;
+}
+
+async fn check_feed_history(fixture: &Fixture, handler: &dyn LogHandler, first: &Event) {
+    fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some("K-1".into()))?, 1)?,
+                KnowledgeChanges::new(
+                    None,
+                    DisplayNameChange::Keep,
+                    None,
+                    Some("Revised body".into()),
+                    None,
+                )?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let edited = wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "knowledge.edited"
+    })
+    .await
+    .unwrap()
+    .pop()
+    .unwrap();
+    let older = feed_event(first, first.occurred_at + TimeDelta::days(90));
+    let current = feed_event(&edited, older.occurred_at + TimeDelta::minutes(1));
+    apply_batch(&fixture.runtime, handler, &[older.clone(), current.clone()])
+        .await
+        .unwrap();
+    let filters = FeedFilters {
+        cards: Some(BTreeSet::from([older.id])),
+        ..FeedFilters::default()
+    };
+    let read = async |state| read_feed(fixture, state, filters.clone()).await;
+    assert_eq!(read(&fixture.state).await.items[0].lines[0].folded.len(), 2);
+    let space_id = first.refs.space_id;
+    let history = refused_read(fixture, "get_knowledge_history", space_id);
+    let page = read(&history).await;
+    assert_eq!(page.items[0].count, 1);
+    assert_eq!(page.items[0].lines[0].changes, [current.id]);
+    check_membership_visibility(fixture, handler, &current, filters.clone()).await;
+    let hidden_space = refused_read(fixture, "get_space", space_id);
+    assert_eq!(read(&hidden_space).await.total, 0);
+    let explicit = list_feed(
+        &hidden_space,
+        &fixture.person,
+        "team",
+        FeedFilters::builder().space(SPACE.to_owned()).build(),
+        FeedPosition::default(),
+    )
+    .await;
+    assert!(matches!(explicit, Err(FeedError::NotFound)));
+}
+
+async fn check_membership_visibility(
+    fixture: &Fixture,
+    handler: &dyn LogHandler,
+    knowledge: &Event,
+    mut filters: FeedFilters,
+) {
+    let mut joined = feed_event(knowledge, knowledge.occurred_at + TimeDelta::minutes(10));
+    joined.kind = "member.joined".into();
+    joined.refs.record = Some(RecordRef {
+        kind: "agent".into(),
+        id: fixture.agent.agent_id().unwrap(),
+        key: None,
+        token: None,
+    });
+    joined.refs.version = None;
+    joined.metadata.clear();
+    let alone = feed_event(&joined, joined.occurred_at + TimeDelta::hours(2));
+    apply_batch(&fixture.runtime, handler, &[joined.clone(), alone.clone()])
+        .await
+        .unwrap();
+    filters.cards.as_mut().unwrap().insert(alone.id);
+    let allowed = read_feed(fixture, &fixture.state, filters.clone()).await;
+    assert_eq!(allowed.total, 2);
+    let denied = refused_read(fixture, "list_members", knowledge.refs.space_id);
+    let page = read_feed(fixture, &denied, filters.clone()).await;
+    assert_eq!(page.total, 1);
+    assert_eq!(
+        page.items[0].newest_at,
+        knowledge
+            .occurred_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+    filters.since = Some(joined.occurred_at);
+    assert_eq!(read_feed(fixture, &denied, filters).await.total, 0);
+}
+
+async fn check_feed_identities(fixture: &Fixture, handler: &dyn LogHandler) {
+    use lorebay_core::{AskQuestion, ask_question};
+    let task = fixture.task("Continue after a removal").await;
+    let input = AskQuestion::builder()
+        .to(fixture.person.person_id.clone())
+        .question("Which route?".to_owned())
+        .task_id(Some(task.task_id))
+        .wait(true)
+        .build();
+    let asked = fixture
+        .state
+        .run_write(async |write| ask_question(write, &fixture.agent, SPACE, input).await)
+        .await
+        .unwrap();
+    let event = request_event(fixture, &asked.request.details.id, "request.created").await;
+    apply_batch(&fixture.runtime, handler, from_ref(&event))
+        .await
+        .unwrap();
+    let filters = FeedFilters {
+        cards: Some(BTreeSet::from([event.id])),
+        space: Some(SPACE.into()),
+        ..FeedFilters::default()
+    };
+    let read = async || read_feed(fixture, &fixture.state, filters.clone()).await;
+    assert_eq!(
+        read().await.items[0].lines[0].text,
+        "request opened: question · Blocking: Which route?"
+    );
+    let sponsor = Uuid::parse_str(fixture.agent.person_id()).unwrap();
+    remove_feed_words(fixture, &event, ScopeKind::Record, sponsor).await;
+    let page = read().await;
+    assert!(
+        page.items[0].lines[0]
+            .actor
+            .as_ref()
+            .unwrap()
+            .sponsor
+            .is_none()
+    );
+    let agent = fixture.agent.agent_id().unwrap();
+    remove_feed_words(fixture, &event, ScopeKind::Record, agent).await;
+    let page = read().await;
+    assert_eq!(page.items[0].lines[0].changes, [event.id]);
+    assert!(page.items[0].lines[0].actor.is_none());
+    check_removed_header(fixture, &event, filters).await;
+}
+
+async fn check_removed_header(fixture: &Fixture, event: &Event, filters: FeedFilters) {
+    remove_feed_words(
+        fixture,
+        event,
+        ScopeKind::Space,
+        event.refs.space_id.unwrap(),
+    )
+    .await;
+    let page = read_feed(fixture, &fixture.state, filters.clone()).await;
+    assert_eq!(page.space.unwrap().name, "Removed");
+    assert_eq!(page.items[0].space.name, "Removed");
+    let empty = read_feed(
+        fixture,
+        &fixture.state,
+        FeedFilters {
+            cards: Some(BTreeSet::from([Uuid::now_v7()])),
+            ..filters
+        },
+    )
+    .await;
+    assert!(empty.items.is_empty());
+    assert_eq!(empty.space.unwrap().name, "Removed");
+}
+
+async fn remove_feed_words(fixture: &Fixture, event: &Event, kind: ScopeKind, id: Uuid) {
+    mark(
+        fixture,
+        event,
+        ErasureScope { kind, id },
+        ErasureCause::Removal,
+    )
+    .await;
+}
+
+async fn request_event(fixture: &Fixture, request: &str, kind: &str) -> Event {
+    let id = Uuid::parse_str(request).unwrap();
+    let matches = |event: &Event| {
+        event.kind == kind
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == id)
+    };
+    wait_for_events(&fixture.database, 1, matches)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(matches)
+        .unwrap()
+}
+
+async fn check_knowledge_answer(fixture: &Fixture, handler: &dyn LogHandler) {
+    use lorebay_core::{
+        PersonRequestContent, PersonRequestSource, approve_person_request, submit_person_request,
+    };
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.person,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "Reviewed entry".into(),
+                        None,
+                        "Summary".into(),
+                        "Body".into(),
+                    )?,
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let proposal = &submitted.person_request.details.proposals[0];
+    fixture
+        .state
+        .run_write(async |write| {
+            approve_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &proposal.id,
+                proposal.hash.clone(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let request_id = &submitted.person_request.details.id;
+    let resolved = request_event(fixture, request_id, "request.resolved").await;
+    let answered = feed_event(&resolved, resolved.occurred_at + TimeDelta::days(180));
+    apply_batch(&fixture.runtime, handler, from_ref(&answered))
+        .await
+        .unwrap();
+    let page = read_feed(
+        fixture,
+        &fixture.state,
+        FeedFilters {
+            cards: Some(BTreeSet::from([answered.id])),
+            ..FeedFilters::default()
+        },
+    )
+    .await;
+    assert_eq!(page.items[0].lines[0].text, "answer: Approved");
+}
+
+fn refused_read(
+    fixture: &Fixture,
+    operation: &'static str,
+    space_id: Option<Uuid>,
+) -> lorebay_core::LibraryState {
+    fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation,
+            space_id: space_id.map(|id| id.to_string()),
+        })),
+        ..Gates::default()
+    })
+}
+
+async fn check_question_cards(
+    fixture: &Fixture,
+    handler: &dyn LogHandler,
+    task: &lorebay_core::CreatedTask,
+    result: &Event,
+    at: chrono::DateTime<Utc>,
+) {
+    let [opened, answered]: [Event; 2] = ask_and_answer(fixture, task).await.try_into().unwrap();
+    let opened = feed_event(&opened, at);
+    let answered = feed_event(&answered, at + TimeDelta::minutes(10));
+    let starter = Event {
+        kind: "task.started".into(),
+        ..feed_event(result, at - TimeDelta::minutes(10))
+    };
+    apply_batch(
+        &fixture.runtime,
+        handler,
+        &[opened, answered.clone(), starter.clone()],
+    )
+    .await
+    .unwrap();
+    let filters = FeedFilters {
+        cards: Some(BTreeSet::from([starter.id])),
+        since: Some(answered.occurred_at),
+        ..FeedFilters::default()
+    };
+    let read = async |state, filters| read_feed(fixture, state, filters).await;
+    let page = read(&fixture.state, filters.clone()).await;
+    assert_eq!(page.total, 1);
+    assert_eq!(
+        page.items[0].count, 3,
+        "since retains earlier readable changes on a qualifying card"
+    );
+    assert!(
+        page.items[0]
+            .lines
+            .iter()
+            .any(|line| line.text == "answer: Proceed")
+    );
+    let denied = refused_read(fixture, "get_request", None);
+    let page = read(&denied, filters.clone()).await;
+    assert_eq!(page.total, 0);
+    assert!(page.items.is_empty());
+    let page = read(
+        &denied,
+        FeedFilters {
+            since: None,
+            ..filters.clone()
+        },
+    )
+    .await;
+    assert_eq!(page.items[0].count, 1);
+    assert_eq!(page.items[0].lines[0].changes, [starter.id]);
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
+        .await
+        .unwrap();
+    let page = read(&fixture.state, filters).await;
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].id, starter.id);
+    assert_eq!(page.items[0].record.kind, "space");
+}
+
+async fn read_feed(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+    filters: FeedFilters,
+) -> lorebay_core::FeedPage {
+    list_feed(
+        state,
+        &fixture.person,
+        "team",
+        filters,
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn ask_and_answer(fixture: &Fixture, task: &lorebay_core::CreatedTask) -> Vec<Event> {
+    use lorebay_core::{
+        AskQuestion, AskQuestionOption, RequestAnswer, answer_request, ask_question,
+    };
+    let option = AskQuestionOption::builder()
+        .label("Proceed".to_owned())
+        .build();
+    let input = AskQuestion::builder()
+        .to(fixture.person.person_id.clone())
+        .question("Which route?".to_owned())
+        .options(vec![option])
+        .task_id(Some(task.task_id.clone()))
+        .build();
+    let question = fixture
+        .state
+        .run_write(async |write| ask_question(write, &fixture.agent, SPACE, input).await)
+        .await
+        .unwrap();
+    let question_id = &question.request.details.id;
+    let id = Uuid::parse_str(question_id).unwrap();
+    let option = match &question.request.details.words {
+        Some(lorebay_core::RequestWords::Question(words)) => words.options.first(),
+        _ => None,
+    }
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            answer_request(
+                write,
+                &fixture.person,
+                SPACE,
+                question_id,
+                RequestAnswer {
+                    option: Some(option.id.clone()),
+                    ..RequestAnswer::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let matches = |event: &Event| {
+        matches!(event.kind.as_str(), "request.created" | "request.resolved")
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == id)
+    };
+    wait_for_events(&fixture.database, 2, matches)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(matches)
+        .collect()
+}
+
+async fn seed_feed_space(fixture: &Fixture) -> Event {
+    let (other, _) = fixture
+        .state
+        .run_write(async |write| {
+            super::helpers::new_space(write, &fixture.person, "research").await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            let changes = SpaceChanges::new(None, None, Some(other.id), None, None)?;
+            change_space(write, &fixture.person, SPACE, changes).await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                &fixture.person,
+                "research",
+                NewKnowledgeEntry::new(
+                    "Research notes".into(),
+                    None,
+                    "Summary".into(),
+                    "Body".into(),
+                )?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    wait_for_events(&fixture.database, 2, |event| {
+        event.kind == "knowledge.written"
+    })
+    .await
+    .unwrap()
+    .pop()
+    .unwrap()
 }

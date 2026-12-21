@@ -1,0 +1,622 @@
+use std::cmp::{Reverse, max};
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::slice::from_ref;
+use std::vec::IntoIter;
+
+use lorebay_storage::{ScopeKind, non_removal_tombstones};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{Cond, Expr, ExprTrait, Func, JoinType, Order, Query};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, Select,
+};
+use uuid::Uuid;
+
+use super::feed::{FeedError, FeedFilters, FeedIdentity, FeedKey};
+use super::grouping::LIVE_INSTANCE;
+use crate::domain::space_access::{READ_ROLES, check_space, read_operation_allowed};
+use crate::domain::stored::require_stored_id;
+use crate::entity::{
+    change_card as card, indexed_change as change, member, space, space_knowledge as knowledge,
+    space_knowledge_version as version, space_person as person, space_person_request as request,
+    space_task as task, space_task_result as result,
+};
+use crate::operation::OperationAccess;
+use crate::repository::{current_identity_query, reader_active_spaces};
+use crate::{
+    Allowance, CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle,
+    TargetKind, encode_task_id,
+};
+
+const BATCH: u64 = 128;
+use card::Column as D;
+use change::Column as C;
+
+#[derive(Clone)]
+pub(super) struct FeedSpace {
+    pub identity: FeedIdentity,
+    pub token: String,
+    pub members: bool,
+    pub history: bool,
+}
+
+pub(super) async fn check_feed_policy(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> Result<(), FeedError> {
+    let call = CallContext::builder()
+        .caller(caller)
+        .operation(CallOperation::Read("list_feed"))
+        .target(target)
+        .build();
+    state.allow_call(tx, &call).await??;
+    Ok(())
+}
+
+pub(super) async fn feed_spaces(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    caller: &Caller,
+    tenant: Uuid,
+    filters: &FeedFilters,
+) -> Result<Vec<FeedSpace>, FeedError> {
+    let tx = handle.transaction();
+    let reference = filters.space.as_deref();
+    let explicit = reference.is_some();
+    let identity = current_identity_query()
+        .column(space::Column::LinkToken)
+        .filter(space::Column::TenantId.eq(tenant));
+    let query = if let Some(reference) = reference {
+        let authorized =
+            check_space(OperationAccess::Read(handle), caller, reference, READ_ROLES).await?;
+        let id = authorized.space.id;
+        check_feed_policy(tx, state, caller, CallTarget::Space(&id.to_string())).await?;
+        identity.filter(space::Column::Id.eq(id))
+    } else {
+        identity.filter(
+            space::Column::Id
+                .in_subquery(reader_active_spaces(require_stored_id(caller.person_id())?)),
+        )
+    };
+    let mut spaces = Vec::new();
+    for (id, name, slug, token) in query
+        .into_tuple::<(Uuid, String, String, String)>()
+        .all(tx)
+        .await?
+    {
+        let space_id = id.to_string();
+        let target = CallTarget::Space(&space_id);
+        if !read_operation_allowed(tx, state, caller, target, "get_space").await? {
+            if explicit {
+                return Err(FeedError::NotFound);
+            }
+            continue;
+        }
+        if !explicit && !read_operation_allowed(tx, state, caller, target, "list_feed").await? {
+            continue;
+        }
+        let includes = |kind: &str| filters.kinds.is_empty() || filters.kinds.contains(kind);
+        let members = includes("people_and_live_views")
+            && read_operation_allowed(tx, state, caller, target, "list_members").await?;
+        let history = includes("knowledge")
+            && read_operation_allowed(tx, state, caller, target, "get_knowledge_history").await?;
+        spaces.push(FeedSpace {
+            identity: FeedIdentity { id, slug, name },
+            token,
+            members,
+            history,
+        });
+    }
+    Ok(spaces)
+}
+
+pub(super) struct Selection {
+    pub total: usize,
+    pub requested: Option<HashMap<Uuid, Vec<Uuid>>>,
+    heap: BinaryHeap<(FeedKey, usize)>,
+    spaces: Vec<IntoIter<FeedKey>>,
+}
+
+pub(super) struct FeedAccess<'a> {
+    pub tx: &'a DatabaseTransaction,
+    pub state: &'a LibraryState,
+    pub caller: &'a Caller,
+    pub tenant: Uuid,
+}
+
+impl Selection {
+    pub async fn read(
+        access: &FeedAccess<'_>,
+        spaces: &[FeedSpace],
+        filters: &FeedFilters,
+        boundary: Option<FeedKey>,
+        limit: usize,
+    ) -> Result<Self, FeedError> {
+        let mut selection = Self {
+            total: 0,
+            requested: requested_cards(access.tx, access.tenant, filters).await?,
+            heap: BinaryHeap::new(),
+            spaces: Vec::new(),
+        };
+        for space in spaces {
+            let (total, keys) = rank_space(
+                access,
+                space,
+                filters,
+                selection.requested.as_ref(),
+                (boundary, limit),
+            )
+            .await?;
+            selection.total += total;
+            let mut keys = keys.into_iter();
+            if let Some(key) = keys.next() {
+                selection.heap.push((key, selection.spaces.len()));
+                selection.spaces.push(keys);
+            }
+        }
+        Ok(selection)
+    }
+}
+
+impl Iterator for Selection {
+    type Item = FeedKey;
+
+    fn next(&mut self) -> Option<FeedKey> {
+        let (key, space) = self.heap.pop()?;
+        if let Some(next) = self.spaces[space].next() {
+            self.heap.push((next, space));
+        }
+        Some(key)
+    }
+}
+
+async fn requested_cards(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    filters: &FeedFilters,
+) -> Result<Option<HashMap<Uuid, Vec<Uuid>>>, DbErr> {
+    let Some(ids) = filters.cards.as_ref() else {
+        return Ok(None);
+    };
+    let mut requested = HashMap::<_, Vec<_>>::new();
+    for (id, merged) in card::Entity::find()
+        .select_only()
+        .columns([D::Id, D::MergedInto])
+        .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
+        .filter(D::TenantId.eq(tenant))
+        .filter(D::Id.is_in(ids.iter().copied()))
+        .order_by_asc(D::Id)
+        .into_tuple::<(Uuid, Option<Uuid>)>()
+        .all(tx)
+        .await?
+    {
+        requested.entry(merged.unwrap_or(id)).or_default().push(id);
+    }
+    Ok(Some(requested))
+}
+
+pub(super) fn live_cards(tenant: Uuid) -> Select<card::Entity> {
+    card::Entity::find()
+        .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
+        .filter(D::TenantId.eq(tenant))
+        .filter(D::MergedInto.is_null())
+}
+
+fn resolved_card() -> Expr {
+    Expr::expr(Func::coalesce([
+        Expr::col((card::Entity, D::MergedInto)),
+        Expr::col((change::Entity, C::CardId)),
+    ]))
+}
+
+fn card_changes(tenant: Uuid, ids: &[Uuid], filters: &FeedFilters) -> Select<change::Entity> {
+    let aliases = card::Entity::find()
+        .select_only()
+        .column(D::Id)
+        .filter(D::InstanceNumber.eq(LIVE_INSTANCE))
+        .filter(D::TenantId.eq(tenant))
+        .filter(D::MergedInto.is_in(ids.iter().copied()))
+        .into_query();
+    let mut query = change::Entity::find()
+        .join(
+            JoinType::InnerJoin,
+            change::Entity::belongs_to(card::Entity)
+                .from((C::InstanceNumber, C::CardId))
+                .to((D::InstanceNumber, D::Id))
+                .into(),
+        )
+        .filter(C::InstanceNumber.eq(LIVE_INSTANCE))
+        .filter(C::TenantId.eq(tenant))
+        .filter(
+            Cond::any()
+                .add(C::CardId.is_in(ids.iter().copied()))
+                .add(C::CardId.in_subquery(aliases)),
+        )
+        .expr_as(resolved_card(), "resolved_id");
+    for (kind, column) in [
+        (ScopeKind::Tenant, C::TenantId),
+        (ScopeKind::Space, C::SpaceId),
+        (ScopeKind::Record, C::RecordId),
+        (ScopeKind::Record, C::OutermostId),
+        (ScopeKind::Version, C::VersionId),
+    ] {
+        query = query.filter(
+            Expr::exists(non_removal_tombstones(
+                kind,
+                Expr::col((change::Entity, column)),
+            ))
+            .not(),
+        );
+    }
+    if let Some(agent) = filters.agent {
+        query = query.filter(C::ActorAgentId.eq(agent));
+    }
+    if let Some(person) = filters.person {
+        query = query.filter(C::ActorPersonId.eq(person));
+    }
+    if !filters.kinds.is_empty() {
+        query = query.filter(C::Kind.is_in(filters.kinds.iter().cloned()));
+    }
+    query
+}
+
+async fn rank_space(
+    access: &FeedAccess<'_>,
+    space: &FeedSpace,
+    filters: &FeedFilters,
+    requested: Option<&HashMap<Uuid, Vec<Uuid>>>,
+    (boundary, limit): (Option<FeedKey>, usize),
+) -> Result<(usize, Vec<FeedKey>), FeedError> {
+    let mut cards = live_cards(access.tenant).filter(D::SpaceId.eq(space.identity.id));
+    if let Some(ids) = requested {
+        cards = cards.filter(D::Id.is_in(ids.keys().copied()));
+    }
+    if let Some(since) = filters.since {
+        cards = cards.filter(D::LastAt.gte(since.fixed_offset()));
+    }
+    let mut best = BinaryHeap::new();
+    let mut total = 0;
+    let mut after = None;
+    loop {
+        let part = seek_cards(cards.clone(), after, access.tx).await?;
+        let ids = part.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        let ranked = rank_cards(access, space, &ids, filters).await?;
+        total += ranked.len();
+        for key in ranked
+            .into_iter()
+            .filter(|key| boundary.is_none_or(|bound| *key < bound))
+        {
+            best.push(Reverse(key));
+            if best.len() > limit {
+                best.pop();
+            }
+        }
+        if part.len() < BATCH as usize {
+            break;
+        }
+        after = part.last().copied();
+    }
+    Ok((
+        total,
+        best.into_sorted_vec()
+            .into_iter()
+            .map(|Reverse(key)| key)
+            .collect(),
+    ))
+}
+
+async fn seek_cards(
+    mut cards: Select<card::Entity>,
+    after: Option<(Uuid, DateTimeWithTimeZone)>,
+    tx: &DatabaseTransaction,
+) -> Result<Vec<(Uuid, DateTimeWithTimeZone)>, DbErr> {
+    if let Some((id, at)) = after {
+        cards = cards.filter(
+            Expr::tuple([Expr::col(D::LastAt), Expr::col(D::Id)])
+                .lt(Expr::tuple([Expr::val(at), Expr::val(id)])),
+        );
+    }
+    cards
+        .select_only()
+        .columns([D::Id, D::LastAt])
+        .order_by_desc(D::LastAt)
+        .order_by_desc(D::Id)
+        .limit(BATCH)
+        .into_tuple()
+        .all(tx)
+        .await
+}
+
+async fn rank_cards(
+    access: &FeedAccess<'_>,
+    space: &FeedSpace,
+    ids: &[Uuid],
+    filters: &FeedFilters,
+) -> Result<Vec<FeedKey>, FeedError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut query = readable_changes(access.tenant, ids, filters, from_ref(space))
+        .select_only()
+        .expr_as(resolved_card(), "resolved_id")
+        .expr_as(task_key(), "task_key")
+        .expr_as(
+            Func::max(Expr::col((change::Entity, C::EventTime))),
+            "newest",
+        )
+        .columns([C::RecordKind, C::RecordId]);
+    let key = [resolved_card(), col(C::RecordKind), col(C::RecordId)];
+    for field in &key {
+        query = query
+            .group_by(field.clone())
+            .order_by(field.clone(), Order::Asc);
+    }
+    query = query
+        .group_by(task::Column::RandomId)
+        .order_by(task_key(), Order::Asc);
+    if let Some(since) = filters.since {
+        query = query.filter(C::EventTime.gte(since.fixed_offset()));
+    }
+    let mut newest = HashMap::new();
+    let mut after = None;
+    loop {
+        let mut batch = query.clone().limit(BATCH);
+        if let Some(after) = after {
+            let key = key.clone().into_iter().chain([task_key()]);
+            batch = batch.filter(Expr::tuple(key).gt(Expr::tuple(after)));
+        }
+        let part = batch.into_model::<LatestChange>().all(access.tx).await?;
+        let policy = allowed_records(access, part.iter().map(|row| &row.record)).await?;
+        for row in part.iter().filter(|row| row.record.readable(&policy)) {
+            let at = row.newest.timestamp_millis();
+            let latest = newest.entry(row.resolved_id).or_insert(at);
+            *latest = max(at, *latest);
+        }
+        let Some(last) = part.last().filter(|_| part.len() == BATCH as usize) else {
+            break;
+        };
+        after = Some([
+            Expr::val(last.resolved_id),
+            Expr::val(last.record.record_kind.clone()),
+            Expr::val(last.record.record_id),
+            Expr::val(last.record.task_key),
+        ]);
+    }
+    Ok(newest.into_iter().map(|(id, at)| (at, id)).collect())
+}
+
+pub(super) fn readable_changes(
+    tenant: Uuid,
+    ids: &[Uuid],
+    filters: &FeedFilters,
+    spaces: &[FeedSpace],
+) -> Select<change::Entity> {
+    use task::Column as T;
+    let query = card_changes(tenant, ids, filters)
+        .join(
+            JoinType::LeftJoin,
+            change::Entity::belongs_to(task::Entity)
+                .from((C::TenantId, C::SpaceId))
+                .to((T::TenantId, T::SpaceId))
+                .on_condition(|_, _| {
+                    let target = Expr::case(C::RecordKind.eq("task"), col(C::RecordId))
+                        .finally(col(C::OutermostId));
+                    Cond::all().add(col(T::Id).eq(target))
+                })
+                .into(),
+        )
+        .expr_as(task_key(), "task_key");
+    query.filter(
+        Cond::any()
+            .add(task_change())
+            .add(request_change())
+            .add(knowledge_change(spaces))
+            .add(membership_change(spaces)),
+    )
+}
+
+fn col(column: impl ColumnTrait) -> Expr {
+    Expr::col(column.as_column_ref())
+}
+
+fn task_key() -> Expr {
+    Expr::expr(Func::coalesce([
+        col(task::Column::RandomId),
+        Expr::val(Uuid::nil()),
+    ]))
+}
+
+fn task_change() -> Cond {
+    use result::Column as R;
+    Cond::all()
+        .add(C::RecordKind.eq("task"))
+        .add(task::Column::Id.is_not_null())
+        .add(
+            C::VersionId.is_null().or(Expr::exists(
+                Query::select()
+                    .expr(Expr::val(1))
+                    .from(result::Entity)
+                    .and_where(col(R::Id).eq(col(C::VersionId)))
+                    .and_where(col(R::TaskId).eq(col(C::RecordId)))
+                    .to_owned(),
+            )),
+        )
+}
+
+fn request_change() -> Cond {
+    use request::Column as R;
+    Cond::all()
+        .add(C::RecordKind.eq("request"))
+        .add(C::OutermostId.is_null().or(task::Column::Id.is_not_null()))
+        .add(Expr::exists(
+            Query::select()
+                .expr(Expr::val(1))
+                .from(request::Entity)
+                .and_where(col(R::Id).eq(col(C::RecordId)))
+                .and_where(col(R::SpaceId).eq(col(C::SpaceId)))
+                .and_where(col(R::TenantId).eq(col(C::TenantId)))
+                .to_owned(),
+        ))
+}
+
+fn knowledge_change(spaces: &[FeedSpace]) -> Cond {
+    use knowledge::Column as K;
+    use version::Column as V;
+    Cond::all()
+        .add(C::RecordKind.eq("knowledge"))
+        .add(Expr::exists(
+            Query::select()
+                .expr(Expr::val(1))
+                .from(version::Entity)
+                .inner_join(knowledge::Entity, col(K::Id).eq(col(V::KnowledgeId)))
+                .and_where(col(V::Id).eq(col(C::VersionId)))
+                .and_where(col(K::Id).eq(col(C::RecordId)))
+                .and_where(col(K::SpaceId).eq(col(C::SpaceId)))
+                .and_where(col(K::TenantId).eq(col(C::TenantId)))
+                .and_where(
+                    col(K::LatestVersion)
+                        .eq(col(V::Version))
+                        .or(C::SpaceId.is_in(
+                            spaces
+                                .iter()
+                                .filter(|space| space.history)
+                                .map(|space| space.identity.id),
+                        )),
+                )
+                .to_owned(),
+        ))
+}
+
+fn membership_change(spaces: &[FeedSpace]) -> Cond {
+    use member::Column as M;
+    use person::Column as P;
+    let agent = Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from(member::Entity)
+            .and_where(col(M::AgentId).eq(col(C::RecordId)))
+            .and_where(col(M::SpaceId).eq(col(C::SpaceId)))
+            .and_where(col(M::TenantId).eq(col(C::TenantId)))
+            .and_where(M::AgentName.is_not_null())
+            .to_owned(),
+    );
+    let person = Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from(person::Entity)
+            .and_where(col(P::Id).eq(col(C::RecordId)))
+            .and_where(col(P::TenantId).eq(col(C::TenantId)))
+            .to_owned(),
+    );
+    Cond::all()
+        .add(
+            C::SpaceId.is_in(
+                spaces
+                    .iter()
+                    .filter(|space| space.members)
+                    .map(|space| space.identity.id),
+            ),
+        )
+        .add(
+            C::RecordKind
+                .eq("agent")
+                .and(agent)
+                .or(C::RecordKind.eq("person").and(person)),
+        )
+}
+
+#[derive(sea_orm::FromQueryResult)]
+struct LatestChange {
+    resolved_id: Uuid,
+    newest: DateTimeWithTimeZone,
+    #[sea_orm(nested)]
+    record: ChangeAccess,
+}
+
+#[derive(sea_orm::FromQueryResult)]
+pub(super) struct ChangeAccess {
+    record_kind: String,
+    record_id: Uuid,
+    task_key: Uuid,
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub(super) enum RecordRead {
+    Knowledge(Uuid),
+    Request(Uuid),
+    Task(Uuid),
+}
+
+impl ChangeAccess {
+    fn targets(&self) -> impl Iterator<Item = RecordRead> {
+        let record = match self.record_kind.as_str() {
+            "knowledge" => Some(RecordRead::Knowledge(self.record_id)),
+            "request" => Some(RecordRead::Request(self.record_id)),
+            _ => None,
+        };
+        record
+            .into_iter()
+            .chain((!self.task_key.is_nil()).then_some(RecordRead::Task(self.task_key)))
+    }
+
+    pub fn readable(&self, allowed: &HashSet<RecordRead>) -> bool {
+        self.targets().all(|target| allowed.contains(&target))
+    }
+}
+
+pub(super) async fn allowed_records<'a>(
+    access: &FeedAccess<'_>,
+    records: impl Iterator<Item = &'a ChangeAccess>,
+) -> anyhow::Result<HashSet<RecordRead>> {
+    let targets = records
+        .flat_map(ChangeAccess::targets)
+        .collect::<HashSet<_>>();
+    allow_targets(access, targets).await
+}
+
+pub(super) async fn allow_targets(
+    access: &FeedAccess<'_>,
+    targets: impl IntoIterator<Item = RecordRead>,
+) -> anyhow::Result<HashSet<RecordRead>> {
+    let targets = targets.into_iter().collect::<Vec<_>>();
+    let mut allowed = HashSet::new();
+    for batch in targets.chunks(BATCH as usize) {
+        let keys = batch
+            .iter()
+            .map(|target| match target {
+                RecordRead::Knowledge(id) => {
+                    ("get_knowledge", TargetKind::KnowledgeEntry, id.to_string())
+                }
+                RecordRead::Request(id) => ("get_request", TargetKind::Request, id.to_string()),
+                RecordRead::Task(id) => ("get_task", TargetKind::Task, encode_task_id(*id)),
+            })
+            .collect::<Vec<_>>();
+        let calls = keys
+            .iter()
+            .map(|(op, kind, key)| CallContext {
+                caller: access.caller,
+                operation: CallOperation::Read(op),
+                target: CallTarget::Object(*kind, key),
+                space: None,
+                person_add: None,
+                new_agent: false,
+            })
+            .collect::<Vec<_>>();
+        let decisions = access
+            .state
+            .allow_caller_policy_batch(access.tx, &calls)
+            .await?;
+        allowed.extend(
+            batch
+                .iter()
+                .copied()
+                .zip(decisions)
+                .filter_map(|(target, decision)| {
+                    matches!(decision, Allowance::Allowed).then_some(target)
+                }),
+        );
+    }
+    Ok(allowed)
+}

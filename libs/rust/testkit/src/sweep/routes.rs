@@ -12,6 +12,7 @@ use super::{Ledger, record, text};
 // The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/namespaces/{namespace}/changes"),
+    ("GET", "/v1/namespaces/{namespace}/feed"),
     ("POST", "/v1/namespaces/{namespace}/exports"),
     ("GET", "/v1/namespaces/{namespace}/exports"),
     ("GET", "/v1/namespaces/{namespace}/exports/{export}"),
@@ -595,9 +596,17 @@ pub async fn namespace_routes(
     ledger: &mut Ledger,
 ) -> Result<()> {
     let before = target.snapshot(server).await?;
-    let inbox_released = discovery(server).await?["surfaces"]
-        .as_array()
-        .is_some_and(|surfaces| surfaces.iter().any(|surface| surface == "inbox"));
+    let discovery = discovery(server).await?;
+    let released = |name| {
+        discovery["surfaces"]
+            .as_array()
+            .is_some_and(|surfaces| surfaces.iter().any(|surface| surface == name))
+    };
+    let config = (
+        server.host.setup_links(),
+        released("inbox"),
+        released("feed"),
+    );
     for (method, template) in NAMESPACE_ROUTES {
         let mut path = target.path(template)?;
         if *method == "GET" && template.ends_with("/exports") {
@@ -618,7 +627,7 @@ pub async fn namespace_routes(
                 target,
                 (&method, template, base == &server.public_api),
                 outsider.kind,
-                (server.host.setup_links(), inbox_released),
+                config,
             )
             .await
             .with_context(|| format!("{} {path} on {base}", method))?;
@@ -895,7 +904,7 @@ async fn namespace_response(
     target: &Target,
     route: (&Method, &str, bool),
     kind: AuthKind,
-    config: (SetupLinks, bool),
+    config: (SetupLinks, bool, bool),
 ) -> Result<()> {
     if let Some((status, code)) = namespace_problem(target, route, kind, config) {
         problem(response, status, code).await?;
@@ -908,7 +917,7 @@ fn namespace_problem(
     target: &Target,
     (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
-    (setup_links, inbox_released): (SetupLinks, bool),
+    (setup_links, inbox_released, feed_released): (SetupLinks, bool, bool),
 ) -> Option<(StatusCode, &'static str)> {
     if template.ends_with("/sign-ins/current/claim-renewals") {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
@@ -933,6 +942,9 @@ fn namespace_problem(
     }
     if public && kind == AuthKind::BrowserSession {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
+    }
+    if !feed_released && template.ends_with("/feed") {
+        return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
     }
     if !inbox_released && template.starts_with("/v1/namespaces/{namespace}/inbox") {
         return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));

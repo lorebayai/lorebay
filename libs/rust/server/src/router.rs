@@ -25,8 +25,8 @@ use url::Url;
 use crate::bases::{base_authority, join, request_authority};
 use crate::discovery::DISCOVERY_PATH;
 use crate::release_gate::{
-    gate, gate_any, gate_entry_comments, gate_method, gate_methods, gate_notification_settings,
-    gate_other_session,
+    gate, gate_any, gate_entry_comments, gate_feed, gate_method, gate_methods,
+    gate_notification_settings, gate_other_session,
 };
 use crate::signature::{apply_signature, apply_signed_limits};
 use crate::web_proxy::{WebProxy, public_web};
@@ -128,6 +128,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "audit-events",
     "bulk-runs",
     "changes",
+    "feed",
     "inbox",
     "links",
     "people",
@@ -351,6 +352,7 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut routes = lorebay_auth::routes()
         .merge(gate_entry_comments(lorebay_web_api::routes(), state))
+        .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
         .merge(gate(
             lorebay_auth::link_routes(),

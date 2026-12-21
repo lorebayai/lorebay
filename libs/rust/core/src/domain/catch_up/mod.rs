@@ -1,7 +1,12 @@
 mod consumer;
+mod feed;
+mod feed_query;
+mod feed_render;
 mod grouping;
 mod mapping;
 mod purge;
 
 pub use consumer::change_index_consumer;
 pub use purge::catch_up_purge_functions;
+
+pub use feed::*;

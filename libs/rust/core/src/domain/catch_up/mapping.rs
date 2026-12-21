@@ -475,14 +475,22 @@ fn anchor_task(
 fn change_values(event: &Event) -> Value {
     Value::Object(
         [
-            "action", "decision", "edited", "kind", "relayed", "request", "verdict", "before",
+            "action",
+            "decision",
+            "edited",
+            "kind",
+            "relayed",
+            "request",
+            "verdict",
+            "verdict_id",
+            "before",
             "after",
         ]
         .into_iter()
         .filter_map(|field| {
             let input = event.metadata.get(field)?;
             let value = match field {
-                "decision" | "request" => json!(id(event, field)?),
+                "decision" | "request" | "verdict_id" => json!(id(event, field)?),
                 "edited" | "relayed" => json!(input.as_bool()?),
                 "before" | "after" => json!({"rule": input.get("rule")?.as_bool()?}),
                 "action" => json!(

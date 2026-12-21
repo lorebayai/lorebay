@@ -3,6 +3,7 @@
 pub use caller::*;
 pub use comments::comment_routes;
 pub use error::*;
+pub use feed::feed_routes;
 pub use files::{UploadSlots, routes as file_routes};
 pub use openapi::openapi;
 pub use pins::pin_routes;
@@ -14,6 +15,7 @@ mod comments;
 mod error;
 mod exports;
 mod extract;
+mod feed;
 mod files;
 mod idempotency;
 mod knowledge;

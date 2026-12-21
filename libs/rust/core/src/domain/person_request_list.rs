@@ -668,7 +668,6 @@ impl RequestProjection<'_> {
     ) -> Result<PersonRequestListItem, PersonRequestError> {
         let proposals = self.proposals(row)?;
         let history = self.history(row)?;
-        let join = row.kind == "agent_join";
         let admission = self.join_admission(row);
         let may_decide = admission.as_ref().is_some_and(|join| {
             self.caller.is_some_and(|caller| {
@@ -695,7 +694,7 @@ impl RequestProjection<'_> {
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
             space: self.space_identity(row.space_id)?,
-            blocking: (row.blocking || join) && row.status == "pending",
+            blocking: request_blocking(row),
             holds_up: self.holds_up(row),
             due: row
                 .if_no_answer_at
@@ -1452,15 +1451,21 @@ fn knowledge_resolution(
             )
         })
         .max_by_key(|proposal| proposal.decided_at)?;
-    Some(if last.status == PersonRequestStatus::Approved {
-        ("approve_knowledge", "Approved".to_owned())
+    Some(knowledge_decision_outcome(
+        last.status.as_str(),
+        last.reject_reason.as_deref(),
+    ))
+}
+
+pub(super) fn knowledge_decision_outcome(
+    status: &str,
+    reason: Option<&str>,
+) -> (&'static str, String) {
+    if status == "approved" {
+        ("approve_knowledge", "Approved".into())
     } else {
-        let reason = last.reject_reason.clone();
-        (
-            "decline_knowledge",
-            reason.unwrap_or_else(|| "Declined".to_owned()),
-        )
-    })
+        ("decline_knowledge", reason.unwrap_or("Declined").to_owned())
+    }
 }
 
 // Every stored assignment is a passing on: Core has no hand off or reassign operation.
@@ -1880,6 +1885,10 @@ async fn projection_history(
         .by_ids(&ids.into_iter().collect::<Vec<_>>())
         .await?;
     Ok((children, assignments, approvals, versions, duplicates))
+}
+
+pub(super) fn request_blocking(row: &space_person_request::Model) -> bool {
+    (row.blocking || row.kind == "agent_join") && row.status == "pending"
 }
 
 pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
