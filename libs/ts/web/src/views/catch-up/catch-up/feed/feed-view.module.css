@@ -90,9 +90,13 @@
 
 .columns {
   display: grid;
-  grid-template-columns: minmax(0, 47.5rem);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2xl);
   min-inline-size: 0;
+}
+
+.columns[data-has-cards] {
+  grid-template-columns: minmax(0, 47.5rem);
 }
 
 .rail {
@@ -115,18 +119,16 @@
   align-items: start;
 }
 
-.caught {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: var(--space-sm);
-  min-block-size: 15rem;
-  text-align: center;
-}
-
-.caught[data-earlier] {
+.caughtWithEarlier {
   margin-block-end: var(--space-md);
   border-block-end: var(--space-border) solid var(--color-outline);
+}
+
+.stream[data-earlier-adjacent] {
+  --empty-state-padding-block-end: 0px;
+  --load-more-padding-block-start: 0px;
+
+  gap: calc(var(--empty-state-gap-size) + var(--space-xs));
 }
 
 .recordHeader h2,

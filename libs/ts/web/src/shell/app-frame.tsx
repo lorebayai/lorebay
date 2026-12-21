@@ -301,7 +301,7 @@ const sections = [
   { id: "tasks", label: "Tasks", icon: ListChecks, route: "tasks" },
   { id: "knowledge", label: "Knowledge", icon: BookOpen, route: "knowledge" },
   { id: "files", label: "Files", icon: Folder, route: "files" },
-  { id: "feed", label: "Activity", icon: Newspaper, route: "space_feed" },
+  { id: "feed", label: "Feed", icon: Newspaper, route: "space_feed" },
   {
     id: "members",
     label: "Members",

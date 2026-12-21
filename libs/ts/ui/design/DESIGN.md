@@ -3485,6 +3485,7 @@ components:
   notice-warning-icon: {textColor: "{colors.warning}"}
   notice-danger-icon: {textColor: "{colors.danger}"}
   empty-state: {textColor: "{colors.on-surface}", rounded: "{rounded.xl}", padding: "{spacing.xl}", width: 480px}
+  empty-state-gap: {size: 10px}
   error-state-full: {height: 440px}
   error-state-story-phone: {rounded: 30px}
   error-state-spend-fade: {size: 200ms}

@@ -13,10 +13,11 @@ import {
   type SpaceNoticeData,
 } from "../../../spaces/spaces/space-notice";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
-import { NoListMatches, PageListState } from "../../../../shell/state-view";
+import { PageListState } from "../../../../shell/state-view";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
 import { Card, CardTitle } from "@lorebay/ui/card";
+import { EmptyState } from "@lorebay/ui/empty-state";
 import {
   FeedEntry,
   FeedEntryDetails,
@@ -31,7 +32,6 @@ import { Menu, MenuTrigger, MenuContent, MenuItem } from "@lorebay/ui/menu";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { LoadMore } from "@lorebay/ui/load-more";
 import { PageHeader } from "@lorebay/ui/page-header";
-import { Seal } from "@lorebay/ui/seal";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Dot } from "@lorebay/ui/space-list";
@@ -292,6 +292,10 @@ export function FeedView(props: FeedViewProps) {
   const { earlierDays, earlier } = props.phone
     ? { earlierDays: [], earlier: undefined }
     : props;
+  const hasCards =
+    days.some(({ cards }) => cards.length > 0) ||
+    earlierDays.some(({ cards }) => cards.length > 0);
+  const rail = hasCards && !selected ? props.spaces : undefined;
   const muted = isReleased("mutes", navigation.released)
     ? props.muted
     : undefined;
@@ -347,7 +351,8 @@ export function FeedView(props: FeedViewProps) {
   const list = (
     <div
       className={css.columns}
-      data-with-rail={props.spaces && !selected ? "" : undefined}
+      data-has-cards={hasCards || undefined}
+      data-with-rail={rail ? "" : undefined}
     >
       <div className={css.stream} ref={stream} tabIndex={-1}>
         {dayGroups(days)}
@@ -383,11 +388,21 @@ export function FeedView(props: FeedViewProps) {
           </section>
         )}
         {props.listState === "no-match" && (
-          <NoListMatches
-            message="No changes match"
-            onClear={() => {
-              filter.onChange({});
-            }}
+          <EmptyState
+            reason="filtered"
+            title={<span role="status">No changes match</span>}
+            description={null}
+            action={
+              <Button
+                variant="ghost"
+                size="page-action"
+                onClick={() => {
+                  filter.onChange({});
+                }}
+              >
+                Clear
+              </Button>
+            }
           />
         )}
         {props.listState === "empty" && (
@@ -398,32 +413,30 @@ export function FeedView(props: FeedViewProps) {
           />
         )}
         {props.listState === "caught-up" && (
-          <>
-            <div
-              className={css.caught}
-              data-earlier={earlierDays.length > 0 || undefined}
-            >
-              <Seal
-                pose="approved"
-                size={
-                  scope && days.length === 0 && earlierDays.length === 0
-                    ? "moment"
-                    : "empty"
-                }
-              />
-              <CardTitle variant="record">
-                {scope ? `You’re caught up on ${scope}` : "You’re caught up"}
-              </CardTitle>
-            </div>
+          <div
+            className={css.stream}
+            data-earlier-adjacent={
+              earlier && !earlierDays.length ? "" : undefined
+            }
+          >
+            <EmptyState
+              className={earlierDays.length ? css.caughtWithEarlier : undefined}
+              reason="seal"
+              sealPose="approved"
+              title={
+                scope ? `You’re caught up on ${scope}` : "You’re caught up"
+              }
+              description={null}
+            />
             {dayGroups(earlierDays)}
             {earlier && <FeedMore continuation={earlier} earlier />}
-          </>
+          </div>
         )}
       </div>
-      {props.spaces && !selected && (
+      {rail && (
         <aside className={css.rail} aria-label="Spaces in the feed">
           <CardTitle>Spaces today</CardTitle>
-          {props.spaces.map(({ id, name, active, mark, unseen, select }) => (
+          {rail.map(({ id, name, active, mark, unseen, select }) => (
             <Button
               key={id}
               className={css.railAction}
