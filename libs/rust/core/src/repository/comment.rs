@@ -1,11 +1,12 @@
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
-    QueryFilter, QueryOrder, Select,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::entity::space_agent_file_version as file_version;
 use crate::entity::space_comment::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -14,6 +15,13 @@ pub(crate) struct CommentRecordKey {
     pub tenant_id: Uuid,
     pub kind: &'static str,
     pub record_id: Uuid,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CommentVersions<'a> {
+    File(Uuid),
+    Listed(&'a [Uuid]),
+    Unversioned,
 }
 
 #[derive(Debug, FromQueryResult)]
@@ -33,11 +41,10 @@ impl<C: ConnectionTrait> CommentRepository<'_, C> {
     pub async fn thread_sizes(
         &self,
         key: CommentRecordKey,
-        versions: &[Uuid],
-        unversioned: bool,
+        versions: CommentVersions<'_>,
     ) -> Result<Vec<CommentThreadSize>, DbErr> {
         let reply = Alias::new("reply");
-        let first_visible = present_in_versions(None, versions, unversioned);
+        let first_visible = present_in_versions(None, versions);
         let reply_count = Expr::col((reply.clone(), Column::Id)).count();
         let size = reply_count.clone().add(1);
         let query = Query::select()
@@ -48,7 +55,7 @@ impl<C: ConnectionTrait> CommentRepository<'_, C> {
                 JoinType::LeftJoin,
                 Entity,
                 reply.clone(),
-                replies_to(&reply).add(present_in_versions(Some(reply), versions, unversioned)),
+                replies_to(&reply).add(present_in_versions(Some(reply), versions)),
             )
             .cond_where(scoped(key).add(Expr::col((Entity, Column::ThreadId)).is_null()))
             .group_by_columns([
@@ -69,8 +76,7 @@ impl<C: ConnectionTrait> CommentRepository<'_, C> {
         &self,
         key: CommentRecordKey,
         threads: &[Uuid],
-        versions: &[Uuid],
-        unversioned: bool,
+        versions: CommentVersions<'_>,
     ) -> Result<Vec<Model>, DbErr> {
         if threads.is_empty() {
             return Ok(Vec::new());
@@ -80,7 +86,7 @@ impl<C: ConnectionTrait> CommentRepository<'_, C> {
                 Condition::any()
                     .add(Column::Id.is_in(threads.iter().copied()))
                     .add(
-                        present_in_versions(None, versions, unversioned)
+                        present_in_versions(None, versions)
                             .add(Column::ThreadId.is_in(threads.iter().copied())),
                     ),
             )
@@ -164,7 +170,7 @@ fn replies_to(alias: &Alias) -> Condition {
         .add(Expr::col((alias.clone(), Column::RecordId)).equals((Entity, Column::RecordId)))
 }
 
-fn present_in_versions(alias: Option<Alias>, versions: &[Uuid], unversioned: bool) -> Condition {
+fn present_in_versions(alias: Option<Alias>, versions: CommentVersions<'_>) -> Condition {
     let (state, version) = match alias {
         Some(alias) => (
             Expr::col((alias.clone(), Column::State)),
@@ -175,10 +181,15 @@ fn present_in_versions(alias: Option<Alias>, versions: &[Uuid], unversioned: boo
             Expr::col((Entity, Column::VersionId)),
         ),
     };
-    let allowed = if unversioned {
-        version.is_null()
-    } else {
-        version.is_in(versions.iter().copied())
+    let allowed = match versions {
+        CommentVersions::File(file) => version.in_subquery(
+            super::agent_file_version::live_file_versions(file)
+                .select_only()
+                .column(file_version::Column::Id)
+                .into_query(),
+        ),
+        CommentVersions::Listed(ids) => version.is_in(ids.iter().copied()),
+        CommentVersions::Unversioned => version.is_null(),
     };
     Condition::all()
         .add(state.is_in(["live", "text_removed"]))

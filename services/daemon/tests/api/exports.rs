@@ -190,6 +190,9 @@ async fn seed_export(
     let task = create(server, agent, SPACE, "Verify release").await;
     append(server, agent, &task, "Check the output").await;
     let file = upload_file(server, agent, &task, data).await;
+    let revised = upload_file(server, agent, &task, b"Revised release report").await;
+    assert_eq!(revised["id"], file["id"]);
+    assert_eq!(revised["version"], 2);
     let task_id = task["task_id"].as_str().unwrap();
     record(
         server,
@@ -370,14 +373,18 @@ fn assert_zip(
         task_item["key"].as_str().unwrap(),
     );
 
-    let file_item = &space["files"][0];
-    assert_eq!(file_item["id"], file["id"]);
-    assert_eq!(file_item["key"], file["key"]);
-    assert_eq!(
-        file_item["path"],
-        format!("files/{}/v1/report.bin", task["key"].as_str().unwrap())
-    );
-    assert_eq!(entry(&mut zip, file_item["path"].as_str().unwrap()), data);
+    let files = space["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    for (number, expected) in [(1, data), (2, b"Revised release report".as_slice())] {
+        let path = format!(
+            "files/{}/v{number}/report.bin",
+            task["key"].as_str().unwrap()
+        );
+        let item = files.iter().find(|item| item["path"] == path).unwrap();
+        assert_eq!(item["id"], file["id"]);
+        assert_eq!(item["key"], file["key"]);
+        assert_eq!(entry(&mut zip, &path), expected);
+    }
     assert_private_text_excluded(&mut zip);
 }
 

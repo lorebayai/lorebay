@@ -1,4 +1,4 @@
-use sea_orm::Set;
+use sea_orm::{IntoActiveModel, Set};
 
 use super::super::id::primary_key;
 use super::super::key::{KeyKind, format_key};
@@ -16,7 +16,7 @@ use crate::{
     open_space,
 };
 
-/// Appends a readable target or returns its existing pin at the requested version.
+/// Pins a readable target and updates an existing file pin's version in place.
 pub async fn add_pin(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -34,10 +34,21 @@ pub async fn add_pin(
     let existing = repo
         .by_target(open.space.id, kind_key(target.kind), target.id)
         .await?;
-    let repeated = existing.is_some();
+    let repeated = existing
+        .as_ref()
+        .is_some_and(|row| row.version_id == target.version);
     let row = if let Some(row) = existing {
-        // TODO(#757): Update a different file version in place.
-        row
+        if repeated {
+            row
+        } else {
+            let now = stored_time(write.now_millis()?)?;
+            let mut row = row.into_active_model();
+            row.version_id = Set(target.version);
+            row.pinned_by = Set(require_stored_id(caller.person_id())?);
+            row.pinned_at = Set(now);
+            row.updated_at = Set(now);
+            repo.update(row).await?
+        }
     } else {
         let now = stored_time(write.now_millis()?)?;
         repo.insert(space_pin::ActiveModel {
@@ -187,6 +198,7 @@ async fn current_pin(
         .by_target(resolver.space.space.id, kind_key(target.kind), target.id)
         .await?
     {
+        resolver.require_pinned_version(&row).await?;
         return Ok(row);
     }
     let mut name = target.name;

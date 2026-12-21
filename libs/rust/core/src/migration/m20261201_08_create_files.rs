@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean_null, json_binary_null, text_null,
+    big_integer, big_integer_null, boolean_null, json_binary_null, text, text_null,
     timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
@@ -69,6 +69,13 @@ fn agent_file() -> TableCreateStatement {
         .col(big_integer_null(SpaceAgentFile::LatestVersion))
         .col(timestamp_with_time_zone(SpaceAgentFile::CreatedAt))
         .col(timestamp_with_time_zone_null(SpaceAgentFile::CompletedAt))
+        .index(
+            Index::create()
+                .name("space_agent_file_task_id_file_name_key")
+                .unique()
+                .col(SpaceAgentFile::TaskId)
+                .col(SpaceAgentFile::FileName),
+        )
         .to_owned();
     agent_file_keys(&mut table);
     file_checks(&mut table);
@@ -304,6 +311,7 @@ fn agent_file_version() -> TableCreateStatement {
         .col(storage_key)
         .col(big_integer_null(Version::Size))
         .col(text_null(Version::ContentHash))
+        .col(text_null(Version::State))
         .col(timestamp_with_time_zone_null(Version::CreatedAt))
         .col(timestamp_with_time_zone_null(Version::CompletedAt))
         .col(timestamp_with_time_zone_null(Version::RefusedAt))
@@ -372,8 +380,14 @@ fn version_checks(table: &mut TableCreateStatement) {
                         .clone()
                         .eq(Expr::col(Version::VersionNumber).is_not_null())),
                 )
+                .and(
+                    completed
+                        .clone()
+                        .eq(Expr::col(Version::State).is_not_null()),
+                )
                 .and(Expr::col(Version::RefusedAt).is_null().or(completed.not())),
         ))
+        .check(Expr::col(Version::State).is_in(["draft", "final", "superseded"]))
         .check(
             Expr::col(Version::VersionNumber)
                 .is_null()
@@ -418,6 +432,7 @@ fn erased_version_check() -> Condition {
         Text,
         Size,
         ContentHash,
+        State,
         TextStorageKey,
         TextSize,
         TextLines,
@@ -548,9 +563,12 @@ fn task_result_deliverable() -> TableCreateStatement {
         .col(big_integer(SpaceTaskResultDeliverable::Position))
         .col(uuid_null(SpaceTaskResultDeliverable::FileId))
         .col(big_integer(SpaceTaskResultDeliverable::FileNumber))
+        .col(big_integer_null(
+            SpaceTaskResultDeliverable::FileVersionNumber,
+        ))
         .col(text_null(SpaceTaskResultDeliverable::TombstoneLine))
         .col(text_null(SpaceTaskResultDeliverable::DeletedName))
-        .col(text_null(SpaceTaskResultDeliverable::DeletedRole))
+        .col(text(SpaceTaskResultDeliverable::Role))
         .col(timestamp_with_time_zone(
             SpaceTaskResultDeliverable::CreatedAt,
         ))
@@ -615,16 +633,18 @@ fn deliverable_checks(table: &mut TableCreateStatement) {
                 .is_null()
                 .or(length(SpaceTaskResultDeliverable::DeletedName).between(1, 2048)),
         ))
-        .check((
-            "space_task_result_deliverable_deleted_role_check",
-            Expr::col(SpaceTaskResultDeliverable::DeletedRole)
+        .check(Expr::col(SpaceTaskResultDeliverable::Role).is_in([
+            "requested",
+            "supporting",
+            "link",
+        ]))
+        .check(
+            Expr::col(SpaceTaskResultDeliverable::FileVersionNumber)
                 .is_null()
-                .or(Expr::col(SpaceTaskResultDeliverable::DeletedRole).is_in([
-                    "requested",
-                    "supporting",
-                    "link",
-                ])),
-        ))
+                .or(Expr::col(SpaceTaskResultDeliverable::FileId)
+                    .is_not_null()
+                    .and(Expr::col(SpaceTaskResultDeliverable::FileVersionNumber).gte(1))),
+        )
         .check((
             "space_task_result_deliverable_tombstone_pair_check",
             Expr::col(SpaceTaskResultDeliverable::FileId)
@@ -634,11 +654,6 @@ fn deliverable_checks(table: &mut TableCreateStatement) {
                     Expr::col(SpaceTaskResultDeliverable::FileId)
                         .is_null()
                         .eq(Expr::col(SpaceTaskResultDeliverable::DeletedName).is_not_null()),
-                )
-                .and(
-                    Expr::col(SpaceTaskResultDeliverable::FileId)
-                        .is_null()
-                        .eq(Expr::col(SpaceTaskResultDeliverable::DeletedRole).is_not_null()),
                 ),
         ));
 }

@@ -391,14 +391,45 @@ async fn comment_mentions_follow_current_quotes_and_record_visibility() {
     let _events = observe_postgres_event_log().await;
     let (server, owner) = server_with_comments().await;
     let agent = authorize_for(&server, &owner, "Report agent").await;
-    let (_, file) = records(&server, &agent).await;
+    let file = numbered_file_comments(&server, &agent).await;
+    let (_, linked) = records(&server, &agent).await;
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let session = bob_session(&server, DEVICE_A).await;
     assert_file_mention(&server, &owner, &bob, &session, &file).await;
-    assert_removed_mention(&server, &owner, &bob, &session, &file).await;
+    assert_removed_mention(&server, &owner, &bob, &session, &linked).await;
     assert_rule_proposal_mention(&server, &owner, &bob).await;
     server.stop().await;
+}
+
+async fn numbered_file_comments(server: &Server, agent: &Value) -> String {
+    let task = create(server, agent, SPACE, "Reconcile the reports").await;
+    let base = namespace_space_path(SPACE);
+    let upload = format!("{base}/tasks/{}/upload", task["task_id"].as_str().unwrap());
+    let mut key = String::new();
+    for (number, content) in [(1, "First report"), (2, "Second report")] {
+        let response = request(
+            server,
+            agent,
+            Method::POST,
+            &upload,
+            json!({
+                "name": "report.txt", "description": "Reconciliation", "content": content,
+                "encoding": "utf-8", "size": content.len()
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let saved: Value = response.json().await.unwrap();
+        assert_eq!(saved["version"], number);
+        let saved_key = saved["key"].as_str().unwrap();
+        if number == 1 {
+            key = saved_key.to_owned();
+        } else {
+            assert_eq!(saved_key, key);
+        }
+    }
+    format!("{base}/files/{key}/comments")
 }
 
 async fn assert_file_mention(
@@ -414,9 +445,10 @@ async fn assert_file_mention(
         server,
         owner,
         file,
-        json!({"body":"@bob Review the first draft."}),
+        json!({"body":"@bob Review the first draft.","version":1}),
     )
     .await;
+    assert_eq!(comment["version"]["number"], 1);
     let update = wait_for_comment_update(server, bob, key).await;
     let update_path = format!("{INBOX}/{}", update["id"].as_str().unwrap());
     assert_eq!(update["short_link"], Value::Null);

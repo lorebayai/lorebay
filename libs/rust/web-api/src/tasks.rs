@@ -1037,9 +1037,33 @@ pub(crate) struct AgentFileResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     scanned: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<ApiFileVersionState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     link: Option<LinkRecordResponse>,
     created_at: ApiTime,
     completed_at: ApiTime,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiFileVersionState {
+    Draft,
+    Final,
+    Superseded,
+}
+
+impl From<lorebay_core::FileVersionState> for ApiFileVersionState {
+    fn from(state: lorebay_core::FileVersionState) -> Self {
+        match state {
+            lorebay_core::FileVersionState::Draft => Self::Draft,
+            lorebay_core::FileVersionState::Final => Self::Final,
+            lorebay_core::FileVersionState::Superseded => Self::Superseded,
+        }
+    }
 }
 
 impl From<AgentFileRole> for ApiAgentFileRole {
@@ -2062,6 +2086,9 @@ impl TryFrom<AgentFile> for AgentFileResponse {
             .text(file.text)
             .size(file.size)
             .scanned(file.scanned)
+            .version(file.version)
+            .hash(file.hash)
+            .state(file.state.map(Into::into))
             .link(file.link.map(TryInto::try_into).transpose()?)
             .created_at(api_time(file.created_at)?)
             .completed_at(api_time(file.completed_at)?)

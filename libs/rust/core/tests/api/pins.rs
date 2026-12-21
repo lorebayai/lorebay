@@ -757,31 +757,40 @@ async fn assert_short_link_policy(fixture: &Fixture, pins: &PinOps<'_>) {
 }
 
 #[tokio::test]
-async fn pins_skip_erased_namesakes_and_keep_removed_content() {
-    both(assert_namesake_visibility).await;
+async fn pins_skip_erased_versions_and_keep_removed_content() {
+    both(assert_file_version_visibility).await;
 }
 
-async fn assert_namesake_visibility(fixture: &Fixture) {
+async fn assert_file_version_visibility(fixture: &Fixture) {
     fixture.space().await;
     let task = fixture.task("Repeated report").await;
     let erased = create_file(fixture, &task).await;
+    let pins = PinOps(&fixture.state, &fixture.person);
+    let path = format!("{}/report.bin", task.key);
+    let first = pins.add(&path, Some(1)).await.unwrap();
     let live = create_file(fixture, &task).await;
+    assert_eq!(live.file_id, erased.file_id);
+    assert_eq!(pins.list().await[0].newer, Some(2));
+    let pinned = pins.add(&path, None).await.unwrap();
+    assert_eq!(pinned.place, first.place);
+    assert_eq!(pinned.newer, None);
     let space = space_id(fixture).await;
     tombstone(
         fixture,
         space,
         Scope {
-            kind: ScopeKind::File,
-            id: uid(&erased.file_id),
+            kind: ScopeKind::Version,
+            id: uid(&erased.id),
         },
     )
     .await;
-    let pins = PinOps(&fixture.state, &fixture.person);
-    let pinned = pins
-        .add(&format!("{}/report.bin", task.key), None)
-        .await
-        .unwrap();
+    assert_eq!(
+        code(pins.add(&path, Some(1)).await.unwrap_err()),
+        "not_found.generic"
+    );
     assert_eq!(pinned.target.id, live.file_id);
+    let version = pinned.version.as_ref().unwrap();
+    assert_eq!((version.id, version.number), (uid(&live.id), 2));
     let scope = Scope {
         kind: ScopeKind::Version,
         id: uid(&live.id),
@@ -789,6 +798,14 @@ async fn assert_namesake_visibility(fixture: &Fixture) {
     mark_content(fixture, space, scope, ErasureCause::Removal).await;
     let again = pins.add(&live.key, None).await.unwrap();
     assert_eq!(again.pinned_at, pinned.pinned_at);
+    assert_pin_events(
+        fixture,
+        &[
+            ("pin.added", &live.file_id, "file"),
+            ("pin.added", &live.file_id, "file"),
+        ],
+    )
+    .await;
     assert_eq!(page_targets(&pins.list().await), [(1, uid(&live.file_id))]);
 
     tombstone(fixture, space, scope).await;
@@ -798,6 +815,52 @@ async fn assert_namesake_visibility(fixture: &Fixture) {
         "not_found.generic"
     );
     assert!(purge(fixture, &scope, "core.pins", None).await.done);
+}
+
+#[tokio::test]
+async fn pins_move_and_remove_live_version_after_latest_erasure() {
+    both(assert_older_pin_writes).await;
+}
+
+async fn assert_older_pin_writes(fixture: &Fixture) {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let pins = PinOps(state, owner);
+    let task = fixture.task("Repeated report").await;
+    let first = create_file(fixture, &task).await;
+    let ids = prepare_pin_add(state, owner, SPACE, &first.key, Some(1))
+        .await
+        .unwrap();
+    pins.add(&first.key, Some(1)).await.unwrap();
+    let entry = create_entry(fixture, "runbooks/restore").await;
+    pins.add(&entry.key, None).await.unwrap();
+    let second = create_file(fixture, &task).await;
+    let latest = create_file(fixture, &task).await;
+    assert_eq!(pins.list().await[0].newer, Some(3));
+    let space = space_id(fixture).await;
+    let scope = Scope {
+        kind: ScopeKind::Version,
+        id: uid(&latest.id),
+    };
+    tombstone(fixture, space, scope).await;
+    assert_eq!(pins.list().await[0].newer, Some(2));
+    let other = Scope {
+        kind: ScopeKind::Version,
+        id: uid(&second.id),
+    };
+    tombstone(fixture, space, other).await;
+    assert_eq!(pins.list().await[0].newer, None);
+    let moved_ids = prepare_pin_record(state, owner, SPACE, &first.key, WriteOperation::MovePin)
+        .await
+        .unwrap();
+    assert_eq!(moved_ids, ids);
+    let moved = pins.move_to(&first.key, 2).await.unwrap();
+    assert_eq!(moved.place, 2);
+    assert_eq!(moved.version.unwrap().id, uid(&first.id));
+    assert_eq!(replay_pin(state, owner, SPACE, ids).await.unwrap().place, 2);
+    pins.remove(&first.key).await.unwrap();
+    replay_pin_remove(state, owner, SPACE, ids).await.unwrap();
+    assert_eq!(page_targets(&pins.list().await), [(1, uid(&entry.id))]);
 }
 
 #[tokio::test]

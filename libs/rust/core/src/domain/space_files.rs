@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
-use lorebay_storage::{Scope, covering_tombstones};
+use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -67,8 +67,6 @@ pub struct SpaceFileSummary {
     pub name: String,
     pub title: String,
     pub kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub version: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -254,9 +252,9 @@ pub(super) fn file_summary(
     people: &HashMap<String, String>,
 ) -> Result<SpaceFileSummary, AgentFileError> {
     let task_key = format_key(KeyKind::Task, task_number);
-    let (title, kind, version) = if let Some(address) = file.link_address.as_deref() {
+    let (title, kind) = if let Some(address) = file.link_address.as_deref() {
         let title = file.link_title.as_deref().unwrap_or(address).to_owned();
-        (title, "link".to_owned(), None)
+        (title, "link".to_owned())
     } else {
         let file_name = file
             .file_name
@@ -265,9 +263,6 @@ pub(super) fn file_summary(
         (
             file_name.to_owned(),
             classify_file_kind(file_name).to_owned(),
-            stored
-                .and_then(|row| row.version_number)
-                .map(|number| number as u64),
         )
     };
     let name = format!("{task_key}/{title}");
@@ -280,7 +275,6 @@ pub(super) fn file_summary(
         name,
         title,
         kind,
-        version,
         file: AgentFile::from_row(file, stored, agent, people)?,
     })
 }
@@ -489,24 +483,32 @@ impl FileVisibility {
             .build()
             .latest_for_files(files)
             .await?;
+        let scopes = files
+            .iter()
+            .flat_map(|file| file_scopes(file.tenant_id, file))
+            .chain(versions.values().map(|row| Scope {
+                kind: ScopeKind::Version,
+                id: row.id,
+            }));
+        let covered = Self::load_covered(tx, scopes).await?;
+        Ok(Self { versions, covered })
+    }
+
+    pub(super) async fn load_covered(
+        tx: &impl ConnectionTrait,
+        scopes: impl IntoIterator<Item = Scope>,
+    ) -> Result<HashMap<Scope, &'static str>, DbErr> {
+        let scopes = scopes.into_iter().collect::<Vec<_>>();
         let mut covered = HashMap::new();
-        for group in files.chunks(RESULT_BATCH) {
-            let scopes = group
-                .iter()
-                .flat_map(|file| {
-                    versions
-                        .get(&file.id)
-                        .map_or_else(|| file_scopes(file.tenant_id, file), version_scopes)
-                })
-                .collect::<Vec<_>>();
-            for tombstone in covering_tombstones(tx, &scopes)
+        for group in scopes.chunks(RESULT_BATCH) {
+            for tombstone in covering_tombstones(tx, group)
                 .await
                 .map_err(|error| DbErr::Custom(error.to_string()))?
             {
                 covered.insert(tombstone.scope, version_tombstone(tombstone.cause));
             }
         }
-        Ok(Self { versions, covered })
+        Ok(covered)
     }
 
     pub(super) fn version(&self, file: Uuid) -> Option<&space_agent_file_version::Model> {
@@ -514,15 +516,18 @@ impl FileVisibility {
     }
 
     pub(super) fn tombstone(&self, file: &space_agent_file::Model) -> Option<&str> {
-        let version = self.version(file.id);
+        Self::tombstone_at(file, self.version(file.id), &self.covered)
+    }
+
+    pub(super) fn tombstone_at<'a>(
+        file: &space_agent_file::Model,
+        version: Option<&'a space_agent_file_version::Model>,
+        covered: &HashMap<Scope, &'static str>,
+    ) -> Option<&'a str> {
         let scopes = version.map_or_else(|| file_scopes(file.tenant_id, file), version_scopes);
         version
             .and_then(|row| row.tombstone.as_deref())
-            .or_else(|| {
-                scopes
-                    .iter()
-                    .find_map(|scope| self.covered.get(scope).copied())
-            })
+            .or_else(|| scopes.iter().find_map(|scope| covered.get(scope).copied()))
     }
 
     pub(super) fn visible(&self, file: &space_agent_file::Model) -> bool {

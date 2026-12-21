@@ -103,6 +103,7 @@ export function projectTaskFile(
           }
         : undefined,
     thumbnail:
+      allowedFileContentHref(webBase, navigation, file.thumbnail, scope) ??
       allowedDownloadHref(webBase, file.thumbnail) ??
       (file.thumbnail?.startsWith("/") &&
       !file.thumbnail.startsWith("//") &&

@@ -35,6 +35,8 @@ pub struct Model {
     pub size: Option<i64>,
     #[sea_orm(column_type = "Text", nullable)]
     pub content_hash: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub state: Option<String>,
     pub created_at: Option<DateTimeWithTimeZone>,
     pub completed_at: Option<DateTimeWithTimeZone>,
     pub refused_at: Option<DateTimeWithTimeZone>,

@@ -310,7 +310,7 @@ async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
     }
     assert_eq!(
         register(&server, &agent, &task, 8).await["key"],
-        file_key(3)
+        file_key(1)
     );
     server.stop().await;
 }
@@ -389,7 +389,7 @@ async fn call_get_agent_file_url_returns_address_that_serves_file() {
         .await;
         let url = download["download"].as_str().unwrap();
         assert!(url.contains("/api/v1/namespaces/team/spaces/"));
-        assert!(url.ends_with("/content"));
+        assert!(url.ends_with("/content?v=1"));
         let response = server
             .client
             .get(url)
@@ -572,6 +572,21 @@ async fn call_get_file_returns_text_or_metadata_and_enforces_versions_and_access
     let (server, person, agent) = tasks::setup().await;
     let (raw_md, text_file, image_file, bin_file, incomplete) =
         upload_get_file_fixtures(&server, &agent).await;
+    let updated = upload_inline_text(
+        &server,
+        &agent,
+        &json!({"task_id": text_file["task_id"]}),
+        (
+            "notes.md",
+            "Updated notes",
+            "supporting",
+            "Revised Markdown",
+        ),
+    )
+    .await;
+    assert_eq!(updated["id"], text_file["id"]);
+    assert_eq!(updated["version"], 2);
+    assert_ne!(updated["hash"], text_file["hash"]);
     let bob = login(&server, "bob").await;
     tasks::space_member(&server, &person, Method::POST, "viewer").await;
     let viewer = authorize_for(&server, &bob, "Viewer reader").await;
@@ -864,7 +879,7 @@ async fn assert_get_file_versions(
             server,
             viewer,
             "get_file",
-            json!({"file_id": text_file["id"]}),
+            json!({"file_id": text_file["id"], "v": 1}),
             version,
         )
         .await;
@@ -872,6 +887,9 @@ async fn assert_get_file_versions(
         assert_eq!(read_md["hidden_runs"], 3);
         assert!(read_md.get("text_cut").is_none());
         assert_eq!(read_md["version"], 1);
+        assert_eq!(read_md["state"], "superseded");
+        assert_eq!(read_md["hash"], text_file["hash"]);
+        assert_eq!(read_md["agent_id"], text_file["agent_id"]);
         assert_eq!(read_md["kind"], "markdown");
         assert_eq!(read_md["scanned"], true);
         let download_response = server
@@ -884,14 +902,22 @@ async fn assert_get_file_versions(
         assert_eq!(download_response.status(), StatusCode::OK);
         assert_eq!(download_response.bytes().await.unwrap(), raw_md);
     }
-    let read_md_v1 = call(
+    let latest = call(
         server,
         viewer,
         "get_file",
-        json!({"file_id": text_file["id"], "v": 1}),
+        json!({"file_id": text_file["id"]}),
     )
     .await;
-    assert_eq!(read_md_v1["text"], "Lead midend");
+    assert_eq!(latest["text"], "Revised Markdown");
+    assert_eq!(latest["version"], 2);
+    assert_eq!(latest["state"], "draft");
+    assert!(
+        latest["download"]
+            .as_str()
+            .unwrap()
+            .ends_with("/content?v=2")
+    );
 }
 
 async fn assert_get_file_nontext(
@@ -914,7 +940,12 @@ async fn assert_get_file_nontext(
     assert_eq!(read_img["scanned"], false);
     assert!(read_img.get("hidden_runs").is_none());
     assert!(read_img.get("text_cut").is_none());
-    assert!(read_img["download"].as_str().unwrap().ends_with("/content"));
+    assert!(
+        read_img["download"]
+            .as_str()
+            .unwrap()
+            .ends_with("/content?v=1")
+    );
     let read_bin = call(
         server,
         viewer,
@@ -945,7 +976,7 @@ async fn assert_get_file_refusals(
     )
     .await;
     for args in [
-        json!({"file_id": text_file["id"], "v": 2}),
+        json!({"file_id": text_file["id"], "v": 3}),
         json!({"file_id": other_file["id"]}),
         json!({"file_id": incomplete["id"]}),
         json!({"file_id": file_key(1)}),

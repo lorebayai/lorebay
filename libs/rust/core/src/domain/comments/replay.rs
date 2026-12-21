@@ -1,3 +1,5 @@
+use std::slice::from_ref;
+
 use super::read::render_one;
 use super::record::{open_record, open_removal_record};
 use super::write::require_author;
@@ -35,7 +37,7 @@ pub async fn prepare_comment_call(
     let target = CallTarget::Space(call.target.space);
     state
         .run_read(caller, call.operation, target, async |handle| {
-            let open = open_for_call(handle, state, caller, call).await?;
+            let mut open = open_for_call(handle, state, caller, call).await?;
             let comment_id = match (call.operation, call.number) {
                 (WriteOperation::AddComment, None) => None,
                 (
@@ -44,17 +46,22 @@ pub async fn prepare_comment_call(
                     | WriteOperation::RemoveComment,
                     Some(number),
                 ) if number > 0 => {
+                    let tx = handle.transaction();
                     let row = CommentRepository::builder()
-                        .connection(handle.transaction())
+                        .connection(tx)
                         .build()
                         .by_number(open.key, number)
                         .await?
-                        .filter(|row| open.version_visible(row))
                         .filter(|row| match call.operation {
                             WriteOperation::DeleteComment => row.state != "text_removed",
                             _ => row.state != "deleted",
                         })
                         .ok_or(CommentError::NotFound)?;
+                    open.resolve_comment_versions(tx, from_ref(&row), None)
+                        .await?;
+                    if !open.version_visible(&row) {
+                        return Err(CommentError::NotFound);
+                    }
                     Some(row.id)
                 }
                 _ => return Err(CommentError::NotFound),
@@ -77,7 +84,7 @@ pub async fn replay_comment(
     check_comment_caller(state, caller)?;
     state
         .run_server_read(async |handle| {
-            let open = open_for_call(
+            let mut open = open_for_call(
                 handle,
                 state,
                 caller,
@@ -95,7 +102,6 @@ pub async fn replay_comment(
                 .build()
                 .by_id(open.key, replay.comment_id)
                 .await?
-                .filter(|row| open.version_visible(row))
                 .filter(|row| match replay.operation {
                     WriteOperation::AddComment => row.state != "deleted",
                     WriteOperation::EditComment => row.state != "deleted",
@@ -104,6 +110,11 @@ pub async fn replay_comment(
                     _ => false,
                 })
                 .ok_or(CommentError::NotFound)?;
+            open.resolve_comment_versions(tx, from_ref(&row), None)
+                .await?;
+            if !open.version_visible(&row) {
+                return Err(CommentError::NotFound);
+            }
             if replay.operation != WriteOperation::RemoveComment {
                 require_author(tx, caller, &open, &row).await?;
             }

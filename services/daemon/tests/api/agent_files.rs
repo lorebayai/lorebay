@@ -406,7 +406,7 @@ async fn round_trip(server: &Server, person: &Value, agent: &Value) {
     );
     assert_eq!(store["outcome"], "done");
     assert_eq!(store["state"], "open");
-    assert_eq!(store["version"], 1);
+    assert!(store.get("version").is_none());
     chrono::DateTime::parse_from_rfc3339(store["expires_at"].as_str().unwrap()).unwrap();
     assert!(
         store["upload"]
@@ -516,6 +516,8 @@ async fn round_trip(server: &Server, person: &Value, agent: &Value) {
     assert_eq!(file["description"], "password=[secret removed by Lorebay]");
     assert_eq!(file["size"], bytes.len());
     assert_eq!(file["scanned"], false);
+    assert_eq!(file["version"], 1);
+    assert_eq!(file["state"], "draft");
     assert_eq!(
         read(server, person, task["key"].as_str().unwrap()).await["files"][0]["id"],
         file["id"]
@@ -676,7 +678,19 @@ async fn assert_inline_refusals(server: &Server, agent: &Value, task: &Value) {
 }
 
 async fn assert_wrong_store(server: &Server, agent: &Value, task: &Value, store: &Value) {
-    let other = register(server, agent, task, 4).await;
+    let other = registration(
+        server,
+        agent,
+        SPACE,
+        task["task_id"].as_str().unwrap(),
+        json!({"name":"other.txt","size":4,"description":"Other file"}),
+    )
+    .await
+    .error_for_status()
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
     let wrong = store["upload"].as_str().unwrap().replace(
         store["file"]["id"].as_str().unwrap(),
         other["file"]["id"].as_str().unwrap(),
@@ -925,25 +939,9 @@ async fn assert_scan_report_repeats(server: &Server, agent: &Value, store: &Valu
         "file.store_ended",
     )
     .await;
-    assert_eq!(
-        content(server, agent, store).await.status(),
-        StatusCode::NOT_FOUND
-    );
-    let groups = list_page(
-        server,
-        agent,
-        &format!("{}/files", namespace_space_path(SPACE)),
-        &[],
-    )
-    .await;
-    assert!(
-        groups["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|group| group["files"].as_array().unwrap())
-            .all(|file| file["id"] != store["file"]["id"])
-    );
+    let original = content(server, agent, store).await;
+    assert_eq!(original.status(), StatusCode::OK);
+    assert_eq!(original.bytes().await.unwrap(), "clean");
 }
 
 #[tokio::test]

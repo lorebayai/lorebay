@@ -313,8 +313,9 @@ export interface TaskFileOptions {
     id: string;
     key: string;
     file_name: string;
+    version?: number;
   }) => string | undefined;
-  downloadUrl?: (fileId: string) => FileRecord["download"];
+  downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
 }
 
 function taskFile(
@@ -360,7 +361,7 @@ function taskFile(
     size: file.size,
     summary: file.summary,
     extracted: file.scanned,
-    download: downloadUrl?.(file.id),
+    download: downloadUrl?.(file.id, file.version),
   };
 }
 
@@ -730,11 +731,12 @@ export function projectTask(
       id: string;
       key: string;
       file_name: string;
+      version?: number;
     }) => string | undefined;
     waitingRequest?: TaskRequestDetail;
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
-    downloadUrl?: (fileId: string) => FileRecord["download"];
+    downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
     placedNotes?: ReadonlySet<number>;
   },
 ) {
@@ -1054,7 +1056,9 @@ export function deliverableFiles(
       };
     }
     const existing = byId.get(item.id);
-    if (existing) return taskFile(existing, task, options);
+    if (existing && item.version === undefined) {
+      return taskFile(existing, task, options);
+    }
     if ("link" in item && item.link) {
       const { address, title } = item.link;
       return {
@@ -1080,13 +1084,17 @@ export function deliverableFiles(
       taskId: task.task_id,
       title: item.title,
       filename: item.title,
-      href: options.fileHref?.(targetPath),
+      href:
+        existing && "version" in existing && existing.version === item.version
+          ? options.fileHref?.(targetPath)
+          : undefined,
       thumbnail:
         kind === "image"
           ? options.fileThumbnail?.({
               id: item.id,
               key: item.key,
               file_name: item.title,
+              version: item.version,
             })
           : undefined,
       kind,
@@ -1094,7 +1102,7 @@ export function deliverableFiles(
       size: item.size ?? undefined,
       summary: item.summary ?? "",
       extracted: item.scanned,
-      download: options.downloadUrl?.(item.id),
+      download: options.downloadUrl?.(item.id, item.version),
     };
   });
 }

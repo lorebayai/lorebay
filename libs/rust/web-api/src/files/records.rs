@@ -16,7 +16,7 @@ use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
-use crate::tasks::{ApiAgentFileRole, TaskSpaceResponse};
+use crate::tasks::{ApiAgentFileRole, ApiFileVersionState, TaskSpaceResponse};
 use crate::times::api_time;
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -58,6 +58,10 @@ pub(crate) struct SpaceFileResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<ApiFileVersionState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<ApiAgentFileRole>,
@@ -85,7 +89,9 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
             name: file.name,
             title: file.title,
             kind: file.kind,
-            version: file.version,
+            version: file.file.version,
+            hash: file.file.hash,
+            state: file.file.state.map(Into::into),
             summary: file.file.summary,
             role: file.file.role.map(Into::into),
             text: file.file.text,

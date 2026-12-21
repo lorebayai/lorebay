@@ -173,6 +173,8 @@ const resultLink = z.object({
   recorded_for_name: z.string(),
 });
 
+const fileVersionState = z.enum(["draft", "final", "superseded"]);
+
 const resultDeliverableFile = z.object({
   id: z.string(),
   key: z.string(),
@@ -185,7 +187,9 @@ const resultDeliverableFile = z.object({
   agent_id: z.string(),
   agent_name: z.string(),
   size: z.number().int().optional(),
-  version: z.number().int().optional(),
+  version: z.number().int().positive().optional(),
+  hash: z.string().optional(),
+  state: fileVersionState.optional(),
   scanned: z.boolean().optional(),
   link: resultLink.optional(),
   created_at: z.string(),
@@ -310,6 +314,9 @@ const storedTaskFile = z.object({
   role: z.enum(["requested", "supporting"]),
   size: z.number().int(),
   scanned: z.boolean(),
+  version: z.number().int().positive(),
+  hash: z.string(),
+  state: fileVersionState,
   created_at: z.string(),
   completed_at: z.string(),
 });

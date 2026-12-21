@@ -10,6 +10,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, FromQueryResult, QueryFilter,
+    QuerySelect,
 };
 use uuid::Uuid;
 
@@ -365,17 +366,12 @@ async fn hydrate(
         .into_iter()
         .map(|row| (row.id, row))
         .collect();
-    let files: HashMap<_, _> = file::Entity::find()
-        .filter(
-            file::Column::Id
-                .is_in(targets(PinTargetKind::File).chain(targets(PinTargetKind::Link))),
-        )
-        .find_also_related(task::Entity)
-        .all(tx)
-        .await?
-        .into_iter()
-        .map(|(file, task)| (file.id, (file, task)))
-        .collect();
+    let files = file_targets(
+        tx,
+        targets(PinTargetKind::File).chain(targets(PinTargetKind::Link)),
+    )
+    .await?;
+    let versions = pinned_version_numbers(tx, rows).await?;
     let ids: HashSet<_> = rows
         .iter()
         .map(|(_, row)| row.pinned_by.to_string())
@@ -389,12 +385,19 @@ async fn hydrate(
                 "link" => PinTargetKind::Link,
                 _ => return Err(anyhow::anyhow!("Unknown pin target kind").into()),
             };
+            let (version, newer) = row
+                .version_id
+                .and_then(|id| {
+                    versions
+                        .get(&id)
+                        .map(|&(number, newer)| (Some(PinVersion { id, number }), newer))
+                })
+                .unwrap_or_default();
             Ok(Pin {
                 place: *place,
                 target: render_target(kind, row.target_id, &entries, &files)?,
-                version: row.version_id.map(|id| PinVersion { id, number: 1 }),
-                // TODO(#757): Include the newer version when one exists.
-                newer: None,
+                version,
+                newer,
                 pinned_by: PersonRef {
                     id: row.pinned_by,
                     name: names
@@ -408,7 +411,60 @@ async fn hydrate(
         .collect()
 }
 
+async fn pinned_version_numbers(
+    tx: &DatabaseTransaction,
+    rows: &[PagePin],
+) -> Result<HashMap<Uuid, (i64, Option<i64>)>, PinError> {
+    use version::{Column as V, Entity as Versions};
+
+    let newer = Alias::new("newer_version");
+    let newer_number = Expr::col((newer.clone(), V::VersionNumber));
+    let newest_visible = Query::select()
+        .expr(newer_number.clone())
+        .from_as(Versions, newer.clone())
+        .and_where(Expr::col((newer.clone(), V::FileId)).eq(Expr::col((Versions, V::FileId))))
+        .and_where(
+            newer_number
+                .clone()
+                .gt(Expr::col((Versions, V::VersionNumber))),
+        )
+        .and_where(Expr::col((newer.clone(), V::CompletedAt)).is_not_null())
+        .and_where(Expr::col((newer.clone(), V::ErasedAt)).is_null())
+        .and_where(Expr::not_exists(non_removal_tombstones(
+            ScopeKind::Version,
+            Expr::col((newer.clone(), V::Id)),
+        )))
+        .order_by((newer, V::VersionNumber), Order::Desc)
+        .limit(1)
+        .to_owned();
+    Ok(Versions::find()
+        .select_only()
+        .columns([V::Id, V::VersionNumber])
+        .expr_as(Expr::from(newest_visible), "newer")
+        .filter(V::Id.is_in(rows.iter().filter_map(|(_, row)| row.version_id)))
+        .into_tuple::<(Uuid, i64, Option<i64>)>()
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|(id, number, newer)| (id, (number, newer)))
+        .collect())
+}
+
 type FileTarget = (file::Model, Option<task::Model>);
+
+async fn file_targets(
+    tx: &DatabaseTransaction,
+    ids: impl Iterator<Item = Uuid>,
+) -> Result<HashMap<Uuid, FileTarget>, PinError> {
+    Ok(file::Entity::find()
+        .filter(file::Column::Id.is_in(ids))
+        .find_also_related(task::Entity)
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|(file, task)| (file.id, (file, task)))
+        .collect())
+}
 
 fn render_target(
     kind: PinTargetKind,

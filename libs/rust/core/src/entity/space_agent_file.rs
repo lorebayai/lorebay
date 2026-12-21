@@ -21,7 +21,11 @@ pub struct Model {
     pub recorded_for_person_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_agent_file_space_number")]
     pub number: i64,
-    #[sea_orm(column_type = "Text", nullable)]
+    #[sea_orm(
+        column_type = "Text",
+        nullable,
+        unique_key = "space_agent_file_task_id_file_name_key"
+    )]
     pub file_name: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub summary: Option<String>,

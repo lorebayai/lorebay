@@ -207,6 +207,21 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         .await
     }
 
+    pub async fn by_task_and_name(
+        &self,
+        task: Uuid,
+        name: &str,
+        lock: bool,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TaskId.eq(task))
+            .filter(Column::FileName.eq(name));
+        if lock && self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.one(self.connection).await
+    }
+
     pub async fn completed_for_task_shared(
         &self,
         space_id: Uuid,
@@ -308,24 +323,6 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .filter(Column::TenantId.eq(tenant))
             .find_both_related(space_task::Entity)
             .one(self.connection)
-            .await
-    }
-
-    pub async fn completed_by_task_and_file_name(
-        &self,
-        task: Uuid,
-        name: &str,
-        after: i64,
-    ) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::TaskId.eq(task))
-            .filter(Column::FileName.eq(name))
-            .filter(Column::LinkAddress.is_null())
-            .filter(Column::LatestVersion.is_not_null())
-            .filter(Column::Number.gt(after))
-            .order_by_asc(Column::Number)
-            .limit(50)
-            .all(self.connection)
             .await
     }
 

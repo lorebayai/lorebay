@@ -2,7 +2,7 @@ use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use url::form_urlencoded;
 use uuid::Uuid;
 
-use super::super::agent_files::{completed_file_in_space, file_display_name};
+use super::super::agent_files::file_display_name;
 use super::super::key::{ItemRef, KeyKind, is_key_shaped as key, parse_key};
 use super::super::knowledge::{find_entry_in_space, resolved_display_name};
 use super::super::knowledge_proposals::proposal_visible;
@@ -14,7 +14,7 @@ use super::super::stored::stored_id;
 use super::super::tasks::task_in_resolved_space;
 use super::{PinError, PinTargetKind};
 use crate::caller_policy::target_space_row;
-use crate::entity::{space_agent_file, space_agent_file_version, space_task};
+use crate::entity::{space_agent_file, space_agent_file_version, space_pin, space_task};
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, KnowledgeProposalRepository,
 };
@@ -29,6 +29,12 @@ pub(super) struct Target {
     pub outer: Uuid,
     pub version: Option<Uuid>,
     pub name: String,
+}
+
+#[derive(Clone, Copy)]
+enum FileSelection {
+    Record,
+    Version(Option<i64>),
 }
 
 pub(super) struct Resolver<'a> {
@@ -52,7 +58,10 @@ impl Resolver<'_> {
         let target = if path.starts_with('/') {
             self.address(path, version).await?
         } else if key(KeyKind::File, input) || key(KeyKind::Knowledge, input) || is_uuid(input) {
-            match self.record(&record_identifier(input)).await {
+            match self
+                .record_at(&record_identifier(input), FileSelection::Version(version))
+                .await
+            {
                 Err(PinError::NotFound) if is_uuid(input) => {
                     self.refuse_request_or_proposal(input).await?
                 }
@@ -64,13 +73,34 @@ impl Resolver<'_> {
             self.request(input).await?;
             return Err(PinError::NotOffered);
         } else {
-            self.path(input, true).await?
+            self.path(input, true, version).await?
         };
         // TODO(#1181): Refuse a file in an open Knowledge proposal.
-        check_version(target, version)
+        Ok(target)
     }
 
     pub async fn record(&self, input: &str) -> Result<Target, PinError> {
+        self.record_at(input, FileSelection::Record).await
+    }
+
+    pub async fn require_pinned_version(&self, row: &space_pin::Model) -> Result<(), PinError> {
+        if let Some(id) = row.version_id {
+            let version = AgentFileVersionRepository::builder()
+                .connection(self.handle.transaction())
+                .build()
+                .by_id(id, false)
+                .await?;
+            if !version
+                .is_some_and(|version| live_version(&version) && version.file_id == row.target_id)
+            {
+                return Err(PinError::NotFound);
+            }
+            self.require_live(&[scope(ScopeKind::Version, id)]).await?;
+        }
+        Ok(())
+    }
+
+    async fn record_at(&self, input: &str, selection: FileSelection) -> Result<Target, PinError> {
         let id = stored_id(input).is_some();
         let file = parse_key(KeyKind::File, input).is_some();
         let entry = parse_key(KeyKind::Knowledge, input).is_some();
@@ -78,12 +108,12 @@ impl Resolver<'_> {
             return Err(PinError::InvalidTarget("Send a record key or ID."));
         }
         if id || file {
-            match self.file(input).await {
+            match self.file(input, selection).await {
                 Err(PinError::NotFound) if id => {}
                 found => return found,
             }
         }
-        if id || entry {
+        if !matches!(selection, FileSelection::Version(Some(_))) && (id || entry) {
             match self
                 .entry(KnowledgeTarget::new(None, Some(input.to_owned())))
                 .await
@@ -138,14 +168,14 @@ impl Resolver<'_> {
         match *kind {
             "files" => {
                 let version = address_version(query, version)?;
-                let target = if key(KeyKind::File, value) || is_uuid(value) {
-                    self.file(&record_identifier(value)).await?
+                if key(KeyKind::File, value) || is_uuid(value) {
+                    self.file(&record_identifier(value), FileSelection::Version(version))
+                        .await
                 } else {
-                    self.path(value, false).await?
-                };
-                check_version(target, version)
+                    self.path(value, false, version).await
+                }
             }
-            "knowledge" => {
+            "knowledge" if version.is_none() => {
                 if let Some(proposal) = value.strip_prefix("proposals/") {
                     return self.proposal(proposal).await;
                 }
@@ -165,94 +195,122 @@ impl Resolver<'_> {
         }
     }
 
-    async fn path(&self, path: &str, include_entry: bool) -> Result<Target, PinError> {
+    async fn path(
+        &self,
+        path: &str,
+        include_entry: bool,
+        version: Option<i64>,
+    ) -> Result<Target, PinError> {
         let mut found = match path.split_once('/') {
-            Some((task, name)) if key(KeyKind::Task, task) => self.named_files(task, name).await?,
-            _ => Vec::new(),
+            Some((task, name)) if key(KeyKind::Task, task) => {
+                self.named_file(task, name, version).await?
+            }
+            _ => None,
         };
-        if include_entry {
+        if include_entry && version.is_none() {
             match self
                 .entry(KnowledgeTarget::new(Some(path.to_owned()), None))
                 .await
             {
-                Ok(entry) => found.push(entry),
+                Ok(_) if found.is_some() => {
+                    return Err(PinError::InvalidTarget(
+                        "More than one record matches. Use its key or ID.",
+                    ));
+                }
+                Ok(entry) => found = Some(entry),
                 Err(PinError::NotFound) => {}
                 Err(error) => return Err(error),
             }
         }
-        if found.len() > 1 {
-            return Err(PinError::InvalidTarget(
-                "More than one record matches. Use its key or ID.",
-            ));
-        }
-        found.pop().ok_or(PinError::NotFound)
+        found.ok_or(PinError::NotFound)
     }
 
-    async fn named_files(&self, task: &str, name: &str) -> Result<Vec<Target>, PinError> {
+    async fn named_file(
+        &self,
+        task: &str,
+        name: &str,
+        version: Option<i64>,
+    ) -> Result<Option<Target>, PinError> {
         if !self.allowed_in_space("get_file").await? {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let task = match self.task(task).await {
-            Err(PinError::NotFound) => return Ok(Vec::new()),
+            Err(PinError::NotFound) => return Ok(None),
             other => other?,
         };
-        let files = AgentFileRepository::builder()
+        let row = AgentFileRepository::builder()
             .connection(self.handle.transaction())
-            .build();
-        let mut found = Vec::new();
-        let mut after = 0;
-        while found.len() < 2 {
-            let rows = files
-                .completed_by_task_and_file_name(task.id, name, after)
-                .await?;
-            let Some(last) = rows.last() else { break };
-            after = last.number;
-            let remaining = 2 - found.len();
-            found.extend(self.file_targets(rows).await?.into_iter().take(remaining));
+            .build()
+            .by_task_and_name(task.id, name, false)
+            .await?;
+        match row {
+            Some(row) => self.select_file(row, version).await,
+            None => Ok(None),
         }
-        Ok(found)
     }
 
-    async fn file(&self, input: &str) -> Result<Target, PinError> {
+    async fn file(&self, input: &str, selection: FileSelection) -> Result<Target, PinError> {
         if !self.allowed_in_space("get_file").await? {
             return Err(PinError::NotFound);
         }
-        let file = completed_file_in_space(
-            self.handle.transaction(),
-            self.space.space.id,
-            ItemRef::parse(KeyKind::File, input),
-        )
-        .await?
-        .ok_or(PinError::NotFound)?;
-        self.file_targets(vec![file])
-            .await?
-            .pop()
-            .ok_or(PinError::NotFound)
-    }
-
-    async fn file_targets(
-        &self,
-        files: Vec<space_agent_file::Model>,
-    ) -> Result<Vec<Target>, PinError> {
-        let versions = AgentFileVersionRepository::builder()
+        let file = AgentFileRepository::builder()
             .connection(self.handle.transaction())
             .build()
-            .latest_for_files(&files)
-            .await?;
-        let mut targets: Vec<_> = files
-            .into_iter()
-            .filter_map(|file| {
-                let version = versions.get(&file.id);
-                file_target(file, version)
-            })
-            .collect();
-        let scopes = targets
-            .iter()
-            .flat_map(file_target_scopes)
-            .collect::<Vec<_>>();
-        let hidden = self.hidden(&scopes).await?;
-        targets.retain(|target| file_target_scopes(target).all(|scope| !hidden.contains(&scope)));
-        Ok(targets)
+            .in_space(
+                &self.space.space.id.to_string(),
+                ItemRef::parse(KeyKind::File, input),
+            )
+            .await?
+            .ok_or(PinError::NotFound)?;
+        match selection {
+            FileSelection::Record => {
+                if file.latest_version.is_none() && file.completed_at.is_none() {
+                    return Err(PinError::NotFound);
+                }
+                let target = file_target(&file, None);
+                self.require_live(&file_target_scopes(&target).collect::<Vec<_>>())
+                    .await?;
+                Ok(target)
+            }
+            FileSelection::Version(version) => self
+                .select_file(file, version)
+                .await?
+                .ok_or(PinError::NotFound),
+        }
+    }
+
+    async fn select_file(
+        &self,
+        file: space_agent_file::Model,
+        version: Option<i64>,
+    ) -> Result<Option<Target>, PinError> {
+        if version.is_some() && file.link_address.is_some() {
+            return Ok(None);
+        }
+        let stored = match version.or(file.latest_version) {
+            Some(number) => {
+                AgentFileVersionRepository::builder()
+                    .connection(self.handle.transaction())
+                    .build()
+                    .by_file_and_number(file.id, number)
+                    .await?
+            }
+            None => None,
+        };
+        let version = match stored.as_ref().filter(|row| live_version(row)) {
+            Some(row) => Some(row.id),
+            None if file.link_address.is_some() => None,
+            None => return Ok(None),
+        };
+        let target = file_target(&file, version);
+        match self
+            .require_live(&file_target_scopes(&target).collect::<Vec<_>>())
+            .await
+        {
+            Ok(()) => Ok(Some(target)),
+            Err(PinError::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     async fn entry(
@@ -415,25 +473,23 @@ impl Resolver<'_> {
     }
 }
 
-fn file_target(
-    file: space_agent_file::Model,
-    version: Option<&space_agent_file_version::Model>,
-) -> Option<Target> {
-    let (kind, version) = if file.link_address.is_some() {
-        (PinTargetKind::Link, None)
+fn file_target(file: &space_agent_file::Model, version: Option<Uuid>) -> Target {
+    let kind = if file.link_address.is_some() {
+        PinTargetKind::Link
     } else {
-        let row = version.filter(|row| {
-            row.completed_at.is_some() && row.refused_at.is_none() && row.erased_at.is_none()
-        })?;
-        (PinTargetKind::File, Some(row.id))
+        PinTargetKind::File
     };
-    Some(Target {
+    Target {
         kind,
         id: file.id,
         outer: file.task_id,
         version,
-        name: file_display_name(&file),
-    })
+        name: file_display_name(file),
+    }
+}
+
+fn live_version(row: &space_agent_file_version::Model) -> bool {
+    row.completed_at.is_some() && row.refused_at.is_none() && row.erased_at.is_none()
 }
 
 fn scope(kind: ScopeKind, id: Uuid) -> Scope {
@@ -471,13 +527,6 @@ fn address_version(query: &str, mut version: Option<i64>) -> Result<Option<i64>,
         version = Some(number);
     }
     Ok(version)
-}
-
-fn check_version(target: Target, version: Option<i64>) -> Result<Target, PinError> {
-    if version.is_some_and(|number| number != 1 || target.version.is_none()) {
-        return Err(PinError::NotFound);
-    }
-    Ok(target)
 }
 
 fn decode_address_value(value: &str) -> Option<String> {

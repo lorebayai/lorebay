@@ -47,7 +47,7 @@ pub(crate) use agent_file::{
 };
 pub(crate) use agent_file_version::{AgentFileVersionRepository, live_versions};
 pub(crate) use checkpoint::CheckpointRepository;
-pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize};
+pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize, CommentVersions};
 pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
 pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
@@ -89,7 +89,7 @@ mod agent_arrival;
 mod agent_departure_notice;
 pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
 mod agent_file;
-mod agent_file_version;
+pub(crate) mod agent_file_version;
 mod checkpoint;
 mod comment;
 mod comment_target;

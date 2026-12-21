@@ -272,13 +272,14 @@ export function TaskClient({
           permissions: new Set([...(permissions ?? []), "write_content"]),
         }
       : scene.navigation;
-  const downloadUrl = (fileId: string) => {
+  const downloadUrl = (fileId: string, version?: number) => {
     const base = webBase.replace(/\/+$/u, "");
     const params = new URLSearchParams({
       namespace: scene.namespace,
       space: scene.spaceSlug,
       file: fileId,
     });
+    if (version !== undefined) params.set("v", String(version));
     return { url: `${base}/web/file-content?${params.toString()}` };
   };
   const requestHref =
@@ -308,7 +309,10 @@ export function TaskClient({
         space: scene.spaceSlug,
         path: name,
       }),
-    fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
+    fileThumbnail: (file) =>
+      file.version === undefined
+        ? spaceFileDownloadHref(webBase, scene, file.id)
+        : downloadUrl(file.id, file.version).url,
     downloadUrl,
     placedNotes: read?.placed,
   });

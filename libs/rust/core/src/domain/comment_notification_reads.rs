@@ -24,10 +24,10 @@ use super::notification_reads::{
 };
 use super::space_access::{SpaceRole, roles_in_spaces};
 use crate::entity::{
-    event, space_agent_file as file, space_comment as comment, space_knowledge as entry,
-    space_knowledge_proposal as proposal, space_knowledge_version as version, space_person,
-    space_person_request as request, space_task as task, space_task_result as result,
-    space_tenant as tenant,
+    event, space_agent_file as file, space_agent_file_version as file_version,
+    space_comment as comment, space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_knowledge_version as version, space_person, space_person_request as request,
+    space_task as task, space_task_result as result, space_tenant as tenant,
 };
 use crate::repository::PersonRepository;
 use crate::{
@@ -312,6 +312,7 @@ async fn tombstones(
 
 struct Records {
     entries: HashMap<Uuid, entry::Model>,
+    file_versions: Versions,
     files: HashMap<Uuid, file::Model>,
     people: People,
     proposals: Proposals,
@@ -348,14 +349,15 @@ impl Records {
             .values()
             .filter(|s| s.target.record_kind == Kind::File)
             .map(|s| s.target.record_id));
-        let completed = file::Column::CompletedAt.is_not_null();
-        let files = scoped!(tx, file, tenant, file_ids, completed);
+        let files = scoped!(tx, file, tenant, file_ids);
+        let file_versions = file_versions(tx, tenant, sources).await?;
         let tasks = scoped!(tx, task, tenant, outer_ids(&[Kind::Result, Kind::File]));
         let (proposals, requests) = proposal_targets(tx, tenant, sources).await?;
         let (versions, results) = versions(tx, tenant, sources).await?;
         let (people, removals) = people_and_removals(tx, tenant, sources, &entries).await?;
         Ok(Self {
             entries,
+            file_versions,
             files,
             people,
             proposals,
@@ -461,7 +463,7 @@ impl Records {
                 let entry = self
                     .entry(s)
                     .filter(|e| e.id == target.record_id && e.latest_version.is_some())?;
-                if !valid_version(&self.versions, s) {
+                if !valid_version(&self.versions, s, s.outer) {
                     return None;
                 }
                 fact.title = Some(display_name_or_derived(
@@ -472,17 +474,7 @@ impl Records {
                 ("knowledge", entry.path.as_str())
             }
             Kind::File => {
-                let file = self
-                    .files
-                    .get(&target.record_id)
-                    .filter(|f| f.space_id == s.space && f.task_id == s.outer)?;
-                self.tasks
-                    .get(&s.outer)
-                    .filter(|task| task.space_id == s.space)?;
-                if target.version_id != file.link_address.is_none().then_some(file.id) {
-                    return None;
-                }
-                fact.title = Some(file_display_name(file));
+                fact.title = Some(file_display_name(self.file(s)?));
                 ("files", s.key())
             }
             Kind::Proposal => {
@@ -494,7 +486,7 @@ impl Records {
                     .tasks
                     .get(&s.outer)
                     .filter(|t| t.space_id == s.space && t.id == target.record_id)?;
-                if !valid_version(&self.results, s) {
+                if !valid_version(&self.results, s, s.outer) {
                     return None;
                 }
                 fact.id = Some(encode_task_id(task.random_id));
@@ -505,6 +497,25 @@ impl Records {
         };
         Some((route, vec![fact]))
     }
+
+    fn file(&self, source: &Source) -> Option<&file::Model> {
+        self.tasks
+            .get(&source.outer)
+            .filter(|task| task.space_id == source.space)?;
+        let file = self
+            .files
+            .get(&source.target.record_id)
+            .filter(|file| file.space_id == source.space && file.task_id == source.outer)?;
+        let visible = if file.link_address.is_some() {
+            file.completed_at.is_some()
+                && source.target.version_id.is_none()
+                && source.version.is_none()
+        } else {
+            valid_version(&self.file_versions, source, file.id)
+        };
+        visible.then_some(file)
+    }
+
     fn proposal_record<'a>(
         &'a self,
         s: &'a Source,
@@ -612,22 +623,11 @@ async fn versions(
     tenant: Uuid,
     sources: &HashMap<Uuid, Source>,
 ) -> Result<(Versions, Versions)> {
-    let versions_for = |kind| {
-        ids(sources
-            .values()
-            .filter(|s| s.target.record_kind == kind)
-            .filter_map(|s| s.target.version_id))
-    };
-    let to_map = |rows: Vec<(Uuid, Uuid, i64)>| {
-        rows.into_iter()
-            .map(|(id, parent, number)| (id, (parent, number)))
-            .collect()
-    };
     let entries = properties!(
         tx,
         version,
         tenant,
-        versions_for(Kind::Entry),
+        version_ids(sources, Kind::Entry),
         [KnowledgeId, Version],
         (Uuid, Uuid, i64)
     );
@@ -635,11 +635,47 @@ async fn versions(
         tx,
         result,
         tenant,
-        versions_for(Kind::Result),
+        version_ids(sources, Kind::Result),
         [TaskId, Version],
         (Uuid, Uuid, i64)
     );
-    Ok((to_map(entries), to_map(results)))
+    Ok((version_map(entries), version_map(results)))
+}
+
+async fn file_versions(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    sources: &HashMap<Uuid, Source>,
+) -> Result<Versions> {
+    use file_version::Column as V;
+    let query = file_version::Entity::find()
+        .select_only()
+        .columns([V::Id, V::FileId, V::VersionNumber])
+        .filter(V::TenantId.eq(tenant))
+        .filter(V::CompletedAt.is_not_null())
+        .filter(V::RefusedAt.is_null())
+        .filter(V::ErasedAt.is_null());
+    Ok(version_map(batch!(
+        tx,
+        file_version,
+        Id,
+        version_ids(sources, Kind::File),
+        query,
+        (Uuid, Uuid, i64)
+    )))
+}
+
+fn version_ids(sources: &HashMap<Uuid, Source>, kind: Kind) -> Vec<Uuid> {
+    ids(sources
+        .values()
+        .filter(|s| s.target.record_kind == kind)
+        .filter_map(|s| s.target.version_id))
+}
+
+fn version_map(rows: Vec<(Uuid, Uuid, i64)>) -> Versions {
+    rows.into_iter()
+        .map(|(id, parent, number)| (id, (parent, number)))
+        .collect()
 }
 
 async fn people_and_removals(
@@ -727,11 +763,11 @@ async fn load_removals(
     .collect())
 }
 
-fn valid_version(versions: &Versions, s: &Source) -> bool {
+fn valid_version(versions: &Versions, s: &Source, parent: Uuid) -> bool {
     s.target
         .version_id
         .and_then(|id| versions.get(&id))
-        .is_some_and(|(outer, number)| *outer == s.outer && Some(*number) == s.version)
+        .is_some_and(|(id, number)| *id == parent && Some(*number) == s.version)
 }
 
 async fn authorize(

@@ -37,7 +37,7 @@ pub async fn add_comment(
     expected: &CommentCallIds,
 ) -> Result<CommentWrite, CommentError> {
     let operation = WriteOperation::AddComment;
-    let open = open_for_write(write, caller, target, operation, expected).await?;
+    let mut open = open_for_write(write, caller, target, operation, expected).await?;
     if expected.comment_id.is_some() {
         return Err(CommentError::NotFound);
     }
@@ -45,8 +45,10 @@ pub async fn add_comment(
     let now = stored_time(write.now_millis()?)?;
     let counter = lock_new_target(tx, &open, now).await?;
     open.writable()?;
+    open.resolve_comment_versions(tx, &[], input.version)
+        .await?;
     let version = open.version_for_add(input.version)?;
-    let thread = reply_thread(tx, &open, input.reply_to).await?;
+    let thread = reply_thread(tx, &mut open, input.reply_to).await?;
     let (body, removed) = clean_body(input.body)?;
     let resolved = resolve_mentions(tx, &open, body, &[]).await?;
     let recipients = recipient_ids(
@@ -84,10 +86,10 @@ pub async fn edit_comment(
     expected: &CommentCallIds,
 ) -> Result<CommentWrite, CommentError> {
     let operation = WriteOperation::EditComment;
-    let open = open_for_write(write, caller, target, operation, expected).await?;
+    let mut open = open_for_write(write, caller, target, operation, expected).await?;
     let tx = write.transaction();
     let repo = CommentRepository::builder().connection(tx).build();
-    let row = held_comment(tx, &open, expected).await?;
+    let row = held_comment(tx, &mut open, expected).await?;
     if row.number != edit.number {
         return Err(CommentError::NotFound);
     }
@@ -128,9 +130,9 @@ pub async fn delete_comment(
     expected: &CommentCallIds,
 ) -> Result<(), CommentError> {
     let operation = WriteOperation::DeleteComment;
-    let open = open_for_write(write, caller, target, operation, expected).await?;
+    let mut open = open_for_write(write, caller, target, operation, expected).await?;
     let tx = write.transaction();
-    let row = held_comment(tx, &open, expected).await?;
+    let row = held_comment(tx, &mut open, expected).await?;
     if row.state != "live" {
         return Err(CommentError::NotFound);
     }
@@ -295,7 +297,7 @@ async fn open_for_write(
 
 async fn held_comment(
     tx: &DatabaseTransaction,
-    open: &OpenRecord,
+    open: &mut OpenRecord,
     expected: &CommentCallIds,
 ) -> Result<space_comment::Model, CommentError> {
     let target = CommentTargetRepository::builder()
@@ -308,30 +310,45 @@ async fn held_comment(
         .comment_id
         .filter(|_| target.is_some())
         .ok_or(CommentError::NotFound)?;
-    CommentRepository::builder()
+    let row = CommentRepository::builder()
         .connection(tx)
         .build()
         .by_id(open.key, id)
         .await?
-        .filter(|row| present_visible(open, row))
+        .ok_or(CommentError::NotFound)?;
+    open.resolve_comment_versions(tx, from_ref(&row), None)
+        .await?;
+    present_visible(open, &row)
+        .then_some(row)
         .ok_or(CommentError::NotFound)
 }
 
 async fn reply_thread(
     tx: &DatabaseTransaction,
-    open: &OpenRecord,
+    open: &mut OpenRecord,
     number: Option<i64>,
 ) -> Result<Option<Uuid>, CommentError> {
     let Some(number) = number else {
         return Ok(None);
     };
-    let row = CommentRepository::builder()
-        .connection(tx)
-        .build()
+    let repo = CommentRepository::builder().connection(tx).build();
+    let row = repo
         .by_number(open.key, number)
         .await?
-        .filter(|row| present_visible(open, row))
         .ok_or(CommentError::NotFound)?;
+    open.resolve_comment_versions(tx, from_ref(&row), None)
+        .await?;
+    if !present_visible(open, &row) {
+        return Err(CommentError::NotFound);
+    }
+    if let Some(id) = row.thread_id
+        && !repo
+            .by_id(open.key, id)
+            .await?
+            .is_some_and(|root| root.thread_id.is_none())
+    {
+        return Err(CommentError::NotFound);
+    }
     Ok(Some(row.thread_id.unwrap_or(row.id)))
 }
 
@@ -401,9 +418,9 @@ pub async fn remove_comment(
     expected: &CommentCallIds,
 ) -> Result<CommentRemoval, CommentError> {
     let operation = WriteOperation::RemoveComment;
-    let open = open_for_write(write, caller, target, operation, expected).await?;
+    let mut open = open_for_write(write, caller, target, operation, expected).await?;
     let tx = write.transaction();
-    let row = held_comment(tx, &open, expected).await?;
+    let row = held_comment(tx, &mut open, expected).await?;
     if !confirm {
         return Err(CommentError::ConfirmRequired {
             number: row.number,

@@ -103,6 +103,33 @@ pub enum AgentFileError {
     VersionDeleted { tombstone: String },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileVersionState {
+    Draft,
+    Final,
+    Superseded,
+}
+
+impl FileVersionState {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Draft => "draft",
+            Self::Final => "final",
+            Self::Superseded => "superseded",
+        }
+    }
+
+    fn from_db(state: &str) -> Result<Self, DbErr> {
+        match state {
+            "draft" => Ok(Self::Draft),
+            "final" => Ok(Self::Final),
+            "superseded" => Ok(Self::Superseded),
+            _ => Err(DbErr::Type("Unknown file version state".into())),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentFile {
@@ -122,6 +149,12 @@ pub struct AgentFile {
     pub size: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scanned: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<FileVersionState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<AgentFileLink>,
     pub created_at: i64,
@@ -198,6 +231,9 @@ impl AgentFile {
             .text(None)
             .size(None)
             .scanned(None)
+            .version(None)
+            .hash(None)
+            .state(None)
             .link(Some(link))
             .created_at(wire_time(model.created_at))
             .completed_at(wire_time(
@@ -241,10 +277,17 @@ impl AgentFile {
             .text(stored.text.clone())
             .size(Some(size))
             .scanned(stored.scanned)
+            .version(stored.version_number.map(|number| number as u64))
+            .hash(stored.content_hash.clone())
+            .state(
+                stored
+                    .state
+                    .as_deref()
+                    .map(FileVersionState::from_db)
+                    .transpose()?,
+            )
             .link(None)
-            .created_at(wire_time(stored.created_at.ok_or_else(|| {
-                DbErr::Type("Missing version creation time".into())
-            })?))
+            .created_at(completed_at)
             .completed_at(completed_at)
             .build())
     }
@@ -432,12 +475,7 @@ async fn tombstone_deleted_deliverable(
     crate::repository::TaskResultDeliverableRepository::builder()
         .connection(tx)
         .build()
-        .tombstone_for_files(
-            from_ref(&file.id),
-            &tombstone,
-            &file_display_name(file),
-            deleted_deliverable_role(file)?,
-        )
+        .tombstone_for_files(from_ref(&file.id), &tombstone, &file_display_name(file))
         .await?;
     Ok(())
 }
@@ -461,22 +499,6 @@ async fn delete_file_comments(
         .build()
         .delete_record(key)
         .await
-}
-
-pub(super) fn deleted_deliverable_role(
-    model: &agent_file::Model,
-) -> Result<&'static str, AgentFileError> {
-    if model.link_address.is_some() {
-        return Ok("link");
-    }
-    match model.role.as_deref() {
-        Some("requested") | None => Ok("requested"),
-        Some("supporting") => Ok("supporting"),
-        other => Err(AgentFileError::Internal(anyhow::anyhow!(
-            "Unexpected deliverable role on deleted file {}: {other:?}",
-            model.id,
-        ))),
-    }
 }
 
 pub(super) async fn record_file_work(
@@ -510,7 +532,7 @@ pub(super) async fn insert_registration(
     .await?;
     super::task_leases::renew(write, caller, &mut task).await?;
     let transaction = write.transaction();
-    let file = create_file_parent(transaction, &task, input.file_name.into()).await?;
+    let file = open_store_admission(transaction, &task, input.file_name.into()).await?;
     let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::File, file.number);
     let summary = clean_file_summary(input.summary, &key, &mut sanitizer)?;
@@ -525,7 +547,7 @@ pub(super) async fn insert_registration(
     store.summary = Set(Some(summary));
     store.role = Set(Some(input.role.as_str().to_owned()));
     store.text = Set(text);
-    store.created_at = Set(Some(file.created_at));
+    store.created_at = Set(Some(stored_time(now_millis()?)?));
     store.scanned = Set(Some(false));
     let store = AgentFileVersionRepository::builder()
         .connection(transaction)
@@ -538,6 +560,20 @@ pub(super) async fn insert_registration(
         vec![agent_file_refs(&file)],
     );
     Ok((file, store, task.title, sanitizer.into_removals()))
+}
+
+async fn open_store_admission(
+    transaction: &DatabaseTransaction,
+    task: &task::Model,
+    name: String,
+) -> Result<agent_file::Model, AgentFileError> {
+    let files = AgentFileRepository::builder()
+        .connection(transaction)
+        .build();
+    if let Some(file) = files.by_task_and_name(task.id, &name, true).await? {
+        return Ok(file);
+    }
+    create_file_parent(transaction, task, name).await
 }
 
 async fn create_file_parent(
@@ -633,19 +669,6 @@ pub(super) async fn path_file(
         .in_space(&space.space.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)
-}
-
-pub(super) async fn completed_file_in_space(
-    transaction: &sea_orm::DatabaseTransaction,
-    space_id: Uuid,
-    item: ItemRef<'_>,
-) -> Result<Option<agent_file::Model>, DbErr> {
-    AgentFileRepository::builder()
-        .connection(transaction)
-        .build()
-        .in_space(&space_id.to_string(), item)
-        .await
-        .map(|file| file.filter(|row| row.completed_at.is_some()))
 }
 
 fn clean_file_summary(
