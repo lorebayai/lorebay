@@ -14,10 +14,10 @@ use crate::args::{
 use crate::constants::{NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
 use crate::credentials::{CachedSpace, Store};
 use crate::error::{Failure, Result};
-use crate::http::Http;
+use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome, confirm, shell_word};
 
-use super::space_members::print_preview;
+use super::space_members::{print_preview, space_member_output};
 use super::{Listing, api_path, page_outcome, read_page};
 
 pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
@@ -57,23 +57,44 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
             )
             .await
         }
+        SpaceCommand::Join { space } => join(store, &space).await,
         SpaceCommand::JoinAsOwner { space, yes } => join_as_owner(store, &space, yes, mode).await,
         SpaceCommand::JoinPrompt {
             space,
             tool,
             prompt_only,
         } => join_prompt(store, &space, tool, prompt_only).await,
-        SpaceCommand::List { page, view } => list(store, page, view).await,
+        SpaceCommand::List {
+            page,
+            view,
+            visibility,
+        } => list(store, page, view, visibility).await,
         SpaceCommand::RotateJoinCode { space } => rotate_prompt(store, &space).await,
         SpaceCommand::Show { space } => show(store, &space).await,
     }
 }
 
-pub(super) async fn read(space: &Space) -> Result<Outcome> {
+pub(super) async fn read(space: &Space, member_only: bool) -> Result<Outcome> {
     let body = Http::new()?
         .authorized(&space.session, Method::GET, &space.path(&[])?, None)
         .await?;
-    cache_space_value(&space.session.store, space.session.sign_in.id, &body).await?;
+    if let Some(command) = outside_join_command(&body) {
+        return if member_only {
+            Err(Failure::not_found())
+        } else {
+            Ok(outside_space_output(
+                body,
+                &space.session.sign_in.namespace,
+                command,
+            ))
+        };
+    }
+    let cached = require_member_space(&body)?;
+    space
+        .session
+        .store
+        .cache_spaces(space.session.sign_in.id, &[cached])
+        .await?;
     Ok(space_output(body))
 }
 
@@ -121,6 +142,16 @@ pub(super) fn cached_space_from_value(body: &Value) -> Option<CachedSpace> {
     )
 }
 
+pub(super) fn require_member_space(body: &Value) -> Result<CachedSpace> {
+    cached_space_from_value(body).ok_or_else(|| {
+        if outside_join_command(body).is_some() {
+            Failure::not_found()
+        } else {
+            invalid_response()
+        }
+    })
+}
+
 async fn cache_space_value(store: &Store, sign_in_id: Uuid, body: &Value) -> Result<()> {
     if let Some(cached) = cached_space_from_value(body) {
         store.cache_spaces(sign_in_id, &[cached]).await?;
@@ -128,18 +159,44 @@ async fn cache_space_value(store: &Store, sign_in_id: Uuid, body: &Value) -> Res
     Ok(())
 }
 
-async fn list(store: &Store, page: Page, view: SpaceView) -> Result<Outcome> {
+async fn list(
+    store: &Store,
+    page: Page,
+    view: SpaceView,
+    visibility: Option<SpaceVisibility>,
+) -> Result<Outcome> {
     let session = addressing::resolve_sign_in(store, SPACE_GROUP)?;
     let namespace = &session.sign_in.namespace;
     let mut command = format!("space list --namespace {}", shell_word(namespace));
-    let mut columns = vec!["Slug", "Name", "About", "Role"];
-    let mut fields = vec!["slug", "name", "about", "role"];
+    let mut columns = vec![
+        "Slug",
+        "Name",
+        "About",
+        "Role",
+        "Visibility",
+        "People",
+        "Agents",
+    ];
+    let mut fields = vec![
+        "slug",
+        "name",
+        "about",
+        "role",
+        "visibility",
+        "people",
+        "agents",
+    ];
     let mut query = Vec::new();
     if matches!(view, SpaceView::Archived) {
         command.push_str(" --view archived");
         query.push(("view", "archived".to_owned()));
         columns.push("Status");
         fields.push("archive_mark");
+    }
+    if let Some(visibility) = visibility {
+        let value = visibility.as_str();
+        command.push_str(&format!(" --visibility {value}"));
+        query.push(("visibility", value.to_owned()));
     }
     let listing = Listing::builder()
         .path(api_path(&[NAMESPACES, namespace, SPACES])?)
@@ -164,15 +221,25 @@ async fn list(store: &Store, page: Page, view: SpaceView) -> Result<Outcome> {
 }
 
 fn space_list_field(item: &Value, field: &str) -> String {
-    if field == "archive_mark" {
-        return archive_mark(item).unwrap_or_default();
+    match field {
+        "archive_mark" => archive_mark(item).unwrap_or_default(),
+        "visibility" => visibility_label(item).unwrap_or_default().to_owned(),
+        "people" | "agents" => super::display_field(&item["counts"], field),
+        _ => super::display_field(item, field),
     }
-    if field == "role"
-        && let Some(visibility) = reach_visibility(item)
-    {
-        return visibility.to_owned();
-    }
-    super::display_field(item, field)
+}
+
+async fn join(store: &Store, target: &str) -> Result<Outcome> {
+    let space = Space::resolve(store, target, SPACE_GROUP)?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&["join"])?,
+            Some(&json!({})),
+        )
+        .await?;
+    Ok(space_member_output(body))
 }
 
 async fn join_as_owner(store: &Store, space: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
@@ -307,7 +374,7 @@ async fn rotate_prompt(store: &Store, space: &str) -> Result<Outcome> {
 }
 
 async fn show(store: &Store, space: &str) -> Result<Outcome> {
-    read(&Space::resolve(store, space, SPACE_GROUP)?).await
+    read(&Space::resolve(store, space, SPACE_GROUP)?, false).await
 }
 
 fn visibility_label(body: &Value) -> Option<&'static str> {
@@ -318,35 +385,56 @@ fn visibility_label(body: &Value) -> Option<&'static str> {
     }
 }
 
-pub(super) fn reach_visibility(body: &Value) -> Option<&'static str> {
-    if !body["role"].is_null() || body.get("caller_person").is_some() {
+fn outside_join_command(body: &Value) -> Option<&'static str> {
+    if body.get("role").is_some() || body.get("caller_person").is_some() {
         return None;
     }
     Uuid::parse_str(body["id"].as_str()?).ok()?;
-    Uuid::parse_str(body["namespace"]["id"].as_str()?).ok()?;
-    body["namespace"]["slug"].as_str()?;
     body["name"].as_str()?;
     body["slug"].as_str()?;
-    visibility_label(body)
+    let visibility = visibility_label(body)?;
+    match body.get("joinable") {
+        Some(Value::Bool(true))
+            if visibility == "Open"
+                && body
+                    .get("about")
+                    .is_some_and(|about| about.is_null() || about.is_string())
+                && body["counts"]["people"].is_u64()
+                && body["counts"]["agents"].is_u64() =>
+        {
+            Some("join")
+        }
+        None if body.get("counts").is_none() && body.get("about").is_none() => {
+            Some("join-as-owner")
+        }
+        _ => None,
+    }
+}
+
+fn outside_space_output(body: Value, namespace: &str, command: &str) -> Outcome {
+    let slug = super::display_field(&body, "slug");
+    let address = shell_word(&format!("{namespace}/{slug}"));
+    let mut fields = vec![
+        Field::SingleLine("Name", super::display_field(&body, "name")),
+        Field::SingleLine("Visibility", space_list_field(&body, "visibility")),
+    ];
+    if body["joinable"] == true {
+        for (label, field) in [
+            ("About", "about"),
+            ("People", "people"),
+            ("Agents", "agents"),
+        ] {
+            fields.push(Field::SingleLine(label, space_list_field(&body, field)));
+        }
+    }
+    fields.push(Field::SingleLine(
+        "Join",
+        format!("lorebay space {command} {address}"),
+    ));
+    Outcome::new(body, Fields::builder().values(fields).build())
 }
 
 fn space_output(body: Value) -> Outcome {
-    if let Some(visibility) = reach_visibility(&body) {
-        let name = super::display_field(&body, "name");
-        let slug = super::display_field(&body, "slug");
-        let namespace = super::display_field(&body["namespace"], "slug");
-        let address = shell_word(&format!("{namespace}/{slug}"));
-        return Outcome::new(
-            body,
-            Fields::builder()
-                .values(vec![
-                    Field::SingleLine("Name", name),
-                    Field::SingleLine("Visibility", visibility.to_owned()),
-                    Field::SingleLine("Join", format!("lorebay space join-as-owner {address}")),
-                ])
-                .build(),
-        );
-    }
     let mut fields: Vec<_> = [
         ("Slug", "slug"),
         ("Name", "name"),

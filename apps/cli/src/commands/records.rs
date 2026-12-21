@@ -94,6 +94,7 @@ pub(super) enum Target {
     Knowledge(String),
     Request(String),
     Space,
+    SpaceSection,
     Task(String),
     TaskFile { task: String, name: String },
 }
@@ -143,7 +144,7 @@ pub(super) async fn named(
             canonical_address(store, &link, &api)?
         }
     };
-    named_address(store, &address, &api, kind)
+    named_address(store, &address, &api, kind).await
 }
 
 // A namespace can be named `localhost`, so `namespace/space#key` is checked before host detection.
@@ -183,8 +184,12 @@ pub(super) async fn read_short(
     kind: &str,
     api: &str,
 ) -> Result<Value> {
-    refuse_versions(&short.query)?;
-    let revision = revision(&short.query)?;
+    let revision = if kind == "space" {
+        None
+    } else {
+        refuse_versions(&short.query)?;
+        revision(&short.query)?
+    };
     let session = resolve_sign_in(store, OPEN_COMMAND)?;
     if session.sign_in.bases.api != api {
         return Err(Failure::login_required());
@@ -240,7 +245,12 @@ pub(super) fn canonical_address(store: &Store, link: &Value, api: &str) -> Resul
     Ok(address)
 }
 
-fn named_address(store: &Store, address: &Address, api: &str, kind: RecordKind) -> Result<Named> {
+async fn named_address(
+    store: &Store,
+    address: &Address,
+    api: &str,
+    kind: RecordKind,
+) -> Result<Named> {
     let parts: Vec<_> = address.segments.iter().map(String::as_str).collect();
     let (namespace, slug, rest) = address_parts(&parts)?;
     let target = if kind == RecordKind::Request {
@@ -252,11 +262,19 @@ fn named_address(store: &Store, address: &Address, api: &str, kind: RecordKind) 
         target(rest)?
     };
     let revision = if matches!(target, Target::Goal(_)) {
-        version_query(&address.query)?
+        version_query(&address.query)
     } else {
-        refuse_versions(&address.query)?;
-        revision(&address.query)?.filter(|_| kind == RecordKind::Entry)
+        refuse_versions(&address.query).and_then(|()| {
+            revision(&address.query).map(|value| value.filter(|_| kind == RecordKind::Entry))
+        })
     };
+    if matches!(target, Target::GoalHistory | Target::CheckFile)
+        || (!rest.is_empty() && revision.is_err())
+    {
+        let space = link_space(store, namespace, slug, api, kind.group())?;
+        super::spaces::read(&space, true).await?;
+    }
+    let revision = revision?;
     let item = match (kind, target) {
         (RecordKind::Task, Target::Task(item))
         | (RecordKind::Request, Target::Request(item))
@@ -385,7 +403,7 @@ pub(super) fn revision(query: &[(String, String)]) -> Result<Option<i64>> {
 pub(super) fn target(rest: &[&str]) -> Result<Target> {
     Ok(match rest {
         [] => Target::Space,
-        [section] if SPACE_SECTIONS.contains(section) => Target::Space,
+        [section] if SPACE_SECTIONS.contains(section) => Target::SpaceSection,
         [GOALS, goal] | [GOALS, goal, LIVE] => Target::Goal(key_or_uuid(goal, 'G')?),
         [GOALS, goal, HISTORY] => {
             key_or_uuid(goal, 'G')?;

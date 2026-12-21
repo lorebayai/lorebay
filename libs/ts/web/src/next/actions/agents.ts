@@ -13,7 +13,7 @@ import {
 } from "../../api/agents";
 import type { Surface } from "../../api/discovery";
 import { getNamespace } from "../../api/namespaces";
-import { listSpaces } from "../../api/spaces";
+import { isMemberSpace, listSpaces } from "../../api/spaces";
 import { readTask } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
@@ -73,7 +73,7 @@ async function resolvePreviewTaskDetails(
     let pages = 0;
     do {
       const page = await call(listSpaces, { namespace, limit: 100, cursor });
-      for (const space of page.items) {
+      for (const space of page.items.filter(isMemberSpace)) {
         if (neededSpaces.has(space.id)) {
           spacesById.set(space.id, { slug: space.slug, name: space.name });
         }

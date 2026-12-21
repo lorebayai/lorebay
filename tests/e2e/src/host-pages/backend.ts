@@ -206,6 +206,16 @@ export async function startBackend(
           slug,
           name: slug === "first" ? "Customer research" : "Crew launch",
           role: "contributor",
+          visibility: "open",
+          about: null,
+          counts: {
+            people: 2,
+            agents: 0,
+            by_role: { owner: 1, contributor: 1, admin: 0, viewer: 0 },
+            tasks: 0,
+            knowledge: 0,
+            files: 0,
+          },
         })),
         next_cursor: null,
       });

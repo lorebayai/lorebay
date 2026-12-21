@@ -2,6 +2,8 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use crate::spaces::create_with_visibility;
+
 use super::super::helpers::{
     Server, TEST_PASSWORD, create_space, list, namespace_path, namespace_space_path, request,
 };
@@ -19,6 +21,13 @@ pub fn members_path() -> String {
 
 pub async fn setup() -> (Server, Value) {
     let (server, owner, _) = setup_with_space().await;
+    (server, owner)
+}
+
+pub async fn setup_private() -> (Server, Value) {
+    let server = Server::restart_with_users(TempDir::new().unwrap(), USERS).await;
+    let owner = server.tokens().await;
+    create_with_visibility(&server, &owner, "Team", "private").await;
     (server, owner)
 }
 

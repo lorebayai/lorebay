@@ -428,7 +428,6 @@ async fn assert_openapi(address: SocketAddr) {
     let response = request(address, "GET", "/openapi.json", "").await;
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     let document = body(&response);
-    assert_person_join_openapi(&document);
     for path in [
         "/v1/namespaces/{namespace}/spaces",
         "/v1/me/username/accept",
@@ -526,32 +525,6 @@ async fn assert_openapi(address: SocketAddr) {
         );
     }
     assert_spaces_openapi(&body(&public_response));
-}
-
-fn assert_person_join_openapi(document: &Value) {
-    let path = "/v1/namespaces/{namespace}/spaces/{space}/join";
-    let join = &document["paths"][path]["post"];
-    assert_eq!(join["operationId"], "join_space");
-    let schemas = &document["components"]["schemas"];
-    for (schema, person, agent) in [
-        ("JoinBody", "PersonJoinRequest", "JoinRequest"),
-        ("JoinedSpace", "PersonJoinResponse", "JoinResponse"),
-    ] {
-        let alternatives = schemas[schema]["oneOf"].as_array().unwrap();
-        assert_eq!(alternatives.len(), 2);
-        for variant in [person, agent] {
-            assert!(
-                alternatives.contains(&json!({"$ref":format!("#/components/schemas/{variant}")}))
-            );
-        }
-    }
-    assert_eq!(join["responses"]["404"]["description"], "not_found.generic");
-    assert!(
-        join["responses"]["409"]["description"]
-            .as_str()
-            .unwrap()
-            .contains("space.archived")
-    );
 }
 
 fn assert_goal_write_openapi(document: &Value) {

@@ -1,21 +1,44 @@
 import { z } from "zod";
 
 import { endpoint, type Endpoint } from "./endpoint";
+import { spaceRole } from "./space-members";
 
-const role = z.enum(["owner", "admin", "contributor", "viewer"]);
-const spaceCounts = z.object({
+const visibility = z.enum(["open", "private"]);
+const discoveryCounts = z.strictObject({
   people: z.number().int().nonnegative(),
   agents: z.number().int().nonnegative(),
-  knowledge: z.number().int().nonnegative(),
 });
-const listedSpace = z.object({
+const memberCounts = z.object({
+  ...discoveryCounts.shape,
+  by_role: z.object({
+    owner: z.number().int().nonnegative(),
+    admin: z.number().int().nonnegative(),
+    contributor: z.number().int().nonnegative(),
+    viewer: z.number().int().nonnegative(),
+  }),
+  tasks: z.number().int().nonnegative(),
+  knowledge: z.number().int().nonnegative(),
+  files: z.number().int().nonnegative(),
+});
+export const foundSpace = z.strictObject({
   id: z.string(),
   slug: z.string(),
   name: z.string(),
-  role: role.nullish(),
-  visibility: z.enum(["open", "private"]).nullish(),
-  about: z.string().nullish(),
-  counts: spaceCounts.nullish(),
+  visibility,
+});
+export const openSpace = foundSpace.extend({
+  visibility: z.literal("open"),
+  about: z.string().nullable(),
+  counts: discoveryCounts,
+});
+export const memberSpace = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  role: spaceRole,
+  visibility: visibility.nullable(),
+  about: z.string().nullable(),
+  counts: memberCounts,
 });
 
 export const listSpaces = {
@@ -26,17 +49,11 @@ export const listSpaces = {
     limit: z.number().int().min(1).max(100).optional(),
     cursor: z.string().optional(),
     view: z.literal("archived").optional(),
+    q: z.string().optional(),
+    visibility: visibility.optional(),
   }),
   answer: z.object({
-    items: z
-      .array(listedSpace)
-      .transform((items) =>
-        items.flatMap(({ id, slug, name, role, about, counts, visibility }) =>
-          role == null
-            ? []
-            : [{ id, slug, name, role, about, counts, visibility }],
-        ),
-      ),
+    items: z.array(z.union([memberSpace, openSpace, foundSpace])),
     next_cursor: z.string().nullable(),
   }),
   surface: "web_api",
@@ -44,6 +61,11 @@ export const listSpaces = {
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export type ListedSpace = z.output<typeof listSpaces.answer>["items"][number];
+export type MemberSpace = z.output<typeof memberSpace>;
+
+export function isMemberSpace(space: ListedSpace): space is MemberSpace {
+  return "role" in space;
+}
 
 export const createSpace = endpoint({
   method: "POST",

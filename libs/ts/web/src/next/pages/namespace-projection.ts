@@ -1,6 +1,6 @@
 import type { DirectorySpace } from "@lorebay/ui/space-card";
 
-import type { ListedSpace } from "../../api/spaces";
+import type { MemberSpace } from "../../api/spaces";
 import { pageNumber, type Search, words } from "./query-values";
 
 export interface NamespaceQuery {
@@ -30,7 +30,7 @@ export function namespaceSearch({
 }
 
 export function directorySpace(
-  space: ListedSpace,
+  space: MemberSpace,
   waiting: number,
   href: string,
 ): DirectorySpace {
@@ -43,9 +43,9 @@ export function directorySpace(
     about: space.about ?? undefined,
     visibility: space.visibility === "private" ? "Private" : "Open",
     joined: true,
-    people: space.counts?.people,
-    agents: space.counts?.agents,
-    entries: space.counts?.knowledge,
+    people: space.counts.people,
+    agents: space.counts.agents,
+    entries: space.counts.knowledge,
     goals: [],
     waiting,
     changed: false,

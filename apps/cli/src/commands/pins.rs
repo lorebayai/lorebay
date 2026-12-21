@@ -118,7 +118,11 @@ async fn add(input: &PinInput, mode: OutputMode) -> Result<Outcome> {
             address_path(space, FILES, &format!("{task}/{name}"))?
         }
         Record::Address(
-            Target::Space | Target::Goal(_) | Target::GoalHistory | Target::CheckFile,
+            Target::Space
+            | Target::SpaceSection
+            | Target::Goal(_)
+            | Target::GoalHistory
+            | Target::CheckFile,
         ) => return Err(wrong_kind()),
     };
     let body = Http::new()?

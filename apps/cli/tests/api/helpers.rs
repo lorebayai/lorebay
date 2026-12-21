@@ -432,6 +432,7 @@ impl Server {
             )
             .await;
         let mut spaces = spaces["items"].as_array().unwrap().clone();
+        spaces.retain(|space| space["role"].is_string());
         if spaces.is_empty() {
             spaces.push(
                 self.internal_json(

@@ -262,7 +262,7 @@ async fn create_space_fails_when_name_is_empty() {
 }
 
 #[tokio::test]
-async fn list_spaces_returns_only_spaces_caller_is_in() {
+async fn list_spaces_pages_members_by_name_without_private_outsiders() {
     let path = namespace_path("/spaces");
     let server = two_people().await;
     let alice = server.tokens().await;
@@ -271,7 +271,7 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
         list_page(&server, &alice, &path, &[]).await,
         json!({"items": [], "next_cursor": null})
     );
-    create_space(&server, &bob, "Bob only").await;
+    create_with_visibility(&server, &bob, "Bob only", "private").await;
     let (mut expected, filtered_expected) = seed_alice_spaces(&server, &alice).await;
     let agent = server.authorize_agent("Research agent").await;
     for space in &mut expected {
@@ -335,7 +335,7 @@ async fn seed_alice_spaces(server: &Server, alice: &Value) -> (Vec<Value>, Vec<V
 }
 
 async fn assert_bob_and_limits(server: &Server, path: &str, alice: &Value, bob: &Value) {
-    let bob_spaces = list_page(server, bob, path, &[]).await;
+    let bob_spaces = list_page(server, bob, path, &[("visibility", "private")]).await;
     assert_eq!(bob_spaces["items"].as_array().unwrap().len(), 1);
     assert_eq!(bob_spaces["items"][0]["slug"], "bob-only");
     assert_eq!(bob_spaces["items"][0]["caller_person"], "bob");
@@ -707,6 +707,230 @@ fn link_token(space: &Value) -> &str {
         .rsplit_once("/s/")
         .unwrap()
         .1
+}
+
+#[tokio::test]
+async fn outsider_lists_and_reads_an_open_space_by_its_summary_and_counts() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let bob = login(&server, "bob").await;
+    let member = create_space(&server, &bob, "Zulu directory").await;
+    let mut open = Vec::new();
+    for slug in ["first-directory", "second-directory"] {
+        open.push(create_space_with_slug(&server, &alice, "Alpha directory", slug).await);
+    }
+    let held = create_space(&server, &alice, "Held directory").await;
+    let archived = create_space(&server, &alice, "Archived directory").await;
+    create_with_visibility(&server, &alice, "Private directory", "private").await;
+    let archive = format!("{}/archive", namespace_space_path("archived-directory"));
+    let result = request(
+        &server,
+        &alice,
+        Method::POST,
+        &archive,
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(result.status(), StatusCode::OK);
+    server
+        .set_test_space_hold(
+            held["namespace"]["id"].as_str().unwrap(),
+            Some(Uuid::parse_str(held["id"].as_str().unwrap()).unwrap()),
+            Some(("review_required", "Directory review in progress.")),
+        )
+        .await
+        .unwrap();
+
+    open.sort_by_key(|row| row["id"].as_str().unwrap().to_owned());
+    assert_directory_pages(&server, (&bob, &alice), &member, &open).await;
+    assert_directory_reads(&server, &bob, &open[0], [&held, &archived]).await;
+    let agent = api_helpers::authorize_for(&server, &bob, "Directory reader").await;
+    let items = list_page(
+        &server,
+        &agent,
+        &namespace_path("/spaces"),
+        &[("visibility", "open")],
+    )
+    .await;
+    assert_eq!(items["items"].as_array().unwrap().len(), 1);
+    assert_eq!(items["items"][0]["id"], member["id"]);
+    assert_eq!(items["items"][0]["role"], "contributor");
+    let path = namespace_space_path(open[0]["slug"].as_str().unwrap());
+    assert_problem(
+        request(&server, &agent, Method::GET, &path, Value::Null).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    api_helpers::grant_reach(&server, &alice, "bob").await;
+    for blocked in [&held, &archived] {
+        let destination = read(&server, &bob, blocked["slug"].as_str().unwrap()).await;
+        assert_eq!(destination, outside_identity(blocked));
+        assert_eq!(
+            directory_link(&server, &bob, blocked).await["space"],
+            destination
+        );
+    }
+    server.stop().await;
+}
+
+fn outside_identity(space: &Value) -> Value {
+    json!({"id":space["id"], "slug":space["slug"], "name":space["name"], "visibility":space["visibility"]})
+}
+
+fn open_summary(space: &Value) -> Value {
+    let mut expected = outside_identity(space);
+    expected["about"] = Value::Null;
+    expected["counts"] = json!({"people":1,"agents":0});
+    expected
+}
+
+async fn directory_link(server: &Server, person: &Value, space: &Value) -> Value {
+    let path = namespace_path(&format!("/links/{}", link_token(space)));
+    list_page(server, person, &path, &[]).await
+}
+
+async fn assert_directory_pages(
+    server: &Server,
+    (bob, alice): (&Value, &Value),
+    member: &Value,
+    open: &[Value],
+) {
+    let spaces = namespace_path("/spaces");
+    let filters = [("visibility", "open"), ("q", "directory")];
+    let expected = json!([member, &open_summary(&open[0]), &open_summary(&open[1])]);
+    assert_eq!(
+        list_page(server, bob, &spaces, &filters).await,
+        json!({"items":expected, "next_cursor":null})
+    );
+    let first = list_page(
+        server,
+        bob,
+        &spaces,
+        &[filters[0], filters[1], ("limit", "1")],
+    )
+    .await;
+    assert_eq!(first["items"], json!([member]));
+    let boundary = first["next_cursor"].as_str().unwrap();
+    let second = list_page(
+        server,
+        bob,
+        &spaces,
+        &[
+            filters[0],
+            ("q", " DIRECTORY "),
+            ("cursor", boundary),
+            ("limit", "1"),
+        ],
+    )
+    .await;
+    assert_eq!(second["items"], json!([open_summary(&open[0])]));
+    let next = second["next_cursor"].as_str().unwrap();
+    let third = list_page(
+        server,
+        bob,
+        &spaces,
+        &[filters[0], filters[1], ("cursor", next), ("limit", "1")],
+    )
+    .await;
+    assert_eq!(
+        third,
+        json!({"items":[open_summary(&open[1])], "next_cursor":null})
+    );
+    assert_directory_cursor_refusals(server, (bob, alice), &spaces, boundary).await;
+}
+
+async fn assert_directory_cursor_refusals(
+    server: &Server,
+    (bob, alice): (&Value, &Value),
+    spaces: &str,
+    boundary: &str,
+) {
+    let open = ("visibility", "open");
+    for (caller, filter, q, cursor) in [
+        (bob, ("visibility", "private"), "directory", boundary),
+        (bob, ("view", "archived"), "directory", boundary),
+        (bob, open, "other", boundary),
+        (bob, open, "directory", "bad-cursor"),
+        (alice, open, "directory", boundary),
+    ] {
+        let response = list_response(
+            spaces,
+            server,
+            caller,
+            &[filter, ("q", q), ("cursor", cursor)],
+        )
+        .await;
+        assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    assert_eq!(
+        list_page(server, bob, spaces, &[("view", "archived"), open]).await,
+        json!({"items":[], "next_cursor":null})
+    );
+}
+
+async fn assert_directory_reads(server: &Server, bob: &Value, open: &Value, blocked: [&Value; 2]) {
+    let mut expected = open_summary(open);
+    expected["joinable"] = json!(true);
+    let slug = open["slug"].as_str().unwrap();
+    assert_eq!(read(server, bob, slug).await, expected);
+    let link = directory_link(server, bob, open).await;
+    assert_eq!(link["space"], outside_identity(open));
+    assert_eq!(link["namespace"], open["namespace"]);
+    let child = format!("{}/members", namespace_space_path(slug));
+    let missing = request(
+        server,
+        bob,
+        Method::GET,
+        &namespace_space_path("missing"),
+        Value::Null,
+    )
+    .await;
+    let missing = assert_problem(missing, StatusCode::NOT_FOUND, "not_found.generic").await;
+    for target in [child, namespace_path("/links/zzzzzzzz")] {
+        assert_eq!(
+            assert_problem(
+                request(server, bob, Method::GET, &target, Value::Null).await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic"
+            )
+            .await,
+            missing
+        );
+    }
+    for (space, code) in blocked.into_iter().zip(["space.held", "space.archived"]) {
+        let target = namespace_space_path(space["slug"].as_str().unwrap());
+        let link = namespace_path(&format!("/links/{}", link_token(space)));
+        for path in [&target, &link] {
+            assert_eq!(
+                assert_problem(
+                    request(server, bob, Method::GET, path, Value::Null).await,
+                    StatusCode::NOT_FOUND,
+                    "not_found.generic"
+                )
+                .await,
+                missing
+            );
+        }
+        let joined = request(
+            server,
+            bob,
+            Method::POST,
+            &format!("{target}/join"),
+            json!({}),
+        )
+        .await;
+        let problem = assert_problem(joined, StatusCode::CONFLICT, code).await;
+        assert_eq!(problem["exit_code"], 1);
+        if code == "space.held" {
+            assert_eq!(problem["detail"], "Directory review in progress.");
+        }
+    }
 }
 
 async fn assert_space_link(server: &Server, person: &Value, space: &Value, slug: &str) {

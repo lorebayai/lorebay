@@ -524,6 +524,7 @@ pub async fn join_authorized_agent(server: &Server, person: &Value, tokens: &Val
     )
     .await;
     let mut spaces = spaces["items"].as_array().unwrap().clone();
+    spaces.retain(|space| space["role"].is_string());
     if spaces.is_empty() {
         let owner = decode_claims(person["access_token"].as_str().unwrap())["sub"]
             .as_str()

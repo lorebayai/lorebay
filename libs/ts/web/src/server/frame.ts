@@ -6,7 +6,7 @@ import { modeRedirect } from "../routes/page-navigation";
 import { cache } from "react";
 
 import { getAppearance, getProfile } from "../api/accounts";
-import { listSpaces, type ListedSpace } from "../api/spaces";
+import { isMemberSpace, listSpaces, type ListedSpace } from "../api/spaces";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
@@ -53,7 +53,7 @@ function initials(name: string, limit: number): string {
     .toUpperCase();
 }
 
-export const readAllSpaces = cache(
+export const readSpaceDirectory = cache(
   async (namespace: string, view?: "archived"): Promise<ListedSpace[]> => {
     const spaces: ListedSpace[] = [];
     let cursor: string | undefined;
@@ -69,6 +69,11 @@ export const readAllSpaces = cache(
     } while (cursor !== undefined);
     return spaces;
   },
+);
+
+export const readAllSpaces = cache(
+  async (namespace: string, view?: "archived") =>
+    (await readSpaceDirectory(namespace, view)).filter(isMemberSpace),
 );
 
 export const readProfile = cache(() => call(getProfile, {}));

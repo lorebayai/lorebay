@@ -27,9 +27,10 @@ pub async fn caller_token(
     let spaces = read(server, &path, &person.browser).await?;
     let space = if let Some(space) = spaces["items"].as_array().and_then(|items| {
         items.iter().find(|space| {
-            !space["name"]
-                .as_str()
-                .is_some_and(|name| name.starts_with("Frozen "))
+            space["role"].is_string()
+                && !space["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("Frozen "))
         })
     }) {
         space.clone()

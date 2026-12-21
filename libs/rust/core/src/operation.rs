@@ -1304,6 +1304,8 @@ pub struct MembershipPage<'a> {
     pub q: Option<&'a TaskKeyword>,
     #[builder(default = SpaceView::Active)]
     pub view: SpaceView,
+    #[builder(default = None)]
+    pub visibility: Option<crate::SpaceVisibility>,
 }
 
 pub struct Write<'a> {

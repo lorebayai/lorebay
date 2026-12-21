@@ -1640,9 +1640,11 @@ async fn restore_explicit_history(
     assert_eq!(restored.removed_at, None);
     assert!(!restored.left);
     let spaces = list_spaces(state, &fixture.person, page(), None).await?;
-    assert!(spaces.items.iter().all(|space| space.slug != "late"));
     assert!(
-        spaces.items.is_empty(),
+        spaces
+            .items
+            .iter()
+            .all(|space| !matches!(space, lorebay_core::ListedSpace::Member(_))),
         "returning does not restore old memberships"
     );
     Ok(())
@@ -1790,10 +1792,13 @@ async fn assert_person_membership(
     transaction.commit().await?;
     let page = lorebay_core::list_spaces(state, &caller, super::helpers::page(), None).await?;
     assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].slug, super::helpers::SPACE);
-    assert_eq!(page.items[0].namespace.id, TENANT_ID);
-    assert_eq!(page.items[0].namespace.slug, "team");
-    assert_eq!(page.items[0].role, lorebay_core::SpaceRole::Contributor);
+    let lorebay_core::ListedSpace::Member(space) = &page.items[0] else {
+        anyhow::bail!("expected a membership");
+    };
+    assert_eq!(space.slug, super::helpers::SPACE);
+    assert_eq!(space.namespace.id, TENANT_ID);
+    assert_eq!(space.namespace.slug, "team");
+    assert_eq!(space.role, lorebay_core::SpaceRole::Contributor);
     Ok(())
 }
 
@@ -2619,7 +2624,8 @@ async fn assert_restored_person_has_no_membership(
         list_spaces(&fixture.state, &caller, page(), None)
             .await?
             .items
-            .is_empty()
+            .iter()
+            .all(|space| !matches!(space, lorebay_core::ListedSpace::Member(_)))
     );
     let error = read_space(&fixture.state, &caller, SPACE)
         .await
@@ -2988,7 +2994,12 @@ async fn check_archived_listing(fixture: &Fixture) -> anyhow::Result<()> {
     let after = PageOptions::new(Some(1), first.next_cursor)?;
     let next = list_spaces_in(state, caller, after.clone(), None, SpaceView::Archived).await?;
     assert_eq!(next.items.len(), 1);
-    assert_ne!(first.items[0].id, next.items[0].id);
+    let (lorebay_core::ListedSpace::Member(first), lorebay_core::ListedSpace::Member(next)) =
+        (&first.items[0], &next.items[0])
+    else {
+        anyhow::bail!("expected two archived memberships");
+    };
+    assert_ne!(first.id, next.id);
     assert_eq!(
         list_spaces(state, caller, after, None)
             .await

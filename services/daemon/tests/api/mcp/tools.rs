@@ -1,6 +1,7 @@
 use crate::helpers::Server;
 use reqwest::{Method, StatusCode, header};
 use serde_json::{Value, json};
+use url::form_urlencoded;
 
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
@@ -71,10 +72,10 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     join_agent_in_space(&server, &person, &agent, "second", "Research agent").await;
     join_agent_in_space(&server, &person, &agent, "third", "Research agent").await;
     let mut rows = Vec::new();
-    let mut arguments = json!({"limit":1});
+    let mut arguments = json!({"limit":1, "visibility":"open"});
     loop {
         let page = call(&server, &agent, "list_spaces", arguments.clone()).await;
-        let mut query = vec![("limit", "1")];
+        let mut query = vec![("limit", "1"), ("visibility", "open")];
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
@@ -1495,11 +1496,46 @@ async fn personal_namespace_space_refuses_a_visibility() {
         Some(&Value::Null)
     );
     assert_personal_visibility(&server, bearer).await;
+    assert_personal_space_filters(&server, &alice, &agent, &mcp).await;
     assert_eq!(
         personal_space_count(&server, bearer).await,
         before_count + 2
     );
     server.stop().await;
+}
+
+async fn assert_personal_space_filters(server: &Server, person: &Value, agent: &Value, mcp: &str) {
+    let path = format!("/v1/namespaces/{TEST_USERNAME}/spaces");
+    for (visibility, expected) in [(None, vec!["Personal ok"]), (Some("open"), vec![])] {
+        let mut query = vec![("q", "Personal ok")];
+        let mut args = json!({"q":"Personal ok"});
+        if let Some(visibility) = visibility {
+            query.push(("visibility", visibility));
+            args["visibility"] = json!(visibility);
+        }
+        let query = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(query)
+            .finish();
+        let web = server
+            .internal(Method::GET, &format!("{path}?{query}"), "127.0.0.1")
+            .bearer_auth(person["access_token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(web.status(), StatusCode::OK);
+        let web = web.json::<Value>().await.unwrap();
+        let mcp = invoke_at((server, mcp), agent, "list_spaces", args, NEWEST_VERSION).await;
+        assert_eq!(mcp["isError"], false, "{mcp}");
+        for page in [web, mcp["structuredContent"].clone()] {
+            let names: Vec<_> = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|row| row["name"].as_str())
+                .collect();
+            assert_eq!(names, expected);
+        }
+    }
 }
 
 async fn assert_agent_refuses_personal_visibility(server: &Server, agent: &Value, mcp: &str) {

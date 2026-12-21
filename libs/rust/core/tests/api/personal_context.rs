@@ -1120,7 +1120,9 @@ async fn assert_viewer_agent_and_privacy(fix: &Fixture, h: &Harness) {
     assert_eq!(pc.get(p).await.proposals.unwrap().len(), 1);
     let sp = list_spaces(s, p, page(), None).await.unwrap();
     let f = KnowledgeFilters::new(None, None).unwrap();
-    assert_eq!(sp.items[0].counts.knowledge, 0);
+    assert!(
+        matches!(&sp.items[0], lorebay_core::ListedSpace::Member(space) if space.counts.knowledge == 0)
+    );
     let kn = list_knowledge(s, p, SPACE, page(), f).await.unwrap();
     assert!(kn.items.is_empty());
     let p5 = read_space_knowledge_part5(s, p, SPACE).await.unwrap();
@@ -1274,12 +1276,10 @@ async fn write_once_replay_journals_missed_personal_context_erasure() {
 async fn replay_journals_missed_erasure(fixture: &Fixture) {
     fixture.space().await;
     let h = Harness::from(fixture, false);
-    let space_id = list_spaces(&h.state, &h.agent, page(), None)
+    let space_id = lorebay_core::read_space(&h.state, &h.agent, SPACE)
         .await
         .unwrap()
-        .items[0]
-        .id
-        .clone();
+        .id;
     let blobs = Arc::new(JournalingBlobStore::default());
     let sink = fixture.personal_context_erasure.clone();
     sink.attach_journal(fixture.runtime.clone(), blobs.clone());

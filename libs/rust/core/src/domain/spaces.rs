@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
-use lorebay_types::{CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, sha256_hex};
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -44,6 +44,9 @@ use crate::{
     MembershipPosition, OperationHandle, SpaceRoleCap, TenantKind, Write, WriteOperation,
     WriteSubject, lock_tenant_for_space_state, read_memberships, space_of_target,
 };
+
+mod discovery;
+pub use discovery::*;
 
 pub const SPACE_NAME_MAX_CHARS: usize = 100;
 pub const SPACE_ABOUT_MAX_CHARS: usize = 120;
@@ -317,44 +320,6 @@ pub struct Space {
     pub held: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(untagged)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "hosts construct and match the full Space record by value"
-)]
-pub enum ListedSpace {
-    Found(FoundSpace),
-    Member(Space),
-}
-
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct FoundSpace {
-    pub id: String,
-    pub slug: String,
-    pub namespace: SpaceNamespace,
-    pub name: String,
-    pub visibility: &'static str,
-}
-
-impl FoundSpace {
-    fn new(
-        (id, name, slug, visibility): (Uuid, String, String, Option<String>),
-        namespace: SpaceNamespace,
-    ) -> Result<Self, SpaceError> {
-        let visibility =
-            stored_visibility(visibility.as_deref())?.ok_or(SpaceAccessError::NotFound)?;
-        Ok(Self {
-            id: id.to_string(),
-            slug,
-            namespace,
-            name,
-            visibility: visibility.as_str(),
-        })
-    }
-}
-
 pub(crate) async fn build_space(
     transaction: &DatabaseTransaction,
     settings: &LibrarySettings,
@@ -451,7 +416,7 @@ pub(crate) fn stored_joining_role(value: &str) -> Result<SpaceRole, DbErr> {
     SpaceRole::try_from(value).map_err(|error| DbErr::Type(error.to_string()))
 }
 
-async fn space_namespace(
+pub(super) async fn space_namespace(
     transaction: &DatabaseTransaction,
     tenant_id: &str,
 ) -> Result<SpaceNamespace, SpaceError> {
@@ -714,141 +679,6 @@ pub(crate) async fn create_begun_space(
     ))
 }
 
-pub async fn list_spaces(
-    state: &LibraryState,
-    caller: &Caller,
-    options: PageOptions,
-    q: Option<&TaskKeyword>,
-) -> Result<Page<Space>, SpaceError> {
-    list_spaces_in(state, caller, options, q, SpaceView::Active).await
-}
-
-pub async fn list_spaces_in(
-    state: &LibraryState,
-    caller: &Caller,
-    options: PageOptions,
-    q: Option<&TaskKeyword>,
-    view: SpaceView,
-) -> Result<Page<Space>, SpaceError> {
-    space_page(state, caller, options, q, (view, "list_spaces")).await
-}
-
-/// Lists memberships first, then private space identities for a person with reach.
-pub async fn list_spaces_with_reach(
-    state: &LibraryState,
-    caller: &Caller,
-    options: PageOptions,
-    q: Option<&TaskKeyword>,
-) -> Result<Page<ListedSpace>, SpaceError> {
-    options.validate()?;
-    let hash = space_cursor_scope(caller, q, SpaceView::Active)?;
-    let member_binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
-    let found_binding = cursor_binding(format!("spaces-reach:{hash}"), CURSOR_VERSION, caller);
-    let found_position = options
-        .cursor
-        .as_deref()
-        .and_then(|cursor| decode_keyset_cursor(&found_binding, cursor).ok());
-    state
-        .run_read(caller, "list_spaces", CallTarget::None, async |handle| {
-            let limit = options.page_size;
-            let (mut items, next_cursor) = if found_position.is_some() {
-                handle.check_live_tenant(&caller.tenant_id).await?;
-                (Vec::new(), None)
-            } else {
-                let position = space_position(&member_binding, &options)?;
-                let page = space_page_in(
-                    state,
-                    handle,
-                    caller,
-                    (options, q, SpaceView::Active, "list_spaces"),
-                    (&member_binding, position),
-                )
-                .await?;
-                (
-                    page.items.into_iter().map(ListedSpace::Member).collect(),
-                    page.next_cursor,
-                )
-            };
-            if next_cursor.is_some() {
-                return Ok(Page { items, next_cursor });
-            }
-            if !has_reach(handle.transaction(), caller).await? {
-                if found_position.is_some() {
-                    return Err(SpaceError::InvalidCursor);
-                }
-                return Ok(Page { items, next_cursor });
-            }
-            let remaining = limit - items.len() as u64;
-            let found = found_space_page(
-                handle,
-                caller,
-                remaining,
-                q,
-                (&found_binding, found_position),
-            )
-            .await?;
-            items.extend(found.items);
-            Ok(Page {
-                items,
-                next_cursor: found.next_cursor,
-            })
-        })
-        .await
-}
-
-async fn found_space_page(
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-    limit: u64,
-    q: Option<&TaskKeyword>,
-    (binding, position): (&CursorBinding, Option<KeysetPosition>),
-) -> Result<Page<ListedSpace>, SpaceError> {
-    let after = match position {
-        None => None,
-        Some(position) => match position.sort_key {
-            SortKey::Integer(0) if position.id.is_nil() => None,
-            SortKey::Text(name) if validate_chars("name", &name, SPACE_NAME_MAX_CHARS).is_ok() => {
-                Some((name, position.id.to_string()))
-            }
-            _ => return Err(SpaceError::InvalidCursor),
-        },
-    };
-    let person = require_stored_id(caller.person_id())?;
-    let mut found = SpaceRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .outside_page(
-            (&caller.tenant_id, person),
-            after.as_ref().map(|(name, id)| MembershipPosition {
-                space_name: name,
-                space_id: id,
-            }),
-            limit + 1,
-            q,
-        )
-        .await?;
-    let has_more = found.len() as u64 > limit;
-    found.truncate(limit as usize);
-    let next_cursor = has_more.then(|| {
-        let (key, id) = found.last().map_or_else(
-            || (SortKey::Integer(0), Uuid::nil()),
-            |(id, name, _, _)| (SortKey::Text(name.clone()), *id),
-        );
-        encode_keyset(binding, key, id)
-    });
-    let mut items = Vec::new();
-    if !found.is_empty() {
-        let namespace = space_namespace(handle.transaction(), &caller.tenant_id).await?;
-        for space in found {
-            items.push(ListedSpace::Found(FoundSpace::new(
-                space,
-                namespace.clone(),
-            )?));
-        }
-    }
-    Ok(Page { items, next_cursor })
-}
-
 /// Reads spaces while composing the agent's allowed session-start response.
 pub async fn read_agent_session_start_spaces(
     state: &LibraryState,
@@ -884,14 +714,19 @@ pub(super) async fn read_agent_session_start_spaces_in(
         .allow_call(handle.transaction(), &call)
         .await?
         .map_err(SpaceError::from)?;
-    let hash = space_cursor_scope(caller, None, SpaceView::Active)?;
+    let hash = space_cursor_scope(caller, None, SpaceView::Active, None)?;
     let binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let position = space_position(&binding, &options)?;
     space_page_in(
         state,
         handle,
         caller,
-        (options, None, SpaceView::Active, SESSION_START_OPERATION),
+        (
+            options,
+            (None, None),
+            SpaceView::Active,
+            SESSION_START_OPERATION,
+        ),
         (&binding, position),
     )
     .await
@@ -905,7 +740,7 @@ async fn space_page(
     (view, operation): (SpaceView, &'static str),
 ) -> Result<Page<Space>, SpaceError> {
     options.validate()?;
-    let hash = space_cursor_scope(caller, q, view)?;
+    let hash = space_cursor_scope(caller, q, view, None)?;
     let binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let position = space_position(&binding, &options)?;
     state
@@ -914,7 +749,7 @@ async fn space_page(
                 state,
                 handle,
                 caller,
-                (options, q, view, operation),
+                (options, (q, None), view, operation),
                 (&binding, position),
             )
             .await
@@ -926,7 +761,12 @@ async fn space_page_in(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    (options, q, view, operation): (PageOptions, Option<&TaskKeyword>, SpaceView, &'static str),
+    (options, (q, visibility), view, operation): (
+        PageOptions,
+        SpaceFilters<'_>,
+        SpaceView,
+        &'static str,
+    ),
     (binding, position): (&CursorBinding, Option<(String, String)>),
 ) -> Result<Page<Space>, SpaceError> {
     handle.check_live_tenant(&caller.tenant_id).await?;
@@ -943,6 +783,7 @@ async fn space_page_in(
         limit: options.page_size + 1,
         q,
         view,
+        visibility,
     };
     let (spaces, has_more) = if operation == SESSION_START_OPERATION {
         session_space_page(state, handle, caller, request).await?
@@ -1079,39 +920,6 @@ pub async fn read_space(
                     caller_person,
                 )
                 .await
-            },
-        )
-        .await
-}
-
-/// Reads a membership record, or only the space's identity for a person with reach outside it.
-pub async fn get_space_with_reach(
-    state: &LibraryState,
-    caller: &Caller,
-    slug: &str,
-) -> Result<ListedSpace, SpaceError> {
-    match read_space(state, caller, slug).await {
-        Ok(space) => return Ok(ListedSpace::Member(space)),
-        Err(SpaceError::Access(SpaceAccessError::NotFound)) if !caller.is_agent() => {}
-        Err(error) => return Err(error),
-    }
-    state
-        .run_read(
-            caller,
-            "get_space",
-            CallTarget::Space(slug),
-            async |handle| {
-                handle.check_live_tenant(&caller.tenant_id).await?;
-                let transaction = handle.transaction();
-                if !has_reach(transaction, caller).await? {
-                    return Err(SpaceAccessError::NotFound.into());
-                }
-                let (space, slug) = tenant_space(transaction, caller, slug).await?;
-                let namespace = space_namespace(transaction, &caller.tenant_id).await?;
-                Ok(ListedSpace::Found(FoundSpace::new(
-                    (space.id, space.name, slug, space.visibility),
-                    namespace,
-                )?))
             },
         )
         .await
@@ -1523,7 +1331,7 @@ async fn lock_space(
     })
 }
 
-const CURSOR_VERSION: u16 = 3;
+const CURSOR_VERSION: u16 = 4;
 const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
 pub(super) async fn person_for(
@@ -1647,12 +1455,22 @@ async fn membership_spaces(
         .collect())
 }
 
+type SpaceFilters<'a> = (Option<&'a TaskKeyword>, Option<SpaceVisibility>);
+
 fn space_cursor_scope(
     caller: &Caller,
     q: Option<&TaskKeyword>,
     view: SpaceView,
+    visibility: Option<SpaceVisibility>,
 ) -> Result<String, SpaceError> {
-    let scope = serde_json::to_string(&(&caller.tenant_id, q.map(TaskKeyword::as_str), view))
+    let words = q.map(|value| {
+        value
+            .as_str()
+            .split_whitespace()
+            .map(str::to_ascii_lowercase)
+            .collect::<Vec<_>>()
+    });
+    let scope = serde_json::to_string(&(&caller.tenant_id, words, view, visibility))
         .map_err(anyhow::Error::from)?;
     Ok(sha256_hex(&scope))
 }
@@ -1670,11 +1488,15 @@ fn space_position(
         return Ok(None);
     };
     match position.sort_key {
-        SortKey::Text(name) if validate_chars("name", &name, SPACE_NAME_MAX_CHARS).is_ok() => {
+        SortKey::Text(name) if valid_space_position(&name, position.id) => {
             Ok(Some((name, position.id.to_string())))
         }
         _ => Err(SpaceError::InvalidCursor),
     }
+}
+
+fn valid_space_position(name: &str, id: Uuid) -> bool {
+    !id.is_nil() && validate_chars("name", name, SPACE_NAME_MAX_CHARS).is_ok()
 }
 
 fn validate_required(field: &'static str, value: &str) -> Result<(), SpaceInputError> {

@@ -55,30 +55,6 @@ pub(crate) async fn person_join_target(
     Ok(space.id)
 }
 
-async fn join_target(
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-    reference: &str,
-) -> Result<(space::Model, Option<member::Model>), SpaceAccessError> {
-    if reference.contains('\0') {
-        return Err(SpaceAccessError::NotFound);
-    }
-    let tx = handle.transaction();
-    let (space, _) = tenant_space(tx, caller, reference).await?;
-    let existing = MemberRepository::builder()
-        .connection(tx)
-        .build()
-        .any_by_space_and_account(&space.id.to_string(), caller.person_id())
-        .await?;
-    if existing.as_ref().is_some_and(|row| row.state == "active")
-        || (caller.tenant_kind == TenantKind::Org && may_join_open(&space, existing.as_ref())?)
-    {
-        Ok((space, existing))
-    } else {
-        Err(SpaceAccessError::NotFound)
-    }
-}
-
 /// Joins an eligible Open space at its current joining role.
 pub async fn join_space_in(
     write: &mut Write<'_>,
@@ -101,6 +77,30 @@ pub async fn join_space_at_in(
     let observed = person_join_target(write.handle(), caller, reference).await?;
     check_join_id(observed, id)?;
     join_prepared_in(write, caller, reference, id).await
+}
+
+async fn join_target(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &str,
+) -> Result<(space::Model, Option<member::Model>), SpaceAccessError> {
+    if reference.contains('\0') {
+        return Err(SpaceAccessError::NotFound);
+    }
+    let tx = handle.transaction();
+    let (space, _) = tenant_space(tx, caller, reference).await?;
+    let existing = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .any_by_space_and_account(&space.id.to_string(), caller.person_id())
+        .await?;
+    if existing.as_ref().is_some_and(|row| row.state == "active")
+        || (caller.tenant_kind == TenantKind::Org && may_join_open(&space, existing.as_ref())?)
+    {
+        Ok((space, existing))
+    } else {
+        Err(SpaceAccessError::NotFound)
+    }
 }
 
 async fn join_prepared_in(

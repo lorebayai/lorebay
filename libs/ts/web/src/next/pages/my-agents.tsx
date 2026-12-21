@@ -1,11 +1,14 @@
 import { host } from "@host";
 
 import { listAgents, type AgentListPage } from "../../api/agents";
-import { listSpaces } from "../../api/spaces";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
-import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
+import {
+  readAllSpaces,
+  readFrameProjection,
+  readFrameTimeZone,
+} from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace, readNamespaces } from "../../server/namespace";
 import { readJoinPrompt } from "../../server/join-prompt";
@@ -24,19 +27,6 @@ import {
 import { readAgentPageFacts } from "./agents-enrichment";
 import { MyAgentsClient } from "./my-agents-client";
 import { guardedRead } from "./read-guard";
-
-async function readMemberSpaces(
-  namespace: string,
-): Promise<AgentMemberSpace[]> {
-  const spaces: AgentMemberSpace[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await call(listSpaces, { namespace, limit: 100, cursor });
-    spaces.push(...page.items);
-    cursor = page.next_cursor ?? undefined;
-  } while (cursor !== undefined);
-  return spaces;
-}
 
 function liveTotalFromPage(page: AgentListPage): number {
   return (
@@ -86,7 +76,7 @@ async function readMyAgents(
 
   const memberSpaces =
     !projection.spacesComplete || projection.frame.spaces.length > 0
-      ? await readMemberSpaces(namespace.slug)
+      ? await readAllSpaces(namespace.slug)
       : [];
   const query = agentsQuery(search, memberSpaces);
 

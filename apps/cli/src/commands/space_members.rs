@@ -199,7 +199,7 @@ async fn set_role(
     Ok(space_member_output(body))
 }
 
-fn space_member_output(body: Value) -> Outcome {
+pub(super) fn space_member_output(body: Value) -> Outcome {
     let row = FIELDS
         .iter()
         .map(|field| body[field].as_str().unwrap_or_default().to_owned())

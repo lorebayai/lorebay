@@ -13,12 +13,12 @@ use lorebay_core::{
     FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint,
     NotePassageInput, OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions,
     PeopleListOptions, PeopleSort, ResultConfidence, ReturnTaskInput, ReviewTaskInput, ReviewerRef,
-    SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceView, TaskCancelCode, TaskCancelReason,
-    TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFilters,
-    TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskIncludeRequest,
-    TaskKeyword, TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState,
-    TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
-    WriteOperation,
+    SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceView, SpaceVisibility, TaskCancelCode,
+    TaskCancelReason, TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding,
+    TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery,
+    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
+    VerifiedItemInput, VerifyTaskInput, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -533,6 +533,12 @@ impl Arguments {
             .map(TaskKeyword::try_from)
             .transpose()
             .map_err(|error| ToolError::task_text("q", error))
+    }
+
+    pub fn spaces_visibility(&self) -> Result<Option<SpaceVisibility>, ToolError> {
+        self.optional_parsed("visibility", "Send `open` or `private`.", |value| {
+            SpaceVisibility::try_from(value).ok()
+        })
     }
 
     pub fn member_filters(&self) -> Result<SpaceMemberFilters, ToolError> {

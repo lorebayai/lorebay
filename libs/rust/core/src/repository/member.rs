@@ -21,8 +21,7 @@ use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{space, space_person};
 use crate::members::PersonMemberRoles;
 use crate::{
-    MembershipPage, MembershipPosition, SpaceMemberFilters, SpaceMemberKind, SpaceRoleCounts,
-    TaskKeyword, person_name_search_key,
+    MembershipPage, SpaceMemberFilters, SpaceMemberKind, SpaceRoleCounts, person_name_search_key,
 };
 
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
@@ -807,14 +806,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AgentId.eq(stored_id(agent)))
             .filter(Column::State.eq("active"))
             .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(request.person_id, None)));
-        finish_membership_page(
-            self.connection,
-            query,
-            request.after,
-            request.limit,
-            request.q,
-        )
-        .await
+        finish_membership_page(self.connection, query, request).await
     }
 
     pub async fn person_membership_page(
@@ -828,14 +820,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AccountId.eq(stored_id(request.person_id)))
             .filter(Column::AgentId.is_null())
             .filter(Column::State.eq("active"));
-        finish_membership_page(
-            self.connection,
-            query,
-            request.after,
-            request.limit,
-            request.q,
-        )
-        .await
+        finish_membership_page(self.connection, query, request).await
     }
 
     pub async fn memberships(&self, account_id: &str) -> Result<Vec<Model>, DbErr> {
@@ -980,13 +965,17 @@ pub(crate) fn reader_active_spaces(person: Uuid) -> SelectStatement {
 async fn finish_membership_page<C: ConnectionTrait>(
     connection: &C,
     query: sea_orm::Select<Entity>,
-    after: Option<MembershipPosition<'_>>,
-    limit: u64,
-    q: Option<&TaskKeyword>,
+    request: MembershipPage<'_>,
 ) -> Result<Vec<Model>, DbErr> {
-    space_page_query(connection.get_database_backend(), query, after, limit, q)?
-        .all(connection)
-        .await
+    space_page_query(
+        connection.get_database_backend(),
+        query,
+        request.after,
+        request.limit,
+        (request.q, request.visibility),
+    )?
+    .all(connection)
+    .await
 }
 
 #[derive(DeriveIden)]

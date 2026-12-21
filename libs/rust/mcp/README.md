@@ -40,7 +40,9 @@ filters, former people, name or role ordering, cursor paging and totals.
 It returns live sponsored-agent counts and epoch-millisecond join and departure
 times, and never searches by email address.
 
-`list_spaces` and `get_space(space_id)` return `caller_person` (the name) and
+`list_spaces` and `get_space(space_id)` read only spaces the agent has joined
+with an active sponsor membership. The list takes `q`, `view`, and
+`visibility` filters. Both operations return `caller_person` (the name) and
 `caller_person_id` (the UUID) of the person the agent acts for. Use that UUID
 as `to` for `ask_question` and `ask_approval`. A Question with `task_id` and
 `wait: true`, or an Approval with `task_id`, holds the task Waiting when

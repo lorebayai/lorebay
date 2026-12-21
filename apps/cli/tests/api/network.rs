@@ -1240,7 +1240,11 @@ async fn assert_context_refusals(proxy: &Proxy, space: &str, agent: &Value) {
     let calls = proxy.calls.load(Ordering::SeqCst);
     assert_reference_refusals(proxy, space).await;
     assert_link_refusals(proxy, space).await;
-    assert_eq!(proxy.calls.load(Ordering::SeqCst), calls + 2);
+    assert_eq!(
+        proxy.calls.load(Ordering::SeqCst),
+        calls + 3,
+        "A versioned child link checks membership before refusing the version."
+    );
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_namespace_context(proxy, space).await;
     let calls = proxy.calls.load(Ordering::SeqCst);
