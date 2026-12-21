@@ -250,16 +250,24 @@ export default function FrameRoute({
   const namespaceId = namespace.id;
   const countsKey = `${namespaceId}/${namespace.slug}`;
   const seenState = isReleased("seen_state", frame.released);
+  const spaceSnapshot = seenState ? frame.spaces : undefined;
+  const committedSpaceSnapshot = useRef(spaceSnapshot);
+  useLayoutEffect(() => {
+    committedSpaceSnapshot.current = spaceSnapshot;
+  }, [spaceSnapshot]);
   const [updates, setUpdates] = useState<{
     initial: FrameData["counts"];
     counts: FrameData["counts"];
   }>();
   const [changes, setChanges] = useState<{
     key: string;
+    initial: FrameData["spaces"];
     spaces: ReadonlyMap<string, { changed: boolean; seq: number }>;
   }>();
   const currentChanges =
-    seenState && changes?.key === countsKey ? changes.spaces : undefined;
+    changes?.key === countsKey && changes.initial === spaceSnapshot
+      ? changes.spaces
+      : undefined;
   if (changes && !currentChanges) setChanges(undefined);
   const currentUpdates =
     updates && updates.initial === frame.counts ? updates : undefined;
@@ -502,16 +510,23 @@ export default function FrameRoute({
             const parsed = countsSchema.safeParse(answer);
             if (parsed.success && stillActive()) {
               const { changedSpaces, checkedSpaces, ...counts } = parsed.data;
-              if (changedSpaces && seenState) {
+              if (
+                changedSpaces &&
+                spaceSnapshot &&
+                committedSpaceSnapshot.current === spaceSnapshot
+              ) {
                 const changed = new Set(changedSpaces);
                 setChanges((previous) => {
                   const spaces = new Map(
-                    previous?.key === countsKey ? previous.spaces : undefined,
+                    previous?.key === countsKey &&
+                      previous.initial === spaceSnapshot
+                      ? previous.spaces
+                      : undefined,
                   );
                   const checked =
                     checkedSpaces ??
                     new Set([
-                      ...frame.spaces.map(({ id }) => id),
+                      ...spaceSnapshot.map(({ id }) => id),
                       ...spaces.keys(),
                       ...changed,
                     ]);
@@ -522,7 +537,7 @@ export default function FrameRoute({
                         seq: readNumber,
                       });
                   }
-                  return { key: countsKey, spaces };
+                  return { key: countsKey, initial: spaceSnapshot, spaces };
                 });
               }
               if (readNumber === active.latest) {
