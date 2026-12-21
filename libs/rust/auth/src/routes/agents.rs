@@ -47,6 +47,10 @@ use crate::problem::{
     idempotency_problem, internal_problem, not_found, not_found_problem, read_json, tenant_problem,
 };
 
+use person_join::{PersonJoinRequest, PersonJoinResponse, join_person};
+
+mod person_join;
+
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentPath {
@@ -936,23 +940,76 @@ async fn readable_control(
     Ok(result)
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/join",operation_id="join_space",params(("namespace"=String,Path),("space"=String,Path)),request_body=JoinRequest,responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=JoinResponse),(status=202,body=JoinResponse),(status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))))]
+#[derive(Deserialize, ToSchema)]
+#[serde(untagged)]
+#[expect(
+    dead_code,
+    reason = "OpenAPI describes both bodies while the caller selects the parser."
+)]
+enum JoinBody {
+    Agent(JoinRequest),
+    Person(PersonJoinRequest),
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+enum JoinedSpace {
+    Agent(JoinResponse),
+    Person(PersonJoinResponse),
+}
+
+#[utoipa::path(
+    post, path = "/v1/namespaces/{namespace}/spaces/{space}/join", operation_id = "join_space",
+    params(("namespace" = String, Path), ("space" = String, Path)),
+    request_body = JoinBody,
+    responses(
+        (status = 200, body = JoinedSpace),
+        (status = 202, body = JoinResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "Host limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "Host or caller refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.archived; space.held; space.join_code_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 503, description = "idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    ),
+)]
 pub(crate) async fn join(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Path(path): Path<JoinPath>,
     key: Option<IdempotencyKey>,
-    Json(request): Json<JoinRequest>,
-) -> Result<
-    (
-        StatusCode,
-        [(header::HeaderName, &'static str); 1],
-        Json<JoinResponse>,
-    ),
-    AuthProblem,
-> {
+    request: Request,
+) -> Result<Response, AuthProblem> {
     read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
-    let VerifiedCaller::Agent(agent) = &caller else {
+    match &caller {
+        VerifiedCaller::Agent(_) => {
+            let request = read_json::<JoinRequest>(request, &state).await?;
+            join_agent(&state, &caller, &path, key, request).await
+        }
+        VerifiedCaller::Person(_) => {
+            let request = read_json::<PersonJoinRequest>(request, &state).await?;
+            let member =
+                join_person(&state, &caller.library_caller(), &path.space, key, &request).await?;
+            Ok((
+                StatusCode::OK,
+                no_store_header(),
+                Json(JoinedSpace::Person(member)),
+            )
+                .into_response())
+        }
+    }
+}
+
+async fn join_agent(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    path: &JoinPath,
+    key: Option<IdempotencyKey>,
+    request: JoinRequest,
+) -> Result<Response, AuthProblem> {
+    let VerifiedCaller::Agent(agent) = caller else {
         return Err(lorebay_core::CallerError::AgentRequired.into());
     };
     let transaction = state
@@ -997,7 +1054,7 @@ pub(crate) async fn join(
         })
         .transpose()
         .map_err(named_problem)?;
-    let answer = Box::pin(named_agents::join_space(&state, agent, input, keyed))
+    let answer = Box::pin(named_agents::join_space(state, agent, input, keyed))
         .await
         .map_err(named_problem)?;
     let status = if answer.outcome == "waiting" {
@@ -1005,7 +1062,12 @@ pub(crate) async fn join(
     } else {
         StatusCode::OK
     };
-    Ok((status, no_store_header(), Json(join_response(answer)?)))
+    Ok((
+        status,
+        no_store_header(),
+        Json(JoinedSpace::Agent(join_response(answer)?)),
+    )
+        .into_response())
 }
 
 fn no_store_header() -> [(header::HeaderName, &'static str); 1] {

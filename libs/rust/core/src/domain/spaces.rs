@@ -1348,39 +1348,55 @@ pub async fn authorize_repeat(
         caller.person()?;
     }
     state
-        .run_read(caller, operation, target, async |handle| {
-            let roles = match repeat_roles(caller, operation)? {
-                RepeatAccess::Roles(roles) => roles,
-                RepeatAccess::Reach => {
-                    let CallTarget::Space(slug) = target else {
-                        return Err(SpaceAccessError::NotFound.into());
-                    };
-                    reach_space(handle, caller, slug).await?;
-                    return Ok(());
-                }
-                RepeatAccess::GoalOwner => {
-                    return super::goals::authorize_owner_repeat(handle, caller, target).await;
-                }
-                RepeatAccess::Pin => {
+        .run_read_after(
+            caller,
+            operation,
+            target,
+            async |handle| {
+                if operation == WriteOperation::JoinSpace && !caller.is_agent() {
                     let CallTarget::Space(space) = target else {
                         return Err(SpaceAccessError::NotFound.into());
                     };
-                    super::pins::authorize_pin_write(handle, caller, space).await?;
-                    return Ok(());
+                    crate::members::person_join_target(handle, caller, space).await?;
                 }
-                RepeatAccess::Export => {
-                    return super::exports::authorize_export_repeat(state, handle, caller, target)
+                Ok(())
+            },
+            async |handle, ()| {
+                let roles = match repeat_roles(caller, operation)? {
+                    RepeatAccess::Roles(roles) => roles,
+                    RepeatAccess::Reach => {
+                        let CallTarget::Space(slug) = target else {
+                            return Err(SpaceAccessError::NotFound.into());
+                        };
+                        reach_space(handle, caller, slug).await?;
+                        return Ok(());
+                    }
+                    RepeatAccess::GoalOwner => {
+                        return super::goals::authorize_owner_repeat(handle, caller, target).await;
+                    }
+                    RepeatAccess::Pin => {
+                        let CallTarget::Space(space) = target else {
+                            return Err(SpaceAccessError::NotFound.into());
+                        };
+                        super::pins::authorize_pin_write(handle, caller, space).await?;
+                        return Ok(());
+                    }
+                    RepeatAccess::Export => {
+                        return super::exports::authorize_export_repeat(
+                            state, handle, caller, target,
+                        )
                         .await;
-                }
-                RepeatAccess::PersonalContext(action) => {
-                    return authorize_personal_context_repeat(
-                        state, handle, caller, action, target,
-                    )
-                    .await;
-                }
-            };
-            authorize_repeat_target(handle, caller, operation, target, roles).await
-        })
+                    }
+                    RepeatAccess::PersonalContext(action) => {
+                        return authorize_personal_context_repeat(
+                            state, handle, caller, action, target,
+                        )
+                        .await;
+                    }
+                };
+                authorize_repeat_target(handle, caller, operation, target, roles).await
+            },
+        )
         .await
 }
 
@@ -1830,6 +1846,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
+        JoinSpace if !caller.is_agent() => Ok(RepeatAccess::Roles(READ_ROLES)),
         JoinSpaceAsOwner => {
             caller.person()?;
             Ok(RepeatAccess::Reach)

@@ -81,7 +81,7 @@ pub const AGENT_RENAMED: EventKind = EventKind {
     name: "agent.renamed",
     version: 1,
 };
-/// An agent membership newly active or pending.
+/// A person membership newly active, or an agent membership newly active or pending.
 pub const MEMBER_JOINED: EventKind = EventKind {
     name: "member.joined",
     version: 1,
