@@ -61,7 +61,7 @@ use crate::helpers::{
     wait_for_database_lock_waiters, wait_for_person_tenant_lock, write_users_file,
 };
 
-use crate::helpers::{cli_credentials, network_cli_credentials};
+use crate::helpers::{browser_session, cli_credentials, network_cli_credentials};
 use crate::sign_in_cleanup::{age_rotated_at, approve_code, sign_in_session};
 
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
@@ -2197,7 +2197,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         let observer = credential_observer(&fixture).await?;
         let org = auth.org_tenant.get().context("missing org")?.to_owned();
         let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
-        let session = crate::sign_in_cleanup::sign_in_session(&auth).await?;
+        let session = sign_in_session(&auth).await?;
         let bearer = session["access_token"].as_str().context("missing session")?;
         let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
         let client = registered["client_id"].as_str().context("missing client")?;
@@ -2522,7 +2522,7 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
     with_mounted(&fixture, async |mounted| {
         let auth = &mounted.auth;
         let person = log_in(auth).await?;
-        let session = crate::sign_in_cleanup::sign_in_session(auth).await?;
+        let session = sign_in_session(auth).await?;
         let browser = session["access_token"].as_str().unwrap();
         let registered = credential_body(credential_request(auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
         let client = registered["client_id"].as_str().unwrap();
@@ -2961,7 +2961,7 @@ pub(super) async fn stored_content(fixture: &Fixture) -> Result<(String, String)
         let json_header = "Content-Type: application/json\r\n";
         let login = network_cli_credentials(address, mounted.internal, mounted.auth.bases.api.as_str()).await;
         let person = login["access_token"].as_str().context("missing person token")?;
-        let session = crate::helpers::browser_session(mounted.internal, "alice").await;
+        let session = browser_session(mounted.internal, "alice").await;
         let client = mounted_body(&mounted_request(address,("POST","/api/oauth/register",None,json_header,
             &json!({"client_name":"Worker","redirect_uris":[CREDENTIAL_REDIRECT],"token_endpoint_auth_method":"none"}).to_string())).await,201);
         let client = client["client_id"].as_str().context("missing client")?;
