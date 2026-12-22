@@ -2708,18 +2708,23 @@ async fn read_texts_runs(
         first_end as usize,
     )
     .await?;
-    let runs_len = file_scan::parse_runs_len(&first)?;
-    let text_offset = (file_scan::RUNS_LEN_BYTES as u64)
-        .checked_add(runs_len)
-        .ok_or(StorageError::Corrupt)?;
-    if text_offset > plain_size {
-        return Err(StorageError::Corrupt.into());
-    }
+    let text_offset = texts_offset(&first, plain_size)?;
     let runs_bytes = read_runs_bytes(streams, (key, location, sealed), &first, text_offset).await?;
     Ok((file_scan::parse_runs_json(&runs_bytes)?, text_offset))
 }
 
-/// The start of a `texts` object's raw text, that text's whole length and its hidden runs.
+/// Where the raw text starts in a `texts` object of `plain_size` bytes that begins with `prefix`.
+fn texts_offset(prefix: &[u8], plain_size: u64) -> Result<u64, AgentFileError> {
+    let text_offset = (file_scan::RUNS_LEN_BYTES as u64)
+        .checked_add(file_scan::parse_runs_len(prefix)?)
+        .ok_or(StorageError::Corrupt)?;
+    if text_offset > plain_size {
+        return Err(StorageError::Corrupt.into());
+    }
+    Ok(text_offset)
+}
+
+/// The start of a `texts` object's raw text, that text's whole length and the hidden runs that begin in that start.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct TextsPrefix {
@@ -2728,20 +2733,28 @@ pub(super) struct TextsPrefix {
     pub runs: Vec<TextHiddenRun>,
 }
 
-/// Reads a `texts` object's runs and at most the first `keep` bytes of its raw text.
+/// Reads at most the first `keep` bytes of a `texts` object's raw text and the hidden runs that begin in them.
 pub(super) async fn read_texts_prefix(
     streams: &FileStreams,
     key: &ScopeKey,
     (location, plain_size): (&Location, u64),
     keep: u64,
 ) -> Result<TextsPrefix, AgentFileError> {
-    let (runs, text_offset) = read_texts_runs(streams, key, location, plain_size).await?;
+    let sealed = sealed_len(plain_size);
+    let header_end = (file_scan::RUNS_LEN_BYTES as u64).min(plain_size);
+    let header = collect_stream(
+        content_bytes(streams, key, location, sealed, Some(0..header_end)).await?,
+        header_end as usize,
+    )
+    .await?;
+    let text_offset = texts_offset(&header, plain_size)?;
     let len = plain_size - text_offset;
-    let end = text_offset + len.min(keep);
+    let kept_len = len.min(keep);
+    let end = text_offset + kept_len;
+    let runs = read_runs_before(streams, (key, location, sealed), text_offset, kept_len).await?;
     let kept = if end == text_offset {
         Vec::new()
     } else {
-        let sealed = sealed_len(plain_size);
         collect_stream(
             content_bytes(streams, key, location, sealed, Some(text_offset..end)).await?,
             (end - text_offset) as usize,
@@ -2752,6 +2765,37 @@ pub(super) async fn read_texts_prefix(
         return Err(StorageError::Corrupt.into());
     }
     Ok(TextsPrefix { kept, len, runs })
+}
+
+/// The runs starting before `keep`, read a frame at a time so a long file's later runs are never held.
+async fn read_runs_before(
+    streams: &FileStreams,
+    (key, location, sealed): (&ScopeKey, &Location, u64),
+    text_offset: u64,
+    keep: u64,
+) -> Result<Vec<TextHiddenRun>, AgentFileError> {
+    let range = file_scan::RUNS_LEN_BYTES as u64..text_offset;
+    let mut frames = content_bytes(streams, key, location, sealed, Some(range)).await?;
+    let mut pending = Vec::new();
+    let mut runs = Vec::new();
+    while let Some(frame) = frames.try_next().await? {
+        pending.extend_from_slice(&frame);
+        let whole = pending.iter().rposition(|&byte| byte == b'}');
+        let whole = whole.map_or(0, |at| at + 1);
+        for run in file_scan::parse_run_entries(&pending[..whole]) {
+            let run = run?;
+            // Runs are stored in order of their start.
+            if run.start >= keep {
+                return Ok(runs);
+            }
+            runs.push(run);
+        }
+        pending.drain(..whole);
+    }
+    if !matches!(pending.as_slice(), b"]" | b"[]") {
+        return Err(StorageError::Corrupt.into());
+    }
+    Ok(runs)
 }
 
 async fn read_runs_bytes(

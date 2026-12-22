@@ -4,8 +4,8 @@ use std::mem::take;
 use std::ops::Range;
 
 use lorebay_renderer::{
-    Block, BlockKind, Breaks, HiddenRun, Mark, MarkdownText, RenditionKind, Span, marked_spans,
-    merged_runs, runs_over, shown_text,
+    Block, BlockKind, Breaks, HiddenRun, Mark, MarkdownText, RenditionKind, SPAN_COST, Span,
+    hidden_parts, merged_runs, runs_over, shown_text,
 };
 use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
 
@@ -15,15 +15,20 @@ use super::plain_text::StoredText;
 // Each block takes two levels of JSON and readers stop at 128; deeper content joins the block at this depth.
 const MAX_DEPTH: usize = 32;
 
-// The JSON a block, a span, and a table's row or cell takes besides its own text, counted before it is built.
+// The JSON a block, and a table's row or cell, takes besides its own text, counted before it is built.
 const BLOCK_COST: usize = 40;
-const SPAN_COST: usize = 23;
 const CELL_COST: usize = 3;
 
 pub(super) fn blocks(text: &StoredText) -> Result<MarkdownText, AttemptFailure> {
     let (shown, cut) = shown_text(&text.kept, (text.lines, text.bytes), Breaks::Terminator);
     let left = usize::try_from(RenditionKind::Text.bound_limit()).unwrap_or(usize::MAX);
-    let mut builder = Builder::new(shown, merged_runs(&text.runs), left);
+    let runs = merged_runs(&text.runs);
+    let mut builder = Builder {
+        source: shown,
+        runs: &runs,
+        left,
+        ..Builder::default()
+    };
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES;
     for (event, range) in Parser::new_ext(shown, options).into_offset_iter() {
         builder.event(event, range)?;
@@ -46,9 +51,10 @@ struct Open {
     left: usize,
 }
 
+#[derive(Default)]
 struct Builder<'a> {
     source: &'a str,
-    runs: Vec<HiddenRun>,
+    runs: &'a [HiddenRun],
     /// What is left of the rendition's bound.
     left: usize,
     done: Vec<Block>,
@@ -66,24 +72,6 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(source: &'a str, runs: Vec<HiddenRun>, left: usize) -> Self {
-        Self {
-            source,
-            runs,
-            left,
-            done: Vec::new(),
-            open: Vec::new(),
-            skipped: 0,
-            emphasis: 0,
-            strike: 0,
-            strong: 0,
-            links: Vec::new(),
-            images: 0,
-            cell_link: false,
-            resume: None,
-        }
-    }
-
     fn event(&mut self, event: Event<'a>, range: Range<usize>) -> Result<(), AttemptFailure> {
         match event {
             Event::Start(tag) => self.start(tag),
@@ -336,13 +324,12 @@ impl<'a> Builder<'a> {
         charge(&mut self.left, text.len())?;
         // Text the parser rewrote no longer lines up with a run's bytes, so a run over it hides all of it.
         let Some(at) = at else {
-            let hidden =
-                !runs_over(&self.runs, offset(source.start), offset(source.end)).is_empty();
+            let hidden = !runs_over(self.runs, offset(source.start), offset(source.end)).is_empty();
             return self.span(text, code, hidden);
         };
         let (start, end) = (offset(at), offset(at + text.len()));
-        for part in marked_spans(text, start, runs_over(&self.runs, start, end)) {
-            self.span(&part.text, code, part.marks.contains(&Mark::Hidden))?;
+        for (part, hidden) in hidden_parts(text, start, runs_over(self.runs, start, end)) {
+            self.span(part, code, hidden)?;
         }
         Ok(())
     }
@@ -350,7 +337,7 @@ impl<'a> Builder<'a> {
     fn line_break(&mut self, text: &str, source: &Range<usize>) -> Result<(), AttemptFailure> {
         charge(&mut self.left, text.len())?;
         let (start, end) = (offset(source.start), offset(source.end));
-        let hidden = runs_over(&self.runs, start, end)
+        let hidden = runs_over(self.runs, start, end)
             .iter()
             .any(|run| run.start <= start && run.end >= end);
         self.span(text, None, hidden)

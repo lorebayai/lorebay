@@ -6,8 +6,8 @@ pub use client::*;
 pub use config::*;
 pub use cut::{Cut, CutUnit};
 pub use lines::{
-    Breaks, LINES_MAX_BYTES, Line, LinesText, Mark, PreviewText, Span, Token, lines, marked_spans,
-    merged_runs, runs_over, shown_text,
+    Breaks, LINES_MAX_BYTES, Line, LinesText, Mark, PreviewText, SPAN_COST, Span, Token,
+    hidden_parts, lines, merged_runs, runs_over, shown_text,
 };
 pub use markdown::{Block, BlockKind, MarkdownText};
 pub use pack::*;

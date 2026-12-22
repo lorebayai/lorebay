@@ -76,11 +76,8 @@ fn colored(syntax: &SyntaxReference, lines: &[Line]) -> Option<Vec<Line>> {
             return None;
         }
         let classes = classes(&mut state, &mut stack, line)?;
-        let spans = split(&line.spans, &classes)?;
+        let spans = split(&line.spans, &classes, MAX_PIECES - pieces)?;
         pieces += spans.len();
-        if pieces > MAX_PIECES {
-            return None;
-        }
         colored.push(Line {
             number: line.number,
             spans,
@@ -124,8 +121,9 @@ fn class(stack: &ScopeStack) -> Option<Token> {
     })
 }
 
-/// A line's `spans` split where its class changes, a hidden span kept whole under its first character's class.
-fn split(spans: &[Span], classes: &[(usize, Option<Token>)]) -> Option<Vec<Span>> {
+/// A line's `spans` split where its class changes, a hidden span kept whole under its first character's class, or
+/// `None` past `room` pieces.
+fn split(spans: &[Span], classes: &[(usize, Option<Token>)], room: usize) -> Option<Vec<Span>> {
     let mut split: Vec<Span> = Vec::new();
     let mut classes = classes.iter().copied().peekable();
     let mut start = 0;
@@ -141,10 +139,12 @@ fn split(spans: &[Span], classes: &[(usize, Option<Token>)]) -> Option<Vec<Span>
                 end
             };
             let part = span.text.get(from - start..to - start)?;
+            let full = split.len() == room;
             match split.last_mut() {
                 Some(last) if last.token == token && last.marks == span.marks => {
                     last.text.push_str(part);
                 }
+                _ if full => return None,
                 _ => split.push(Span {
                     text: part.to_owned(),
                     marks: span.marks.clone(),

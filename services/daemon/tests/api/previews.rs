@@ -219,7 +219,7 @@ async fn preview_text_places_markdown_images() {
         "before ![alt](a.png) after\n\n",
         "![one](1.svg) ![two](2.svg)\n\n",
         "- item ![i](i.png) tail\n\n",
-        "| badge |\n| --- |\n| [![ci](ci.svg)](https://ci.example) |\n",
+        "| badge |\n| --- |\n| [![ci](ci.svg)](https://ci.example) |\n| ![plain](p.svg) |\n",
     );
     let body = text_of("notes.md", text).await;
     assert_eq!(body["blocks"], markdown_images());
@@ -401,6 +401,7 @@ fn markdown_images() -> Value {
     let mut item = block("item", "item ");
     item["children"] = json!([image("i.png", "i"), block("paragraph", " tail")]);
     let badge = json!({"text":"ci","marks":["link"],"href":"https://ci.example"});
+    let plain = json!({"text":"plain","marks":["link"],"href":"p.svg"});
     json!([
         block("paragraph", "before "),
         image("a.png", "alt"),
@@ -408,7 +409,7 @@ fn markdown_images() -> Value {
         image("1.svg", "one"),
         image("2.svg", "two"),
         {"type":"list","level":1,"children":[item],"spans":[]},
-        {"type":"table","children":[],"spans":[],"rows":[[[span("badge")]], [[badge]]]},
+        {"type":"table","children":[],"spans":[],"rows":[[[span("badge")]], [[badge]], [[plain]]]},
     ])
 }
 

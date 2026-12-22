@@ -6,7 +6,8 @@ use crate::odf::OdfText;
 /// A document's or deck's text as `lines` JSON, with Core's `runs` marked; each LF separates two paragraphs.
 pub(crate) fn lines_text(odf: &OdfText, runs: &[HiddenRun]) -> Result<Vec<u8>, ConvertError> {
     let text = &odf.text;
-    let lines = lines(&text.kept, (text.lines, text.len), runs, Breaks::Separator);
+    let lines = lines(&text.kept, (text.lines, text.len), runs, Breaks::Separator)
+        .ok_or_else(|| failed("the text passes its rendition's bound"))?;
     serde_json::to_vec(&PreviewText::Lines(lines)).map_err(failed)
 }
 

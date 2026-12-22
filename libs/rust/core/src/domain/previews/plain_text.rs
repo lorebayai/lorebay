@@ -83,7 +83,8 @@ fn preview_text(
         return Ok(PreviewText::Markdown(markdown::blocks(text)?));
     }
     let totals = (text.lines, text.bytes);
-    let mut shown = lines(&text.kept, totals, &text.runs, Breaks::Terminator);
+    let mut shown = lines(&text.kept, totals, &text.runs, Breaks::Terminator)
+        .ok_or(AttemptFailure::OverBound)?;
     if matches!(kind, PreviewFileKind::Code | PreviewFileKind::Json) {
         code::highlight(&mut shown, name);
     }

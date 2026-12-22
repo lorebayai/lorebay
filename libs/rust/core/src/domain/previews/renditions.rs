@@ -1,9 +1,9 @@
 //! The pack of a text rendition and the writes that record a preview attempt's outcome.
 
-use std::io;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Result, anyhow};
+use bytes::BufMut;
 use lorebay_renderer::{Pack, PreviewText, RenditionKind, write_pack};
 use lorebay_storage::{
     Location, PurgeClass, StorageError, covering_tombstones, lock_scope_for_publish, record_bytes,
@@ -49,10 +49,8 @@ pub(super) struct Rendition {
 /// Packs `text` as a `text` rendition, refusing one that passes its bound while its JSON is written.
 pub(super) fn pack_text(text: &PreviewText) -> Result<Rendition, AttemptFailure> {
     let bound = RenditionKind::Text.bound_limit();
-    let mut json = BoundedBytes {
-        bytes: Vec::new(),
-        limit: usize::try_from(bound).unwrap_or(usize::MAX),
-    };
+    let limit = usize::try_from(bound).unwrap_or(usize::MAX);
+    let mut json = Vec::new().limit(limit).writer();
     serde_json::to_writer(&mut json, text).map_err(|error| {
         // The writer fails only for a write past its limit.
         if error.is_io() {
@@ -62,7 +60,11 @@ pub(super) fn pack_text(text: &PreviewText) -> Result<Rendition, AttemptFailure>
         }
     })?;
     let mut pack = Pack::default();
-    pack.part(TEXT_PART, "application/json", json.bytes);
+    pack.part(
+        TEXT_PART,
+        "application/json",
+        json.into_inner().into_inner(),
+    );
     let bytes =
         write_pack(pack).map_err(|error| AttemptFailure::Failed(anyhow!(error.to_string())))?;
     if bytes.len() as u64 > bound {
@@ -159,26 +161,6 @@ pub(super) async fn fail_job(
 }
 
 const BYTES_DUE: Duration = Duration::from_secs(3600);
-
-/// Bytes that refuse a write past `limit`, so no more than that is ever held.
-struct BoundedBytes {
-    bytes: Vec<u8>,
-    limit: usize,
-}
-
-impl io::Write for BoundedBytes {
-    fn write(&mut self, part: &[u8]) -> io::Result<usize> {
-        if part.len() > self.limit - self.bytes.len() {
-            return Err(io::ErrorKind::FileTooLarge.into());
-        }
-        self.bytes.extend_from_slice(part);
-        Ok(part.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
