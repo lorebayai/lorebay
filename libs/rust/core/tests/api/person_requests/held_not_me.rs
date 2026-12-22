@@ -1,16 +1,17 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CancelTaskInput, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
-    NewCheckpoint, NewKnowledgeEntry, NotMeRead, PageOptions, PersonRequest, PersonRequestContent,
-    PersonRequestError, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    RequestAnswer, SpaceRole, TaskCancelCode, TaskCancelReason, TaskTarget,
-    VersionedKnowledgeTarget, WaitingRequestFilters, add_checkpoint, answer_request,
-    approve_person_request, archive_space, cancel_task, change_quiet_flags,
-    change_space_member_role, count_waiting_requests, create_knowledge_entry,
-    delete_knowledge_entry, delete_task, list_agent_waiting_requests, list_arrivals,
-    list_waiting_requests, not_me_request, read_knowledge_entry, read_not_me_states,
-    read_person_request, read_task_by_id, record_request_pickup, reject_person_request,
-    rule_knowledge, submit_person_request, submit_person_requests, withdraw_person_request,
+    NewCheckpoint, NewKnowledgeEntry, NotMeRead, PageArgument, PageOptions, PersonRequest,
+    PersonRequestContent, PersonRequestError, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, RequestAnswer, SpaceRole, TaskCancelCode, TaskCancelReason,
+    TaskOutlineContent, TaskOutlineInput, TaskTarget, VersionedKnowledgeTarget,
+    WaitingRequestFilters, add_checkpoint, answer_request, approve_person_request, archive_space,
+    cancel_task, change_quiet_flags, change_space_member_role, count_waiting_requests,
+    create_knowledge_entry, delete_knowledge_entry, delete_task, list_agent_waiting_requests,
+    list_arrivals, list_waiting_requests, not_me_request, read_knowledge_entry, read_not_me_states,
+    read_person_request, read_task_by_id, read_task_outline, record_request_pickup,
+    reject_person_request, rule_knowledge, submit_person_request, submit_person_requests,
+    withdraw_person_request,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -771,6 +772,72 @@ async fn entry_follows_due_void(fixture: &Fixture) {
     assert_eq!(statuses(&current), ["stale"]);
 }
 
+#[tokio::test]
+async fn task_outline_since_leaves_out_held_not_me_and_its_undo() {
+    with_sqlite(async |fixture, _| outline_omits_hold(fixture).await).await;
+    with_postgres(outline_omits_hold).await;
+}
+
+async fn outline_omits_hold(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, true).await;
+    let asked = read(&relayed.state, &relayed.web, &relayed.id).await;
+    let key = asked["from_task_key"].as_str().unwrap();
+    let dana = member(fixture, "dana", SpaceRole::Owner).await;
+    // A reader's own pending agent request is re-sent when a request event counts.
+    let body = json!({"question":"And you?","task_id":asked["task"]["task_id"]});
+    questions::question(fixture, &fixture.agent, &dana, body)
+        .await
+        .unwrap();
+    events(fixture, "request.created", 2).await;
+    let outline = async |reader: &Caller, since: Option<String>| {
+        let since = since.map(PageArgument::Text);
+        let input = TaskOutlineInput::builder().since(since).build();
+        read_task_outline(&fixture.state, reader, SPACE, key, input)
+            .await
+            .unwrap()
+    };
+    let readers = [&dana, &fixture.agent];
+    let mut saved = Vec::new();
+    for reader in readers {
+        saved.push(outline(reader, None).await.revision);
+    }
+    hold(&relayed).await;
+    let undo = json!({"decision":relayed.decision,"undo":true});
+    not_me(&relayed.state, &relayed.web, &relayed.id, undo)
+        .await
+        .unwrap();
+    events(fixture, "request.held", 1).await;
+    events(fixture, "request.hold_taken_back", 1).await;
+    for (reader, revision) in readers.into_iter().zip(saved) {
+        let page = outline(reader, Some(revision)).await;
+        assert!(page.header.is_none() && page.objects.is_empty(), "{page:?}");
+    }
+}
+
+#[tokio::test]
+async fn task_outline_shows_due_not_me_request_as_undecided() {
+    with_sqlite(async |fixture, _| outline_after_deadline(fixture).await).await;
+    with_postgres(outline_after_deadline).await;
+}
+
+async fn outline_after_deadline(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, true).await;
+    let asked = read(&relayed.state, &relayed.web, &relayed.id).await;
+    let key = asked["from_task_key"].as_str().unwrap();
+    hold(&relayed).await;
+    questions::backdate(fixture, &relayed.id).await.unwrap();
+    let input = TaskOutlineInput::builder().build();
+    let page = read_task_outline(&fixture.state, &relayed.web, SPACE, key, input)
+        .await
+        .unwrap();
+    let decided = |object: &lorebay_core::TaskOutlineObject| {
+        matches!(object.content, TaskOutlineContent::Outcome(_))
+    };
+    assert!(!page.objects.iter().any(decided), "{:?}", page.objects);
+    let waits = page.header.unwrap().waits;
+    assert_eq!((&waits[0].decided_by, waits[0].decided_at), (&None, None));
+}
+
 /// Two Blocking Questions on one task; a settling Not me on one must not leave the other stale.
 async fn two_blocking_questions(fixture: &Fixture) -> (Relayed, Caller, [String; 2]) {
     let (state, agent) = setup(fixture).await;
@@ -843,6 +910,55 @@ async fn archive_over_shared_task(fixture: &Fixture) {
         let current = read(&relayed.state, &fixture.person, id).await;
         assert_eq!(current["state"], "withdrawn");
     }
+}
+
+#[tokio::test]
+async fn task_job_settles_due_not_me_holds_of_one_task_in_deadline_order() {
+    with_sqlite(async |fixture, _| deadline_order(fixture, Settler::TaskJob).await).await;
+    with_postgres(async |fixture| deadline_order(fixture, Settler::TaskJob).await).await;
+}
+
+#[tokio::test]
+async fn space_archive_settles_due_not_me_holds_of_one_task_in_deadline_order() {
+    with_sqlite(async |fixture, _| deadline_order(fixture, Settler::Archive).await).await;
+    with_postgres(async |fixture| deadline_order(fixture, Settler::Archive).await).await;
+}
+
+enum Settler {
+    Archive,
+    TaskJob,
+}
+
+async fn deadline_order(fixture: &Fixture, settler: Settler) {
+    let (mut relayed, _, ids) = two_blocking_questions(fixture).await;
+    for id in &ids {
+        answered_and_held(fixture, &mut relayed, id).await;
+    }
+    // The request with the larger ID falls due first.
+    let first = (Utc::now() - Duration::seconds(20))
+        .with_nanosecond(0)
+        .unwrap();
+    for (id, deadline) in [(&ids[0], first + Duration::seconds(5)), (&ids[1], first)] {
+        questions::set_pick_deadline(fixture, id, deadline)
+            .await
+            .unwrap();
+    }
+    match settler {
+        Settler::Archive => archive_space(&fixture.state, &fixture.person, SPACE, true)
+            .await
+            .map(drop)
+            .unwrap(),
+        Settler::TaskJob => relayed
+            .state
+            .run_write(async |write| change_quiet_flags(write, None).await)
+            .await
+            .map(drop)
+            .unwrap(),
+    }
+    events(fixture, "request.decision_voided", 2).await;
+    // Asking, answering both and the first hold to fall due each moved the task.
+    let moves = events(fixture, "task.changed", 3).await;
+    assert_eq!(moves[2].occurred_at, first);
 }
 
 #[tokio::test]

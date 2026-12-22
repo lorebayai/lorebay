@@ -505,10 +505,7 @@ async fn take_back_departure_holds(
         .active_for_requests(&ids)
         .await?;
     // Settling a due hold runs that request's decision and host effects.
-    for (request, hold) in requests
-        .iter_mut()
-        .filter_map(|row| holds.remove(&row.id).map(|hold| (row, hold)))
-    {
+    for (request, hold) in super::request_decide::holds_by_deadline(requests, &mut holds) {
         // A decided batch that a due Not me reopens is withdrawn with the rest.
         let action = if request.status == "resolved" && request.kind == "knowledge" {
             super::request_decide::HoldAction::Keep
@@ -1183,18 +1180,18 @@ impl SpaceDeparture {
     ) -> anyhow::Result<AgentDeparture> {
         // Every hold ends before a task reconciles, which would settle a sibling still read here.
         let mut held = Vec::new();
-        for row in &mut self.rows.requests {
-            if let Some(hold) = self.holds.remove(&row.id) {
-                super::request_decide::settle_or_take_back_hold(
-                    write,
-                    row,
-                    now,
-                    super::request_decide::HoldAction::TakeBack,
-                    hold,
-                )
-                .await?;
-                held.push(row.id);
-            }
+        for (row, hold) in
+            super::request_decide::holds_by_deadline(&mut self.rows.requests, &mut self.holds)
+        {
+            super::request_decide::settle_or_take_back_hold(
+                write,
+                row,
+                now,
+                super::request_decide::HoldAction::TakeBack,
+                hold,
+            )
+            .await?;
+            held.push(row.id);
         }
         for row in self
             .rows

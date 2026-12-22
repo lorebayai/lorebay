@@ -13,6 +13,7 @@ use super::request_decide::{
     settle_or_take_back_hold,
 };
 use super::request_relays::{RelayAct, RelayTarget, relay_context};
+use super::task_leases::{DueVoids, reconcile_request_at};
 use super::{PersonRequestError, PersonRequestPerson, RequestHold};
 use crate::WriteOperation;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
@@ -768,7 +769,7 @@ async fn not_me_decision(
     let parent = reopen_request(write, row, relay.person_id).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
     // After the record, which gives the task's waiting entry its actor.
-    super::task_leases::reconcile_request_at(write, &parent, at).await?;
+    reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
     not_me_result(write, caller, &parent, removed).await
 }
 
@@ -856,7 +857,7 @@ pub(super) async fn settle_void(
     );
     // A Knowledge batch blocks no task.
     if !knowledge {
-        super::task_leases::reconcile_settling_void(write, &parent, at).await?;
+        reconcile_request_at(write, &parent, at, DueVoids::Leave).await?;
     }
     *row = parent;
     Ok(())

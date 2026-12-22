@@ -527,8 +527,8 @@ async fn ask_refusals(server: &Server, alice: &Value, agent: &Value, to: &str) {
             json!({"text":"Wrong caller"}),
         )
         .await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
 }
@@ -540,8 +540,8 @@ async fn keyed_refusal_order(server: &Server, person: &Value, agent: &Value) {
             agent,
             "R-999/answer",
             json!({"wrong":"body"}),
-            StatusCode::FORBIDDEN,
-            "caller.person_only",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         ),
         (
             person,

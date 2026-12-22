@@ -13,7 +13,7 @@ use super::{
 use crate::domain::stored::stored_id;
 use crate::events::{
     EVENT_RETENTION, Event, FILE_LINKED, FILE_VERSION_DELETED, Position, REQUEST_DECISION_VOIDED,
-    backfill_position, outline_event_id, read_events,
+    REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, backfill_position, outline_event_id, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget};
@@ -126,7 +126,7 @@ impl Changes {
         let events = read_events(tx, base.position, EVENT_LIMIT + 1)
             .await
             .map_err(anyhow::Error::from)?;
-        let events = events
+        let mut events = events
             .into_iter()
             .take_while(|event| event.position <= through)
             .collect::<Vec<_>>();
@@ -135,6 +135,10 @@ impl Changes {
         {
             return Err(reset());
         }
+        // A held Not me is its holder's alone: nothing in the outline changes until it settles.
+        events.retain(|event| {
+            ![REQUEST_HELD.name, REQUEST_HOLD_TAKEN_BACK.name].contains(&event.kind.as_str())
+        });
         Self::select(read, events).await
     }
 

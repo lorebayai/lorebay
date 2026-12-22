@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel,
 };
@@ -471,6 +472,14 @@ async fn renew_with(
     Ok(())
 }
 
+/// Whether a task's other due Not me settle before its wait reconciles.
+#[derive(Clone, Copy)]
+pub(super) enum DueVoids {
+    /// For the Not me now settling, which still reads as a due hold.
+    Leave,
+    Settle,
+}
+
 pub(super) async fn reconcile_wait(
     write: &mut Write<'_>,
     row: &mut task::Model,
@@ -487,7 +496,6 @@ pub(super) async fn reconcile_wait(
             .build()
             .by_id(&row.id.to_string())
             .await?
-        && matches!(settled.state.as_str(), "working" | "waiting")
     {
         *row = settled;
     }
@@ -562,7 +570,7 @@ pub(super) async fn reconcile_request(
         .decided_at
         .map(wire_time)
         .unwrap_or(wire_time(row.created_at));
-    reconcile_request_at(write, row, at).await
+    reconcile_request_at(write, row, at, DueVoids::Settle).await
 }
 
 /// Takes the time from the caller: a reopened request keeps no decision time to read it from.
@@ -570,50 +578,25 @@ pub(super) async fn reconcile_request_at(
     write: &mut Write<'_>,
     row: &request::Model,
     at: i64,
+    due: DueVoids,
 ) -> anyhow::Result<Option<crate::Refs>> {
-    let Some(mut task) = lock_request_task(write, row).await? else {
-        return Ok(None);
-    };
-    let before = task.state.clone();
-    reconcile_wait(write, &mut task, at).await?;
-    finish_request_wait(write, row, task, &before).await
-}
-
-/// `reconcile_request_at` for the Not me now settling, which still reads as a due hold.
-pub(super) async fn reconcile_settling_void(
-    write: &mut Write<'_>,
-    row: &request::Model,
-    at: i64,
-) -> anyhow::Result<()> {
-    let Some(mut task) = lock_request_task(write, row).await? else {
-        return Ok(());
-    };
-    let before = task.state.clone();
-    apply_wait(write, &mut task, at).await?;
-    finish_request_wait(write, row, task, &before).await?;
-    Ok(())
-}
-
-async fn lock_request_task(
-    write: &Write<'_>,
-    row: &request::Model,
-) -> Result<Option<task::Model>, sea_orm::DbErr> {
     let Some(task_id) = row.from_task_id else {
         return Ok(None);
     };
-    TaskRepository::builder()
+    // A wait changes no key column, so inserts that reference the task need not wait.
+    let Some(mut task) = TaskRepository::builder()
         .connection(write.transaction())
         .build()
-        .lock_by_id(&task_id.to_string())
-        .await
-}
-
-async fn finish_request_wait(
-    write: &Write<'_>,
-    row: &request::Model,
-    mut task: task::Model,
-    before: &str,
-) -> anyhow::Result<Option<crate::Refs>> {
+        .lock_by_id_with(&task_id.to_string(), LockType::NoKeyUpdate)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let before = task.state.clone();
+    match due {
+        DueVoids::Leave => apply_wait(write, &mut task, at).await?,
+        DueVoids::Settle => reconcile_wait(write, &mut task, at).await?,
+    }
     if row.blocking && task.state == "waiting" && row.created_at > task.last_activity_at {
         task.last_activity_at = row.created_at;
         task.clone()

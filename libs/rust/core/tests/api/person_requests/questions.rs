@@ -1765,7 +1765,7 @@ pub(super) async fn backdate(fixture: &Fixture, id: &str) -> anyhow::Result<Date
     Ok(deadline)
 }
 
-async fn set_pick_deadline(
+pub(super) async fn set_pick_deadline(
     fixture: &Fixture,
     id: &str,
     deadline: DateTime<Utc>,

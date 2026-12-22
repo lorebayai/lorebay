@@ -839,18 +839,7 @@ pub(super) async fn project_request_result(
     } else {
         None
     };
-    // A due Not me reads as open before its row says so, so the row's decision no longer stands.
-    let stored = details.status != PersonRequestStatus::Pending;
-    let decided_at = details
-        .resolution
-        .as_ref()
-        .map(|resolution| resolution.resolved_at.0.timestamp_millis())
-        .or_else(|| row.decided_at.map(wire_time).filter(|_| stored));
-    let decided_by = details
-        .resolution
-        .as_ref()
-        .map(|resolution| resolution.by.name.clone())
-        .or(decided_by.filter(|_| stored));
+    let (decided_by, decided_at) = decided(row, &details, decided_by);
     Ok(PersonRequest {
         details,
         from_task_id: task
@@ -860,6 +849,23 @@ pub(super) async fn project_request_result(
         decided_by,
         decided_at,
     })
+}
+
+/// A request's decider and decision time. A due Not me reads as open before its row says so, so
+/// the row's decision then no longer stands.
+pub(super) fn decided(
+    row: &person_request::Model,
+    details: &PersonRequestListItem,
+    decider: Option<String>,
+) -> (Option<String>, Option<i64>) {
+    if let Some(resolution) = &details.resolution {
+        let at = resolution.resolved_at.0.timestamp_millis();
+        return (Some(resolution.by.name.clone()), Some(at));
+    }
+    if details.status == PersonRequestStatus::Pending {
+        return (None, None);
+    }
+    (decider, row.decided_at.map(wire_time))
 }
 
 async fn submission_space(

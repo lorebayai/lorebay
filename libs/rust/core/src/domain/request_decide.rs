@@ -715,6 +715,22 @@ pub(super) async fn settle_or_take_back_hold(
     Ok(hold)
 }
 
+/// Pairs each request with its active hold, in the order the hold job settles due ones.
+pub(super) fn holds_by_deadline<'a>(
+    rows: &'a mut [space_person_request::Model],
+    holds: &mut BTreeMap<Uuid, space_request_hold::Model>,
+) -> Vec<(
+    &'a mut space_person_request::Model,
+    space_request_hold::Model,
+)> {
+    let mut held: Vec<_> = rows
+        .iter_mut()
+        .filter_map(|row| holds.remove(&row.id).map(|hold| (row, hold)))
+        .collect();
+    held.sort_by_key(|(_, hold)| (hold.deadline_at, hold.id));
+    held
+}
+
 /// Settles the due held Not me holds of locked requests, and takes back those `action_for` says to.
 pub(super) async fn settle_held_voids(
     write: &mut Write<'_>,
@@ -729,10 +745,8 @@ pub(super) async fn settle_held_voids(
         .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
     let mut settled = false;
-    for row in rows {
-        let Some(hold) = holds.remove(&row.id).filter(|hold| hold.kind == "not_me") else {
-            continue;
-        };
+    holds.retain(|_, hold| hold.kind == "not_me");
+    for (row, hold) in holds_by_deadline(rows, &mut holds) {
         let action = action_for(row, &hold);
         let hold = settle_or_take_back_hold(write, row, now, action, hold).await?;
         settled |= hold.state == "settled";

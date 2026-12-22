@@ -9,6 +9,7 @@ use super::super::people::people_names;
 use super::super::person_request_list::{
     PersonRequestListItem, RequestProjectionMode, project_requests_at,
 };
+use super::super::person_requests::decided;
 use super::super::space_access::read_operation_allowed;
 use super::super::stored::require_stored_id;
 use super::super::task_list::summaries;
@@ -329,15 +330,13 @@ impl OutlineRead<'_> {
                 }
                 continue;
             }
-            let resolution = details.resolution.as_ref();
-            let decided_by = row
+            let decider = row
                 .decided_by
                 .and_then(|id| deciders.get(&id.to_string()).cloned());
+            let (decided_by, decided_at) = decided(&row, &details, decider);
             let request = PersonRequest {
-                decided_by: resolution.map(|r| r.by.name.clone()).or(decided_by),
-                decided_at: resolution
-                    .map(|r| r.resolved_at.0.timestamp_millis())
-                    .or(row.decided_at.map(wire_time)),
+                decided_by,
+                decided_at,
                 from_task_id: Some(encode_task_id(self.task.random_id).into()),
                 from_task_key: Some(format_key(KeyKind::Task, self.task.number)),
                 details: Box::new(details),
