@@ -819,7 +819,13 @@ async fn refresh_token_ends_agent_sign_in_when_older_replaced_refresh_token_is_p
     )
     .await;
     assert_ended(&server, &agent.client_id, &newest).await;
-    assert_live(&server, &independent.client_id, &independent.tokens).await;
+    assert_live(
+        &server,
+        &independent.client_id,
+        &independent.tokens,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
     let code = server.approve_code(&agent.client_id).await;
     assert_tokens(server.exchange_code(&agent.client_id, &code).await).await;
     server.stop().await;
@@ -903,7 +909,13 @@ async fn refresh_person_sign_in_ends_agent_sign_in_when_replaced_refresh_token_i
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     assert_ended(&server, &agent.client_id, &newest).await;
-    assert_live(&server, &independent.client_id, &independent.tokens).await;
+    assert_live(
+        &server,
+        &independent.client_id,
+        &independent.tokens,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
     let code = server.approve_code(&agent.client_id).await;
     assert_tokens(server.exchange_code(&agent.client_id, &code).await).await;
     server.stop().await;
@@ -935,7 +947,7 @@ async fn refresh_token_fails_without_ending_agent_sign_in_when_replaced_refresh_
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    assert_live(&server, &agent.client_id, &newest).await;
+    assert_live(&server, &agent.client_id, &newest, StatusCode::FORBIDDEN).await;
     server.stop().await;
 }
 
@@ -962,7 +974,7 @@ async fn refresh_token_fails_without_ending_person_sign_in_when_replaced_refresh
         "invalid_grant",
     )
     .await;
-    assert_live(&server, CLI_CLIENT, &newest).await;
+    assert_live(&server, CLI_CLIENT, &newest, StatusCode::OK).await;
     server.stop().await;
 }
 
@@ -1013,7 +1025,7 @@ async fn exchange_code_ends_agent_sign_in_when_code_was_already_exchanged() {
     let fresh_code = server.approve_code(&client).await;
     let fresh = assert_tokens(server.exchange_code(&client, &fresh_code).await).await;
     assert_oauth_error(server.exchange_code(&client, &code).await, "invalid_grant").await;
-    assert_live(&server, &client, &fresh).await;
+    assert_live(&server, &client, &fresh, StatusCode::UNPROCESSABLE_ENTITY).await;
     server.stop().await;
 }
 
@@ -1026,7 +1038,7 @@ async fn exchange_code_keeps_agent_sign_in_when_replay_verifier_is_wrong() {
     let mut form = exchange_form(&client, &code);
     form[4].1 = "wrong-verifier-that-is-still-valid-and-long-enough";
     assert_oauth_error(server.token_request(&form).await, "invalid_grant").await;
-    assert_live(&server, &client, &tokens).await;
+    assert_live(&server, &client, &tokens, StatusCode::UNPROCESSABLE_ENTITY).await;
     server.stop().await;
 }
 
@@ -1046,7 +1058,7 @@ async fn exchange_code_keeps_agent_sign_in_when_replay_binding_differs() {
         form[field].1 = value;
         assert_oauth_error(server.token_request(&form).await, "invalid_grant").await;
     }
-    assert_live(&server, &client, &tokens).await;
+    assert_live(&server, &client, &tokens, StatusCode::UNPROCESSABLE_ENTITY).await;
     server.stop().await;
 }
 
@@ -1060,7 +1072,7 @@ async fn exchange_code_keeps_agent_sign_in_when_exchanged_code_has_expired() {
         .expire_oauth_credential("oauth_code", "expires_at")
         .await;
     assert_oauth_error(server.exchange_code(&client, &code).await, "invalid_grant").await;
-    assert_live(&server, &client, &tokens).await;
+    assert_live(&server, &client, &tokens, StatusCode::UNPROCESSABLE_ENTITY).await;
     server.stop().await;
 }
 
@@ -1122,12 +1134,7 @@ async fn assert_cli_refresh_reused(response: Response) {
     );
 }
 
-async fn assert_live(server: &Server, client: &str, tokens: &Value) {
-    let expected = if client == CLI_CLIENT {
-        StatusCode::OK
-    } else {
-        StatusCode::FORBIDDEN
-    };
+async fn assert_live(server: &Server, client: &str, tokens: &Value, expected: StatusCode) {
     assert_eq!(
         server
             .json(

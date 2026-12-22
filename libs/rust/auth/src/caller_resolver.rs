@@ -22,7 +22,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::AuthState;
-use crate::caller::bearer;
+use crate::caller::{agent_headers, bearer};
 use crate::domain::access::{
     AccessError, PersonSignIn, read_caller_in_transaction, refresh_caller_in_transaction,
     request_audience_in_transaction, verified_agent_sign_in,
@@ -642,7 +642,8 @@ impl CallerResolver for SignInResolver {
             }
             let mut library_caller = caller.library_caller();
             if self.surface == WEB_API_SURFACE && library_caller.is_agent() {
-                library_caller = self.select_agent(&library_caller, None, None).await?;
+                let (agent, session) = agent_headers(headers)?;
+                library_caller = self.select_agent(&library_caller, agent, session).await?;
                 library_caller.agent()?;
             }
             Ok(Some(library_caller))

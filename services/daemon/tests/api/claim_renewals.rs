@@ -25,7 +25,12 @@ async fn mint_renewal(server: &Server, namespace: &str, bearer: &str) -> Respons
         .await
 }
 
-async fn post_renewal(server: &Server, namespace: &str, bearer: &str, body: Value) -> Response {
+pub(crate) async fn post_renewal(
+    server: &Server,
+    namespace: &str,
+    bearer: &str,
+    body: Value,
+) -> Response {
     server
         .json(
             Method::POST,
@@ -57,14 +62,19 @@ async fn post_raw_route(
     builder.send().await.unwrap()
 }
 
-async fn read_task(server: &Server, person: &Value, space_id: &str, task_id: &str) -> Value {
+pub(crate) async fn read_task(
+    server: &Server,
+    person: &Value,
+    space_id: &str,
+    task_id: &str,
+) -> Value {
     let path = format!("{}/tasks/{task_id}", namespace_space_path(space_id));
     let response = request(server, person, Method::GET, &path, Value::Null).await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json().await.unwrap()
 }
 
-async fn mint_ok(server: &Server, access: &str) -> Value {
+pub(crate) async fn mint_ok(server: &Server, access: &str) -> Value {
     let response = mint_renewal(server, "team", access).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -77,13 +87,13 @@ async fn mint_ok(server: &Server, access: &str) -> Value {
     response.json().await.unwrap()
 }
 
-fn rfc3339_millis(value: &Value) -> i64 {
+pub(crate) fn rfc3339_millis(value: &Value) -> i64 {
     DateTime::parse_from_rfc3339(value.as_str().unwrap())
         .unwrap()
         .timestamp_millis()
 }
 
-async fn create_held(
+pub(crate) async fn create_held(
     callers: (&Server, &Value, &Value),
     space: &str,
     title: &str,
@@ -102,7 +112,7 @@ async fn create_held(
     json!({"task_id": task_id, "claim": full["claim"]})
 }
 
-async fn setup_pair(server: &Server) -> (Value, Value, AuthorizedAgent) {
+pub(crate) async fn setup_pair(server: &Server) -> (Value, Value, AuthorizedAgent) {
     let person = server.tokens().await;
     let space = create_space(server, &person, "Renewal Space").await;
     let agent = server.authorize_agent("Harbor").await;
@@ -529,7 +539,7 @@ async fn join_second_agent(
     }
 }
 
-async fn setup_two_agents_in_sign_in(
+pub(crate) async fn setup_two_agents_in_sign_in(
     server: &Server,
 ) -> (
     Value,
@@ -538,6 +548,7 @@ async fn setup_two_agents_in_sign_in(
     (String, Value),
     String,
     String,
+    Value,
 ) {
     let (person, space, agent) = setup_pair(server).await;
     let space_id = space["id"].as_str().unwrap().to_owned();
@@ -561,6 +572,7 @@ async fn setup_two_agents_in_sign_in(
         (id_b, tb),
         sign_in_id,
         renewal,
+        agent.tokens,
     )
 }
 
@@ -574,7 +586,7 @@ async fn confirm_post(server: &Server, person: &Value, path: &str) {
 #[tokio::test]
 async fn renewal_token_refused_on_sign_in_and_agent_disconnect() {
     let server = Server::start().await;
-    let (person, space_id, (id_a, ta), (id_b, tb), sign_in_id, renewal) =
+    let (person, space_id, (id_a, ta), (id_b, tb), sign_in_id, renewal, _) =
         setup_two_agents_in_sign_in(&server).await;
     confirm_post(
         &server,

@@ -188,6 +188,12 @@ pub enum CallerError {
     },
     #[error("Sign in again to do this.")]
     FreshSignInRequired { challenge: Option<Secret<String>> },
+    /// A `Lorebay-Agent` or `Lorebay-Session` header the call cannot use.
+    #[error("{header} {}", if *too_long { "must be at most 256 bytes." } else { "must appear once, with a value." })]
+    InvalidCallerHeader {
+        header: &'static str,
+        too_long: bool,
+    },
     #[error("A session key must be at most 256 UTF-8 bytes.")]
     InvalidSession,
     #[error("A person is required")]
@@ -230,7 +236,7 @@ impl CallerError {
                 SESSION_FRESH_SIGN_IN_REQUIRED_CODE
             }
             Self::PersonRequired => "caller.person_only",
-            Self::InvalidSession => "validation.failed",
+            Self::InvalidSession | Self::InvalidCallerHeader { .. } => "validation.failed",
             Self::Refused(refusal) => refusal.code,
             Self::SessionEnded => SESSION_ENDED_CODE,
         }

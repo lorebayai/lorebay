@@ -86,7 +86,9 @@ impl CallerError {
                     )
                     .build();
             }
-            Self::InvalidSession => (422, "Validation failed", 2),
+            Self::InvalidSession | Self::InvalidCallerHeader { .. } => {
+                (422, "Validation failed", 2)
+            }
             Self::PersonRequired => (403, "People only", 1),
             Self::Refused(refusal) => return refusal.problem(),
         };
@@ -99,6 +101,15 @@ impl CallerError {
                 InvalidField::builder()
                     .field("session_id")
                     .code("too_long")
+                    .detail(self.to_string())
+                    .build(),
+            );
+        }
+        if let Self::InvalidCallerHeader { header, too_long } = self {
+            problem.errors.push(
+                InvalidField::builder()
+                    .field(*header)
+                    .code(if *too_long { "too_long" } else { "invalid" })
                     .detail(self.to_string())
                     .build(),
             );

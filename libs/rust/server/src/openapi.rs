@@ -3,13 +3,13 @@ use std::fmt::{Debug, Formatter, Result as FormatResult};
 
 use axum::http::Method;
 use axum::routing::MethodRouter;
-use lorebay_auth::SpaceContextResponse;
+use lorebay_auth::{AGENT_HEADER, SESSION_HEADER, SpaceContextResponse, reads_agent_headers};
 use lorebay_http::{INTERNAL_EXTENSION, filter_openapi, openapi_route};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Released, Surface};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
-use utoipa::openapi::path::Operation;
+use utoipa::openapi::path::{Operation, ParameterBuilder, ParameterIn};
 use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, SchemaType, Type};
 use utoipa::openapi::security::SecurityRequirement;
 use utoipa::openapi::{InfoBuilder, OpenApi, Ref, RefOr, Schema, Server};
@@ -51,10 +51,14 @@ pub(crate) fn documents(
     host: Option<&OpenApi>,
 ) -> Documents {
     let mut document = lorebay_web_api::openapi();
-    document.merge(lorebay_auth::openapi());
-    document.merge(lorebay_audit::openapi());
-    document.merge(lorebay_notifications::openapi());
-    document.merge(lorebay_live::openapi());
+    // Every web-api operation resolves its caller through `ApiCaller`, which reads them.
+    add_agent_headers(&mut document, |_, _| true);
+    let mut verified = lorebay_auth::openapi();
+    verified.merge(lorebay_audit::openapi());
+    verified.merge(lorebay_notifications::openapi());
+    verified.merge(lorebay_live::openapi());
+    add_agent_headers(&mut verified, reads_agent_headers);
+    document.merge(verified);
     document.merge(ServerDocument::openapi());
     if let Some(host) = host {
         document.merge(host.clone());
@@ -118,6 +122,47 @@ fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
     core_surfaces(path, method)
         .iter()
         .all(|surface| released.contains(Surface(surface)))
+}
+
+fn add_agent_headers(document: &mut OpenApi, reads: impl Fn(&Method, &str) -> bool) {
+    let parameters = [
+        (
+            AGENT_HEADER,
+            "The agent of this sign-in that an agent's call acts as; a person's call ignores it. When no agent can be chosen without it, the call answers 422 `agent.not_named`. A repeated or blank value answers 422 `validation.failed`.",
+        ),
+        (
+            SESSION_HEADER,
+            "The Session an agent's call comes from, at most 256 bytes; a person's call ignores it. With no agent named, the call acts as the agent bound to this Session, and answers 422 `agent.not_named` when none can be chosen. A repeated, blank or longer value answers 422 `validation.failed`.",
+        ),
+    ]
+    .map(|(name, description)| {
+        RefOr::T(
+            ParameterBuilder::new()
+                .name(name)
+                .parameter_in(ParameterIn::Header)
+                .description(Some(description))
+                .schema(Some(ObjectBuilder::new().schema_type(Type::String)))
+                .build(),
+        )
+    });
+    for (path, item) in &mut document.paths.paths {
+        for (method, operation) in [
+            (Method::DELETE, item.delete.as_mut()),
+            (Method::GET, item.get.as_mut()),
+            (Method::PATCH, item.patch.as_mut()),
+            (Method::POST, item.post.as_mut()),
+            (Method::PUT, item.put.as_mut()),
+        ] {
+            if let Some(operation) = operation
+                && reads(&method, path)
+            {
+                operation
+                    .parameters
+                    .get_or_insert_default()
+                    .extend(parameters.clone());
+            }
+        }
+    }
 }
 
 fn strip_closed_notification_settings(document: &mut OpenApi, released: &Released) {

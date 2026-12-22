@@ -4,11 +4,12 @@ use std::sync::PoisonError;
 use axum::body::{Body, to_bytes};
 use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, ETAG};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use http_body::Body as _;
-use lorebay_auth::{NamedAgentError, session_start_response, space_context_response};
+use lorebay_auth::{AGENT_HEADER, NamedAgentError, session_start_response, space_context_response};
 use lorebay_core::{
     AgentMembershipError, CallTarget, Caller, CallerError, DeliveryAgentSource, DeliveryCaller,
     DeliveryError, DeliveryMode, DeliveryRequest, KnowledgeError, PersonRequestError,
@@ -50,7 +51,7 @@ pub(crate) async fn attach_delivery(
         .await
         .map(|Path(values)| values)
         .unwrap_or_default();
-    let meta = DeliveryMeta::from_request(&template, &params, parts.uri.query());
+    let meta = DeliveryMeta::from_request(&template, &params, &parts);
     let slot = DeliveryCaller::default();
     parts.extensions.insert(slot.clone());
     let response = next.run(Request::from_parts(parts, body)).await;
@@ -73,6 +74,7 @@ pub(crate) fn is_skipped_delivery_path(path: &str) -> bool {
 struct DeliveryMeta {
     explicit_agent: Option<String>,
     is_arrivals: bool,
+    names_agent: bool,
     session_id: Option<String>,
     target: OwnedCallTarget,
 }
@@ -84,7 +86,7 @@ enum OwnedCallTarget {
 }
 
 impl DeliveryMeta {
-    fn from_request(template: &str, params: &[(String, String)], query: Option<&str>) -> Self {
+    fn from_request(template: &str, params: &[(String, String)], parts: &Parts) -> Self {
         let is_arrivals = template.ends_with("/agents/{agent}/arrivals");
         let explicit_agent = if is_arrivals {
             param(params, "agent")
@@ -92,7 +94,7 @@ impl DeliveryMeta {
             None
         };
         let session_id = if is_arrivals {
-            query_param(query, "session_id")
+            query_param(parts.uri.query(), "session_id")
         } else {
             None
         };
@@ -108,6 +110,7 @@ impl DeliveryMeta {
         Self {
             explicit_agent,
             is_arrivals,
+            names_agent: parts.headers.contains_key(AGENT_HEADER),
             session_id,
             target,
         }
@@ -249,12 +252,13 @@ async fn select_delivery_request(
     };
     let request = DeliveryRequest::builder()
         .mode(DeliveryMode::Ordinary)
-        .selection(if meta.is_arrivals {
+        // A shared sign-in with no bound Session cannot reselect the agent the call named.
+        .selection(if meta.is_arrivals || meta.names_agent {
             DeliveryAgentSource::Explicit(agent_id)
         } else {
             DeliveryAgentSource::Implicit
         })
-        .session(meta.session_id.clone())
+        .session(caller.agent_session_key.clone())
         .build();
     Ok(Some((caller, request)))
 }
