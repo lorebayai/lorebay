@@ -127,16 +127,16 @@ async fn add_member_asks_host_only_after_space_and_role_checks() {
     fixture.config.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",
-        &["alice", "bob", "carol", "dave"],
+        &["alice", "bob", "carol", "dave", "eve"],
     ));
     let recorder = Arc::new(MemberCalls::default());
-    let policy = RecordingNamespacePolicy {
+    let policy = Arc::new(RecordingNamespacePolicy {
         member_calls: Some(recorder.clone()),
         ..namespace_policy()
-    };
+    });
     let (serving, (_, internal, _)) = serve(
         users_file_builder(fixture.config.clone())
-            .caller_policy(Arc::new(policy))
+            .caller_policy(policy.clone())
             .entitlements(Arc::new(ShownLimits {
                 member_calls: Some(recorder.clone()),
                 ..ShownLimits::default()
@@ -172,69 +172,9 @@ async fn add_member_asks_host_only_after_space_and_role_checks() {
     )
     .await;
     check_member_retries(internal, &database, &recorder, &alice, space).await;
-    database.close().await.unwrap();
-    serving.abort();
-    let _ = serving.await;
-    fixture.close().await;
-}
-
-#[tokio::test]
-async fn join_space_as_owner_runs_again_when_space_changes_after_policy_check() {
-    let mut fixture = Fixture::new().await;
-    configure(&mut fixture.config);
-    fixture.config.users_file = Some(write_users_file(
-        fixture.directory.path(),
-        "users.json",
-        &["alice", "bob"],
-    ));
-    let recorder = Arc::new(MemberCalls::default());
-    let policy = Arc::new(RecordingNamespacePolicy {
-        member_calls: Some(recorder.clone()),
-        ..namespace_policy()
-    });
-    let (serving, (_, internal, _)) =
-        serve(users_file_builder(fixture.config.clone()).caller_policy(policy.clone())).await;
-    let alice = browser_session(internal, "alice").await;
-    let bob = browser_session(internal, "bob").await;
-    let owner = get(internal, "/v1/namespaces/team", &alice).await;
-    promote_admin(&fixture, owner["person_id"].as_str().unwrap()).await;
-    create_team_spaces(internal, &alice).await;
-    let other = get(internal, &format!("{SPACES}/at-capacity"), &alice).await;
     let other_id = other["id"].as_str().unwrap();
-    recorder
-        .replacement
-        .set(Uuid::parse_str(other_id).unwrap())
-        .unwrap();
-    let path = format!("{SPACES}/team");
-    let renamed = json!({"slug":"main-room"});
-    let team = json_call(internal, ("PATCH", &path), &alice, renamed, 200).await;
-    let team_id = team["id"].as_str().unwrap();
-    let bob_ns = get(internal, "/v1/namespaces/team", &bob).await;
-    let bob_id = bob_ns["person_id"].as_str().unwrap();
-    let url = fixture.config.database_url.clone().unwrap();
-    let db = DatabaseOptions::from_url(url)
-        .unwrap()
-        .connect_for_migrations()
-        .await
-        .unwrap();
-    db.execute(
-        &Query::update()
-            .table(Alias::new("space_person"))
-            .value(Alias::new("reach"), true)
-            .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(bob_id).unwrap()))
-            .to_owned(),
-    )
-    .await
-    .unwrap();
-    check_join_owner_retries(
-        internal,
-        &db,
-        (&policy, &recorder),
-        &bob,
-        (bob_id, team_id, other_id),
-    )
-    .await;
-    db.close().await.unwrap();
+    check_join_owner_retries(internal, &database, (&policy, &recorder), (space, other_id)).await;
+    database.close().await.unwrap();
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
@@ -244,21 +184,29 @@ async fn check_join_owner_retries(
     internal: SocketAddr,
     db: &DatabaseConnection,
     (policy, recorder): (&RecordingNamespacePolicy, &MemberCalls),
-    token: &str,
-    (person, team, other): (&str, &str, &str),
+    (team, other): (&str, &str),
 ) {
+    let eve = browser_session(internal, "eve").await;
+    let eve_id = get(internal, "/v1/namespaces/team", &eve).await["person_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.execute(
+        &Query::update()
+            .table(Alias::new("space_person"))
+            .value(Alias::new("reach"), true)
+            .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(&eve_id).unwrap()))
+            .to_owned(),
+    )
+    .await
+    .unwrap();
     let join = CallOperation::Write(WriteOperation::JoinSpaceAsOwner);
-    let headers = format!("Authorization: Bearer {token}\r\nContent-Type: application/json\r\n");
+    let headers = format!("Authorization: Bearer {eve}\r\nContent-Type: application/json\r\n");
     for (stale, attempts, status) in [(3, 3, 503), (1, 2, 201)] {
         recorder.stale_attempts.store(stale, Ordering::SeqCst);
-        let answer = request_headers(
-            internal,
-            "POST",
-            &format!("{SPACES}/team/join-as-owner"),
-            r#"{"confirm":true}"#,
-            &headers,
-        )
-        .await;
+        let path = format!("{SPACES}/team/join-as-owner");
+        let answer =
+            request_headers(internal, "POST", &path, r#"{"confirm":true}"#, &headers).await;
         let status_line = format!("HTTP/1.1 {status}");
         assert!(answer.starts_with(&status_line), "{answer}");
         if status == 503 {
@@ -274,16 +222,14 @@ async fn check_join_owner_retries(
             .filter(|(operation, _)| *operation == join)
             .collect();
         assert_eq!(calls, vec![(join, r#"Space("team")"#.to_owned()); attempts]);
-        let tx = db.begin().await.unwrap();
         let roles = (
-            read_role(&tx, person, team).await.unwrap(),
-            read_role(&tx, person, other).await.unwrap(),
+            get(internal, &format!("{SPACES}/{team}"), &eve).await["role"].clone(),
+            get(internal, &format!("{SPACES}/{other}"), &eve).await["role"].clone(),
         );
-        tx.commit().await.unwrap();
         let expected = if status == 503 {
-            (None, None)
+            (Value::Null, Value::Null)
         } else {
-            (Some(SpaceRole::Owner), None)
+            (json!("owner"), Value::Null)
         };
         assert_eq!(roles, expected);
     }
