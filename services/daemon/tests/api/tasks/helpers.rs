@@ -1,9 +1,7 @@
 use lorebay_core::decode_task_id;
-use sea_orm::ConnectionTrait;
-use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait};
 use std::collections::BTreeSet;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
@@ -581,51 +579,5 @@ pub async fn expire_claim(server: &Server, task: &Value, elapsed: Duration) {
     )
     .await
     .unwrap();
-    database.close().await.unwrap();
-}
-
-pub async fn seed_lapsed_return(server: &Server, task: &Value) {
-    // The API cannot create a return caused by a lapsed claim on demand.
-    let task_id = decode_task_id(task["task_id"].as_str().unwrap()).unwrap();
-    let returned: DateTimeUtc = SystemTime::now().into();
-    let lapsed = returned - chrono::Duration::days(1);
-    let database = server.open_database().await;
-    let updated = database
-        .execute(
-            &Query::update()
-                .table(Alias::new("space_task"))
-                .value(Alias::new("state"), "planned")
-                .value(
-                    Alias::new("person_id"),
-                    Expr::col(Alias::new("planner_person_id")),
-                )
-                .value(Alias::new("lapsed_holder"), Expr::col(Alias::new("holder")))
-                .value(Alias::new("holder"), Option::<uuid::Uuid>::None)
-                .value(Alias::new("holding_sign_in_id"), Option::<uuid::Uuid>::None)
-                .value(Alias::new("holding_session_key"), Option::<String>::None)
-                .value(
-                    Alias::new("claim_lapses_at"),
-                    Option::<DateTimeWithTimeZone>::None,
-                )
-                .value(
-                    Alias::new("claim_lease_started_at"),
-                    Option::<DateTimeWithTimeZone>::None,
-                )
-                .value(Alias::new("claim_lapsed_at"), lapsed.fixed_offset())
-                .value(Alias::new("quiet"), false)
-                .value(Alias::new("state_changed_at"), returned.fixed_offset())
-                .value(Alias::new("state_changed_by"), Option::<uuid::Uuid>::None)
-                .value(
-                    Alias::new("state_changed_agent_id"),
-                    Option::<uuid::Uuid>::None,
-                )
-                .and_where(Expr::col(Alias::new("random_id")).eq(task_id))
-                .and_where(Expr::col(Alias::new("state")).eq("working"))
-                .and_where(Expr::col(Alias::new("planner_person_id")).is_not_null())
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(updated.rows_affected(), 1);
     database.close().await.unwrap();
 }

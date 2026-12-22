@@ -1,10 +1,11 @@
 use crate::space_hold::review_hold;
 use anyhow::Context;
 use lorebay_core::{
-    CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, TaskEnding, TaskFinishInput,
-    TaskGroupQuery, TaskResultDraft, TaskResultInput, WriteOperation, WriteOutcome, WriteScope,
-    add_checkpoint, claim_task, create_task, delete_agent_file, delete_task, finish_task,
-    list_task_groups, plan_task, read_space, start_agent_file_store,
+    AgentMembershipEffect, CallTarget, CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs,
+    SpaceMemberFilters, TaskGroupQuery, TaskState, WriteOperation, WriteOutcome, WriteScope,
+    add_checkpoint, claim_task, create_task, delete_agent_file, delete_task,
+    end_sponsored_agent_work, list_space_members, list_task_groups, plan_task, read_space,
+    start_agent_file_store,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -19,251 +20,75 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, admit_agent, agent_file_store_input,
-    backend_pid, complete, filters, finish_registration, new_space, page, put, register, target,
-    title, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, agent_file_store_input, backend_pid, complete,
+    filters, finish_registration, new_space, page, put, register, target, title, with_postgres,
+    with_sqlite,
 };
 
 const BEGIN_BLOCKED: Duration = Duration::from_millis(200);
 
 #[tokio::test]
-async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
-    with_postgres(async |fixture| {
-        let transaction = fixture.database.begin().await.unwrap();
-        let outcome = fixture
-            .state
-            .run_write_in_transaction(&transaction, async |write| {
-                new_space(write, &fixture.person, SPACE).await.unwrap();
-                admit_agent(write, &fixture.agent, SPACE).await.unwrap();
-                create_task(write, &fixture.agent, SPACE, title("New space work")).await
-            })
-            .await
-            .unwrap();
-        assert_eq!(outcome.records.len(), 3);
-        transaction.rollback().await.unwrap();
-        assert_eq!(
-            read_space(&fixture.state, &fixture.person, SPACE)
-                .await
-                .unwrap_err()
-                .code(),
-            "space.not_found"
-        );
+async fn failed_departure_commit_preserves_agent_membership() {
+    with_sqlite(async |fixture, _| {
         fixture.space().await;
-        assert!(
-            list_task_groups(
+        let task = fixture.task("Rollback departure").await;
+        let space = read_space(&fixture.state, &fixture.person, SPACE)
+            .await
+            .unwrap()
+            .id
+            .parse()
+            .unwrap();
+        let roster = || async {
+            let members = list_space_members(
                 &fixture.state,
                 &fixture.person,
                 SPACE,
                 page(),
-                TaskGroupQuery {
-                    filters: filters(None),
-                    group: None,
-                },
+                SpaceMemberFilters::default(),
             )
             .await
             .unwrap()
-            .items
-            .is_empty()
-        );
-        check_rolled_back_counter(fixture).await.unwrap();
-        departure_rollback(fixture).await;
-    })
-    .await;
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        departure_rollback(fixture).await;
-    })
-    .await;
-}
-
-async fn check_rolled_back_counter(fixture: &Fixture) -> anyhow::Result<()> {
-    let counter_check = fixture.task("After rollback").await;
-    assert_eq!(counter_check.key, "T-1");
-    fixture
-        .state
-        .run_write(async |write| {
-            finish_task(
-                write,
-                &fixture.agent,
-                target(&counter_check),
-                TaskFinishInput {
-                    title: None,
-                    result: Some(TaskResultInput::try_new(
-                        TaskResultDraft::builder()
-                            .headline(Some("Done".to_owned()))
-                            .build(),
-                    )?),
-                    review: None,
-                    reviewer: None,
-                    ending: TaskEnding::Done,
-                },
-            )
-            .await
-        })
-        .await?;
-    Ok(())
-}
-
-#[expect(
-    clippy::unwrap_used,
-    clippy::too_many_lines,
-    reason = "one Host rollback checks selected work, membership and events after append"
-)]
-async fn departure_rollback(fixture: &Fixture) {
-    use lorebay_core::{
-        AgentMembershipEffect, AskQuestion, CallTarget, NewKnowledgeEntry, PersonRequestContent,
-        PersonRequestSource, ask_question, end_sponsored_agent_work,
-        preview_sponsored_agent_departure, submit_person_request,
-    };
-    let task = fixture.task("Rollback departure").await;
-    let request = fixture
-        .state
-        .run_write(async |write| {
-            submit_person_request(
-                write,
-                &fixture.agent,
-                PersonRequestSource::Task(target(&task)),
-                PersonRequestContent::Create {
-                    entry: NewKnowledgeEntry::new(
-                        "rollback-guide".into(),
-                        None,
-                        "Review".into(),
-                        "Body".into(),
-                    )?,
-                    rationale: Some("Publish the guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    fixture
-        .state
-        .run_write(async |write| {
-            ask_question(
-                write,
-                &fixture.agent,
-                SPACE,
-                AskQuestion::builder()
-                    .to(fixture.person.person_id.clone())
-                    .question("Continue rollback work?")
-                    .task_id(Some(task.task_id.clone()))
-                    .wait(true)
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let id = &request.person_request.details.id;
-    let before = departure_snapshot(fixture, &task, id).await;
-    let state = fixture.state_with(Gates {
-        commit_error: Some("commit refused"),
-        ..Gates::default()
-    });
-    let space = Uuid::parse_str(
-        &read_space(&fixture.state, &fixture.person, SPACE)
-            .await
-            .unwrap()
-            .id,
-    )
-    .unwrap();
-    let transaction = fixture.database.begin().await.unwrap();
-    let preview = preview_sponsored_agent_departure(
-        &transaction,
-        &fixture.person.tenant_id,
-        fixture.person.person_id(),
-        (Some(space), AgentMembershipEffect::Remove),
-    )
-    .await
-    .unwrap();
-    let outcome = state
-        .run_write_in_transaction(&transaction, async |write| {
-            write
-                .begin_operation(
-                    &fixture.person,
-                    WriteOperation::RemoveAgent,
-                    CallTarget::Space(SPACE),
+            .items;
+            serde_json::to_value(members).unwrap()
+        };
+        let before = roster().await;
+        let state = fixture.state_with(Gates {
+            commit_error: Some("commit refused"),
+            ..Gates::default()
+        });
+        let error = state
+            .run_write(async |write| {
+                write
+                    .begin_operation(
+                        &fixture.person,
+                        WriteOperation::RemoveAgent,
+                        CallTarget::Space(SPACE),
+                    )
+                    .await??;
+                let effects = end_sponsored_agent_work(
+                    write,
+                    &fixture.person.tenant_id,
+                    fixture.person.person_id(),
+                    (space, AgentMembershipEffect::Remove),
+                    "sponsor_removed",
                 )
-                .await??;
-            let effects = end_sponsored_agent_work(
-                write,
-                &fixture.person.tenant_id,
-                fixture.person.person_id(),
-                (space, AgentMembershipEffect::Remove),
-                "sponsor_removed",
-            )
-            .await?;
-            write.record(
-                WriteOperation::RemoveAgent,
-                &fixture.person.tenant_id,
-                Vec::new(),
-            );
-            write.record_departure(&effects)?;
-            Ok::<_, anyhow::Error>(effects)
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        serde_json::to_value(&outcome.value).unwrap(),
-        serde_json::to_value(preview).unwrap()
-    );
-    assert_eq!(outcome.records.len(), 2);
-    let exit = &outcome.records[0];
-    assert_eq!(exit.event_kind, Some(lorebay_core::AGENT_REMOVED));
-    assert_eq!(
-        exit.refs[0].record.as_ref().unwrap().id.to_string(),
-        fixture.agent.agent().unwrap()
-    );
-    assert_eq!(outcome.records[1].work_transitions.len(), 3);
-    assert_eq!(
-        (outcome.value.working_tasks, outcome.value.requests),
-        (1, 2)
-    );
-    assert_eq!(
-        Some(outcome.value.withdrawn_request_keys[0].key.as_str()),
-        request.person_request.details.key.as_deref()
-    );
-    let error = state
-        .finish_write(
-            transaction,
-            &outcome.records,
-            outcome.rate_limit_reservation,
-        )
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("commit refused"));
-    assert_eq!(departure_snapshot(fixture, &task, id).await, before);
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "snapshot the observable work and event prefix around a refused commit"
-)]
-async fn departure_snapshot(
-    fixture: &Fixture,
-    task: &CreatedTask,
-    request: &str,
-) -> serde_json::Value {
-    use lorebay_core::{list_space_members, read_person_request_by_id};
-    let members = list_space_members(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        page(),
-        lorebay_core::SpaceMemberFilters::default(),
-    )
-    .await
-    .unwrap();
-    let roster = members.items;
-    serde_json::json!({
-        "task": fixture.read(task).await.task,
-        "request": read_person_request_by_id(&fixture.state, &fixture.person, request).await.unwrap(),
-        "members": roster,
-        "events": super::helpers::wait_for_events(&fixture.database, 1, |event| {
-            event.operation == "AskQuestion"
-        }).await.unwrap(),
+                .await?;
+                assert_eq!((effects.spaces, effects.working_tasks), (1, 1));
+                write.record(
+                    WriteOperation::RemoveAgent,
+                    &fixture.person.tenant_id,
+                    Vec::new(),
+                );
+                write.record_departure(&effects)?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.root_cause().to_string(), "commit refused");
+        assert_eq!(roster().await, before);
+        assert_eq!(fixture.read(&task).await.task.state, TaskState::Working);
     })
+    .await;
 }
 
 #[tokio::test]

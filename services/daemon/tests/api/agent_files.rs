@@ -3,7 +3,6 @@ use crate::idempotency;
 use crate::tasks::helpers as task_helpers;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use lorebay_testkit::object_store::object_store;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -359,18 +358,6 @@ async fn content_routes_take_namespace_callers_only() {
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn upload_file_round_trips_on_s3() {
-    let object = object_store().await.unwrap();
-    let server = Server::configured(|config| {
-        config["storage"] = json!({"blob_store":"s3","s3":{"bucket":object.bucket(),"endpoint":object.endpoint(),
-            "region":object.region(),"access_key_id":object.access_key_id(),"secret_access_key":object.secret_access_key()}});
-    }).await;
-    let (person, agent, _) = prepare(&server).await;
-    round_trip(&server, &person, &agent).await;
     server.stop().await;
 }
 

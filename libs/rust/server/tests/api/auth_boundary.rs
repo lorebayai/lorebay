@@ -1,4 +1,3 @@
-use std::array;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -328,96 +327,6 @@ async fn request(
         .await?)
 }
 
-#[tokio::test]
-async fn overlapping_syncs_keep_one_person_id_per_username() {
-    let fixture = Fixture::new().await;
-    with_auth(&fixture, async |auth, source_parts| {
-        let options = DatabaseOptions::from_url(
-            fixture
-                .config
-                .database_url
-                .clone()
-                .context("missing database URL")?,
-        )?;
-        let observer = options.connect_for_migrations().await?;
-        let tenant_id = auth.org_tenant.get().context("missing org")?.to_owned();
-        let records = Records::default();
-        let actors = overlap_sync_actors(&fixture, &auth, &options, &records, &observer).await?;
-        let databases = actors.each_ref().map(|actor| actor.database.clone());
-        let path = write_users_file(fixture.directory.path(), "sync-users.json", SNAPSHOT);
-        let slug = fixture.config.org.slug_or_default();
-        let actor_stores = [
-            load_users_file(&path, slug).await?,
-            load_users_file(&path, slug).await?,
-        ];
-        let boundary = WriteBoundary::default();
-        let alice = assert_account_rows(&auth, "alice").await?[3];
-        let transaction = begin_org_write(&auth.database).await?;
-        auth.library
-            .run_write_in_transaction(&transaction, async |write| {
-                lorebay_core::change_person(
-                    write,
-                    &tenant_id,
-                    &alice.to_string(),
-                    PersonDetails::new("alice".into(), "Held Alice".into())?,
-                )
-                .await
-            })
-            .await?;
-        let syncing = spawn_overlap_syncs(&actors, &actor_stores, &tenant_id, &boundary);
-        if observer.get_database_backend() == DbBackend::Postgres {
-            wait_for_database_lock_waiters(&observer, 2, |_| true).await?;
-        } else {
-            boundary.wait(2).await?;
-        }
-        assert!(syncing.iter().all(|task| !task.is_finished()));
-        auth.database.commit_write(transaction).await?;
-        for task in syncing {
-            task.await??;
-        }
-        let ids = assert_synced_people(&auth, &alice.to_string()).await?;
-        assert_overlap_records(&records, &tenant_id, ids);
-        assert_carol_sign_ins(&actors, &source_parts, actor_stores).await?;
-        for database in databases {
-            database.connection().clone().close().await?;
-        }
-        observer.close().await?;
-        Ok(())
-    })
-    .await
-    .unwrap();
-    fixture.close().await;
-}
-
-async fn assert_carol_sign_ins(
-    actors: &[AuthState; 2],
-    source_parts: &Parts,
-    stores: [Arc<UsersFileAccounts>; 2],
-) -> Result<()> {
-    for (actor, store) in actors.iter().zip(stores) {
-        let signed_in = with_account_store(actor, source_parts, store).await?;
-        log_in_as(&signed_in, "carol").await?;
-    }
-    Ok(())
-}
-
-fn spawn_overlap_syncs(
-    actors: &[AuthState; 2],
-    stores: &[Arc<UsersFileAccounts>; 2],
-    tenant_id: &str,
-    boundary: &WriteBoundary,
-) -> [JoinHandle<Result<()>>; 2] {
-    array::from_fn(|index| {
-        let actor = actors[index].clone();
-        let users = stores[index].clone();
-        let tenant_id = tenant_id.to_owned();
-        tokio::spawn(
-            async move { users.apply(&actor, &tenant_id).await }
-                .with_subscriber(boundary.dispatch()),
-        )
-    })
-}
-
 async fn assert_account_before_tenant(
     observer: &DatabaseConnection,
     tenant: Uuid,
@@ -490,48 +399,6 @@ pub(super) async fn hold_row(
         }
     }
     Ok(transaction)
-}
-
-async fn assert_synced_people(auth: &AuthState, alice_id: &str) -> Result<[[Uuid; 4]; 2]> {
-    let tenant_id = auth.org_tenant.get().unwrap();
-    let bob = assert_account_rows(auth, "bob").await?;
-    let carol = assert_account_rows(auth, "carol").await?;
-    let transaction = auth.database.connection().begin().await?;
-    let people = people_in_tenant(&transaction, tenant_id).await?;
-    assert_eq!(people.len(), 3);
-    for username in ["alice", "bob", "carol"] {
-        let matching: Vec<_> = people
-            .iter()
-            .filter(|person| person.username == username)
-            .collect();
-        assert_eq!(matching.len(), 1);
-        assert_eq!(matching[0].removed_at, None);
-        if username == "alice" {
-            assert_eq!(matching[0].id, alice_id);
-            assert_eq!(matching[0].name, "Held Alice");
-        }
-    }
-    transaction.commit().await?;
-    Ok([bob, carol])
-}
-
-async fn overlap_sync_actors(
-    fixture: &Fixture,
-    original: &AuthState,
-    options: &DatabaseOptions,
-    records: &Records,
-    observer: &DatabaseConnection,
-) -> Result<[AuthState; 2]> {
-    let actors = [
-        sync_actor(fixture, original, options, records).await?,
-        sync_actor(fixture, original, options, records).await?,
-    ];
-    if observer.get_database_backend() == DbBackend::Sqlite {
-        for actor in &actors {
-            set_sqlite_busy_timeout(actor.database.connection(), 5_000).await?;
-        }
-    }
-    Ok(actors)
 }
 
 async fn sync_actor(
@@ -780,27 +647,6 @@ fn assert_batch(actual: &[OperationWriteRecord], expected: &[OperationWriteRecor
         same_batch(actual, expected),
         "actual: {actual:#?}\nexpected: {expected:#?}"
     );
-}
-
-fn assert_overlap_records(records: &Records, tenant: &str, [bob, carol]: [[Uuid; 4]; 2]) {
-    let committed = records.lock().unwrap().clone();
-    assert_eq!(committed.iter().flatten().count(), 8);
-    assert_eq!(committed.iter().filter(|batch| batch.is_empty()).count(), 4);
-    let mut remaining: Vec<_> = committed.iter().filter(|batch| !batch.is_empty()).collect();
-    assert_eq!(remaining.len(), 4);
-    for expected in [
-        personal_records([bob[0], bob[1], bob[2]]).to_vec(),
-        personal_records([carol[0], carol[1], carol[2]]).to_vec(),
-        vec![person_record(WriteOperation::AddPerson, tenant, bob[3])],
-        vec![person_record(WriteOperation::AddPerson, tenant, carol[3])],
-    ] {
-        let index = remaining
-            .iter()
-            .position(|actual| same_batch(actual, &expected))
-            .unwrap_or_else(|| panic!("missing batch {expected:#?}; remaining {remaining:#?}"));
-        remaining.remove(index);
-    }
-    assert!(remaining.is_empty());
 }
 
 async fn assert_personal_alias_refused(

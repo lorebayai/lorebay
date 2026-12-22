@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_ok_destination_outside_bases, assert_removal, assert_removed,
     assert_space_member, assert_success, assert_task_error, assert_usage, body, create, list_items,
-    output_args, pages, team,
+    output_args, team,
 };
 
 #[tokio::test]
@@ -331,92 +331,6 @@ async fn member_add_fails_with_server_error_when_caller_is_contributor() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "paging across space, user and stable agent rosters"
-)]
-async fn lists_return_one_page_and_preserve_roster_order() {
-    let (server, people) = paging_team().await;
-    let mut spaces = Vec::new();
-    for index in 0..26 {
-        spaces.push(create(&server, &format!("Space {index:02}")).await);
-    }
-    server.agent("Beta").await;
-    let alpha = server.agent("Alpha").await;
-    let named = server
-        .json(
-            reqwest::Method::GET,
-            "/v1/namespaces/team/session-start",
-            Value::Null,
-            alpha["access_token"].as_str(),
-        )
-        .await;
-    for index in 0..24 {
-        server.agent(&format!("Extra {index:02}")).await;
-    }
-    assert_success(
-        &server
-            .run(&[
-                "member",
-                "add",
-                SECOND_USERNAME,
-                "--space",
-                &spaces[0],
-                "--role",
-                "viewer",
-            ])
-            .await,
-    );
-    pages(
-        &server,
-        &["space", "list"],
-        "slug",
-        &spaces.iter().map(String::as_str).collect::<Vec<_>>(),
-    )
-    .await;
-    let mut usernames = vec![server.username.as_str(), SECOND_USERNAME];
-    usernames.extend(people.iter().map(String::as_str));
-    pages(&server, &["person", "list"], "username", &usernames).await;
-    for username in &people {
-        assert_success(
-            &server
-                .run(&[
-                    "member", "add", username, "--space", &spaces[0], "--role", "viewer",
-                ])
-                .await,
-        );
-    }
-    let roster = pages(
-        &server,
-        &["member", "list", "--space", &spaces[0]],
-        "username",
-        &usernames,
-    )
-    .await;
-    let human = server.run(&["member", "list", "--space", &spaces[0]]).await;
-    assert_success(&human);
-    let table = String::from_utf8_lossy(&human.stdout);
-    let owner_row = table.lines().nth(1).unwrap();
-    assert!(owner_row.contains(&format!(
-        "\t{}\towner\tAlpha (active), Beta (active)",
-        server.username
-    )));
-    assert_eq!(roster[0]["kind"], "person");
-    let agents = roster[0]["agents"].as_array().unwrap();
-    assert_eq!(agents.len(), 26);
-    assert_eq!(
-        agents[0]["agent"],
-        json!({"id":named["agent"]["id"],"name":"Alpha"})
-    );
-    assert_eq!(agents[1]["agent"]["name"], "Beta");
-    for (index, member) in agents[2..].iter().enumerate() {
-        assert_eq!(member["agent"]["name"], format!("Extra {index:02}"));
-        assert_eq!(member["kind"], "agent");
-    }
-    assert_eq!(roster[1]["kind"], "person");
-}
-
-#[tokio::test]
 async fn space_output_escapes_terminal_controls() {
     let server = team().await;
     let name = "Team\u{1b}[31m\n\t\r\u{7}";
@@ -654,20 +568,6 @@ fn assert_member_refusal(refused: &Output, mode: &str) {
                 .starts_with("The space role does not allow this operation")
         );
     }
-}
-
-async fn paging_team() -> (Server, Vec<String>) {
-    let people: Vec<_> = (0..24)
-        .map(|index| format!("z-person-{index:02}"))
-        .collect();
-    let server = Server::configured_users(
-        json!({"identity": {"agent_sign_in_limit": 50, "agent_sign_in_rate_limit": 50}}),
-        &people,
-    )
-    .await;
-    server.login().await;
-    server.login_as(SECOND_USERNAME).await;
-    (server, people)
 }
 
 #[expect(

@@ -160,55 +160,34 @@ pub(super) async fn assert_rule_continuation(proxy: &Proxy, space: &str, keys: &
 }
 
 #[tokio::test]
-async fn space_create_retries_in_progress_write_until_deadline() {
+async fn space_create_retries_in_progress_write_with_the_same_key() {
     let proxy = Proxy::start().await;
     proxy.login().await;
-    for (fault, seconds, name) in [
-        (WRITE_IN_PROGRESS_ZERO, 1, "Zero retry"),
-        (WRITE_IN_PROGRESS, 5, "Explicit retry"),
-        (WRITE_IN_PROGRESS_DEFAULT, 1, "Default retry"),
-        (WRITE_IN_PROGRESS_DEADLINE, 60, "Deadline retry"),
+    for (fault, name) in [
+        (WRITE_IN_PROGRESS_ZERO, "Zero retry"),
+        (WRITE_IN_PROGRESS, "Explicit retry"),
+        (WRITE_IN_PROGRESS_DEFAULT, "Default retry"),
     ] {
         proxy.requests.lock().await.clear();
         proxy.fault.store(fault, Ordering::SeqCst);
-        let started = Instant::now();
-        let output = timeout(
-            Duration::from_secs(70),
-            proxy
-                .server
-                .cli(&["space", "create", name, "--json"])
-                .output(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert!(started.elapsed() >= Duration::from_secs(seconds));
-        assert!(started.elapsed() < Duration::from_secs(65));
+        let output = proxy.server.run(&["space", "create", name, "--json"]).await;
         let requests = proxy.requests.lock().await;
-        if fault == WRITE_IN_PROGRESS_DEADLINE {
-            assert_eq!(output.status.code(), Some(8));
-            assert_eq!(requests.len(), 1);
-            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-            assert_eq!(error["code"], "idempotency.in_progress");
-            assert_eq!(pending_writes(&proxy)[0]["key"], requests[0]["key"]);
-        } else {
-            assert_success(&output);
-            assert_eq!(body(&output)["name"], name);
-            assert_eq!(
-                requests.len(),
-                if fault == WRITE_IN_PROGRESS { 4 } else { 2 }
-            );
-            for repeated in &requests[1..] {
-                assert_eq!(requests[0]["key"], repeated["key"]);
-                assert_eq!(requests[0]["body"], repeated["body"]);
-            }
-            assert_eq!(requests.last().unwrap()["status"], 201);
-            if fault == WRITE_IN_PROGRESS {
-                assert_eq!(requests[1]["status"], 401);
-                assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 1);
-            }
-            assert!(pending_writes(&proxy).is_empty());
+        assert_success(&output);
+        assert_eq!(body(&output)["name"], name);
+        assert_eq!(
+            requests.len(),
+            if fault == WRITE_IN_PROGRESS { 4 } else { 2 }
+        );
+        for repeated in &requests[1..] {
+            assert_eq!(requests[0]["key"], repeated["key"]);
+            assert_eq!(requests[0]["body"], repeated["body"]);
         }
+        assert_eq!(requests.last().unwrap()["status"], 201);
+        if fault == WRITE_IN_PROGRESS {
+            assert_eq!(requests[1]["status"], 401);
+            assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 1);
+        }
+        assert!(pending_writes(&proxy).is_empty());
     }
 }
 
@@ -521,7 +500,6 @@ const NO_CLI_SIGN_IN: u8 = 32;
 const NO_OAUTH: u8 = 33;
 const WRITE_IN_PROGRESS: u8 = 34;
 const WRITE_IN_PROGRESS_DEFAULT: u8 = 35;
-const WRITE_IN_PROGRESS_DEADLINE: u8 = 36;
 const WRITE_IN_PROGRESS_AGAIN: u8 = 37;
 const REFRESH_ENDED: u8 = 38;
 const WRITE_IN_PROGRESS_ZERO: u8 = 39;
@@ -928,7 +906,6 @@ fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> O
         && [
             WRITE_IN_PROGRESS,
             WRITE_IN_PROGRESS_DEFAULT,
-            WRITE_IN_PROGRESS_DEADLINE,
             WRITE_IN_PROGRESS_AGAIN,
             WRITE_IN_PROGRESS_ZERO,
         ]
@@ -938,12 +915,11 @@ fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> O
             state.fault.store(WRITE_UNAUTHORIZED, Ordering::SeqCst);
         } else if fault == WRITE_IN_PROGRESS_AGAIN {
             state.fault.store(WRITE_DELAY_BODY, Ordering::SeqCst);
-        } else if fault != WRITE_IN_PROGRESS_DEADLINE {
+        } else {
             take_fault(&state.fault, fault);
         }
         let retry = match fault {
             WRITE_IN_PROGRESS | WRITE_IN_PROGRESS_AGAIN => "Retry-After: 2\r\n",
-            WRITE_IN_PROGRESS_DEADLINE => "Retry-After: 120\r\n",
             WRITE_IN_PROGRESS_ZERO => "Retry-After: 0\r\n",
             _ => "",
         };

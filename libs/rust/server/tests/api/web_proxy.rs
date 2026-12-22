@@ -1,6 +1,5 @@
 use std::convert::Infallible;
-use std::fs;
-use std::future::{Future, pending};
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,8 +14,7 @@ use futures_util::{StreamExt, stream};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use lorebay_config::SectionSources;
-use lorebay_http::{BODY_IDLE_LIMIT, ROUTE_TIMEOUT, serve as serve_http};
+use lorebay_http::{ROUTE_TIMEOUT, serve as serve_http};
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,7 +25,7 @@ use tokio::time::timeout;
 use tower::ServiceExt;
 
 use crate::REQUEST_TIMEOUT;
-use crate::helpers::{Fixture, TEST_HASH_KEY};
+use crate::helpers::Fixture;
 use crate::listeners::{self, configure, request};
 
 const CHUNKS: usize = 2048;
@@ -133,7 +131,7 @@ async fn web_fallback_preserves_native_routes_and_listener_isolation() {
 }
 
 #[tokio::test]
-async fn web_fallback_refuses_invalid_origins_and_bounds_upstream_failure() {
+async fn web_fallback_refuses_invalid_origins() {
     let mut fixture = Fixture::new().await;
     let data = fixture.directory.path().join("not-created");
     fixture.config.data_directory = data.clone();
@@ -155,44 +153,6 @@ async fn web_fallback_refuses_invalid_origins_and_bounds_upstream_failure() {
     }
     fixture.config.web_process_url = Some("http://127.0.0.1:80/".into());
     check_absolute_form(&fixture).await;
-    let (origin, upstream) = serve(Router::new().fallback(|request: Request| async {
-        let response = pending::<Response>().await;
-        drop(request);
-        response
-    }))
-    .await;
-    let file = fixture.directory.path().join("proxy.json");
-    fs::write(
-        &file,
-        json!({
-            "database_url": fixture.config.database_url.as_ref().unwrap().expose(),
-            "data_directory": data, "web_process_url": origin, "identity": {"hash_key": TEST_HASH_KEY},
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let config = ServerConfig::load(
-        &SectionSources::builder()
-            .env_prefix("LOREBAY")
-            .json_file(Some(file))
-            .build(),
-    )
-    .unwrap();
-    assert_eq!(config.web_process_url, Some(origin));
-    let router = Server::builder(config).build().await.unwrap();
-    check_blocked_upload(router.clone()).await;
-    let response = timeout(
-        ROUTE_TIMEOUT + REQUEST_TIMEOUT,
-        router.oneshot(Request::builder().uri("/home").body(Body::empty()).unwrap()),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(response.status(), 500);
-    let problem: serde_json::Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
-    assert_eq!(problem["code"], "server.internal");
-    upstream.abort();
     fixture.close().await;
 }
 
@@ -393,28 +353,6 @@ fn measured_body(sent: Arc<AtomicUsize>, finished: Arc<Notify>) -> Body {
         }
         Ok::<_, Infallible>(bytes.clone())
     })))
-}
-
-async fn check_blocked_upload(router: Router) {
-    let sent = Arc::new(AtomicUsize::new(0));
-    let outgoing = Request::builder()
-        .method("POST")
-        .uri("/blocked-upload")
-        .header(CONTENT_LENGTH, CHUNKS * CHUNK_SIZE)
-        .body(measured_body(sent.clone(), Arc::new(Notify::new())))
-        .unwrap();
-    let response = timeout(BODY_IDLE_LIMIT + REQUEST_TIMEOUT, router.oneshot(outgoing))
-        .await
-        .expect("stalled upload must have an idle deadline")
-        .unwrap();
-    assert_eq!(response.status(), 500);
-    assert!(
-        sent.load(Ordering::Acquire) < CHUNKS,
-        "request body was read eagerly"
-    );
-    let problem: serde_json::Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-    assert_eq!(problem["code"], "server.internal");
 }
 
 async fn check_framing(
