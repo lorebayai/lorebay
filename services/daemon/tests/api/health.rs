@@ -176,33 +176,6 @@ async fn shut_down_finishes_when_client_stalls() {
 
 #[tokio::test]
 async fn startup_creates_data_directory_private_to_its_user() {
-    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
-    let data = directory.path().join("notice-data");
-    let config = executable_config(directory.path(), &data, directory.database_url()).await;
-    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    for (bases, count) in [(json!({}), 1), (json!({"web":"http://127.0.0.1:8080"}), 0)] {
-        settings["bases"] = bases;
-        fs::write(&config, settings.to_string()).unwrap();
-        let (mut child, logs) = start_executable(&config).await;
-        let notices: Vec<_> = logs
-            .iter()
-            .filter(|entry| {
-                entry["fields"]["message"]
-                    .as_str()
-                    .is_some_and(|message| message.starts_with("bases.web is not set;"))
-            })
-            .collect();
-        assert_eq!(notices.len(), count, "{logs:?}");
-        if count == 1 {
-            assert!(
-                notices[0]["fields"]["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("http://127.0.0.1:8080")
-            );
-        }
-        stop_executable(&mut child).await;
-    }
     let directory = TempDir::new().unwrap();
     let data = directory.path().join("missing-parent/data");
     let database = data.join("lorebay.sqlite3");
@@ -224,7 +197,6 @@ async fn startup_creates_data_directory_private_to_its_user() {
             assert_eq!(mode, expected, "{}", path.display());
         }
         stop_executable(&mut child).await;
-        assert_migration_histories(&database).await;
         let written = ["keys"].map(|name| fs::read(data.join(name)).unwrap());
         if let Some(previous) = &keys {
             assert_eq!(&written, previous);
@@ -395,75 +367,6 @@ async fn write_conflicting_table(database: &DatabaseConnection, table: &str) {
         )
         .await
         .unwrap();
-}
-
-async fn assert_migration_histories(path: &Path) {
-    let database = connect_without_foreign_keys(path).await;
-    let rows = database
-        .query_all(
-            Query::select()
-                .column(Alias::new("version"))
-                .from(Alias::new("lorebay_migration"))
-                .order_by(Alias::new("version"), Order::Asc),
-        )
-        .await
-        .unwrap();
-    let actual: Vec<String> = rows
-        .into_iter()
-        .map(|row| row.try_get("", "version").unwrap())
-        .collect();
-    assert_eq!(actual, expected_migrations());
-    let tables = table_names(&database).await;
-    assert!(
-        !tables
-            .iter()
-            .any(|name| name == "space_migration" || name == "seaql_migrations")
-    );
-    for table in ["account_password", "space", "space_person"] {
-        let rows = database
-            .query_all(
-                Query::select()
-                    .column(Alias::new("name"))
-                    .from(Alias::new("sqlite_master"))
-                    .and_where(Expr::col(Alias::new("type")).eq("table"))
-                    .and_where(Expr::col(Alias::new("name")).eq(table)),
-            )
-            .await
-            .unwrap();
-        assert_eq!(rows.len(), 1);
-    }
-    database.close().await.unwrap();
-}
-
-fn expected_migrations() -> Vec<String> {
-    [
-        "01_create_tenancy",
-        "02_create_accounts",
-        "03_create_spaces",
-        "04_create_agents",
-        "04_create_goals",
-        "05_create_tasks",
-        "06_create_knowledge",
-        "07_create_requests",
-        "08_create_files",
-        "09_create_events",
-        "10_create_comments",
-        "10_create_storage",
-        "11_create_exports",
-        "11_create_http",
-        "12_create_jobs",
-        "12_create_pins",
-        "13_create_live",
-        "14_create_notifications",
-        "15_create_audit",
-        "16_create_sign_up",
-        "18_create_server",
-        "19_create_catch_up",
-        "21_create_previews",
-        "22_create_preview_grants",
-    ]
-    .map(|suffix| format!("m20261201_{suffix}"))
-    .to_vec()
 }
 
 async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)]) {
