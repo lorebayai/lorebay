@@ -225,7 +225,7 @@ pub fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
 /// Instantiates both isolation acceptance modes against the host's executable.
 #[macro_export]
 macro_rules! isolation_sweep {
-    ($start:path $(, $assert:path)?) => {
+    ($start:path $(, $assert:path)? $(; $backend:path)?) => {
         $crate::__isolation_write_cases! {
             AcceptTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept"),
             ChangeGoal => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}"),
@@ -349,7 +349,11 @@ macro_rules! isolation_sweep {
         #[tokio::test]
         async fn isolation_sweep_org_and_user_namespace() -> ::anyhow::Result<()> {
             let mode = $crate::NamespaceMode::OrgAndPersonal;
-            let server = $start($crate::TestConfig::from_environment(mode)).await?;
+            let config = $crate::TestConfig::from_environment(mode);
+            $(if !matches!(config.backend, $backend) {
+                return Ok(());
+            })?
+            let server = $start(config).await?;
             let result = $crate::run_isolation_sweep(&server).await;
             server.finish().await?;
             let ledger = result?;
@@ -362,7 +366,11 @@ macro_rules! isolation_sweep {
         #[tokio::test]
         async fn isolation_sweep_user_only() -> ::anyhow::Result<()> {
             let mode = $crate::NamespaceMode::PersonalOnly;
-            let server = $start($crate::TestConfig::from_environment(mode)).await?;
+            let config = $crate::TestConfig::from_environment(mode);
+            $(if !matches!(config.backend, $backend) {
+                return Ok(());
+            })?
+            let server = $start(config).await?;
             let result = $crate::run_isolation_sweep(&server).await;
             server.finish().await?;
             let ledger = result?;

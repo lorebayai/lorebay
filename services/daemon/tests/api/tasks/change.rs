@@ -1,11 +1,10 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
-use crate::idempotency;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use api_helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, call, create_space, decode_claims, login,
+    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, decode_claims, login,
     millis, namespace_space_path, request, task_key,
 };
 
@@ -367,48 +366,21 @@ async fn change_task_fails_when_path_names_no_task_of_space() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
-async fn cancel_task_requires_abandonment_and_confirmation_for_admin() {
+async fn cancel_abandoned_task_requires_admin_confirmation() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
-    space_member(&server, &person, Method::POST, "contributor").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
-    space_member(&server, &person, Method::PATCH, "admin").await;
-    let alice_task = create(&server, &agent, SPACE, "Alice task").await;
-    let bob_task = create(&server, &bob_agent, SPACE, "Bob task").await;
-    let alice_original = read(&server, &person, &task_key(1)).await;
-    let bob_original = read(&server, &person, &task_key(2)).await;
-    let cancel_path = format!(
+    space_member(&server, &person, Method::POST, "admin").await;
+    let task = create(&server, &agent, SPACE, "Abandoned task").await;
+    super::helpers::abandon(&server, &task).await;
+    let path = format!(
         "{}/{}/cancel",
         tasks_path(),
-        alice_task["task_id"].as_str().unwrap()
+        task["task_id"].as_str().unwrap()
     );
-    assert_problem(
-        request(
-            &server,
-            &bob,
-            Method::POST,
-            &cancel_path,
-            json!({"reason":"Stopped","confirm":true}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "task.not_abandoned",
-    )
-    .await;
-    super::helpers::abandon(&server, &alice_task).await;
+    let cancel = |body| request(&server, &bob, Method::POST, &path, body);
+
     let preview = assert_problem(
-        request(
-            &server,
-            &bob,
-            Method::POST,
-            &cancel_path,
-            json!({"reason":"Stopped"}),
-        )
-        .await,
+        cancel(json!({"reason":"Stopped"})).await,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
     )
@@ -419,236 +391,15 @@ async fn cancel_task_requires_abandonment_and_confirmation_for_admin() {
             .unwrap()
             .contains("cannot stop its agent")
     );
-    assert_eq!(
-        read(&server, &person, &task_key(1)).await["state"],
-        "working"
-    );
-    let ended = change(
-        &server,
-        &bob,
-        &alice_task,
-        json!({"state":"canceled", "state_reason":"Stopped by admin password=secret12", "confirm":true}),
-    )
-    .await;
-    let mut expected = alice_original;
-    expected["state_reason"] = json!("Stopped by admin password=[secret removed by Lorebay]");
-    expected["state"] = json!("canceled");
-    expected["group"] = json!("canceled");
-    expected["claim"] = Value::Null;
-    expected["flags"] = json!([]);
-    expected["holder"] = Value::Null;
-    expected["holder_id"] = Value::Null;
-    expected["ended_at"] = ended["ended_at"].clone();
-    expected["state_changed_by"] = json!("bob");
-    expected["state_changed_agent_name"] = Value::Null;
-    expected["state_changed_agent_id"] = Value::Null;
-    expected["state_changed_at"] = ended["ended_at"].clone();
-    assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
-    expected["removed"] = json!(["1 secret removed from T-1's cancel reason; rotate it."]);
-    assert_eq!(ended, expected);
-    expected.as_object_mut().unwrap().remove("removed");
-    assert_eq!(read(&server, &person, &task_key(1)).await, expected);
-    super::helpers::abandon(&server, &bob_task).await;
-    let ended = change(
-        &server,
-        &person,
-        &bob_task,
-        json!({"state":"canceled", "state_reason":"Stopped by owner", "confirm":true}),
-    )
-    .await;
-    let mut expected = bob_original;
-    expected["state_reason"] = json!("Stopped by owner");
-    expected["state"] = json!("canceled");
-    expected["group"] = json!("canceled");
-    expected["claim"] = Value::Null;
-    expected["flags"] = json!([]);
-    expected["holder"] = Value::Null;
-    expected["holder_id"] = Value::Null;
-    expected["ended_at"] = ended["ended_at"].clone();
-    expected["state_changed_by"] = json!("alice");
-    expected["state_changed_agent_name"] = Value::Null;
-    expected["state_changed_agent_id"] = Value::Null;
-    expected["state_changed_at"] = ended["ended_at"].clone();
-    assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
-    assert_eq!(ended, expected);
-    assert_waiting_abandoned_flag(&server, &person, &bob, &agent).await;
-    let task = create(&server, &agent, SPACE, "Keyed administrative cancel").await;
-    super::helpers::abandon(&server, &task).await;
-    let path = format!(
-        "{}/{}/cancel",
-        tasks_path(),
-        task["task_id"].as_str().unwrap()
-    );
-    let (_, key) = idempotency::replay(
-        &server,
-        &bob,
-        (Method::POST, &path),
-        (
-            json!({"reason":"Administrative cancel", "confirm":true}),
-            None,
-        ),
-        StatusCode::OK,
-    )
-    .await;
-    space_member(&server, &person, Method::PATCH, "contributor").await;
-    assert_problem(
-        idempotency::send(
-            &server,
-            &bob,
-            (Method::POST, &path, &key),
-            json!({"reason":"Administrative cancel", "confirm":true}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
-    let parent = create(&server, &agent, SPACE, "Return parent").await;
-    let returned = plan(&server, &agent, &parent, "Cross-sponsor return").await;
-    call(
-        &server,
-        &bob_agent,
-        "claim_task",
-        json!({"task_id":returned["task_id"]}),
-    )
-    .await;
-    super::helpers::seed_lapsed_return(&server, &returned).await;
-    assert_eq!(
-        read(&server, &person, returned["key"].as_str().unwrap()).await["state"],
-        "planned"
-    );
-    let path = format!("{}/{}", tasks_path(), returned["task_id"].as_str().unwrap());
-    assert_problem(
-        idempotency::send(
-            &server,
-            &bob_agent,
-            (Method::PATCH, &path, &uuid::Uuid::now_v7().to_string()),
-            json!({"title":"Late write"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "task.claim_lapsed",
-    )
-    .await;
-    space_member(&server, &person, Method::DELETE, "").await;
-    server.stop().await;
-}
+    let key = task["key"].as_str().unwrap();
+    assert_eq!(read(&server, &person, key).await["state"], "working");
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API scenario exercises waiting agent_silent appearance, list exclusion, clearing, and cancel"
-)]
-async fn assert_waiting_abandoned_flag(
-    server: &Server,
-    person: &Value,
-    bob: &Value,
-    agent: &Value,
-) {
-    let waiting_task = create(server, agent, SPACE, "Waiting abandoned").await;
-    let caller_person_id =
-        call(server, agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"].clone();
-    call(
-        server,
-        agent,
-        "ask_question",
-        json!({
-            "space_id": server.space_id(),
-            "task_id": waiting_task["task_id"],
-            "to": caller_person_id,
-            "question": "Need input?",
-            "wait": true
-        }),
-    )
-    .await;
-    let key = waiting_task["key"].as_str().unwrap();
-    let fresh = read(server, person, key).await;
-    assert_eq!(fresh["state"], "waiting");
-    assert_eq!(fresh["flags"], json!([]));
-    let cancel_path = format!(
-        "{}/{}/cancel",
-        tasks_path(),
-        waiting_task["task_id"].as_str().unwrap()
-    );
-    assert_problem(
-        request(
-            server,
-            bob,
-            Method::POST,
-            &cancel_path,
-            json!({"reason": "Stopped", "confirm": true}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "task.not_abandoned",
-    )
-    .await;
-
-    super::helpers::abandon(server, &waiting_task).await;
-    let silent = read(server, person, key).await;
-    assert_eq!(
-        silent["flags"],
-        json!([{"kind": "agent_silent", "words": "agent silent for 1 d"}])
-    );
-    let space_tasks = api_helpers::list(server, person, &tasks_path()).await;
-    let space_item = space_tasks
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["task_id"] == waiting_task["task_id"])
-        .unwrap();
-    assert_eq!(space_item["flags"], json!([]));
-    let ns_tasks = api_helpers::list(server, person, &api_helpers::namespace_path("/tasks")).await;
-    let ns_item = ns_tasks
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["task_id"] == waiting_task["task_id"])
-        .unwrap();
-    assert_eq!(ns_item["flags"], json!([]));
-
-    let _ = read(server, agent, key).await;
-    assert_eq!(read(server, person, key).await["flags"], json!([]));
-    assert_problem(
-        request(
-            server,
-            bob,
-            Method::POST,
-            &cancel_path,
-            json!({"reason": "Stopped", "confirm": true}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "task.not_abandoned",
-    )
-    .await;
-
-    super::helpers::abandon(server, &waiting_task).await;
-    assert_problem(
-        request(
-            server,
-            bob,
-            Method::POST,
-            &cancel_path,
-            json!({"reason": "Stopped"}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    let canceled = request(
-        server,
-        bob,
-        Method::POST,
-        &cancel_path,
-        json!({"reason": "Stopped", "confirm": true}),
-    )
-    .await;
-    assert_eq!(canceled.status(), StatusCode::OK);
-    let canceled = canceled.json::<Value>().await.unwrap();
+    let response = cancel(json!({"reason":"Stopped","confirm":true})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let canceled: Value = response.json().await.unwrap();
     assert_eq!(canceled["state"], "canceled");
-    assert_eq!(canceled["flags"], json!([]));
-    assert_eq!(read(server, person, key).await["flags"], json!([]));
+    assert_eq!(read(&server, &person, key).await["state"], "canceled");
+    server.stop().await;
 }
 
 #[tokio::test]

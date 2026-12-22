@@ -88,14 +88,10 @@ impl Server {
     }
 
     pub async fn configured(settings: Value) -> Self {
-        Self::configured_users(settings, &[]).await
-    }
-
-    pub async fn configured_users(settings: Value, people: &[String]) -> Self {
         let directory = TempDir::new().unwrap();
         let username = scenario_username(&directory);
         let users = directory.path().join("users.json");
-        write_users(&users, &username, people).await;
+        write_users(&users, &username).await;
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
@@ -788,11 +784,10 @@ fn scenario_username(directory: &TempDir) -> String {
         .to_owned()
 }
 
-async fn write_users(path: &PathBuf, username: &str, people: &[String]) {
+async fn write_users(path: &PathBuf, username: &str) {
     let hash = password_hash().await;
     let users: Vec<_> = [username, SECOND_USERNAME]
         .into_iter()
-        .chain(people.iter().map(String::as_str))
         .map(|username| json!({"username":username,"password_hash":hash}))
         .collect();
     fs::write(path, serde_json::to_string(&users).unwrap()).unwrap();

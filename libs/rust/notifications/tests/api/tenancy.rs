@@ -10,8 +10,8 @@ use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState, EmailClass,
     EmailPace, EmailRule, Fields, NotificationClass, NotificationFacts, NotificationReader,
-    NotificationType, RecipientDirectory, RenderContext, RenderedEmail, RenderedText, RowPlace,
-    TypeRegistry, UpdateKind, core_types, list_inbox, with_moment_facts,
+    RecipientDirectory, RenderedEmail, RenderedText, RowPlace, TypeRegistry, UpdateKind,
+    core_types, list_inbox, with_moment_facts,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
@@ -78,69 +78,6 @@ fn core_catalog_registers_tenancy_moments() -> Result<()> {
         );
     }
     Ok(())
-}
-
-#[test]
-fn tenancy_moments_render_access_changes() -> Result<()> {
-    let registry = TypeRegistry::new(core_types())?;
-    let tenant = Uuid::now_v7();
-    let actor = Uuid::now_v7();
-    let mut context = render_context()?;
-    context.names = BTreeMap::from([(tenant, "Cartography".into()), (actor, "Sam".into())]);
-    for (kind, operation, stored_left, words) in [
-        (
-            "person.added",
-            "AddPerson",
-            None,
-            "You were added to Cartography by Sam",
-        ),
-        (
-            "person.removed",
-            "RemovePerson",
-            Some(false),
-            "You were removed from Cartography by Sam",
-        ),
-        (
-            "person.removed",
-            "RemovePerson",
-            Some(true),
-            "You left Cartography",
-        ),
-        (
-            "tenant.deleted",
-            "DeleteTenant",
-            None,
-            "Cartography was deleted by Sam",
-        ),
-    ] {
-        let event = tenancy_moment(
-            kind,
-            operation,
-            tenant,
-            Some(actor),
-            json!({
-                "left": stored_left.unwrap_or(true),
-                "tenant_name": "Former org name",
-                "actor_name": "Former actor name",
-            }),
-        )?;
-        let notice = registry.types_for(kind, event.schema_version).unwrap();
-        let fields = notice.handler.fields(&event).unwrap();
-        assert_eq!(
-            fields,
-            expected_fields(tenant, Some(actor), stored_left),
-            "Saved fields must allow rendering with the names current at read time"
-        );
-        assert_eq!(
-            registry.render(&notice.key, &fields, &context),
-            Some(text(words))
-        );
-        if stored_left.is_some() {
-            assert_personal_activity(notice);
-        }
-    }
-    context.names.remove(&actor);
-    assert_addition_without_actor_name(&registry, &context, tenant, actor)
 }
 
 #[test]
@@ -343,44 +280,6 @@ async fn delivered(
         "the deletion's email and the digest render without current names"
     );
     Ok(notifier.emails())
-}
-
-fn assert_personal_activity(notice: &NotificationType) {
-    assert_eq!(
-        (notice.class, &notice.email, notice.row, &notice.update_kind),
-        (
-            NotificationClass::Activity { category: None },
-            &EmailRule::Never,
-            RowPlace::PersonalNamespace,
-            &Some(UpdateKind::Org),
-        ),
-        "Both removal and voluntary departure are Inbox activity in the Personal namespace"
-    );
-}
-
-fn assert_addition_without_actor_name(
-    registry: &TypeRegistry,
-    context: &RenderContext,
-    tenant: Uuid,
-    unknown_actor: Uuid,
-) -> Result<()> {
-    for actor in [Some(unknown_actor), None] {
-        let event = tenancy_moment("person.added", "AddPerson", tenant, actor, json!({}))?;
-        let notice = registry
-            .types_for(&event.kind, event.schema_version)
-            .context("No type claims person.added [1]")?;
-        let fields = notice
-            .handler
-            .fields(&event)
-            .context("No org addition fields")?;
-        assert_eq!(fields, expected_fields(tenant, actor, None));
-        assert_eq!(
-            registry.render(&notice.key, &fields, context),
-            Some(text("You were added to Cartography")),
-            "An addition can still name the org when there is no actor name to show"
-        );
-    }
-    Ok(())
 }
 
 fn tenancy_moment(

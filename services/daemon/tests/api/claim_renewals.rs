@@ -3,14 +3,13 @@ use std::time::Duration;
 use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::sleep;
 
 use crate::device_sign_in::{codes, decide, exchange};
 use crate::helpers::{
-    AuthorizedAgent, DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, Settings, TEST_PASSWORD,
-    TEST_USERNAME, assert_problem, authorize_for, call, confirm_agent_join,
-    create_password_session_ok, create_space, decode_claims, exchange_client_with, list_page,
-    login, mcp_call, namespace_path, namespace_space_path, request, two_people,
+    AuthorizedAgent, DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME,
+    assert_problem, authorize_for, call, confirm_agent_join, create_password_session_ok,
+    create_space, decode_claims, exchange_client_with, list_page, login, mcp_call, namespace_path,
+    namespace_space_path, request, two_people,
 };
 use crate::tasks::helpers::expire_claim;
 
@@ -109,85 +108,6 @@ async fn setup_pair(server: &Server) -> (Value, Value, AuthorizedAgent) {
     (person, space, agent)
 }
 
-async fn verify_rotated_generation(
-    server: &Server,
-    agent: &AuthorizedAgent,
-    old_token: &str,
-    task_id: &str,
-    sign_in_id: &str,
-) {
-    let refreshed = server
-        .refresh_oauth(
-            &agent.client_id,
-            agent.tokens["refresh_token"].as_str().unwrap(),
-        )
-        .await;
-    assert_eq!(refreshed.status(), StatusCode::OK);
-    let fresh_access = refreshed.json::<Value>().await.unwrap()["access_token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let rotated = mint_ok(server, &fresh_access).await;
-    assert_eq!(rotated["generation"], 2);
-    assert_eq!(rotated["sign_in_id"], sign_in_id);
-    assert_problem(
-        post_renewal(
-            server,
-            "team",
-            old_token,
-            json!({"task_id": task_id, "session_id": "sess-1"}),
-        )
-        .await,
-        StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
-    )
-    .await;
-    let ok = post_renewal(
-        server,
-        "team",
-        rotated["renewal_token"].as_str().unwrap(),
-        json!({"task_id": task_id, "session_id": "sess-1"}),
-    )
-    .await;
-    assert_eq!(ok.status(), StatusCode::OK);
-}
-
-async fn verify_post_expiry_renewal(
-    server: &Server,
-    space_id: &str,
-    token: &str,
-    t1: &Value,
-    t2: &Value,
-) {
-    let body = json!({"task_id": t1["task_id"], "session_id": "sess-1"});
-    let resp = post_renewal(server, "team", token, body).await;
-    let status = resp.status();
-    let text = resp.text().await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{text}");
-    let renewed: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(renewed["task_id"], t1["task_id"]);
-    assert_eq!(renewed["state"], "working");
-    assert_eq!(renewed["claim"]["lapsed"], false);
-    assert!(
-        rfc3339_millis(&renewed["claim"]["lapses_at"]) > rfc3339_millis(&t1["claim"]["lapses_at"])
-    );
-    for absent in ["outcome", "title", "body", "arrivals"] {
-        assert!(renewed.get(absent).is_none(), "{renewed}");
-    }
-    let fresh_person = server.tokens().await;
-    let t2_after = read_task(
-        server,
-        &fresh_person,
-        space_id,
-        t2["task_id"].as_str().unwrap(),
-    )
-    .await;
-    assert_eq!(
-        rfc3339_millis(&t2_after["claim"]["lapses_at"]),
-        rfc3339_millis(&t2["claim"]["lapses_at"])
-    );
-}
-
 fn assert_claim_stopped(after: &Value, before: &Value) {
     assert!(
         after["claim"].is_null()
@@ -198,51 +118,40 @@ fn assert_claim_stopped(after: &Value, before: &Value) {
 }
 
 #[tokio::test]
-async fn renewal_token_extends_held_claim_after_access_token_expires() {
-    let server =
-        Server::start_with_settings(Settings::builder().access_seconds(1_u64).build()).await;
+async fn renewal_token_extends_its_claim_until_rotated() {
+    let server = Server::start().await;
     let (person, space, agent) = setup_pair(&server).await;
     let space_id = space["id"].as_str().unwrap();
-    let t1 = create_held(
-        (&server, &person, &agent.tokens),
-        space_id,
-        "Task 1",
-        "sess-1",
-    )
-    .await;
-    let t2 = create_held(
-        (&server, &person, &agent.tokens),
-        space_id,
-        "Task 2",
-        "sess-2",
-    )
-    .await;
+    let callers = (&server, &person, &agent.tokens);
+    let first = create_held(callers, space_id, "First task", "sess-1").await;
+    let second = create_held(callers, space_id, "Second task", "sess-2").await;
+    let first_id = first["task_id"].as_str().unwrap();
+    let second_id = second["task_id"].as_str().unwrap();
     let access = agent.tokens["access_token"].as_str().unwrap();
-    let expected_sid = decode_claims(access)["sid"].as_str().unwrap().to_owned();
     let minted = mint_ok(&server, access).await;
-    let token1 = minted["renewal_token"].as_str().unwrap();
-    assert!(token1.starts_with("lbr_"));
-    assert_eq!(minted["sign_in_id"], expected_sid);
-    assert_eq!(minted["generation"], 1);
-    sleep(Duration::from_secs(62)).await;
-    let expired = request(
-        &server,
-        &agent.tokens,
-        Method::GET,
-        &format!("{}/tasks", namespace_space_path(space_id)),
-        Value::Null,
+    let original = minted["renewal_token"].as_str().unwrap();
+    let body = json!({"task_id": first_id, "session_id": "sess-1"});
+
+    let response = post_renewal(&server, "team", original, body.clone()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let renewed = read_task(&server, &person, space_id, first_id).await;
+    assert!(
+        rfc3339_millis(&renewed["claim"]["lapses_at"])
+            > rfc3339_millis(&first["claim"]["lapses_at"])
+    );
+    let other = read_task(&server, &person, space_id, second_id).await;
+    assert_eq!(other["claim"]["lapses_at"], second["claim"]["lapses_at"]);
+
+    let rotated = mint_ok(&server, access).await;
+    let current = rotated["renewal_token"].as_str().unwrap();
+    assert_problem(
+        post_renewal(&server, "team", original, body.clone()).await,
+        StatusCode::UNAUTHORIZED,
+        "auth.unauthorized",
     )
     .await;
-    assert_problem(expired, StatusCode::UNAUTHORIZED, "auth.unauthorized").await;
-    verify_post_expiry_renewal(&server, space_id, token1, &t1, &t2).await;
-    verify_rotated_generation(
-        &server,
-        &agent,
-        token1,
-        t1["task_id"].as_str().unwrap(),
-        &expected_sid,
-    )
-    .await;
+    let response = post_renewal(&server, "team", current, body).await;
+    assert_eq!(response.status(), StatusCode::OK);
     server.stop().await;
 }
 

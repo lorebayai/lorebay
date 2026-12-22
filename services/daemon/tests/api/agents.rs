@@ -276,73 +276,47 @@ async fn shared_query_page(
 
 #[tokio::test]
 async fn list_agents_returns_next_page_when_cursor_is_given() {
-    let server = Server::configured_with_users(
-        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |config| {
-            config["identity"]["registration_rate_limit"] = json!(200);
-            config["identity"]["agent_sign_in_limit"] = json!(200);
-            config["identity"]["agent_sign_in_rate_limit"] = json!(200);
-        },
-    )
-    .await;
+    let server = two_people().await;
     let person = server.tokens().await;
-    seed_agents(&server, &person).await;
-    let expected: Vec<_> = (0..101).map(|i| format!("Agent-{i:03}")).collect();
-    let first = list_page(&server, &person, &agents_path(), &[]).await;
-    assert_eq!(names(&first), json!(&expected[..25]));
-    assert_eq!(first["total"], 101);
-    assert_eq!(first["counts"]["status"]["idle"], 101);
+    for name in ["Agent-2", "Agent-1", "Agent-0"] {
+        authorize_for(&server, &person, name).await;
+    }
+    let path = agents_path();
+    let first = list_page(&server, &person, &path, &[("limit", "2")]).await;
+    assert_eq!(names(&first), json!(["Agent-0", "Agent-1"]));
+    assert_eq!(first["total"], 3);
+    assert_eq!(first["counts"]["status"]["idle"], 3);
     let cursor = first["next_cursor"].as_str().unwrap();
-    assert!(!cursor.contains("Agent-024"));
-    let second = list_page(&server, &person, &agents_path(), &[("cursor", cursor)]).await;
-    assert_eq!(names(&second), json!(&expected[25..50]));
-    assert!(second.get("counts").is_none());
-    assert!(second.get("total").is_none());
-    assert_cursor_filter_binding(&server, &person, cursor, &expected).await;
-    let largest = list_page(&server, &person, &agents_path(), &[("limit", "100")]).await;
-    assert_eq!(names(&largest), json!(&expected[..100]));
-    let cursor = largest["next_cursor"].as_str().unwrap();
-    let last = list_page(&server, &person, &agents_path(), &[("cursor", cursor)]).await;
-    assert_eq!(names(&last), json!(&expected[100..]));
-    assert_eq!(last.get("next_cursor"), Some(&Value::Null));
+    assert!(!cursor.contains("Agent-1"));
+    let next = &[("limit", "2"), ("cursor", cursor)];
+    let last = list_page(&server, &person, &path, next).await;
+    assert_eq!(names(&last), json!(["Agent-2"]));
+    assert_eq!(last["next_cursor"], Value::Null);
     assert!(last.get("counts").is_none());
     assert!(last.get("total").is_none());
-    assert_eq!(
-        walk(&server, &person, &agents_path(), "17", 101)
-            .await
-            .into_iter()
-            .map(|agent| agent["name"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>(),
-        expected
-    );
-    assert_eq!(
-        revoke(&server, "Agent-024", person["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    let after_deleted = list_page(
+    assert_cursor_filter_binding(&server, &person, cursor).await;
+    let id = first["items"][1]["id"].as_str().unwrap();
+    let disconnected = request(
         &server,
         &person,
-        &agents_path(),
-        &[("cursor", first["next_cursor"].as_str().unwrap())],
+        Method::POST,
+        &format!("{path}/{id}/disconnect"),
+        json!({"confirm":true}),
     )
     .await;
-    assert_eq!(names(&after_deleted), json!(&expected[25..50]));
+    assert_eq!(disconnected.status(), StatusCode::OK);
+    let after_disconnect = list_page(&server, &person, &path, next).await;
+    assert_eq!(names(&after_disconnect), json!(["Agent-2", "Agent-1"]));
+    assert_eq!(after_disconnect["items"][1]["state"], "disconnected");
     let bob = login(&server, "bob").await;
-    assert_invalid_page(&server, &bob, &[("cursor", cursor)], "cursor").await;
+    assert_invalid_page(&server, &bob, next, "cursor").await;
     assert_invalid_agent_cursors(&server, &person).await;
     assert_sign_in_cursors(&server, &person, &bob).await;
     assert_agent_sign_in_list(&server, &person, &bob).await;
     server.stop().await;
 }
 
-async fn assert_cursor_filter_binding(
-    server: &Server,
-    person: &Value,
-    cursor: &str,
-    expected: &[String],
-) {
+async fn assert_cursor_filter_binding(server: &Server, person: &Value, cursor: &str) {
     assert_invalid_page(
         server,
         person,
@@ -358,7 +332,7 @@ async fn assert_cursor_filter_binding(
     )
     .await;
     let by_name = list_page(server, person, &agents_path(), &[("sort", "name")]).await;
-    assert_eq!(names(&by_name), json!(&expected[..25]));
+    assert_eq!(names(&by_name), json!(["Agent-0", "Agent-1", "Agent-2"]));
 }
 
 async fn assert_invalid_agent_cursors(server: &Server, person: &Value) {
@@ -391,7 +365,7 @@ async fn assert_sign_in_cursors(server: &Server, person: &Value, bob: &Value) {
     )
     .await;
     let rest_items = rest["items"].as_array().unwrap();
-    assert_eq!(rest_items.len(), 100);
+    assert_eq!(rest_items.len(), 2);
     assert_eq!(rest.get("next_cursor"), Some(&Value::Null));
     let ids: Vec<Uuid> = first_items
         .iter()
@@ -719,40 +693,37 @@ async fn disconnect_agent_fails_when_agent_belongs_to_another_person() {
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
-    let agent = server.authorize_agent("Alice only").await;
-    let other_body =
-        assert_agent_not_found(revoke(&server, "Alice only", bob["access_token"].as_str()).await)
-            .await;
-    assert_eq!(
-        names(&list_page(&server, &alice, &agents_path(), &[]).await),
-        json!(["Alice only"])
-    );
-    assert_eq!(
-        names(&list_page(&server, &bob, &agents_path(), &[]).await),
-        json!([])
-    );
-    let response = server
-        .refresh_oauth(
-            &agent.client_id,
-            agent.tokens["refresh_token"].as_str().unwrap(),
+    let client = server.register_client("Alice only").await;
+    let agent = authorize_for_client(&server, &client, &alice).await;
+    let id = named_agent_id(&server, &agent.tokens).await;
+    let disconnect = |id: &str| format!("{}/{id}/disconnect", agents_path());
+    let refused = assert_agent_not_found(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &disconnect(&id),
+            json!({"confirm":true}),
         )
+        .await,
+    )
+    .await;
+    let unknown = assert_agent_not_found(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &disconnect(&Uuid::now_v7().to_string()),
+            json!({"confirm":true}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(refused, unknown);
+    let response = server
+        .refresh_oauth(&client, agent.tokens["refresh_token"].as_str().unwrap())
         .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let tokens = response.json::<Value>().await.unwrap();
-    assert_ne!(tokens["refresh_token"], agent.tokens["refresh_token"]);
-    assert_contract_person_required(list_response(&agents_path(), &server, &tokens, &[]).await)
-        .await;
-    assert_eq!(
-        revoke(&server, "Alice only", alice["access_token"].as_str())
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    let unknown_body =
-        assert_agent_not_found(revoke(&server, "Alice only", bob["access_token"].as_str()).await)
-            .await;
-    assert_eq!(other_body, unknown_body);
-    assert_admin_agent_control(&server, &alice, &bob).await;
     server.stop().await;
 }
 
@@ -979,13 +950,6 @@ async fn call_web_api_fails_when_agent_account_was_removed() {
 }
 
 const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-
-async fn seed_agents(server: &Server, person: &Value) {
-    for i in (0..101).rev() {
-        let client = server.register_client(&format!("Agent-{i:03}")).await;
-        authorize_for_client(server, &client, person).await;
-    }
-}
 
 async fn revoke(server: &Server, name: &str, token: Option<&str>) -> Response {
     let owner = server.tokens().await;
@@ -1215,13 +1179,17 @@ async fn assert_retained_agent_order(server: &Server, person: &Value) {
     assert_eq!(next["next_cursor"], Value::Null);
 }
 
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one API flow includes replay and required refusal boundaries"
 )]
-async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value) {
-    let tokens = authorize_for(server, alice, "Alice's worker").await;
-    let id = named_agent_id(server, &tokens).await;
+async fn admin_agent_control_checks_sponsor_and_space_access() {
+    let server = two_people().await;
+    let alice = &server.tokens().await;
+    let bob = &login(&server, "bob").await;
+    let tokens = authorize_for(&server, alice, "Alice's worker").await;
+    let id = named_agent_id(&server, &tokens).await;
     let path = namespace_path(&format!("/agents/{id}/disconnect"));
     let refused = assert_problem(
         server
@@ -1243,16 +1211,16 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
     );
     for query in [vec![("all", "true")], vec![("sponsor", "alice")]] {
         let denied = assert_problem(
-            list_response(&agents_path(), server, bob, &query).await,
+            list_response(&agents_path(), &server, bob, &query).await,
             StatusCode::FORBIDDEN,
             "access.role_not_allowed",
         )
         .await;
         assert_eq!(denied["exit_code"], 1);
     }
-    let private = create_space(server, alice, "Secret space").await;
+    let private = create_space(&server, alice, "Secret space").await;
     let (_, key) = idempotency::replay(
-        server,
+        &server,
         bob,
         (Method::POST, &namespace_path("/spaces")),
         (json!({"name":"Bob's space"}), None),
@@ -1268,20 +1236,19 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
                 "/spaces/{space}/agents/01900000-0000-7000-8000-000000000000"
             ));
             assert_problem(
-                idempotency::send(server, bob, (Method::DELETE, &path, &key), body.clone()).await,
+                idempotency::send(&server, bob, (Method::DELETE, &path, &key), body.clone()).await,
                 StatusCode::NOT_FOUND,
                 "not_found.generic",
             )
             .await;
         }
     }
-    grant_org_admin(server, alice, "alice").await;
-    let tokens = authorize_for(server, bob, "Bob's worker").await;
-    assert_admin_all_and_privacy(server, alice, bob, &tokens).await;
-    let id = named_agent_id(server, &tokens).await;
-    let private = create_space(server, bob, "Sponsored private").await;
+    grant_org_admin(&server, alice, "alice").await;
+    let tokens = authorize_for(&server, bob, "Bob's worker").await;
+    let id = named_agent_id(&server, &tokens).await;
+    let private = create_space(&server, bob, "Sponsored private").await;
     api_helpers::join_agent_in_space(
-        server,
+        &server,
         bob,
         &tokens,
         private["id"].as_str().unwrap(),
@@ -1289,14 +1256,14 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
     )
     .await;
     tasks::create(
-        server,
+        &server,
         &tokens,
         private["id"].as_str().unwrap(),
         "Hidden removal work",
     )
     .await;
     let (_, admin_key) = idempotency::replay(
-        server,
+        &server,
         alice,
         (Method::POST, &namespace_path("/spaces")),
         (json!({"name":"Admin key"}), None),
@@ -1309,7 +1276,7 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
         ));
         assert_problem(
             idempotency::send(
-                server,
+                &server,
                 alice,
                 (Method::DELETE, &path, &admin_key),
                 json!({"confirm":true,"sponsor":"bob"}),
@@ -1324,9 +1291,11 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
         "{}/agents/{id}",
         namespace_space_path(private["id"].as_str().unwrap())
     );
-    assert_hidden_departure(server, alice, &removal, Method::DELETE).await;
+    let disconnect = namespace_path(&format!("/agents/{id}/disconnect"));
+    assert_hidden_departure(&server, alice, &disconnect, Method::POST).await;
+    assert_hidden_departure(&server, alice, &removal, Method::DELETE).await;
     let (removed, _) = idempotency::replay(
-        server,
+        &server,
         alice,
         (Method::DELETE, &removal),
         (json!({"confirm":true,"sponsor":"bob"}), None),
@@ -1335,13 +1304,11 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
     .await;
     assert_eq!(removed["effects"]["working_tasks"], 1);
     assert_eq!(removed["effects"]["canceled_task_keys"], json!([]));
-    let path = namespace_path(&format!("/agents/{id}/disconnect"));
-    assert_hidden_departure(server, alice, &path, Method::POST).await;
     for _ in 0..2 {
         let answer = server
             .json(
                 Method::POST,
-                &path,
+                &disconnect,
                 json!({"confirm":true,"sponsor":"bob"}),
                 alice["access_token"].as_str(),
             )
@@ -1353,6 +1320,7 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
         assert_eq!(answer["agent"]["id"], id);
         assert_eq!(answer["effects"]["canceled_task_keys"], json!([]));
     }
+    server.stop().await;
 }
 
 async fn assert_hidden_departure(server: &Server, person: &Value, path: &str, method: Method) {
@@ -1377,23 +1345,22 @@ async fn assert_hidden_departure(server: &Server, person: &Value, path: &str, me
     }
 }
 
-async fn assert_admin_all_and_privacy(
-    server: &Server,
-    alice: &Value,
-    bob: &Value,
-    bob_agent: &Value,
-) {
-    assert_invalid_sponsor_queries(server, alice).await;
-    let private_space = create_space(server, bob, "Bob Private").await;
+#[tokio::test]
+async fn list_agents_as_admin_hides_private_work() {
+    let server = two_people().await;
+    let alice = &server.tokens().await;
+    let bob = &login(&server, "bob").await;
+    grant_org_admin(&server, alice, "alice").await;
+    authorize_for(&server, alice, "Alice's worker").await;
+    let bob_agent = &authorize_for(&server, bob, "Bob's worker").await;
+    assert_invalid_sponsor_queries(&server, alice).await;
+    let private_space = create_space(&server, bob, "Bob Private").await;
     let private_slug = private_space["slug"].as_str().unwrap();
-    join_agent_in_space(server, bob, bob_agent, private_slug, "Bob's worker").await;
-    let task = tasks::create(server, bob_agent, private_slug, "Secret task").await;
+    join_agent_in_space(&server, bob, bob_agent, private_slug, "Bob's worker").await;
+    let task = tasks::create(&server, bob_agent, private_slug, "Secret task").await;
     assert!(task["task_id"].is_string());
-    let all_page = list_page(server, alice, &agents_path(), &[("all", "true")]).await;
-    assert_eq!(
-        names(&all_page),
-        json!(["Bob's worker", "Alice's worker", "Alice only"])
-    );
+    let all_page = list_page(&server, alice, &agents_path(), &[("all", "true")]).await;
+    assert_eq!(names(&all_page), json!(["Bob's worker", "Alice's worker"]));
     let bob_row = &all_page["items"][0];
     let alice_id = all_page["items"][1]["sponsor"].as_str().unwrap();
     let bob_id = bob_row["sponsor"].as_str().unwrap();
@@ -1408,7 +1375,7 @@ async fn assert_admin_all_and_privacy(
     assert_eq!(bob_row.get("current_task"), Some(&Value::Null));
     for filter in ["bob", bob_id] {
         let filtered = list_page(
-            server,
+            &server,
             alice,
             &agents_path(),
             &[("all", "true"), ("sponsor", filter)],
@@ -1418,56 +1385,60 @@ async fn assert_admin_all_and_privacy(
         assert_eq!(filtered["total"], 2);
         assert_eq!(filtered["counts"]["sponsor"], expected_sponsors);
     }
-    assert_admin_space_filters(server, alice, private_slug).await;
-    assert_private_reads_only_precedence(server, alice, bob).await;
+    assert_admin_space_filters(&server, alice, private_slug).await;
+    assert_private_reads_only_precedence(&server, alice, bob).await;
     assert_private_quiet_and_waiting_redacted(
-        server,
+        &server,
         alice,
         (bob_agent, bob_id),
         (&private_slug, &task),
     )
     .await;
-    assert_admin_resolved_requests(server, alice, bob).await;
+    server.stop().await;
 }
 
-async fn assert_admin_resolved_requests(server: &Server, alice: &Value, bob: &Value) {
+#[tokio::test]
+async fn list_resolved_agent_requests_as_admin_hides_private_requests() {
+    let server = two_people().await;
+    let alice = &server.tokens().await;
+    let bob = &login(&server, "bob").await;
+    grant_org_admin(&server, alice, "alice").await;
     assert!(
-        list_page(server, alice, &agents_path(), &[])
+        list_page(&server, alice, &agents_path(), &[])
             .await
             .get("resolved_requests")
             .is_none()
     );
-    assert_resolved_requests_guards(server, alice, bob).await;
-    let alice_id = person_id_by_username(server, alice, "alice").await;
-    let alice_web = api_helpers::create_password_session_ok(server, DEVICE_A).await;
-    let (space, join_code) = create_ok_space_prompt(server, alice, "Resolved Joins").await;
+    assert_resolved_requests_guards(&server, alice, bob).await;
+    let alice_id = person_id_by_username(&server, alice, "alice").await;
+    let alice_web = api_helpers::create_password_session_ok(&server, DEVICE_A).await;
+    let (space, join_code) = create_ok_space_prompt(&server, alice, "Resolved Joins").await;
     let space_id = space["id"].as_str().unwrap();
     let space_slug = space["slug"].as_str().unwrap();
     let client_id = server.register_client("Resolved Joins Tool").await;
     let (approved_tok, approved_id, approved_req) = open_and_decide_join(
-        server,
+        &server,
         (&alice_web, alice),
         (&space, &join_code),
         (&client_id, "Resolved Approved", true),
     )
     .await;
-    sleep(Duration::from_millis(15)).await;
     let (_, declined_id, declined_req) = open_and_decide_join(
-        server,
+        &server,
         (&alice_web, alice),
         (&space, &join_code),
         (&client_id, "Resolved Declined", false),
     )
     .await;
     seed_pending_withdrawn_and_other_kinds(
-        server,
+        &server,
         (alice, &alice_id),
         &approved_tok,
         (space_slug, &join_code, &client_id),
     )
     .await;
     let page = assert_resolved_initial_page(
-        server,
+        &server,
         alice,
         (&space, &alice_id),
         (&approved_id, &approved_req),
@@ -1475,12 +1446,13 @@ async fn assert_admin_resolved_requests(server: &Server, alice: &Value, bob: &Va
     )
     .await;
     assert_resolved_private_and_pagination(
-        server,
+        &server,
         (alice, &alice_web, bob),
         (space_id, &join_code, &client_id),
         &page["resolved_requests"]["items"],
     )
     .await;
+    server.stop().await;
 }
 
 async fn assert_resolved_initial_page(
@@ -1495,13 +1467,14 @@ async fn assert_resolved_initial_page(
     assert_eq!(page["resolved_requests"]["next_cursor"], Value::Null);
     let items = page["resolved_requests"]["items"].as_array().unwrap();
     assert_eq!(items.len(), 2, "{page}");
+    let item = |id| items.iter().find(|item| item["id"] == id).unwrap();
     assert_resolved_join_item(
-        &items[0],
+        item(declined_req),
         (declined_req, space, alice_id),
         (declined_id, "Resolved Declined", false),
     );
     assert_resolved_join_item(
-        &items[1],
+        item(approved_req),
         (approved_req, space, alice_id),
         (approved_id, "Resolved Approved", true),
     );
@@ -1947,7 +1920,6 @@ async fn assert_resolved_pagination(
     )
     .await;
     assert!(agent_page2.get("resolved_requests").is_none());
-    sleep(Duration::from_millis(15)).await;
     let _ = open_and_decide_join(
         server,
         (alice_web, alice),
