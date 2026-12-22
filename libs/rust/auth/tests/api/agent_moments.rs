@@ -11,6 +11,7 @@ use lorebay_core::{
     moment_facts, plan_task, read_events, submit_person_request,
 };
 use lorebay_http::ApiTime;
+use lorebay_types::Secret;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -21,6 +22,65 @@ use super::helpers::{
 };
 use super::named_agents::{advance_person, join, seed_org_admin};
 use super::tokens::{exchange_code_response, refresh_oauth_response, run_cleanup, token_caller};
+
+#[tokio::test]
+async fn renewal_token_extends_held_claim_after_access_token_expires() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let (auth, _, tool, _, agent) = joined_agent(&harness).await?;
+        let session = "renewing-session";
+        let caller = auth
+            .library
+            .select_agent(&agent, None, Some(session))
+            .await?;
+        let title = "Held task".to_owned().try_into()?;
+        let task = auth
+            .library
+            .run_write(async |write| create_task(write, &caller, "team", title).await)
+            .await?;
+        let original = task.claim.context("original claim")?;
+        let access = token(&tool)?;
+        let minted = auth_json(
+            &auth,
+            (
+                Method::POST,
+                "/namespaces/org-a/sign-ins/current/renewal-token",
+            ),
+            json!({}),
+            Some(access),
+            StatusCode::OK,
+        )
+        .await?;
+        let renewal = minted["renewal_token"].as_str().context("renewal token")?;
+
+        harness
+            .clock
+            .set(auth.clock.now() + Duration::from_secs(960));
+        let verified = auth
+            .token_verifier
+            .verify(&Secret::from(access.to_owned()))
+            .await?;
+        assert!(verified.is_none());
+
+        let renewed = auth_json(
+            &auth,
+            (
+                Method::POST,
+                "/namespaces/org-a/sign-ins/current/claim-renewals",
+            ),
+            json!({"task_id": task.task_id.expose(), "session_id": session}),
+            Some(renewal),
+            StatusCode::OK,
+        )
+        .await?;
+        let lapses_at = renewed["claim"]["lapses_at"]
+            .as_str()
+            .context("renewed claim")?;
+        assert!(DateTime::parse_from_rfc3339(lapses_at)?.timestamp_millis() > original.lapses_at);
+        Ok(())
+    })
+    .await
+}
 
 #[tokio::test]
 async fn mark_sign_in_unused_records_one_moment_for_sponsor() -> Result<()> {

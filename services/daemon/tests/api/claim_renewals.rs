@@ -132,12 +132,14 @@ async fn renewal_token_extends_its_claim_until_rotated() {
     let original = minted["renewal_token"].as_str().unwrap();
     let body = json!({"task_id": first_id, "session_id": "sess-1"});
 
+    expire_claim(&server, &first, Duration::from_secs(1)).await;
+    let before = read_task(&server, &person, space_id, first_id).await;
     let response = post_renewal(&server, "team", original, body.clone()).await;
     assert_eq!(response.status(), StatusCode::OK);
     let renewed = read_task(&server, &person, space_id, first_id).await;
     assert!(
         rfc3339_millis(&renewed["claim"]["lapses_at"])
-            > rfc3339_millis(&first["claim"]["lapses_at"])
+            > rfc3339_millis(&before["claim"]["lapses_at"])
     );
     let other = read_task(&server, &person, space_id, second_id).await;
     assert_eq!(other["claim"]["lapses_at"], second["claim"]["lapses_at"]);

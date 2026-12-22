@@ -122,7 +122,13 @@ fn org_deletion_renders_when_unattributed() -> Result<()> {
         .types_for(&event.kind, 1)
         .context("No type claims tenant.deleted [1]")?;
     let fields = notice.handler.fields(&event).unwrap();
-    assert_eq!(fields, expected_fields(tenant, None, None));
+    assert_eq!(
+        fields,
+        Fields(BTreeMap::from([
+            ("tenant_id".into(), json!(tenant)),
+            ("actor_person_id".into(), Value::Null),
+        ]))
+    );
     assert_eq!(
         registry.render(&notice.key, &fields, &render_context()?),
         Some(text("an org you were in was deleted by someone"))
@@ -309,18 +315,6 @@ fn text(words: &str) -> RenderedText {
         lines: vec![words.into()],
         action: None,
     }
-}
-
-fn expected_fields(tenant: Uuid, actor: Option<Uuid>, left: Option<bool>) -> Fields {
-    let mut fields = BTreeMap::from([
-        ("tenant_id".into(), json!(tenant)),
-        ("actor_person_id".into(), json!(actor)),
-    ]);
-    if let Some(left) = left {
-        fields.insert("left".into(), json!(left));
-        fields.insert("canceled_tasks".into(), json!([]));
-    }
-    Fields(fields)
 }
 
 #[derive(DeriveIden)]

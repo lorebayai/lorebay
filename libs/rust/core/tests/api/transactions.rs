@@ -32,13 +32,12 @@ async fn failed_departure_commit_preserves_agent_membership() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         let task = fixture.task("Rollback departure").await;
-        let space = Uuid::parse_str(
-            &read_space(&fixture.state, &fixture.person, SPACE)
-                .await
-                .unwrap()
-                .id,
-        )
-        .unwrap();
+        let space = read_space(&fixture.state, &fixture.person, SPACE)
+            .await
+            .unwrap()
+            .id
+            .parse()
+            .unwrap();
         let roster = || async {
             let members = list_space_members(
                 &fixture.state,
@@ -74,6 +73,7 @@ async fn failed_departure_commit_preserves_agent_membership() {
                     "sponsor_removed",
                 )
                 .await?;
+                assert_eq!((effects.spaces, effects.working_tasks), (1, 1));
                 write.record(
                     WriteOperation::RemoveAgent,
                     &fixture.person.tenant_id,

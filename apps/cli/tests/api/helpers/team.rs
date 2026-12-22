@@ -63,9 +63,6 @@ pub async fn pages(
             next_command(&output).unwrap()
         } else {
             let human = String::from_utf8_lossy(&output.stdout);
-            if command[0] == "member" {
-                assert!(human.starts_with("Name\tUsername\tRole\tAgents\n"));
-            }
             assert_eq!(human.lines().count(), 26);
             for expected in &expected[..25] {
                 assert!(human.contains(expected));
@@ -90,13 +87,7 @@ pub async fn pages(
             items.extend(list_items(&last));
             let values: Vec<_> = items
                 .iter()
-                .map(|item| {
-                    if command[0] == "member" {
-                        item["person"][field].as_str().unwrap()
-                    } else {
-                        item[field].as_str().unwrap()
-                    }
-                })
+                .map(|item| item[field].as_str().unwrap())
                 .collect();
             assert_eq!(values, expected);
             return items;

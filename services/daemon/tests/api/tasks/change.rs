@@ -1,7 +1,9 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
+use crate::idempotency;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use api_helpers::{
     Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, decode_claims, login,
@@ -394,11 +396,23 @@ async fn cancel_abandoned_task_requires_admin_confirmation() {
     let key = task["key"].as_str().unwrap();
     assert_eq!(read(&server, &person, key).await["state"], "working");
 
-    let response = cancel(json!({"reason":"Stopped","confirm":true})).await;
+    let write_key = Uuid::now_v7().to_string();
+    let confirmed = json!({"reason":"Stopped","confirm":true});
+    let cancel_confirmed =
+        |body| idempotency::send(&server, &bob, (Method::POST, &path, &write_key), body);
+    let response = cancel_confirmed(confirmed.clone()).await;
     assert_eq!(response.status(), StatusCode::OK);
     let canceled: Value = response.json().await.unwrap();
     assert_eq!(canceled["state"], "canceled");
     assert_eq!(read(&server, &person, key).await["state"], "canceled");
+
+    space_member(&server, &person, Method::PATCH, "contributor").await;
+    assert_problem(
+        cancel_confirmed(confirmed).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
     server.stop().await;
 }
 
