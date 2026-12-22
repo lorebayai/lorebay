@@ -480,18 +480,13 @@ async fn deletion_counts(
         .build()
         .active_members(tenant)
         .await?;
-    let deleting: Vec<_> = members
-        .iter()
-        .filter(|member| member.deleting)
-        .map(|member| member.person_id)
-        .collect();
+    let people = members.iter().filter(|member| !member.deleting).count();
     let agents = AgentRepository::builder()
         .connection(transaction)
         .build()
         .count_live_in_tenant(
             tenant,
             unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
-            &deleting,
         )
         .await?;
     Ok(DeletionCounts {
@@ -500,7 +495,7 @@ async fn deletion_counts(
         tasks: content.tasks,
         knowledge_entries: content.knowledge_entries,
         files: content.files,
-        people: u64::try_from(members.len() - deleting.len()).map_err(anyhow::Error::from)?,
+        people: u64::try_from(people).map_err(anyhow::Error::from)?,
         agents,
     })
 }

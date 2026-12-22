@@ -13,9 +13,10 @@ use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, ChangeConsumer,
     Entitlements, EntitlementsCapabilities, Event, FreedBytes, KnowledgeTarget, Limit,
     LimitSubject, LinkAddress, NewAgentFileLink, NewSpace, Preview, Refusal, RefusalKind,
-    StorageOrigin, StoreAsk, TaskTarget, TenantError, VersionedKnowledgeTarget, WriteAsk,
-    WriteOperation, WriteSubject, create_space_as_owner, create_task, delete_knowledge_entry,
-    get_space_join_prompt, head_position, link_agent_file, read_namespace, remove_person,
+    SpaceRole, StorageOrigin, StoreAsk, TaskTarget, TenantError, VersionedKnowledgeTarget,
+    WriteAsk, WriteOperation, WriteSubject, add_space_member, create_space_as_owner, create_task,
+    delete_knowledge_entry, get_space_join_prompt, head_position, link_agent_file, read_namespace,
+    remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_storage::journal_entry;
@@ -78,15 +79,11 @@ impl Entitlements for DeletionHost {
         if ask.operation != WriteOperation::DeleteTenant {
             return AllowAll.preview(db, ask);
         }
-        let refusal = Some(refusal(
-            "test.retained",
-            "The host must release its records.",
-        ));
-        let preview = Preview {
+        let refusal = refusal("test.retained", "The host must release its records.");
+        Box::pin(ready(Ok(Preview {
             lines: vec![HOST_LINE.into()],
-            refusal,
-        };
-        Box::pin(ready(Ok(preview)))
+            refusal: Some(refusal),
+        })))
     }
 
     fn check_store<'a>(
@@ -165,12 +162,12 @@ async fn tenant_deletion_preview_returns_counts_and_host_refusal_and_writes_noth
         let (harness, state, _, org) = setup(db, &["alice", "bob", "carol"]).await?;
         let cli = cli_sign_in(&state, "alice").await?;
         let owner = caller(&state, token(&cli)?).await?;
+        seed_content(&harness, &state, &owner, &cli).await?;
         let carol = person_id_in(&harness, org, "carol").await?.to_string();
         let library = &state.library;
         library
             .run_write(async |w| remove_person(w, &owner.tenant_id, &carol).await)
             .await?;
-        seed_content(&harness, &state, &owner, &cli).await?;
         let created = make_org(&harness, "alice", "empty-org").await?;
         let empty = Caller {
             tenant_id: created.tenant.id,
@@ -193,8 +190,7 @@ async fn tenant_deletion_preview_returns_counts_and_host_refusal_and_writes_noth
             }
         );
         assert_eq!(preview.host.lines, [HOST_LINE]);
-        let refusal = preview.host.refusal.as_ref().context("preview refusal")?;
-        assert_eq!(refusal.code, "test.retained");
+        assert_eq!(preview.host.refusal.as_ref().unwrap().code, "test.retained");
         let empty_preview = preview_delete_tenant(&state, &read, &empty, &empty.tenant_id).await?;
         let expected = DeletionCounts {
             people: 1,
@@ -284,8 +280,9 @@ async fn seed_content(
     owner: &Caller,
     cli: &serde_json::Value,
 ) -> Result<()> {
-    create_space_as_owner(&state.library, owner, NewSpace::new("Team".into(), None)?).await?;
     let library = &state.library;
+    create_space_as_owner(library, owner, NewSpace::new("Team".into(), None)?).await?;
+    add_space_member(library, owner, "team", "carol", SpaceRole::Contributor).await?;
     seed_goal(state, owner, "team").await?;
     let content = ("runbook", "Release guide", "Ship it.");
     let entry = seed_entry(library, owner, "team", content).await?;
@@ -293,7 +290,10 @@ async fn seed_content(
     library
         .run_write(async |w| delete_knowledge_entry(w, owner, "team", entry).await)
         .await?;
-    let prompt = get_space_join_prompt(&state.library, owner, "team").await?;
+    let prompt = get_space_join_prompt(library, owner, "team").await?;
+    let carol = cli_sign_in(state, "carol").await?;
+    let carol_sign_in = connection(state, token(&carol)?, "Workbench").await?;
+    join_agent_id(state, &prompt, &carol_sign_in, "Lookout").await?;
     let sign_in = connection(state, token(cli)?, "Workbench").await?;
     join_agent_id(state, &prompt, &sign_in, "Harbor").await?;
     link_second_sign_in(state, cli, &prompt, "Harbor").await?;
