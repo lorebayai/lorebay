@@ -1286,8 +1286,7 @@ impl<'a> TaskCreation<'a> {
     fn model(
         self,
         caller: &Caller,
-        space_id: Uuid,
-        goal_id: Option<Uuid>,
+        (space_id, goal_id): (Uuid, Option<Uuid>),
         (number, title): (i64, TaskTitle),
         now: i64,
     ) -> Result<task::ActiveModel, TaskError> {
@@ -1429,12 +1428,16 @@ async fn create_new_task(
     creation: TaskCreation<'_>,
 ) -> Result<CreatedTask, TaskError> {
     let authorized = check_space(write.access(), caller, space, WRITE_ROLES).await?;
-    let transaction = write.transaction();
     let space_id = authorized.space.id;
     let started_goal = match creation {
         TaskCreation::Started(Some(reference)) => Some(
-            resolve_start_goal(transaction, &caller.tenant_id, &authorized.space, reference)
-                .await?,
+            resolve_start_goal(
+                write.transaction(),
+                &caller.tenant_id,
+                &authorized.space,
+                reference,
+            )
+            .await?,
         ),
         _ => None,
     };
@@ -1443,25 +1446,16 @@ async fn create_new_task(
         TaskCreation::Started(_) => started_goal.as_ref(),
     };
     let number = SpaceRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build()
         .take_number(&space_id.to_string(), space::Column::NextTaskNumber)
         .await?;
     let mut sanitizer = TextSanitizer::new();
-    let mut title = String::from(title);
-    sanitizer.clean(
-        &mut title,
-        &format!("{}'s title", format_key(KeyKind::Task, number)),
-    );
-    let title = TaskTitle::try_from(title).map_err(|error| TaskError::Text {
-        field: "title",
-        error,
-    })?;
+    let title = clean_created_title(title, number, &mut sanitizer)?;
     let now = write.now_millis()?;
     let mut model = creation.model(
         caller,
-        space_id,
-        goal.map(|row| row.id),
+        (space_id, goal.map(|row| row.id)),
         (number, title),
         now,
     )?;
@@ -1473,7 +1467,7 @@ async fn create_new_task(
         )?));
     }
     let task = TaskRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build()
         .insert(model)
         .await?;
@@ -1489,6 +1483,22 @@ async fn create_new_task(
     ));
     created.removed = sanitizer.into_removals();
     Ok(created)
+}
+
+fn clean_created_title(
+    title: TaskTitle,
+    number: i64,
+    sanitizer: &mut TextSanitizer,
+) -> Result<TaskTitle, TaskError> {
+    let mut title = String::from(title);
+    sanitizer.clean(
+        &mut title,
+        &format!("{}'s title", format_key(KeyKind::Task, number)),
+    );
+    TaskTitle::try_from(title).map_err(|error| TaskError::Text {
+        field: "title",
+        error,
+    })
 }
 
 async fn changed_task(

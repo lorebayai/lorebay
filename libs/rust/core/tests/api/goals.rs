@@ -183,7 +183,7 @@ fn assert_record(value: &Value) {
     assert_eq!(value["waiting"], json!([]));
     assert_eq!(
         value["work"],
-        json!({"counts":{"planned":0,"working":0,"waiting":0,"done":0,"canceled":0},"questions":[],"results":[]})
+        json!({"counts":{"planned":0,"working":0,"waiting":0,"done":0,"failed":0,"canceled":0},"questions":[],"results":[]})
     );
     assert_eq!(
         value["no_agent"]["line"],

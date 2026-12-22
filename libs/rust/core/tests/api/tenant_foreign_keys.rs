@@ -818,7 +818,7 @@ async fn verify_task_and_file_updates_and_no_action(fixture: &Fixture, refs: &Ta
 }
 
 async fn verify_task_updates(fixture: &Fixture, refs: &TaskFileRefs) {
-    for (label, column, value, number) in [
+    let cases = [
         (
             "space_task cross-tenant space_id update",
             SpaceTask::SpaceId,
@@ -855,7 +855,26 @@ async fn verify_task_updates(fixture: &Fixture, refs: &TaskFileRefs) {
             SimpleExpr::Value(refs.goal_a2.into()),
             1_i64,
         ),
-    ] {
+    ];
+    verify_task_column_updates(fixture, refs, cases.into()).await;
+    exec_fk_error(
+        fixture,
+        Query::update()
+            .table(SpaceCheckpoint::Table)
+            .value(SpaceCheckpoint::TaskId, task_id_expr(refs.space_b, 1))
+            .value(SpaceCheckpoint::Chapter, 99_i64)
+            .and_where(Expr::col(SpaceCheckpoint::Id).eq(refs.cp_a)),
+        "space_checkpoint cross-tenant task_id update",
+    )
+    .await;
+}
+
+async fn verify_task_column_updates(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    cases: Vec<(&'static str, SpaceTask, SimpleExpr, i64)>,
+) {
+    for (label, column, value, number) in cases {
         exec_fk_error(
             fixture,
             Query::update()
@@ -867,16 +886,6 @@ async fn verify_task_updates(fixture: &Fixture, refs: &TaskFileRefs) {
         )
         .await;
     }
-    exec_fk_error(
-        fixture,
-        Query::update()
-            .table(SpaceCheckpoint::Table)
-            .value(SpaceCheckpoint::TaskId, task_id_expr(refs.space_b, 1))
-            .value(SpaceCheckpoint::Chapter, 99_i64)
-            .and_where(Expr::col(SpaceCheckpoint::Id).eq(refs.cp_a)),
-        "space_checkpoint cross-tenant task_id update",
-    )
-    .await;
 }
 
 async fn verify_result_updates(fixture: &Fixture, refs: &TaskFileRefs) {
@@ -1079,23 +1088,21 @@ async fn verify_task_and_file_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
     verify_deliverable_inserts(fixture, refs).await;
 }
 
-type TaskInsertCase = (
-    &'static str,
-    (Uuid, Uuid, Uuid),
-    (
-        Option<Uuid>,
-        Option<Uuid>,
-        Option<Uuid>,
-        Option<SimpleExpr>,
-        Option<SimpleExpr>,
-    ),
-    i64,
+type TaskRowRefs = (
+    Option<Uuid>,
+    Option<Uuid>,
+    Option<Uuid>,
+    Option<SimpleExpr>,
+    Option<SimpleExpr>,
 );
 
-fn task_insert_cases(refs: &TaskFileRefs) -> [TaskInsertCase; 10] {
+type TaskInsertCase = (&'static str, (Uuid, Uuid, Uuid), TaskRowRefs, i64);
+
+fn task_insert_cases(refs: &TaskFileRefs) -> Vec<TaskInsertCase> {
     let task_b = task_id_expr(refs.space_b, 1);
     let task_a2 = task_id_expr(refs.space_a2, 1);
-    [
+    let same_a = (refs.tenant_a, refs.space_a, refs.person_a);
+    let mut cases = vec![
         (
             "space_task cross-tenant space_id insert",
             (refs.tenant_a, refs.space_b, refs.person_a),
@@ -1110,49 +1117,56 @@ fn task_insert_cases(refs: &TaskFileRefs) -> [TaskInsertCase; 10] {
         ),
         (
             "space_task cross-tenant planner_person_id insert",
-            (refs.tenant_a, refs.space_a, refs.person_a),
+            same_a,
             (None, Some(refs.person_b), None, None, None),
             103,
         ),
         (
             "space_task cross-tenant state_changed_by insert",
-            (refs.tenant_a, refs.space_a, refs.person_a),
+            same_a,
             (None, None, Some(refs.person_b), None, None),
             104,
         ),
         (
             "space_task cross-tenant parent_id insert",
-            (refs.tenant_a, refs.space_a, refs.person_a),
+            same_a,
             (None, None, None, Some(task_b.clone()), None),
             105,
         ),
         (
             "space_task same-tenant cross-space parent_id insert",
-            (refs.tenant_a, refs.space_a, refs.person_a),
+            same_a,
             (None, None, None, Some(task_a2.clone()), None),
             106,
         ),
         (
             "space_task cross-tenant cancel_of insert",
-            (refs.tenant_a, refs.space_a, refs.person_a),
+            same_a,
             (None, None, None, None, Some(task_b)),
             107,
         ),
         (
             "space_task same-tenant cross-space cancel_of insert",
-            (refs.tenant_a, refs.space_a, refs.person_a),
+            same_a,
             (None, None, None, None, Some(task_a2)),
             109,
         ),
+    ];
+    cases.extend(task_goal_insert_cases(refs, same_a));
+    cases
+}
+
+fn task_goal_insert_cases(refs: &TaskFileRefs, same_a: (Uuid, Uuid, Uuid)) -> [TaskInsertCase; 2] {
+    [
         (
             "space_task cross-tenant goal_id insert",
-            (refs.tenant_a, refs.space_a, refs.person_a),
+            same_a,
             (Some(refs.goal_b), None, None, None, None),
             110,
         ),
         (
             "space_task same-tenant cross-space goal_id insert",
-            (refs.tenant_a, refs.space_a, refs.person_a),
+            same_a,
             (Some(refs.goal_a2), None, None, None, None),
             111,
         ),
@@ -1582,13 +1596,7 @@ async fn insert_task_row(
     fixture: &Fixture,
     refs: &TaskFileRefs,
     (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
-    (goal_id, planner_person_id, state_changed_by, parent_id, cancel_of): (
-        Option<Uuid>,
-        Option<Uuid>,
-        Option<Uuid>,
-        Option<SimpleExpr>,
-        Option<SimpleExpr>,
-    ),
+    (goal_id, planner_person_id, state_changed_by, parent_id, cancel_of): TaskRowRefs,
     number: i64,
 ) -> Result<sea_orm::ExecResult, DbErr> {
     const COLUMNS: [SpaceTask; 28] = [
@@ -1647,13 +1655,7 @@ async fn insert_task_row(
 fn task_row_values(
     refs: &TaskFileRefs,
     (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
-    (goal_id, planner_person_id, state_changed_by, parent_id, cancel_of): (
-        Option<Uuid>,
-        Option<Uuid>,
-        Option<Uuid>,
-        Option<SimpleExpr>,
-        Option<SimpleExpr>,
-    ),
+    (goal_id, planner_person_id, state_changed_by, parent_id, cancel_of): TaskRowRefs,
     number: i64,
 ) -> [SimpleExpr; 28] {
     let is_cancel = cancel_of.is_some();

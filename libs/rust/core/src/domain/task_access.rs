@@ -182,18 +182,7 @@ async fn check_task_party_with_goal(
             .ok_or(TaskAccessError::NotFound)?,
     };
     check_named_party(connection, &task, caller, role, check.action).await?;
-    let goal = if share_goal
-        && matches!(access, OperationAccess::Write(_))
-        && let Some(goal_id) = task.goal_id
-    {
-        GoalRepository::builder()
-            .connection(connection)
-            .build()
-            .share_by_id(goal_id)
-            .await?
-    } else {
-        None
-    };
+    let goal = share_task_goal(connection, access, &task, share_goal).await?;
     let task = lock_task(handle, task, check.action).await?;
     let role = role_in_space(connection, caller, &task.space_id.to_string())
         .await?
@@ -203,6 +192,25 @@ async fn check_task_party_with_goal(
         return Err(TaskAccessError::PermissionRequired);
     }
     Ok((task, role, goal))
+}
+
+async fn share_task_goal(
+    connection: &DatabaseTransaction,
+    access: OperationAccess<'_>,
+    task: &Model,
+    share_goal: bool,
+) -> Result<Option<space_goal::Model>, TaskAccessError> {
+    if !share_goal || !matches!(access, OperationAccess::Write(_)) {
+        return Ok(None);
+    }
+    let Some(goal_id) = task.goal_id else {
+        return Ok(None);
+    };
+    Ok(GoalRepository::builder()
+        .connection(connection)
+        .build()
+        .share_by_id(goal_id)
+        .await?)
 }
 
 async fn check_named_party(

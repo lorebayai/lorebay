@@ -204,7 +204,7 @@ impl TaskListFilter<'_> {
             condition = condition.add(match goal {
                 GoalFilter::Goal(id) => Column::GoalId.eq(id),
                 GoalFilter::Unfiled => Column::GoalId.is_null(),
-                GoalFilter::None => Expr::val(false).into(),
+                GoalFilter::None => Expr::val(false),
             });
         }
         condition
@@ -452,6 +452,29 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             );
         }
         Ok(rows)
+    }
+
+    pub async fn goal_work_counts(&self, goal_id: Uuid) -> Result<Vec<(String, i64)>, DbErr> {
+        self.query()
+            .filter(Column::GoalId.eq(goal_id))
+            .select_only()
+            .column(Column::State)
+            .column_as(Expr::col(Asterisk).count(), "total")
+            .group_by(Column::State)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn done_under_goal(&self, goal_id: Uuid, limit: u64) -> Result<Vec<Model>, DbErr> {
+        self.query()
+            .filter(Column::GoalId.eq(goal_id))
+            .filter(Column::State.eq("done"))
+            .order_by_desc(Column::EndedAt)
+            .order_by_desc(Column::Number)
+            .limit(limit)
+            .all(self.connection)
+            .await
     }
 
     pub async fn export_page(
