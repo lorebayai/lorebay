@@ -37,6 +37,13 @@ impl<C: ConnectionTrait> AccountChangeRepository<'_, C> {
             .await
     }
 
+    pub async fn by_finished_tenant(&self, tenant_id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::FinishedTenantId.eq(tenant_id))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn deleting_by_accounts(&self, account_ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
         Entity::find()
             .select_only()

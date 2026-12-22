@@ -67,6 +67,7 @@ pub use sign_in::*;
 pub use sign_up_policy::*;
 pub use space_rows_purge::space_purge_functions;
 pub use state::*;
+pub use tenant_rows_purge::tenant_purge_functions;
 pub use token_verifier::*;
 
 mod account_store;
@@ -109,4 +110,5 @@ mod sign_in;
 mod sign_up_policy;
 mod space_rows_purge;
 mod state;
+mod tenant_rows_purge;
 mod token_verifier;

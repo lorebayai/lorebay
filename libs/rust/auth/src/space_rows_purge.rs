@@ -1,16 +1,12 @@
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use lorebay_core::{delete_space_agent_deliveries, purge_space_row_batches};
+use lorebay_core::{delete_batch, delete_scope_agent_deliveries, purge_row_batches};
 use lorebay_storage::{
     ErasureCause, KeyRange, PurgeFunction, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
 };
-use sea_orm::{
-    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    QueryTrait,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction};
 use serde_json::Value;
-use uuid::Uuid;
 
 use crate::entity::consent_hand_off::{Column, Entity};
 
@@ -52,17 +48,20 @@ impl PurgeFunction for SpaceRowsPurge {
         tx: &'a DatabaseTransaction,
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
-        Box::pin(purge_space_row_batches(
+        Box::pin(purge_row_batches(
             tx,
             request,
+            ScopeKind::Space,
             PURGE_STEPS,
             move |step, limit| async move {
-                let space = request.scope.id;
                 match step {
-                    0 => Ok(delete_hand_offs(tx, space, limit)
-                        .await
-                        .map_err(anyhow::Error::from)?),
-                    _ => delete_space_agent_deliveries(tx, space, limit).await,
+                    0 => {
+                        let delete =
+                            delete_batch(Entity, Column::SpaceId.eq(request.scope.id), limit);
+                        let deleted = tx.execute(&delete).await.map_err(anyhow::Error::from)?;
+                        Ok(deleted.rows_affected())
+                    }
+                    _ => delete_scope_agent_deliveries(tx, request.scope, limit).await,
                 }
             },
         ))
@@ -75,19 +74,4 @@ impl PurgeFunction for SpaceRowsPurge {
     ) -> BoxFuture<'a, Result<(), StorageError>> {
         Box::pin(async { Ok(()) })
     }
-}
-
-async fn delete_hand_offs(tx: &DatabaseTransaction, space: Uuid, limit: u64) -> Result<u64, DbErr> {
-    let keys = Entity::find()
-        .select_only()
-        .column(Column::Id)
-        .filter(Column::SpaceId.eq(space))
-        .order_by_asc(Column::Id)
-        .limit(limit);
-    Ok(Entity::delete_many()
-        .filter(Column::SpaceId.eq(space))
-        .filter(Column::Id.in_subquery(keys.into_query()))
-        .exec(tx)
-        .await?
-        .rows_affected)
 }

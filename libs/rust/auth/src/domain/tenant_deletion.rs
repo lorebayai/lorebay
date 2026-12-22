@@ -85,7 +85,8 @@ impl From<DbErr> for TenantDeletionError {
 }
 
 /// Deletes an org, ends its sign-ins and journals the erasure. A caller needs an active link in a live org.
-/// Only the server path (`None`) can re-erase a deleted org.
+/// Only the server path (`None`) can re-erase a deleted org, until the purge removes its rows;
+/// after that it answers not found.
 pub async fn delete_org_tenant(
     state: &AuthState,
     caller: Option<&Caller>,

@@ -100,7 +100,9 @@ pub use space_hold::{
     change_space_hold_in,
 };
 pub use space_role_cap::*;
-pub use space_rows_purge::{purge_space_row_batches, space_rows_purge_functions};
+pub use space_rows_purge::{
+    delete_batch, purge_row_batches, require_deletion, space_rows_purge_functions,
+};
 pub(crate) use space_state::{ArchiveRule, archive_rule};
 pub use space_state::{SpaceEntry, open_space};
 pub(crate) use spaces::build_space;
@@ -126,6 +128,7 @@ pub use task_verified::*;
 pub use tasks::*;
 pub use tenant_counts::*;
 pub use tenant_input::*;
+pub use tenant_rows_purge::tenant_purge_functions;
 pub use tenants::*;
 pub use waiting_requests::*;
 
@@ -331,6 +334,7 @@ mod task_verified;
 mod tasks;
 mod tenant_counts;
 mod tenant_input;
+mod tenant_rows_purge;
 mod tenants;
 mod time;
 mod waiting_requests;

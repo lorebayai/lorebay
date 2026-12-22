@@ -8,15 +8,21 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use axum::Router;
-use axum::extract::FromRef;
+use axum::extract::{FromRef, FromRequestParts};
+use axum::http::Request;
 use chrono::{DateTime, TimeDelta, Utc};
 use jiff::tz::TimeZone;
-use lorebay_auth::{AccountInbound, AuthState, OutsideAccount, SignUpMode};
+use lorebay_auth::{
+    AccountInbound, AuthState, NewOrg, OrgPersonJoin, OrgRole, OutsideAccount, SignUpMode,
+    TenantDeletionError, VerifiedCaller, add_org_person, create_org, delete_org_tenant,
+};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, NotificationObjectKind, NotificationReadCandidate,
-    NotificationReadDecision, active_tenant_links_in, read_notifications_in,
+    Actor, ActorChannel, ActorKind, Caller, Event, NotificationObjectKind,
+    NotificationReadCandidate, NotificationReadDecision, TenantDetails, TenantError, TenantSlug,
+    active_tenant_links_in, read_notifications_in,
 };
 use lorebay_database::Database;
+use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{
     Action, DeliveryState, DigestFrequency, DigestSetting, EmailRule, Fields, HostKind, InboxQuery,
@@ -35,12 +41,12 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, OnConflict, Query, SelectStatem
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, QueryResult, TryGetable,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, browser_session, users_file_builder, write_users_file};
+use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
 use crate::listeners::{configure, serve};
 
 const POLL: Duration = Duration::from_millis(25);
@@ -135,6 +141,87 @@ async fn host_notification_type_fills_the_inbox() -> Result<()> {
     let _ = serving.await;
     fixture.close().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn org_deleted_notice_keeps_its_names() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    cfg.users_file = Some(users);
+    let (serving, internal, auth) = serve_auth(users_file_builder(cfg)).await?;
+    let alice = browser_session(internal, "alice").await;
+    let bob = browser_session(internal, "bob").await;
+    let owner = second_org(&auth, &alice, &bob).await?;
+    delete_org_tenant(&auth, Some(&owner), &owner.tenant_id).await?;
+
+    // A repeated deletion answers not found only once the org's rows are gone.
+    wait_for(|| async {
+        match delete_org_tenant(&auth, None, &owner.tenant_id).await {
+            Ok(()) => Ok(None),
+            Err(TenantDeletionError::Tenant(TenantError::NotFound)) => Ok(Some(())),
+            Err(error) => Err(error.into()),
+        }
+    })
+    .await?;
+    wait_for(|| async {
+        let inbox = ("GET", "/v1/namespaces/bob/inbox");
+        let page = json_call(internal, inbox, &bob, Value::Null, 200).await;
+        let line = "Cartography was deleted by alice";
+        Ok(page.to_string().contains(line).then_some(()))
+    })
+    .await?;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+/// Creates the Cartography org with alice as its admin and bob as a member; returns alice in it.
+async fn second_org(auth: &AuthState, alice: &str, bob: &str) -> Result<Caller> {
+    let slug = TenantSlug::try_from("cartography".to_owned())?;
+    let creator = session_caller(auth, alice, "alice").await?;
+    let account: Uuid = creator.account_id.context("alice's account")?.parse()?;
+    let member = session_caller(auth, bob, "bob").await?;
+    let org = NewOrg::builder()
+        .details(TenantDetails::new("Cartography".to_owned(), slug)?)
+        .creator(account)
+        .channel(ActorChannel::Web)
+        .build();
+    let created = create_org(auth, org).await?;
+    let owner = session_caller(auth, alice, "cartography").await?;
+    let join = OrgPersonJoin::builder()
+        .tenant_id(created.tenant.id.parse::<Uuid>()?)
+        .actor_account_id(account)
+        .target_account_id(
+            member
+                .account_id
+                .context("bob's account")?
+                .parse::<Uuid>()?,
+        )
+        .username("bob")
+        .name("Bob")
+        .role(OrgRole::Member)
+        .caller(owner.clone())
+        .build();
+    add_org_person(auth, join).await?;
+    Ok(owner)
+}
+
+async fn session_caller(auth: &AuthState, bearer: &str, namespace: &str) -> Result<Caller> {
+    let (mut parts, ()) = Request::builder()
+        .uri(format!("/namespaces/{namespace}/people"))
+        .extension(ListenerKind::Internal)
+        .extension(TargetNamespace(namespace.to_owned()))
+        .header("authorization", format!("Bearer {bearer}"))
+        .body(())?
+        .into_parts();
+    Ok(VerifiedCaller::from_request_parts(&mut parts, auth)
+        .await
+        .map_err(|error| anyhow::anyhow!("session refused: {error:?}"))?
+        .library_caller())
 }
 
 #[tokio::test]

@@ -31,7 +31,7 @@ Construct `LibraryState` with `LibraryState::new(...)?`. `NewTenant` takes ID,
 kind and optional creator IDs. `CreateTenant` carries the account subject
 and records the account and kind. Server writes may omit the caller.
 Host-only `delete_tenant` takes an `ErasureRegistry` as its entry's sole
-operation, erases the tenant's root scope key and re-erases deleted tenants;
+operation, erases the tenant's root scope key and re-erases deleted tenants until `tenant_purge_functions()` removes their rows. A Host purge function reading `space_tenant` or `space_person` must be named to sort before `tenant.`.
 `delete_personal_namespace` also frees its slugs. `tenant_content_counts_in` reads a live tenant's content totals. Tenant
 slugs use the shared reserved list and resolve only while current. Org renames
 release prior slugs at commit; Personal renames reserve prior usernames without
