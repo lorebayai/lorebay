@@ -424,6 +424,7 @@ pub const COMMENTS_SURFACE: Surface = Surface("comments");
 pub const PINS_SURFACE: Surface = Surface("pins");
 pub const PREVIEWS_SURFACE: Surface = Surface("previews");
 pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
+pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

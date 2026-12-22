@@ -975,3 +975,66 @@ async fn link_file_records_audit_target_name() {
     assert_eq!(event["target"]["name"], "Design link");
     server.stop().await;
 }
+
+#[tokio::test]
+async fn upload_file_refuses_non_inline_start_when_uploads_are_off() {
+    let server = Server::configured(|config| config["release"]["uploads"] = json!(false)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let space = namespace_space_path(SPACE);
+    let path = format!("{space}/tasks/{}/upload", task["task_id"].as_str().unwrap());
+    let key = uuid::Uuid::now_v7().to_string();
+    for size in [1_u64, 1_048_577, 100_000_001] {
+        let response = idempotency::send(
+            &server,
+            &agent,
+            (Method::POST, &path, &key),
+            json!({"name":"a.txt","description":"notes","size":size}),
+        )
+        .await;
+        let problem = assert_problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await;
+        assert_eq!(problem["exit_code"], 7);
+        assert_eq!(
+            problem["detail"],
+            "This Lorebay server doesn't support uploads past 1 MiB. Record a link instead."
+        );
+    }
+    let inline = idempotency::send(
+        &server,
+        &agent,
+        (Method::POST, &path, &key),
+        json!({"name":"b.txt","description":"notes","size":1,"content":"x","encoding":"utf-8"}),
+    )
+    .await;
+    assert_eq!(inline.status(), StatusCode::CREATED);
+    let file_key = inline.json::<Value>().await.unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let downloaded = request(
+        &server,
+        &agent,
+        Method::GET,
+        &format!("{space}/files/{file_key}/content"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(downloaded.status(), StatusCode::OK);
+    assert_eq!(downloaded.bytes().await.unwrap(), "x");
+    let report = server
+        .client
+        .post(format!(
+            "{}{space}/files/F-999/upload?store=01900000-0000-7000-8000-000000000000&sent=0",
+            server.api_base()
+        ))
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_problem(report, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}

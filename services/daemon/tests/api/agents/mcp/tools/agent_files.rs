@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     NEWEST_VERSION, Server, authorize_for, call, call_error, call_version, create_space, file_key,
-    initialize, login, task_key, upload_ok, with_millis,
+    initialize, login, mcp_call, task_key, upload_ok, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE};
 
@@ -1136,5 +1136,65 @@ async fn upload_file_completion_by_another_session_returns_task_id() {
     )
     .await;
     assert_eq!(read["state"], "working");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn call_upload_agent_file_refuses_non_inline_start_when_uploads_are_off() {
+    let server = Server::configured(|config| config["release"]["uploads"] = json!(false)).await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let agent = authorize_for(&server, &person, "Upload agent").await;
+    let task = tasks::create(&server, &agent, SPACE, "Uploads off").await;
+    let listed = mcp_call(
+        &server,
+        "tools/list",
+        NEWEST_VERSION,
+        agent["access_token"].as_str().unwrap(),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert!(
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "upload_file")
+    );
+    let key = uuid::Uuid::now_v7().to_string();
+    for size in [1_u64, 1_048_577, 100_000_001] {
+        let error = call_error(
+            &server,
+            &agent,
+            "upload_file",
+            json!({"task_id":task["task_id"],"name":"a.txt","description":"notes","size":size,"idempotency_key":key}),
+        )
+        .await;
+        assert_eq!(error["code"], "server.feature_unsupported");
+        assert_eq!(
+            error["detail"],
+            "This Lorebay server doesn't support uploads past 1 MiB. Record a link instead."
+        );
+    }
+    let inline = call(
+        &server,
+        &agent,
+        "upload_file",
+        json!({"task_id":task["task_id"],"name":"a.txt","description":"notes","size":1,"content":"x","encoding":"utf-8","idempotency_key":key}),
+    )
+    .await;
+    assert_eq!(inline["size"], 1);
+    assert_eq!(
+        call_error(
+            &server,
+            &agent,
+            "upload_file",
+            json!({"store_id":"unknown","sent":0}),
+        )
+        .await["code"],
+        "not_found.generic"
+    );
     server.stop().await;
 }

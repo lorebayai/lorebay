@@ -318,6 +318,12 @@ impl From<IdempotencyError> for ToolError {
     }
 }
 
+impl From<Problem> for ToolError {
+    fn from(problem: Problem) -> Self {
+        Self::from_problem(problem)
+    }
+}
+
 impl From<AgentFileError> for ToolError {
     fn from(error: AgentFileError) -> Self {
         if let Some(retry_after) = error.retry_after() {
