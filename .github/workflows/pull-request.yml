@@ -310,3 +310,33 @@ jobs:
         env:
           SHARD_RESULT: ${{ needs.integration-postgres-shard.result }}
         run: test "$SHARD_RESULT" = success
+
+  ci:
+    if: always()
+    needs:
+      [
+        deny,
+        format,
+        typecheck,
+        build,
+        lint-root,
+        lint-crates,
+        entities,
+        unit,
+        integration-shard,
+        integration-postgres-shard,
+      ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse Cancelled Run
+        if: cancelled()
+        run: exit 1
+      - name: Checkout Repo
+        if: always()
+        uses: actions/checkout@v7.0.1
+      - name: Check Job Results
+        if: always()
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: yq -o=json .jobs .github/workflows/pull-request.yml | python3 -B ci/check-ci.py
