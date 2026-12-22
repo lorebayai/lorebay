@@ -5,11 +5,11 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_auth::AuthState;
 use lorebay_core::{
-    Caller, FactsReader, NewGoal, NewGoalCheck, NewKnowledgeEntry, NewSpace, PersonRequestContent,
-    PersonRequestSource, Position, PursuitTarget, TaskEnding, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, TaskTarget, TaskTitle, claim_task, create_space_as_owner, create_task,
-    finish_task, get_space_join_prompt, moment_facts, plan_task, pursue_goal, read_events,
-    set_goal, submit_person_request,
+    ActorChannel, Caller, FactsReader, NewGoal, NewGoalCheck, NewKnowledgeEntry, NewSpace,
+    PersonRequestContent, PersonRequestSource, Position, PursuitTarget, TaskEnding,
+    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, claim_task,
+    create_space_as_owner, create_task, finish_task, get_space_join_prompt, moment_facts,
+    plan_task, pursue_goal, read_events, set_goal, submit_person_request,
 };
 use lorebay_http::ApiTime;
 use lorebay_types::Secret;
@@ -309,6 +309,14 @@ async fn disconnect_agent_omits_effect_keys_when_no_work_exists() -> Result<()> 
             "released_goals",
         ] {
             assert!(!events[0].metadata.contains_key(key), "{key}");
+        }
+        let endings = wait_for_events(auth.database.connection(), 2, |event| {
+            ["agent.disconnected", "agent_sign_in.disconnected"].contains(&event.kind.as_str())
+        })
+        .await?;
+        for event in &endings {
+            let actor = event.actor.as_ref().context("ending actor")?;
+            assert_eq!(actor.channel, ActorChannel::Cli, "{}", event.kind);
         }
         Ok(())
     })

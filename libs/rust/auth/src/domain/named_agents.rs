@@ -3385,9 +3385,10 @@ async fn control_connection(
             control.now,
             "disconnected",
             Some(require_stored_id(caller.person_id())?),
-        );
+        )
+        .with_channel(caller.channel);
         end_agent_sign_ins(write.transaction(), &[target.id], ending.clone()).await?;
-        super::agent_notices::connection_ended(write, caller, target, &carried, &ending).await?;
+        super::agent_notices::connection_ended(write, target, &carried, &ending).await?;
         write.record(
             WriteOperation::DisconnectSignIn,
             &caller.tenant_id,
@@ -3833,7 +3834,8 @@ async fn end_exclusive_connections(
         now,
         "agent_disconnected",
         Some(require_stored_id(caller.person_id())?),
-    );
+    )
+    .with_channel(caller.channel);
     end_agent_sign_ins(
         write.transaction(),
         &connections.iter().map(|row| row.id).collect::<Vec<_>>(),
@@ -3841,8 +3843,7 @@ async fn end_exclusive_connections(
     )
     .await?;
     for connection in connections {
-        super::agent_notices::connection_ended(write, caller, connection, from_ref(agent), &ending)
-            .await?;
+        super::agent_notices::connection_ended(write, connection, from_ref(agent), &ending).await?;
     }
     Ok(())
 }

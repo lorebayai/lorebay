@@ -94,7 +94,6 @@ pub(super) async fn new_connection(
 
 pub(super) async fn connection_ended(
     write: &Write<'_>,
-    _caller: &lorebay_core::Caller,
     connection: &agent_sign_in::Model,
     agents: &[agent::Model],
     ending: &super::agent_ending::AgentEnding,
@@ -164,7 +163,8 @@ pub(super) async fn agent_disconnected(
     effects: &AgentDeparture,
 ) -> Result<(), NamedAgentError> {
     let actor = require_stored_id(caller.person_id())?;
-    let ending = super::agent_ending::AgentEnding::new(now, "disconnected", Some(actor));
+    let ending = super::agent_ending::AgentEnding::new(now, "disconnected", Some(actor))
+        .with_channel(caller.channel);
     let mut event = disconnected_moment(agent, &ending)?;
     event.recipients = vec![agent.sponsor_person_id];
     if actor == agent.sponsor_person_id {
