@@ -2,6 +2,7 @@
 
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Banner } from "@lorebay/ui/banner";
+import { Button } from "@lorebay/ui/button";
 import {
   Disclosure,
   DisclosurePanel,
@@ -9,6 +10,7 @@ import {
 } from "@lorebay/ui/disclosure";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
+import { Notice } from "@lorebay/ui/notice";
 import { useRouter } from "next/navigation";
 import {
   useEffect,
@@ -26,6 +28,7 @@ import {
   type JoinPromptAnswer,
   type JoinPromptTool,
 } from "../../api/space-settings";
+import type { SpaceMemberRole } from "../../api/space-members";
 import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";
 import { newIdempotencyKey } from "../../shell/action-result";
@@ -35,6 +38,7 @@ import {
   ConnectSteps,
   TextLines,
 } from "../../views/agents/join-prompt/connect-steps";
+import { counted } from "../../views/people/members/model";
 import css from "./space-settings-client.module.css";
 import { ActionDialog } from "../../shell/dialog-parts";
 import type { RouteNavigation } from "../../shell/route-navigation";
@@ -48,7 +52,9 @@ import {
 } from "../../views/spaces/spaces/space-settings/space-settings-view";
 import {
   changeSpaceAction,
+  deleteSpaceAction,
   rotateJoinCodeAction,
+  type SpaceDeletionPreview,
 } from "../actions/space-settings";
 import { networkResult } from "./network-result";
 import { viewRole } from "./space-members-data";
@@ -64,6 +70,7 @@ export interface SpaceSettingsSpace {
   readonly id: string;
   readonly slug: string;
   readonly name: string;
+  readonly role?: SpaceMemberRole | null;
   readonly about: string | null;
   readonly visibility: "open" | "private" | null;
   readonly joiningRole: JoiningRole;
@@ -109,10 +116,19 @@ type PendingOp =
   | { readonly kind: "edit"; readonly id: string }
   | { readonly kind: "reset"; readonly id: string }
   | { readonly kind: "code" }
-  | { readonly kind: "connect" };
+  | { readonly kind: "connect" }
+  | { readonly kind: "delete-preview" }
+  | { readonly kind: "delete" };
 
 type ConfirmationState =
   | { readonly kind: "code"; readonly error?: string }
+  | {
+      readonly kind: "delete";
+      readonly id: number;
+      readonly name: string;
+      readonly counts: SpaceDeletionPreview;
+      readonly error?: string;
+    }
   | {
       readonly kind: "visibility";
       readonly value: "Open" | "Private";
@@ -268,6 +284,8 @@ export function SpaceSettingsClient({
   >();
 
   const inFlightRef = useRef(false);
+  const deleteConfirmationRef = useRef({ id: 0, open: false });
+  const deleteButton = useRef<HTMLButtonElement>(null);
   const idempotencyKeysRef = useRef(
     new Map<string, { signature: string; key: string }>(),
   );
@@ -580,6 +598,73 @@ export function SpaceSettingsClient({
     }
   }
 
+  const archived = space.state === "archived";
+  const mayDelete = archived && space.role === "owner";
+
+  async function requestDeletion(confirmed?: { id: number; name: string }) {
+    if (!mayDelete || inFlightRef.current) return;
+    const active = deleteConfirmationRef.current;
+    if (confirmed && (!active.open || active.id !== confirmed.id)) return;
+    inFlightRef.current = true;
+    const confirm = confirmed !== undefined;
+    const slot = confirm ? "delete" : "delete-preview";
+    setPending({ kind: slot });
+    setRefusal(undefined);
+    setConfirmation((current) =>
+      current?.kind === "delete" ? { ...current, error: undefined } : current,
+    );
+    const payload = {
+      namespace: namespace.slug,
+      space: space.id,
+      confirm,
+      name: confirmed?.name,
+    };
+    let deleted = false;
+    try {
+      const result = await networkResult(
+        () =>
+          deleteSpaceAction({
+            ...payload,
+            idempotencyKey: keyForWrite(slot, payload),
+          }),
+        unavailableMessage,
+      );
+      clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
+      if (!result.ok) {
+        const detail = result.detail ?? unavailableMessage;
+        if (confirm) {
+          setConfirmation((current) =>
+            current?.kind === "delete"
+              ? { ...current, error: detail }
+              : current,
+          );
+        } else setRefusal(detail);
+      } else if (result.value.kind === "preview") {
+        const id = deleteConfirmationRef.current.id + 1;
+        deleteConfirmationRef.current = { id, open: true };
+        setConfirmation({
+          kind: "delete",
+          id,
+          name: space.name,
+          counts: result.value.counts,
+        });
+      } else {
+        deleted = true;
+        startTransition(() => {
+          const base = webBase.replace(/\/+$/u, "");
+          const href = routePath("namespace", { namespace: namespace.slug });
+          router.replace(new URL(base + href).pathname);
+          router.refresh();
+        });
+      }
+    } finally {
+      if (!deleted) {
+        inFlightRef.current = false;
+        setPending(null);
+      }
+    }
+  }
+
   const connectedToolLabel = joinPrompt?.connected_tool
     ? toolLabelFor(joinPrompt.connected_tool)
     : undefined;
@@ -815,7 +900,66 @@ export function SpaceSettingsClient({
   };
 
   let viewConfirmation: SpaceSettingsConfirmation | undefined;
-  if (confirmation?.kind === "code" && joinPrompt) {
+  if (confirmation?.kind === "delete" && mayDelete) {
+    const { id, counts, name, error } = confirmation;
+    const instruction = `Type ${name} exactly to confirm.`;
+    viewConfirmation = {
+      kind: "danger",
+      dialogKey: id,
+      dialog: {
+        variant: "type-to-confirm",
+        tone: "danger",
+        title: `Delete ${name} for good?`,
+        description: "This happens now. There is no trash or restore window.",
+        confirmLabel: "Delete for good",
+        blockedLabel: "Delete for good",
+        cancelLabel: "Keep the space",
+        confirmationText: name,
+        exactConfirmation: true,
+        confirmationLabel: "Space name",
+        mismatchMessage: instruction,
+        confirmationDescription: instruction,
+        confirmLoading: pending?.kind === "delete" || undefined,
+        confirmLoadingLabel: "Deleting…",
+        finalFocus: () => deleteButton.current,
+        onOpenChange: (open, details) => {
+          if (open) return;
+          if (inFlightRef.current || details.returnValue === "confirm") {
+            details.cancel();
+          }
+          if (details.returnValue === "confirm")
+            void requestDeletion({ id, name });
+        },
+        consequences: (
+          <ul>
+            <li>
+              {counted(counts.goals, "goal")} and{" "}
+              {counted(counts.tasks, "task")}
+            </li>
+            <li>
+              {counted(
+                counts.knowledge_entries,
+                "Knowledge entry",
+                "Knowledge entries",
+              )}
+            </li>
+            <li>
+              {counted(
+                counts.files,
+                "file and all its versions",
+                "files and all their versions",
+              )}
+            </li>
+          </ul>
+        ),
+        children: error && (
+          <Notice role="alert" tone="danger" variant="tinted">
+            {error}
+          </Notice>
+        ),
+      },
+    };
+  } else if (confirmation?.kind === "code" && joinPrompt) {
     viewConfirmation = {
       kind: "action",
       title: "Make a new join code?",
@@ -919,7 +1063,26 @@ export function SpaceSettingsClient({
         }
         visibilityConfirmNotice={visibilityConfirmNotice}
         agents={joinPrompt ? agentRows : []}
-        danger={[]}
+        danger={[
+          {
+            id: "delete",
+            label: "Delete",
+            value: archived
+              ? "Permanently deletes the space and everything it holds."
+              : "Only an archived space can be deleted.",
+            action: mayDelete ? (
+              <Button
+                ref={deleteButton}
+                loading={pending?.kind === "delete-preview"}
+                onClick={() => {
+                  void requestDeletion();
+                }}
+              >
+                Delete…
+              </Button>
+            ) : undefined,
+          },
+        ]}
         advanced={advanced}
         advancedOpen={advancedOpen}
         onAdvanced={setAdvancedOpen}
@@ -928,13 +1091,14 @@ export function SpaceSettingsClient({
         confirmation={viewConfirmation}
         onCloseConfirmation={() => {
           if (inFlightRef.current) return;
+          deleteConfirmationRef.current.open = false;
           idempotencyKeysRef.current.delete("rotate-join-code");
           setConfirmation(undefined);
         }}
         receipt={receipt}
         refusal={refusal}
         archive={
-          space.state === "archived"
+          archived
             ? {
                 byline: (
                   <>

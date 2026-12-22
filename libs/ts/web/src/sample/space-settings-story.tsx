@@ -5,6 +5,7 @@ import { sampleCounts } from "./frame";
 import { routePath } from "../routes";
 import { sampleActor } from "./story-account";
 import { withStoryPins } from "./story-pin-controls";
+import { counted } from "../views/people/members/model";
 import {
   SpaceAddress,
   SpaceSettingsView,
@@ -132,8 +133,6 @@ const denied = new Set(["viewer", "contributor", "read-only-viewer"]);
 const spaceTasks = listTaskFixtures("default");
 const spaceGoals = listGoalFixtures("default", true);
 const crewKnowledge = knowledgeSample("default").root;
-const spaceFiles = files.filter(({ kind }) => kind !== "link");
-const spaceLinks = files.filter(({ kind }) => kind === "link");
 const choices = (values: readonly string[]) =>
   values.map((value) => ({ value }));
 
@@ -971,7 +970,14 @@ function SpaceSettingsScenario({
           },
         },
       };
-    if (confirmation === "delete" && mayManage && space.archived)
+    if (confirmation === "delete" && mayManage && space.archived) {
+      const knowledgeEntries = personal
+        ? 0
+        : entryCount(
+            linkSession.knowledge[
+              `${inheritedReader?.access.id ?? world.me.personal}:crew`
+            ] ?? crewKnowledge,
+          );
       return {
         kind: "danger",
         dialog: {
@@ -988,28 +994,26 @@ function SpaceSettingsScenario({
           mismatchMessage: `Type ${space.name} exactly to confirm.`,
           confirmationDescription: `Type ${space.name} exactly to confirm.`,
           consequences: (
-            <>
-              <ul>
-                <li>
-                  {personal ? 0 : spaceGoals.length} goals and{" "}
-                  {personal ? 0 : spaceTasks.length} tasks
-                </li>
-                <li>
-                  {personal
-                    ? 0
-                    : entryCount(
-                        linkSession.knowledge[
-                          `${inheritedReader?.access.id ?? world.me.personal}:crew`
-                        ] ?? crewKnowledge,
-                      )}{" "}
-                  Knowledge entries
-                </li>
-                <li>
-                  {personal ? 0 : spaceFiles.length} files, all their versions
-                  and {personal ? 0 : spaceLinks.length} links
-                </li>
-              </ul>
-            </>
+            <ul>
+              <li>
+                {counted(personal ? 0 : spaceGoals.length, "goal")} and{" "}
+                {counted(personal ? 0 : spaceTasks.length, "task")}
+              </li>
+              <li>
+                {counted(
+                  knowledgeEntries,
+                  "Knowledge entry",
+                  "Knowledge entries",
+                )}
+              </li>
+              <li>
+                {counted(
+                  personal ? 0 : files.length,
+                  "file and all its versions",
+                  "files and all their versions",
+                )}
+              </li>
+            </ul>
           ),
           onConfirm: () => {
             if (!ownsLifecycle() || !update({ deleted: true })) return;
@@ -1018,6 +1022,7 @@ function SpaceSettingsScenario({
           },
         },
       };
+    }
     if (confirmation === "code" && writable)
       return {
         kind: "action",

@@ -94,6 +94,7 @@ export default async function SpaceSettingsPage({
           id: space.id,
           slug: space.slug,
           name: space.name,
+          role: space.role,
           about: space.about ?? null,
           visibility: space.visibility,
           joiningRole: space.settings?.joining_role ?? "contributor",
