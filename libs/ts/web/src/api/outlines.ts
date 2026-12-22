@@ -3,6 +3,7 @@ import { z } from "zod";
 import { endpoint } from "./endpoint";
 import { spaceFileSummarySchema } from "./files";
 import { requestDetail } from "./requests";
+import { spaceMemberGroup, spaceRole } from "./space-members";
 import {
   resultDecision,
   resultOpenNote,
@@ -18,6 +19,7 @@ import {
 
 const opaque = z.string().min(1);
 const chapter = z.number().int().positive();
+const outlineRequest = requestDetail.extend({ due: z.string().nullable() });
 const object = <Kind extends string, Record extends z.ZodType>(
   kind: Kind,
   record: Record,
@@ -45,8 +47,8 @@ export const taskOutline = z.object({
       ended_at: z.string().nullable(),
       latest_chapter: chapter.nullable(),
       draft: taskResult.nullable(),
-      waits: z.array(requestDetail),
-      proposals: z.array(requestDetail),
+      waits: z.array(outlineRequest),
+      proposals: z.array(outlineRequest),
       request_links: z.array(opaque),
       files: z.array(spaceFileSummarySchema),
       children: z.array(taskSummary),
@@ -71,8 +73,8 @@ export const taskOutline = z.object({
       object("file", spaceFileSummarySchema),
       object("link_status", spaceFileSummarySchema),
       object("open_note", resultOpenNote),
-      object("outcome", requestDetail),
-      object("request", requestDetail),
+      object("outcome", outlineRequest),
+      object("request", outlineRequest),
       object("request_link", opaque),
       object("result", taskResultVersion),
       object("verdict", taskVerdict),
@@ -106,5 +108,33 @@ export const readTaskOutline = endpoint({
   }),
   answer: taskOutline,
   surface: "live_view",
+  caller: "web_session",
+});
+
+const viewerScope = z.object({ namespace: opaque, space: opaque });
+const taskViewers = z.object({ people: z.array(z.uuid()) });
+export const taskPresence = taskViewers.extend({
+  members: z
+    .array(spaceMemberGroup.shape.person.extend({ role: spaceRole }))
+    .optional(),
+});
+
+export const outlineReaderHeader = "X-Lorebay-Reader";
+
+export const readTaskViewers = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers",
+  input: viewerScope.extend({ task: taskRef }),
+  answer: taskViewers,
+  surface: "presence",
+  caller: "web_session",
+});
+
+export const readSpaceViewers = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/viewers",
+  input: viewerScope.extend({ ids: z.string() }),
+  answer: z.object({ items: z.array(taskViewers.extend({ id: opaque })) }),
+  surface: "presence",
   caller: "web_session",
 });

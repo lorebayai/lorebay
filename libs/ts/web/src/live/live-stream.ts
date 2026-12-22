@@ -30,8 +30,8 @@ type LiveHintScope = {
   scope: z.output<typeof resyncData>["scopes"][number];
   at?: number;
 };
-type LiveHint = {
-  kind: HintKind | "resync" | "stream_error";
+export type LiveHint = {
+  kind: HintKind | "open" | "resync" | "scope_lost" | "stream_error";
   scopes: readonly LiveHintScope[];
 };
 
@@ -55,6 +55,7 @@ export function useLiveStream(
   scope: LiveScope,
   onHint: (hint: LiveHint) => void,
   basePath = "",
+  reader?: string,
 ): void {
   const address = scope.namespace ? basePath + liveStreamAddress(scope) : null;
   const deliver = useEffectEvent(onHint);
@@ -103,7 +104,7 @@ export function useLiveStream(
       source = current;
       let opened = false;
 
-      function reconnect(kind: "resync" | "stream_error") {
+      function reconnect(kind: "resync" | "scope_lost" | "stream_error") {
         if (source !== current) return;
         current.close();
         source = undefined;
@@ -120,10 +121,11 @@ export function useLiveStream(
         if (gap) {
           gap = false;
           send("resync");
-        }
+        } else send("open");
       });
-      current.addEventListener("end", () => {
-        reconnect("resync");
+      current.addEventListener("end", ({ data }: MessageEvent<unknown>) => {
+        const end = z.object({ reason: z.string() }).safeParse(eventJson(data));
+        reconnect(end.data?.reason === "scope_lost" ? "scope_lost" : "resync");
       });
       current.addEventListener("error", () => {
         reconnect(opened ? "resync" : "stream_error");
@@ -156,5 +158,5 @@ export function useLiveStream(
       clearTimeout(reconnectTimer);
       for (const { timer } of batches.values()) clearTimeout(timer);
     };
-  }, [address]);
+  }, [address, reader]);
 }

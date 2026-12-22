@@ -10,12 +10,13 @@ import { emptyResponse, privateHeaders, readFailure } from "./response";
 export async function browserRead<Schema extends z.ZodObject>(
   request: Request,
   schema: Schema,
-  read: (query: z.output<Schema>) => Promise<unknown>,
+  read: (query: z.output<Schema>, reader: string) => Promise<unknown>,
   surface: Surface | readonly Surface[] = "space_pages",
   validationFields?: readonly string[],
 ): Promise<Response> {
   try {
-    if (!(await getViewer())) return emptyResponse(401);
+    const viewer = await getViewer();
+    if (!viewer) return emptyResponse(401);
     const search = new URL(request.url).searchParams;
     if (
       Object.keys(schema.shape).some((name) => search.getAll(name).length > 1)
@@ -29,7 +30,9 @@ export async function browserRead<Schema extends z.ZodObject>(
         ? isReleased(surface, released)
         : surface.some((entry) => isReleased(entry, released));
     if (!available) return emptyResponse(404);
-    return Response.json(await read(query.data), { headers: privateHeaders });
+    return Response.json(await read(query.data, viewer.userId), {
+      headers: privateHeaders,
+    });
   } catch (error) {
     return readFailure(error, validationFields);
   }
