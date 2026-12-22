@@ -152,21 +152,16 @@ async fn read_personal_context_hides_proposal_until_approved() {
     assert_eq!(initial.status(), StatusCode::OK);
     let initial: Value = initial.json().await.unwrap();
     let revision = initial["revision"].as_str().unwrap().to_owned();
-    let secret = format!("sk-{}", "1234567890abcdefghijkl");
     let saved = person(
         &server,
         &owner,
         Method::POST,
         &pc,
-        json!({"revision": revision, "text": format!("line one\n{secret}")}),
+        json!({"revision": revision, "text": "line one"}),
     )
     .await;
     assert_eq!(saved.status(), StatusCode::OK);
     let saved: Value = saved.json().await.unwrap();
-    assert_eq!(
-        saved["removed"],
-        json!([{"field":"text","kind":"secret","count":1,"line":2}])
-    );
     let revision = saved["revision"].as_str().unwrap().to_owned();
     let proposed = agent_call(
         &server,

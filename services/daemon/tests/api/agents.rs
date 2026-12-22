@@ -16,8 +16,8 @@ use uuid::Uuid;
 use crate::authorization::read_request;
 use crate::tasks::helpers as tasks;
 use api_helpers::{
-    AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT,
-    TEST_USERNAME, agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
+    AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
+    agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
     authorize_for_client_with, call, call_error, call_version, create_password_session_ok,
     create_space, decode_claims, exchange_client_with, grant_org_admin, initialize,
     join_agent_in_space, list_page, list_response, login, named_agent_id, namespace_path,
@@ -393,20 +393,36 @@ async fn assert_agent_sign_in_list(server: &Server, person: &Value, bob: &Value)
     let client = server.register_client("Multi").await;
     let first = authorize_for_client(server, &client, person).await.tokens;
     let second = authorize_for_client(server, &client, person).await.tokens;
+    let sid =
+        |tokens: &Value| decode_claims(tokens["access_token"].as_str().unwrap())["sid"].clone();
+    let issued = [sid(&first), sid(&second)];
     let agent = named_agent_id(server, &first).await;
     assert_eq!(agent, named_agent_id(server, &second).await);
     let path = namespace_path(&format!("/agents/{agent}/sign-ins"));
     let first = list_page(server, person, &path, &[("limit", "1")]).await;
-    let first_id = first["items"][0]["id"].as_str().unwrap();
+    let first_id = &first["items"][0]["id"];
+    assert!(issued.contains(first_id));
     let cursor = first["next_cursor"].as_str().unwrap();
-    let response = disconnect_with_key(server, person, first_id, &Uuid::now_v7().to_string()).await;
+    let response = disconnect_with_key(
+        server,
+        person,
+        first_id.as_str().unwrap(),
+        &Uuid::now_v7().to_string(),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let rest = list_page(server, person, &path, &[("cursor", cursor)]).await;
-    let sid = &decode_claims(second["access_token"].as_str().unwrap())["sid"];
-    assert_eq!(rest["items"][0]["id"], *sid);
+    let kept = issued.iter().find(|id| *id != first_id).unwrap();
+    assert_eq!(rest["items"][0]["id"], *kept);
     assert_eq!(rest["next_cursor"], Value::Null);
     let all = list_page(server, person, &path, &[]).await;
-    assert_eq!(all["items"][0]["state"], "disconnected");
+    let disconnected = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == *first_id)
+        .unwrap();
+    assert_eq!(disconnected["state"], "disconnected");
     assert_agent_sign_in_refusals(server, person, bob, &path).await;
 }
 
