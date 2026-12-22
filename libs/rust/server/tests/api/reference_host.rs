@@ -1,6 +1,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, ensure};
+use lorebay_auth::TenantDeletionError;
+use lorebay_core::lock_tenant_for_deletion;
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_testkit::two_tenants;
 use lorebay_testkit::{
@@ -17,10 +19,14 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use self::confirmation::{SlugMismatch, confirmed_org};
 use crate::helpers::reference_host::{
     DEVICE, body, foreign_person, namespace, start, start_with_fresh_sign_in, start_with_provider,
     start_with_sign_up,
 };
+
+#[path = "../../examples/reference_host/org_deletion/confirmation.rs"]
+mod confirmation;
 
 const EXPECTED_HOST_ROUTES: &[&str] = &[
     "DELETE /v1/ref/namespaces/{namespace}",
@@ -141,13 +147,13 @@ async fn delete_org_repeat_answers_first_outcome_and_spares_new_org_at_address()
 
     let slug = "deletable-org";
     let path = format!("/v1/ref/namespaces/{slug}");
-    let create = || {
+    let create = |slug: &str| {
         server
             .request(Method::POST, "/v1/ref/orgs", Some(&token))
             .json(&json!({"name":"Deletable org","slug":slug}))
             .send()
     };
-    let original = body(create().await?, StatusCode::CREATED).await?;
+    let original = body(create(slug).await?, StatusCode::CREATED).await?;
     read(&server, &format!("{path}/deletion-preview"), &token).await?;
 
     let key = Uuid::now_v7().to_string();
@@ -173,10 +179,23 @@ async fn delete_org_repeat_answers_first_outcome_and_spares_new_org_at_address()
         .to_owned();
     assert_eq!(tx.execute(&claim).await?.rows_affected(), 1);
     database.commit_write(tx).await?;
-    database.connection().clone().close().await?;
-    body(create().await?, StatusCode::CREATED).await?;
+    let replacement = body(create(slug).await?, StatusCode::CREATED).await?;
     problem(delete(slug).await?, status, reused).await?;
     read(&server, &format!("{path}/facts"), &token).await?;
+
+    body(create("other-org").await?, StatusCode::CREATED).await?;
+    let tx = database.begin_write().await?;
+    let id = text(&replacement["tenant"], "id")?.to_owned();
+    lock_tenant_for_deletion(&tx, &id).await?;
+    for stale in ["old-org", "other-org"] {
+        let error = confirmed_org(&tx, &id, stale).await.unwrap_err();
+        assert!(
+            matches!(error, TenantDeletionError::Unavailable(error) if error.is::<SlugMismatch>())
+        );
+    }
+    assert_eq!(confirmed_org(&tx, &id, slug).await?.id, id);
+    tx.rollback().await?;
+    database.connection().clone().close().await?;
     server.finish().await
 }
 

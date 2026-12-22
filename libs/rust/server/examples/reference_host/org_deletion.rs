@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get};
@@ -7,7 +9,7 @@ use lorebay_auth::{
     delete_org_tenant_checked_in_write, preview_delete_tenant,
 };
 use lorebay_core::{
-    Caller, CallerError, FreshAction, FreshAsk, FreshNeed, Tenant, TenantError, resolve_tenant_slug,
+    Caller, CallerError, FreshAction, FreshAsk, FreshNeed, TenantError, resolve_tenant_slug,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -24,7 +26,10 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use self::confirmation::{SlugMismatch, confirmed_org};
 use super::routes::{invalid, problem, require_idempotency_key};
+
+mod confirmation;
 
 const DELETE_ROUTE: &str = "/v1/ref/namespaces/{namespace}";
 
@@ -181,17 +186,18 @@ pub(super) async fn delete_org(
     if person.tenant_id != tenant.id {
         return Err(TenantError::NotFound.into());
     }
-    if request.confirm_slug != tenant.slug {
-        return Err(invalid("Enter the current org slug."));
+    let confirm_slug = &request.confirm_slug;
+    if *confirm_slug != tenant.slug {
+        return Err(invalid(SlugMismatch));
     }
-    run_deletion(&auth, &caller.library_caller(), &tenant, id, &keyed).await
+    run_deletion(&auth, &caller.library_caller(), id, confirm_slug, &keyed).await
 }
 
 async fn run_deletion(
     auth: &AuthState,
     caller: &Caller,
-    tenant: &Tenant,
     id: Uuid,
+    confirm_slug: &str,
     keyed: &KeyedWrite,
 ) -> Result<(StatusCode, Json<DeletionResponse>), AuthProblem> {
     let tx = auth
@@ -206,6 +212,8 @@ async fn run_deletion(
             return replay(auth, id, receipt).await;
         }
     };
+    let tenant_id = id.to_string();
+    let name = OnceLock::new();
     let outcome = auth
         .library
         .run_write_in_transaction(&tx, async |write| {
@@ -214,10 +222,14 @@ async fn run_deletion(
                 write,
                 OrgDeletion {
                     caller: Some(caller),
-                    tenant_id: &tenant.id,
+                    tenant_id: &tenant_id,
                 },
-                async |_| Ok(()),
-                async |tx| confirm_deletion(auth, tx, caller, &tenant.name, keyed).await,
+                async |tx| {
+                    let current = confirmed_org(tx, &tenant_id, confirm_slug).await?;
+                    name.get_or_init(|| current.name);
+                    Ok(())
+                },
+                async |tx| confirm_deletion(auth, tx, caller, &name, keyed).await,
             )
             .await
         })
@@ -248,9 +260,12 @@ async fn confirm_deletion(
     auth: &AuthState,
     tx: &DatabaseTransaction,
     caller: &Caller,
-    name: &str,
+    name: &OnceLock<String>,
     keyed: &KeyedWrite,
 ) -> Result<(), TenantDeletionError> {
+    let name = name
+        .get()
+        .ok_or_else(|| anyhow::anyhow!("Org slug was not checked"))?;
     let ask = FreshAsk {
         need: FreshNeed::Write(keyed),
         action: FreshAction {
@@ -318,6 +333,9 @@ fn deletion_problem(error: TenantDeletionError) -> AuthProblem {
             problem(409, error.code(), error.to_string())
         }
         TenantDeletionError::Tenant(error) => error.into(),
-        TenantDeletionError::Unavailable(error) => error.into(),
+        TenantDeletionError::Unavailable(error) => match error.downcast::<SlugMismatch>() {
+            Ok(error) => invalid(error),
+            Err(error) => error.into(),
+        },
     }
 }
