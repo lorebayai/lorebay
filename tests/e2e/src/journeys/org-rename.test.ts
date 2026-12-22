@@ -33,11 +33,14 @@ test("core/shell/addresses: Rename an org and find its old address gone", async 
     `renamed-${randomUUID().slice(0, 8)}`,
   );
 
-  await test.step("the new slug opens the org on the same page, still signed in", async () => {
-    await openInbox(signedIn, web, renamed.slug, renamed.name);
+  // A live refresh on the old address can abort a navigation there; targets may omit live.
+  const reopened = await signedIn.context().newPage();
+
+  await test.step("the new slug opens the org on a new page, still signed in", async () => {
+    await openInbox(reopened, web, renamed.slug, renamed.name);
   });
 
   await test.step("the old slug opens the generic page", async () => {
-    await openUnavailableInbox(signedIn, web, org.slug);
+    await openUnavailableInbox(reopened, web, org.slug);
   });
 });
