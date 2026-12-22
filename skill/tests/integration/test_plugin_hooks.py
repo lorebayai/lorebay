@@ -1629,6 +1629,34 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             trickle_circuit = json.loads((data_trickle / "circuit.json").read_text(encoding="utf-8"))
             self.assertGreater(trickle_circuit["servers"][trickle_url]["skip_until"], time.time() + 40)
 
+    def test_session_start_uses_sign_in_only_when_it_records_server_address(self):
+        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with (
+                self.subTest(harness=harness),
+                _fake_server_ctx(lambda _q, _a, _n: (200, {"agent": {"id": "a1", "name": "Harbor"}, "text": "ok"})) as server,
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                env, _ = setup_fn(root / "home", mcp_url)
+                cred = Path(env["CLAUDE_CONFIG_DIR"] if harness == "claude" else env["CODEX_HOME"]) / ".credentials.json"
+                with_address = cred.read_text(encoding="utf-8")
+                store = json.loads(with_address)
+                for entry in (store["mcpOAuth"] if harness == "claude" else store).values():
+                    del entry["serverUrl" if harness == "claude" else "server_url"]
+                cred.write_text(json.dumps(store), encoding="utf-8")
+
+                without = _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
+                self.assertIn(
+                    "Call get_session_start over MCP to sign in",
+                    json.loads(without.stdout)["hookSpecificOutput"]["additionalContext"],
+                )
+                self.assertEqual(server.state["requests"], [])
+
+                cred.write_text(with_address, encoding="utf-8")
+                _run_hook("session-start", {"session_id": "s2", "cwd": tmp, "source": "startup"}, env)
+                self.assertEqual(len(server.state["requests"]), 1)
+
     def test_user_prompt_submit_timeout_60s_circuit_and_recovery(self):
         live_body = {"items": [{"id": "arr-live-1", "kind": "answer", "words": "Back online", "at": "2026-12-18T10:00:00Z"}]}
         with (

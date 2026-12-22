@@ -330,29 +330,24 @@ def _extract_token_from_entry(entry: dict[str, Any]) -> str | None:
     return None
 
 
-def _entry_matches_server(key: str, entry: dict[str, Any], mcp_url: str, *, strict: bool = False) -> bool:
+def _entry_matches_server(entry: dict[str, Any], mcp_url: str) -> bool:
     for field in ("serverUrl", "server_url", "url"):
         val = _normalize_url(entry.get(field))
         if val:
             return val == mcp_url
-    if strict:
-        return False
-    name = entry.get("serverName") or entry.get("server_name")
-    if isinstance(name, str) and name in {"lorebay", "plugin:lorebay:lorebay"}:
-        return True
-    return key.startswith("lorebay|") or key.startswith("plugin:lorebay:lorebay|") or key == mcp_url
+    return False
 
 
-def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str, *, strict: bool = False) -> str | None:
+def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str) -> str | None:
     if harness == "claude":
         oauth = data.get("mcpOAuth")
         if not isinstance(oauth, dict):
             return None
-        items = oauth.items()
+        entries = oauth.values()
     else:
-        items = data.items()
-    for key, entry in items:
-        if isinstance(key, str) and isinstance(entry, dict) and _entry_matches_server(key, entry, mcp_url, strict=strict):
+        entries = data.values()
+    for entry in entries:
+        if isinstance(entry, dict) and _entry_matches_server(entry, mcp_url):
             token = _extract_token_from_entry(entry)
             if token:
                 return token
@@ -414,10 +409,10 @@ def _read_mac_keychain_json(service: str) -> dict[str, Any] | None:
         return None
 
 
-def read_access_token(harness: str, mcp_url: str, *, strict: bool = False) -> str | None:
+def read_access_token(harness: str, mcp_url: str) -> str | None:
     cred_path = (claude_config_dir() if harness == "claude" else codex_home()) / ".credentials.json"
     if cred_path.is_file():
-        token = _find_token_in_store(read_json(cred_path), harness, mcp_url, strict=strict)
+        token = _find_token_in_store(read_json(cred_path), harness, mcp_url)
         if token:
             return token
     if sys.platform != "darwin":
@@ -435,7 +430,7 @@ def read_access_token(harness: str, mcp_url: str, *, strict: bool = False) -> st
             return None
         service = "Codex MCP Credentials"
     store = _read_mac_keychain_json(service)
-    return _find_token_in_store(store, harness, mcp_url, strict=strict) if store else None
+    return _find_token_in_store(store, harness, mcp_url) if store else None
 
 
 def build_ssl_context() -> ssl.SSLContext:
@@ -1251,7 +1246,7 @@ def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
     mcp_url = _normalize_url(server)
     if not mcp_url:
         return 0
-    token = read_access_token("claude", mcp_url, strict=True)
+    token = read_access_token("claude", mcp_url)
     sessions_doc = read_json(state_paths("claude")["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     entry = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
