@@ -262,6 +262,17 @@ impl Server {
     }
 
     async fn decide_device_as(&self, code: &str, decision: &str, username: &str) {
+        self.decide_device_in(code, decision, username, "team")
+            .await;
+    }
+
+    pub async fn decide_device_in(
+        &self,
+        code: &str,
+        decision: &str,
+        username: &str,
+        namespace: &str,
+    ) {
         let person = self
             .internal_json(
                 Method::POST,
@@ -283,7 +294,7 @@ impl Server {
             Method::POST,
             &format!("/v1/me/device-requests/{code}"),
             if decision == "confirm" {
-                json!({"decision": decision, "namespace": "team"})
+                json!({"decision": decision, "namespace": namespace})
             } else {
                 json!({"decision": decision})
             },
@@ -293,8 +304,13 @@ impl Server {
     }
 
     pub async fn login(&self) -> Output {
+        self.login_in("team").await
+    }
+
+    pub async fn login_in(&self, namespace: &str) -> Output {
         let login = self.device_signing_in().await;
-        self.decide_device(&login, "confirm").await;
+        self.decide_device_in(&login.code, "confirm", &self.username, namespace)
+            .await;
         let output = login.finish().await;
         assert_success(&output);
         output
@@ -631,6 +647,24 @@ impl Server {
             .await
         );
     }
+
+    pub async fn enable_username_changes(&mut self) {
+        self.stop();
+        let path = self.directory.path().join("server.json");
+        let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        config.as_object_mut().unwrap().remove("users_file");
+        config["server_admins"] = json!([]);
+        fs::write(&path, config.to_string()).unwrap();
+        self.process = Daemon::start(&self.directory);
+        assert!(
+            ready_only(
+                &self.client,
+                &format!("{}{}", self.url, self.api_prefix),
+                &mut self.process,
+            )
+            .await
+        );
+    }
 }
 
 impl Drop for Server {
@@ -862,6 +896,19 @@ async fn ready(
     process: &mut Daemon,
     username: &str,
 ) -> bool {
+    ready_with(client, url, process, Some((internal_url, username))).await
+}
+
+async fn ready_only(client: &Client, url: &str, process: &mut Daemon) -> bool {
+    ready_with(client, url, process, None).await
+}
+
+async fn ready_with(
+    client: &Client,
+    url: &str,
+    process: &mut Daemon,
+    owner: Option<(&str, &str)>,
+) -> bool {
     let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline {
         if process.0.try_wait().unwrap().is_some() {
@@ -875,7 +922,10 @@ async fn ready(
             .send()
             .await
             && response.status() == StatusCode::OK
-            && owns_server(client, internal_url, username).await
+            && match owner {
+                Some((internal_url, username)) => owns_server(client, internal_url, username).await,
+                None => true,
+            }
             && process.0.try_wait().unwrap().is_none()
         {
             return true;

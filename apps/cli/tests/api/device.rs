@@ -251,6 +251,11 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["task", "delete", "team"],
         vec!["task", "outline"],
         vec!["task", "history"],
+        vec!["person", "change"],
+        vec!["person", "change", "person-id"],
+        vec!["person", "change", "person-id", "--role", "owner", "--json"],
+        vec!["profile", "change"],
+        vec!["profile", "change", "--email", "user@example.com"],
         vec!["open"],
         vec!["open", "T-1", "--json"],
     ] {
@@ -332,8 +337,10 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["task", "outline", "--help"],
     &["task", "show", "--help"],
     &["person", "--help"],
+    &["person", "change", "--help"],
     &["person", "list", "--help"],
     &["profile", "--help"],
+    &["profile", "change", "--help"],
     &["profile", "show", "--help"],
     &["status", "--help"],
 ];
