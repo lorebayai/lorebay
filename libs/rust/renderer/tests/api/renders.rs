@@ -450,7 +450,7 @@ async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Re
     invalid.extension = Some(String::new());
     invalid.kind = PreviewKind::Archive;
     assert_eq!(
-        refused_fields(base, &invalid).await?,
+        refused_fields(base, &invalid, SEVERAL_FIELDS).await?,
         ["size", "text_sha256", "extension", "rendition_kind"],
         "callers can correct every invalid field at once, a hash in lowercase hex among them"
     );
@@ -461,14 +461,14 @@ async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Re
     text.rendition_kind = RenditionKind::Text;
     text.hidden_runs = vec![HiddenRun::builder().start(0_u64).end(1_u64).build()];
     assert_eq!(
-        refused_fields(base, &text).await?,
+        refused_fields(base, &text, RUNS_WITHOUT_HASH).await?,
         ["text_sha256"],
         "a text render's hidden runs need the hash of the extract they came from"
     );
 
     text.hidden_runs = vec![HiddenRun::builder().start(1_u64).end(1_u64).build()];
     assert_eq!(
-        refused_fields(base, &text).await?,
+        refused_fields(base, &text, SEVERAL_FIELDS).await?,
         ["hidden_runs", "text_sha256"],
         "a text render's invalid runs still need their hash, so callers can correct both at once"
     );
@@ -480,7 +480,7 @@ async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Re
     extract.size = EXTRACT_SOURCE_LIMIT + 1;
     extract.hidden_runs = vec![HiddenRun::builder().start(0_u64).end(1_u64).build()];
     assert_eq!(
-        refused_fields(base, &extract).await?,
+        refused_fields(base, &extract, SEVERAL_FIELDS).await?,
         ["size", "hidden_runs"],
         "an extract takes a larger source and no hidden runs, so it is not asked for their hash"
     );
@@ -489,7 +489,7 @@ async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Re
     extract.hidden_runs = vec![HiddenRun::builder().start(1_u64).end(1_u64).build()];
     extract.text_sha256 = Some(LOWERCASE_SHA256.to_owned());
     assert_eq!(
-        refused_fields(base, &extract).await?,
+        refused_fields(base, &extract, INVALID_RUNS).await?,
         ["hidden_runs"],
         "an extract's invalid runs name the field once"
     );
@@ -497,7 +497,7 @@ async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Re
     extract.hidden_runs = Vec::new();
     extract.text_sha256 = LOWERCASE_SHA256.get(1..).map(str::to_owned);
     assert_eq!(
-        refused_fields(base, &extract).await?,
+        refused_fields(base, &extract, MALFORMED_HASH).await?,
         ["text_sha256"],
         "a hash has all 64 hex digits"
     );
@@ -509,13 +509,13 @@ async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Re
 }
 
 /// Posts `request` and answers the fields its validation refusal names.
-async fn refused_fields(base: &Url, request: &RenderRequest) -> Result<Vec<String>> {
+async fn refused_fields(base: &Url, request: &RenderRequest, detail: &str) -> Result<Vec<String>> {
     let response = post_render(&Client::new(), base, request).await?;
     let problem = read_problem(
         response,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
-        "Some values in this call aren't valid.",
+        detail,
     )
     .await?;
     Ok(problem["errors"]
@@ -530,9 +530,13 @@ const ARRAY_FACTS: &str = "W10";
 const EXTRACT_SOURCE_LIMIT: u64 = 100_000_000;
 const FACTS_TRAILER: &str = "lorebay-facts";
 const INCOMPLETE_RENDITION: &[u8] = b"rendition bytes before facts";
+const INVALID_RUNS: &str = "Use at most 10,000 hidden runs, each starting before it ends.";
 const LOWERCASE_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const MALFORMED_HASH: &str = "Use the extract's text_sha256: 64 lowercase hex digits.";
 const PAGES_BOUND: u64 = 100_000_000;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+const RUNS_WITHOUT_HASH: &str = "Send the extract's text_sha256 with its hidden runs.";
+const SEVERAL_FIELDS: &str = "Some values in this call aren't valid.";
 const SOURCE_WITNESS_TIMEOUT: Duration = Duration::from_secs(10);
 const STILL_BOUND: u64 = 4_000_000;
 const UPPERCASE_SHA256: &str = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855";

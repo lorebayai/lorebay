@@ -283,9 +283,10 @@ async fn agent_list_preserves_field_errors_when_after_is_invalid() {
             assert_eq!(error["errors"][0]["field"], "cursor");
             assert!(error["errors"][0]["detail"].is_string());
         } else {
-            assert!(String::from_utf8_lossy(&output.stderr).starts_with(
-                "Some values in this call aren't valid.: Send a cursor this list returned."
-            ));
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                "Send a cursor this list returned.\n"
+            );
         }
     }
 }

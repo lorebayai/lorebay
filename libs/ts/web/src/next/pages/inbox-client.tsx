@@ -860,10 +860,9 @@ export function InboxClient({
         }
         const problem = [
           response.detail ?? "Lorebay couldn’t save this change.",
-          ...("fieldErrors" in response
-            ? (response.fieldErrors ?? [])
-            : []
-          ).map(({ field, detail }) => `${field}: ${detail}`),
+          ...("fieldErrors" in response ? (response.fieldErrors ?? []) : [])
+            .filter(({ detail }) => detail !== response.detail)
+            .map(({ field, detail }) => `${field}: ${detail}`),
         ].join(" ");
         recordError(row, problem);
         setReceipt({ row, message: problem, refused: true });

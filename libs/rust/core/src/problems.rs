@@ -554,15 +554,13 @@ impl crate::GoalError {
                 refusal("not_found.generic", 404, "Not found", 4, self.to_string())
             }
             Self::DropPreview { preview, .. } => {
-                let detail = self.to_string();
                 let mut problem = lorebay_http::validation_failed(vec![
                     InvalidField::builder()
                         .field("confirm")
                         .code("required")
-                        .detail(detail.clone())
+                        .detail(self.to_string())
                         .build(),
                 ]);
-                problem.detail = detail;
                 problem.preview = Some(preview.iter().cloned().map(PreviewItem::Line).collect());
                 problem
             }

@@ -135,7 +135,7 @@ async fn render_media_makes_poster_and_sprite() -> Result<()> {
         post_render(&Client::new(), &app.base, &request).await?,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
-        "Some values in this call aren't valid.",
+        "This renderer doesn't make that rendition for that kind and file kind.",
     )
     .await?;
     let fields: Vec<_> = problem["errors"]

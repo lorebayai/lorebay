@@ -3917,7 +3917,7 @@ async fn assert_namespace_query_refusals(
             "title": "Validation failed",
             "status": 422,
             "code": "validation.failed",
-            "detail": "Some values in this call aren't valid.",
+            "detail": "Send a limit from 1 to 100.",
             "exit_code": 2,
             "errors": [{"field": "limit", "code": "out_of_range", "detail": "Send a limit from 1 to 100."}]
         })
@@ -3941,7 +3941,7 @@ async fn assert_namespace_query_refusals(
             "title": "Validation failed",
             "status": 422,
             "code": "validation.failed",
-            "detail": "Some values in this call aren't valid.",
+            "detail": "Send a cursor this list returned.",
             "exit_code": 2,
             "errors": [{"field": "cursor", "code": "invalid", "detail": "Send a cursor this list returned."}]
         })

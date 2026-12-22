@@ -66,7 +66,7 @@ async fn key_not_uuid_v7_answers_validation_failed() {
                 "title": "Validation failed",
                 "status": 422,
                 "code": "validation.failed",
-                "detail": "Some values in this call aren't valid.",
+                "detail": "Send a UUIDv7 as the Idempotency-Key.",
                 "errors": [{
                     "field": "Idempotency-Key",
                     "code": "invalid_format",
@@ -113,7 +113,7 @@ async fn item_outside_index_format_answers_validation_failed() {
                 "title": "Validation failed",
                 "status": 422,
                 "code": "validation.failed",
-                "detail": "Some values in this call aren't valid.",
+                "detail": "Send the item's index as the Idempotency-Item.",
                 "errors": [{
                     "field": "Idempotency-Item",
                     "code": "invalid_format",
