@@ -1,8 +1,8 @@
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
 use lorebay_core::{
-    CutUnit, FileAt, FilePreview, Mark, PreviewError, PreviewText, get_file_preview,
-    get_file_preview_text,
+    Block, BlockKind, Cut, CutUnit, FileAt, FilePreview, LinesText, Mark, MarkdownText,
+    PreviewError, PreviewText, Span, Token, get_file_preview, get_file_preview_text,
 };
 use lorebay_http::CALLER_BROWSER_ONLY;
 use lorebay_problem::{Problem, ProblemDocument, ProblemMembers};
@@ -57,6 +57,7 @@ struct FactsResponse {
 #[serde(tag = "form", rename_all = "snake_case")]
 pub(crate) enum PreviewTextResponse {
     Lines(TextLinesResponse),
+    Markdown(MarkdownTextResponse),
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -79,7 +80,45 @@ struct TextLineResponse {
 #[builder(field_defaults(setter(into)))]
 struct TextSpanResponse {
     text: String,
-    marks: Vec<String>,
+    #[schema(value_type = Vec<String>)]
+    marks: Vec<Mark>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    token: Option<Token>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    href: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct MarkdownTextResponse {
+    blocks: Vec<BlockResponse>,
+    cut: Option<TextCutResponse>,
+    hidden_runs: usize,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct BlockResponse {
+    #[serde(rename = "type")]
+    #[schema(value_type = String)]
+    kind: BlockKind,
+    #[schema(no_recursion)]
+    children: Vec<BlockResponse>,
+    spans: Vec<TextSpanResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    level: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    start: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    src: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    rows: Option<Vec<Vec<Vec<TextSpanResponse>>>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -92,31 +131,74 @@ struct TextCutResponse {
 
 impl From<PreviewText> for PreviewTextResponse {
     fn from(value: PreviewText) -> Self {
-        let PreviewText::Lines(text) = value;
-        Self::Lines(TextLinesResponse {
+        match value {
+            PreviewText::Lines(text) => Self::Lines(text.into()),
+            PreviewText::Markdown(text) => Self::Markdown(text.into()),
+        }
+    }
+}
+
+impl From<LinesText> for TextLinesResponse {
+    fn from(text: LinesText) -> Self {
+        Self {
             language: text.language,
             lines: text
                 .lines
                 .into_iter()
                 .map(|line| TextLineResponse {
                     number: line.number,
-                    spans: line
-                        .spans
-                        .into_iter()
-                        .map(|span| TextSpanResponse {
-                            text: span.text,
-                            marks: span.marks.into_iter().map(mark_name).collect(),
-                        })
-                        .collect(),
+                    spans: span_responses(line.spans),
                 })
                 .collect(),
-            cut: text.cut.map(|cut| TextCutResponse {
-                shown: cut.shown,
-                total: cut.total,
-                unit: unit_name(cut.unit).into(),
-            }),
+            cut: text.cut.map(Into::into),
             hidden_runs: text.hidden_runs,
-        })
+        }
+    }
+}
+
+impl From<MarkdownText> for MarkdownTextResponse {
+    fn from(text: MarkdownText) -> Self {
+        Self {
+            blocks: text.blocks.into_iter().map(Into::into).collect(),
+            cut: text.cut.map(Into::into),
+            hidden_runs: text.hidden_runs,
+        }
+    }
+}
+
+impl From<Block> for BlockResponse {
+    fn from(block: Block) -> Self {
+        let cells = |row: Vec<Vec<Span>>| row.into_iter().map(span_responses).collect();
+        Self {
+            kind: block.kind,
+            children: block.children.into_iter().map(Into::into).collect(),
+            spans: span_responses(block.spans),
+            level: block.level,
+            start: block.start,
+            src: block.src,
+            rows: block.rows.map(|rows| rows.into_iter().map(cells).collect()),
+        }
+    }
+}
+
+impl From<Span> for TextSpanResponse {
+    fn from(span: Span) -> Self {
+        Self {
+            text: span.text,
+            marks: span.marks,
+            token: span.token,
+            href: span.href,
+        }
+    }
+}
+
+impl From<Cut> for TextCutResponse {
+    fn from(cut: Cut) -> Self {
+        Self {
+            shown: cut.shown,
+            total: cut.total,
+            unit: unit_name(cut.unit).into(),
+        }
     }
 }
 
@@ -261,10 +343,8 @@ pub(crate) fn refusal(error: PreviewError) -> ApiProblem {
     }
 }
 
-fn mark_name(mark: Mark) -> String {
-    match mark {
-        Mark::Hidden => "hidden".into(),
-    }
+fn span_responses(spans: Vec<Span>) -> Vec<TextSpanResponse> {
+    spans.into_iter().map(Into::into).collect()
 }
 
 fn unit_name(unit: CutUnit) -> &'static str {

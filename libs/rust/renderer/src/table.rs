@@ -4,7 +4,7 @@ use typed_builder::TypedBuilder;
 use crate::HiddenRun;
 use crate::convert::{ConvertError, failed};
 use crate::cut::{Cut, CutUnit, count};
-use crate::lines::{Span, marked_spans, merged_runs, runs_over};
+use crate::lines::{hidden_parts, merged_runs, runs_over};
 use crate::odf::{OdfText, SheetCells, ShownCell};
 
 /// A spreadsheet's text as `table` JSON: each sheet's first 200 rows, none from the row that would pass 1,000,000 bytes
@@ -89,12 +89,14 @@ fn shown_sheet(sheet: &SheetCells, runs: &[HiddenRun], hidden_runs: &mut usize) 
 /// A cell's text with the parts `runs` hide cut out, and how many parts were cut.
 fn visible_text(cell: &ShownCell, runs: &[HiddenRun]) -> (String, usize) {
     let end = cell.start.saturating_add(count(cell.text.len()));
-    let (hidden, shown): (Vec<Span>, Vec<Span>) =
-        marked_spans(&cell.text, cell.start, runs_over(runs, cell.start, end))
-            .into_iter()
-            .partition(Span::is_hidden);
-    (
-        shown.into_iter().map(|span| span.text).collect(),
-        hidden.len(),
-    )
+    let mut shown = String::new();
+    let mut cut = 0;
+    for (part, hidden) in hidden_parts(&cell.text, cell.start, runs_over(runs, cell.start, end)) {
+        if hidden {
+            cut += 1;
+        } else {
+            shown.push_str(part);
+        }
+    }
+    (shown, cut)
 }

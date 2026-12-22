@@ -19,11 +19,8 @@ async fn get_file_preview_reads_preparing_for_plain_kinds() {
     let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    // No `.txt` or `.log`: dispatch can record their text between these reads.
+    // Dispatch can record a plain, Markdown, code or JSON file's text between these reads.
     for (name, kinds) in [
-        ("notes.md", vec!["still", "text"]),
-        ("main.rs", vec!["still", "text"]),
-        ("data.json", vec!["still", "text"]),
         ("data.csv", vec!["text"]),
         ("photo.png", vec!["still", "display"]),
         ("anim.gif", vec!["still", "display"]),
@@ -125,7 +122,7 @@ async fn preview_text_reads_plain_text_lines() {
     let text = "one\r\ntwo\u{200B}x\nthree\n".as_bytes();
     let file = store_inline(&server, &agent, &task, "report.txt", text).await;
     let id = file["id"].as_str().unwrap();
-    let body = text_ready(&server, &browser, id).await;
+    let body = text_state(&server, &browser, id, "ready").await;
     assert_eq!(body["state"], "preparing");
     assert!(body["reason"].is_null() && body["detail"].is_null());
     assert_eq!(
@@ -157,7 +154,7 @@ async fn preview_text_cuts_long_plain_text() {
     let text = "x\n".repeat(5_001);
     let file = store_inline(&server, &agent, &task, "long.log", text.as_bytes()).await;
     let id = file["id"].as_str().unwrap();
-    text_ready(&server, &browser, id).await;
+    text_state(&server, &browser, id, "ready").await;
     let response = preview_text(&server, &browser, id, "1").await;
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json().await.unwrap();
@@ -170,6 +167,98 @@ async fn preview_text_cuts_long_plain_text() {
 }
 
 #[tokio::test]
+async fn preview_text_reads_highlighted_code_and_json() {
+    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let code = "// a\u{200B}b\nfn main() {}\n".as_bytes();
+    let file = store_inline(&server, &agent, &task, "main.rs", code).await;
+    let id = file["id"].as_str().unwrap();
+    let body = text_state(&server, &browser, id, "ready").await;
+    assert_eq!(
+        body["renditions"],
+        json!([
+            {"kind":"still","state":"preparing","reason":null,"parts":0},
+            {"kind":"text","state":"ready","reason":null,"parts":1},
+        ])
+    );
+    let response = preview_text(&server, &browser, id, "1").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<Value>().await.unwrap(), highlighted_rust());
+    let data = br#"{"a": 1}"#;
+    let file = store_inline(&server, &agent, &task, "data.json", data).await;
+    let id = file["id"].as_str().unwrap();
+    text_state(&server, &browser, id, "ready").await;
+    let response = preview_text(&server, &browser, id, "1").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<Value>().await.unwrap(), highlighted_json());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn preview_text_reads_markdown_blocks() {
+    let text = concat!(
+        "# Title\n\n",
+        "Some *emphasis*, **strong**, ~~strike~~, `code` and a [link](https://example.com/a).\n\n",
+        "A <!-- secret --> <br> comment\nover two  \nlines.\n\n",
+        "3. three\n4. four\n   1. nested\n\n",
+        "> quoted\n\n",
+        "```rust\nfn main() {}\n```\n\n",
+        "| Name | Value |\n| --- | --- |\n| a | **b** |\n\n",
+        "![Logo](logo.png)\n\n",
+        "---\n\n",
+        "<div>raw</div>\n",
+    );
+    let body = text_of("notes.md", text).await;
+    assert_eq!(body, markdown_document());
+}
+
+#[tokio::test]
+async fn preview_text_places_markdown_images() {
+    let text = concat!(
+        "before ![alt](a.png) after\n\n",
+        "![one](1.svg) ![two](2.svg)\n\n",
+        "- item ![i](i.png) tail\n\n",
+        "| badge |\n| --- |\n| [![ci](ci.svg)](https://ci.example) |\n| ![plain](p.svg) |\n",
+    );
+    let body = text_of("notes.md", text).await;
+    assert_eq!(body["blocks"], markdown_images());
+}
+
+#[tokio::test]
+async fn preview_text_drops_classes_when_line_is_long() {
+    let text = format!("// {}\nfn main() {{}}\n", "a".repeat(4_094));
+    let body = text_of("long.rs", &text).await;
+    assert_eq!(body["language"], "Rust");
+    let spans: Vec<&Value> = body["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|line| line["spans"].as_array().unwrap())
+        .collect();
+    assert_eq!(spans.len(), 2);
+    assert!(spans.iter().all(|span| span.get("token").is_none()));
+}
+
+#[tokio::test]
+async fn preview_text_cuts_long_markdown() {
+    let text = format!("{}omitted\n", "x\n".repeat(5_000));
+    let body = text_of("long.md", &text).await;
+    assert_eq!(
+        body["cut"],
+        json!({"shown":5_000,"total":5_001,"unit":"lines"})
+    );
+    assert!(!body["blocks"].to_string().contains("omitted"));
+}
+
+#[tokio::test]
+async fn preview_text_keeps_text_of_deeply_nested_markdown() {
+    let text = format!("{} word\n", ">".repeat(10_000));
+    let body = text_of("deep.md", &text).await;
+    assert!(body["blocks"].to_string().contains("\"word\""));
+}
+
+#[tokio::test]
 async fn preview_text_refuses_unready_absent_and_other_callers() {
     let server = Server::restart_with_users_configured(
         TempDir::new().unwrap(),
@@ -179,14 +268,22 @@ async fn preview_text_refuses_unready_absent_and_other_callers() {
     .await;
     let (person, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let markdown = inline(&server, &agent, &task, "notes.md").await;
-    let response = preview_text(&server, &browser, markdown["id"].as_str().unwrap(), "1").await;
+    // Each of the link's 8,000 spans repeats its address, so the blocks pass the rendition's bound.
+    let text = format!(
+        "[{}](https://example.com/{})",
+        "`a`b".repeat(4_000),
+        "c".repeat(200_000)
+    );
+    let markdown = store_inline(&server, &agent, &task, "notes.md", text.as_bytes()).await;
+    let id = markdown["id"].as_str().unwrap();
+    text_state(&server, &browser, id, "failed").await;
+    let response = preview_text(&server, &browser, id, "1").await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["code"], "previews.not_ready");
-    assert_eq!(body["state"], "preparing");
+    assert_eq!(body["state"], "failed");
+    assert_eq!(body["reason"], "failed");
     assert_eq!(body["exit_code"], 1);
-    assert!(body.get("reason").is_none());
     let image = inline(&server, &agent, &task, "photo.png").await;
     let response = preview_text(&server, &browser, image["id"].as_str().unwrap(), "1").await;
     assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
@@ -199,6 +296,121 @@ async fn preview_text_refuses_unready_absent_and_other_callers() {
     let path = format!("{}/text", preview_path(id, "1"));
     assert_preview_namespaces(&server, &browser, &person, &path).await;
     server.stop().await;
+}
+
+/// Stores `text` as `name` on a server of its own and reads its preview text once it is ready.
+async fn text_of(name: &str, text: &str) -> Value {
+    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let file = store_inline(&server, &agent, &task, name, text.as_bytes()).await;
+    let id = file["id"].as_str().unwrap();
+    text_state(&server, &browser, id, "ready").await;
+    let response = preview_text(&server, &browser, id, "1").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.json().await.unwrap();
+    server.stop().await;
+    body
+}
+
+fn highlighted_rust() -> Value {
+    json!({"form":"lines","language":"Rust","lines":[
+        {"number":1,"spans":[
+            {"text":"//","marks":[],"token":"punctuation"},
+            {"text":" a","marks":[],"token":"comment"},
+            {"text":"\u{200B}","marks":["hidden"],"token":"comment"},
+            {"text":"b","marks":[],"token":"comment"},
+        ]},
+        {"number":2,"spans":[
+            {"text":"fn","marks":[],"token":"storage"},
+            {"text":" ","marks":[]},
+            {"text":"main","marks":[],"token":"entity"},
+            {"text":"()","marks":[],"token":"punctuation"},
+            {"text":" ","marks":[]},
+            {"text":"{}","marks":[],"token":"punctuation"},
+        ]},
+    ],"cut":null,"hidden_runs":1})
+}
+
+fn highlighted_json() -> Value {
+    json!({"form":"lines","language":"JSON","lines":[
+        {"number":1,"spans":[
+            {"text":"{\"","marks":[],"token":"punctuation"},
+            {"text":"a","marks":[],"token":"string"},
+            {"text":"\":","marks":[],"token":"punctuation"},
+            {"text":" ","marks":[]},
+            {"text":"1","marks":[],"token":"constant"},
+            {"text":"}","marks":[],"token":"punctuation"},
+        ]},
+    ],"cut":null,"hidden_runs":0})
+}
+
+fn markdown_document() -> Value {
+    let plain = |text: &str| json!({"text":text,"marks":[]});
+    let marked = |text: &str, mark: &str| json!({"text":text,"marks":[mark]});
+    let block = |kind: &str, spans: Value| json!({"type":kind,"children":[],"spans":spans});
+    let holder = |kind: &str, children: Value| json!({"type":kind,"children":children,"spans":[]});
+    let item = |text: &str| block("item", json!([plain(text)]));
+    let mut nested = holder("list", json!([item("nested")]));
+    nested["level"] = json!(2);
+    nested["start"] = json!(1);
+    let mut four = item("four");
+    four["children"] = json!([nested]);
+    let mut list = holder("list", json!([item("three"), four]));
+    list["level"] = json!(1);
+    list["start"] = json!(3);
+    let mut heading = block("heading", json!([plain("Title")]));
+    heading["level"] = json!(1);
+    let mut table = block("table", json!([]));
+    table["rows"] = json!([
+        [[plain("Name")], [plain("Value")]],
+        [[plain("a")], [marked("b", "strong")]],
+    ]);
+    let mut image = block("image", json!([plain("Logo")]));
+    image["src"] = json!("logo.png");
+    json!({"form":"markdown","cut":null,"hidden_runs":1,"blocks":[
+        heading,
+        block("paragraph", json!([
+            plain("Some "), marked("emphasis", "emphasis"), plain(", "),
+            marked("strong", "strong"), plain(", "), marked("strike", "strike"), plain(", "),
+            marked("code", "code"), plain(" and a "),
+            {"text":"link","marks":["link"],"href":"https://example.com/a"}, plain("."),
+        ])),
+        block("paragraph", json!([
+            plain("A "), marked("<!-- secret -->", "hidden"),
+            plain(" <br> comment over two\nlines."),
+        ])),
+        list,
+        holder("quote", json!([block("paragraph", json!([plain("quoted")]))])),
+        block("code", json!([plain("fn main() {}\n")])),
+        table,
+        image,
+        block("rule", json!([])),
+        block("html_as_text", json!([plain("<div>raw</div>")])),
+    ]})
+}
+
+fn markdown_images() -> Value {
+    let span = |text: &str| json!({"text":text,"marks":[]});
+    let block = |kind: &str, text: &str| json!({"type":kind,"children":[],"spans":[span(text)]});
+    let image = |src: &str, alt: &str| {
+        let mut image = block("image", alt);
+        image["src"] = json!(src);
+        image
+    };
+    let mut item = block("item", "item ");
+    item["children"] = json!([image("i.png", "i"), block("paragraph", " tail")]);
+    let badge = json!({"text":"ci","marks":["link"],"href":"https://ci.example"});
+    let plain = json!({"text":"plain","marks":["link"],"href":"p.svg"});
+    json!([
+        block("paragraph", "before "),
+        image("a.png", "alt"),
+        block("paragraph", " after"),
+        image("1.svg", "one"),
+        image("2.svg", "two"),
+        {"type":"list","level":1,"children":[item],"spans":[]},
+        {"type":"table","children":[],"spans":[],"rows":[[[span("badge")]], [[badge]], [[plain]]]},
+    ])
 }
 
 pub(crate) async fn inline(server: &Server, agent: &Value, task: &Value, name: &str) -> Value {
@@ -249,16 +461,16 @@ async fn internal_get(server: &Server, caller: &Value, path: &str) -> Response {
         .unwrap()
 }
 
-async fn text_ready(server: &Server, browser: &Value, file: &str) -> Value {
+pub(crate) async fn text_state(server: &Server, browser: &Value, file: &str, state: &str) -> Value {
     let _event_log_visibility = observe_postgres_event_log().await;
     timeout(TEST_TIMEOUT, async {
         loop {
             let response = preview(server, browser, file, "1").await;
             let body: Value = response.json().await.unwrap();
-            let ready = body["renditions"].as_array().unwrap().iter();
-            if ready
+            let renditions = body["renditions"].as_array().unwrap().iter();
+            if renditions
                 .filter(|rendition| rendition["kind"] == "text")
-                .any(|rendition| rendition["state"] == "ready")
+                .any(|rendition| rendition["state"] == state)
             {
                 return body;
             }

@@ -1,13 +1,18 @@
-use std::ops::Range;
+use std::iter;
 
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
 use crate::HiddenRun;
 use crate::cut::{Cut, CutUnit, count};
+use crate::markdown::MarkdownText;
+use crate::rendition::RenditionKind;
 
-// Even escaped and split into spans, 1,000,000 bytes of text stay within the text rendition's 8,000,000-byte bound.
+// The design's cut; text split into many short spans can still pass the rendition's bound, so that is checked too.
 pub const LINES_MAX_BYTES: usize = 1_000_000;
+
+// The least JSON a span takes besides its text, so a count of it never refuses a text that fits.
+pub const SPAN_COST: usize = 23;
 
 /// Where a text's lines end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,12 +28,35 @@ pub enum Breaks {
 #[serde(tag = "form", rename_all = "snake_case")]
 pub enum PreviewText {
     Lines(LinesText),
+    Markdown(MarkdownText),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mark {
+    Code,
+    Emphasis,
     Hidden,
+    Link,
+    Strike,
+    Strong,
+}
+
+/// The highlighting class of a span of code.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Token {
+    Comment,
+    Constant,
+    Entity,
+    Invalid,
+    Keyword,
+    Markup,
+    Punctuation,
+    Storage,
+    String,
+    Support,
+    Variable,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -36,67 +64,109 @@ pub enum Mark {
 pub struct Span {
     pub text: String,
     pub marks: Vec<Mark>,
-}
-
-impl Span {
-    pub(crate) fn is_hidden(&self) -> bool {
-        self.marks.contains(&Mark::Hidden)
-    }
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<Token>,
+    /// Where a span marked `link` leads, as written.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
 }
 
 /// The `lines` of a text of `total_lines` lines and `total_bytes` bytes that starts with `kept`: its first 5,000 lines
 /// within its first 1,000,000 bytes, or, when the first line passes that, the whole characters of its first 1,000,000
 /// bytes with a `bytes` cut; spans split where `runs` begin and end, each run counted once on each line it shows on.
+/// `None` once the spans pass the text rendition's bound, before more of them are built.
 pub fn lines(
     kept: &str,
     (total_lines, total_bytes): (u64, u64),
     runs: &[HiddenRun],
     breaks: Breaks,
-) -> PreviewText {
+) -> Option<LinesText> {
     let shown = shown_lines(kept, total_lines, total_bytes, breaks);
     let merged = merged_runs(runs);
-    let lines: Vec<Line> = shown
-        .lines
-        .iter()
-        .zip(1_u64..)
-        .map(|(line, number)| {
-            let start = count(line.start);
-            let end = start.saturating_add(count(line.text.len()));
-            Line {
-                number,
-                spans: marked_spans(line.text, start, runs_over(&merged, start, end)),
-            }
-        })
-        .collect();
-    let hidden_runs = lines
-        .iter()
-        .flat_map(|line| &line.spans)
-        .filter(|span| span.is_hidden())
-        .count();
-    PreviewText::Lines(
-        LinesText::builder()
-            .language(None)
-            .lines(lines)
-            .cut(shown.cut)
-            .hidden_runs(hidden_runs)
-            .build(),
-    )
+    let mut left = usize::try_from(RenditionKind::Text.bound_limit()).unwrap_or(usize::MAX);
+    let mut lines = Vec::with_capacity(shown.lines.len());
+    let mut hidden_runs = 0_usize;
+    for (line, number) in shown.lines.iter().zip(1_u64..) {
+        let start = count(line.start);
+        let end = start.saturating_add(count(line.text.len()));
+        let mut spans = Vec::new();
+        for (part, hidden) in hidden_parts(line.text, start, runs_over(&merged, start, end)) {
+            left = left.checked_sub(SPAN_COST + part.len())?;
+            hidden_runs += usize::from(hidden);
+            spans.push(Span {
+                text: part.to_owned(),
+                marks: if hidden {
+                    vec![Mark::Hidden]
+                } else {
+                    Vec::new()
+                },
+                token: None,
+                href: None,
+            });
+        }
+        lines.push(Line { number, spans });
+    }
+    let text = LinesText::builder()
+        .language(None)
+        .lines(lines)
+        .cut(shown.cut)
+        .hidden_runs(hidden_runs)
+        .build();
+    Some(text)
 }
 
-/// `text`, which starts at offset `start` of the whole text, as spans split where `runs` begin and end, in whole
-/// characters, those inside a run marked hidden; overlapping or touching runs make one span.
-pub(crate) fn marked_spans(text: &str, start: u64, runs: &[HiddenRun]) -> Vec<Span> {
-    let mut spans = Vec::new();
-    for (range, hidden) in hidden_parts(text, start, runs) {
-        if let Some(part) = text.get(range) {
-            push_merged(&mut spans, part, hidden);
+/// The start of `kept` whose lines `lines` shows, without the last one's break, and its cut.
+pub fn shown_text(
+    kept: &str,
+    (total_lines, total_bytes): (u64, u64),
+    breaks: Breaks,
+) -> (&str, Option<Cut>) {
+    let shown = shown_lines(kept, total_lines, total_bytes, breaks);
+    let end = shown
+        .lines
+        .last()
+        .map_or(0, |line| line.start + line.text.len());
+    (kept.get(..end).unwrap_or_default(), shown.cut)
+}
+
+/// `text`, which starts at offset `start` of the whole text, in whole characters split where `runs`, sorted by start,
+/// begin and end, each part with whether a run covers it; a run's edge inside a character moves out to the character's
+/// edge, so the run hides it whole, and runs that overlap or touch make one part.
+pub fn hidden_parts<'a>(
+    text: &'a str,
+    start: u64,
+    runs: &'a [HiddenRun],
+) -> impl Iterator<Item = (&'a str, bool)> {
+    let end = start.saturating_add(count(text.len()));
+    let mut covered = runs
+        .iter()
+        .filter(move |run| run.overlaps(start, end))
+        .map(move |run| {
+            text.floor_char_boundary(local(run.start, start))
+                ..text.ceil_char_boundary(local(run.end, start))
+        })
+        .filter(|range| !range.is_empty())
+        .peekable();
+    let mut from = 0;
+    iter::from_fn(move || {
+        let mut to = from;
+        while let Some(range) = covered.next_if(|range| range.start <= to) {
+            to = to.max(range.end);
         }
-    }
-    spans
+        let hidden = to > from;
+        if !hidden {
+            to = covered.peek().map_or(text.len(), |range| range.start);
+        }
+        let part = text.get(from..to).filter(|part| !part.is_empty())?;
+        from = to;
+        Some((part, hidden))
+    })
 }
 
 /// Core's runs, which may come in any order and overlap, merged where they overlap or touch, sorted by start.
-pub(crate) fn merged_runs(runs: &[HiddenRun]) -> Vec<HiddenRun> {
+pub fn merged_runs(runs: &[HiddenRun]) -> Vec<HiddenRun> {
     let mut sorted = runs.to_vec();
     sorted.sort_unstable_by_key(|run| run.start);
     let mut merged: Vec<HiddenRun> = Vec::with_capacity(sorted.len());
@@ -110,7 +180,7 @@ pub(crate) fn merged_runs(runs: &[HiddenRun]) -> Vec<HiddenRun> {
 }
 
 /// The runs of `merged`, as `merged_runs` gives them, that overlap `start..end`.
-pub(crate) fn runs_over(merged: &[HiddenRun], start: u64, end: u64) -> &[HiddenRun] {
+pub fn runs_over(merged: &[HiddenRun], start: u64, end: u64) -> &[HiddenRun] {
     let rest = merged
         .get(merged.partition_point(|run| run.end <= start)..)
         .unwrap_or_default();
@@ -121,12 +191,6 @@ pub(crate) fn runs_over(merged: &[HiddenRun], start: u64, end: u64) -> &[HiddenR
 const LINE_BREAK: char = '\n';
 // Each line costs JSON of its own, so lines are capped as well as bytes.
 pub(crate) const MAX_LINES: usize = 5_000;
-
-#[derive(Clone, Copy, Debug)]
-enum Edge {
-    Close,
-    Open,
-}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -222,58 +286,9 @@ fn byte_cut(kept: &str, total_bytes: u64) -> Shown<'_> {
     Shown::builder().lines(vec![line]).cut(Some(cut)).build()
 }
 
-/// `text`'s parts, from offset `start` of the whole text, split at each edge of the `runs` over it, each with whether a
-/// run covers it; an edge inside a character moves out to the character's edge, so the run hides it whole.
-fn hidden_parts(text: &str, start: u64, runs: &[HiddenRun]) -> Vec<(Range<usize>, bool)> {
-    let end = start.saturating_add(count(text.len()));
-    let mut edges = Vec::new();
-    for run in runs.iter().filter(|run| run.overlaps(start, end)) {
-        edges.push((
-            text.floor_char_boundary(local(run.start, start)),
-            Edge::Open,
-        ));
-        edges.push((text.ceil_char_boundary(local(run.end, start)), Edge::Close));
-    }
-    edges.sort_unstable_by_key(|&(at, _)| at);
-    let mut parts = Vec::new();
-    let (mut from, mut depth) = (0, 0_i64);
-    for (at, edge) in edges {
-        if at > from {
-            parts.push((from..at, depth > 0));
-            from = at;
-        }
-        depth += match edge {
-            Edge::Close => -1,
-            Edge::Open => 1,
-        };
-    }
-    if from < text.len() {
-        parts.push((from..text.len(), depth > 0));
-    }
-    parts
-}
-
 /// `offset` of the whole text as an offset in a part of it starting at `start`, 0 before the part.
 fn local(offset: u64, start: u64) -> usize {
     usize::try_from(offset.saturating_sub(start)).unwrap_or(usize::MAX)
-}
-
-fn push_merged(spans: &mut Vec<Span>, text: &str, hidden: bool) {
-    if let Some(last) = spans.last_mut()
-        && last.is_hidden() == hidden
-    {
-        last.text.push_str(text);
-        return;
-    }
-    let marks = if hidden {
-        vec![Mark::Hidden]
-    } else {
-        Vec::new()
-    };
-    spans.push(Span {
-        text: text.to_owned(),
-        marks,
-    });
 }
 
 #[cfg(test)]
@@ -474,15 +489,12 @@ mod tests {
     }
 
     #[test]
-    fn marked_spans_joins_parts_alike_in_hiding() {
+    fn hidden_parts_joins_parts_alike_in_hiding() {
         for (why, text, start, runs, expected) in SPAN_CASES {
             let runs: Vec<HiddenRun> = runs.iter().map(|&(start, end)| run(start, end)).collect();
-            let spans = marked_spans(text, start, &runs);
-            let spans: Vec<(&str, bool)> = spans
-                .iter()
-                .map(|span| (span.text.as_str(), span.is_hidden()))
-                .collect();
-            assert_eq!(spans, expected, "{why}");
+            let merged = merged_runs(&runs);
+            let parts: Vec<(&str, bool)> = hidden_parts(text, start, &merged).collect();
+            assert_eq!(parts, expected, "{why}");
         }
     }
 
@@ -490,14 +502,14 @@ mod tests {
     fn lines_ends_each_line_at_its_terminator() {
         // A CR before an LF leaves the line but keeps its offset, so a later run still lands.
         let runs = [run(1, 2), run(4, 5)];
-        let PreviewText::Lines(text) = lines("a\r\nbc\n", (2, 6), &runs, Breaks::Terminator);
+        let text = lines("a\r\nbc\n", (2, 6), &runs, Breaks::Terminator).expect("lines fit");
         let shown: Vec<Vec<(&str, bool)>> = text
             .lines
             .iter()
             .map(|line| {
                 line.spans
                     .iter()
-                    .map(|span| (span.text.as_str(), span.is_hidden()))
+                    .map(|span| (span.text.as_str(), span.marks.contains(&Mark::Hidden)))
                     .collect()
             })
             .collect();
@@ -506,7 +518,7 @@ mod tests {
         for ending in ["\n", "\r\n"] {
             let kept = format!("{}{ending}b", "x".repeat(LINES_MAX_BYTES));
             let total = (2, count(kept.len()));
-            let PreviewText::Lines(text) = lines(&kept, total, &[], Breaks::Terminator);
+            let text = lines(&kept, total, &[], Breaks::Terminator).expect("lines fit");
             let expected = Some(cut(1, 2, CutUnit::Lines));
             assert_eq!((text.lines.len(), text.cut), (1, expected), "{ending:?}");
         }

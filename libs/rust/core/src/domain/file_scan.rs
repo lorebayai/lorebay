@@ -160,6 +160,17 @@ pub(crate) fn parse_runs_json(bytes: &[u8]) -> Result<Vec<TextHiddenRun>, AgentF
     serde_json::from_slice(bytes).map_err(|_| StorageError::Corrupt.into())
 }
 
+/// The entries of a part of the runs' JSON array that ends with one; no run holds a brace, so each `}` ends an entry,
+/// which follows its `[` or `,`.
+pub(crate) fn parse_run_entries(
+    part: &[u8],
+) -> impl Iterator<Item = Result<TextHiddenRun, AgentFileError>> + '_ {
+    part.split_inclusive(|&byte| byte == b'}').map(|entry| {
+        serde_json::from_slice(entry.get(1..).unwrap_or_default())
+            .map_err(|_| StorageError::Corrupt.into())
+    })
+}
+
 pub(crate) fn merged_hidden_spans(
     runs: &[TextHiddenRun],
     raw_len: u64,
