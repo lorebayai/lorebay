@@ -50,7 +50,7 @@ use crate::pagination::{api_items, api_page, page_options};
 use crate::person_requests::PersonRequestResponse;
 use crate::problems::{ApiProblem, text_problem};
 use crate::spaces::{AgentIdentityResponse, SpacePath};
-use crate::task_outline::TaskOutlineResponse;
+use crate::task_outline::{OutlineOrderParam, TaskOutlineResponse};
 use crate::times::{api_time, optional_time};
 
 const DEFAULT_TASK_PAGE_LIMIT: u8 = 20;
@@ -2619,8 +2619,8 @@ pub(crate) async fn history<S: WebApiState>(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
-        ("chapter" = Option<i64>, Query, description = "One chapter number, including its body and records"),
-        ("order" = Option<String>, Query, description = "oldest (default) or newest"),
+        ("chapter" = Option<i64>, Query, minimum = 1, description = "One chapter number, including its body and records"),
+        ("order" = inline(Option<OutlineOrderParam>), Query, description = "oldest (default) or newest"),
         PageQuery,
     ),
     responses(

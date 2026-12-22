@@ -5,6 +5,7 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     QueryTrait, Select,
 };
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::{
@@ -17,6 +18,8 @@ use crate::entity::{
 type CheckpointHeading = (Uuid, i64, String, DateTimeWithTimeZone);
 pub(crate) type SectionTimes = HashMap<Uuid, Vec<(Uuid, DateTimeWithTimeZone)>>;
 
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct ResultSectionTimes {
     pub decisions: SectionTimes,
     pub checks: SectionTimes,

@@ -12,6 +12,7 @@ use crate::domain::space_files::{FileVisibility, file_summary};
 use crate::domain::stored::{require_stored_id, wire_time};
 use crate::domain::task_results::build_result_versions;
 use crate::domain::task_verdicts::format_verdict_words;
+use crate::domain::task_verified::derive_state;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, RESULT_BATCH, ResultSectionTimes, TaskRepository};
 use crate::{
@@ -61,13 +62,21 @@ impl OutlineRead<'_> {
         allowed: &BTreeSet<Target>,
     ) -> Result<(), TaskError> {
         let rows = self.repo().results(self.chapter.is_none()).await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut times = if rows.iter().any(|row| row.version > 0) {
+            self.repo().result_section_times().await?
+        } else {
+            ResultSectionTimes::default()
+        };
         let result_ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
         let results =
             build_result_versions(self.handle, &self.caller.tenant_id, self.task, rows).await?;
         let duplicates = self.visible_duplicates(&results).await?;
-        let mut times = self.repo().result_section_times().await?;
         for (result_id, mut version) in result_ids.into_iter().zip(results) {
             redact_evidence(&mut version.result, allowed);
+            version.result = version.result.with_empty_sections();
             if version.version == 0 {
                 header.draft = Some(version.result);
                 continue;
@@ -77,7 +86,6 @@ impl OutlineRead<'_> {
                 add_verdict(records, verdict, &duplicates)?;
             }
             add_result_sections(records, &mut times, result_id, &mut version)?;
-            version.result = version.result.with_empty_sections();
             records.push(
                 OutlineOrder::Result,
                 version.created_at,
@@ -202,7 +210,13 @@ fn add_link(
     if records.selected.is_none() {
         header.files.push(summary.clone());
     }
-    if let Some(status_at) = summary.file.link.as_ref().and_then(|link| link.status_at) {
+    let status_at = summary
+        .file
+        .link
+        .as_ref()
+        .filter(|link| link.status.is_some())
+        .and_then(|link| link.status_at);
+    if let Some(status_at) = status_at {
         records.push(
             OutlineOrder::LinkStatus,
             status_at,
@@ -294,6 +308,7 @@ fn add_result_sections(
                 Content::VerificationOutcome(number, check.key.clone(), Box::new(outcome)),
             );
         }
+        (check.state, check.state_line) = derive_state(check.outcome, &version.agent_name, &[]);
         records.push(
             OutlineOrder::Verification,
             wire_time(at),

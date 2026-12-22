@@ -1773,6 +1773,13 @@ fn assert_outline_schema(document: &Value) {
                     .any(|param| param["in"] == "query" && param["name"] == field)
             );
         }
+        let param = |name| params.iter().find(|param| param["name"] == name).unwrap();
+        assert_eq!(param("chapter")["schema"]["minimum"], 1.0);
+        assert_eq!(
+            param("order")["schema"]["enum"],
+            json!(["newest", "oldest"])
+        );
+        assert_ne!(param("order")["required"], true);
         assert_eq!(
             read["responses"]["200"]["content"]["application/json"]["schema"]["allOf"][0]["$ref"],
             "#/components/schemas/TaskOutlineResponse"
@@ -1791,7 +1798,58 @@ fn assert_outline_schema(document: &Value) {
             assert!(properties[field].is_object(), "{field}");
         }
         assert!(properties.get("items").is_none());
+        assert_outline_field_options(&document["components"]["schemas"]);
     }
+}
+
+fn assert_outline_field_options(schemas: &Value) {
+    for (name, nullable, optional) in [
+        ("TaskOutlineResponse", &["next_cursor"][..], &["header"][..]),
+        (
+            "OutlineHeader",
+            &["started_at", "ended_at", "latest_chapter", "draft"],
+            &[],
+        ),
+        ("OutlineChapter", &["closed_at"], &[]),
+        ("OutlineObject", &[], &["result_version", "item_key"]),
+    ] {
+        let schema = &schemas[name];
+        let object = schema["allOf"].as_array().map_or(schema, |parts| {
+            parts
+                .iter()
+                .find(|part| part["properties"].is_object())
+                .unwrap()
+        });
+        let required = object["required"].as_array().unwrap();
+        for (fields, required_nullable) in [(nullable, true), (optional, false)] {
+            for field in fields {
+                let property = &object["properties"][field];
+                assert!(property.is_object(), "{name}.{field}");
+                assert_eq!(
+                    required.contains(&json!(field)),
+                    required_nullable,
+                    "{name}.{field}"
+                );
+                assert_eq!(
+                    outline_nullable(property),
+                    required_nullable,
+                    "{name}.{field}: {property}"
+                );
+            }
+        }
+    }
+}
+
+fn outline_nullable(schema: &Value) -> bool {
+    schema["type"] == "null"
+        || schema["type"]
+            .as_array()
+            .is_some_and(|types| types.contains(&json!("null")))
+        || ["anyOf", "oneOf"].into_iter().any(|key| {
+            schema[key]
+                .as_array()
+                .is_some_and(|parts| parts.iter().any(outline_nullable))
+        })
 }
 
 fn assert_document_schemas(document: &Value) {

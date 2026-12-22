@@ -40,7 +40,7 @@ pub struct TaskOutline {
     pub header: Option<TaskOutlineHeader>,
     pub chapters: Vec<TaskOutlineChapter>,
     pub objects: Vec<TaskOutlineObject>,
-    /// A walk can miss a concurrent insert until the next `since` read from its original revision.
+    /// To see concurrent inserts before the cursor, start a fresh outline read.
     pub next_cursor: Option<String>,
 }
 

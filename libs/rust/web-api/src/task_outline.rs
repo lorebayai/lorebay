@@ -4,6 +4,7 @@ use lorebay_core::{
 };
 use lorebay_http::ApiTime;
 use serde::Serialize;
+use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::files::SpaceFileResponse;
@@ -16,33 +17,48 @@ use crate::tasks::{
 };
 use crate::times::{api_time, optional_time};
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[expect(dead_code, reason = "utoipa query parameter schema")]
+pub(crate) enum OutlineOrderParam {
+    Newest,
+    Oldest,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskOutlineResponse {
     kind: OutlineKind,
     task_id: String,
     key: String,
     revision: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     header: Option<OutlineHeader>,
     chapters: Vec<OutlineChapter>,
     objects: Vec<OutlineObject>,
-    /// A walk can miss a concurrent insert until a change read from its original revision.
+    /// To see concurrent inserts before the cursor, start a fresh outline read.
     #[schema(required = true)]
     next_cursor: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum OutlineKind {
     Task,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct OutlineHeader {
     summary: SpaceTaskSummaryResponse,
+    #[schema(required = true)]
     started_at: Option<ApiTime>,
+    #[schema(required = true)]
     ended_at: Option<ApiTime>,
+    #[schema(required = true)]
     latest_chapter: Option<i64>,
+    #[schema(required = true)]
     draft: Option<TaskResultResponse>,
     waits: Vec<PersonRequestResponse>,
     proposals: Vec<PersonRequestResponse>,
@@ -51,37 +67,42 @@ struct OutlineHeader {
     children: Vec<SpaceTaskSummaryResponse>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct OutlineChapter {
     number: i64,
     headline: String,
     at: ApiTime,
+    #[schema(required = true)]
     closed_at: Option<ApiTime>,
     state: OutlineChapterState,
     count: usize,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum OutlineChapterState {
     Closed,
     Live,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct OutlineObject {
     id: String,
     chapter: i64,
     at: ApiTime,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     result_version: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     item_key: Option<String>,
     #[serde(flatten)]
     content: OutlineContent,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(tag = "kind", content = "record", rename_all = "snake_case")]
 enum OutlineContent {
     Checkpoint(Box<CheckpointResponse>),

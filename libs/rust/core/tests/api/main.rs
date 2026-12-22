@@ -1502,6 +1502,10 @@ async fn assert_draft_reports(
     )
     .await;
     assert_draft_provenance_and_deliverables(fixture, task, &cp1, &cp2).await;
+    let outline = outline_with_files_refused(fixture, task).await;
+    let draft = outline.header.unwrap().draft.unwrap();
+    assert!(draft.deliverables.is_empty());
+    assert_eq!(draft.empty_sections, [ResultSection::Deliverables]);
     assert_draft_refusals(state, fixture, task).await;
     "Draft 2".to_owned()
 }
@@ -1750,18 +1754,24 @@ async fn assert_done_finish_and_post_end(
     reason = "scenario asserts persisted outline records"
 )]
 async fn assert_tied_result_sections(fixture: &helpers::Fixture, task: &CreatedTask) {
-    let read = async |state| {
-        read_task_outline(
-            state,
-            &fixture.person,
-            SPACE,
-            &task.key,
-            TaskOutlineInput::builder().build(),
-        )
-        .await
-        .unwrap()
-    };
-    let outline = read(&fixture.state).await;
+    let outline = read_task_outline(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &task.key,
+        TaskOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let result = outline
+        .objects
+        .iter()
+        .find_map(|row| match &row.content {
+            TaskOutlineContent::Result(version) => Some(&version.result),
+            _ => None,
+        })
+        .unwrap();
+    assert!(result.empty_sections.is_empty());
     let checkpoint_time = outline.chapters[2].at;
     let sections = outline
         .objects
@@ -1782,17 +1792,13 @@ async fn assert_tied_result_sections(fixture: &helpers::Fixture, task: &CreatedT
             .all(|row| row.chapter == 2 && row.at == checkpoint_time)
     );
 
-    let refused = fixture.state_with(Gates {
-        caller_policy: Some(Arc::new(RefuseRead {
-            operation: "get_file",
-            space_id: None,
-        })),
-        ..Gates::default()
-    });
-    let hidden = read(&refused).await;
+    let hidden = outline_with_files_refused(fixture, task).await;
     assert!(hidden.header.unwrap().files.is_empty());
     assert!(hidden.objects.iter().all(|row| match &row.content {
-        TaskOutlineContent::Result(version) => version.result.deliverables.is_empty(),
+        TaskOutlineContent::Result(version) => {
+            version.result.deliverables.is_empty()
+                && version.result.empty_sections == [ResultSection::Deliverables]
+        }
         TaskOutlineContent::File(_) | TaskOutlineContent::LinkStatus(_) => false,
         _ => true,
     }));
@@ -1800,6 +1806,32 @@ async fn assert_tied_result_sections(fixture: &helpers::Fixture, task: &CreatedT
         &row.content, TaskOutlineContent::Verification(_, item)
             if item.evidence.as_deref() == Some("cargo check")
     )));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario reads the task under the file policy"
+)]
+async fn outline_with_files_refused(
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+) -> lorebay_core::TaskOutline {
+    let refused = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_file",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    read_task_outline(
+        &refused,
+        &fixture.person,
+        SPACE,
+        &task.key,
+        TaskOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap()
 }
 
 #[expect(

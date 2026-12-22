@@ -425,13 +425,6 @@ async fn verify_task_web_api_flow() {
     let task = create(&server, &agent, SPACE, "Verify web API flow").await;
     let task_path = format!("{}/{}", tasks_path(), task_key(1));
     assert_verified_input_refusals(&server, &agent, &task_path).await;
-    replace(
-        &server,
-        &agent,
-        &task,
-        json!({"result": {"headline": "All checks"}}),
-    )
-    .await;
     let finished = finish_with_four_verified_items(&server, &agent, &task).await;
     assert_eq!(finished["result"]["verified_count"], "0 of 4 checked");
 
@@ -489,6 +482,28 @@ async fn assert_outline_verification(
         .unwrap();
     assert_eq!(verification["result_version"], 1);
     assert_eq!(verification["record"]["evidence"], checks[0]["evidence"]);
+    let closed = list_page(
+        server,
+        person,
+        &format!("{task_path}/outline"),
+        &[("chapter", "1")],
+    )
+    .await;
+    assert_eq!(closed["chapters"][0]["state"], "closed");
+    let closed_objects = closed["objects"].as_array().unwrap();
+    assert!(closed_objects.contains(verification));
+    assert!(
+        closed_objects
+            .iter()
+            .all(|row| row["kind"] != "verification_outcome")
+    );
+    assert_eq!(verification["record"]["state"], "claimed_pass");
+    assert_eq!(
+        verification["record"]["state_line"],
+        "Research agent says it passes"
+    );
+    assert_eq!(verification["record"]["outcomes"], json!([]));
+
     for outcome in checks[0]["outcomes"].as_array().unwrap() {
         let record = objects
             .iter()
@@ -496,6 +511,7 @@ async fn assert_outline_verification(
             .unwrap();
         assert_eq!(record["result_version"], 1);
         assert_eq!(record["item_key"], "V-1");
+        assert_eq!(record["chapter"], 2);
         assert_eq!(record["record"], *outcome);
         assert_eq!(record["at"], outcome["at"]);
     }
@@ -547,12 +563,11 @@ async fn assert_verified_input_refusals(server: &Server, agent: &Value, task_pat
 }
 
 async fn finish_with_four_verified_items(server: &Server, agent: &Value, task: &Value) -> Value {
-    let finished = finish_done(
+    replace(
         server,
         agent,
         task,
         json!({
-            "state": "done",
             "result": {
                 "headline": "All checks",
                 "verified": [
@@ -565,6 +580,8 @@ async fn finish_with_four_verified_items(server: &Server, agent: &Value, task: &
         }),
     )
     .await;
+    append(server, agent, task, "Hand off the checks").await;
+    let finished = finish_done(server, agent, task, json!({"state": "done"})).await;
     assert_eq!(finished["result"]["headline"], "All checks");
     assert_eq!(finished["result"]["verified"][0]["key"], "V-1");
     assert_eq!(finished["result"]["verified"][0]["state"], "claimed_pass");
@@ -1384,6 +1401,15 @@ async fn assert_dated_link(
     at: &Value,
 ) {
     let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
+    let timestamp_only = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{path}/link"),
+        json!({"address":"https://example.com/two", "status_at":at}),
+    )
+    .await;
+    assert_eq!(timestamp_only.status(), StatusCode::OK);
     let saved = request(
         server,
         agent,
@@ -1398,6 +1424,13 @@ async fn assert_dated_link(
     let link = saved.json::<Value>().await.unwrap();
     let outline = list_page(server, person, &format!("{path}/outline"), &[]).await;
     let objects = outline["objects"].as_array().unwrap();
+    assert_eq!(
+        objects
+            .iter()
+            .filter(|row| row["kind"] == "link_status")
+            .count(),
+        1
+    );
     let status = objects
         .iter()
         .find(|row| row["kind"] == "link_status")
