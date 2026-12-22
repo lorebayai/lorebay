@@ -1019,6 +1019,7 @@ macro_rules! __account_hosted_scenarios {
                     (ended.value.browsers, ended.value.cli_sign_ins, ended.value.tokens), (1, 0, 0)
                 );
                 assert_eq!(ended.records[0].operation, WriteOperation::DeleteSession);
+                assert_eq!(added.records.len(), 1);
                 assert_eq!(added.records[0].operation, WriteOperation::AddAccountEvent);
                 let records = [ended.records, email.records, added.records].concat();
                 state.library.finish_write(tx, &records, ended.rate_limit_reservation).await?;

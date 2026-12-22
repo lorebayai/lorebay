@@ -40,6 +40,16 @@ use crate::repository::session::SessionRepository;
 const CLIENT_AGENT_MAX_BYTES: usize = 512;
 const DEVICE_ID_BYTES: usize = 32;
 const DEVICE_ID_CHARS: usize = 43;
+
+/// The browser and system of a `Lorebay-Client-Agent` value, from the fixed list.
+pub fn parse_client_agent(agent: Option<&str>) -> (Option<&'static str>, Option<&'static str>) {
+    let Some(agent) = agent else {
+        return (None, None);
+    };
+    let bounded = &agent[..agent.floor_char_boundary(CLIENT_AGENT_MAX_BYTES)];
+    (parse_browser(bounded), parse_system(bounded))
+}
+
 pub(crate) const SESSION_IDLE_MILLIS: i64 = 400 * DAY_MILLIS;
 
 #[derive(Debug, Error)]
@@ -138,15 +148,6 @@ pub(crate) fn valid_device_id(value: &str) -> bool {
             .decode(value)
             .ok()
             .is_some_and(|bytes| bytes.len() == DEVICE_ID_BYTES)
-}
-
-/// The browser and system of a `Lorebay-Client-Agent` value, from the fixed list.
-pub fn parse_client_agent(agent: Option<&str>) -> (Option<&'static str>, Option<&'static str>) {
-    let Some(agent) = agent else {
-        return (None, None);
-    };
-    let bounded = &agent[..agent.floor_char_boundary(CLIENT_AGENT_MAX_BYTES)];
-    (parse_browser(bounded), parse_system(bounded))
 }
 
 pub(crate) async fn record_device(

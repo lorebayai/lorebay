@@ -25,7 +25,7 @@ test("web/account/accounts: Change how I sign in", async ({
 
   if (!test.needs("surface.sign_in_security")) {
     await test.step("the unreleased security page shows a link notice", async () => {
-      await session.page.goto(new URL("settings/security", web).href);
+      await security.visit();
       await expectLinkNotice(session.page);
     });
     return;
@@ -45,7 +45,12 @@ test("web/account/accounts: Change how I sign in", async ({
       ways.getByRole("button", { name: /^(Link|Unlink) /u }),
     ).toHaveCount(0);
     if (discovery.capabilities.sign_in_methods.oidc.length === 0) {
-      await expect(ways.getByText(/@/u)).toHaveCount(0);
+      await expect(
+        ways.locator('[data-slot="settings-row-content"]'),
+      ).toHaveCount(1);
+      await expect(ways.getByText("Not linked", { exact: true })).toHaveCount(
+        0,
+      );
     }
   });
 });

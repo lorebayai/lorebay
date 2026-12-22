@@ -131,7 +131,7 @@ function SignInMethodRow({
     <SettingsRow
       className={styles.methodRow}
       data-phone={phone || undefined}
-      data-has-action={change ? "" : undefined}
+      data-has-action={change && !blockedReason ? "" : undefined}
       data-has-reason={blockedReason ? "" : undefined}
       label={securityMethodLabel(method)}
       leading={<ProviderMark method={method} decorative />}

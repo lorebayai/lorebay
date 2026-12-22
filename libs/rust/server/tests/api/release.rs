@@ -412,7 +412,7 @@ async fn unreleased_surface_answers_not_released() {
         .await;
     }
     assert_closed_comment_routes(&router).await;
-    assert_closed_identity_routes(&router).await;
+    assert_closed_identity_routes(&router, &fixture.config).await;
     let denied = call(&router, "POST", "/api/v1/ref/closed", Some("bad")).await;
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(denied.headers()["www-authenticate"], "Bearer");
@@ -428,14 +428,39 @@ async fn unreleased_surface_answers_not_released() {
     fixture.close().await;
 }
 
-async fn assert_closed_identity_routes(router: &Router) {
+async fn assert_closed_identity_routes(router: &Router, config: &ServerConfig) {
+    for (method, path) in [
+        ("GET", "/api/v1/me/identities"),
+        ("POST", "/api/v1/me/identities"),
+        ("DELETE", "/api/v1/me/identities/id"),
+    ] {
+        assert_unsupported(call(router, method, path, None).await, "sign_in_security").await;
+    }
     for (method, path) in [
         ("PUT", "/api/v1/me/identities"),
         ("GET", "/api/v1/me/identities/id"),
     ] {
         let response = call(router, method, path, None).await;
         assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(
+            response_json(response).await["code"],
+            "validation.method_not_allowed"
+        );
     }
+    let mut social_off = config.clone();
+    configure(&mut social_off);
+    social_off.release.insert("sign_in_security".into(), true);
+    social_off.release.insert("social_sign_in".into(), false);
+    let (serving, (public, internal, _)) = serve(Server::builder(social_off)).await;
+    for (address, path) in [
+        (public.unwrap(), "/api/v1/me/identities"),
+        (internal, "/v1/me/identities"),
+    ] {
+        let response = mounted_request(address, ("POST", path, None, "", "")).await;
+        assert_preview_problem(&response, "social_sign_in", Some(7));
+    }
+    serving.abort();
+    let _ = serving.await;
 }
 
 async fn assert_closed_comment_routes(router: &Router) {

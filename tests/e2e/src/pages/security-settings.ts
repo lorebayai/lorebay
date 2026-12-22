@@ -9,8 +9,12 @@ export class SecuritySettingsPage {
     private readonly web: string,
   ) {}
 
-  async open(): Promise<void> {
+  async visit(): Promise<void> {
     await this.page.goto(at(this.web, "settings/security").href);
+  }
+
+  async open(): Promise<void> {
+    await this.visit();
     await expect(
       this.page.getByRole("heading", {
         name: "Sign-in & security",
