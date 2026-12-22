@@ -60,7 +60,8 @@ Every pull request must pass these jobs, then pass them again in the merge queue
   `integration-postgres` runs `server`, `core` and `libs` on Postgres 18 with
   `root:integration-postgres-batch` and adds the four daemon parts in the merge queue.
 - `deny` runs `moon run services/daemon:deny apps/cli:deny` with `CI` empty and
-  `bash ci/check-ring-ban.sh` to reject `ring` across the workspace graph.
+  `bash ci/check-ring-ban.sh` (no `ring` in the workspace), then
+  `bash ci/check-converter-c-ban.sh` (no C/C++ builds in preview converters).
 - `ci` runs `python3 -B ci/check-ci.py` to require every job to pass, reject
   cancelled runs, and check `needs`, matrices and `.moon/ci-jobs.toml`.
 

@@ -2,7 +2,8 @@ pub use consumer::previews_consumer;
 pub use dispatch::PreviewDispatchJob;
 pub use kinds::PREVIEW_SIZE_LIMIT;
 pub use lorebay_renderer::{
-    Block, BlockKind, Cut, CutUnit, LinesText, Mark, MarkdownText, PreviewText, Span, Token,
+    Block, BlockKind, Cut, CutUnit, LinesText, Mark, MarkdownText, PreviewText, Span, TableSheet,
+    TableText, Token,
 };
 pub(crate) use purge::queue_rendition_bytes;
 pub use purge::{render_job_location_owners, render_job_purge_functions};
@@ -11,6 +12,7 @@ pub use versions::*;
 
 mod code;
 mod consumer;
+mod csv_table;
 mod dispatch;
 mod kinds;
 mod markdown;

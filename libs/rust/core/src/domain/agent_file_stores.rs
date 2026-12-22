@@ -2733,13 +2733,21 @@ pub(super) struct TextsPrefix {
     pub runs: Vec<TextHiddenRun>,
 }
 
-/// Reads at most the first `keep` bytes of a `texts` object's raw text and the hidden runs that begin in them.
-pub(super) async fn read_texts_prefix(
+/// A `texts` object's raw byte stream, that stream's and the whole text's length, and its hidden runs.
+pub(super) struct TextsStream {
+    pub bytes: ByteStream<'static>,
+    pub len: u64,
+    pub asked: u64,
+    pub runs: TextRuns,
+}
+
+/// Reads a `texts` object's header and opens its hidden runs and up to `limit` bytes of its raw text.
+pub(super) async fn read_texts_stream(
     streams: &FileStreams,
     key: &ScopeKey,
     (location, plain_size): (&Location, u64),
-    keep: u64,
-) -> Result<TextsPrefix, AgentFileError> {
+    limit: Option<u64>,
+) -> Result<TextsStream, AgentFileError> {
     let sealed = sealed_len(plain_size);
     let header_end = (file_scan::RUNS_LEN_BYTES as u64).min(plain_size);
     let header = collect_stream(
@@ -2749,53 +2757,85 @@ pub(super) async fn read_texts_prefix(
     .await?;
     let text_offset = texts_offset(&header, plain_size)?;
     let len = plain_size - text_offset;
-    let kept_len = len.min(keep);
-    let end = text_offset + kept_len;
-    let runs = read_runs_before(streams, (key, location, sealed), text_offset, kept_len).await?;
-    let kept = if end == text_offset {
-        Vec::new()
-    } else {
-        collect_stream(
-            content_bytes(streams, key, location, sealed, Some(text_offset..end)).await?,
-            (end - text_offset) as usize,
-        )
-        .await?
+    let asked = limit.map_or(len, |keep| len.min(keep));
+    let range = file_scan::RUNS_LEN_BYTES as u64..text_offset;
+    let runs = TextRuns {
+        frames: content_bytes(streams, key, location, sealed, Some(range)).await?,
+        pending: Vec::new(),
     };
-    if kept.len() as u64 != end - text_offset {
-        return Err(StorageError::Corrupt.into());
-    }
-    Ok(TextsPrefix { kept, len, runs })
+    let bytes = if asked == 0 {
+        stream::empty().boxed()
+    } else {
+        let range = text_offset..text_offset + asked;
+        content_bytes(streams, key, location, sealed, Some(range)).await?
+    };
+    Ok(TextsStream {
+        bytes,
+        len,
+        asked,
+        runs,
+    })
 }
 
-/// The runs starting before `keep`, read a frame at a time so a long file's later runs are never held.
-async fn read_runs_before(
+/// Reads at most the first `keep` bytes of a `texts` object's raw text and the hidden runs that begin in them.
+pub(super) async fn read_texts_prefix(
     streams: &FileStreams,
-    (key, location, sealed): (&ScopeKey, &Location, u64),
-    text_offset: u64,
+    key: &ScopeKey,
+    (location, plain_size): (&Location, u64),
     keep: u64,
-) -> Result<Vec<TextHiddenRun>, AgentFileError> {
-    let range = file_scan::RUNS_LEN_BYTES as u64..text_offset;
-    let mut frames = content_bytes(streams, key, location, sealed, Some(range)).await?;
-    let mut pending = Vec::new();
-    let mut runs = Vec::new();
-    while let Some(frame) = frames.try_next().await? {
-        pending.extend_from_slice(&frame);
-        let whole = pending.iter().rposition(|&byte| byte == b'}');
-        let whole = whole.map_or(0, |at| at + 1);
-        for run in file_scan::parse_run_entries(&pending[..whole]) {
-            let run = run?;
-            // Runs are stored in order of their start.
-            if run.start >= keep {
-                return Ok(runs);
-            }
-            runs.push(run);
-        }
-        pending.drain(..whole);
-    }
-    if !matches!(pending.as_slice(), b"]" | b"[]") {
+) -> Result<TextsPrefix, AgentFileError> {
+    let mut texts = read_texts_stream(streams, key, (location, plain_size), Some(keep)).await?;
+    let runs = texts.runs.before(texts.asked).await?;
+    let cap = usize::try_from(texts.asked).unwrap_or(usize::MAX);
+    let kept = collect_stream(texts.bytes, cap).await?;
+    if kept.len() as u64 != texts.asked {
         return Err(StorageError::Corrupt.into());
     }
-    Ok(runs)
+    Ok(TextsPrefix {
+        kept,
+        len: texts.len,
+        runs,
+    })
+}
+
+/// A `texts` object's hidden runs, stored in order of their start, read a frame at a time.
+pub(super) struct TextRuns {
+    frames: ByteStream<'static>,
+    pending: Vec<u8>,
+}
+
+impl TextRuns {
+    /// Adds stored runs to `runs` until its last starts at or after `offset`, or none are left.
+    pub(super) async fn read_through(
+        &mut self,
+        runs: &mut Vec<TextHiddenRun>,
+        offset: u64,
+    ) -> Result<(), AgentFileError> {
+        while runs.last().is_none_or(|run| run.start < offset) {
+            let Some(frame) = self.frames.try_next().await? else {
+                if !matches!(self.pending.as_slice(), b"]" | b"[]") {
+                    return Err(StorageError::Corrupt.into());
+                }
+                break;
+            };
+            self.pending.extend_from_slice(&frame);
+            let whole = self.pending.iter().rposition(|&byte| byte == b'}');
+            let whole = whole.map_or(0, |at| at + 1);
+            for run in file_scan::parse_run_entries(&self.pending[..whole]) {
+                runs.push(run?);
+            }
+            self.pending.drain(..whole);
+        }
+        Ok(())
+    }
+
+    /// The runs starting before `keep`, so a long file's later runs are never held.
+    async fn before(&mut self, keep: u64) -> Result<Vec<TextHiddenRun>, AgentFileError> {
+        let mut runs = Vec::new();
+        self.read_through(&mut runs, keep).await?;
+        runs.truncate(runs.partition_point(|run| run.start < keep));
+        Ok(runs)
+    }
 }
 
 async fn read_runs_bytes(

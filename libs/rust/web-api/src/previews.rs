@@ -2,7 +2,7 @@ use axum::extract::State;
 use axum::{Json, Router, routing::get};
 use lorebay_core::{
     Block, BlockKind, Cut, CutUnit, FileAt, FilePreview, LinesText, Mark, MarkdownText,
-    PreviewError, PreviewText, Span, Token, get_file_preview, get_file_preview_text,
+    PreviewError, PreviewText, Span, TableText, Token, get_file_preview, get_file_preview_text,
 };
 use lorebay_http::CALLER_BROWSER_ONLY;
 use lorebay_problem::{Problem, ProblemDocument, ProblemMembers};
@@ -58,6 +58,7 @@ struct FactsResponse {
 pub(crate) enum PreviewTextResponse {
     Lines(TextLinesResponse),
     Markdown(MarkdownTextResponse),
+    Table(TextTableResponse),
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -123,6 +124,23 @@ struct BlockResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct TextTableResponse {
+    sheets: Vec<TextSheetResponse>,
+    cut: Option<TextCutResponse>,
+    hidden_runs: usize,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TextSheetResponse {
+    name: Option<String>,
+    rows_total: u64,
+    columns_total: u64,
+    rows: Vec<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct TextCutResponse {
     shown: u64,
     total: u64,
@@ -134,6 +152,7 @@ impl From<PreviewText> for PreviewTextResponse {
         match value {
             PreviewText::Lines(text) => Self::Lines(text.into()),
             PreviewText::Markdown(text) => Self::Markdown(text.into()),
+            PreviewText::Table(text) => Self::Table(text.into()),
         }
     }
 }
@@ -160,6 +179,25 @@ impl From<MarkdownText> for MarkdownTextResponse {
     fn from(text: MarkdownText) -> Self {
         Self {
             blocks: text.blocks.into_iter().map(Into::into).collect(),
+            cut: text.cut.map(Into::into),
+            hidden_runs: text.hidden_runs,
+        }
+    }
+}
+
+impl From<TableText> for TextTableResponse {
+    fn from(text: TableText) -> Self {
+        Self {
+            sheets: text
+                .sheets
+                .into_iter()
+                .map(|sheet| TextSheetResponse {
+                    name: sheet.name,
+                    rows_total: sheet.rows_total,
+                    columns_total: sheet.columns_total,
+                    rows: sheet.rows,
+                })
+                .collect(),
             cut: text.cut.map(Into::into),
             hidden_runs: text.hidden_runs,
         }

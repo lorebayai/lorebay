@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use super::super::agent_file_stores::scope_chain;
 use super::super::request_decide::database_now;
+use super::csv_table;
 use super::kinds::{PreviewFileKind, rendition_name};
 use super::plain_text;
 use super::renditions::{
@@ -128,7 +129,7 @@ impl Attempt {
         if !reserved {
             return Ok(());
         }
-        let (size, parts) = (rendition.bytes.len(), rendition.parts);
+        let (size, parts, facts) = (rendition.bytes.len(), rendition.parts, rendition.facts);
         match self
             .until(deadline, self.store(&version, rendition.bytes))
             .await
@@ -139,7 +140,7 @@ impl Attempt {
         }
         self.context
             .step(self.state.run_write(async |write| {
-                record_rendition(write, &self.job, attempt, (size, parts)).await
+                record_rendition(write, &self.job, attempt, (size, parts, &facts)).await
             }))
             .await
     }
@@ -165,6 +166,9 @@ impl Attempt {
             PreviewFileKind::parse(&self.job.file_kind),
             self.job.rendition_kind.as_str(),
         ) {
+            (Some(PreviewFileKind::Csv), "text") => {
+                csv_table::convert(&self.streams, &version).await?
+            }
             (Some(kind @ (Code | Json | Markdown | PlainText)), "text") => {
                 plain_text::convert(&self.streams, &version, (kind, name)).await?
             }
@@ -237,9 +241,9 @@ impl Attempt {
 }
 
 /// The `(file kind, rendition kind)` pairs this build converts; other jobs stay pending.
-fn converted_pairs() -> [(&'static str, &'static str); 4] {
-    use PreviewFileKind::{Code, Json, Markdown, PlainText};
-    [Code, Json, Markdown, PlainText]
+fn converted_pairs() -> [(&'static str, &'static str); 5] {
+    use PreviewFileKind::{Code, Csv, Json, Markdown, PlainText};
+    [Code, Csv, Json, Markdown, PlainText]
         .map(|kind| (kind.as_str(), rendition_name(RenditionKind::Text)))
 }
 

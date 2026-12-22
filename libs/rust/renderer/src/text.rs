@@ -1,7 +1,9 @@
 use crate::HiddenRun;
 use crate::convert::{ConvertError, failed};
-use crate::lines::{Breaks, PreviewText, lines};
-use crate::odf::OdfText;
+use crate::cut::count;
+use crate::lines::{Breaks, PreviewText, hidden_parts, lines, merged_runs, runs_over};
+use crate::odf::{OdfText, SheetCells, ShownCell};
+use crate::table::{TableSheet, table};
 
 /// A document's or deck's text as `lines` JSON, with Core's `runs` marked; each LF separates two paragraphs.
 pub(crate) fn lines_text(odf: &OdfText, runs: &[HiddenRun]) -> Result<Vec<u8>, ConvertError> {
@@ -9,6 +11,58 @@ pub(crate) fn lines_text(odf: &OdfText, runs: &[HiddenRun]) -> Result<Vec<u8>, C
     let lines = lines(&text.kept, (text.lines, text.len), runs, Breaks::Separator)
         .ok_or_else(|| failed("the text passes its rendition's bound"))?;
     serde_json::to_vec(&PreviewText::Lines(lines)).map_err(failed)
+}
+
+/// A spreadsheet's text as `table` JSON: each sheet's first 200 rows, none from the row that would pass 1,000,000 bytes
+/// of cell text or 1,000,000 cells on, with Core's `runs` cut out of each cell and each cut part counted; the cut sums
+/// every sheet.
+pub(crate) fn table_text(odf: &OdfText, runs: &[HiddenRun]) -> Result<Vec<u8>, ConvertError> {
+    let merged = merged_runs(runs);
+    let mut hidden_runs = 0;
+    let sheets: Vec<TableSheet> = odf
+        .sheets
+        .iter()
+        .map(|sheet| shown_sheet(sheet, &merged, &mut hidden_runs))
+        .collect();
+    serde_json::to_vec(&table(sheets, hidden_runs)).map_err(failed)
+}
+
+/// A sheet's shown rows with `runs` cut out of their cells, adding each cut part to `hidden_runs`.
+fn shown_sheet(sheet: &SheetCells, runs: &[HiddenRun], hidden_runs: &mut usize) -> TableSheet {
+    let rows: Vec<Vec<String>> = sheet
+        .rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| {
+                    let (text, hidden) = visible_text(cell, runs);
+                    *hidden_runs = hidden_runs.saturating_add(hidden);
+                    text
+                })
+                .collect()
+        })
+        .collect();
+    TableSheet::builder()
+        .name(Some(sheet.name.clone()))
+        .rows_total(sheet.rows_total)
+        .columns_total(sheet.columns_total)
+        .rows(rows)
+        .build()
+}
+
+/// A cell's text with the parts `runs` hide cut out, and how many parts were cut.
+fn visible_text(cell: &ShownCell, runs: &[HiddenRun]) -> (String, usize) {
+    let end = cell.start.saturating_add(count(cell.text.len()));
+    let mut shown = String::new();
+    let mut cut = 0;
+    for (part, hidden) in hidden_parts(&cell.text, cell.start, runs_over(runs, cell.start, end)) {
+        if hidden {
+            cut += 1;
+        } else {
+            shown.push_str(part);
+        }
+    }
+    (shown, cut)
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Result, anyhow};
 use bytes::BufMut;
-use lorebay_renderer::{Pack, PreviewText, RenditionKind, write_pack};
+use lorebay_renderer::{Facts, Pack, PreviewText, RenditionKind, write_pack};
 use lorebay_storage::{
     Location, PurgeClass, StorageError, covering_tombstones, lock_scope_for_publish, record_bytes,
     take_bytes,
@@ -38,16 +38,17 @@ pub(super) enum Failing {
     Lapsed,
 }
 
-/// A converted rendition's pack and the parts its index names.
+/// A converted rendition's pack, the parts its index names and its facts.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct Rendition {
     pub bytes: Vec<u8>,
     pub parts: u32,
+    pub facts: Facts,
 }
 
-/// Packs `text` as a `text` rendition, refusing one that passes its bound while its JSON is written.
-pub(super) fn pack_text(text: &PreviewText) -> Result<Rendition, AttemptFailure> {
+/// Packs `text` as a `text` rendition keeping `facts`, refusing one that passes its bound while its JSON is written.
+pub(super) fn pack_text(text: &PreviewText, facts: Facts) -> Result<Rendition, AttemptFailure> {
     let bound = RenditionKind::Text.bound_limit();
     let limit = usize::try_from(bound).unwrap_or(usize::MAX);
     let mut json = Vec::new().limit(limit).writer();
@@ -70,7 +71,11 @@ pub(super) fn pack_text(text: &PreviewText) -> Result<Rendition, AttemptFailure>
     if bytes.len() as u64 > bound {
         return Err(AttemptFailure::OverBound);
     }
-    Ok(Rendition { bytes, parts: 1 })
+    Ok(Rendition {
+        bytes,
+        parts: 1,
+        facts,
+    })
 }
 
 /// Reserves the attempt's location for the purge job before any byte is written there.
@@ -101,7 +106,7 @@ pub(super) async fn record_rendition(
     write: &mut Write<'_>,
     job: &render_job::Model,
     (attempt, location): (Uuid, &Location),
-    (size, parts): (usize, u32),
+    (size, parts, facts): (usize, u32, &Facts),
 ) -> Result<()> {
     let Some(locked) = lock_for_change(write, job).await? else {
         write.finish_without_record();
@@ -114,10 +119,15 @@ pub(super) async fn record_rendition(
         return Ok(());
     }
     let now = database_now(tx).await?.fixed_offset();
+    let facts = serde_json::to_value(facts)?;
     RenderJobRepository::builder()
         .connection(tx)
         .build()
-        .record(job.id, (i64::try_from(size)?, i32::try_from(parts)?), now)
+        .record(
+            job.id,
+            (i64::try_from(size)?, i32::try_from(parts)?, facts),
+            now,
+        )
         .await?;
     record_change(write, &locked, RenditionState::Recorded);
     Ok(())

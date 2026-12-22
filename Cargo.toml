@@ -18,6 +18,7 @@ cfb = "0.17.0"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4.6.7", features = ["derive"] }
 config = { version = "0.15.27", default-features = false, features = ["json"] }
+csv-core = "0.1.13"
 encoding_rs = "0.8.44"
 fluent-uri = "0.4.1"
 futures-util = "0.3.34"

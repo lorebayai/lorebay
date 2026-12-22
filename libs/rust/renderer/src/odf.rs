@@ -18,6 +18,7 @@ use crate::odf_style::{
     Family, MasterPage, PageLayout, PropertiesOf, Props, Rgb, SCRIPTS, Script, Styles, WHITE,
     family, hidden_kind, script,
 };
+use crate::table::{TABLE_MAX_BYTES, TABLE_MAX_ROWS};
 use crate::{ExtractedRun, FileKind, HiddenKind};
 
 pub(crate) const HEADING: &str = "text:h";
@@ -202,8 +203,6 @@ const MASTER_PAGE: &str = "style:master-page";
 const MASTER_PAGE_NAME: &str = "draw:master-page-name";
 // The input is untrusted and read without recursion; LibreOffice nests elements far less deeply.
 const MAX_DEPTH: usize = 10_000;
-// The table form shows at most 1,000,000 bytes of cell text, so no more is kept for it.
-const MAX_SHOWN_BYTES: u64 = 1_000_000;
 // Empty repeated cells cost no text, so shown cells stop at as many as the shown text's bytes.
 const MAX_SHOWN_CELLS: u64 = 1_000_000;
 // Styles stay in memory for the whole read, and a 100,000,000-byte source can declare more than the sandbox holds.
@@ -249,8 +248,6 @@ const SHAPES: [&str; 13] = [
 ];
 const SHEET: &str = "table:table";
 const SHEET_NAME: &str = "table:name";
-// The table form shows a sheet's first 200 rows.
-const SHOWN_ROWS: usize = 200;
 const SPACE: &str = "text:s";
 const SPACE_COUNT: &str = "text:c";
 const SPAN: &str = "text:span";
@@ -446,7 +443,7 @@ struct StyleDraft {
 impl Budget {
     /// Whether `bytes` more of shown text and `cells` more shown cells stay within the bounds.
     fn fits(&self, bytes: u64, cells: u64) -> bool {
-        self.bytes.saturating_add(bytes) <= MAX_SHOWN_BYTES
+        self.bytes.saturating_add(bytes) <= TABLE_MAX_BYTES
             && self.cells.saturating_add(cells) <= MAX_SHOWN_CELLS
     }
 
@@ -976,8 +973,8 @@ impl Flat {
         if name != ROW {
             return Ok(None);
         }
-        let shown = sheet.cells.rows.len() < SHOWN_ROWS
-            && usize::try_from(sheet.next_row).is_ok_and(|index| index < SHOWN_ROWS)
+        let shown = sheet.cells.rows.len() < TABLE_MAX_ROWS
+            && usize::try_from(sheet.next_row).is_ok_and(|index| index < TABLE_MAX_ROWS)
             && !self.budget.exhausted;
         // A row's text joins the whole text only up to its room, so keeping more would only cost time.
         let room = self.keep.saturating_sub(self.text.piece.sink.kept.len());
@@ -1400,7 +1397,7 @@ impl Row {
             return 0;
         }
         let used = budget.bytes.saturating_add(self.shown_bytes);
-        usize::try_from(MAX_SHOWN_BYTES.saturating_sub(used)).unwrap_or(usize::MAX)
+        usize::try_from(TABLE_MAX_BYTES.saturating_sub(used)).unwrap_or(usize::MAX)
     }
 }
 
@@ -1454,9 +1451,9 @@ impl Sheet {
         let step = row.piece.sink.len.saturating_add(1);
         let index = usize::try_from(row.index).unwrap_or(usize::MAX);
         let rows = &mut self.cells.rows;
-        rows.resize_with(rows.len().max(index.min(SHOWN_ROWS)), Vec::new);
+        rows.resize_with(rows.len().max(index.min(TABLE_MAX_ROWS)), Vec::new);
         let mut copy = 0;
-        while copy < row.repeat && rows.len() < SHOWN_ROWS {
+        while copy < row.repeat && rows.len() < TABLE_MAX_ROWS {
             if copy > 0 && !budget.fits(bytes, count) {
                 budget.exhausted = true;
                 return;

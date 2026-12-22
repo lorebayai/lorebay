@@ -497,7 +497,9 @@ async fn oss_migrations_accept_previous_release_person_writes() {
     actual.remove("sqlite_sequence");
     let expected: BTreeSet<String> = OSS_TABLES.iter().copied().map(str::to_owned).collect();
     assert_eq!(actual, expected);
-    assert_preview_grant_space_index(&database).await;
+    for table in ["preview_grant", "render_job"] {
+        assert_space_index(&database, table).await;
+    }
     let tenant_id = Uuid::now_v7();
     let now = Utc::now().fixed_offset();
     database
@@ -540,7 +542,7 @@ async fn oss_migrations_accept_previous_release_person_writes() {
     fixture.close().await;
 }
 
-async fn assert_preview_grant_space_index(database: &DatabaseConnection) {
+async fn assert_space_index(database: &DatabaseConnection, table: &str) {
     let (catalog, table_col, def_col) = match database.get_database_backend() {
         DbBackend::Postgres => ("pg_indexes", "tablename", "indexdef"),
         _ => ("sqlite_master", "tbl_name", "sql"),
@@ -550,7 +552,7 @@ async fn assert_preview_grant_space_index(database: &DatabaseConnection) {
             Query::select()
                 .column(Alias::new(def_col))
                 .from(Alias::new(catalog))
-                .and_where(Expr::col(Alias::new(table_col)).eq("preview_grant")),
+                .and_where(Expr::col(Alias::new(table_col)).eq(table)),
         )
         .await
         .unwrap();
@@ -563,7 +565,7 @@ async fn assert_preview_grant_space_index(database: &DatabaseConnection) {
                     sql.contains("(space_id)") || sql.contains("(space_id,")
                 })
         }),
-        "preview_grant needs an index leading on space_id"
+        "{table} needs an index leading on space_id"
     );
 }
 
