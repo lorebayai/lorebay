@@ -575,11 +575,11 @@ impl Arguments {
         let filters = TaskFilters {
             person: self.optional_string("person"),
             agent: self.optional_string("agent"),
+            goal: self.optional_goal_id(true)?,
             state,
             own: self.enabled("own"),
             claimable: self.enabled("claimable"),
             keyword,
-            goal: None,
         };
         filters.validate().map_err(|error| {
             ToolError::validation_field(error.field(), "invalid", &error.to_string())
@@ -643,6 +643,33 @@ impl Arguments {
 
     pub(crate) fn optional_id(&self, name: &str) -> Option<String> {
         self.optional_string(name).map(id_only)
+    }
+
+    pub(crate) fn optional_goal_id(
+        &self,
+        allow_unfiled: bool,
+    ) -> Result<Option<String>, ToolError> {
+        let Some(value) = self.values.get("goal_id") else {
+            return Ok(None);
+        };
+        let Some(raw) = value.as_str() else {
+            return Err(ToolError::validation_field(
+                "goal_id",
+                "invalid",
+                "`goal_id` takes a goal's ID from list_goals or get_goal.",
+            ));
+        };
+        if allow_unfiled && raw == "unfiled" {
+            return Ok(Some(raw.to_owned()));
+        }
+        if canonical_uuid(raw).is_none() {
+            return Err(ToolError::validation_field(
+                "goal_id",
+                "invalid",
+                "`goal_id` takes a goal's ID from list_goals or get_goal.",
+            ));
+        }
+        Ok(Some(raw.to_owned()))
     }
 
     fn contains(&self, name: &str) -> bool {

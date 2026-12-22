@@ -475,7 +475,10 @@ impl From<TaskError> for ToolError {
                 field,
                 code,
                 detail,
-            } => Self::validation_field(field, code, &detail),
+            } => {
+                let field = if field == "goal" { "goal_id" } else { field };
+                Self::validation_field(field, code, &detail)
+            }
             error => Self::from_operation(error.code(), &error),
         }
     }

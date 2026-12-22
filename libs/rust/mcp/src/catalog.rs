@@ -277,7 +277,7 @@ fn list_spaces() -> (ToolName, Tool) {
 fn list_arrivals() -> (ToolName, Tool) {
     tool(
         ToolName::ListArrivals,
-        "List what arrived for this session since its last call: handoffs, answers, acceptances, cancellations and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
+        "List what arrived for this session since its last call: handoffs, answers, acceptances, cancellations, goal changes and drops, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
         json!({"seen":{"type":"string", "format":"uuid", "description":"Last arrival id received by this session."}}),
         &[],
         true,
@@ -411,6 +411,7 @@ fn task_list_properties() -> Value {
     paged_with_default(
         json!({
             "space_id":space_id(), "person":{"type":"string"}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
+            "goal_id":{"type":"string", "description":"A goal's ID from list_goals or get_goal, or `unfiled` for tasks under no goal."},
             "group":{"type":"string", "enum":TaskGroup::ORDER.map(TaskGroup::as_str)},
             "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},
             "own":{"type":"boolean", "default":false},
@@ -526,8 +527,12 @@ fn task_note_schema() -> Value {
 fn start_task() -> (ToolName, Tool) {
     tool(
         ToolName::StartTask,
-        "Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces and a nonempty title (1-200 chars); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
-        json!({"space_id": space_id(), "title": task_title_schema()}),
+        "Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces, a nonempty title (1-200 chars), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
+        json!({
+            "space_id": space_id(),
+            "title": task_title_schema(),
+            "goal_id":{"type":"string", "description":"Goal ID from list_goals or get_goal to file this task under; omit for unfiled."}
+        }),
         &["space_id", "title"],
         false,
     )
@@ -536,7 +541,7 @@ fn start_task() -> (ToolName, Tool) {
 fn create_task() -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
-        "Plan a child task under parent, the ID of a Working task you hold in space_id. Takes space_id from list_spaces, a nonempty title (1-200 chars) and required parent; planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title.",
+        "Plan a child task under parent, the ID of a Working task you hold in space_id. Takes space_id from list_spaces, a nonempty title (1-200 chars) and required parent; planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title.",
         json!({
             "space_id": space_id(),
             "title": task_title_schema(),
@@ -744,7 +749,7 @@ fn task_result_schema() -> Value {
 fn list_tasks() -> (ToolName, Tool) {
     tool(
         ToolName::ListTasks,
-        "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool and parent (task_id and key, or null). To read past a group's first page, pass that group's cursor with the same filters.",
+        "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool and parent (task_id and key, or null). To read past a group's first page, pass that group's cursor with the same filters.",
         task_list_properties(),
         &["space_id"],
         true,

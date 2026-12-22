@@ -1,8 +1,8 @@
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, DEFAULT_PAGE_SIZE, DeclineTaskInput, FileStreams,
-    LibraryState, ListedDirectoryPerson, Page, ReturnTaskInput, TaskError, TaskGroups, TaskRead,
-    TaskTarget, TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task,
-    add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
+    LibraryState, ListedDirectoryPerson, NewTask, Page, ReturnTaskInput, TaskError, TaskGroups,
+    TaskRead, TaskTarget, TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation,
+    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
     decode_task_id, encode_task_id, finish_task, list_arrivals, list_directory_people,
     list_space_members, list_spaces_filtered, list_task_groups, plan_task, read_checkpoint,
     read_review_outcome, read_space, read_task_by_id, read_task_history, read_task_verdict,
@@ -220,6 +220,11 @@ async fn start_or_plan(
     let title = TaskTitle::try_from(arguments.string("title")?)
         .map_err(|error| ToolError::task_text("title", error))?;
     let space = arguments.id("space_id")?;
+    let goal = if parent.is_none() {
+        arguments.optional_goal_id(false)?
+    } else {
+        None
+    };
     let operation = if parent.is_some() {
         WriteOperation::CreateTask
     } else {
@@ -227,10 +232,11 @@ async fn start_or_plan(
     };
     let call = arguments.write_call(caller, operation, CallTarget::Space(&space));
     let written = write_once(state, call, async |write| {
+        let task = NewTask::builder().title(title).goal(goal).build();
         let created = if let Some(parent) = parent.as_deref() {
-            plan_task(write, caller, &space, parent, title).await?
+            plan_task(write, caller, &space, parent, task).await?
         } else {
-            create_task(write, caller, &space, title).await?
+            create_task(write, caller, &space, task).await?
         };
         let id = task_record(created.task_id.expose())?;
         let task = created.into_task_write(write, caller).await?;
