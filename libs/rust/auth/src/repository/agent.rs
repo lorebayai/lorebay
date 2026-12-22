@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use sea_orm::sea_query::{Expr, Func};
+use sea_orm::sea_query::{Expr, Func, Query, SelectStatement};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -11,6 +11,8 @@ use uuid::Uuid;
 use crate::domain::agent_ending::AgentEnding;
 use crate::domain::stored::stored_time;
 use crate::entity::agent::{ActiveModel, Column, Entity, Model};
+use crate::entity::{agent_sign_in as sign_in, agent_sign_in_agent as link};
+use crate::repository::account_person::live_member_ids;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -32,35 +34,29 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         self.connected_with(tenant, person, Some(now)).await
     }
 
+    pub async fn count_live_in_tenant(&self, tenant: Uuid, now: i64) -> Result<u64, DbErr> {
+        let mut connections = live_connections();
+        connections.and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?));
+        connected_agents(tenant, connections)
+            .filter(Column::SponsorPersonId.in_subquery(live_member_ids(tenant)))
+            .count(self.connection)
+            .await
+    }
+
     async fn connected_with(
         &self,
         tenant: Uuid,
         person: Uuid,
         relay_now: Option<i64>,
     ) -> Result<Vec<Model>, DbErr> {
-        use crate::entity::{agent_sign_in as sign_in, agent_sign_in_agent as link};
-        use sea_orm::sea_query::Query;
-        let mut connections = Query::select()
-            .column(sign_in::Column::Id)
-            .from(sign_in::Entity)
-            .and_where(sign_in::Column::EndedAt.is_null())
-            .to_owned();
+        let mut connections = live_connections();
         if let Some(now) = relay_now {
             connections
                 .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?))
                 .and_where(sign_in::Column::Posts.eq(false));
         }
-        let agents = Query::select()
-            .column(link::Column::AgentId)
-            .from(link::Entity)
-            .and_where(link::Column::EndedAt.is_null())
-            .and_where(link::Column::AgentSignInId.in_subquery(connections))
-            .to_owned();
-        Entity::find()
-            .filter(Column::TenantId.eq(tenant))
+        connected_agents(tenant, connections)
             .filter(Column::SponsorPersonId.eq(person))
-            .filter(Column::DisconnectedAt.is_null())
-            .filter(Column::Id.in_subquery(agents))
             .all(self.connection)
             .await
     }
@@ -207,4 +203,25 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .await?;
         Ok(())
     }
+}
+
+fn live_connections() -> SelectStatement {
+    Query::select()
+        .column(sign_in::Column::Id)
+        .from(sign_in::Entity)
+        .and_where(sign_in::Column::EndedAt.is_null())
+        .to_owned()
+}
+
+fn connected_agents(tenant: Uuid, connections: SelectStatement) -> Select<Entity> {
+    let agents = Query::select()
+        .column(link::Column::AgentId)
+        .from(link::Entity)
+        .and_where(link::Column::EndedAt.is_null())
+        .and_where(link::Column::AgentSignInId.in_subquery(connections))
+        .to_owned();
+    Entity::find()
+        .filter(Column::TenantId.eq(tenant))
+        .filter(Column::DisconnectedAt.is_null())
+        .filter(Column::Id.in_subquery(agents))
 }

@@ -1,14 +1,24 @@
-use lorebay_core::{Caller, CliSignInEndReason, TenantError, TenantKind, delete_tenant};
+use lorebay_core::{
+    Caller, CallerError, CliSignInEndReason, Preview, TenantError, TenantKind, Write, WriteAsk,
+    WriteOperation, WriteSubject, delete_tenant, lock_tenant_for_deletion, require_live_tenant,
+    tenant_content_counts_in, tenants_by_id,
+};
 use lorebay_storage::{ErasureRecord, journal_entry};
+use lorebay_types::unix_millis;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::access::tenant_kind;
+use super::access::{AccessError, linked_caller_person, tenant_kind};
+use super::account_deletion::refuse_deleted_account;
 use super::stored::{stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
 use crate::entity::{agent_sign_in, session};
+use crate::repository::account::AccountRepository;
+use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
@@ -24,6 +34,33 @@ pub enum TenantDeletionError {
     Tenant(#[from] TenantError),
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
+}
+
+/// Unerased content and the people and distinct agents that would lose live access.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DeletionCounts {
+    pub spaces: u64,
+    pub goals: u64,
+    pub tasks: u64,
+    pub knowledge_entries: u64,
+    pub files: u64,
+    pub people: u64,
+    pub agents: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TenantDeletionPreview {
+    pub counts: DeletionCounts,
+    pub host: Preview,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OrgDeletion<'a> {
+    pub caller: Option<&'a Caller>,
+    pub tenant_id: &'a str,
 }
 
 #[derive(Clone, Copy)]
@@ -47,20 +84,138 @@ impl From<DbErr> for TenantDeletionError {
     }
 }
 
-/// Deletes an organization tenant, erases its scope key, ends its sign-ins and journals the erasure.
-/// Refuses personal namespaces; re-erases and journals an already deleted tenant.
+/// Deletes an org, ends its sign-ins and journals the erasure. A caller needs an active link in a live org.
+/// Only the server path (`None`) can re-erase a deleted org.
 pub async fn delete_org_tenant(
     state: &AuthState,
     caller: Option<&Caller>,
     tenant_id: &str,
 ) -> Result<(), TenantDeletionError> {
     let transaction = state.database.begin_write().await?;
-    let result = prepare_org_deletion(state, &transaction, caller, tenant_id).await;
+    let result = state
+        .library
+        .run_write_in_transaction(&transaction, async |write| {
+            delete_org_tenant_in_write(state, write, caller, tenant_id).await
+        })
+        .await
+        .map(PreparedWrite::from);
     let record = finish_write(&state.library, transaction, result, "org tenant deletion").await?;
     journal_entry(&state.database, state.blobs.as_ref(), &record)
         .await
         .map_err(|error| TenantDeletionError::Unavailable(error.into()))?;
     Ok(())
+}
+
+/// Reads projected erasure counts and the host's preview without locking or writing.
+pub async fn preview_delete_tenant(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    tenant_id: &str,
+) -> Result<TenantDeletionPreview, TenantDeletionError> {
+    if caller.tenant_id != tenant_id {
+        return Err(TenantError::NotFound.into());
+    }
+    let tenant = tenants_by_id(transaction, &[tenant_id.to_owned()])
+        .await?
+        .remove(tenant_id)
+        .ok_or(TenantError::NotFound)?;
+    caller.person().map_err(TenantError::from)?;
+    let held = held_caller(transaction, caller).await?;
+    require_org(transaction, tenant_id, tenant.name).await?;
+    state
+        .library
+        .allow_write_caller_policy(transaction, &held, WriteOperation::DeleteTenant)
+        .await?
+        .map_err(TenantError::from)?;
+    let counts = deletion_counts(state, transaction, tenant_id).await?;
+    let host = state
+        .library
+        .preview_entitlements(
+            transaction,
+            &WriteAsk {
+                operation: WriteOperation::DeleteTenant,
+                caller: Some(&held),
+                space_id: None,
+                subject: Some(WriteSubject::Tenant(tenant_id)),
+            },
+        )
+        .await?;
+    Ok(TenantDeletionPreview { counts, host })
+}
+
+/// Run as the first operation of a host write and roll back on error.
+/// Call `LibraryState::finish_write`, then `journal_entry` with the returned record after commit.
+pub async fn delete_org_tenant_in_write(
+    state: &AuthState,
+    write: &mut Write<'_>,
+    caller: Option<&Caller>,
+    tenant_id: &str,
+) -> Result<ErasureRecord, TenantDeletionError> {
+    delete_org_tenant_checked_in_write(
+        state,
+        write,
+        OrgDeletion { caller, tenant_id },
+        async |_| Ok(()),
+        async |_| Ok(()),
+    )
+    .await
+}
+
+/// Run first, roll back on error, finish with `LibraryState::finish_write`, then journal the returned record.
+/// `check` takes host locks and rechecks blockers before Entitlements. Put host role rules there to read
+/// roles under the locks, since Entitlements receives the caller's role from before locking.
+/// `confirm` checks freshness before ending sign-ins. Claim the key with `claim_write` to keep sign-in locks last.
+pub async fn delete_org_tenant_checked_in_write(
+    state: &AuthState,
+    write: &mut Write<'_>,
+    OrgDeletion { caller, tenant_id }: OrgDeletion<'_>,
+    check: impl AsyncFnOnce(&DatabaseTransaction) -> Result<(), TenantDeletionError>,
+    confirm: impl AsyncFnOnce(&DatabaseTransaction) -> Result<(), TenantDeletionError>,
+) -> Result<ErasureRecord, TenantDeletionError> {
+    let kind = if let Some(caller) = caller {
+        if caller.tenant_id != tenant_id {
+            return Err(TenantError::NotFound.into());
+        }
+        caller.person().map_err(TenantError::from)?;
+        write
+            .ask_caller_policy(caller, WriteOperation::DeleteTenant)
+            .await?
+            .map_err(TenantError::from)?;
+        lock_deleting_caller(state, write.transaction(), caller).await?;
+        TenantKind::Org
+    } else {
+        let transaction = write.transaction();
+        let kind = if stored_id(tenant_id).is_some() {
+            tenant_kind(transaction, tenant_id).await?
+        } else {
+            TenantKind::Org
+        };
+        match lock_tenant_for_deletion(transaction, tenant_id).await {
+            Ok(_) | Err(TenantError::NotFound) => {}
+            Err(error) => return Err(error.into()),
+        }
+        kind
+    };
+    check(write.transaction()).await?;
+    if let Some(caller) = caller {
+        write
+            .allow_tenant_deletion(caller, tenant_id)
+            .await?
+            .map_err(TenantError::from)?;
+    }
+    confirm(write.transaction()).await?;
+    if let Some(tenant) = stored_id(tenant_id) {
+        end_tenant_credentials(
+            &state.library,
+            write.transaction(),
+            (tenant, None),
+            CliTenantEnding::Erase,
+            AgentTenantEnding::Purge,
+        )
+        .await?;
+    }
+    Ok(delete_tenant(write, caller, tenant_id, kind, &state.erasure).await?)
 }
 
 pub(super) use super::agent_ending::end_connections as end_agent_sign_ins;
@@ -313,37 +468,113 @@ async fn retain_agents(
         .map_err(|error| DbErr::Custom(error.to_string()))
 }
 
-async fn prepare_org_deletion(
+async fn deletion_counts(
     state: &AuthState,
     transaction: &DatabaseTransaction,
-    caller: Option<&Caller>,
     tenant_id: &str,
-) -> Result<PreparedWrite<ErasureRecord>, TenantDeletionError> {
-    let kind = match stored_id(tenant_id) {
-        Some(_) => tenant_kind(transaction, tenant_id).await?,
-        None => TenantKind::Org,
-    };
-    match lorebay_core::lock_tenant_for_deletion(transaction, tenant_id).await {
-        Ok(_) | Err(TenantError::NotFound) => {}
-        Err(error) => return Err(error.into()),
-    }
-    if let Some(stored) = stored_id(tenant_id) {
-        end_tenant_credentials(
-            &state.library,
-            transaction,
-            (stored, None),
-            CliTenantEnding::Erase,
-            AgentTenantEnding::Purge,
+) -> Result<DeletionCounts, TenantDeletionError> {
+    let content = tenant_content_counts_in(transaction, tenant_id).await?;
+    let tenant = stored_id(tenant_id).ok_or(TenantError::NotFound)?;
+    let members = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_members(tenant)
+        .await?;
+    let people = members.iter().filter(|member| !member.deleting).count();
+    let agents = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .count_live_in_tenant(
+            tenant,
+            unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
         )
         .await?;
-    }
-    let outcome = state
-        .library
-        .run_write_in_transaction(transaction, async |write| {
-            delete_tenant(write, caller, tenant_id, kind, &state.erasure)
-                .await
-                .map_err(TenantDeletionError::from)
-        })
+    Ok(DeletionCounts {
+        spaces: content.spaces,
+        goals: content.goals,
+        tasks: content.tasks,
+        knowledge_entries: content.knowledge_entries,
+        files: content.files,
+        people: u64::try_from(people).map_err(anyhow::Error::from)?,
+        agents,
+    })
+}
+
+async fn lock_deleting_caller(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<(), TenantDeletionError> {
+    let account = caller
+        .account_id
+        .as_deref()
+        .and_then(stored_id)
+        .ok_or(TenantError::NotFound)?;
+    AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_key_share(account)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    let tenant = lock_tenant_for_deletion(transaction, &caller.tenant_id).await?;
+    require_live_tenant(transaction, &tenant.id).await?;
+    let id = stored_id(&tenant.id).ok_or(TenantError::NotFound)?;
+    AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_share(account, id)
         .await?;
-    Ok(PreparedWrite::from(outcome))
+    let held = held_caller(transaction, caller).await?;
+    require_org(transaction, &tenant.id, tenant.name).await?;
+    if held.org_role != caller.org_role {
+        state
+            .library
+            .allow_write_caller_policy(transaction, &held, WriteOperation::DeleteTenant)
+            .await?
+            .map_err(TenantError::from)?;
+    }
+    Ok(())
+}
+
+async fn held_caller(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<Caller, TenantDeletionError> {
+    let account = caller
+        .account_id
+        .as_deref()
+        .and_then(stored_id)
+        .ok_or(TenantError::NotFound)?;
+    refuse_deleted_account(transaction, account)
+        .await
+        .map_err(deletion_access_error)?;
+    let (_, org_role) =
+        linked_caller_person(transaction, account, &caller.tenant_id, caller.tenant_kind)
+            .await
+            .map_err(deletion_access_error)?
+            .filter(|(person, _)| person.id == caller.person_id)
+            .ok_or(TenantError::NotFound)?;
+    Ok(Caller {
+        org_role,
+        ..caller.clone()
+    })
+}
+
+fn deletion_access_error(error: AccessError) -> TenantDeletionError {
+    match error {
+        AccessError::AccountDeleted => TenantError::Caller(CallerError::AccountDeleted).into(),
+        AccessError::Tenant(error) => error.into(),
+        other => TenantDeletionError::Unavailable(other.into()),
+    }
+}
+
+async fn require_org(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    name: String,
+) -> Result<(), TenantDeletionError> {
+    if tenant_kind(transaction, tenant_id).await? == TenantKind::Personal {
+        return Err(TenantError::PersonalNamespaceDeletion { name }.into());
+    }
+    Ok(())
 }

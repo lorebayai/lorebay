@@ -94,7 +94,7 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
     }
 
     pub async fn active_members(&self, tenant: Uuid) -> Result<Vec<OrgMemberRow>, DbErr> {
-        let query = active_people_select(tenant)
+        let query = active_members_select(tenant)
             .columns([
                 (account::Entity, account::Column::Email),
                 (account::Entity, account::Column::EmailVerifiedAt),
@@ -102,24 +102,6 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
             .expr_as(
                 Expr::col((account_change::Entity, account_change::Column::Id)).is_not_null(),
                 Alias::new("deleting"),
-            )
-            .inner_join(
-                account::Entity,
-                Expr::col((account::Entity, account::Column::Id))
-                    .equals((Entity, Column::AccountId)),
-            )
-            .join(
-                JoinType::LeftJoin,
-                account_change::Entity,
-                Cond::all()
-                    .add(
-                        Expr::col((account_change::Entity, account_change::Column::AccountId))
-                            .equals((Entity, Column::AccountId)),
-                    )
-                    .add(
-                        Expr::col((account_change::Entity, account_change::Column::Kind))
-                            .eq(AccountChangeKind::Deletion.to_value()),
-                    ),
             )
             .to_owned();
         OrgMemberRow::find_by_statement(self.connection.get_database_backend().build(&query))
@@ -305,12 +287,43 @@ pub(crate) fn tenant_roles_select(tenant_id: Uuid) -> SelectStatement {
         .to_owned()
 }
 
+pub(crate) fn live_member_ids(tenant: Uuid) -> SelectStatement {
+    active_members_select(tenant)
+        .clear_selects()
+        .clear_order_by()
+        .column((Entity, Column::PersonId))
+        .and_where(Expr::col((account_change::Entity, account_change::Column::Id)).is_null())
+        .to_owned()
+}
+
 #[derive(DeriveIden)]
 enum SpacePerson {
     Id,
     RemovedAt,
     Table,
     TenantId,
+}
+
+fn active_members_select(tenant: Uuid) -> SelectStatement {
+    active_people_select(tenant)
+        .inner_join(
+            account::Entity,
+            Expr::col((account::Entity, account::Column::Id)).equals((Entity, Column::AccountId)),
+        )
+        .join(
+            JoinType::LeftJoin,
+            account_change::Entity,
+            Cond::all()
+                .add(
+                    Expr::col((account_change::Entity, account_change::Column::AccountId))
+                        .equals((Entity, Column::AccountId)),
+                )
+                .add(
+                    Expr::col((account_change::Entity, account_change::Column::Kind))
+                        .eq(AccountChangeKind::Deletion.to_value()),
+                ),
+        )
+        .to_owned()
 }
 
 fn active_people_select(tenant: Uuid) -> SelectStatement {

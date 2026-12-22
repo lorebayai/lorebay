@@ -28,6 +28,8 @@ use utoipa::openapi::OpenApi as Document;
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
+use super::org_deletion;
+
 pub use fixtures::FakeHostedStore;
 
 pub fn openapi() -> Document {
@@ -44,6 +46,7 @@ pub fn ref_routes(store: Arc<FakeHostedStore>) -> HostRoute {
                 .route("/orgs", post(create))
                 .route("/orgs/{org}/people", post(add))
                 .route("/namespaces/{namespace}/facts", get(facts))
+                .merge(org_deletion::routes())
                 .route("/vendor-keys", post(vendor_key).layer(idempotency_layer()))
                 .layer(Extension(store)),
         )
@@ -146,7 +149,14 @@ impl From<AccountPerson> for PersonFact {
 }
 
 #[derive(OpenApi)]
-#[openapi(paths(create, add, facts, vendor_key))]
+#[openapi(paths(
+    create,
+    add,
+    facts,
+    org_deletion::delete_org,
+    org_deletion::deletion_preview,
+    vendor_key
+))]
 struct HostDocument;
 
 #[utoipa::path(post, path = "/v1/ref/orgs", operation_id = "create_org", request_body = OrgBody, responses(
@@ -385,15 +395,7 @@ async fn vendor_key(
     Json(body): Json<VendorKeyBody>,
 ) -> Result<Json<VendorKeyResponse>, AuthProblem> {
     let caller = FreshCaller::try_from(&caller)?;
-    let key = key.ok_or_else(|| {
-        validation_failed(vec![
-            InvalidField::builder()
-                .field("Idempotency-Key")
-                .code("required")
-                .detail("Send an Idempotency-Key to do this.")
-                .build(),
-        ])
-    })?;
+    let key = require_idempotency_key(key)?;
     if !(1..=100).contains(&body.label.chars().count()) {
         return Err(validation_failed(vec![
             InvalidField::builder()
@@ -441,7 +443,22 @@ async fn vendor_key(
     }))
 }
 
-fn problem(status: u16, code: &'static str, detail: impl Into<String>) -> AuthProblem {
+pub(super) fn require_idempotency_key(
+    key: Option<IdempotencyKey>,
+) -> Result<IdempotencyKey, AuthProblem> {
+    key.ok_or_else(|| {
+        validation_failed(vec![
+            InvalidField::builder()
+                .field("Idempotency-Key")
+                .code("required")
+                .detail("Send an Idempotency-Key to do this.")
+                .build(),
+        ])
+        .into()
+    })
+}
+
+pub(super) fn problem(status: u16, code: &'static str, detail: impl Into<String>) -> AuthProblem {
     with_code(
         ErrorCode {
             code,
@@ -457,7 +474,7 @@ fn with_code(code: ErrorCode, detail: impl Into<String>) -> AuthProblem {
     Problem::builder().code(code).detail(detail).build().into()
 }
 
-fn invalid(error: impl ToString) -> AuthProblem {
+pub(super) fn invalid(error: impl ToString) -> AuthProblem {
     with_code(VALIDATION_FAILED, error.to_string())
 }
 

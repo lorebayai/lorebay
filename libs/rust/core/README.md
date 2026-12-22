@@ -32,7 +32,7 @@ kind and optional creator IDs. `CreateTenant` carries the account subject
 and records the account and kind. Server writes may omit the caller.
 Host-only `delete_tenant` takes an `ErasureRegistry` as its entry's sole
 operation, erases the tenant's root scope key and re-erases deleted tenants;
-`delete_personal_namespace` also frees its slugs for account deletion. Tenant
+`delete_personal_namespace` also frees its slugs. `tenant_content_counts_in` reads a live tenant's content totals. Tenant
 slugs use the shared reserved list and resolve only while current. Org renames
 release prior slugs at commit; Personal renames reserve prior usernames without
 resolution until Auth finishes profile propagation. Hosts pass the actual

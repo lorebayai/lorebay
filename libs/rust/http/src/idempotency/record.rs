@@ -57,6 +57,14 @@ pub enum IdempotencyCaller {
     SignIn(Uuid),
 }
 
+/// A key in one verified principal's key space.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RunKey {
+    pub caller: IdempotencyCaller,
+    pub key: IdempotencyKey,
+}
+
 /// The route a write matched and the IDs its arguments resolved to.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -242,6 +250,48 @@ pub async fn find_outcome(
         .await?
         .map(|first| replayed_outcome(first, &run))
         .transpose()
+}
+
+/// Finds a receipt for an unresolved address and checks the request with the stored tenant ID.
+/// Leaves the key unclaimed and the receipt unchanged.
+pub async fn find_unresolved_outcome(
+    connection: &impl ConnectionTrait,
+    holder: RunKey,
+    call: &RouteCall,
+    request: &impl Serialize,
+    received_at: SystemTime,
+) -> Result<Option<(Uuid, RecordedOutcome)>, IdempotencyError> {
+    let Some(first) = Entity::find()
+        .filter(run_key(holder.caller, holder.key))
+        .one(connection)
+        .await?
+    else {
+        return Ok(None);
+    };
+    check_lifetime(&first, utc_time(received_at)?.fixed_offset())?;
+    let tenant = first.tenant_id.ok_or(IdempotencyError::KeyReused)?;
+    check_identity(
+        &first,
+        Some(tenant),
+        &Mode::Single.to_value(),
+        &call.method,
+        &call.route,
+    )?;
+    let resolved = RouteCall {
+        tenant_id: Some(tenant),
+        ..call.clone()
+    };
+    let digest =
+        RequestDigest::of(&resolved, request).map_err(|error| DbErr::Json(error.to_string()))?;
+    if first.object_ids != ids_json(&resolved.object_ids)?
+        || first.request_hash != digest.as_bytes()
+    {
+        return Err(IdempotencyError::KeyReused);
+    }
+    Ok(Some((
+        tenant,
+        recorded_outcome(first.status, first.result_ids, first.erasure_entry_id)?,
+    )))
 }
 
 const LOCK_TIMEOUT: &str = "lock_timeout";

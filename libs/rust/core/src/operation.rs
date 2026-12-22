@@ -879,6 +879,7 @@ impl LibraryState {
             caller: None,
             caller_policy_asked: None,
             person_removal_allowed: None,
+            tenant_deletion_allowed: None,
             task_operation: None,
             current_operation: None,
             planned_space: None,
@@ -1352,6 +1353,7 @@ pub struct Write<'a> {
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
     person_removal_allowed: Option<(Caller, String)>,
+    tenant_deletion_allowed: Option<(Caller, String)>,
     task_operation: Option<WriteOperation>,
     current_operation: Option<WriteOperation>,
     planned_space: Option<Option<Uuid>>,
@@ -1662,7 +1664,7 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Result<(), CallerError>> {
         let person_add = person_add_origin(operation, subject);
         let asked = self.caller_policy_asked.take();
-        let removal_allowed = self.take_person_removal_approval(caller, operation, target, subject);
+        let preapproved = self.take_write_approval(caller, operation, target, subject);
         self.begin(Some(caller))?;
         self.task_operation = Some(operation);
         self.current_operation = Some(operation);
@@ -1701,7 +1703,7 @@ impl<'a> Write<'a> {
                 | WriteOperation::ChangeSpace
                 | WriteOperation::CreateSpace
                 | WriteOperation::RestoreSpace
-        ) || removal_allowed;
+        ) || preapproved;
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
@@ -1915,6 +1917,18 @@ impl<'a> Write<'a> {
             .await
     }
 
+    fn take_write_approval(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        target: CallTarget<'_>,
+        subject: Option<WriteSubject<'_>>,
+    ) -> bool {
+        let removal = self.take_person_removal_approval(caller, operation, target, subject);
+        let deletion = self.take_tenant_deletion_approval(caller, operation, target, subject);
+        removal || deletion
+    }
+
     fn take_person_removal_approval(
         &mut self,
         caller: &Caller,
@@ -1963,6 +1977,58 @@ impl<'a> Write<'a> {
             .await?;
         if allowed.is_ok() {
             self.person_removal_allowed = Some((caller.clone(), id.to_owned()));
+        }
+        Ok(allowed)
+    }
+
+    fn take_tenant_deletion_approval(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        target: CallTarget<'_>,
+        subject: Option<WriteSubject<'_>>,
+    ) -> bool {
+        let approval = self.tenant_deletion_allowed.take();
+        let tenant = match subject {
+            Some(WriteSubject::Tenant(tenant)) => Some(tenant),
+            Some(
+                WriteSubject::Account(_)
+                | WriteSubject::AddPerson(_)
+                | WriteSubject::Person(_)
+                | WriteSubject::PersonChange { .. }
+                | WriteSubject::SpaceRoleCap { .. }
+                | WriteSubject::SpaceVisibility(_),
+            )
+            | None => None,
+        };
+        operation == WriteOperation::DeleteTenant
+            && target == CallTarget::None
+            && approval.is_some_and(|(who, id)| who == *caller && tenant == Some(id.as_str()))
+    }
+
+    /// Checks tenant deletion Entitlements before credential changes, with caller policy already allowed.
+    pub async fn allow_tenant_deletion(
+        &mut self,
+        caller: &Caller,
+        tenant_id: &str,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        anyhow::ensure!(
+            self.tenant_deletion_allowed.is_none()
+                && self.caller_policy_asked.as_ref().is_some_and(|asked| {
+                    asked.caller == *caller && asked.operation == WriteOperation::DeleteTenant
+                }),
+            "Tenant deletion must be authorized once after the caller policy"
+        );
+        let allowed = self
+            .allow_write(
+                caller,
+                WriteOperation::DeleteTenant,
+                None,
+                Some(WriteSubject::Tenant(tenant_id)),
+            )
+            .await?;
+        if allowed.is_ok() {
+            self.tenant_deletion_allowed = Some((caller.clone(), tenant_id.to_owned()));
         }
         Ok(allowed)
     }
@@ -2026,6 +2092,7 @@ impl<'a> Write<'a> {
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         self.caller_policy_asked = None;
         self.person_removal_allowed = None;
+        self.tenant_deletion_allowed = None;
         self.deferred_agent_write_limit = None;
         self.unchanged_person = None;
         self.join_new_agent = false;
