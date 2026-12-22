@@ -79,6 +79,13 @@ impl Server {
     }
 
     pub async fn executable_with_umask(umask: Option<u32>) -> Self {
+        Self::executable_configured(umask, |_| {}).await
+    }
+
+    pub async fn executable_configured(
+        umask: Option<u32>,
+        configure: impl FnOnce(&mut Value),
+    ) -> Self {
         let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
         let users = directory.path().join("users.json");
         write_users(
@@ -88,21 +95,18 @@ impl Server {
         .await;
         let public_url = directory.public_url();
         let config = directory.path().join("server.json");
-        fs::write(
-            &config,
-            serde_json::to_vec(&json!({
-                "listen_address":"127.0.0.1:0", "bases":{"web":public_url},
-                "internal_listen_address":"127.0.0.1:0",
-                "render_listen_address":"127.0.0.1:0",
-                "users_file":users, "data_directory":directory.path().join("data"),
-                "server_admins": [{"name": TEST_USERNAME, "username": TEST_USERNAME}],
-                "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
-                "org": {"name":"Team", "slug":"team"},
-                "identity": {"hash_key": Server::TEST_HASH_KEY}
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+        let mut settings = json!({
+            "listen_address":"127.0.0.1:0", "bases":{"web":public_url},
+            "internal_listen_address":"127.0.0.1:0",
+            "render_listen_address":"127.0.0.1:0",
+            "users_file":users, "data_directory":directory.path().join("data"),
+            "server_admins": [{"name": TEST_USERNAME, "username": TEST_USERNAME}],
+            "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
+            "org": {"name":"Team", "slug":"team"},
+            "identity": {"hash_key": Server::TEST_HASH_KEY}
+        });
+        configure(&mut settings);
+        fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
         let (task, listener_addresses) =
             ServerTask::executable(&config, directory.listener(), umask, None).await;
         let address = directory.address();
@@ -529,6 +533,14 @@ pub async fn request(
             Some(tokens["access_token"].as_str().unwrap()),
         )
         .await
+}
+
+pub async fn two_people_with_personal_spaces() -> Server {
+    Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| config["release"]["personal_spaces"] = json!(true),
+    )
+    .await
 }
 
 pub async fn two_people() -> Server {

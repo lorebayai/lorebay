@@ -1,5 +1,5 @@
 use axum::extract::FromRequestParts;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::fs;
@@ -35,10 +35,11 @@ use lorebay_auth::{
 use lorebay_core::{
     Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
     DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason, LibraryInterfaces,
-    LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, Person, PersonalContextAccess,
-    PersonalContextJournal, RecordRef, Refs, RequestKinds, Tenant, TenantDetails, TenantKind,
-    TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
-    people_in_tenant, personal_context_purge_function, resolve_tenant_slug, tenants_by_id,
+    LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, PERSONAL_SPACES_SURFACE,
+    Person, PersonalContextAccess, PersonalContextJournal, RecordRef, Refs, RequestKinds,
+    SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
+    WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant,
+    personal_context_purge_function, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -55,7 +56,7 @@ use lorebay_storage::{
     Upload, default_blob_store, journal_entry, purge_functions,
 };
 use lorebay_testkit::database::{postgres, sqlite};
-use lorebay_types::{Bases, Clock, HashKey, Parts, Secret};
+use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Secret};
 use sea_orm::sea_query::{
     Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
 };
@@ -649,6 +650,16 @@ impl AuthHarness {
             state,
             LibraryOverrides {
                 policy: Some(policy),
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn with_personal_spaces(&self, state: &AuthState) -> Result<AuthState> {
+        self.with_overrides(
+            state,
+            LibraryOverrides {
+                personal_spaces: true,
                 ..Default::default()
             },
         )
@@ -2172,6 +2183,7 @@ struct LibraryOverrides {
     caller: Option<Arc<dyn CallerResolver>>,
     request_kinds: Option<RequestKinds>,
     personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
+    personal_spaces: bool,
 }
 
 impl Debug for LibraryOverrides {
@@ -2230,6 +2242,7 @@ fn build_library_state_with(
         caller,
         request_kinds,
         personal_context_erasure,
+        personal_spaces,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -2255,18 +2268,20 @@ fn build_library_state_with(
     if let Some(policy) = policy {
         interfaces.caller_policy = policy;
     }
-    LibraryState::new(
-        LibrarySettings::builder()
-            .web_base("http://localhost")
-            .public_url("http://127.0.0.1:8080")
-            .mcp_path("/mcp")
-            .server_name("test")
-            .server_version("0")
-            .authorization_server("http://127.0.0.1:8080/api")
-            .request_kinds(request_kinds.unwrap_or_default())
-            .build(),
-        interfaces,
-    )
+    let mut settings = LibrarySettings::builder()
+        .web_base("http://localhost")
+        .public_url("http://127.0.0.1:8080")
+        .mcp_path("/mcp")
+        .server_name("test")
+        .server_version("0")
+        .authorization_server("http://127.0.0.1:8080/api")
+        .request_kinds(request_kinds.unwrap_or_default())
+        .build();
+    if personal_spaces {
+        let surfaces = HashSet::from([PERSONAL_SPACES_SURFACE, SHORT_LINKS_SURFACE]);
+        settings.released = Released::builder().surfaces(surfaces).build();
+    }
+    LibraryState::new(settings, interfaces)
 }
 
 struct AuthPersonalContextJournal {

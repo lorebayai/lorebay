@@ -26,12 +26,13 @@ use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 use utoipa::openapi::OpenApi;
 
+use crate::audit_events::support::personal_namespace_slug;
 use crate::auth_boundary::{
     SESSION_DEVICE, mounted_body, mounted_request, mounted_request_at, with_auth,
 };
 use crate::helpers::{
-    Fixture, TEST_HASH_KEY, network_cli_credentials, sign_in, sign_in_config, users_file_builder,
-    write_users_file,
+    Fixture, TEST_HASH_KEY, browser_session, json_call, network_cli_credentials, sign_in,
+    sign_in_config, users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, serve};
 use crate::sign_in_cleanup::{approve_code, exchange_code, register_client, sign_in_session};
@@ -1175,6 +1176,50 @@ async fn assert_unsupported(response: Response, feature: &str) {
             "detail": format!("This Lorebay server doesn't support {}.", feature.replace('_', "-")),
         })
     );
+}
+
+#[tokio::test]
+async fn create_space_refuses_personal_namespace_when_personal_spaces_is_off() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "release-users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    for released in [false, true] {
+        if released {
+            let surface = "personal_spaces".to_owned();
+            fixture.config.release.insert(surface, true);
+        }
+        let builder = users_file_builder(fixture.config.clone());
+        let (serving, (_, internal, _)) = serve(builder).await;
+        assert_personal_space_creation(internal, released).await;
+        serving.abort();
+        let _ = serving.await;
+    }
+    fixture.close().await;
+}
+
+async fn assert_personal_space_creation(internal: SocketAddr, released: bool) {
+    let alice = browser_session(internal, "alice").await;
+    let namespace = personal_namespace_slug(internal, &alice).await;
+    let spaces = format!("/v1/namespaces/{namespace}/spaces");
+    let mine = json!({"name": "Mine"});
+    if released {
+        json_call(internal, ("POST", &spaces), &alice, mine, 201).await;
+    } else {
+        let open = json!({"name": "Mine", "visibility": "open"});
+        for body in [mine, open] {
+            let answer = json_call(internal, ("POST", &spaces), &alice, body, 501).await;
+            assert_eq!(answer["code"], "server.feature_unsupported", "{answer}");
+            let detail = "This Lorebay server doesn't support personal-spaces.";
+            assert_eq!(answer["detail"], detail, "{answer}");
+        }
+    }
+    let listed = json_call(internal, ("GET", &spaces), &alice, Value::Null, 200).await;
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), usize::from(released), "{listed}");
+    let team = ("POST", "/v1/namespaces/team/spaces");
+    let name = json!({"name": format!("Team {released}")});
+    json_call(internal, team, &alice, name, 201).await;
 }
 
 #[tokio::test]

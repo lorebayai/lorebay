@@ -83,6 +83,7 @@ impl Harness {
         let state = fixture.state_with(Gates {
             caller: Some(resolver.clone()),
             personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
+            personal_spaces: true,
             rate_limits,
             records: Some(records.clone()),
             ..Gates::default()

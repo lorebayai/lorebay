@@ -14,6 +14,7 @@ use crate::helpers::{
     assert_problem, create_password_session_ok, create_space, decode_claims, join_agent_in_space,
     join_authorized_agent, list, list_page, mcp_call, mcp_path, namespace_path,
     namespace_space_path, oauth, password_session, request, request_body, two_people,
+    two_people_with_personal_spaces,
 };
 
 use crate::helpers::{authorize_for_client, login};
@@ -944,7 +945,7 @@ async fn successful_tokens(response: Response) -> Value {
 
 #[tokio::test]
 async fn agent_token_binds_resource_tenant() {
-    let server = two_people().await;
+    let server = two_people_with_personal_spaces().await;
     let alice = server.tokens().await;
     let org = read_namespace(&server, &alice, "team").await;
     let org_id = org["id"].as_str().unwrap().to_owned();
@@ -1712,7 +1713,7 @@ async fn assert_429_too_many_connects(response: Response, expected_phrase: &str)
 
 #[tokio::test]
 async fn authorize_without_resource_lets_the_person_pick() {
-    let server = two_people().await;
+    let server = two_people_with_personal_spaces().await;
     let alice = create_password_session_ok(&server, DEVICE_A).await;
     let client = server.register_client("Picker client").await;
     let mut input = authorization_request(&client, TOKEN_REDIRECT_URI, &server);

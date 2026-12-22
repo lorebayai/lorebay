@@ -127,10 +127,15 @@ async fn assert_tree_refusals(server: &Server, alice: &Value) {
 
 #[tokio::test]
 async fn knowledge_identification_keeps_foreign_namespace_entries_unreachable() {
-    use crate::helpers::{DEVICE_A, authorize_for, call_error, create_password_session_ok};
+    use crate::helpers::{
+        DEVICE_A, authorize_for, call_error, create_password_session_ok, create_space,
+    };
     use crate::tasks::helpers::create as create_task;
 
-    let (server, alice) = setup().await;
+    let release = |config: &mut Value| config["release"]["personal_spaces"] = json!(true);
+    let server = Server::executable_configured(None, release).await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let entries = namespace_entries(&server, &browser).await;
     let foreign = entries[1]["id"].as_str().unwrap();
