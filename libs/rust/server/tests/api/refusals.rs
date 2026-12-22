@@ -819,3 +819,27 @@ async fn bad_unsubscribe_key_starts_server_and_disables_unsubscribe() {
     assert_eq!(body["code"], "notifications.unsubscribe_token_invalid");
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn invalid_preview_grant_key_fails_startup_with_its_key() {
+    let fixture = Fixture::new().await;
+    let secret = "not-a-valid-grant-key-secret";
+    for key in ["grant_key", "grant_key_previous"] {
+        let mut config: ServerConfig =
+            serde_json::from_value(json!({"previews": {key: secret}})).unwrap();
+        config.identity.hash_key = fixture.config.identity.hash_key.clone();
+        config.database_url = fixture.config.database_url.clone();
+        config.data_directory = fixture.directory.path().join("refused");
+        let error = Server::builder(config).build().await.unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<SectionsError>(),
+                Some(SectionsError::Invalid { key: actual, .. }) if actual == &format!("previews.{key}")
+            ),
+            "{key}: {error}"
+        );
+        assert!(!error.to_string().contains(secret));
+        assert!(!fixture.directory.path().join("refused").exists());
+    }
+    fixture.close().await;
+}

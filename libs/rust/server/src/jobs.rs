@@ -73,7 +73,7 @@ fn oss_retention_rules(config: &ServerConfig) -> Vec<RetentionRule> {
         lorebay_notifications::retention_rules(&config.notifications),
         lorebay_audit::retention_rules(),
         lorebay_storage::retention_rules(&config.storage),
-        previews::retention_rules(&config.previews),
+        previews::retention_rules(),
     ]
     .concat()
 }

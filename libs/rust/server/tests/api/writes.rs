@@ -16,8 +16,8 @@ use futures_util::{FutureExt, StreamExt, stream};
 use lorebay_core::{
     Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver, FileStreams,
     HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, LibraryState, OrgRole,
-    PersonError, Refusal, RefusalKind, RequestForm, RouteAsk, TenantKind, Write, WriteOperation,
-    tenants_without_creator,
+    PersonError, PreviewError, Refusal, RefusalKind, RequestForm, RouteAsk, TenantKind, Write,
+    WriteOperation, tenants_without_creator,
 };
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_http::{ProblemSettings, apply_problems};
@@ -25,7 +25,9 @@ use lorebay_problem::ExitCodes;
 use lorebay_server::Server;
 use lorebay_storage::{LocalKeyFile, Root, ScopeKeys, default_blob_store};
 use lorebay_types::{Bases, Parts, Released, SystemClock};
-use lorebay_web_api::{UploadSlots, WebApiState, routes as web_api_routes};
+use lorebay_web_api::{
+    GrantRequest, IssueItem, RenewItem, UploadSlots, WebApiState, routes as web_api_routes,
+};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{
     ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
@@ -1605,6 +1607,30 @@ impl WebApiState for TestWebApiState {
 
     fn upload_slots(&self) -> &UploadSlots {
         &self.upload_slots
+    }
+
+    fn issue_preview_grants<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _namespace: &'a str,
+        _items: &'a [GrantRequest],
+    ) -> BoxFuture<'a, Result<Vec<IssueItem>, PreviewError>> {
+        Box::pin(ready(Err(anyhow::anyhow!(
+            "preview grants unused in writes test"
+        )
+        .into())))
+    }
+
+    fn renew_preview_grants<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _namespace: &'a str,
+        _tokens: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<RenewItem>, PreviewError>> {
+        Box::pin(ready(Err(anyhow::anyhow!(
+            "preview grants unused in writes test"
+        )
+        .into())))
     }
 }
 

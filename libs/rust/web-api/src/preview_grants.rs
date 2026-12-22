@@ -1,0 +1,348 @@
+use std::fmt;
+
+use axum::extract::State;
+use axum::routing::post;
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use lorebay_core::{FilePreview, require_preview_browser};
+use lorebay_http::ApiTime;
+use lorebay_problem::ProblemDocument;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+
+use crate::extract::{ApiJson, ApiPath};
+use crate::previews::{PreviewResponse, refusal};
+use crate::problems::ApiProblem;
+use crate::{ApiCaller, WebApiState};
+
+/// Supported preview grant purposes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GrantPurpose {
+    Frame,
+    Media,
+    Rendition,
+    Tab,
+}
+
+impl GrantPurpose {
+    /// Parses a wire purpose name.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "frame" => Some(Self::Frame),
+            "media" => Some(Self::Media),
+            "rendition" => Some(Self::Rendition),
+            "tab" => Some(Self::Tab),
+            _ => None,
+        }
+    }
+
+    /// Returns the wire name for this purpose.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Frame => "frame",
+            Self::Media => "media",
+            Self::Rendition => "rendition",
+            Self::Tab => "tab",
+        }
+    }
+}
+
+/// Per-item refusal reason returned when issuing a preview grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GrantRefusal {
+    NotFound,
+    PurposeNotOffered,
+}
+
+/// One requested item in a preview grant issue call.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GrantRequest {
+    pub version_id: String,
+    pub purpose: GrantPurpose,
+}
+
+/// A newly issued preview grant with its initial preview state.
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct IssuedGrant {
+    pub token: String,
+    pub address: String,
+    pub expires_at: DateTime<Utc>,
+    pub preview: FilePreview,
+}
+
+impl fmt::Debug for IssuedGrant {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("IssuedGrant")
+            .field("token", &"[redacted]")
+            .field("address", &"[redacted]")
+            .field("expires_at", &self.expires_at)
+            .field("preview", &self.preview)
+            .finish()
+    }
+}
+
+/// Result slot for one requested grant issue.
+#[derive(Clone, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "grant issue slots sit in a short-lived Vec of at most 100 items"
+)]
+pub enum IssueItem {
+    Grant(IssuedGrant),
+    Refused(GrantRefusal),
+}
+
+/// Result slot for one requested grant renewal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RenewItem {
+    Refused,
+    Renewed(DateTime<Utc>),
+}
+
+const MAX_GRANT_ITEMS: usize = 100;
+const NOT_FOUND_DETAIL: &str = "It doesn't exist or you don't have access.";
+const PURPOSE_NOT_OFFERED_CODE: &str = "previews.purpose_not_offered";
+const PURPOSE_NOT_OFFERED_DETAIL: &str = "This file has no preview of that kind.";
+const GRANT_REFUSED_CODE: &str = "previews.grant_refused";
+const GRANT_REFUSED_DETAIL: &str = "This preview has ended. Open the file again in Lorebay.";
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct IssueBody {
+    items: Vec<IssueRequestItem>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct IssueRequestItem {
+    version_id: String,
+    purpose: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct RenewBody {
+    tokens: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub(crate) struct IssueGrantsResponse {
+    items: Vec<IssueGrantItemResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct IssueGrantItemResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grant: Option<IssuedGrantResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refusal: Option<GrantRefusalResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct IssuedGrantResponse {
+    token: String,
+    address: String,
+    expires_at: ApiTime,
+    preview: PreviewResponse,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct GrantRefusalResponse {
+    code: &'static str,
+    detail: &'static str,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub(crate) struct RenewGrantsResponse {
+    items: Vec<RenewGrantItemResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct RenewGrantItemResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<ApiTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refusal: Option<GrantRefusalResponse>,
+}
+
+#[utoipa::path(
+    post, path = "/v1/namespaces/{namespace}/preview-grants", operation_id = "issue_preview_grants",
+    extensions(("x-internal" = json!(true))),
+    params(("namespace" = String, Path)),
+    request_body = IssueBody,
+    responses(
+        (status = 200, body = IssueGrantsResponse),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "Caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only or caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn issue<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
+    ApiPath(namespace): ApiPath<String>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<Json<IssueGrantsResponse>, ApiProblem> {
+    require_preview_browser(state.library(), &caller).map_err(refusal)?;
+    let requests = parse_issue_body(body)?;
+    let items = state
+        .issue_preview_grants(&caller, &namespace, &requests)
+        .await
+        .map_err(refusal)?;
+    Ok(Json(IssueGrantsResponse {
+        items: items.into_iter().map(render_issue_item).collect(),
+    }))
+}
+
+#[utoipa::path(
+    post, path = "/v1/namespaces/{namespace}/preview-grants/renewals", operation_id = "renew_preview_grants",
+    extensions(("x-internal" = json!(true))),
+    params(("namespace" = String, Path)),
+    request_body = RenewBody,
+    responses(
+        (status = 200, body = RenewGrantsResponse),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "Caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only or caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn renew<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
+    ApiPath(namespace): ApiPath<String>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<Json<RenewGrantsResponse>, ApiProblem> {
+    require_preview_browser(state.library(), &caller).map_err(refusal)?;
+    let body: RenewBody = serde_json::from_value(body).map_err(|_| {
+        ApiProblem::invalid(
+            "tokens",
+            "invalid",
+            "Send between 1 and 100 preview grant tokens.",
+        )
+    })?;
+    if body.tokens.is_empty() || body.tokens.len() > MAX_GRANT_ITEMS {
+        return Err(ApiProblem::invalid(
+            "tokens",
+            "invalid",
+            "Send between 1 and 100 preview grant tokens.",
+        ));
+    }
+    let items = state
+        .renew_preview_grants(&caller, &namespace, &body.tokens)
+        .await
+        .map_err(refusal)?;
+    Ok(Json(RenewGrantsResponse {
+        items: items.into_iter().map(render_renew_item).collect(),
+    }))
+}
+
+pub(crate) fn routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route("/namespaces/{namespace}/preview-grants", post(issue::<S>))
+        .route(
+            "/namespaces/{namespace}/preview-grants/renewals",
+            post(renew::<S>),
+        )
+}
+
+fn parse_issue_body(body: Value) -> Result<Vec<GrantRequest>, ApiProblem> {
+    let body: IssueBody = serde_json::from_value(body).map_err(|_| {
+        ApiProblem::invalid(
+            "items",
+            "invalid",
+            "Send between 1 and 100 preview grant requests.",
+        )
+    })?;
+    if body.items.is_empty() || body.items.len() > MAX_GRANT_ITEMS {
+        return Err(ApiProblem::invalid(
+            "items",
+            "invalid",
+            "Send between 1 and 100 preview grant requests.",
+        ));
+    }
+    let mut requests = Vec::with_capacity(body.items.len());
+    for item in body.items {
+        let Some(purpose) = GrantPurpose::parse(&item.purpose) else {
+            return Err(ApiProblem::invalid(
+                "items.purpose",
+                "invalid",
+                "Choose a supported preview grant purpose.",
+            ));
+        };
+        requests.push(GrantRequest {
+            version_id: item.version_id,
+            purpose,
+        });
+    }
+    if requests.len() > 1
+        && requests
+            .iter()
+            .any(|item| item.purpose == GrantPurpose::Tab)
+    {
+        return Err(ApiProblem::invalid(
+            "items",
+            "invalid",
+            "Request a tab preview grant on its own.",
+        ));
+    }
+    Ok(requests)
+}
+
+fn render_issue_item(item: IssueItem) -> IssueGrantItemResponse {
+    match item {
+        IssueItem::Grant(grant) => IssueGrantItemResponse {
+            grant: Some(IssuedGrantResponse {
+                token: grant.token,
+                address: grant.address,
+                expires_at: ApiTime(grant.expires_at),
+                preview: PreviewResponse::from(grant.preview),
+            }),
+            refusal: None,
+        },
+        IssueItem::Refused(GrantRefusal::NotFound) => IssueGrantItemResponse {
+            grant: None,
+            refusal: Some(GrantRefusalResponse {
+                code: "not_found.generic",
+                detail: NOT_FOUND_DETAIL,
+            }),
+        },
+        IssueItem::Refused(GrantRefusal::PurposeNotOffered) => IssueGrantItemResponse {
+            grant: None,
+            refusal: Some(GrantRefusalResponse {
+                code: PURPOSE_NOT_OFFERED_CODE,
+                detail: PURPOSE_NOT_OFFERED_DETAIL,
+            }),
+        },
+    }
+}
+
+fn render_renew_item(item: RenewItem) -> RenewGrantItemResponse {
+    match item {
+        RenewItem::Renewed(expires_at) => RenewGrantItemResponse {
+            expires_at: Some(ApiTime(expires_at)),
+            refusal: None,
+        },
+        RenewItem::Refused => RenewGrantItemResponse {
+            expires_at: None,
+            refusal: Some(GrantRefusalResponse {
+                code: GRANT_REFUSED_CODE,
+                detail: GRANT_REFUSED_DETAIL,
+            }),
+        },
+    }
+}

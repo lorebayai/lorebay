@@ -201,7 +201,7 @@ async fn preview_text_refuses_unready_absent_and_other_callers() {
     server.stop().await;
 }
 
-async fn inline(server: &Server, agent: &Value, task: &Value, name: &str) -> Value {
+pub(crate) async fn inline(server: &Server, agent: &Value, task: &Value, name: &str) -> Value {
     let bytes = if name == "empty.pdf" {
         include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf").as_slice()
     } else {
@@ -222,7 +222,12 @@ async fn store_inline(
     response.json().await.unwrap()
 }
 
-async fn preview(server: &Server, caller: &Value, file: &str, version: &str) -> Response {
+pub(crate) async fn preview(
+    server: &Server,
+    caller: &Value,
+    file: &str,
+    version: &str,
+) -> Response {
     internal_get(server, caller, &preview_path(file, version)).await
 }
 
@@ -264,7 +269,7 @@ async fn text_ready(server: &Server, browser: &Value, file: &str) -> Value {
     .unwrap()
 }
 
-async fn large_image(server: &Server, agent: &Value, task: &Value) -> Value {
+pub(crate) async fn large_image(server: &Server, agent: &Value, task: &Value) -> Value {
     let response = registration(
         server,
         agent,

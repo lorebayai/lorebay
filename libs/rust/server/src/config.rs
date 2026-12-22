@@ -7,7 +7,7 @@ use lorebay_config::{SectionSources, SectionsError, comma_list, load_sections};
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_jobs::{LeaseBackend, ProcessRole};
-use lorebay_types::{Bases, Secret};
+use lorebay_types::{Bases, HashKey, Secret};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -180,6 +180,7 @@ impl ServerConfig {
         self.timers.validate()?;
         self.validate_device()?;
         self.validate_registration()?;
+        self.validate_previews()?;
         self.web_process_origin()?;
         EnvFilter::try_new(&self.telemetry.log_filter)
             .map_err(|_| invalid("telemetry.log_filter", "invalid tracing filter"))?;
@@ -378,6 +379,26 @@ impl ServerConfig {
         ] {
             if value == 0 {
                 return Err(invalid(key, "must be positive"));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_previews(&self) -> Result<(), SectionsError> {
+        for (key, value) in [
+            ("previews.grant_key", &self.previews.grant_key),
+            (
+                "previews.grant_key_previous",
+                &self.previews.grant_key_previous,
+            ),
+        ] {
+            if let Some(secret) = value
+                && HashKey::from_hex(secret.expose()).is_err()
+            {
+                return Err(invalid(
+                    key,
+                    "a key of 64 lowercase hexadecimal characters is required",
+                ));
             }
         }
         Ok(())

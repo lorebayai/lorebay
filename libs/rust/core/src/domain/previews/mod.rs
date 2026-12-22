@@ -5,6 +5,7 @@ pub use lorebay_renderer::{CutUnit, LinesText, Mark, PreviewText};
 pub(crate) use purge::queue_rendition_bytes;
 pub use purge::{render_job_location_owners, render_job_purge_functions};
 pub use read::*;
+pub use versions::*;
 
 mod consumer;
 mod dispatch;
@@ -13,6 +14,7 @@ mod plain_text;
 mod purge;
 mod read;
 mod renditions;
+mod versions;
 
 const TEXT_PART: &str = "text";
 

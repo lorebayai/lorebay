@@ -261,6 +261,21 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         Ok(rows)
     }
 
+    pub async fn in_tenant(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let unique = super::unique_uuids(ids);
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn completed_for_task_item(
         &self,
         task_id: Uuid,

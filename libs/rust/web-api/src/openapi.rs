@@ -36,6 +36,8 @@ use crate::{
     goals::list,
     goals::list_namespace,
     goals::read,
+    crate::preview_grants::issue,
+    crate::preview_grants::renew,
     crate::previews::read,
     crate::previews::text,
     pins::list,

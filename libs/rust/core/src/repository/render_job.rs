@@ -39,6 +39,21 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
             .await
     }
 
+    pub async fn for_versions(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let unique = super::unique_uuids(ids);
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::VersionId.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     /// The next claimable job of a converted `(file kind, rendition kind)` pair, `still` first,
     /// locked past other claimers.
     pub async fn claim(

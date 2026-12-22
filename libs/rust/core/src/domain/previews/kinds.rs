@@ -123,6 +123,21 @@ pub(super) fn plan(name: &str, size: u64, renderer: &[PreviewKind]) -> Planned {
     }
 }
 
+pub(super) fn takes_rendition(name: &str, renderer: &[PreviewKind]) -> bool {
+    let Some(kind) = file_kind(name) else {
+        return false;
+    };
+    renditions(kind, renderer).iter().any(|rendition| {
+        matches!(
+            rendition,
+            RenditionKind::Still
+                | RenditionKind::Display
+                | RenditionKind::Pages
+                | RenditionKind::Sprite
+        )
+    })
+}
+
 pub(crate) fn rendition_name(kind: RenditionKind) -> &'static str {
     match kind {
         RenditionKind::Display => "display",
