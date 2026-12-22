@@ -119,6 +119,7 @@ async fn prepare_end(
                 except: Some(input.current),
                 reason: SessionsEnd::SignedOutElsewhere,
                 call: Some(call),
+                cutoff: None,
             },
         )
         .await?;

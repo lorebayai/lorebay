@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use lorebay_core::WriteOperation;
+use lorebay_core::{WriteOperation, WriteOutcome};
 use sea_orm::{DatabaseTransaction, Set, SqlErr};
 use serde_json::{Map, json};
 use uuid::Uuid;
@@ -35,6 +35,20 @@ impl AccountInbound {
             "account email change",
         )
         .await
+    }
+
+    /// Sets the verified address in the Host's write. Finish the write with the returned records or roll back on error.
+    pub async fn change_account_email_in_write(
+        &self,
+        transaction: &DatabaseTransaction,
+        account: Uuid,
+        email: &str,
+        verified_at: DateTime<Utc>,
+    ) -> Result<WriteOutcome<()>, InboundError> {
+        let email = normalized_address(email).ok_or(InboundError::EmailUnavailable)?;
+        self.prepare_email_change(transaction, account, email, verified_at)
+            .await
+            .map(PreparedWrite::into_outcome)
     }
 
     async fn prepare_email_change(

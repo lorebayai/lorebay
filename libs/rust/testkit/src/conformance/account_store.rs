@@ -82,10 +82,14 @@ macro_rules! conformance_account_store {
             use super::{$driver, $make};
             use ::anyhow::{Context as _, Result};
             use ::axum::http::{Method, StatusCode};
+            use ::chrono::TimeDelta;
             use ::lorebay_auth::{AccountFeature, AccountFlow, FlowMode, SecondStep};
             use ::lorebay_auth::{
                 InboundError, LinkedEvent, NewSetupLink, OrgRole, OutsideAccount, SessionsEnd,
                 SignInEvent, SignUpMode, create_setup_link,
+            };
+            use ::lorebay_core::{
+                CliSignInEndReason, Event, Position, WriteOperation, read_events,
             };
             use ::lorebay_types::Secret;
             use ::serde_json::json;
@@ -489,6 +493,7 @@ macro_rules! __account_hosted_scenarios {
                 let driver = &Scenario { port };
                 let sessions = driver.credential_sessions().await?;
                 check_recovery_credentials(driver, sessions.browser.account).await?;
+                driver.set_seconds(driver.now().timestamp() + 1)?;
                 driver.take_events();
                 let ended = driver
                     .inbound()
@@ -496,6 +501,7 @@ macro_rules! __account_hosted_scenarios {
                         sessions.browser.account,
                         None,
                         SessionsEnd::PasswordRecovered,
+                        driver.now(),
                     )
                     .await?;
                 assert_eq!(
@@ -505,7 +511,10 @@ macro_rules! __account_hosted_scenarios {
                     )?]
                 );
                 let (kind, metadata, ends_cli) = session_end_event(&SessionsEnd::PasswordRecovered);
-                assert_eq!(ended.cli_sign_ins, u64::from(ends_cli));
+                assert_eq!(
+                    (ended.browsers, ended.cli_sign_ins, ended.tokens),
+                    (1, u64::from(ends_cli), 0)
+                );
                 driver.assert_ended(&sessions.browser.bearer).await?;
                 driver
                     .assert_cli_ended(&sessions.cli, ::lorebay_core::CliSignInEndReason::Recovered)
@@ -577,6 +586,126 @@ macro_rules! __account_hosted_scenarios {
             .await
         }
 
+        #[::tokio::test]
+        async fn delete_account_sessions_for_recovery_ends_credentials_before_event_start() -> Result<()> {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
+                let before = driver.credential_sessions().await?;
+                let account = before.browser.account;
+                driver.set_seconds(driver.now().timestamp() + 1)?;
+                let cutoff = driver.now() + TimeDelta::microseconds(1);
+                let at = driver.sign_in("alice").await?;
+                let (at_cli, _) = driver.credentials("alice").await?;
+                driver.set_seconds(cutoff.timestamp() + 1)?;
+                let after = driver.sign_in("alice").await?;
+                let inbound = driver.inbound();
+                let recover = |cutoff| {
+                    inbound.delete_account_sessions(account, None, SessionsEnd::PasswordRecovered, cutoff)
+                };
+                let ended = recover(cutoff).await?;
+                assert_eq!(json!(ended.sessions), json!([before.browser.summary["id"]]));
+                assert_eq!((ended.browsers, ended.cli_sign_ins, ended.tokens), (1, 1, 0));
+                driver.assert_ended(&before.browser.bearer).await?;
+                driver.assert_cli_ended(&before.cli, CliSignInEndReason::Recovered).await?;
+                for bearer in [&at.bearer, &at_cli, &after.bearer, &before.agent] {
+                    assert!(driver.verify(bearer).await?.is_some());
+                }
+
+                let ended = recover(cutoff + TimeDelta::milliseconds(1)).await?;
+                assert_eq!(json!(ended.sessions), json!([at.summary["id"]]));
+                assert_eq!((ended.browsers, ended.cli_sign_ins, ended.tokens), (1, 1, 0));
+                driver.assert_cli_ended(&at_cli, CliSignInEndReason::Recovered).await?;
+                assert!(driver.verify(&after.bearer).await?.is_some());
+                Ok(())
+            })
+            .await
+        }
+
+        #[::tokio::test]
+        async fn delete_account_sessions_repeat_returns_saved_counts() -> Result<()> {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
+                let idle = driver.sign_in("alice").await?;
+                let idle_after = TimeDelta::days(401);
+                driver.set_seconds((driver.now() + idle_after).timestamp())?;
+                let live = driver.sign_in("alice").await?;
+                driver.set_seconds(driver.now().timestamp() + 1)?;
+                let cutoff = driver.now();
+                let inbound = driver.inbound();
+                let end = || {
+                    inbound.delete_account_sessions(live.account, None, SessionsEnd::PasswordChanged, cutoff)
+                };
+                driver.take_records();
+                let first = end().await?;
+                let mut ids = [idle.summary["id"].clone(), live.summary["id"].clone()];
+                ids.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+                assert_eq!(json!(first.sessions), json!(ids));
+                assert_eq!((first.browsers, first.cli_sign_ins, first.tokens), (1, 0, 0));
+                let records = driver.take_records();
+                assert_eq!(records.iter().map(Vec::len).sum::<usize>(), 1);
+                assert_eq!(records[0][0].operation, WriteOperation::DeleteSession);
+
+                let new = driver.sign_in("alice").await?;
+                driver.take_events();
+                driver.take_records();
+                let repeat = end().await?;
+                assert_eq!(repeat.sessions, first.sessions);
+                assert_eq!((repeat.browsers, repeat.cli_sign_ins, repeat.tokens), (1, 0, 0));
+                assert!(driver.take_events().is_empty());
+                assert!(driver.take_records().iter().all(Vec::is_empty));
+                assert!(driver.verify(&new.bearer).await?.is_some());
+                Ok(())
+            })
+            .await
+        }
+
+        #[::tokio::test]
+        async fn inbound_outcome_rolls_back_with_host_write() -> Result<()> {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
+                let session = driver.sign_in("alice").await?;
+                let profile = driver.profile(&session.bearer).await?;
+                driver.set_seconds(driver.now().timestamp() + 1)?;
+                let cutoff = driver.now();
+                let state = driver.state();
+                let inbound = driver.inbound();
+                let account = session.account;
+                let kinds = ["account.password_changed", "account.email_changed"];
+                let matches = |event: &Event| {
+                    event.account_id == Some(account) && kinds.contains(&event.kind.as_str())
+                };
+                let db = state.database.connection();
+                let tx = state.database.begin_write().await?;
+                inbound
+                    .delete_account_sessions_in_write(&tx, account, None, SessionsEnd::PasswordChanged, cutoff)
+                    .await?;
+                inbound
+                    .change_account_email_in_write(&tx, account, "new@example.com", cutoff)
+                    .await?;
+                tx.rollback().await?;
+                assert_eq!(driver.profile(&session.bearer).await?, profile);
+                assert!(read_events(db, Position::START, 100).await?.iter().all(|event| !matches(event)));
+
+                let tx = state.database.begin_write().await?;
+                let ended = inbound
+                    .delete_account_sessions_in_write(&tx, account, None, SessionsEnd::PasswordChanged, cutoff)
+                    .await?;
+                let email = inbound
+                    .change_account_email_in_write(&tx, account, "new@example.com", cutoff)
+                    .await?;
+                assert_eq!(
+                    (ended.value.browsers, ended.value.cli_sign_ins, ended.value.tokens), (1, 0, 0)
+                );
+                assert_eq!(ended.records[0].operation, WriteOperation::DeleteSession);
+                let records = [ended.records, email.records].concat();
+                state.library.finish_write(tx, &records, ended.rate_limit_reservation).await?;
+                let events = driver.wait_for_events(2, matches).await?;
+                assert_eq!(events.iter().map(|event| event.kind.as_str()).collect::<Vec<_>>(), kinds);
+                Ok(())
+            })
+            .await
+        }
+
         async fn check_session_end(driver: &Scenario<'_>, reason: SessionsEnd) -> Result<()> {
             driver.set_seconds(driver.now().timestamp() + 1)?;
             let sessions = driver.credential_sessions().await?;
@@ -591,9 +720,10 @@ macro_rules! __account_hosted_scenarios {
             let except = matches!(reason, SessionsEnd::PasswordChanged).then_some(keep);
             let (kind, metadata, ends_cli) = session_end_event(&reason);
             driver.take_events();
+            driver.set_seconds(driver.now().timestamp() + 1)?;
             let ended = driver
                 .inbound()
-                .delete_account_sessions(sessions.browser.account, except, reason.clone())
+                .delete_account_sessions(sessions.browser.account, except, reason.clone(), driver.now())
                 .await?;
             let mut expected = Vec::new();
             for session in [&sessions.browser, &social, &passkey] {
@@ -615,16 +745,17 @@ macro_rules! __account_hosted_scenarios {
                 }
             }
             expected.sort();
-            let mut actual = ended.sessions;
-            actual.sort();
-            assert_eq!(actual, expected);
-            assert_eq!(ended.cli_sign_ins, u64::from(ends_cli));
+            assert_eq!(ended.sessions, expected);
+            assert_eq!(
+                (ended.browsers, ended.cli_sign_ins, ended.tokens),
+                (expected.len() as u64, u64::from(ends_cli), 0)
+            );
             let cli_reason = match &reason {
                 SessionsEnd::PasswordRecovered => {
-                    Some(::lorebay_core::CliSignInEndReason::Recovered)
+                    Some(CliSignInEndReason::Recovered)
                 }
                 SessionsEnd::SignedOutElsewhere => {
-                    Some(::lorebay_core::CliSignInEndReason::SignedOutElsewhere)
+                    Some(CliSignInEndReason::SignedOutElsewhere)
                 }
                 SessionsEnd::IdentityUnlinked { .. }
                 | SessionsEnd::PasskeyRemoved
@@ -647,16 +778,16 @@ macro_rules! __account_hosted_scenarios {
             match reason {
                 SessionsEnd::IdentityUnlinked { .. } => (
                     "account.identity_unlinked",
-                    json!({"provider": "social"}),
+                    json!({"provider": "social", "ended": ["browsers"]}),
                     false,
                 ),
-                SessionsEnd::PasskeyRemoved => ("account.passkey_removed", json!({}), false),
-                SessionsEnd::PasswordChanged => ("account.password_changed", json!({}), false),
+                SessionsEnd::PasskeyRemoved => ("account.passkey_removed", json!({"ended": ["browsers"]}), false),
+                SessionsEnd::PasswordChanged => ("account.password_changed", json!({"via": "settings", "ended": ["browsers"]}), false),
                 SessionsEnd::PasswordRecovered => {
-                    ("account.password_changed", json!({"via": "recovery"}), true)
+                    ("account.password_changed", json!({"via": "recovery", "ended": ["browsers", "cli_sign_ins"]}), true)
                 }
                 SessionsEnd::SignedOutElsewhere => {
-                    ("account.signed_out_elsewhere", json!({}), true)
+                    ("account.signed_out_elsewhere", json!({"ended": ["browsers", "cli_sign_ins"]}), true)
                 }
             }
         }
@@ -1342,9 +1473,10 @@ macro_rules! __identity_account_support {
             SignUpMode, create_setup_link, default_sign_up_policy,
         };
         use ::lorebay_core::{
-            CallerError, CliSignInEndReason, Position, RecordRef, Refs, Tenant, WriteOperation,
-            WriteScope,
+            CallerError, CliSignInEndReason, Event, Position, RecordRef, Refs, Tenant,
+            WriteOperation, WriteScope, read_events,
         };
+        use ::tokio::time::{interval, timeout};
     };
     (types) => {
         #[derive(Clone, Debug, TypedBuilder)]
@@ -1359,6 +1491,34 @@ macro_rules! __identity_account_support {
     () => {
         $crate::__identity_account_common!();
         impl Scenario<'_> {
+            pub async fn wait_for_events(
+                &self,
+                minimum: usize,
+                matches: impl Fn(&Event) -> bool,
+            ) -> Result<Vec<Event>> {
+                const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+                const POLL_INTERVAL: Duration = Duration::from_millis(20);
+                const READ_LIMIT: u64 = 1000;
+
+                let db = self.state().database.connection();
+                let mut poll = interval(POLL_INTERVAL);
+                timeout(WAIT_TIMEOUT, async {
+                    loop {
+                        poll.tick().await;
+                        let events = read_events(db, Position::START, READ_LIMIT)
+                            .await?
+                            .into_iter()
+                            .filter(&matches)
+                            .collect::<Vec<_>>();
+                        if events.len() >= minimum {
+                            return Ok(events);
+                        }
+                    }
+                })
+                .await
+                .context("scenario timed out waiting for committed events")?
+            }
+
             pub async fn people_view(&self, tenant: Uuid) -> Result<Value> {
                 let people = self.people_in(&tenant.to_string()).await?;
                 Ok(Value::Array(
@@ -1494,14 +1654,15 @@ macro_rules! __identity_account_support {
                     .check_password(None, "alice", &Secret::from(TEST_PASSWORD.to_owned()))
                     .await?
                     .context("alice")?;
+                self.set_seconds(self.now().timestamp() + 1)?;
                 self.inbound()
                     .delete_account_sessions(
                         Uuid::parse_str(&account)?,
                         None,
                         SessionsEnd::SignedOutElsewhere,
+                        self.now(),
                     )
                     .await?;
-                self.set_seconds(self.now().timestamp() + 1)?;
                 let browser = self.sign_in("alice").await?;
                 let (cli, agent) = self.credentials("alice").await?;
                 let other = self.sign_in("bob").await?;

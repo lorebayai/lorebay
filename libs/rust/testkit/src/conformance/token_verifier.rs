@@ -438,7 +438,7 @@ macro_rules! __token_shared_scenarios {
             driver.set_seconds(cutoff + 1)?;
             driver
                 .inbound()
-                .delete_account_sessions(account, None, SessionsEnd::SignedOutElsewhere)
+                .delete_account_sessions(account, None, SessionsEnd::SignedOutElsewhere, driver.now())
                 .await?;
             driver.assert_ended(bearer).await?;
             driver
@@ -580,8 +580,14 @@ macro_rules! __identity_token_support {
             }
 
             pub async fn end(&self, session: &SessionToken) -> Result<()> {
+                self.set_seconds(self.now().timestamp() + 1)?;
                 self.inbound()
-                    .delete_account_sessions(session.account, None, SessionsEnd::SignedOutElsewhere)
+                    .delete_account_sessions(
+                        session.account,
+                        None,
+                        SessionsEnd::SignedOutElsewhere,
+                        self.now(),
+                    )
                     .await?;
                 self.assert_ended(&session.bearer).await
             }

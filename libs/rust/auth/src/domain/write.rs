@@ -35,6 +35,15 @@ impl<T> PreparedWrite<T> {
         }
     }
 
+    pub(crate) fn into_outcome(self) -> WriteOutcome<T> {
+        WriteOutcome {
+            value: self.value,
+            erasure_records: self.erasure_records,
+            records: self.records,
+            rate_limit_reservation: self.rate_limit_reservation,
+        }
+    }
+
     pub(crate) fn with_value<U>(self, value: U) -> PreparedWrite<U> {
         PreparedWrite {
             value,
