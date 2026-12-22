@@ -2207,7 +2207,6 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
             EventLog::new(Vec::new(), EventWake::default()),
         ),
         lorebay_core::export_purge_functions(),
-        lorebay_core::record_deletion_purge_functions(Arc::new(lorebay_core::AllowAll)),
         lorebay_core::space_rows_purge_functions(),
     ]
     .into_iter()

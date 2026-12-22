@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, PurgeClass, Scope,
-    ScopeKind, covering_tombstones, erase,
+    ScopeKind, StorageError, covering_tombstones, erase,
 };
 use lorebay_types::is_reserved;
 use sea_orm::{
@@ -16,7 +16,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
-use crate::entity::{agent_activity, space_tenant};
+use crate::entity::{agent_activity, space_agent_delivery, space_tenant};
 use crate::operation::object_refs;
 use crate::repository::{
     AgentArrivalRepository, AgentDepartureNoticeRepository, SpaceAgentDeliveryRepository,
@@ -27,6 +27,7 @@ use crate::{
     WriteOperation, WriteSubject,
 };
 
+use super::space_rows_purge::{delete_batch, require_space_deletion};
 use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantDetails, TenantInputError, TenantSlug};
 use super::time::now_millis;
 
@@ -351,13 +352,18 @@ pub async fn delete_space_agent_deliveries(
     transaction: &DatabaseTransaction,
     space_id: Uuid,
     limit: u64,
-) -> Result<u64, DbErr> {
-    use crate::entity::space_agent_delivery::{Column, Entity};
-    super::space_rows_purge::require_space_deletion(transaction, space_id)
+) -> Result<u64, StorageError> {
+    require_space_deletion(transaction, space_id).await?;
+    let delete = delete_batch(
+        space_agent_delivery::Entity,
+        space_agent_delivery::Column::SpaceId.eq(space_id),
+        limit,
+    );
+    let deleted = transaction
+        .execute(&delete)
         .await
-        .map_err(|error| DbErr::Custom(error.to_string()))?;
-    let delete = super::space_rows_purge::delete_batch(Entity, Column::SpaceId.eq(space_id), limit);
-    Ok(transaction.execute(&delete).await?.rows_affected())
+        .map_err(anyhow::Error::from)?;
+    Ok(deleted.rows_affected())
 }
 
 async fn delete_tenant_retained_state(

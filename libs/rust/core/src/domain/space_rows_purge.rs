@@ -41,6 +41,46 @@ pub fn space_rows_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(SpaceRowsPurge)]
 }
 
+/// Checks the space deletion and advances one bounded batch of a crate's child-first row purge.
+pub async fn purge_space_row_batches<F, Fut>(
+    tx: &DatabaseTransaction,
+    request: &PurgeRequest<'_>,
+    step_count: usize,
+    mut remove: F,
+) -> Result<PurgeStep, StorageError>
+where
+    F: FnMut(usize, u64) -> Fut,
+    Fut: Future<Output = Result<u64, StorageError>>,
+{
+    if request.scope.kind != ScopeKind::Space || request.to.is_some() {
+        return Err(StorageError::Corrupt);
+    }
+    require_space_deletion(tx, request.scope.id).await?;
+    let (start, mut removed) = request
+        .from
+        .map(parse_cursor)
+        .transpose()?
+        .unwrap_or((0, 0));
+    if start >= step_count {
+        return Err(StorageError::Corrupt);
+    }
+    for step in start..step_count {
+        let rows = remove(step, MAX_PURGE_ROWS).await?;
+        if rows != 0 {
+            let total = removed.checked_add(rows).ok_or(StorageError::Corrupt)?;
+            return Ok(PurgeStep {
+                done: false,
+                last_key: Some(format!("{step:02}:{total}")),
+            });
+        }
+        removed = 0;
+    }
+    Ok(PurgeStep {
+        done: true,
+        last_key: None,
+    })
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct SpaceRows {
@@ -101,7 +141,9 @@ pub(super) async fn end_space_access(
     Ok(())
 }
 
+const MAX_PURGE_ROWS: u64 = 1_000;
 const PART: &str = "core.space_rows";
+const PURGE_STEPS: usize = 32;
 
 struct SpaceRowsPurge;
 
@@ -133,8 +175,10 @@ impl PurgeFunction for SpaceRowsPurge {
         tx: &'a DatabaseTransaction,
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
-        purge_space_row_batches(tx, request, 32, |step, limit| {
-            purge_space_batch(tx, request.scope.id, step, limit)
+        purge_space_row_batches(tx, request, PURGE_STEPS, move |step, limit| async move {
+            Ok(purge_space_batch(tx, request.scope.id, step, limit)
+                .await
+                .map_err(anyhow::Error::from)?)
         })
         .boxed()
     }
@@ -153,46 +197,6 @@ impl PurgeFunction for SpaceRowsPurge {
         }
         .boxed()
     }
-}
-
-/// Checks the space deletion and advances one bounded batch of a crate's child-first row purge.
-pub async fn purge_space_row_batches<F, Fut>(
-    tx: &DatabaseTransaction,
-    request: &PurgeRequest<'_>,
-    step_count: usize,
-    mut remove: F,
-) -> Result<PurgeStep, StorageError>
-where
-    F: FnMut(usize, u64) -> Fut,
-    Fut: Future<Output = Result<u64, DbErr>>,
-{
-    if request.scope.kind != ScopeKind::Space || request.to.is_some() {
-        return Err(StorageError::Corrupt);
-    }
-    require_space_deletion(tx, request.scope.id).await?;
-    let (start, mut removed) = request
-        .from
-        .map(parse_cursor)
-        .transpose()?
-        .unwrap_or((0, 0));
-    if start >= step_count {
-        return Err(StorageError::Corrupt);
-    }
-    for step in start..step_count {
-        let rows = remove(step, 1_000).await.map_err(anyhow::Error::from)?;
-        if rows != 0 {
-            let total = removed.checked_add(rows).ok_or(StorageError::Corrupt)?;
-            return Ok(PurgeStep {
-                done: false,
-                last_key: Some(format!("{step:02}:{total}")),
-            });
-        }
-        removed = 0;
-    }
-    Ok(PurgeStep {
-        done: true,
-        last_key: None,
-    })
 }
 
 pub(super) async fn require_space_deletion(

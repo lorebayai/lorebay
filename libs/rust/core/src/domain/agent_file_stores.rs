@@ -1257,6 +1257,12 @@ async fn purge_origins(
             .await
             .map_err(anyhow::Error::from)?;
     }
+    if scope.kind == ScopeKind::Space && cause == ErasureCause::Deletion {
+        return Ok(owners
+            .into_iter()
+            .map(|owner| (owner, StorageOrigin::DeleteSpaceRows))
+            .collect());
+    }
     let scopes: Vec<_> = tenants
         .into_iter()
         .map(|id| Scope {
@@ -1275,13 +1281,10 @@ async fn purge_origins(
         .map(|tombstone| (tombstone.scope.kind.as_str(), tombstone.scope.id))
         .chain((cause == ErasureCause::Deletion).then_some((scope.kind.as_str(), scope.id)))
         .collect();
-    let space_deletion = scope.kind == ScopeKind::Space && cause == ErasureCause::Deletion;
     Ok(owners
         .into_iter()
         .map(|(tenant, space)| {
-            let origin = if space_deletion {
-                StorageOrigin::DeleteSpaceRows
-            } else if deletions.contains(&(ScopeKind::Tenant.as_str(), tenant)) {
+            let origin = if deletions.contains(&(ScopeKind::Tenant.as_str(), tenant)) {
                 StorageOrigin::DeleteTenantRows
             } else if deletions.contains(&(ScopeKind::Space.as_str(), space)) {
                 StorageOrigin::DeleteSpaceRows

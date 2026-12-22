@@ -19,11 +19,14 @@ pub fn space_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(SpaceRowsPurge)]
 }
 
+const NAME: &str = "auth.space_rows";
+const PURGE_STEPS: usize = 2;
+
 struct SpaceRowsPurge;
 
 impl PurgeFunction for SpaceRowsPurge {
     fn name(&self) -> &'static str {
-        "auth.space_rows"
+        NAME
     }
 
     fn scope_kind(&self) -> ScopeKind {
@@ -52,11 +55,13 @@ impl PurgeFunction for SpaceRowsPurge {
         Box::pin(purge_space_row_batches(
             tx,
             request,
-            2,
+            PURGE_STEPS,
             move |step, limit| async move {
                 let space = request.scope.id;
                 match step {
-                    0 => delete_hand_offs(tx, space, limit).await,
+                    0 => Ok(delete_hand_offs(tx, space, limit)
+                        .await
+                        .map_err(anyhow::Error::from)?),
                     _ => delete_space_agent_deliveries(tx, space, limit).await,
                 }
             },
