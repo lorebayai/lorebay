@@ -37,6 +37,8 @@ pub struct Model {
     pub claimed_until: Option<DateTimeWithTimeZone>,
     pub rendition_size: Option<i64>,
     pub parts: Option<i32>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub facts: Option<Json>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     pub recorded_at: Option<DateTimeWithTimeZone>,

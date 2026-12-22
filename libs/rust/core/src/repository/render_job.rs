@@ -5,6 +5,7 @@ use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, Order, QueryFilter,
     QueryOrder, QuerySelect, QueryTrait, Set,
 };
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -144,7 +145,7 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
     pub async fn record(
         &self,
         id: Uuid,
-        (size, parts): (i64, i32),
+        (size, parts, facts): (i64, i32, Value),
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
         self.update(
@@ -154,6 +155,7 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
                 recorded_at: Set(Some(now)),
                 rendition_size: Set(Some(size)),
                 parts: Set(Some(parts)),
+                facts: Set(Some(facts)),
                 claimed_until: Set(None),
                 updated_at: Set(now),
                 ..Default::default()

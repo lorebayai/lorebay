@@ -1,6 +1,6 @@
 use std::str;
 
-use lorebay_renderer::{Breaks, HiddenRun, LINES_MAX_BYTES, PreviewText, lines};
+use lorebay_renderer::{Breaks, Facts, HiddenRun, LINES_MAX_BYTES, PreviewText, lines};
 use lorebay_storage::StorageError;
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
@@ -34,7 +34,7 @@ pub(super) async fn convert(
     (kind, name): (PreviewFileKind, String),
 ) -> Result<Rendition, AttemptFailure> {
     let text = read_text(streams, row).await?;
-    spawn_blocking(move || pack_text(&preview_text(&text, kind, &name)?))
+    spawn_blocking(move || pack_text(&preview_text(&text, kind, &name)?, Facts::default()))
         .await
         .map_err(|error| AttemptFailure::Failed(error.into()))?
 }

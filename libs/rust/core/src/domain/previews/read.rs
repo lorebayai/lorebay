@@ -358,9 +358,10 @@ pub(super) fn file_preview(
         }
         Planned::Jobs(kind, kinds) => {
             preview.renditions = kinds
-                .into_iter()
-                .map(|rendition| rendition_state(rendition, kind, jobs))
+                .iter()
+                .map(|&rendition| rendition_state(rendition, kind, jobs))
                 .collect::<Result<_, _>>()?;
+            preview.facts = preview_facts(&kinds, jobs)?;
             if let Some(failed) = preview
                 .renditions
                 .iter()
@@ -382,4 +383,25 @@ pub(super) fn file_preview(
         }
     }
     Ok(preview)
+}
+
+fn preview_facts(
+    kinds: &[RenditionKind],
+    rows: &[render_job::Model],
+) -> Result<Facts, anyhow::Error> {
+    kinds.iter().try_fold(Facts::default(), |acc, &kind| {
+        let Some(row) = rows
+            .iter()
+            .find(|row| row.rendition_kind == rendition_name(kind))
+        else {
+            return Ok(acc);
+        };
+        if row.state != RenditionState::Recorded.as_str() {
+            return Ok(acc);
+        }
+        let value = row.facts.as_ref().ok_or(StorageError::Corrupt)?;
+        let facts: Facts =
+            serde_json::from_value(value.clone()).map_err(|_| StorageError::Corrupt)?;
+        Ok(acc.or(facts))
+    })
 }

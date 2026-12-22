@@ -7,6 +7,7 @@ use crate::HiddenRun;
 use crate::cut::{Cut, CutUnit, count};
 use crate::markdown::MarkdownText;
 use crate::rendition::RenditionKind;
+use crate::table::TableText;
 
 // The design's cut; text split into many short spans can still pass the rendition's bound, so that is checked too.
 pub const LINES_MAX_BYTES: usize = 1_000_000;
@@ -29,6 +30,7 @@ pub enum Breaks {
 pub enum PreviewText {
     Lines(LinesText),
     Markdown(MarkdownText),
+    Table(TableText),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
