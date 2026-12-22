@@ -1,3 +1,4 @@
+use std::mem::take;
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -83,6 +84,14 @@ impl CallerPolicy for RecordingNamespacePolicy {
                 });
             }
         }
+        if call.operation == CallOperation::Write(WriteOperation::JoinSpaceAsOwner)
+            && let Some(recorder) = &self.member_calls
+        {
+            return Box::pin(async move {
+                recorder.move_team_slug(transaction).await?;
+                self.inner.allow(transaction, call).await
+            });
+        }
         self.inner.allow(transaction, call)
     }
 }
@@ -118,16 +127,16 @@ async fn add_member_asks_host_only_after_space_and_role_checks() {
     fixture.config.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",
-        &["alice", "bob", "carol", "dave"],
+        &["alice", "bob", "carol", "dave", "eve"],
     ));
     let recorder = Arc::new(MemberCalls::default());
-    let policy = RecordingNamespacePolicy {
+    let policy = Arc::new(RecordingNamespacePolicy {
         member_calls: Some(recorder.clone()),
         ..namespace_policy()
-    };
+    });
     let (serving, (_, internal, _)) = serve(
         users_file_builder(fixture.config.clone())
-            .caller_policy(Arc::new(policy))
+            .caller_policy(policy.clone())
             .entitlements(Arc::new(ShownLimits {
                 member_calls: Some(recorder.clone()),
                 ..ShownLimits::default()
@@ -163,10 +172,67 @@ async fn add_member_asks_host_only_after_space_and_role_checks() {
     )
     .await;
     check_member_retries(internal, &database, &recorder, &alice, space).await;
+    let other_id = other["id"].as_str().unwrap();
+    check_join_owner_retries(internal, &database, (&policy, &recorder), (space, other_id)).await;
     database.close().await.unwrap();
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+async fn check_join_owner_retries(
+    internal: SocketAddr,
+    db: &DatabaseConnection,
+    (policy, recorder): (&RecordingNamespacePolicy, &MemberCalls),
+    (team, other): (&str, &str),
+) {
+    let eve = browser_session(internal, "eve").await;
+    let eve_id = get(internal, "/v1/namespaces/team", &eve).await["person_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.execute(
+        &Query::update()
+            .table(Alias::new("space_person"))
+            .value(Alias::new("reach"), true)
+            .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(&eve_id).unwrap()))
+            .to_owned(),
+    )
+    .await
+    .unwrap();
+    let join = CallOperation::Write(WriteOperation::JoinSpaceAsOwner);
+    let headers = format!("Authorization: Bearer {eve}\r\nContent-Type: application/json\r\n");
+    for (stale, attempts, status) in [(3, 3, 503), (1, 2, 201)] {
+        recorder.stale_attempts.store(stale, Ordering::SeqCst);
+        let path = format!("{SPACES}/team/join-as-owner");
+        let answer =
+            request_headers(internal, "POST", &path, r#"{"confirm":true}"#, &headers).await;
+        let status_line = format!("HTTP/1.1 {status}");
+        assert!(answer.starts_with(&status_line), "{answer}");
+        if status == 503 {
+            assert_eq!(body(&answer)["code"], "server.timeout");
+            assert!(
+                answer
+                    .to_ascii_lowercase()
+                    .contains("\r\nretry-after: 1\r\n")
+            );
+        }
+        let calls: Vec<_> = take(&mut *policy.calls.lock().unwrap())
+            .into_iter()
+            .filter(|(operation, _)| *operation == join)
+            .collect();
+        assert_eq!(calls, vec![(join, r#"Space("team")"#.to_owned()); attempts]);
+        let roles = (
+            get(internal, &format!("{SPACES}/{team}"), &eve).await["role"].clone(),
+            get(internal, &format!("{SPACES}/{other}"), &eve).await["role"].clone(),
+        );
+        let expected = if status == 503 {
+            (Value::Null, Value::Null)
+        } else {
+            (json!("owner"), Value::Null)
+        };
+        assert_eq!(roles, expected);
+    }
 }
 
 async fn post_member(
