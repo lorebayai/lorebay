@@ -11,7 +11,7 @@ export const CurrentNamespace = createContext<
 >(null);
 
 export const CurrentLiveView = createContext<{
-  draw(page: LiveOutlinePage): () => void;
+  draw: (page: LiveOutlinePage) => () => void;
   reader: string;
   endingSession: boolean;
   page: LiveOutlinePage | undefined;

@@ -15,9 +15,16 @@ export function TaskRequestBar({
   outlined,
   open,
   actor,
+  readerId,
 }: Pick<
   TaskLiveViewProps,
-  "scene" | "address" | "answers" | "canAnswer" | "onUndo" | "phone"
+  | "scene"
+  | "address"
+  | "answers"
+  | "canAnswer"
+  | "onUndo"
+  | "phone"
+  | "readerId"
 > & {
   actor: (name: string) => RoadActor;
   outlined: boolean;
@@ -84,10 +91,13 @@ export function TaskRequestBar({
         other
           ? {
               state: "other",
-              detail:
-                other.answerer === scene.viewer
-                  ? "Answering is on hold"
-                  : `answers here${other.chat ? " or in their own chat" : ""}`,
+              detail: (
+                other.answererId
+                  ? other.answererId === readerId
+                  : other.answerer === scene.viewer
+              )
+                ? "Answering is on hold"
+                : `answers here${other.chat ? " or in their own chat" : ""}`,
             }
           : held
             ? { state: "held" }

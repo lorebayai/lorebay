@@ -498,7 +498,9 @@ export function TaskLiveView(props: TaskLiveViewProps) {
     return question && taskQuestionBinding(props.namespace, question);
   };
   const canAnswer = (id: string) =>
-    writable && !!taskHref && !!subjectFor(id) && props.canAnswer(id);
+    writable &&
+    (!!props.requestCard || (!!taskHref && !!subjectFor(id))) &&
+    props.canAnswer(id);
   const answers = Object.fromEntries(
     requests.flatMap(({ id }) => {
       const answer = props.answers[id];
@@ -542,7 +544,7 @@ export function TaskLiveView(props: TaskLiveViewProps) {
   const noticeHref = links(scene.notice?.destination?.href);
   const projectScene = (source: TaskLiveScene): TaskLiveScene => ({
     ...source,
-    liveHref,
+    liveHref: liveHref + (props.linkQuery ?? ""),
     href: scene.href ? (taskHref ?? "") : "",
     goalHref:
       allowedRouteHref(base, navigation, scene.goalHref, "goal", { spaceId }) ??
@@ -815,7 +817,7 @@ function ScopedTaskLive(
     setAuthority({ write, version: address.version, availability });
     setSnapshot(undefined);
   }
-  const paused = Boolean(snapshot && inScope);
+  const paused = props.pause?.paused ?? Boolean(snapshot && inScope);
   const seen = isReleased("seen_state", navigation.released);
   const [earlier, setEarlier] = useState(false);
   const [outlineOrder, setOutlineOrder] = useState<"newest" | "oldest">(
@@ -833,10 +835,11 @@ function ScopedTaskLive(
   if (!outlined && !visitedCanvas) setVisitedCanvas(true);
   const loading = availability === "loading";
   const offline = availability === "offline";
+  const resumed = props.pause?.arrivals ?? resumedCheckpoints;
   const showResumeReceipt =
-    seen && resumedCheckpoints > 0 && !paused && !offline && !loading;
+    (seen || !!props.pause) && resumed > 0 && !paused && !offline && !loading;
   const displayed = useMemo(
-    () => (paused && snapshot ? projectScene(snapshot.scene) : scene),
+    () => (snapshot && paused ? projectScene(snapshot.scene) : scene),
     [paused, snapshot, projectScene, scene],
   );
   const actor = (name: string) => actors[name] ?? { name };
@@ -850,9 +853,9 @@ function ScopedTaskLive(
         things: [],
         notes: chapter.notes.length,
         tasksDone: 0,
-        live: index === displayed.chapters.length - 1,
+        live: !displayed.terminal && index === displayed.chapters.length - 1,
       })),
-    [displayed.chapters],
+    [displayed.chapters, displayed.terminal],
   );
   const byId = useMemo(
     () => new Map(displayed.chapters.map((chapter) => [chapter.id, chapter])),
@@ -953,6 +956,11 @@ function ScopedTaskLive(
 
   function open(selection: TaskLiveSelection, fromLiveTour = false) {
     if (!canOpen(selection, fromLiveTour)) return;
+    if (selection.kind === "request" && props.requestCard) {
+      props.requestCard.select(selection.id);
+      // The phone's dock is already on screen with the selected request.
+      if (phone) return;
+    }
     if (!address.selection && document.activeElement instanceof HTMLElement)
       origin.current = document.activeElement;
     setLiveTourSelection(
@@ -1046,6 +1054,10 @@ function ScopedTaskLive(
     onAddressChange({ ...address, mode: outline ? "outline" : "canvas" });
   }
   function togglePause(next: boolean) {
+    if (props.pause) {
+      props.pause.onChange(next);
+      return;
+    }
     const previous = new Set(snapshot?.scene.chapters.map(({ id }) => id));
     setSnapshot(
       next ? heldPresentation({ ...props, scene: props.rawScene }) : undefined,
@@ -1063,7 +1075,7 @@ function ScopedTaskLive(
         ...snapshot,
         scene: { ...snapshot.scene, newCheckpoints: 0 },
       });
-    props.onMarkSeen(throughChapterId);
+    props.onMarkSeen?.(throughChapterId);
   }
   function toggleFull() {
     onAddressChange({ ...address, fullScreen: !address.fullScreen });
@@ -1089,7 +1101,8 @@ function ScopedTaskLive(
     );
 
   const summary = <SoFar scene={content} questions={questions} open={open} />;
-  const rail = (
+  const dock = phone ? props.requestCard?.dock : undefined;
+  const rail = dock ? null : (
     <TaskRequestBar
       {...props}
       scene={railScene}
@@ -1219,7 +1232,6 @@ function ScopedTaskLive(
         task={{
           ...displayed,
           detail: taskDetail,
-          presence: displayed.presence?.map(actor),
         }}
         phone={phone}
         loading={loading}
@@ -1261,7 +1273,7 @@ function ScopedTaskLive(
   );
   const resumeReceipt = showResumeReceipt ? (
     <p className={css.announcement} role="status">
-      {resumedCheckpoints} new while paused
+      {resumed} new while paused
     </p>
   ) : undefined;
   const surface = (
@@ -1328,6 +1340,7 @@ function ScopedTaskLive(
                 active={address.chapterId}
                 atEarlier={earlier}
                 order={props.outlineOrder ?? outlineOrder}
+                more={props.chapterPage}
                 onOrderChange={(order) => {
                   setOutlineOrder(order);
                   props.onOutlineOrderChange?.(order);
@@ -1418,7 +1431,7 @@ function ScopedTaskLive(
                 onFiles={() => {
                   open({ kind: "files" });
                 }}
-                onMarkSeen={markSeen}
+                onMarkSeen={props.onMarkSeen ? markSeen : undefined}
               />
             </div>
           )}
@@ -1430,6 +1443,7 @@ function ScopedTaskLive(
   );
   return (
     <div className={css.page} ref={page} data-phone={phone || undefined}>
+      {dock}
       <div
         className={css.headerRegion}
         hidden={address.fullScreen || undefined}

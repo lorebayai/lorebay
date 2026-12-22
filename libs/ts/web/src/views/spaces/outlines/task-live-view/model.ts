@@ -7,6 +7,7 @@ import {
   type QuestionBinding,
   type QuestionPick,
 } from "../../tasks/task-page/model";
+import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 import type { RoadActor } from "@lorebay/ui/goal-live-road";
 import type { RecordPinControls } from "@lorebay/ui/pin-button";
 import type { Doc } from "@lorebay/ui/result-reader";
@@ -51,6 +52,11 @@ export interface TaskLiveChapter {
   href?: string;
   records: readonly TaskLiveRecord[];
   notes: readonly string[];
+  /** The checkpoint's own words, in Markdown. */
+  body?: string;
+  /** Records the server holds, when fewer are loaded. */
+  count?: number;
+  state?: "loading" | "unavailable" | { retry: () => void };
 }
 
 export interface TaskLiveFile extends FileRecord {
@@ -72,6 +78,8 @@ export interface TaskLiveQuestion {
   short: string;
   asker: string;
   answerer: string;
+  /** Names only label; IDs decide who may answer. */
+  answererId?: string;
   age: string;
   why: string;
   meanwhile: string;
@@ -221,7 +229,7 @@ export interface TaskLiveScene {
   notice?: TaskLiveNotice;
   newCheckpoints?: number;
   showNewCheckpoints?: boolean;
-  presence?: readonly string[];
+  presence?: readonly AvatarStackPerson[];
   beforeFirst?: boolean;
   review?: {
     requestId?: string;
@@ -267,6 +275,21 @@ export interface TaskLiveViewProps extends SceneNavigation {
   suggestion?: TaskLiveSuggestion;
   initiallyPaused?: boolean;
   initiallyResumedCheckpoints?: number;
+  /** A server-backed pause: the caller freezes the scene it passes. */
+  pause?: {
+    paused: boolean;
+    onChange: (paused: boolean) => void;
+    arrivals: number;
+  };
+  chapterPage?: { has: boolean; loading: boolean; load: () => void };
+  /** The task page's own decision controls, for the one selected request. */
+  requestCard?: {
+    select: (id: string) => void;
+    card: (id: string) => ReactNode;
+    dock: ReactNode;
+  };
+  /** Added to the copied live address, such as the open chapter. */
+  linkQuery?: string;
   outlineOrder?: "newest" | "oldest";
   onOutlineOrderChange?: (order: "newest" | "oldest") => void;
   onAddressChange: (next: TaskLiveAddress) => void;
@@ -288,7 +311,7 @@ export interface TaskLiveViewProps extends SceneNavigation {
   ) => void;
   onSuggest: (id: string, revision: number, text: string) => void;
   onWithdraw: (suggestion: SuggestionWithdrawal) => void;
-  onMarkSeen: (throughChapterId?: string) => void;
+  onMarkSeen?: (throughChapterId?: string) => void;
 }
 
 export const lanes = [
@@ -376,6 +399,8 @@ export function checkpointTally(chapter: TaskLiveChapter) {
     [chapter.records.filter(({ kind }) => kind === "file").length, "file"],
     [chapter.notes.length, "note"],
   ] as const;
+  if (chapter.count !== undefined && chapter.records.length < chapter.count)
+    return `${String(chapter.count)} record${chapter.count === 1 ? "" : "s"}`;
   return parts
     .filter(([count]) => count > 0)
     .map(([count, noun]) => `${String(count)} ${noun}${count === 1 ? "" : "s"}`)

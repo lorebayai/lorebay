@@ -69,7 +69,7 @@ export class OutlineFailure extends Error {
 
 const fieldError = z.object({ field: z.string() });
 
-function recordKey({ kind, id, result_version, item_key }: RecordRow) {
+export function recordKey({ kind, id, result_version, item_key }: RecordRow) {
   return JSON.stringify([kind, id, result_version, item_key]);
 }
 

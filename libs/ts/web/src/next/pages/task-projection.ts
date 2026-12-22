@@ -318,7 +318,7 @@ export interface TaskFileOptions {
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
 }
 
-function taskFile(
+export function taskFile(
   file: TaskFile,
   task: TaskDetail,
   {
@@ -1110,7 +1110,7 @@ function decidingOutcome(item: TaskResult["verified"][number]) {
   }
 }
 
-function projectTested(
+export function projectTested(
   verified: TaskResult["verified"],
   fallbackAgent: string,
   clock: TaskClock,

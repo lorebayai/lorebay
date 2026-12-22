@@ -30,6 +30,7 @@ export function TaskOutline({
   onChapter,
   order,
   onOrderChange,
+  more,
 }: {
   scene: TaskLiveScene;
   chapters: readonly Chapter[];
@@ -40,10 +41,12 @@ export function TaskOutline({
   active?: string;
   atEarlier: boolean;
   onChapter: (id?: string) => void;
-} & Pick<TaskOutlineProps["task"], "order" | "onOrderChange">) {
+} & Pick<TaskOutlineProps["task"], "order" | "onOrderChange" | "more">) {
   const [expanded, setExpanded] = useState(true);
   const latest = scene.chapters.at(-1);
-  const latestOpen = expanded || latest?.id === active;
+  // A phone reads one chapter at a time.
+  const latestOpen =
+    phone && active ? latest?.id === active : expanded || latest?.id === active;
   const anchor = latest?.records[0];
   const chapterBody = (chapter: TaskLiveChapter) => (
     <ChapterBody
@@ -68,6 +71,7 @@ export function TaskOutline({
         onChapter,
         order,
         onOrderChange,
+        more,
         current: latest && (
           <>
             <TaskNow
