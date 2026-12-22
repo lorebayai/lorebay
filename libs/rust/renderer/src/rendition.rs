@@ -140,6 +140,25 @@ pub struct ExtractedRun {
     pub kind: HiddenKind,
 }
 
+impl Facts {
+    /// Fills each absent fact from `other`.
+    pub fn or(self, other: Self) -> Self {
+        Self {
+            width: self.width.or(other.width),
+            height: self.height.or(other.height),
+            pages: self.pages.or(other.pages),
+            slide_hashes: self.slide_hashes.or(other.slide_hashes),
+            duration_ms: self.duration_ms.or(other.duration_ms),
+            rows: self.rows.or(other.rows),
+            columns: self.columns.or(other.columns),
+            sheets: self.sheets.or(other.sheets),
+            entries: self.entries.or(other.entries),
+            frame_interval_ms: self.frame_interval_ms.or(other.frame_interval_ms),
+            plays_from_source: self.plays_from_source.or(other.plays_from_source),
+        }
+    }
+}
+
 impl RenditionKind {
     /// The maximum allowed rendition bound, in bytes.
     pub const fn bound_limit(self) -> u64 {

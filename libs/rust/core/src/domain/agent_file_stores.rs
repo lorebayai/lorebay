@@ -2719,6 +2719,14 @@ async fn read_texts_runs(
     Ok((file_scan::parse_runs_json(&runs_bytes)?, text_offset))
 }
 
+/// A `texts` object's raw byte stream, whole length, expected streamed length and hidden runs.
+pub(super) struct TextsStream {
+    pub bytes: ByteStream<'static>,
+    pub len: u64,
+    pub asked: u64,
+    pub runs: Vec<TextHiddenRun>,
+}
+
 /// The start of a `texts` object's raw text, that text's whole length and its hidden runs.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -2728,6 +2736,31 @@ pub(super) struct TextsPrefix {
     pub runs: Vec<TextHiddenRun>,
 }
 
+/// Reads a `texts` object's runs and a byte stream of up to `limit` bytes of its raw text.
+pub(super) async fn read_texts_stream(
+    streams: &FileStreams,
+    key: &ScopeKey,
+    (location, plain_size): (&Location, u64),
+    limit: Option<u64>,
+) -> Result<TextsStream, AgentFileError> {
+    let (runs, text_offset) = read_texts_runs(streams, key, location, plain_size).await?;
+    let len = plain_size - text_offset;
+    let asked = limit.map_or(len, |keep| len.min(keep));
+    let end = text_offset + asked;
+    let bytes = if asked == 0 {
+        stream::empty().boxed()
+    } else {
+        let sealed = sealed_len(plain_size);
+        content_bytes(streams, key, location, sealed, Some(text_offset..end)).await?
+    };
+    Ok(TextsStream {
+        bytes,
+        len,
+        asked,
+        runs,
+    })
+}
+
 /// Reads a `texts` object's runs and at most the first `keep` bytes of its raw text.
 pub(super) async fn read_texts_prefix(
     streams: &FileStreams,
@@ -2735,23 +2768,17 @@ pub(super) async fn read_texts_prefix(
     (location, plain_size): (&Location, u64),
     keep: u64,
 ) -> Result<TextsPrefix, AgentFileError> {
-    let (runs, text_offset) = read_texts_runs(streams, key, location, plain_size).await?;
-    let len = plain_size - text_offset;
-    let end = text_offset + len.min(keep);
-    let kept = if end == text_offset {
-        Vec::new()
-    } else {
-        let sealed = sealed_len(plain_size);
-        collect_stream(
-            content_bytes(streams, key, location, sealed, Some(text_offset..end)).await?,
-            (end - text_offset) as usize,
-        )
-        .await?
-    };
-    if kept.len() as u64 != end - text_offset {
+    let texts = read_texts_stream(streams, key, (location, plain_size), Some(keep)).await?;
+    let cap = usize::try_from(texts.asked).unwrap_or(usize::MAX);
+    let kept = collect_stream(texts.bytes, cap).await?;
+    if kept.len() as u64 != texts.asked {
         return Err(StorageError::Corrupt.into());
     }
-    Ok(TextsPrefix { kept, len, runs })
+    Ok(TextsPrefix {
+        kept,
+        len: texts.len,
+        runs: texts.runs,
+    })
 }
 
 async fn read_runs_bytes(

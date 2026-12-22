@@ -61,9 +61,9 @@ Every pull request must pass these jobs, then pass them again in the merge queue
   The batched shards (`daemon`, `cli` and `rest`) use `root:integration-batch` or `root:integration-postgres-batch` to group affected projects into as few Cargo runs as their features allow.
   The `server` shard runs its affected projects' own tasks. Each job requires all its scheduled shards to pass.
 - `deny`: `moon run services/daemon:deny apps/cli:deny` with `CI` empty; checks
-  dependency advisories, bans, licenses and sources for both executables, and
-  runs `bash ci/check-ring-ban.sh` to reject `ring` anywhere in the workspace
-  dependency graph across all targets and dependency kinds.
+  advisories, bans, licenses and sources, runs `bash ci/check-ring-ban.sh` to
+  reject `ring`, and runs `bash ci/check-converter-c-ban.sh` to reject C/C++
+  build crates in the server's preview converters.
 
 Run a job's checks locally with the command its step runs, such as `moon run root:integration-batch -- rest`
 or `cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation`.

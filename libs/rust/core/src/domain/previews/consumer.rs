@@ -124,6 +124,7 @@ fn pending_job(
         claimed_until: Set(None),
         rendition_size: Set(None),
         parts: Set(None),
+        facts: Set(None),
         created_at: Set(event.occurred_at.fixed_offset()),
         updated_at: Set(event.occurred_at.fixed_offset()),
         recorded_at: Set(None),

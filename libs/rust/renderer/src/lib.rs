@@ -13,6 +13,7 @@ pub use rendition::*;
 pub use sidecar::serve_sidecar;
 #[cfg(feature = "sidecar")]
 pub use stdio::convert;
+pub use table::{TABLE_MAX_BYTES, TABLE_MAX_ROWS, TableSheet, TableText, table};
 
 #[cfg(feature = "sidecar")]
 mod api;
@@ -71,7 +72,6 @@ mod source;
 mod stdio;
 #[cfg(feature = "sidecar")]
 mod sweeper;
-#[cfg(feature = "sidecar")]
 mod table;
 #[cfg(feature = "sidecar")]
 mod text;

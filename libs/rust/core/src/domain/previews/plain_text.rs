@@ -1,17 +1,13 @@
 use std::str;
 
-use anyhow::anyhow;
-use lorebay_renderer::{
-    Breaks, HiddenRun, LINES_MAX_BYTES, Pack, RenditionKind, lines, write_pack,
-};
+use lorebay_renderer::{Breaks, Facts, HiddenRun, LINES_MAX_BYTES, lines};
 use lorebay_storage::StorageError;
 use lorebay_types::TextHiddenRun;
 use tokio::task::spawn_blocking;
 
 use super::super::agent_file_stores::{read_texts_prefix, scanned_text_ref};
-use super::TEXT_PART;
 use super::dispatch::AttemptFailure;
-use super::renditions::Rendition;
+use super::renditions::{Rendition, pack_text};
 use crate::FileStreams;
 use crate::entity::space_agent_file_version as version;
 
@@ -53,13 +49,5 @@ fn pack(
         .map(|run| HiddenRun::builder().start(run.start).end(run.end).build())
         .collect();
     let text = lines(kept, (total_lines, total_bytes), &runs, Breaks::Terminator);
-    let json = serde_json::to_vec(&text).map_err(|error| AttemptFailure::Failed(error.into()))?;
-    let mut pack = Pack::default();
-    pack.part(TEXT_PART, "application/json", json);
-    let bytes =
-        write_pack(pack).map_err(|error| AttemptFailure::Failed(anyhow!(error.to_string())))?;
-    if bytes.len() as u64 > RenditionKind::Text.bound_limit() {
-        return Err(AttemptFailure::OverBound);
-    }
-    Ok(Rendition { bytes, parts: 1 })
+    pack_text(&text, Facts::default())
 }

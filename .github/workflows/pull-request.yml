@@ -49,6 +49,8 @@ jobs:
         run: moon run services/daemon:deny apps/cli:deny
       - name: Check Ring Ban
         run: bash ci/check-ring-ban.sh
+      - name: Check Converter C Ban
+        run: bash ci/check-converter-c-ban.sh
 
   format:
     runs-on: ubuntu-latest

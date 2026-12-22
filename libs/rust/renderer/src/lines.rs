@@ -5,6 +5,7 @@ use typed_builder::TypedBuilder;
 
 use crate::HiddenRun;
 use crate::cut::{Cut, CutUnit, count};
+use crate::table::TableText;
 
 // Even escaped and split into spans, 1,000,000 bytes of text stay within the text rendition's 8,000,000-byte bound.
 pub const LINES_MAX_BYTES: usize = 1_000_000;
@@ -23,6 +24,7 @@ pub enum Breaks {
 #[serde(tag = "form", rename_all = "snake_case")]
 pub enum PreviewText {
     Lines(LinesText),
+    Table(TableText),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -490,7 +492,9 @@ mod tests {
     fn lines_ends_each_line_at_its_terminator() {
         // A CR before an LF leaves the line but keeps its offset, so a later run still lands.
         let runs = [run(1, 2), run(4, 5)];
-        let PreviewText::Lines(text) = lines("a\r\nbc\n", (2, 6), &runs, Breaks::Terminator);
+        let PreviewText::Lines(text) = lines("a\r\nbc\n", (2, 6), &runs, Breaks::Terminator) else {
+            panic!("expected lines form");
+        };
         let shown: Vec<Vec<(&str, bool)>> = text
             .lines
             .iter()
@@ -506,7 +510,9 @@ mod tests {
         for ending in ["\n", "\r\n"] {
             let kept = format!("{}{ending}b", "x".repeat(LINES_MAX_BYTES));
             let total = (2, count(kept.len()));
-            let PreviewText::Lines(text) = lines(&kept, total, &[], Breaks::Terminator);
+            let PreviewText::Lines(text) = lines(&kept, total, &[], Breaks::Terminator) else {
+                panic!("expected lines form");
+            };
             let expected = Some(cut(1, 2, CutUnit::Lines));
             assert_eq!((text.lines.len(), text.cut), (1, expected), "{ending:?}");
         }

@@ -19,12 +19,11 @@ async fn get_file_preview_reads_preparing_for_plain_kinds() {
     let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    // No `.txt` or `.log`: dispatch can record their text between these reads.
+    // No `.txt`, `.log`, or `.csv`: dispatch can record their text between these reads.
     for (name, kinds) in [
         ("notes.md", vec!["still", "text"]),
         ("main.rs", vec!["still", "text"]),
         ("data.json", vec!["still", "text"]),
-        ("data.csv", vec!["text"]),
         ("photo.png", vec!["still", "display"]),
         ("anim.gif", vec!["still", "display"]),
         ("logo.svg", vec!["still", "display"]),
@@ -166,6 +165,93 @@ async fn preview_text_cuts_long_plain_text() {
         body["cut"],
         json!({"shown":5_000,"total":5_001,"unit":"lines"})
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn preview_text_reads_csv_as_a_table() {
+    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let csv = concat!(
+        "\u{FEFF}name,note\r\n",
+        "\"Lamp, desk\",\"two\nlines\"\r\n",
+        "\r\n",
+        "\"say \"\"hi\"\"\",a\u{200B}b,extra\n",
+        "x<!--c,d-->y,\n",
+    );
+    let file = store_inline(&server, &agent, &task, "data.csv", csv.as_bytes()).await;
+    let id = file["id"].as_str().unwrap();
+    let body = text_ready(&server, &browser, id).await;
+    assert_eq!(body["state"], "ready");
+    assert!(body["reason"].is_null() && body["detail"].is_null());
+    assert_eq!(
+        body["renditions"],
+        json!([{"kind":"text","state":"ready","reason":null,"parts":1}])
+    );
+    assert_eq!(
+        body["facts"],
+        json!({"width":null,"height":null,"pages":null,"slide_hashes":null,"duration_ms":null,"rows":4,"columns":3,"sheets":null,"entries":null,"frame_interval_ms":null,"plays_from_source":null})
+    );
+    let table = json!({"form":"table","sheets":[{"name":null,"rows_total":4,"columns_total":3,"rows":[["name","note"],["Lamp, desk","two\nlines"],["say \"hi\"","ab","extra"],["x","y",""]]}],"cut":null,"hidden_runs":3});
+    for version in ["1", body["version_id"].as_str().unwrap()] {
+        let response = preview_text(&server, &browser, id, version).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert_eq!(response.json::<Value>().await.unwrap(), table);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn preview_text_cuts_a_long_csv() {
+    let server = Server::configured(|settings| settings["release"]["previews"] = json!(true)).await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let wide = "é".repeat(5_200);
+    let cases = [
+        (
+            "many.csv",
+            "a,b,c,d,e,f,g,h,i\n".repeat(1_240),
+            1_240,
+            9,
+            200,
+            None,
+        ),
+        (
+            "wide.csv",
+            format!("{wide}\n").repeat(100),
+            100,
+            1,
+            96,
+            Some(wide),
+        ),
+    ];
+    for (name, csv, total_rows, columns, shown, cell) in cases {
+        let file = store_inline(&server, &agent, &task, name, csv.as_bytes()).await;
+        let id = file["id"].as_str().unwrap();
+        let preview = text_ready(&server, &browser, id).await;
+        assert_eq!(
+            (&preview["facts"]["rows"], &preview["facts"]["columns"]),
+            (&json!(total_rows), &json!(columns))
+        );
+        let response = preview_text(&server, &browser, id, "1").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = response.json().await.unwrap();
+        let sheet = &body["sheets"][0];
+        let rows = sheet["rows"].as_array().unwrap();
+        assert_eq!(
+            (&sheet["rows_total"], &sheet["columns_total"], rows.len()),
+            (&json!(total_rows), &json!(columns), shown)
+        );
+        if let Some(cell) = cell {
+            assert!(rows.iter().all(|row| row == &json!([cell])));
+        }
+        assert_eq!(
+            body["cut"],
+            json!({"shown":shown,"total":total_rows,"unit":"rows"})
+        );
+    }
     server.stop().await;
 }
 

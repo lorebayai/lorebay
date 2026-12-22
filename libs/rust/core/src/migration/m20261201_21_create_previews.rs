@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::Table as SchemaTable;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, integer_null, small_integer, text, text_null,
+    big_integer, big_integer_null, integer_null, json_binary_null, small_integer, text, text_null,
     timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
@@ -17,6 +17,7 @@ enum RenderJob {
     Attempts,
     ClaimedUntil,
     CreatedAt,
+    Facts,
     FailedAt,
     FileId,
     FileKind,
@@ -91,6 +92,7 @@ fn render_job() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(ClaimedUntil))
         .col(big_integer_null(RenditionSize))
         .col(integer_null(Parts))
+        .col(json_binary_null(Facts))
         .col(timestamp_with_time_zone(CreatedAt))
         .col(timestamp_with_time_zone(UpdatedAt))
         .col(timestamp_with_time_zone_null(RecordedAt))
@@ -198,6 +200,12 @@ fn attempt_constraints(table: &mut TableCreateStatement) {
             Expr::col(State)
                 .eq("recorded")
                 .eq(Expr::col(Parts).is_not_null()),
+        ))
+        .check((
+            "render_job_state_facts_check",
+            Expr::col(State)
+                .eq("recorded")
+                .eq(Expr::col(Facts).is_not_null()),
         ))
         .check((
             "render_job_rendition_size_check",

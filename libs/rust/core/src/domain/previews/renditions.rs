@@ -2,7 +2,8 @@
 
 use std::time::{Duration, SystemTime};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
+use lorebay_renderer::{Facts, Pack, PreviewText, RenditionKind, write_pack};
 use lorebay_storage::{
     Location, PurgeClass, StorageError, covering_tombstones, lock_scope_for_publish, record_bytes,
     take_bytes,
@@ -16,8 +17,9 @@ use super::super::agent_file_stores::{scope_chain, version_scopes};
 use super::super::agent_files::agent_file_refs;
 use super::super::request_decide::database_now;
 use super::super::tenants::lock_live_job_tenant;
-use super::RenditionState;
+use super::dispatch::AttemptFailure;
 use super::kinds::Reason;
+use super::{RenditionState, TEXT_PART};
 use crate::entity::{render_job, space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
 use crate::{Write, WriteOperation};
@@ -35,12 +37,30 @@ pub(super) enum Failing {
     Lapsed,
 }
 
-/// A converted rendition's pack and the parts its index names.
+/// A converted rendition's pack, the parts its index names and its facts.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct Rendition {
     pub bytes: Vec<u8>,
     pub parts: u32,
+    pub facts: Facts,
+}
+
+/// Packs `text` as the `text` part within its rendition bound, keeping `facts`.
+pub(super) fn pack_text(text: &PreviewText, facts: Facts) -> Result<Rendition, AttemptFailure> {
+    let json = serde_json::to_vec(text).map_err(|error| AttemptFailure::Failed(error.into()))?;
+    let mut pack = Pack::default();
+    pack.part(TEXT_PART, "application/json", json);
+    let bytes =
+        write_pack(pack).map_err(|error| AttemptFailure::Failed(anyhow!(error.to_string())))?;
+    if bytes.len() as u64 > RenditionKind::Text.bound_limit() {
+        return Err(AttemptFailure::OverBound);
+    }
+    Ok(Rendition {
+        bytes,
+        parts: 1,
+        facts,
+    })
 }
 
 /// Reserves the attempt's location for the purge job before any byte is written there.
@@ -71,7 +91,7 @@ pub(super) async fn record_rendition(
     write: &mut Write<'_>,
     job: &render_job::Model,
     (attempt, location): (Uuid, &Location),
-    (size, parts): (usize, u32),
+    (size, parts, facts): (usize, u32, &Facts),
 ) -> Result<()> {
     let Some(locked) = lock_for_change(write, job).await? else {
         write.finish_without_record();
@@ -84,10 +104,15 @@ pub(super) async fn record_rendition(
         return Ok(());
     }
     let now = database_now(tx).await?.fixed_offset();
+    let facts = serde_json::to_value(facts)?;
     RenderJobRepository::builder()
         .connection(tx)
         .build()
-        .record(job.id, (i64::try_from(size)?, i32::try_from(parts)?), now)
+        .record(
+            job.id,
+            (i64::try_from(size)?, i32::try_from(parts)?, facts),
+            now,
+        )
         .await?;
     record_change(write, &locked, RenditionState::Recorded);
     Ok(())

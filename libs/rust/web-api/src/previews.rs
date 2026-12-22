@@ -1,7 +1,7 @@
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
 use lorebay_core::{
-    CutUnit, FileAt, FilePreview, Mark, PreviewError, PreviewText, get_file_preview,
+    Cut, CutUnit, FileAt, FilePreview, Mark, PreviewError, PreviewText, get_file_preview,
     get_file_preview_text,
 };
 use lorebay_http::CALLER_BROWSER_ONLY;
@@ -57,6 +57,7 @@ struct FactsResponse {
 #[serde(tag = "form", rename_all = "snake_case")]
 pub(crate) enum PreviewTextResponse {
     Lines(TextLinesResponse),
+    Table(TextTableResponse),
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -66,6 +67,23 @@ pub(crate) struct TextLinesResponse {
     lines: Vec<TextLineResponse>,
     cut: Option<TextCutResponse>,
     hidden_runs: usize,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TextTableResponse {
+    sheets: Vec<TextSheetResponse>,
+    cut: Option<TextCutResponse>,
+    hidden_runs: usize,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TextSheetResponse {
+    name: Option<String>,
+    rows_total: u64,
+    columns_total: u64,
+    rows: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -90,33 +108,54 @@ struct TextCutResponse {
     unit: String,
 }
 
+impl From<Cut> for TextCutResponse {
+    fn from(cut: Cut) -> Self {
+        Self {
+            shown: cut.shown,
+            total: cut.total,
+            unit: unit_name(cut.unit).into(),
+        }
+    }
+}
+
 impl From<PreviewText> for PreviewTextResponse {
     fn from(value: PreviewText) -> Self {
-        let PreviewText::Lines(text) = value;
-        Self::Lines(TextLinesResponse {
-            language: text.language,
-            lines: text
-                .lines
-                .into_iter()
-                .map(|line| TextLineResponse {
-                    number: line.number,
-                    spans: line
-                        .spans
-                        .into_iter()
-                        .map(|span| TextSpanResponse {
-                            text: span.text,
-                            marks: span.marks.into_iter().map(mark_name).collect(),
-                        })
-                        .collect(),
-                })
-                .collect(),
-            cut: text.cut.map(|cut| TextCutResponse {
-                shown: cut.shown,
-                total: cut.total,
-                unit: unit_name(cut.unit).into(),
+        match value {
+            PreviewText::Lines(text) => Self::Lines(TextLinesResponse {
+                language: text.language,
+                lines: text
+                    .lines
+                    .into_iter()
+                    .map(|line| TextLineResponse {
+                        number: line.number,
+                        spans: line
+                            .spans
+                            .into_iter()
+                            .map(|span| TextSpanResponse {
+                                text: span.text,
+                                marks: span.marks.into_iter().map(mark_name).collect(),
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+                cut: text.cut.map(Into::into),
+                hidden_runs: text.hidden_runs,
             }),
-            hidden_runs: text.hidden_runs,
-        })
+            PreviewText::Table(text) => Self::Table(TextTableResponse {
+                sheets: text
+                    .sheets
+                    .into_iter()
+                    .map(|sheet| TextSheetResponse {
+                        name: sheet.name,
+                        rows_total: sheet.rows_total,
+                        columns_total: sheet.columns_total,
+                        rows: sheet.rows,
+                    })
+                    .collect(),
+                cut: text.cut.map(Into::into),
+                hidden_runs: text.hidden_runs,
+            }),
+        }
     }
 }
 
