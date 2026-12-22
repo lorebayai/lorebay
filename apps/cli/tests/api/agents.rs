@@ -11,11 +11,10 @@ use crate::helpers::{
 
 #[tokio::test]
 async fn agent_list_returns_next_page_when_cursor_is_given() {
-    let server = Server::configured(
-        json!({"identity": {"agent_sign_in_limit": 50, "agent_sign_in_rate_limit": 50}}),
-    )
+    let server = Server::signed_in_with(json!({
+        "identity": {"agent_sign_in_limit": 50, "agent_sign_in_rate_limit": 50}
+    }))
     .await;
-    server.login().await;
     for number in 0..26 {
         server.agent(&format!("Agent {number:02}")).await;
     }
@@ -78,9 +77,8 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
     reason = "one disconnect scenario checks first human output and retained JSON history"
 )]
 async fn agent_disconnect_keeps_agent_and_connection_history() {
-    let server = Server::start().await;
-    server.login().await;
-    server.login_as(SECOND_USERNAME).await;
+    let server = Server::signed_in().await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     let name = "Claude Code / home? #+%";
     let space = create(&server, "Work").await;
     let tokens = server.agent(name).await;
@@ -160,8 +158,7 @@ async fn assert_human_and_repeated_disconnect(server: &Server, id: &str, first: 
 
 #[tokio::test]
 async fn agent_disconnect_fails_with_server_error_when_agent_is_unknown() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     server.agent("Keep me").await;
     for mode in ["human", "json"] {
         let mut arguments = vec![
@@ -210,8 +207,7 @@ async fn agent_disconnect_fails_with_server_error_when_agent_is_unknown() {
 
 #[tokio::test]
 async fn agent_disconnect_cancels_when_input_is_not_terminal() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     server.agent("Keep me").await;
     let listed = server.run(&["agent", "list", "--json"]).await;
     assert_success(&listed);
@@ -239,8 +235,7 @@ async fn agent_disconnect_cancels_when_input_is_not_terminal() {
 
 #[tokio::test]
 async fn agent_list_escapes_control_characters_in_server_text() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let name = "Agent\u{1b}[31m\n\t\r\u{7}";
     server.agent(name).await;
     let saved = server.run(&["agent", "list", "--json"]).await;
@@ -265,8 +260,7 @@ async fn agent_list_escapes_control_characters_in_server_text() {
 
 #[tokio::test]
 async fn agent_list_preserves_field_errors_when_after_is_invalid() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     for mode in ["human", "json"] {
         let mut arguments = vec!["agent", "list", "--after", "invalid"];
         if mode == "json" {

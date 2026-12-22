@@ -13,8 +13,7 @@ use super::{
 };
 
 pub async fn knowledge_context() -> (Server, String) {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let space = create(&server, "Team").await;
     (server, space)
 }

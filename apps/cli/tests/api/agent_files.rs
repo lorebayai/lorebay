@@ -152,7 +152,7 @@ async fn assert_named_version_downloads(
     reason = "The scenario validates download refusals from the daemon."
 )]
 async fn assert_download_refusals(server: &Server, space: &str, key: &str, directory: &Path) {
-    server.login_as(SECOND_USERNAME).await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     let denied = server
         .run_as(
             SECOND_USERNAME,

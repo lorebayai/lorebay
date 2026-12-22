@@ -529,8 +529,7 @@ async fn assert_invalid_pin_links(server: &Server, space: &str) {
 
 #[tokio::test]
 async fn pins_surface_off_hides_help_and_exits_seven() {
-    let server = Server::configured(json!({"release": {"pins": false}})).await;
-    server.login().await;
+    let server = Server::signed_in_with(json!({"release": {"pins": false}})).await;
     let space = create(&server, "Ops").await;
     let help = server.run(&["--help"]).await;
     assert_success(&help);

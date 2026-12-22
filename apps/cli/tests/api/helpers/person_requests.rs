@@ -14,7 +14,7 @@ use super::{
 };
 
 pub async fn contributor(server: &Server, space: &str) {
-    server.login_as(SECOND_USERNAME).await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     assert_success(
         &server
             .run(&[

@@ -30,6 +30,7 @@ mod knowledge_history;
 mod output;
 mod person_requests;
 mod revisions;
+mod session;
 mod task_deletion;
 mod task_filters;
 mod tasks;
@@ -88,6 +89,12 @@ impl Server {
     }
 
     pub async fn configured(settings: Value) -> Self {
+        let mut polling = json!({"identity": {"device_poll_interval_seconds": 1}});
+        merge_settings(&mut polling, &settings);
+        Self::launch(polling).await
+    }
+
+    async fn launch(settings: Value) -> Self {
         let directory = TempDir::new().unwrap();
         let username = scenario_username(&directory);
         let users = directory.path().join("users.json");
@@ -199,7 +206,8 @@ impl Server {
 
     pub async fn login_as(&self, username: &str) -> Output {
         let login = self.device_signing_in_as(username).await;
-        self.decide_device_as(&login, "confirm", username).await;
+        self.decide_device_as(&login.code, "confirm", username)
+            .await;
         let output = login.finish().await;
         assert_success(&output);
         output
@@ -246,10 +254,11 @@ impl Server {
     }
 
     pub async fn decide_device(&self, login: &DeviceSigningIn, decision: &str) {
-        self.decide_device_as(login, decision, &self.username).await;
+        self.decide_device_as(&login.code, decision, &self.username)
+            .await;
     }
 
-    async fn decide_device_as(&self, login: &DeviceSigningIn, decision: &str, username: &str) {
+    async fn decide_device_as(&self, code: &str, decision: &str, username: &str) {
         let person = self
             .internal_json(
                 Method::POST,
@@ -261,15 +270,15 @@ impl Server {
         let read = self
             .internal_json(
                 Method::GET,
-                &format!("/v1/me/device-requests/{}", login.code),
+                &format!("/v1/me/device-requests/{code}"),
                 Value::Null,
                 person["access_token"].as_str(),
             )
             .await;
-        assert_eq!(read["user_code"], login.code);
+        assert_eq!(read["user_code"], code);
         self.internal_json(
             Method::POST,
-            &format!("/v1/me/device-requests/{}", login.code),
+            &format!("/v1/me/device-requests/{code}"),
             if decision == "confirm" {
                 json!({"decision": decision, "namespace": "team"})
             } else {
@@ -768,7 +777,7 @@ fn server_config(
         "server_admins": [{"name": admin, "username": admin}],
         "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
         "org": {"name":"Team", "slug":"team"},
-        "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000, "device_poll_interval_seconds": 1}});
+        "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000}});
     merge_settings(&mut config, settings);
     if let Some(api) = config["bases"]["api"].as_str() {
         let mut api = Url::parse(api).unwrap();

@@ -12,9 +12,8 @@ const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,a
 
 #[tokio::test]
 async fn audit_list_reads_filters_exports_and_refuses() {
-    let server = Server::configured(json!({"audit": true})).await;
-    server.login().await;
-    server.login_as(SECOND_USERNAME).await;
+    let server = Server::signed_in_with(json!({"audit": true})).await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     seed_audit_world(&server).await;
     let deadline = Instant::now() + WAIT;
     let first = loop {
