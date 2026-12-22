@@ -91,6 +91,9 @@ macro_rules! __identity_provider {
                 if action == "identity" {
                     return Ok(value.clone());
                 }
+                if action == "link_identity" {
+                    return link_identity(state, subject, body);
+                }
                 if !matches!(action, "change_email" | "set_password") {
                     return Err(status_error(StatusCode::NOT_FOUND));
                 }
@@ -185,6 +188,32 @@ macro_rules! __identity_provider {
                         applied.insert(action.to_owned(), json!(key));
                     }
                 }
+            }
+
+            fn link_identity(
+                state: &mut ProviderState,
+                subject: &str,
+                body: &Value,
+            ) -> Result<Value, ProviderError> {
+                let provider = required_str(body, "provider")?.to_owned();
+                let address = required_str(body, "address")?.to_owned();
+                let identity = json!({
+                    "id": Uuid::now_v7().to_string(),
+                    "provider": provider,
+                    "address": address,
+                    "linked_at": "2026-11-02T09:16:00.000Z",
+                });
+                let value = state
+                    .accounts
+                    .get_mut(subject)
+                    .ok_or_else(|| status_error(StatusCode::UNAUTHORIZED))?;
+                if !value["identities"].is_array() {
+                    value["identities"] = json!([]);
+                }
+                if let Some(identities) = value["identities"].as_array_mut() {
+                    identities.push(identity.clone());
+                }
+                Ok(identity)
             }
 
             fn required_str<'a>(body: &'a Value, field: &str) -> Result<&'a str, ProviderError> {

@@ -24,6 +24,15 @@ impl<C: ConnectionTrait> AccountPasswordRepository<'_, C> {
             .map(|row| row.map(Secret::from))
     }
 
+    pub async fn set_at(&self, id: Uuid) -> Result<Option<DateTime<FixedOffset>>, DbErr> {
+        Entity::find_by_id(id)
+            .select_only()
+            .column(Column::SetAt)
+            .into_tuple::<DateTime<FixedOffset>>()
+            .one(self.connection)
+            .await
+    }
+
     pub async fn lock(
         &self,
         id: Uuid,

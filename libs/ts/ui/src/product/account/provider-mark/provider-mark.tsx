@@ -3,17 +3,22 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { KeyRound } from "lucide-react";
+import { KeyRound, LogIn } from "lucide-react";
 import {
   SignInProviderMark,
   type SignInProvider,
+  type SignInProviderLogo,
 } from "../../../blocks/auth/oauth-buttons";
 import { Icon } from "../../../icon";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./provider-mark.module.css";
 
 export type SignInMethod =
-  { kind: "password" } | { kind: "provider"; provider: SignInProvider };
+  | { kind: "password" }
+  | {
+      kind: "provider";
+      provider: Omit<SignInProvider, "logo"> & { logo?: SignInProviderLogo };
+    };
 
 export function signInMethodLabel(method: SignInMethod): string {
   return method.kind === "password" ? "Password" : method.provider.name;
@@ -45,8 +50,10 @@ export function ProviderMark({
     children:
       method.kind === "password" ? (
         <Icon icon={KeyRound} />
-      ) : (
+      ) : method.provider.logo ? (
         <SignInProviderMark logo={method.provider.logo} />
+      ) : (
+        <Icon icon={LogIn} />
       ),
   };
 

@@ -228,6 +228,7 @@ macro_rules! isolation_sweep {
     ($start:path $(, $assert:path)? $(; $backend:path)?) => {
         $crate::__isolation_write_cases! {
             AcceptTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept"),
+            AddAccountEvent => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             ChangeGoal => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}"),
             ChangeGoalGates => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates"),
             DropGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop"),

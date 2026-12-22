@@ -13,8 +13,8 @@ macro_rules! __identity_store {
             use ::lorebay_auth::{
                 AccountChangeError, AccountFeature, AccountFlow, AccountInbound, AccountStore,
                 AccountStoreCapabilities, EmailChange, EmailChangeReason, EndedCounts, FlowMode,
-                InboundError, NewAccount, OutsideAccount, OutsideIdentity, PasswordChangeReason,
-                SecondStep, SessionsEnd,
+                InboundError, LinkedIdentity, NewAccount, OutsideAccount, OutsideIdentity,
+                PasswordChangeReason, PasswordWay, SecondStep, SessionsEnd, WaysToSignIn,
             };
             use ::lorebay_http::IdempotencyKey;
             use ::lorebay_types::{Clock, Secret, SystemClock};
@@ -430,6 +430,62 @@ macro_rules! __identity_store {
                         self.request("start_recovery", json!({"email": email}))
                             .await?;
                         Ok(())
+                    })
+                }
+
+                fn ways_to_sign_in<'a>(
+                    &'a self,
+                    account: &'a str,
+                ) -> BoxFuture<'a, Result<WaysToSignIn, AccountChangeError>> {
+                    Box::pin(async move {
+                        // Reference-host callers sign in by token without populating this map.
+                        let Ok(subject) = self.subject(account) else {
+                            return Ok(WaysToSignIn::default());
+                        };
+                        let value = self
+                            .request("identity", json!({"subject": subject}))
+                            .await
+                            .map_err(|_| AccountChangeError::PlatformFailure)?;
+                        let password = (!value["password"].is_null())
+                            .then(|| PasswordWay::builder().set_at(None).build());
+                        let identities = value["identities"]
+                            .as_array()
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .map(|item| {
+                                        let id = item["id"]
+                                            .as_str()
+                                            .ok_or(AccountChangeError::PlatformFailure)?
+                                            .to_owned();
+                                        let provider = item["provider"]
+                                            .as_str()
+                                            .ok_or(AccountChangeError::PlatformFailure)?
+                                            .to_owned();
+                                        let address = item["address"]
+                                            .as_str()
+                                            .ok_or(AccountChangeError::PlatformFailure)?
+                                            .to_owned();
+                                        let linked_at = item["linked_at"]
+                                            .as_str()
+                                            .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+                                            .map(|time| time.to_utc())
+                                            .ok_or(AccountChangeError::PlatformFailure)?;
+                                        Ok(LinkedIdentity::builder()
+                                            .id(id)
+                                            .provider(provider)
+                                            .address(address)
+                                            .linked_at(linked_at)
+                                            .build())
+                                    })
+                                    .collect::<Result<Vec<_>, AccountChangeError>>()
+                            })
+                            .transpose()?
+                            .unwrap_or_default();
+                        Ok(WaysToSignIn::builder()
+                            .password(password)
+                            .identities(identities)
+                            .build())
                     })
                 }
             }

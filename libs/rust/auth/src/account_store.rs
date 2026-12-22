@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_http::IdempotencyKey;
@@ -102,6 +103,12 @@ pub trait AccountStore: Send + Sync {
         credential: Option<&'a Secret<String>>,
         email: &'a str,
     ) -> BoxFuture<'a, Result<()>>;
+
+    /// The ways the account signs in; `PlatformFailure` when the read can't complete.
+    fn ways_to_sign_in<'a>(
+        &'a self,
+        account_id: &'a str,
+    ) -> BoxFuture<'a, Result<WaysToSignIn, AccountChangeError>>;
 }
 
 /// Every variant except `Unsettled` is final.
@@ -209,6 +216,15 @@ pub struct EndedCounts {
     pub tokens: u64,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct LinkedIdentity {
+    pub id: String,
+    pub provider: String,
+    pub address: String,
+    pub linked_at: DateTime<Utc>,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewAccount {
@@ -222,6 +238,20 @@ pub struct NewAccount {
 pub struct OutsideIdentity {
     pub issuer: String,
     pub subject: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PasswordWay {
+    /// None when the store keeps no password change time.
+    pub set_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct WaysToSignIn {
+    pub password: Option<PasswordWay>,
+    pub identities: Vec<LinkedIdentity>,
 }
 
 impl From<AccountStoreError> for Problem {

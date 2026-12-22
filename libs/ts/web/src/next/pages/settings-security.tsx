@@ -1,6 +1,7 @@
+import { presetSignInProvider } from "@lorebay/ui/oauth-buttons";
 import { host } from "@host";
 
-import type { SessionDevice } from "../../api/accounts";
+import type { SessionDevice, WaysToSignIn } from "../../api/accounts";
 import { requestAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
@@ -8,9 +9,13 @@ import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
 import { readSessionDevices } from "../../server/session-devices";
+import { readSignInMethods } from "../../server/sign-in-methods";
 import { SettingsReadFailure } from "../../shell/settings-section";
 import { noticeDate } from "../../tables/notice-change";
-import type { BrowserSession } from "../../views/account/accounts/sign-in-and-security/security-model";
+import type {
+  BrowserSession,
+  SecurityMethod,
+} from "../../views/account/accounts/sign-in-and-security/security-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
@@ -128,24 +133,75 @@ function mapBrowserSessions(
   );
 }
 
+function formatPasswordDate(iso: string, timeZone: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  try {
+    return noticeDate(iso, timeZone);
+  } catch {
+    return noticeDate(iso, "UTC");
+  }
+}
+
+function mapSignInMethods(
+  ways: WaysToSignIn,
+  oidcProviders: readonly { id: string; name: string }[],
+  timeZone: string,
+): readonly SecurityMethod[] {
+  const providerNames = new Map(
+    oidcProviders.map((provider) => [provider.id, provider.name]),
+  );
+  const methods: SecurityMethod[] = [
+    {
+      method: { kind: "password" },
+      set: ways.password !== null,
+      value: ways.password?.set_at
+        ? formatPasswordDate(ways.password.set_at, timeZone)
+        : undefined,
+    },
+  ];
+  for (const identity of ways.identities) {
+    const preset = presetSignInProvider(identity.provider);
+    methods.push({
+      key: `identity:${identity.id}`,
+      method: {
+        kind: "provider",
+        provider: {
+          id: identity.provider,
+          name:
+            providerNames.get(identity.provider) ??
+            preset?.name ??
+            identity.provider,
+          logo: preset?.logo,
+        },
+      },
+      value: identity.address,
+    });
+  }
+  return methods;
+}
+
 export default async function SettingsSecurityPage() {
   const address = await requestAddress();
   const result = await guardedRead(address, async () => {
     const access = await gate("settings_security");
     if (access.kind === "notice") return { kind: "notice" as const };
     const viewer = await requireViewer(address);
-    const [discovery, devices, namespace, timeZone] = await Promise.all([
-      readDiscovery(),
-      readSessionDevices(),
-      pageNamespace(),
-      readFrameTimeZone(),
-    ]);
+    const [discovery, devices, signInMethods, namespace, timeZone] =
+      await Promise.all([
+        readDiscovery(),
+        readSessionDevices(),
+        readSignInMethods(),
+        pageNamespace(),
+        readFrameTimeZone(),
+      ]);
     return {
       kind: "open" as const,
       viewerId: viewer.userId,
       namespaceId: namespace.id,
       discovery,
       devices,
+      signInMethods,
       timeZone,
     };
   });
@@ -163,7 +219,13 @@ export default async function SettingsSecurityPage() {
     return <LinkNoticePage />;
   }
 
-  const { viewerId, namespaceId, discovery, devices, timeZone } = result.value;
+  const { viewerId, namespaceId, discovery, devices, signInMethods, timeZone } =
+    result.value;
+  const methods = mapSignInMethods(
+    signInMethods,
+    discovery.capabilities.sign_in_methods.oidc,
+    timeZone,
+  );
   const browsers = mapBrowserSessions(devices, timeZone);
   const showSecurityEmails =
     discovery.capabilities.notifier_channels.includes("email");
@@ -173,6 +235,7 @@ export default async function SettingsSecurityPage() {
       <DrawnNamespace id={namespaceId} address={address} />
       <SettingsSecurityClient
         viewerId={viewerId}
+        initialMethods={methods}
         initialBrowsers={browsers}
         showSecurityEmails={showSecurityEmails}
       />

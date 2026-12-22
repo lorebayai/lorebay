@@ -3,7 +3,7 @@
 `lorebay-auth` provides account ports, sign-in, OAuth, ES256 signing, routes,
 jobs and migrations. `AccountStore` implements the Host's sign-in methods;
 `UsersFileAccounts` supplies the OSS password adapter. `AccountInbound` handles
-account creation, email, session ends, deletion and events in-process, with Host write forms for email and session ends.
+account creation, email, session ends, deletion and events in-process, with Host write forms for email, session ends and events.
 `default_account_store` provides database accounts; `default_sign_in_methods` exports password and device grants.
 `default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
 stores keyed address hashes. `state(&Parts)` needs `TokenVerifier` and
@@ -16,7 +16,7 @@ time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
 Confirm codes work once for that account within 24h while the setup link lives. `create_session_route()` serves Internal `POST /me/sessions` for `password`/`hosted`.
 `create_account_route()` serves Internal `POST /me/account`, which creates a database account and session from a live setup link. `BotCheckConfig` selects Turnstile or hCaptcha. `bot_check_route()` verifies tokens for hosted flows.
 Hosted sign-in reuses a live session or records an outside bearer. First use needs timed `amr` or `auth_time` within 24h past or 60s ahead.
-Session verification exposes the immutable `Verified.qualifying_sign_in` recorded at password sign-in or mapped from the issuer's first-use claims. Session list/end method routers mount on both listeners.
+Session verification exposes the immutable `Verified.qualifying_sign_in` recorded at password sign-in or mapped from the issuer's first-use claims. Session and identity routes mount on both listeners (`/me/sessions`, `/me/identities`).
 `consent_request_routes()` is Internal browser-only; `link_routes()` mounts
 on both Web API listeners under `short_links`. `consent_decision_route()`
 is browser-only at `/namespaces/{namespace}/sign-ins`, separately gated.

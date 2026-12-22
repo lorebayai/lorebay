@@ -6,8 +6,10 @@ import type { OnceBackupCodes } from "@lorebay/ui/secret-once-field";
 import type { AccountProvider } from "../sign-up/account-parts";
 
 export type SecurityMethod = {
+  key?: string;
   method: SignInMethod;
   value?: string;
+  set?: boolean;
   change?: "set" | "change" | "link" | "unlink";
   blockedReason?: string;
 };

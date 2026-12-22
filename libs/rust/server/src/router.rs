@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use axum::Router;
 use axum::extract::Request;
 use axum::http::header::{CACHE_CONTROL, ETAG};
-use axum::http::{HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{Next, from_fn, from_fn_with_state, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
@@ -30,7 +30,7 @@ use crate::release_gate::{
 };
 use crate::signature::{apply_signature, apply_signed_limits};
 use crate::web_proxy::{WebProxy, public_web};
-use crate::{AppState, HostRoute, Listener, delivery, fallback, health};
+use crate::{AppState, HostRoute, Listener, MethodSurface, delivery, fallback, health};
 use crate::{discovery, openapi, previews};
 
 pub(crate) struct Routers {
@@ -112,6 +112,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/account",
     "/v1/me/bot-checks",
     "/v1/me/notification-settings",
+    "/v1/me/identities",
     "/v1/me/sessions",
     "/v1/me/cli-steps",
     "/v1/me/device-requests",
@@ -666,6 +667,7 @@ fn browser_session_routes(state: &AppState, listener: Listener) -> Router<AppSta
         ))
     };
     routes
+        .merge(identity_routes(state, listener))
         .merge(gate(
             Router::new().route(
                 "/me/sessions/current",
@@ -687,4 +689,48 @@ fn browser_session_routes(state: &AppState, listener: Listener) -> Router<AppSta
             Surface("sign_in"),
             Some(WEB_API_SURFACE),
         ))
+}
+
+fn identity_routes(state: &AppState, listener: Listener) -> Router<AppState> {
+    let mounted = match listener {
+        Listener::Internal => "/v1/me/identities".to_owned(),
+        Listener::Public => join(&state.bases.api, "/v1/me/identities"),
+    };
+    let routes = Router::new()
+        .route(
+            "/me/identities",
+            lorebay_auth::list_identities_route().merge(lorebay_auth::add_identity_route()),
+        )
+        .route(
+            "/me/identities/{identity}",
+            lorebay_auth::remove_identity_route(),
+        );
+    gate_methods(
+        routes,
+        state,
+        &mounted,
+        vec![
+            MethodSurface::builder()
+                .method(Method::GET)
+                .path("")
+                .surface(Surface("sign_in_security"))
+                .build(),
+            MethodSurface::builder()
+                .method(Method::POST)
+                .path("")
+                .surface(Surface("sign_in_security"))
+                .build(),
+            MethodSurface::builder()
+                .method(Method::POST)
+                .path("")
+                .surface(Surface("social_sign_in"))
+                .build(),
+            MethodSurface::builder()
+                .method(Method::DELETE)
+                .path("/{identity}")
+                .surface(Surface("sign_in_security"))
+                .build(),
+        ],
+        Some(WEB_API_SURFACE),
+    )
 }

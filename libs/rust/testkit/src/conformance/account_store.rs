@@ -20,7 +20,9 @@
 /// - `issuer() -> Result<&FakeIssuer>` (the public type from `identity_fixture!`);
 /// - `sign_outside(&Value) -> Result<Secret<String>>`;
 /// - async `provider_request(&str, Value) -> Result<Value>` (map action `"refuse_next"` with
-///   `{"subject", "refusal": "lost_answer" | "platform_failure"}` to the platform's own fault hook),
+///   `{"subject", "refusal": "lost_answer" | "platform_failure"}` to the platform's own fault hook,
+///   and `"link_identity"` with `{"subject", "provider", "address"}` to link an identity and return
+///   it as the store lists it),
 ///   `issue(&Value) -> Result<Secret<String>>`,
 ///   `credentials(&str) -> Result<(Secret<String>, Secret<String>)>` (CLI and agent tokens).
 ///
@@ -757,6 +759,77 @@ macro_rules! __account_hosted_scenarios {
         }
 
         #[::tokio::test]
+        async fn list_identities_reads_and_refuses_changes() -> Result<()> {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
+                let sessions = driver.credential_sessions().await?;
+                let checked = driver
+                    .provider_request("check", json!({"username": "alice", "password": TEST_PASSWORD}))
+                    .await?;
+                let subject = checked["subject"].as_str().context("missing subject")?;
+                let mut linked = vec![
+                    driver
+                        .provider_request(
+                            "link_identity",
+                            json!({"subject": subject, "provider": "google", "address": "alice@gmail.example"}),
+                        )
+                        .await?,
+                    driver
+                        .provider_request(
+                            "link_identity",
+                            json!({"subject": subject, "provider": "github", "address": "alice@github.example"}),
+                        )
+                        .await?,
+                ];
+                linked.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+                let listed = driver
+                    .request(Method::GET, "/me/identities", ::serde_json::Value::Null, Some(&sessions.browser.bearer))
+                    .await?;
+                assert!(
+                    listed.headers()["cache-control"]
+                        .to_str()?
+                        .contains("no-store")
+                );
+                let before = identity_support::response_json(listed, StatusCode::OK).await?;
+                assert!(before["password"].is_object());
+                let mut got = before["identities"].as_array().context("identities array")?.clone();
+                got.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+                assert_eq!(got, linked);
+
+                let denied = driver
+                    .request(Method::GET, "/me/identities", ::serde_json::Value::Null, Some(&sessions.cli))
+                    .await?;
+                driver.assert_problem(denied, StatusCode::FORBIDDEN, "caller.browser_only").await?;
+
+                driver.take_events();
+                driver.take_records();
+                let id = linked[0]["id"].as_str().context("identity id")?;
+                for (method, path) in [
+                    (Method::POST, "/me/identities".to_owned()),
+                    (Method::DELETE, format!("/me/identities/{id}")),
+                ] {
+                    let response = driver
+                        .request(method, &path, json!({}), Some(&sessions.browser.bearer))
+                        .await?;
+                    let body = identity_support::response_json(response, StatusCode::NOT_IMPLEMENTED).await?;
+                    assert_eq!(body["code"], "server.feature_unsupported");
+                }
+                assert!(driver.take_events().is_empty());
+                assert!(driver.take_records().iter().all(Vec::is_empty));
+                let after = identity_support::response_json(
+                    driver
+                        .request(Method::GET, "/me/identities", ::serde_json::Value::Null, Some(&sessions.browser.bearer))
+                        .await?,
+                    StatusCode::OK,
+                )
+                .await?;
+                assert_eq!(after, before);
+                Ok(())
+            })
+            .await
+        }
+
+        #[::tokio::test]
         async fn store_refusal_changes_nothing_when_platform_fails() -> Result<()> {
             $make(async |port: &$driver| {
                 let driver = &Scenario { port };
@@ -906,9 +979,16 @@ macro_rules! __account_hosted_scenarios {
                 let state = driver.state();
                 let inbound = driver.inbound();
                 let account = session.account;
-                let kinds = ["account.password_changed", "account.email_changed"];
+                let kinds = ["account.password_changed", "account.email_changed", "account.identity_linked"];
                 let matches = |event: &Event| {
                     event.account_id == Some(account) && kinds.contains(&event.kind.as_str())
+                };
+                let linked_event = || {
+                    SignInEvent::builder()
+                        .event(LinkedEvent::IdentityLinked {
+                            provider: "social".to_owned(),
+                        })
+                        .build()
                 };
                 let db = state.database.connection();
                 let tx = state.database.begin_write().await?;
@@ -917,6 +997,9 @@ macro_rules! __account_hosted_scenarios {
                     .await?;
                 inbound
                     .change_account_email_in_write(&tx, account, "new@example.com", cutoff)
+                    .await?;
+                inbound
+                    .add_account_event_in_write(&tx, account, linked_event())
                     .await?;
                 tx.rollback().await?;
                 assert_eq!(driver.profile(&session.bearer).await?, profile);
@@ -929,13 +1012,18 @@ macro_rules! __account_hosted_scenarios {
                 let email = inbound
                     .change_account_email_in_write(&tx, account, "new@example.com", cutoff)
                     .await?;
+                let added = inbound
+                    .add_account_event_in_write(&tx, account, linked_event())
+                    .await?;
                 assert_eq!(
                     (ended.value.browsers, ended.value.cli_sign_ins, ended.value.tokens), (1, 0, 0)
                 );
                 assert_eq!(ended.records[0].operation, WriteOperation::DeleteSession);
-                let records = [ended.records, email.records].concat();
+                assert_eq!(added.records.len(), 1);
+                assert_eq!(added.records[0].operation, WriteOperation::AddAccountEvent);
+                let records = [ended.records, email.records, added.records].concat();
                 state.library.finish_write(tx, &records, ended.rate_limit_reservation).await?;
-                let events = driver.wait_for_events(2, matches).await?;
+                let events = driver.wait_for_events(3, matches).await?;
                 assert_eq!(events.iter().map(|event| event.kind.as_str()).collect::<Vec<_>>(), kinds);
                 Ok(())
             })

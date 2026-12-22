@@ -2720,6 +2720,7 @@ impl<'a> Write<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WriteOperation {
     AcceptTask,
+    AddAccountEvent,
     AddCheckpoint,
     AddComment,
     AddExportContents,

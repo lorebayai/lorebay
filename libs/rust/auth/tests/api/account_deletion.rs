@@ -1235,7 +1235,7 @@ async fn setup_s1_state(
     let (session_id, session_refresh) = setup_s1_session(auth_a).await?;
 
     harness
-        .seed_identity(alice, TEST_ISSUER, TEST_SUBJECT)
+        .seed_identity(alice, TEST_ISSUER, TEST_SUBJECT, None)
         .await?;
     harness.store.set_fail_delete(true);
     change_profile(

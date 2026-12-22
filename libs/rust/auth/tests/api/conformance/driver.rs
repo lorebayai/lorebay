@@ -289,6 +289,18 @@ impl IdentityDriver {
         self.harness.people_in(tenant).await
     }
 
+    pub async fn seed_identity(
+        &self,
+        account_id: Uuid,
+        issuer: &str,
+        subject: &str,
+        listed: Option<(&str, &str)>,
+    ) -> Result<Uuid> {
+        self.harness
+            .seed_identity(account_id, issuer, subject, listed)
+            .await
+    }
+
     pub async fn dispatch(&self, request: Request<Body>) -> Result<Response> {
         Ok(auth_router(self.state()).oneshot(request).await?)
     }

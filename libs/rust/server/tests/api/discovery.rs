@@ -11,7 +11,8 @@ use futures_util::future::{BoxFuture, ready};
 use lorebay_auth::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
     ConfiguredSignUp, EmailChange, EmailChangeReason, EndedCounts, FlowMode, NewAccount,
-    OutsideIdentity, PasswordChangeReason, SecondStep, SignUpMode, default_sign_in_methods,
+    OutsideIdentity, PasswordChangeReason, SecondStep, SignUpMode, WaysToSignIn,
+    default_sign_in_methods,
 };
 use lorebay_core::{
     AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
@@ -194,6 +195,13 @@ impl AccountStore for Accounts {
         _email: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
         refuse()
+    }
+
+    fn ways_to_sign_in<'a>(
+        &'a self,
+        _account_id: &'a str,
+    ) -> BoxFuture<'a, Result<WaysToSignIn, AccountChangeError>> {
+        Box::pin(ready(Ok(WaysToSignIn::default())))
     }
 }
 

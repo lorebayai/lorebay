@@ -30,7 +30,7 @@ use crate::account_store::{refuse, refuse_change};
 use crate::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
     EmailChange, EmailChangeReason, EndedCounts, FlowMode, NewAccount, OutsideIdentity,
-    PasswordChangeReason, SecondStep,
+    PasswordChangeReason, PasswordWay, SecondStep, WaysToSignIn,
 };
 
 /// Persists and reads the host's mapping from users-file usernames to account IDs.
@@ -178,6 +178,17 @@ impl AccountStore for UsersFileAccounts {
         _email: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
         refuse()
+    }
+
+    fn ways_to_sign_in<'a>(
+        &'a self,
+        _account_id: &'a str,
+    ) -> BoxFuture<'a, Result<WaysToSignIn, AccountChangeError>> {
+        ready(Ok(WaysToSignIn::builder()
+            .password(PasswordWay::builder().set_at(None).build())
+            .identities(Vec::new())
+            .build()))
+        .boxed()
     }
 }
 

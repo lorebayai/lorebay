@@ -568,6 +568,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeleteKnowledgeEntry => "DeleteKnowledgeEntry",
         WriteOperation::DeletePersonalContext => "DeletePersonalContext",
         WriteOperation::DeleteReadyExports => "DeleteReadyExports",
+        WriteOperation::AddAccountEvent => "AddAccountEvent",
         WriteOperation::DeleteSession => "DeleteSession",
         WriteOperation::DeleteSpace => "DeleteSpace",
         WriteOperation::DeleteReplacedRefreshTokens => "DeleteReplacedRefreshTokens",
@@ -683,6 +684,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DeleteExpiredSignIns => None,
         WriteOperation::DeleteKnowledgeEntry => Some(KNOWLEDGE_REMOVED),
         WriteOperation::DeletePersonalContext => None,
+        WriteOperation::AddAccountEvent => None,
         WriteOperation::DeleteSession => None,
         WriteOperation::DeleteReplacedRefreshTokens => None,
         WriteOperation::DeleteTask => None,
@@ -863,6 +865,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeleteKnowledgeEntry
         | WriteOperation::DeletePersonalContext
         | WriteOperation::DeleteReplacedRefreshTokens
+        | WriteOperation::AddAccountEvent
         | WriteOperation::DeleteSession
         | WriteOperation::DeleteSpace
         | WriteOperation::DeleteTask
