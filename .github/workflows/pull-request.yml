@@ -245,9 +245,15 @@ jobs:
         uses: moonrepo/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
+      - name: Check Rust Changes
+        id: rust
+        shell: bash
+        run: moon query tasks --affected --id test --toolchain rust | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
       - name: Install Rust Toolchain
+        if: steps.rust.outputs.affected == 'true'
         run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
+        if: steps.rust.outputs.affected == 'true'
         uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: ci-linux-tests-lib-v6
@@ -256,7 +262,8 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
       - name: Run Unit Tests
-        run: moon ci :test --downstream none
+        if: steps.rust.outputs.affected == 'true'
+        run: cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation
 
   integration-shard:
     name: integration (${{ matrix.shard }})
@@ -329,7 +336,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [daemon, server, rest]
+        shard: ${{ fromJSON(github.event_name == 'merge_group' && '["daemon","server","rest"]' || '["server","rest"]') }}
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
