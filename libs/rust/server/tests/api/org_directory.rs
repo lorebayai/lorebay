@@ -72,10 +72,13 @@ async fn restart_with_new_org_slug_releases_prior_slug() {
         assert_eq!(tenant.creator_person_id, None);
         assert_eq!(tenant.created_at, original.created_at);
     }
-    let availability =
-        tenant_slug_availability(&transaction, &slugs[0].clone().try_into().unwrap())
-            .await
-            .unwrap();
+    let availability = tenant_slug_availability(
+        &transaction,
+        &slugs[0].clone().try_into().unwrap(),
+        TenantKind::Org,
+    )
+    .await
+    .unwrap();
     assert!(availability.available);
     transaction.commit().await.unwrap();
     database.close().await.unwrap();
@@ -230,7 +233,7 @@ async fn assert_reserved_personal_conflict(fixture: &mut Fixture, other_id: &str
     let database = connect(fixture).await?;
     let tx = database.begin().await?;
     assert!(
-        !tenant_slug_availability(&tx, &"acme".to_owned().try_into()?)
+        !tenant_slug_availability(&tx, &"acme".to_owned().try_into()?, TenantKind::Org)
             .await?
             .available
     );

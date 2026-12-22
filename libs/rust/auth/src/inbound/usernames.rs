@@ -1,5 +1,7 @@
 use anyhow::Context;
-use lorebay_core::{TENANT_SLUG_MAX_BYTES, TenantError, TenantSlug, tenant_slug_availability};
+use lorebay_core::{
+    TENANT_SLUG_MAX_BYTES, TenantError, TenantKind, TenantSlug, tenant_slug_availability,
+};
 use sea_orm::DatabaseTransaction;
 
 /// Suggests a free username from the identity's username or name, with a fixed fallback.
@@ -16,7 +18,7 @@ pub(crate) async fn suggest_username(
         .unwrap_or_else(|| FALLBACK_BASE.to_owned());
     let slug = TenantSlug::try_from(base.clone())
         .or_else(|_| TenantSlug::try_from(format!("{base}-2")))?;
-    let availability = tenant_slug_availability(transaction, &slug).await?;
+    let availability = tenant_slug_availability(transaction, &slug, TenantKind::Personal).await?;
     if availability.available {
         return Ok(slug);
     }

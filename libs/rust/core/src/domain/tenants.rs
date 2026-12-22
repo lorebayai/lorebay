@@ -155,7 +155,13 @@ pub async fn create_tenant(
     if repository.insert(model.clone().into_active_model()).await? == 0 {
         return Err(TenantError::IdTaken);
     }
-    claim_slug(write.transaction(), &model.slug, &model.id.to_string()).await?;
+    claim_slug(
+        write.transaction(),
+        &model.slug,
+        &model.id.to_string(),
+        input.kind,
+    )
+    .await?;
     write.created_tenant(&model.id.to_string());
     write.record_metadata(
         WriteOperation::CreateTenant,
@@ -201,7 +207,13 @@ pub async fn change_tenant(
             .build()
             .lock(&input.slug.0)
             .await?;
-        claim_slug(write.transaction(), &input.slug.0, &tenant.id.to_string()).await?;
+        claim_slug(
+            write.transaction(),
+            &input.slug.0,
+            &tenant.id.to_string(),
+            kind,
+        )
+        .await?;
         let slugs = TenantSlugRepository::builder()
             .connection(write.transaction())
             .build();
@@ -507,9 +519,12 @@ pub async fn resolve_tenant_slug(
 }
 
 /// A suggestion is free at this read's snapshot and is not reserved.
+///
+/// `kind` is the kind of the namespace that wants the slug, not of the one that holds it.
 pub async fn tenant_slug_availability(
     transaction: &DatabaseTransaction,
     slug: &TenantSlug,
+    kind: TenantKind,
 ) -> Result<TenantSlugAvailability, TenantError> {
     let repository = TenantSlugRepository::builder()
         .connection(transaction)
@@ -518,7 +533,7 @@ pub async fn tenant_slug_availability(
     Ok(TenantSlugAvailability {
         available: !taken,
         suggestion: if taken {
-            Some(suggest_slug(transaction, &slug.0).await?)
+            Some(suggest_slug(transaction, &slug.0, kind).await?)
         } else {
             None
         },
@@ -529,6 +544,7 @@ async fn claim_slug(
     transaction: &DatabaseTransaction,
     slug: &str,
     tenant: &str,
+    kind: TenantKind,
 ) -> Result<(), TenantError> {
     if TenantSlugRepository::builder()
         .connection(transaction)
@@ -538,7 +554,7 @@ async fn claim_slug(
         == 0
     {
         return Err(TenantError::SlugTaken {
-            suggestion: suggest_slug(transaction, slug).await?,
+            suggestion: suggest_slug(transaction, slug, kind).await?,
         });
     }
     Ok(())
@@ -547,18 +563,25 @@ async fn claim_slug(
 async fn suggest_slug(
     transaction: &DatabaseTransaction,
     slug: &str,
+    kind: TenantKind,
 ) -> Result<String, TenantError> {
     let repository = TenantSlugRepository::builder()
         .connection(transaction)
         .build();
+    let mut preferred = match kind {
+        TenantKind::Org => Some(ORG_SUGGESTION_SUFFIX.to_owned()),
+        TenantKind::Personal => None,
+    };
     let mut start = 2_u64;
     loop {
         let end = start
             .checked_add(SUGGESTION_BATCH)
             .ok_or_else(|| anyhow::anyhow!("Tenant slug suggestions exhausted"))?;
-        let candidates: Vec<_> = (start..end)
-            .map(|number| {
-                let suffix = format!("-{number}");
+        let candidates: Vec<_> = preferred
+            .take()
+            .into_iter()
+            .chain((start..end).map(|number| format!("-{number}")))
+            .map(|suffix| {
                 let stem = &slug[..slug.len().min(TENANT_SLUG_MAX_BYTES - suffix.len())];
                 format!("{}{suffix}", stem.trim_end_matches('-'))
             })
@@ -579,6 +602,7 @@ async fn suggest_slug(
     }
 }
 
+const ORG_SUGGESTION_SUFFIX: &str = "-hq";
 const SUGGESTION_BATCH: u64 = 32;
 
 /// Hold this lock through identity selection and person mutation, before taking person locks.

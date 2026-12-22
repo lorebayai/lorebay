@@ -818,18 +818,26 @@ async fn claim_renamed_username(
     assert_eq!(bob_personal.id, original_personal.id);
     let transaction = harness.state.database.connection().begin().await?;
     assert!(
-        !tenant_slug_availability(&transaction, &TenantSlug::try_from("alice".to_owned())?)
-            .await?
-            .available
+        !tenant_slug_availability(
+            &transaction,
+            &TenantSlug::try_from("alice".to_owned())?,
+            TenantKind::Personal,
+        )
+        .await?
+        .available
     );
     transaction.commit().await?;
     assert_ne!(bob_personal.id, harness.personal_tenant("alicia").await?.id);
     let runner = harness.start_job(db).await?;
     until(Duration::from_secs(10), async || {
         let tx = harness.state.database.connection().begin().await?;
-        let free = tenant_slug_availability(&tx, &TenantSlug::try_from("bob".to_owned())?)
-            .await?
-            .available;
+        let free = tenant_slug_availability(
+            &tx,
+            &TenantSlug::try_from("bob".to_owned())?,
+            TenantKind::Personal,
+        )
+        .await?
+        .available;
         tx.commit().await?;
         Ok(free.then_some(()))
     })
@@ -1085,9 +1093,13 @@ async fn rename_and_wait(
     .await?;
     until(Duration::from_secs(10), async || {
         let tx = harness.state.database.connection().begin().await?;
-        let free = tenant_slug_availability(&tx, &TenantSlug::try_from("alice".to_owned())?)
-            .await?
-            .available;
+        let free = tenant_slug_availability(
+            &tx,
+            &TenantSlug::try_from("alice".to_owned())?,
+            TenantKind::Personal,
+        )
+        .await?
+        .available;
         let existing = tenants_by_slug(&tx, &["alice".to_owned()]).await?;
         tx.commit().await?;
         Ok((free && existing.is_empty()).then_some(()))

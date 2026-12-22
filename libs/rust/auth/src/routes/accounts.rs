@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::{TenantError, TenantSlug, tenant_slug_availability};
+use lorebay_core::{TenantError, TenantKind, TenantSlug, tenant_slug_availability};
 use lorebay_database::begin_read;
 use lorebay_http::{
     ClientIp, check_idempotency_headers, feature_unsupported, malformed, validation_failed,
@@ -232,7 +232,7 @@ async fn read_sign_up(
         None => false,
     };
     let details = validate_details(request, address, email_taken)?;
-    let available = tenant_slug_availability(&read, &details.username)
+    let available = tenant_slug_availability(&read, &details.username, TenantKind::Personal)
         .await
         .map_err(anyhow::Error::from)?;
     if let Some(suggestion) = available.suggestion {

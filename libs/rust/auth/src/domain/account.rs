@@ -89,7 +89,8 @@ impl UsersFileAccounts {
                 continue;
             }
             let slug = TenantSlug::try_from(username.clone())?;
-            let availability = tenant_slug_availability(&transaction, &slug).await?;
+            let availability =
+                tenant_slug_availability(&transaction, &slug, TenantKind::Personal).await?;
             ensure!(
                 availability.available,
                 "Server admin {name} ({username}): another account holds this username"

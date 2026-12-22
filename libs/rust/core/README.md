@@ -36,11 +36,11 @@ operation, erases the tenant's root scope key and re-erases deleted tenants;
 slugs use the shared reserved list and resolve only while current. Org renames
 release prior slugs at commit; Personal renames reserve prior usernames without
 resolution until Auth finishes profile propagation. Hosts pass the actual
-`TenantKind` to `change_tenant`. Names take at most 100 characters. Core's
-`migrations()` returns its create migrations. Hosts get `OssMigrator` from
-`lorebay-server` and register their migrator with `HostMigrations::of::<M>()`
-on `ServerBuilder::migrations`, or call `lorebay_database::migrate` with both
-before operations. The runner owns locking, commit and rollback.
+`TenantKind` to `change_tenant` and `tenant_slug_availability`. Names take
+<= 100 chars. Core's `migrations()` returns its create migrations. Hosts get
+`OssMigrator` from `lorebay-server` and register their migrator with
+`HostMigrations::of::<M>()` on `ServerBuilder::migrations`, or call
+`lorebay_database::migrate` with both. Runner owns locking, commit, rollback.
 
 A host that limits Private spaces enables Entitlements for `CreateSpace` and
 `ChangeSpace` and matches `WriteSubject::SpaceVisibility`. Creates carry the
