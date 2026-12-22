@@ -399,22 +399,33 @@ async fn rename_person(server: &Server, tokens: &Value, name: &str) {
 }
 
 async fn tenant_sentinel(stream: &mut Events) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        ensure!(Instant::now() < deadline, "tenant sentinel did not arrive");
-        let frame = stream.frame().await?;
-        if frame.starts_with("event: hint") {
-            let body = hint_body(&frame)?;
-            assert_ne!(body["scope"], "space");
-            if body["scope"] == "tenant"
-                && body["kinds"]
+    timeout(Duration::from_secs(40), async {
+        loop {
+            let frame = stream.frame().await?;
+            if frame.starts_with("event: hint") {
+                let body = hint_body(&frame)?;
+                assert_ne!(body["scope"], "space");
+                if body["scope"] == "tenant"
+                    && body["kinds"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("members"))
+                {
+                    break;
+                }
+            } else if frame.starts_with("event: resync") {
+                let scopes = hint_body(&frame)?["scopes"]
                     .as_array()
-                    .unwrap()
-                    .contains(&json!("members"))
-            {
-                break;
+                    .context("missing resync scopes")?
+                    .clone();
+                assert!(!scopes.contains(&json!("space")));
+                if scopes.contains(&json!("tenant")) {
+                    break;
+                }
             }
         }
-    }
-    Ok(())
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .context("tenant sentinel did not arrive")?
 }

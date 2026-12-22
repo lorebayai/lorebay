@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     AGENT_RENAMED, AgentAdmissionInput, AllowAll, Allowance, CallContext, CallTarget, Caller,
     CallerPolicy, CreatedTask, LibraryState, NewCheckpoint, PageArgument, TASK_CHECKPOINT_ADDED,
-    TargetKind, TaskEnding, TaskError, TaskFinishInput, TaskGroup, TaskOutline,
+    TASK_STARTED, TargetKind, TaskEnding, TaskError, TaskFinishInput, TaskGroup, TaskOutline,
     TaskOutlineChapterState, TaskOutlineContent, TaskOutlineHeaderField, TaskOutlineInput,
     TaskOutlineObject, TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskSummary,
     add_checkpoint, agent_join_code, answer_request, ask_question, claim_task, finish_task,
@@ -43,64 +43,79 @@ async fn read_task_outline_lists_waiting_children_in_plan_order() {
 
 #[tokio::test]
 async fn read_task_outline_resumes_from_committed_prefix() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Interleaved checkpoints").await;
-        let state = &fixture.state;
-        let before = read(fixture, state, &task, None, None).await;
-        let held = fixture.database.begin().await.unwrap();
-        // Assign the earlier XID before either checkpoint gets a sequence.
-        held.query_one(Query::select().expr(Func::cust(Alias::new("pg_current_xact_id"))))
+    with_postgres(check_committed_prefix).await;
+}
+
+async fn check_committed_prefix(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Interleaved checkpoints").await;
+    wait_for_events(&fixture.database, 1, |event| {
+        event.kind == TASK_STARTED.name
+    })
+    .await
+    .unwrap();
+    let state = &fixture.state;
+    let before = read(fixture, state, &task, None, None).await;
+    let held = fixture.database.begin().await.unwrap();
+    // Assign the earlier XID before either checkpoint gets a sequence.
+    held.query_one(Query::select().expr(Func::cust(Alias::new("pg_current_xact_id"))))
+        .await
+        .unwrap();
+    let later = append(state, &fixture.agent, &task, "Later transaction").await;
+    let earlier = add_earlier_checkpoint(fixture, &task, &held).await;
+    let empty = saved_outline(fixture, state, &task, Some(&before.revision))
+        .await
+        .unwrap();
+    assert!(empty.objects.is_empty());
+    let saved = read(fixture, state, &task, None, None).await;
+    let mut merged = chapter_checkpoints(fixture, &task, &saved).await;
+    assert!(merged.contains_key(&later.checkpoint.id));
+    state
+        .finish_write(held, &earlier.records, earlier.rate_limit_reservation)
+        .await
+        .unwrap();
+    let changes = wait_for_outline("the later checkpoint", async || {
+        let page = saved_outline(fixture, state, &task, Some(&empty.revision))
             .await
             .unwrap();
-        let later = append(state, &fixture.agent, &task, "Later transaction").await;
-        let earlier = state
-            .run_write_in_transaction(&held, async |write| {
-                add_checkpoint(
-                    write,
-                    &fixture.agent,
-                    target(&task),
-                    NewCheckpoint {
-                        headline: "Earlier transaction".to_owned().try_into().unwrap(),
-                        body: None,
-                        steps: None,
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        let empty = saved_outline(fixture, state, &task, Some(&before.revision))
-            .await
-            .unwrap();
-        assert!(empty.objects.is_empty());
-        let saved = read(fixture, state, &task, None, None).await;
-        let mut merged = chapter_checkpoints(fixture, &task, &saved).await;
-        assert!(merged.contains_key(&later.checkpoint.id));
-        state
-            .finish_write(held, &earlier.records, earlier.rate_limit_reservation)
-            .await
-            .unwrap();
-        let changes = wait_for_outline("the later checkpoint", async || {
-            let page = saved_outline(fixture, state, &task, Some(&empty.revision))
-                .await
-                .unwrap();
-            let changes = checkpoints(page.objects);
-            changes
-                .contains_key(&later.checkpoint.id)
-                .then_some(changes)
-        })
-        .await;
-        assert!(changes.contains_key(&earlier.value.checkpoint.id));
-        let from_full = saved_outline(fixture, state, &task, Some(&saved.revision))
-            .await
-            .unwrap();
-        assert_eq!(changes, checkpoints(from_full.objects));
-        merged.extend(changes);
-        let fresh = read(fixture, state, &task, None, None).await;
-        assert_eq!(merged, chapter_checkpoints(fixture, &task, &fresh).await);
+        let changes = checkpoints(page.objects);
+        changes
+            .contains_key(&later.checkpoint.id)
+            .then_some(changes)
     })
     .await;
+    assert!(changes.contains_key(&earlier.value.checkpoint.id));
+    let from_full = saved_outline(fixture, state, &task, Some(&saved.revision))
+        .await
+        .unwrap();
+    assert_eq!(changes, checkpoints(from_full.objects));
+    merged.extend(changes);
+    let fresh = read(fixture, state, &task, None, None).await;
+    assert_eq!(merged, chapter_checkpoints(fixture, &task, &fresh).await);
+}
+
+async fn add_earlier_checkpoint(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    held: &DatabaseTransaction,
+) -> lorebay_core::WriteOutcome<lorebay_core::CheckpointAdded> {
+    fixture
+        .state
+        .run_write_in_transaction(held, async |write| {
+            add_checkpoint(
+                write,
+                &fixture.agent,
+                target(task),
+                NewCheckpoint {
+                    headline: "Earlier transaction".to_owned().try_into().unwrap(),
+                    body: None,
+                    steps: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
 }
 
 async fn chapter_checkpoints(

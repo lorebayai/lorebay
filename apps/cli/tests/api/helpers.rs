@@ -689,16 +689,29 @@ impl Drop for Server {
 impl DeviceSigningIn {
     pub async fn start(mut child: Child) -> Self {
         let mut stderr = BufReader::new(child.stderr.take().unwrap());
-        let mut lines = Vec::new();
+        let mut lines: Vec<String> = Vec::new();
         for _ in 0..4 {
             let mut line = String::new();
-            assert_ne!(
-                timeout(WAIT, stderr.read_line(&mut line))
+            if timeout(WAIT, stderr.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap()
+                == 0
+            {
+                let output = timeout(WAIT, child.wait_with_output())
                     .await
                     .unwrap()
-                    .unwrap(),
-                0
-            );
+                    .unwrap();
+                let detail = lines
+                    .first()
+                    .filter(|line| !line.starts_with("Open this address"));
+                panic!(
+                    "device sign-in stderr ended after {} line(s) (first={detail:?}), status={:?}, stdout={:?}",
+                    lines.len(),
+                    output.status.code(),
+                    String::from_utf8_lossy(&output.stdout),
+                );
+            }
             lines.push(line);
         }
         let link = Url::parse(
