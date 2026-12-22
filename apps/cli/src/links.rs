@@ -5,6 +5,7 @@ use url::{Host, Url};
 use crate::constants::{CLI_LOGIN_REQUIRED, CLI_USAGE};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
+use crate::http::login_address;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Given<'a> {
@@ -81,10 +82,11 @@ pub(crate) fn on_server(
     };
     if (url.host_str(), url.port()) != (web.host_str(), web.port()) {
         let host = authority(&url);
+        let address = login_address(&url);
         return Err(Failure::local(
             CLI_LOGIN_REQUIRED,
             format!(
-                "This link is for {host}, and this CLI is signed in to {}. Run lorebay login --server {host} first.",
+                "This link is for {host}, and this CLI is signed in to {}. Run lorebay login --server {address} first.",
                 authority(&web)
             ),
         ));
@@ -122,15 +124,15 @@ pub(crate) fn on_server(
     Ok((api, link))
 }
 
-const LOCALHOST: &str = "localhost";
-const SCHEME_SEPARATOR: &str = "://";
-const SHORT_KINDS: [&str; 9] = ["c", "f", "g", "k", "n", "r", "s", "t", "u"];
-
-fn authority(url: &Url) -> String {
+pub(crate) fn authority(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default();
     url.port()
         .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"))
 }
+
+const LOCALHOST: &str = "localhost";
+const SCHEME_SEPARATOR: &str = "://";
+const SHORT_KINDS: [&str; 9] = ["c", "f", "g", "k", "n", "r", "s", "t", "u"];
 
 fn current_bases(store: &Store) -> Result<(String, Url)> {
     let saved = store.read()?;

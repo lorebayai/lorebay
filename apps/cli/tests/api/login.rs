@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     CREDENTIALS_FILE, DeviceSigningIn, Server, assert_private_credentials, assert_success, body,
-    list_items,
+    expected_device_name, list_items,
 };
 
 #[tokio::test]
@@ -62,19 +62,10 @@ async fn assert_sign_in_names_host(server: &Server, access: Option<&str>) {
     let ended = server.run(&["agent", "list", "--json"]).await;
     let problem: Value = serde_json::from_slice(&ended.stderr).unwrap_or_default();
     let detail = problem["detail"].as_str().unwrap_or_default();
-    let host = whoami::hostname().unwrap_or_default();
-    let host = host.trim();
-    let bounded: String = host.chars().take(100).collect();
-    let expected = if host.is_empty()
-        || host
-            .chars()
-            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-    {
-        "Lorebay CLI"
-    } else {
-        bounded.trim_end()
-    };
-    let expected = format!("This CLI's sign-in ended: {expected} was signed out.");
+    let expected = format!(
+        "This CLI's sign-in ended: {} was signed out.",
+        expected_device_name()
+    );
     assert!(detail.starts_with(&expected));
 }
 

@@ -5,9 +5,7 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
-use crate::constants::{
-    AUDIT_GROUP, AUDIT_LOG_SURFACE, PIN_GROUP, PINS_SURFACE, WEB_API_GROUPS, WEB_API_SURFACE,
-};
+use crate::constants::GATED_COMMANDS;
 use crate::error::{Failure, Result};
 
 mod addressing;
@@ -69,7 +67,7 @@ async fn main() -> ExitCode {
 }
 
 fn help_command() -> clap::Command {
-    let mut command = Cli::command();
+    let command = Cli::command();
     let saved = credentials::Store::from_environment()
         .and_then(|store| store.read())
         .ok();
@@ -80,32 +78,25 @@ fn help_command() -> clap::Command {
             .rev()
             .find(|entry| Some(&entry.bases.api) == saved.current_server.as_ref())
     });
-    if sign_in.as_ref().is_some_and(|entry| {
-        !entry
-            .surfaces
-            .iter()
-            .any(|surface| surface == AUDIT_LOG_SURFACE)
-    }) {
-        command = command.mut_subcommand(AUDIT_GROUP, |command| command.hide(true));
-    }
-    if sign_in
-        .as_ref()
-        .is_some_and(|entry| !entry.surfaces.iter().any(|surface| surface == PINS_SURFACE))
-    {
-        command = command.mut_subcommand(PIN_GROUP, |command| command.hide(true));
-    }
-    if sign_in.is_some_and(|entry| {
-        !entry
-            .surfaces
-            .iter()
-            .any(|surface| surface == WEB_API_SURFACE)
-    }) {
-        WEB_API_GROUPS.into_iter().fold(command, |command, name| {
-            command.mut_subcommand(name, |command| command.hide(true))
-        })
-    } else {
-        command
-    }
+    let Some(sign_in) = sign_in else {
+        return command;
+    };
+    let gated: Vec<&str> = GATED_COMMANDS
+        .iter()
+        .filter(|(surface, _)| !sign_in.lists(surface))
+        .flat_map(|(_, paths)| paths.iter().copied())
+        .collect();
+    command.mut_subcommands(|group| {
+        let name = group.get_name().to_owned();
+        let whole = gated.contains(&name.as_str());
+        group
+            .mut_subcommands(|verb| {
+                let path = format!("{name} {}", verb.get_name());
+                let hidden = whole || gated.contains(&path.as_str());
+                verb.hide(hidden)
+            })
+            .hide(whole)
+    })
 }
 
 fn finish(mode: OutputMode, result: Result<u8>) -> ExitCode {

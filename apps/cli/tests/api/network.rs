@@ -18,8 +18,8 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, assert_success, assert_usage, body, create, create_task, knowledge_json,
-    list_items, next_command, oauth, output_args, path_commands, run_list_hint,
+    agents_path, api, assert_signed_out, assert_success, assert_usage, body, create, create_task,
+    knowledge_json, list_items, next_command, oauth, output_args, path_commands, run_list_hint,
 };
 
 #[tokio::test]
@@ -302,7 +302,7 @@ async fn agent_list_recovers_when_refresh_response_was_lost() {
                 format!("{expected}\n")
             );
         }
-        assert!(!proxy.server.home().join(CREDENTIALS_FILE).exists());
+        assert_signed_out(&proxy.server);
     }
 }
 
@@ -547,6 +547,8 @@ pub(super) const LOSE_CONTEXT_DELETE: u8 = 58;
 pub(super) const FAIL_CONTEXT_WRITE_KEYED: u8 = 59;
 pub(super) const LOSE_PIN_WRITE: u8 = 60;
 pub(super) const HOLD_PIN_LOOKUP: u8 = 61;
+pub(super) const SELF_HOSTED_EDITION: u8 = 62;
+pub(super) const CLOUD_EDITION: u8 = 63;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -593,7 +595,7 @@ impl Proxy {
         clippy::unwrap_used,
         reason = "The scenario fails immediately when its proxy cannot start."
     )]
-    async fn configured(mut settings: Value) -> Self {
+    pub(super) async fn configured(mut settings: Value) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         settings["bases"]["web"] = json!(url);
@@ -1151,20 +1153,31 @@ fn discovery_response(state: &ProxyState, response: Vec<u8>) -> io::Result<Vec<u
     } else {
         None
     };
+    let edition = match state.fault.load(Ordering::SeqCst) {
+        CLOUD_EDITION => Some("cloud"),
+        SELF_HOSTED_EDITION => Some("self-hosted"),
+        _ => None,
+    };
+    if missing.is_none() && edition.is_none() {
+        return Ok(response);
+    }
+    let start = response
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    let mut discovery: Value = serde_json::from_slice(&response[start + 4..])?;
     if let Some(missing) = missing {
-        let start = response
-            .windows(4)
-            .position(|bytes| bytes == b"\r\n\r\n")
-            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
-        let mut discovery: Value = serde_json::from_slice(&response[start + 4..])?;
         discovery["surfaces"]
             .as_array_mut()
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?
             .retain(|surface| surface != missing);
-        let body = discovery.to_string();
-        return Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    Ok(response)
+    if let Some(edition) = edition {
+        discovery["edition"] = json!(edition);
+        discovery["extensions"] = json!([{"name": "new_orgs"}, {"name": "billing"}]);
+    }
+    let body = discovery.to_string();
+    Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
 fn control_character_error() -> Value {
@@ -1264,14 +1277,21 @@ async fn assert_context_refusals(proxy: &Proxy, space: &str, agent: &Value) {
 async fn assert_link_refusals(proxy: &Proxy, space: &str) {
     let web = Url::parse(proxy.server.credentials()["bases"]["web"].as_str().unwrap()).unwrap();
     let signed_in = format!("{}:{}", web.host_str().unwrap(), web.port().unwrap());
-    for (link, host) in [
+    for (link, host, address) in [
         (
             format!("https://other.example/team/{space}/tasks/T-1"),
+            "other.example",
             "other.example",
         ),
         (
             "other.example:8443/r/7hq2xk4p".to_owned(),
             "other.example:8443",
+            "other.example:8443",
+        ),
+        (
+            format!("http://127.0.0.1:9/team/{space}/tasks/T-1"),
+            "127.0.0.1:9",
+            "http://127.0.0.1:9",
         ),
     ] {
         for mut command in [
@@ -1288,7 +1308,7 @@ async fn assert_link_refusals(proxy: &Proxy, space: &str) {
             assert_eq!(
                 error["detail"],
                 format!(
-                    "This link is for {host}, and this CLI is signed in to {signed_in}. Run lorebay login --server {host} first."
+                    "This link is for {host}, and this CLI is signed in to {signed_in}. Run lorebay login --server {address} first."
                 )
             );
         }

@@ -87,7 +87,8 @@ async fn login_device_fails_when_request_expires() {
     let login = server.device_signing_in().await;
     let output = login.finish().await;
     assert_failure(&output, "expired_token", "expired");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("lorebay login --server 127.0.0.1"));
+    let step = format!("`lorebay login --server {}` again", server.url);
+    assert!(String::from_utf8_lossy(&output.stderr).contains(&step));
     assert!(!server.home().join(CREDENTIALS_FILE).exists());
 }
 
@@ -327,6 +328,9 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["task", "show", "--help"],
     &["person", "--help"],
     &["person", "list", "--help"],
+    &["profile", "--help"],
+    &["profile", "show", "--help"],
+    &["status", "--help"],
 ];
 
 #[expect(

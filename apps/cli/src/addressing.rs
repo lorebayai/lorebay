@@ -136,12 +136,7 @@ impl Space {
 
 pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {
     let session = store.session()?;
-    let entry = &session.sign_in;
-    if !entry
-        .surfaces
-        .iter()
-        .any(|surface| surface == WEB_API_SURFACE)
-    {
+    if !session.sign_in.lists(WEB_API_SURFACE) {
         return Err(unsupported(&[group.to_owned()]));
     }
     Ok(session)
@@ -153,7 +148,7 @@ pub(crate) fn resolve_sign_in_for_surface(
     surface: &str,
 ) -> Result<Session> {
     let session = resolve_sign_in(store, group)?;
-    if !session.sign_in.surfaces.iter().any(|name| name == surface) {
+    if !session.sign_in.lists(surface) {
         return Err(unsupported(&[group.to_owned()]));
     }
     Ok(session)

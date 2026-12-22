@@ -539,6 +539,15 @@ async fn pins_surface_off_hides_help_and_exits_seven() {
             .lines()
             .any(|line| line.trim_start().starts_with("pin "))
     );
+    let group = server.run(&["pin", "--help"]).await;
+    assert_success(&group);
+    for verb in ["list", "add", "move", "remove"] {
+        assert!(
+            !text(&group.stdout)
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(verb))
+        );
+    }
     for mut args in commands("F-1") {
         args.push("--json");
         let error = assert_json_error(

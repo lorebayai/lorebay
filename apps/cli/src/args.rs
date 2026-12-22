@@ -412,11 +412,18 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: PinCommand,
     },
+    /// Read your profile.
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
     /// Manage your spaces.
     Space {
         #[command(subcommand)]
         command: SpaceCommand,
     },
+    /// Show the server and whom the CLI acts as.
+    Status,
     /// Read and manage a space's tasks.
     Task {
         #[command(subcommand)]
@@ -1087,6 +1094,12 @@ pub(crate) enum SpaceCommand {
 pub(crate) enum PersonCommand {
     /// List one page of usernames.
     List(Page),
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum ProfileCommand {
+    /// Show your name, username, email and time zone.
+    Show,
 }
 
 #[derive(Clone, Debug, Subcommand)]

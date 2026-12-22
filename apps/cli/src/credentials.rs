@@ -31,6 +31,9 @@ pub(crate) struct CliSignIn {
     pub id: Uuid,
     pub namespace: String,
     pub surfaces: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub device: Option<String>,
     pub pending: Vec<PendingWrite>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[builder(default = Vec::new())]
@@ -147,6 +150,12 @@ pub(crate) struct CachedSpace {
     pub space_name: Option<String>,
 }
 
+impl CliSignIn {
+    pub fn lists(&self, surface: &str) -> bool {
+        self.surfaces.iter().any(|listed| listed == surface)
+    }
+}
+
 impl Store {
     pub fn from_environment() -> Result<Self> {
         let directory = match env::var_os("LOREBAY_HOME") {
@@ -202,7 +211,10 @@ impl Store {
     }
 
     pub fn load(&self) -> Result<Option<CliSignIn>> {
-        let saved = self.read()?;
+        self.select(&self.read()?)
+    }
+
+    pub fn select(&self, saved: &Saved) -> Result<Option<CliSignIn>> {
         let entries: Vec<_> = saved
             .sign_ins
             .iter()
@@ -318,20 +330,11 @@ impl Store {
     pub fn remove_sign_in(&self, sign_in: &CliSignIn) -> Result<()> {
         let mut saved = self.read()?;
         saved.sign_ins.retain(|entry| entry.id != sign_in.id);
-        if !saved
-            .sign_ins
-            .iter()
-            .any(|entry| Some(&entry.bases.api) == saved.current_server.as_ref())
-        {
-            saved.current_server = saved.sign_ins.last().map(|entry| entry.bases.api.clone());
-        }
+        // `current_server` stays: signing out must never move later commands to another server.
         self.persist(&saved)
     }
 
     pub fn persist(&self, saved: &Saved) -> Result<()> {
-        if saved.sign_ins.is_empty() {
-            return self.remove();
-        }
         let mut temporary = NamedTempFile::new_in(&self.directory)?;
         temporary
             .as_file()
