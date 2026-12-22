@@ -31,6 +31,8 @@ mod hidden;
 #[cfg(feature = "sidecar")]
 mod job;
 #[cfg(feature = "sidecar")]
+mod lines;
+#[cfg(feature = "sidecar")]
 mod media;
 #[cfg(feature = "sidecar")]
 mod odf;

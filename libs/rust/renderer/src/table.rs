@@ -4,8 +4,8 @@ use typed_builder::TypedBuilder;
 use crate::HiddenRun;
 use crate::convert::{ConvertError, failed};
 use crate::cut::{Cut, CutUnit, count};
+use crate::lines::{Span, marked_spans, merged_runs, runs_over};
 use crate::odf::{OdfText, SheetCells, ShownCell};
-use crate::text::{Span, marked_spans, merged_runs, runs_over};
 
 /// A spreadsheet's text as `table` JSON: each sheet's first 200 rows, none from the row that would pass 1,000,000 bytes
 /// of cell text or 1,000,000 cells on, with Core's `runs` cut out of each cell and each cut part counted; the cut sums
