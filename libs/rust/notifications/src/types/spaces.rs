@@ -86,7 +86,8 @@ impl TypeHandler for SpaceNotice {
         let space = context
             .name(Some(space_id))
             .unwrap_or("a space you were in");
-        let actor = context.name(fields.optional_uuid(ACTOR_PERSON_ID)?);
+        let actor_id = fields.optional_uuid(ACTOR_PERSON_ID)?;
+        let actor = context.name(actor_id);
         match self {
             Self::Added => {
                 let words = match actor {
@@ -100,8 +101,10 @@ impl TypeHandler for SpaceNotice {
                 Some(RenderedText::sentence(words, Some(action)))
             }
             Self::Removed => {
-                let actor = actor.unwrap_or("someone");
-                let mut words = format!("You were removed from {space} by {actor}");
+                let mut words = format!("You were removed from {space}");
+                if actor_id.is_some() {
+                    words.push_str(&format!(" by {}", actor.unwrap_or("someone")));
+                }
                 let keys = canceled_keys(fields);
                 if !keys.is_empty() {
                     words.push_str(&format!(" · {} canceled", join_keys(&keys)));

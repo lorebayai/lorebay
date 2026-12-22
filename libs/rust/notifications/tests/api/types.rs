@@ -159,6 +159,29 @@ fn spaces_removed_joins_canceled_task_keys() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn spaces_removed_without_actor_names_no_one() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let mut event = member_event("member.removed", "RemoveMember", LARK, None)?;
+    event.metadata = metadata(json!({ "canceled_tasks": ["T-38"] }))?;
+    let notice = registry
+        .types_for("member.removed", 1)
+        .context("no removal type")?;
+    let fields = notice.handler.fields(&event).context("no removal fields")?;
+    let text = registry
+        .render(
+            &notice.key,
+            &fields,
+            &context(&directory_names(), HashMap::new())?,
+        )
+        .context("no removal words")?;
+    assert_eq!(
+        text.lines,
+        ["You were removed from Annual plans · T-38 canceled"]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn tasks_finished_failed_writes_update_filed_under_agent() -> Result<()> {
     with_database(async |db| {
