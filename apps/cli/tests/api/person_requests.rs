@@ -1,10 +1,9 @@
 use std::fs;
-use std::process::Output;
 
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::agent_shell::agent_shell;
+use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, api, ask_approval_request, ask_question_request, ask_request,
     assert_current_request_approval, assert_decision_receipt, assert_human_request_creation,
@@ -1827,14 +1826,7 @@ async fn setup_rationale_agent(session: &str) -> (Server, String, String, Vec<(S
     let entry = create_entry(&server, &space, "guide.md", "Summary", "Initial").await;
     let key = entry["key"].as_str().unwrap().to_owned();
     let tokens = server.agent("Harbor").await;
-    let agents = server.run(&["agent", "list", "--json"]).await;
-    let agent_id = list_items(&agents)
-        .into_iter()
-        .find(|i| i["name"] == "Harbor")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let agent_id = find_agent_id(&server, "Harbor").await;
     let env = agent_shell(
         &server,
         Some(&tokens),
@@ -1843,18 +1835,6 @@ async fn setup_rationale_agent(session: &str) -> (Server, String, String, Vec<(S
     )
     .await;
     (server, space, key, env)
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "The scenarios require the spawned CLI output."
-)]
-async fn run_in_shell(server: &Server, env: &[(String, String)], args: &[&str]) -> Output {
-    let mut cmd = server.cli(args);
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
-    cmd.output().await.unwrap()
 }
 
 fn rationale_commands<'a>(
@@ -1912,10 +1892,11 @@ async fn run_rationale_step(
     rationale: &str,
 ) -> Value {
     args.extend(["--rationale", rationale, "--json"]);
-    let out = run_in_shell(server, env, &args).await;
+    let out = run_shell(server, env, &args).await;
     assert_success(&out);
     let submission = parent_submission(done_body(&out));
     assert_eq!(submission["proposals"][0]["rationale"], rationale);
+    assert_eq!(submission["proposals"][0]["requester_agent_name"], "Harbor");
     submission
 }
 
@@ -1923,7 +1904,7 @@ async fn run_rationale_step(
 async fn request_rationale_is_required_for_agents_and_refused_for_people() {
     let (server, space, key, env) = setup_rationale_agent("rat").await;
     for args in rationale_commands(&space, &key, "a.md", None) {
-        let out = run_in_shell(&server, &env, &args).await;
+        let out = run_shell(&server, &env, &args).await;
         assert_json_error(&out, 2, "validation.failed");
     }
     for args in rationale_commands(&space, &key, "p.md", Some("Why")) {
@@ -1950,7 +1931,6 @@ async fn request_rationale_creates_changes_and_deletes_as_agent() {
         "C",
     ];
     let r1 = run_rationale_step(&server, &env, create_base, "Add guide").await;
-    assert_eq!(r1["proposals"][0]["requester_agent_name"], "Harbor");
     let shown = server
         .run(&[
             "request",
@@ -1960,6 +1940,7 @@ async fn request_rationale_creates_changes_and_deletes_as_agent() {
             &space,
         ])
         .await;
+    assert_success(&shown);
     assert!(String::from_utf8_lossy(&shown.stdout).contains("Rationale: \"Add guide\" — Harbor\n"));
     let change_base = vec![
         "request",

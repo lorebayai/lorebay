@@ -223,7 +223,7 @@ pub(crate) async fn agent_shell(
     tool.start_session(session_id).await
 }
 
-async fn run_shell(server: &Server, env: &[(String, String)], args: &[&str]) -> Output {
+pub(crate) async fn run_shell(server: &Server, env: &[(String, String)], args: &[&str]) -> Output {
     let mut command = server.cli(args);
     for (key, value) in env {
         command.env(key, value);
@@ -231,7 +231,7 @@ async fn run_shell(server: &Server, env: &[(String, String)], args: &[&str]) -> 
     timeout(WAIT, command.output()).await.unwrap().unwrap()
 }
 
-async fn find_agent_id(server: &Server, name: &str) -> String {
+pub(crate) async fn find_agent_id(server: &Server, name: &str) -> String {
     let listed = server.run(&["agent", "list", "--json"]).await;
     assert_success(&listed);
     list_items(&listed)
@@ -576,14 +576,24 @@ async fn agent_shell_refuses_person_only_command() {
         "A person is required"
     );
 
-    let profile = run_shell(&server, &env, &["profile", "show", "--json"]).await;
-    assert_eq!(
-        assert_json_error(&profile, 1, "caller.person_only")["detail"],
-        format!(
-            "lorebay profile runs only as a person. Ask {} to run it from their own CLI sign-in.",
-            server.username
-        )
-    );
+    let before = body(&server.run(&["profile", "show", "--json"]).await);
+    for args in [
+        &["profile", "show", "--json"][..],
+        &["profile", "change", "--name", "Changed", "--json"],
+    ] {
+        let refused = run_shell(&server, &env, args).await;
+        assert_eq!(
+            assert_json_error(&refused, 1, "caller.person_only")["detail"],
+            format!(
+                "lorebay profile runs only as a person. Ask {} to run it from their own CLI sign-in.",
+                server.username
+            )
+        );
+    }
+    let after = server.run(&["profile", "show", "--json"]).await;
+    assert_success(&after);
+    assert_eq!(body(&after), before);
+
     let ns_list = run_shell(&server, &env, &["namespace", "list", "--json"]).await;
     assert_eq!(
         assert_json_error(&ns_list, 1, "caller.person_only")["detail"],
