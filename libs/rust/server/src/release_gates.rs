@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use lorebay_core::{
     ACTIVITY_SURFACE, FEED_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE,
-    SEEN_STATE_SURFACE,
+    SEEN_STATE_SURFACE, UPLOADS_SURFACE,
 };
 use lorebay_types::{Released, Surface};
 
@@ -42,7 +42,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("mcp"), true),
     (Surface("oauth"), true),
     (Surface("web_api"), true),
-    (Surface("uploads"), true),
+    (UPLOADS_SURFACE, true),
     (Surface("api_reference"), true),
     (Surface("cli_sign_in"), true),
     (Surface("web"), true),

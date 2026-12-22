@@ -8,7 +8,9 @@ use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
+use lorebay_http::SERVER_FEATURE_UNSUPPORTED;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
+use lorebay_problem::Problem;
 use lorebay_storage::{
     ByteStream, ErasureCause, FRAME_LEN, KeyRange, Location, LocationOwner, ObjectHeader,
     ObjectKind, Part, PartBounds, PurgeClass, PurgeFunction, PurgeRequest, PurgeStep, Root, Scope,
@@ -52,8 +54,8 @@ use crate::repository::{
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, EventLog, FileStreams,
     FileVersionState, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
-    PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, StorageOrigin, TargetKind, TaskTarget, Write,
-    WriteOperation, lock_tenant_for_write,
+    PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, StorageOrigin, TargetKind, TaskTarget,
+    UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write,
 };
 
 // A multipart write must finish before the one-day lifecycle and local orphan cleanup.
@@ -248,6 +250,21 @@ impl Job for EndAbandonedStoresJob {
             Ok(())
         }))
     }
+}
+
+/// Refuses a store start without inline content when the `uploads` surface is off.
+pub fn store_start_upload_refusal(state: &LibraryState, has_inline: bool) -> Option<Problem> {
+    if has_inline || state.settings().released.contains(UPLOADS_SURFACE) {
+        return None;
+    }
+    Some(
+        Problem::builder()
+            .code(SERVER_FEATURE_UNSUPPORTED)
+            .detail(
+                "This Lorebay server doesn't support uploads past 1 MiB. Record a link instead.",
+            )
+            .build(),
+    )
 }
 
 /// Begins a declared-size store; no blob call runs in the caller's write.

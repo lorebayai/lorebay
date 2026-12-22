@@ -9,7 +9,7 @@ use lorebay_core::{
     AgentFileCompleted, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary,
     AgentFileText, FileAt, INLINE_STORE_LIMIT, NewAgentFile, NewAgentFileStore, StartedAgentFile,
     StorePart, StoreReport, TaskTarget, put_agent_file_part, read_started_agent_file,
-    report_agent_file, start_agent_file_store,
+    report_agent_file, start_agent_file_store, store_start_upload_refusal,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -276,6 +276,9 @@ pub(super) async fn start<S: WebApiState>(
         return Err(feature_unsupported("evidence copies").into());
     }
     let content = request.inline()?;
+    if let Some(problem) = store_start_upload_refusal(state.library(), content.is_some()) {
+        return Err(problem.into());
+    }
     let input = request.clone().file()?;
     if input.size > lorebay_core::STORE_SIZE_LIMIT {
         return Err(lorebay_core::AgentFileError::FileTooLarge.into());

@@ -4,7 +4,7 @@ use lorebay_core::{
     StartedAgentFile, StorePart, StoreReport, TargetKind, WriteOperation, complete_agent_file,
     get_agent_file_download, link_agent_file, list_space_files, list_task_files,
     prepare_agent_file_report, put_agent_file_part, read_agent_file, read_linked_agent_file,
-    read_started_agent_file, report_agent_file, start_agent_file_store,
+    read_started_agent_file, report_agent_file, start_agent_file_store, store_start_upload_refusal,
 };
 use lorebay_http::{ApiTime, WriteResult};
 use serde_json::Value;
@@ -110,6 +110,9 @@ pub(super) async fn upload(
     }
     let input = arguments.new_file()?;
     let content = arguments.inline_content(input.size)?;
+    if let Some(problem) = store_start_upload_refusal(state, content.is_some()) {
+        return Err(problem.into());
+    }
     let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, WriteOperation::RegisterAgentFile, target(&task_id));
     let written = write_once(state, call, async |write| {
