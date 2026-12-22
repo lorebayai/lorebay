@@ -30,13 +30,18 @@ export function useFreshRead<T>(
 ): T | null | undefined {
   const [stored, setStored] = useState<{
     key: string;
-    revision: unknown;
     value: T | null;
   }>();
   const run = useEffectEvent(read);
   useLayoutEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Restored Activity state must clear before paint.
     setStored(undefined);
+  }, []);
+  useLayoutEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Key changes and failed-read retries must clear before paint.
+    setStored((stored) =>
+      stored?.key === key && stored?.value !== null ? stored : undefined,
+    );
     if (key === undefined) return;
     let active: AbortController | undefined;
     const stop = () => {
@@ -50,7 +55,7 @@ export function useFreshRead<T>(
       void run(request.signal)
         .catch(() => null)
         .then((value) => {
-          if (!request.signal.aborted) setStored({ key, revision, value });
+          if (!request.signal.aborted) setStored({ key, value });
         });
     };
     const hide = () => {
@@ -70,7 +75,5 @@ export function useFreshRead<T>(
       unwatch();
     };
   }, [key, revision]);
-  return stored?.key === key && stored?.revision === revision
-    ? stored?.value
-    : undefined;
+  return stored?.key === key ? stored?.value : undefined;
 }
