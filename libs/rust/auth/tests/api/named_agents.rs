@@ -8136,6 +8136,67 @@ async fn count_tenant_table_rows(
     Ok(row.try_get("", "total")?)
 }
 
+#[tokio::test]
+async fn delete_space_purges_consent_hand_off_and_delivery() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+        let sign_in = connection(&auth, token(&person)?, "Team tool").await?;
+        join_agent_id(&auth, &prompt, &sign_in, "Alpha").await?;
+        pending_hand_off(&auth, &browser, &sign_in, &prompt, "Beta").await?;
+        for table in ["consent_hand_off", "space_agent_delivery"] {
+            assert!(count_tenant_table_rows(&db.database, table, org).await? > 0);
+        }
+
+        lorebay_core::archive_space(&auth.library, &owner, "team", true).await?;
+        lorebay_core::delete_space(&auth.library, &owner, "team", true, Some("Team")).await?;
+        let registry = harness
+            .parts
+            .get::<lorebay_storage::ErasureRegistry>()
+            .context("erasure registry")?;
+        let jobs = lorebay_storage::jobs(
+            harness.blobs.clone(),
+            registry,
+            lorebay_storage::Root::new("lorebay")?,
+            harness.clock.clone(),
+        );
+        let runner = JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
+        let pending = Query::select()
+            .expr(Expr::val(1))
+            .from(Alias::new("purge_rows"))
+            .and_where(Expr::col(Alias::new("done_at")).is_null())
+            .limit(1)
+            .to_owned();
+        let connection = db.database.connection();
+        let done = super::helpers::until(Duration::from_secs(30), || async {
+            Ok(connection
+                .query_one(&pending)
+                .await?
+                .is_none()
+                .then_some(()))
+        })
+        .await;
+        runner.stop().await;
+        done?;
+        for table in ["consent_hand_off", "space_agent_delivery", "space"] {
+            assert_eq!(
+                count_tenant_table_rows(&db.database, table, org).await?,
+                0,
+                "{table}"
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
 async fn count_delivery_events(
     database: &lorebay_database::Database,
     tenant_id: Uuid,

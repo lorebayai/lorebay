@@ -351,7 +351,7 @@ async fn uploaded_named(
     uploaded_as(store, (&store.fixture.agent, SPACE), task, name, input).await
 }
 
-async fn uploaded_as(
+pub(super) async fn uploaded_as(
     store: &StoreFixture,
     target: (&Caller, &str),
     task: &CreatedTask,
@@ -579,7 +579,7 @@ async fn finish_other_tenant_store(store: &StoreFixture, caller: &Caller, file: 
     assert_eq!(completed.agent_file.id, file.file_id);
 }
 
-async fn run_jobs(
+pub(super) async fn run_jobs(
     store: &StoreFixture,
     state: &LibraryState,
     jobs: Vec<Arc<dyn Job>>,
@@ -2840,7 +2840,7 @@ async fn finish_and_delete_keys(
     fixture.read(task).await.task.result.unwrap().deliverables
 }
 
-async fn finish_with_deliverables(fixture: &Fixture, task: &CreatedTask) {
+pub(super) async fn finish_with_deliverables(fixture: &Fixture, task: &CreatedTask) {
     let finish = TaskFinishInput::builder()
         .result(
             TaskResultInput::try_new(
@@ -3546,9 +3546,10 @@ async fn purge_calls_free_bytes_with_kept_attribution_after_restart() {
     .await;
 }
 
-struct InterruptPurge {
-    attempted: Arc<Notify>,
-    expire: Option<Arc<StepClock>>,
+pub(super) struct InterruptPurge {
+    pub attempted: Arc<Notify>,
+    pub expire: Option<Arc<StepClock>>,
+    pub commit_first: AtomicBool,
 }
 
 impl ChangeConsumer for InterruptPurge {
@@ -3565,6 +3566,7 @@ impl ChangeConsumer for InterruptPurge {
             if events
                 .iter()
                 .any(|event| event.kind == FILE_BYTES_FREED.name)
+                && !self.commit_first.swap(false, Ordering::SeqCst)
             {
                 if let Some(clock) = &self.expire {
                     clock.advance(21);
@@ -3586,6 +3588,7 @@ async fn fail_purge_batch(store: &StoreFixture, scope: Scope, clock: &Arc<StepCl
         vec![Arc::new(InterruptPurge {
             attempted: attempted.clone(),
             expire: loss.then(|| clock.clone()),
+            commit_first: AtomicBool::new(false),
         })],
         EventWake::default(),
     );

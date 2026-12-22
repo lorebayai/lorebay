@@ -346,6 +346,20 @@ pub async fn delete_tenant_agent_deliveries(
         .await
 }
 
+/// Removes a bounded batch of session deliveries still pointing to a deleted space.
+pub async fn delete_space_agent_deliveries(
+    transaction: &DatabaseTransaction,
+    space_id: Uuid,
+    limit: u64,
+) -> Result<u64, DbErr> {
+    use crate::entity::space_agent_delivery::{Column, Entity};
+    super::space_rows_purge::require_space_deletion(transaction, space_id)
+        .await
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    let delete = super::space_rows_purge::delete_batch(Entity, Column::SpaceId.eq(space_id), limit);
+    Ok(transaction.execute(&delete).await?.rows_affected())
+}
+
 async fn delete_tenant_retained_state(
     write: &mut Write<'_>,
     tenant_id: Uuid,

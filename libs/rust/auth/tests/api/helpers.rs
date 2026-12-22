@@ -2197,13 +2197,35 @@ fn auth_personal_context_erasure(parts: &Parts) -> Result<Arc<dyn PersonalContex
 }
 
 fn account_erasure_registry() -> Result<ErasureRegistry> {
+    let spaces = [
+        lorebay_auth::space_purge_functions(),
+        lorebay_core::comment_purge_functions(),
+        lorebay_core::pin_purge_functions(),
+        lorebay_core::render_job_purge_functions(),
+        lorebay_core::file_purge_functions(
+            Arc::new(lorebay_core::AllowAll),
+            EventLog::new(Vec::new(), EventWake::default()),
+        ),
+        lorebay_core::export_purge_functions(),
+        lorebay_core::record_deletion_purge_functions(Arc::new(lorebay_core::AllowAll)),
+        lorebay_core::space_rows_purge_functions(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|purge| {
+        purge.scope_kind() == lorebay_storage::ScopeKind::Space
+            && purge.cause() == lorebay_storage::ErasureCause::Deletion
+    });
     Ok(ErasureRegistry::new(
         [
             purge_functions(),
             lorebay_auth::account_purge_functions(),
             lorebay_core::catch_up_purge_functions(),
         ]
-        .concat(),
+        .into_iter()
+        .flatten()
+        .chain(spaces)
+        .collect(),
         Vec::new(),
     )?
     .with_personal_context(personal_context_purge_function())?)

@@ -2435,7 +2435,11 @@ async fn seed_unpub_entry_b(fixture: &Fixture, other: &Caller) {
         .unwrap();
 }
 
-async fn submit_task_proposal(fixture: &Fixture, task: &CreatedTask, path: &str) -> Uuid {
+pub(super) async fn submit_task_proposal(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    path: &str,
+) -> Uuid {
     let entry =
         NewKnowledgeEntry::new(path.into(), None, "Summary".into(), "Content".into()).unwrap();
     fixture
@@ -2514,7 +2518,7 @@ async fn seed_resolved_question(fixture: &Fixture, caller: &Caller, space: &str)
     id
 }
 
-async fn seed_beaten_hold(fixture: &Fixture) -> Uuid {
+pub(super) async fn seed_beaten_hold(fixture: &Fixture) -> Uuid {
     let payload = json!({
         "to": fixture.person.person_id,
         "question": "Hold?",
@@ -2690,7 +2694,7 @@ async fn seed_agent_approval(fixture: &Fixture) -> Uuid {
     req_id.parse().unwrap()
 }
 
-async fn seed_handoff_assignment(fixture: &Fixture) -> Uuid {
+pub(super) async fn seed_handoff_assignment(fixture: &Fixture) -> Uuid {
     let carol = seed_tenant_person(fixture, "carol").await;
     add_space_member(
         &fixture.state,

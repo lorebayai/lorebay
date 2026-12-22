@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
@@ -12,19 +13,38 @@ use lorebay_core::{
     load_agent_list_facts, read_agent_admissions, read_space, read_space_link, read_task,
     remove_agent, restore_space, set_goal, space_storage_in,
 };
-use lorebay_storage::{ErasureCause, ErasureRecord, Scope, ScopeKind, reapply_journal};
+use lorebay_core::{
+    FILE_BYTES_FREED, applied_position, change_index_consumer, file_purge_functions, log_jobs,
+    parked_events, previews_consumer, register_positions,
+};
+use lorebay_storage::{
+    ErasureCause, ErasureRecord, ErasureRegistry, Root, Scope, ScopeKind, reapply_journal,
+};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::agent_file_stores::erase_storage_scope;
-use crate::agent_file_stores::support::{put, report, start};
+use crate::agent_file_stores::support::{
+    StoreFixture, StoresRecorded, bytes, create_receipts, download, put, report, start,
+    storage_receipts,
+};
+use crate::agent_file_stores::{
+    InterruptPurge, erase_storage_scope, finish_with_deliverables, run_jobs, uploaded_as,
+};
+use crate::catch_up::Hints;
+use crate::events::{WAIT, eventually};
 use crate::goals::input as goal_terms;
 use crate::helpers::{
-    Fixture, Gates, JournalingBlobStore, SPACE, TestCallerResolver, org_member, page, target, uid,
-    wait_for_events, with_blob_stores, with_postgres, with_sqlite,
+    Fixture, Gates, JournalingBlobStore, Pc, SPACE, TestCallerResolver, add_test_comment,
+    new_task_in_space, org_member, page, target, uid, wait_for_events, with_blob_stores,
+    with_postgres, with_sqlite,
 };
+use crate::personal_context::Harness as ContextHarness;
 use crate::space_hold::hold_for_review;
+use crate::task_claims::StepClock;
+use crate::task_outline::{checkpoint, plan_child};
+use crate::tenant_foreign_keys::{seed_beaten_hold, seed_handoff_assignment, submit_task_proposal};
 use crate::tenants::observe_space_deletion;
 
 #[tokio::test]
@@ -69,13 +89,7 @@ async fn delete_space_deletes_archived_space_and_answers_generic_after() {
     databases(async |f| {
         f.space().await;
         let task = f.task("Remove with the space").await;
-        let changes =
-            SpaceChanges::new(None, None, Some("renamed".into()), Some(true), None).unwrap();
-        let space = f
-            .state
-            .run_write(async |write| change_space(write, &f.person, SPACE, changes).await)
-            .await
-            .unwrap();
+        let space = require_agent_approval(f, Some("renamed".into())).await;
         let link = space.short_link.as_deref().unwrap();
         let token = link.rsplit('/').next().unwrap();
         read_space_link(&f.state, &f.person, token).await.unwrap();
@@ -131,6 +145,14 @@ async fn archive_for_review(f: &Fixture, space: &str) {
     hold_for_review(state, &owner.tenant_id, scope)
         .await
         .unwrap();
+}
+
+async fn require_agent_approval(f: &Fixture, slug: Option<String>) -> Space {
+    let changes = SpaceChanges::new(None, None, slug, Some(true), None).unwrap();
+    f.state
+        .run_write(async |write| change_space(write, &f.person, SPACE, changes).await)
+        .await
+        .unwrap()
 }
 
 async fn prepare_agent_history(f: &Fixture, deleted: &Space, live: &Space) -> Caller {
@@ -237,6 +259,297 @@ async fn delete_space_passes_storage_split_to_in_write_consumer_only() {
         assert!(events[0].deleted_space.is_none());
     })
     .await;
+}
+
+#[tokio::test]
+async fn delete_space_rows_job_calls_free_bytes_per_batch() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        let consumers = [
+            change_index_consumer(Arc::new(Hints::default()), []),
+            previews_consumer(Vec::new()),
+        ];
+        register_positions(&store.runtime, &consumers)
+            .await
+            .unwrap();
+        f.space().await;
+        let task = f.task("Store evidence").await;
+        seed_goal_and_knowledge(f).await;
+        let live = create_named_space(f, "Live").await;
+        f.join_agent(&f.agent, &live.id).await;
+        let live_task = new_task_in_space(&f.state, &f.agent, &live.id, "Keep this evidence").await;
+        let uploader = (&f.agent, live.id.as_str());
+        let live_file = uploaded_as(store, uploader, &live_task, "retained.bin", b"live").await;
+        let rate_clock = Arc::new(StepClock::at(SystemTime::now()));
+        let upload_state = f.state_with(Gates {
+            rate_limits: Some(Arc::new(lorebay_http::MemoryRateLimitStore::new(
+                rate_clock.clone(),
+            ))),
+            ..Gates::default()
+        });
+        let mut stored = Vec::new();
+        const FILE_VERSIONS: usize = 252;
+        for index in 0..FILE_VERSIONS {
+            let size = if index == 0 || index + 1 == FILE_VERSIONS {
+                4
+            } else {
+                0
+            };
+            let file = start(store, &upload_state, &task, size).await.unwrap();
+            if size > 0 {
+                put(store, &task, &file, 0, b"data".to_vec()).await.unwrap();
+            }
+            report(store, &upload_state, &task, &file, size)
+                .await
+                .unwrap();
+            stored.push((file.id, size));
+            rate_clock.advance(lorebay_core::AGENT_WRITE_WINDOW.as_secs());
+        }
+        let port = Arc::new(StoresRecorded::durable());
+        create_receipts(&f.database).await;
+        let state = deletion_state(f, Some(port.clone()), Vec::new());
+        let pending = seed_final_space_rows(store, &state, &task).await;
+        let space = require_agent_approval(f, None).await;
+        prepare_agent_history(f, &space, &live).await;
+        archive_for_review(f, &space.id).await;
+        delete_team(&state, &f.person).await.unwrap();
+        deleted_events(f, 1).await;
+
+        purge_in_two_runs(store, port, &live_file).await;
+        assert_space_purged(store, &space, stored, &pending, &live_file).await;
+        drain_space_consumers(store, &consumers).await;
+    })
+    .await;
+}
+
+async fn seed_final_space_rows(
+    store: &StoreFixture,
+    state: &LibraryState,
+    task: &lorebay_core::CreatedTask,
+) -> lorebay_core::AgentFileStore {
+    let f = &store.fixture;
+    checkpoint(f, &f.state, task).await;
+    plan_child(f, &f.state, task).await;
+    finish_with_deliverables(f, task).await;
+    add_test_comment(
+        f,
+        lorebay_core::CommentTarget {
+            space: SPACE,
+            record: lorebay_core::CommentRecordRef::Result(&task.key),
+        },
+    )
+    .await;
+    let unfinished = f.task("In progress at deletion").await;
+    let pending = start(store, state, &unfinished, 4).await.unwrap();
+    submit_task_proposal(f, &unfinished, "Keep private").await;
+    seed_beaten_hold(f).await;
+    seed_handoff_assignment(f).await;
+    let h = ContextHarness::from(f, false);
+    let pc = Pc(&h.state, SPACE);
+    let context = pc.get(&h.person).await;
+    let saved = pc.set(&h.person, &context.revision, "Notes").await.unwrap();
+    pc.prop(&h.agent, &saved.revision, "More").await.unwrap();
+    pending
+}
+
+async fn purge_in_two_runs(
+    store: &StoreFixture,
+    port: Arc<StoresRecorded>,
+    live_file: &lorebay_core::AgentFileStore,
+) {
+    let f = &store.fixture;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let stop = Arc::new(InterruptPurge {
+        attempted: Default::default(),
+        expire: None,
+        commit_first: true.into(),
+    });
+    let jobs = |events| {
+        lorebay_storage::jobs(
+            store.blobs.clone(),
+            space_purge_registry(port.clone(), events),
+            Root::new("lorebay").unwrap(),
+            clock.clone(),
+        )
+    };
+    let first = run_jobs(
+        store,
+        &f.state,
+        jobs(EventLog::new(vec![stop], EventWake::default())),
+    )
+    .await;
+    wait_for_events(&f.database, 250, |e| e.kind == FILE_BYTES_FREED.name)
+        .await
+        .unwrap();
+    first.stop().await;
+    assert_eq!(storage_receipts(&f.database).await.len(), 250);
+    let content = download(store, live_file, None).await.unwrap();
+    assert_eq!(bytes(content).await, b"live");
+    defer_tenant_purge(f).await;
+    clock.advance(21);
+    let log = EventLog::new(Vec::new(), EventWake::default());
+    let (next, concurrent) = tokio::join!(
+        run_jobs(store, &f.state, jobs(log.clone())),
+        run_jobs(store, &f.state, jobs(log)),
+    );
+    wait_for_purges(f, true).await;
+    let tx = f.database.begin().await.unwrap();
+    schedule_tenant_purge(&tx, SystemTime::now()).await;
+    tx.commit().await.unwrap();
+    wait_for_purges(f, false).await;
+    tokio::join!(next.stop(), concurrent.stop());
+}
+
+async fn defer_tenant_purge(f: &Fixture) {
+    let tenant = Scope {
+        kind: ScopeKind::Tenant,
+        id: uid(&f.person.tenant_id),
+    };
+    let tx = f.database.begin().await.unwrap();
+    erase_storage_scope(&tx, tenant, &f.person.tenant_id, ErasureCause::Deletion).await;
+    schedule_tenant_purge(&tx, SystemTime::now() + Duration::from_secs(3600)).await;
+    tx.commit().await.unwrap();
+}
+
+async fn schedule_tenant_purge(tx: &DatabaseTransaction, due: SystemTime) {
+    let due = DateTime::<Utc>::from(due).fixed_offset();
+    let update = Query::update()
+        .table(Alias::new("purge_rows"))
+        .value(Alias::new("due_at"), due)
+        .and_where(Expr::col(Alias::new("scope_kind")).eq("tenant"))
+        .to_owned();
+    assert_eq!(tx.execute(&update).await.unwrap().rows_affected(), 1);
+}
+
+async fn wait_for_purges(f: &Fixture, tenant_deferred: bool) {
+    let mut pending = Query::select();
+    pending
+        .expr(Expr::val(1))
+        .from(Alias::new("purge_rows"))
+        .and_where(Expr::col(Alias::new("done_at")).is_null())
+        .limit(1);
+    if tenant_deferred {
+        pending.and_where(Expr::col(Alias::new("scope_kind")).ne("tenant"));
+    }
+    let db = &f.database;
+    assert!(
+        eventually(WAIT, async || db
+            .query_one(&pending)
+            .await
+            .unwrap()
+            .is_none())
+        .await
+    );
+}
+
+fn space_purge_registry(port: Arc<dyn Entitlements>, events: EventLog) -> ErasureRegistry {
+    ErasureRegistry::new(
+        [
+            lorebay_storage::purge_functions(),
+            lorebay_core::comment_purge_functions(),
+            lorebay_core::pin_purge_functions(),
+            lorebay_core::render_job_purge_functions(),
+            file_purge_functions(port.clone(), events),
+            lorebay_core::export_purge_functions(),
+            lorebay_core::catch_up_purge_functions(),
+            lorebay_core::record_deletion_purge_functions(port),
+            lorebay_core::space_rows_purge_functions(),
+        ]
+        .concat(),
+        [
+            lorebay_core::file_location_owners(),
+            lorebay_core::export_location_owners(),
+        ]
+        .concat(),
+    )
+    .and_then(|registry| {
+        registry.with_personal_context(lorebay_core::personal_context_purge_function())
+    })
+    .unwrap()
+}
+
+async fn assert_space_purged(
+    store: &StoreFixture,
+    space: &Space,
+    stored: Vec<(String, u64)>,
+    pending: &lorebay_core::AgentFileStore,
+    live: &lorebay_core::AgentFileStore,
+) {
+    let f = &store.fixture;
+    let events = wait_for_events(&f.database, stored.len() + 1, |e| {
+        e.kind == FILE_BYTES_FREED.name
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == FILE_BYTES_FREED.name
+                && e.operation == "DeleteSpaceRows"
+                && e.refs.space_id == Some(uid(&space.id)))
+            .count(),
+        stored.len()
+    );
+    let receipts = storage_receipts(&f.database).await;
+    assert_eq!(receipts.len(), stored.len() + 2);
+    let agent = f.agent.agent_id().unwrap();
+    for (id, bytes) in stored {
+        let expected = json!({"origin": "DeleteSpaceRows", "effect": {
+            "id": id, "bytes": bytes, "person_id": f.person.person_id(), "agent_id": agent,
+        }});
+        assert!(receipts.contains(&expected), "{expected}");
+    }
+    assert!(receipts.contains(
+        &json!({"origin": "DeleteSpaceRows", "effect": {"store_id": pending.id, "size": null}})
+    ));
+    assert!(
+        receipts.contains(&json!({"origin": "DeleteTenantRows", "effect": {
+            "id": live.id, "bytes": 4, "person_id": f.person.person_id(), "agent_id": agent,
+        }}))
+    );
+    assert_retained_short_link(f, space).await;
+}
+
+async fn assert_retained_short_link(f: &Fixture, space: &Space) {
+    let address = space.short_link.as_deref().unwrap();
+    let token = address.rsplit('/').next().unwrap();
+    let link = read_space_link(&f.state, &f.person, token).await;
+    missing(link.unwrap_err());
+    for (table, column, value, present) in [
+        ("space", "id", Expr::val(uid(&space.id)), false),
+        ("short_link", "token", Expr::val(token), true),
+    ] {
+        let query = Query::select()
+            .expr(Expr::val(1))
+            .from(Alias::new(table))
+            .and_where(Expr::col(Alias::new(column)).eq(value))
+            .to_owned();
+        assert_eq!(
+            f.database.query_one(&query).await.unwrap().is_some(),
+            present,
+            "{table}"
+        );
+    }
+}
+
+async fn drain_space_consumers(store: &StoreFixture, consumers: &[Arc<dyn ChangeConsumer>]) {
+    let db = store.runtime.connection();
+    let through = lorebay_core::head_position(db).await.unwrap();
+    let jobs = log_jobs(consumers, &EventWake::default()).unwrap();
+    let runner = run_jobs(store, &store.fixture.state, jobs).await;
+    for consumer in consumers {
+        assert!(
+            eventually(WAIT, async || {
+                applied_position(db, consumer.name())
+                    .await
+                    .unwrap()
+                    .is_some_and(|position| position >= through)
+            })
+            .await
+        );
+        assert!(parked_events(db, consumer.name()).await.unwrap().is_empty());
+    }
+    runner.stop().await;
 }
 
 #[tokio::test]
