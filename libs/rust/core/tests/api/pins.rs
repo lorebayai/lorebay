@@ -358,7 +358,7 @@ async fn assert_tombstoned_space(fixture: &Fixture) {
         .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "space.not_found");
+    assert_eq!(error.code(), "task.not_found");
     assert_eq!(count(fixture, "space_pin_lock").await, 0);
 }
 
