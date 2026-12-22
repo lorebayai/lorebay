@@ -14,6 +14,7 @@ pub(crate) use departure::{goal_successor, pass_ineligible_goals};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
+pub(super) use words::goal_dropped_reason;
 pub use write::set_goal;
 
 mod change;

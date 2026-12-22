@@ -13,16 +13,18 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::key::{KeyKind, format_key};
 use super::request_arrivals::NewArrival;
 use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
-use super::tasks::{TaskError, TaskTarget, TaskWrite};
+use super::tasks::{TaskError, TaskTarget, TaskWrite, goal_actor_name};
 use super::tenants::lock_live_job_tenant;
-use crate::entity::{space, space_person_request as request, space_task as task};
+use crate::entity::{space, space_goal, space_person_request as request, space_task as task};
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentActivityRepository, CheckpointRepository, TaskRepository, TaskSnapshot, app_hold_episodes,
+    AgentActivityRepository, CheckpointRepository, GoalRepository, TaskRepository, TaskSnapshot,
+    app_hold_episodes,
 };
 use crate::{
     Caller, EventKind, LibraryState, TASK_CANCELED, TASK_UNCLAIMED, Write, WriteOperation,
@@ -571,7 +573,7 @@ pub async fn change_lapsed_claims(
     write.begin_task_time(WriteOperation::ChangeLapsedClaims)?;
     let (observed, cursor) = next_lapse_candidate(write, after).await?;
     if let Some(observed) = observed
-        && let Some(mut row) = lock_worker_task(write, &observed).await?
+        && let Some((mut row, goal)) = lock_worker_task(write, &observed).await?
     {
         let now = write.now_millis()?;
         let episodes = task_episodes(write.transaction(), from_ref(&row))
@@ -583,7 +585,7 @@ pub async fn change_lapsed_claims(
             if let Some(claim) = current_claim(write, &row, now).await?
                 && lapse_due(&row, claim, stored_time(now)?.to_utc())
             {
-                apply_lapse(write, row, claim, now).await?;
+                apply_lapse(write, row, claim, now, goal).await?;
             }
         }
     }
@@ -667,6 +669,7 @@ async fn apply_lapse(
     mut row: task::Model,
     claim: EffectiveClaim,
     now: i64,
+    goal: Option<space_goal::Model>,
 ) -> anyhow::Result<()> {
     let tenant = task_tenant(write, &row).await?;
     if row.claim_lapsed_at.is_none() {
@@ -686,13 +689,14 @@ async fn apply_lapse(
     if let Some(end) = claim.grace_ends_at.filter(|end| *end <= observed) {
         let before = current_flags(write, &row, now).await?;
         let before_state = row.state.clone();
-        let kind = lapse_outcome(write, &mut row, end.fixed_offset()).await?;
+        let kind =
+            lapse_outcome(write, &tenant, &mut row, end.fixed_offset(), goal.as_ref()).await?;
         row.clone()
             .into_active_model()
             .reset_all()
             .update(write.transaction())
             .await?;
-        if kind == TASK_FINISHED {
+        if matches!(kind, TASK_FINISHED | TASK_CANCELED) {
             super::request_decide::withdraw_task_requests(write, (&tenant, None), &row).await?;
         }
         let after = current_flags_at(write, &row, end).await?;
@@ -727,9 +731,9 @@ pub async fn change_quiet_flags(
         write.finish_without_record();
         return Ok(None);
     };
-    let Some(mut row) = lock_worker_task(write, &observed)
+    let Some((mut row, _)) = lock_worker_task(write, &observed)
         .await?
-        .filter(|row| matches!(row.state.as_str(), "working" | "waiting"))
+        .filter(|(row, _)| matches!(row.state.as_str(), "working" | "waiting"))
     else {
         write.finish_without_record();
         return Ok(Some(observed.id));
@@ -776,10 +780,21 @@ pub async fn change_quiet_flags(
 async fn lock_worker_task(
     write: &Write<'_>,
     observed: &task::Model,
-) -> anyhow::Result<Option<task::Model>> {
+) -> anyhow::Result<Option<(task::Model, Option<space_goal::Model>)>> {
     if !lock_live_job_tenant(write.transaction(), observed.tenant_id).await? {
         return Ok(None);
     }
+    let goal = if observed.planner_person_id.is_some()
+        && let Some(goal_id) = observed.goal_id
+    {
+        GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_by_id(goal_id)
+            .await?
+    } else {
+        None
+    };
     let row = TaskRepository::builder()
         .connection(write.transaction())
         .build()
@@ -791,7 +806,7 @@ async fn lock_worker_task(
     if !super::space_state::open_job_space(write, row.space_id).await? {
         return Ok(None);
     }
-    Ok(Some(row))
+    Ok(Some((row, goal)))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1039,8 +1054,10 @@ fn quiet(
 
 async fn lapse_outcome(
     write: &Write<'_>,
+    tenant: &str,
     row: &mut task::Model,
     ended: DateTimeWithTimeZone,
+    goal: Option<&space_goal::Model>,
 ) -> anyhow::Result<EventKind> {
     Ok({
         row.holder = None;
@@ -1053,18 +1070,31 @@ async fn lapse_outcome(
         row.state_changed_by = None;
         row.state_changed_agent_id = None;
         if let Some(planner) = row.planner_person_id {
-            row.lapsed_holder = row.agent_id;
-            row.person_id = planner;
-            row.state = "planned".into();
-            row.ended_at = None;
-            row.state_reason = Some(format!(
-                "{} recorded nothing for 24 h",
-                super::agent_names::agent_name(
-                    &super::agent_names::agent_names(write.transaction(), &[row.space_id]).await?,
-                    row.agent_id.context("Missing previous agent")?
-                )?
-            ));
-            TASK_UNCLAIMED
+            if let Some(goal) = goal.filter(|goal| goal.state != "active") {
+                let goal_key = format_key(KeyKind::Goal, goal.number);
+                let dropper =
+                    goal_actor_name(write.transaction(), tenant, goal.finished_by_person_id)
+                        .await?;
+                row.state = "canceled".into();
+                row.ended_at = Some(ended);
+                row.state_reason = Some(super::goals::goal_dropped_reason(&goal_key, &dropper));
+                suspend_claim(row);
+                TASK_CANCELED
+            } else {
+                row.lapsed_holder = row.agent_id;
+                row.person_id = planner;
+                row.state = "planned".into();
+                row.ended_at = None;
+                row.state_reason = Some(format!(
+                    "{} recorded nothing for 24 h",
+                    super::agent_names::agent_name(
+                        &super::agent_names::agent_names(write.transaction(), &[row.space_id])
+                            .await?,
+                        row.agent_id.context("Missing previous agent")?
+                    )?
+                ));
+                TASK_UNCLAIMED
+            }
         } else {
             row.state = "failed".into();
             row.ended_at = Some(row.state_changed_at);

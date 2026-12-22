@@ -330,7 +330,7 @@ pub(super) fn passed_on(
     }))
 }
 
-pub(super) fn goal_dropped_reason(goal_key: &str, dropper: &str) -> String {
+pub(in crate::domain) fn goal_dropped_reason(goal_key: &str, dropper: &str) -> String {
     format!("not needed: {goal_key} was dropped by {dropper}")
 }
 

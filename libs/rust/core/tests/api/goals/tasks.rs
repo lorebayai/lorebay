@@ -1,17 +1,23 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     Caller, CreatedTask, GoalChanges, GoalDrop, GoalError, GoalGateChanges, NewGoalGate, NewSpace,
     NewTask, SpaceRole, TASK_CANCELED, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput,
-    TaskGroupQuery, TaskReason, TaskResultDraft, TaskResultInput, TaskState, answer_request,
-    ask_question, change_goal, change_goal_gates, create_space, create_task,
-    deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
-    list_namespace_tasks, list_task_groups, plan_task, read_task,
+    TaskGroupQuery, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TaskTimers,
+    answer_request, ask_question, change_goal, change_goal_gates, change_lapsed_claims, claim_task,
+    create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal,
+    list_arrivals, list_namespace_tasks, list_task_groups, plan_task, read_task,
 };
 use serde_json::{Value, json};
 
 use super::{databases, input, member, set};
-use crate::helpers::{Fixture, SPACE, filters, page, target, title, wait_for_events};
+use crate::helpers::{
+    Fixture, Gates, Pause, SPACE, filters, next_pid, page, target, title,
+    wait_for_database_lock_waiters, wait_for_events, with_postgres,
+};
+use crate::task_claims::StepClock;
 
 async fn start_under(
     f: &Fixture,
@@ -697,4 +703,184 @@ async fn change_terms_and_gates(f: &Fixture) {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn lapsed_planned_task_under_a_dropped_goal_is_canceled() {
+    databases(async |f| {
+        f.space().await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let timers = TaskTimers {
+            claim_lease: Duration::from_secs(1),
+            ..Default::default()
+        };
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            task_timers: Some(timers),
+            ..Default::default()
+        });
+        let planned = seed_claimed_plan_with_question(f, &state).await;
+        drop_and_lapse(f, &state, &clock).await;
+        let task = read_task(&state, &f.person, SPACE, &planned.key, None)
+            .await
+            .unwrap()
+            .task;
+        assert_eq!(task.state, TaskState::Canceled);
+        assert_eq!(
+            task.state_reason.as_deref(),
+            Some(format!("not needed: G-1 was dropped by {}", goal.owner.name).as_str())
+        );
+        let read = get_goal(&state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            (read.work.counts.canceled, read.work.counts.planned),
+            (1, 0)
+        );
+        assert!(read.work.questions.is_empty());
+    })
+    .await;
+}
+
+async fn seed_claimed_plan_with_question(
+    f: &Fixture,
+    state: &lorebay_core::LibraryState,
+) -> CreatedTask {
+    let task = NewTask::builder()
+        .title(title("Planner root"))
+        .goal(Some("G-1".into()))
+        .build();
+    let root = state
+        .run_write(async |w| create_task(w, &f.agent, SPACE, task).await)
+        .await
+        .unwrap();
+    let planned_title = title("Planned leaf");
+    let planned = state
+        .run_write(async |w| {
+            plan_task(w, &f.agent, SPACE, root.task_id.expose(), planned_title).await
+        })
+        .await
+        .unwrap();
+    let fail = TaskFailureInput::builder()
+        .reason(TaskReason::try_from("Done planning".to_owned()).unwrap())
+        .build();
+    state
+        .run_write(async |w| {
+            finish_task(
+                w,
+                &f.agent,
+                target(&root),
+                TaskFinishInput::builder()
+                    .ending(TaskEnding::Failed(fail))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| claim_task(w, &f.agent, target(&planned)).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| {
+            ask_question(
+                w,
+                &f.agent,
+                SPACE,
+                serde_json::from_value(json!({
+                    "to": f.person.person_id(),
+                    "task_id": planned.task_id,
+                    "question": "Still needed?",
+                    "wait": false
+                }))
+                .map_err(anyhow::Error::from)?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    planned
+}
+
+async fn drop_and_lapse(f: &Fixture, state: &lorebay_core::LibraryState, clock: &StepClock) {
+    state
+        .run_write(async |w| {
+            drop_goal(
+                w,
+                &f.person,
+                SPACE,
+                "G-1",
+                GoalDrop {
+                    reason: "Stopped".into(),
+                    confirm: true,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    clock.advance(86_402);
+    state
+        .run_write(async |w| change_lapsed_claims(w, None).await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn start_task_waits_for_a_goal_lock_until_it_ends() {
+    with_postgres(async |f| {
+        f.space().await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let pause = Pause::default();
+        let dropper = f.state_with(Gates {
+            before_commit: Some(pause.gate()),
+            ..Default::default()
+        });
+        let person = f.person.clone();
+        let dropping = tokio::spawn(async move {
+            dropper
+                .run_write(async |w| {
+                    drop_goal(
+                        w,
+                        &person,
+                        SPACE,
+                        "G-1",
+                        GoalDrop {
+                            reason: "Stopped".into(),
+                            confirm: true,
+                        },
+                    )
+                    .await
+                })
+                .await
+        });
+        pause.reached().await;
+        let (starter, mut pid) = f.state_reporting_pid();
+        let agent = f.agent.clone();
+        let starting = tokio::spawn(async move {
+            let task = NewTask::builder()
+                .title(title("Late task"))
+                .goal(Some("G-1".into()))
+                .build();
+            starter
+                .run_write(async |w| create_task(w, &agent, SPACE, task).await)
+                .await
+        });
+        f.wait_for_lock(next_pid(&mut pid).await).await;
+        wait_for_database_lock_waiters(&f.database, 1, |queries| {
+            queries
+                .iter()
+                .any(|query| query.contains("\"space_goal\"") && query.contains("FOR SHARE"))
+        })
+        .await
+        .unwrap();
+        pause.release();
+        dropping.await.unwrap().unwrap();
+        let err = starting.await.unwrap().unwrap_err();
+        assert_eq!(err.code(), "task.goal_not_in_force");
+        assert!(err.to_string().contains(&goal.owner.name));
+    })
+    .await;
 }

@@ -1405,7 +1405,7 @@ async fn check_active_goal(
     Err(TaskError::GoalNotInForce(sentence))
 }
 
-async fn goal_actor_name(
+pub(super) async fn goal_actor_name(
     tx: &DatabaseTransaction,
     tenant: &str,
     person_id: Option<Uuid>,
