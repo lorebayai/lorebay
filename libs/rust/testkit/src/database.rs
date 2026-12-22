@@ -2,7 +2,7 @@ use std::env;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -11,20 +11,16 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
-use serde_json::json;
 use tempfile::{TempDir, tempdir};
-use tokio::process::Command;
 use tokio::sync::{Mutex, OnceCell};
-use tokio::time::{Instant, timeout};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::container::Lease;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-const DAEMON_MIGRATION_TIMEOUT: Duration = Duration::from_secs(120);
 const TEMPLATE_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 const TEMPLATE_TERMINATE_TIMEOUT_MS: i64 = 5_000;
-const FIXTURE_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// A fresh database on the configured test server or the shared test container.
 pub struct PostgresDatabase {
@@ -127,7 +123,8 @@ impl SqliteTemplate {
         Ok(file)
     }
 
-    async fn copy_to(
+    /// Copies the closed, migrated database into a new file at `destination`.
+    pub async fn copy_to(
         &self,
         destination: &Path,
         migrate: impl AsyncFnOnce(&Path) -> Result<()>,
@@ -156,28 +153,6 @@ impl SqliteFile {
     }
 }
 
-/// Clones the daemon's schema in the fixture's test container.
-pub async fn daemon_postgres(binary: &Path) -> Result<PostgresDatabase> {
-    static TEMPLATE: PostgresTemplate = PostgresTemplate::new();
-    TEMPLATE
-        .copy(async |url| migrate_daemon(binary, url).await)
-        .await
-}
-
-/// Creates a directory holding a copy of the daemon's SQLite schema on first startup.
-pub async fn daemon_sqlite(binary: &Path, directory: &Path) -> Result<()> {
-    static TEMPLATE: SqliteTemplate = SqliteTemplate::new();
-    if directory.try_exists()? {
-        return Ok(());
-    }
-    fs::DirBuilder::new().mode(0o700).create(directory)?;
-    TEMPLATE
-        .copy_to(&directory.join("lorebay.sqlite3"), async |path| {
-            migrate_daemon(binary, &format!("sqlite:{}", path.display())).await
-        })
-        .await
-}
-
 /// Creates a fresh database on `LOREBAY_TEST_POSTGRES_SERVER` or starts the test container on demand.
 /// The server URL ends after the authority and its role can create and drop test databases.
 pub async fn postgres() -> Result<PostgresDatabase> {
@@ -193,39 +168,6 @@ pub fn sqlite() -> io::Result<SqliteFile> {
         _directory: directory,
         path,
     })
-}
-
-async fn migrate_daemon(binary: &Path, url: &str) -> Result<()> {
-    let directory = tempdir()?;
-    let config = directory.path().join("config.json");
-    fs::write(
-        &config,
-        json!({
-            "data_directory": directory.path().join("data"),
-            "database_url": url,
-            "identity": {"hash_key": FIXTURE_HASH_KEY}
-        })
-        .to_string(),
-    )?;
-    // Removing an absent address runs startup migrations before tenant and key creation.
-    let output = timeout(
-        DAEMON_MIGRATION_TIMEOUT,
-        Command::new(binary)
-            .arg("--config")
-            .arg(config)
-            .args(["allowlist", "remove", "fixture@example.test"])
-            .env_clear()
-            .env("TOKIO_WORKER_THREADS", "2")
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await??;
-    ensure!(
-        output.status.success(),
-        "could not migrate the daemon fixture: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(())
 }
 
 async fn postgres_server() -> Result<(Option<Lease>, String, Option<Uuid>)> {

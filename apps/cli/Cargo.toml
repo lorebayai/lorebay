@@ -32,6 +32,7 @@ webbrowser.workspace = true
 whoami.workspace = true
 
 [dev-dependencies]
+anyhow.workspace = true
 rustix = { workspace = true, features = ["pty"] }
 lorebay-testkit.workspace = true
 sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-postgres", "sqlx-sqlite", "with-uuid"] }

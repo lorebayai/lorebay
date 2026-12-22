@@ -1,17 +1,19 @@
 use std::env;
 use std::fs::{self, File};
 use std::net::SocketAddr;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child as ServerChild, Command as ServerCommand, Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
-use lorebay_testkit::database::{PostgresDatabase, daemon_postgres, daemon_sqlite};
+use anyhow::{Result, ensure};
+use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate};
 use lorebay_testkit::fixture_password_hash;
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
-use tempfile::TempDir;
+use tempfile::{TempDir, tempdir};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::{Child, ChildStderr, Command};
@@ -20,6 +22,7 @@ use tokio::time::{Instant, sleep, timeout};
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
+const DAEMON_MIGRATION_TIMEOUT: Duration = Duration::from_secs(120);
 const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 mod addresses;
@@ -750,16 +753,57 @@ pub fn query(url: &Url, key: &str) -> String {
 }
 
 async fn prepare_database(directory: &TempDir, settings: &Value) -> Option<PostgresDatabase> {
-    let binary = server_binary();
+    static POSTGRES: PostgresTemplate = PostgresTemplate::new();
+    static SQLITE: SqliteTemplate = SqliteTemplate::new();
     if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
-        return Some(daemon_postgres(&binary).await.unwrap());
+        return Some(POSTGRES.copy(migrate_daemon).await.unwrap());
     }
     if settings.get("database_url").is_none() && settings.get("data_directory").is_none() {
-        daemon_sqlite(&binary, &directory.path().join("data"))
-            .await
-            .unwrap();
+        let data = directory.path().join("data");
+        if !data.try_exists().unwrap() {
+            fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
+            SQLITE
+                .copy_to(&data.join("lorebay.sqlite3"), async |path| {
+                    migrate_daemon(&format!("sqlite:{}", path.display())).await
+                })
+                .await
+                .unwrap();
+        }
     }
     None
+}
+
+async fn migrate_daemon(url: &str) -> Result<()> {
+    let directory = tempdir()?;
+    let config = directory.path().join("config.json");
+    fs::write(
+        &config,
+        json!({
+            "data_directory": directory.path().join("data"),
+            "database_url": url,
+            "identity": {"hash_key": TEST_HASH_KEY}
+        })
+        .to_string(),
+    )?;
+    // Removing an absent address runs startup migrations before tenant and key creation.
+    let output = timeout(
+        DAEMON_MIGRATION_TIMEOUT,
+        Command::new(server_binary())
+            .arg("--config")
+            .arg(config)
+            .args(["allowlist", "remove", "fixture@example.test"])
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await??;
+    ensure!(
+        output.status.success(),
+        "could not migrate the daemon fixture: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
 }
 
 fn server_config(

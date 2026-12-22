@@ -21,7 +21,7 @@ aws-sdk-s3.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-postgres", "with-chrono"] }
 tempfile.workspace = true
 testcontainers = { workspace = true, features = ["watchdog"] }
-tokio = { workspace = true, features = ["net", "process", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 uuid.workspace = true
 
 [lints]

@@ -11,7 +11,6 @@ use anyhow::{Context, Result};
 use argon2::password_hash::PasswordHasher;
 use argon2::{Algorithm, Argon2, Params, Version};
 use lorebay_server::ServerCommand;
-use lorebay_testkit::database::daemon_sqlite;
 use reqwest::{Client, Method, Response, StatusCode};
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
@@ -28,6 +27,7 @@ use tokio::time::{Instant, sleep, timeout};
 use typed_builder::TypedBuilder;
 use url::Url;
 
+use super::database::daemon_sqlite;
 use super::fixtures::write_users;
 use super::worker_events::{WorkerEvent, record_worker_event};
 use super::{
@@ -804,9 +804,7 @@ async fn seed_sqlite(directory: &Directory, config: &Value) {
     if config["data_directory"] == json!(data)
         && config["database_url"] == format!("sqlite:{}", data.join("lorebay.sqlite3").display())
     {
-        daemon_sqlite(Path::new(env!("CARGO_BIN_EXE_lorebayd")), &data)
-            .await
-            .unwrap();
+        daemon_sqlite(&data).await.unwrap();
     }
 }
 

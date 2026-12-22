@@ -1,23 +1,27 @@
 use std::env;
+use std::fs;
 use std::net::{SocketAddr, TcpListener};
 use std::ops::Deref;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::thread;
 
+use anyhow::{Result, ensure};
 use chrono::{TimeDelta, Utc};
 use lorebay_testkit::DbBackend;
-use lorebay_testkit::database::{PostgresDatabase, daemon_postgres, postgres};
+use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate, postgres};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
-use serde_json::Value;
-use tempfile::TempDir;
+use serde_json::{Value, json};
+use tempfile::{TempDir, tempdir};
+use tokio::process::Command;
 use tokio::runtime::Builder;
 use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::task::yield_now;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::{Server, TEST_TIMEOUT, list_page, namespace_path};
+use super::{STARTUP_TIMEOUT, Server, TEST_TIMEOUT, list_page, namespace_path};
 
 pub async fn grant_org_admin(server: &Server, person: &Value, username: &str) {
     let people = list_page(server, person, &namespace_path("/people"), &[]).await;
@@ -187,8 +191,55 @@ pub async fn sqlite_database(path: &Path) -> DatabaseConnection {
     Database::connect(options).await.unwrap()
 }
 
-async fn migrated_postgres() -> anyhow::Result<PostgresDatabase> {
-    daemon_postgres(Path::new(env!("CARGO_BIN_EXE_lorebayd"))).await
+pub(super) async fn daemon_sqlite(directory: &Path) -> Result<()> {
+    static TEMPLATE: SqliteTemplate = SqliteTemplate::new();
+    if directory.try_exists()? {
+        return Ok(());
+    }
+    fs::DirBuilder::new().mode(0o700).create(directory)?;
+    TEMPLATE
+        .copy_to(&directory.join("lorebay.sqlite3"), async |path| {
+            migrate_daemon(&format!("sqlite:{}", path.display())).await
+        })
+        .await
+}
+
+async fn migrated_postgres() -> Result<PostgresDatabase> {
+    static TEMPLATE: PostgresTemplate = PostgresTemplate::new();
+    TEMPLATE.copy(migrate_daemon).await
+}
+
+async fn migrate_daemon(url: &str) -> Result<()> {
+    let directory = tempdir()?;
+    let config = directory.path().join("config.json");
+    fs::write(
+        &config,
+        json!({
+            "data_directory": directory.path().join("data"),
+            "database_url": url,
+            "identity": {"hash_key": Server::TEST_HASH_KEY}
+        })
+        .to_string(),
+    )?;
+    // Removing an absent address runs startup migrations before tenant and key creation.
+    let output = timeout(
+        STARTUP_TIMEOUT,
+        Command::new(env!("CARGO_BIN_EXE_lorebayd"))
+            .arg("--config")
+            .arg(config)
+            .args(["allowlist", "remove", "fixture@example.test"])
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await??;
+    ensure!(
+        output.status.success(),
+        "could not migrate the daemon fixture: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
 }
 
 async fn connect_postgres(url: &str) -> DatabaseConnection {
