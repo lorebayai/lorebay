@@ -21,9 +21,11 @@ mod open;
 mod pages;
 mod person_requests;
 mod pins;
+mod profile;
 mod records;
 mod space_members;
 mod spaces;
+mod status;
 mod tasks;
 mod users;
 
@@ -65,7 +67,9 @@ pub(crate) async fn run(
         Command::Open { link, space } => open::run(&store, &link, space.as_deref()).await,
         Command::PersonRequest { command } => person_requests::run(command, &store).await,
         Command::Pin { command } => pins::run(command, &store, mode).await,
+        Command::Profile { command } => profile::run(command, &store).await,
         Command::Space { command } => spaces::run(command, &store, mode).await,
+        Command::Status => status::run(&store).await,
         Command::Task { command } => tasks::run(command, &store).await,
         Command::Unsupported(arguments) => Err(unsupported(&arguments)),
         Command::Person { command } => users::run(command, &store).await,

@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 use super::{CLIENT_ID, CREDENTIALS_FILE, Server, WAIT, agents_path, assert_success, oauth};
 
+const EXPORT_HELP: &str = "Save a space or namespace as a ZIP";
+
 pub async fn reject_device_login(server: &Server, error: &str) -> Output {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -132,7 +134,28 @@ pub async fn assert_logout_unauthorized(server: &Server) {
     .await
     .unwrap();
     assert_success(&output);
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    assert_signed_out(server);
+}
+
+pub fn assert_signed_out(server: &Server) {
+    let saved: Value =
+        serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
+    assert!(saved["current_server"].is_string());
+    assert_eq!(saved["sign_ins"], json!([]));
+}
+
+pub fn expected_device_name() -> String {
+    let host = whoami::hostname().unwrap_or_default();
+    let host = host.trim();
+    if host.is_empty()
+        || host
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        return "Lorebay CLI".to_owned();
+    }
+    let bounded: String = host.chars().take(100).collect();
+    bounded.trim_end().to_owned()
 }
 
 pub async fn assert_write_retries(server: &Server) {
@@ -434,6 +457,10 @@ pub async fn assert_namespace_refusals(server: &Server) {
     assert_eq!(error["code"], "cli.usage");
     assert!(error["detail"].as_str().unwrap().contains("team"));
     assert!(error["detail"].as_str().unwrap().contains("other"));
+    let status = server.run(&["status", "--json"]).await;
+    assert_eq!(status.status.code(), Some(2));
+    let refused: Value = serde_json::from_slice(&status.stderr).unwrap();
+    assert_eq!(refused, error);
     assert_audit_surface(server, &path, &mut saved).await;
     for entry in saved["sign_ins"].as_array_mut().unwrap() {
         entry["surfaces"] = json!([]);
@@ -457,6 +484,7 @@ pub async fn assert_namespace_refusals(server: &Server) {
     let help = server.run(&["--help"]).await;
     assert_success(&help);
     assert!(!String::from_utf8_lossy(&help.stdout).contains("Manage your agents"));
+    assert!(!String::from_utf8_lossy(&help.stdout).contains(EXPORT_HELP));
     assert!(
         timeout(Duration::from_millis(100), listener.accept())
             .await
@@ -492,6 +520,7 @@ async fn assert_audit_surface(server: &Server, path: &Path, saved: &mut Value) {
     let help = server.run(&["--help"]).await;
     assert!(!String::from_utf8_lossy(&help.stdout).contains("Read and export"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("Manage your agents"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains(EXPORT_HELP));
 }
 
 pub fn add_namespace(server: &Server) -> Value {

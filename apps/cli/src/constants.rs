@@ -19,6 +19,7 @@ pub(crate) const CONTEXT_CHANGED: &str = "knowledge.context_changed";
 pub(crate) const CONTEXT_GROUP: &str = "context";
 pub(crate) const CONTEXT_PATH: &str = "personal-context";
 pub(crate) const CREDENTIALS_FILE: &str = "credentials.json";
+pub(crate) const DEFAULT_DEVICE_NAME: &str = "Lorebay CLI";
 pub(crate) const DETAIL: &str = "detail";
 pub(crate) const DEVICE_CODE: &str = "device_code";
 pub(crate) const DEVICE_NAME_FIELD: &str = "device_name";
@@ -61,7 +62,17 @@ pub(crate) const PIN_GROUP: &str = "pin";
 pub(crate) const PIN_TARGETS: &str =
     "Pins hold goals, Knowledge entries, live views, files and links.";
 pub(crate) const PINS_SURFACE: &str = "pins";
-pub(crate) const WEB_API_GROUPS: [&str; 13] = [
+pub(crate) const PROFILE_GROUP: &str = "profile";
+pub(crate) const PROFILE_SURFACE: &str = "profile";
+pub(crate) const EXPORT_COMMAND: &str = "export";
+// Help hides a command path, such as `pin` or `pin list`, when its surface is not listed.
+pub(crate) const GATED_COMMANDS: [(&str, &[&str]); 4] = [
+    (WEB_API_SURFACE, &WEB_API_GROUPS),
+    (AUDIT_LOG_SURFACE, &[AUDIT_GROUP]),
+    (PINS_SURFACE, &[PIN_GROUP]),
+    (PROFILE_SURFACE, &[PROFILE_GROUP]),
+];
+const WEB_API_GROUPS: [&str; 15] = [
     AGENT_GROUP,
     AUDIT_GROUP,
     CONTEXT_GROUP,
@@ -75,6 +86,8 @@ pub(crate) const WEB_API_GROUPS: [&str; 13] = [
     PERSON_GROUP,
     PIN_GROUP,
     OPEN_COMMAND,
+    EXPORT_COMMAND,
+    PROFILE_GROUP,
 ];
 
 pub(crate) const PARTLY_DONE_EXIT: u8 = 6;

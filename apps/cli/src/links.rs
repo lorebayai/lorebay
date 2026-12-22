@@ -122,15 +122,15 @@ pub(crate) fn on_server(
     Ok((api, link))
 }
 
-const LOCALHOST: &str = "localhost";
-const SCHEME_SEPARATOR: &str = "://";
-const SHORT_KINDS: [&str; 9] = ["c", "f", "g", "k", "n", "r", "s", "t", "u"];
-
-fn authority(url: &Url) -> String {
+pub(crate) fn authority(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default();
     url.port()
         .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"))
 }
+
+const LOCALHOST: &str = "localhost";
+const SCHEME_SEPARATOR: &str = "://";
+const SHORT_KINDS: [&str; 9] = ["c", "f", "g", "k", "n", "r", "s", "t", "u"];
 
 fn current_bases(store: &Store) -> Result<(String, Url)> {
     let saved = store.read()?;

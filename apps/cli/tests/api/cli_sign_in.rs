@@ -10,7 +10,7 @@ use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
     Server, WAIT, add_namespace, agents_path, api, assert_ended_sign_in,
     assert_logout_unauthorized, assert_refresh_resource, assert_server_sign_in_ended,
-    assert_success, body, list_items, output_args,
+    assert_signed_out, assert_success, body, list_items, output_args,
 };
 
 #[tokio::test]
@@ -48,7 +48,7 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
             assert_eq!(remaining["sign_ins"], json!([other]));
             fs::remove_file(server.home().join(CREDENTIALS_FILE)).unwrap();
         } else {
-            assert!(!server.home().join(CREDENTIALS_FILE).exists());
+            assert_signed_out(&server);
         }
         assert_server_sign_in_ended(&server, &credentials).await;
         if mode == "json" {
@@ -71,7 +71,7 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
         } else {
             assert!(String::from_utf8_lossy(&output.stderr).contains(detail));
         }
-        assert!(!server.home().join(CREDENTIALS_FILE).exists());
+        assert_signed_out(&server);
     }
 }
 
@@ -149,7 +149,12 @@ async fn agent_list_preserves_credentials_when_server_cannot_be_reached() {
     server.save_credentials(&saved);
     let before = fs::read(server.home().join(CREDENTIALS_FILE)).unwrap();
     server.stop();
-    for arguments in [vec!["agent", "list"], vec!["agent", "list", "--json"]] {
+    for arguments in [
+        vec!["agent", "list"],
+        vec!["agent", "list", "--json"],
+        vec!["status"],
+        vec!["status", "--json"],
+    ] {
         let output = server.run(&arguments).await;
         assert_eq!(output.status.code(), Some(8));
         assert!(output.stdout.is_empty());
@@ -203,7 +208,7 @@ async fn logout_ends_cli_sign_in_and_removes_credentials() {
     let output = server.run(&["logout", "--json"]).await;
     assert_success(&output);
     assert_eq!(body(&output), json!({"detail": "Signed out."}));
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    assert_signed_out(&server);
     assert_server_sign_in_ended(&server, &saved).await;
     assert_success(&server.run(&["logout"]).await);
     server.login().await;
@@ -221,7 +226,7 @@ async fn logout_ends_cli_sign_in_and_removes_credentials() {
         serde_json::from_slice::<Value>(&output.stderr).unwrap()["exit_code"],
         8
     );
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    assert_signed_out(&server);
     server.login().await;
     server.stop();
     let output = server.run(&["logout"]).await;
@@ -230,7 +235,7 @@ async fn logout_ends_cli_sign_in_and_removes_credentials() {
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("sign-in was not ended on the server")
     );
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    assert_signed_out(&server);
 }
 
 #[tokio::test]
@@ -247,7 +252,7 @@ async fn logout_succeeds_when_server_sign_in_has_already_ended() {
         )
         .await;
     assert_success(&server.run(&["logout"]).await);
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    assert_signed_out(&server);
     server.login().await;
     assert_logout_unauthorized(&server).await;
 }
@@ -314,7 +319,7 @@ async fn logout_refreshes_cli_sign_in_when_access_token_is_expired() {
     server.set_access_lifetime(900).await;
     sleep(Duration::from_secs(3)).await;
     assert_success(&server.run(&["logout", "--json"]).await);
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    assert_signed_out(&server);
 }
 
 #[tokio::test]
@@ -338,7 +343,7 @@ async fn logout_preserves_server_error_when_caller_is_agent() {
             .unwrap()
             .contains("sign-in was not ended on the server")
     );
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    assert_signed_out(&server);
     let response = server
         .client
         .get(format!("{}/api{}", server.url, agents_path("team")))

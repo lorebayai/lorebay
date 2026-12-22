@@ -14,6 +14,8 @@ From the repo root (installed `lorebay` replaces `cargo run -p lorebay-cli --`):
 ```bash
 moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
+cargo run -p lorebay-cli -- status
+cargo run -p lorebay-cli -- profile show --json
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait
 cargo run -p lorebay-cli -- goal set --outcome "Launch the partner program" --check "10 partners live" --due 2026-12-05 --space acme/team
@@ -36,7 +38,6 @@ cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
 cargo run -p lorebay-cli -- task history T-1 --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
-cargo run -p lorebay-cli -- file download 'acme/team#F-1' --replace
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
 cargo run -p lorebay-cli -- pin move F-1 --space acme/team --to 1
@@ -61,7 +62,6 @@ cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team 
 cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team --reason not_needed --text 'Superseded' --hash <hash>
 cargo run -p lorebay-cli -- request approve lorebay.example.com/r/7hq2xk4p
 cargo run -p lorebay-cli -- request answer R-3 'Ship the stable release' --space acme/team
-cargo run -p lorebay-cli -- request answer '<request-id>' --option '<option-id>'
 cargo run -p lorebay-cli -- context show --space acme/team
 cargo run -p lorebay-cli -- context set --space acme/team --revision <rev> --body-file - < notes.md
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1

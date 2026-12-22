@@ -439,13 +439,7 @@ async fn removed_label(space: &Space, target: EditTarget<'_>) -> String {
 }
 
 fn require_pins(space: &Space) -> Result<()> {
-    if space
-        .session
-        .sign_in
-        .surfaces
-        .iter()
-        .any(|surface| surface == PINS_SURFACE)
-    {
+    if space.session.sign_in.lists(PINS_SURFACE) {
         Ok(())
     } else {
         Err(unsupported(&[PIN_GROUP.to_owned()]))

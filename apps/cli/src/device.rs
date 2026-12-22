@@ -10,14 +10,14 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::constants::{
-    CLI_CANCELLED, CLI_CONNECTION, CLI_SIGN_IN_SURFACE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE,
-    DEVICE_NAME_FIELD, EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED, GRANT_TYPE, OAUTH_SURFACE,
-    RESOURCE,
+    CLI_CANCELLED, CLI_CONNECTION, CLI_SIGN_IN_SURFACE, CLIENT_ID_FIELD, CODE, DEFAULT_DEVICE_NAME,
+    DETAIL, DEVICE_CODE, DEVICE_NAME_FIELD, EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED,
+    GRANT_TYPE, OAUTH_SURFACE, RESOURCE,
 };
 use crate::credentials::{Bases, Store};
 use crate::error::{Failure, Result};
 use crate::http::{
-    CLIENT_ID, Http, Metadata, Tokens, decode, decode_body, on_bases, retry_after,
+    CLIENT_ID, Discovery, Http, Metadata, Tokens, decode, decode_body, on_bases, retry_after,
     sign_in_from_tokens, tokens_from_value,
 };
 use crate::login::open_browser;
@@ -25,7 +25,9 @@ use crate::output;
 
 pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Result<()> {
     let http = Http::new()?;
-    let (bases, surfaces) = http.discover(address).await?;
+    let Discovery {
+        bases, surfaces, ..
+    } = http.discover(address).await?;
     if [CLI_SIGN_IN_SURFACE, OAUTH_SURFACE]
         .iter()
         .any(|required| !surfaces.iter().any(|surface| surface == required))
@@ -36,8 +38,9 @@ pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Res
         ));
     }
     let metadata = http.metadata(&bases).await?;
+    let device_name = current_device_name();
     let started = Instant::now();
-    let request = start(&http, &metadata).await?;
+    let request = start(&http, &metadata, device_name.as_deref()).await?;
     on_bases(&bases, &request.verification_uri)?;
     on_bases(&bases, request.verification_uri_complete.expose())?;
     let deadline = started
@@ -56,9 +59,14 @@ pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Res
             result.map_err(|_| expired(&bases.web))??,
         _ = ctrl_c() => return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled.")),
     };
-    let sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
+    let mut sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
+    sign_in.device = Some(device_name.unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_owned()));
     let _lock = store.lock().await?;
     store.save(sign_in)
+}
+
+pub(crate) fn current_device_name() -> Option<String> {
+    device_name_from_host(whoami::hostname().ok().as_deref())
 }
 
 pub(crate) fn show_code(uri: &str, complete: &str, code: &str) -> Result<()> {
@@ -91,16 +99,15 @@ struct DeviceRequest {
     interval: u64,
 }
 
-async fn start(http: &Http, metadata: &Metadata) -> Result<DeviceRequest> {
+async fn start(http: &Http, metadata: &Metadata, name: Option<&str>) -> Result<DeviceRequest> {
     let endpoint = metadata
         .device_authorization_endpoint
         .as_ref()
         .ok_or_else(|| {
             Failure::local(CLI_CONNECTION, "The server does not offer device sign-in.")
         })?;
-    let device_name = current_device_name();
     let mut form = vec![(CLIENT_ID_FIELD, CLIENT_ID)];
-    if let Some(name) = device_name.as_deref() {
+    if let Some(name) = name {
         form.push((DEVICE_NAME_FIELD, name));
     }
     let response = http
@@ -120,10 +127,6 @@ async fn start(http: &Http, metadata: &Metadata) -> Result<DeviceRequest> {
         return Err(invalid_request());
     }
     Ok(request)
-}
-
-fn current_device_name() -> Option<String> {
-    device_name_from_host(whoami::hostname().ok().as_deref())
 }
 
 fn device_name_from_host(raw: Option<&str>) -> Option<String> {

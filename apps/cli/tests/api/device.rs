@@ -327,6 +327,9 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["task", "show", "--help"],
     &["person", "--help"],
     &["person", "list", "--help"],
+    &["profile", "--help"],
+    &["profile", "show", "--help"],
+    &["status", "--help"],
 ];
 
 #[expect(

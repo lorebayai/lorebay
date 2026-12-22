@@ -49,6 +49,21 @@ pub(crate) struct Metadata {
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct Discovery {
+    pub bases: Bases,
+    pub surfaces: Vec<String>,
+    pub edition: Option<String>,
+    pub extensions: Option<Vec<Extension>>,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Extension {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct Tokens {
     pub access_token: Secret<String>,
     pub refresh_token: Secret<String>,
@@ -82,7 +97,7 @@ impl Http {
         builder.build().map_err(Failure::connection)
     }
 
-    pub async fn discover(&self, address: &str) -> Result<(Bases, Vec<String>)> {
+    pub async fn discover(&self, address: &str) -> Result<Discovery> {
         let url = server_url(address)?
             .join(DISCOVERY_PATH)
             .map_err(|_| invalid_url())?;
@@ -94,7 +109,7 @@ impl Http {
             .map_err(Failure::connection)?;
         let discovery: Discovery =
             serde_json::from_value(decode(response, &[]).await?).map_err(|_| invalid_response())?;
-        let bases = discovery.bases;
+        let bases = &discovery.bases;
         for base in [&bases.web, &bases.api, &bases.mcp]
             .into_iter()
             .chain(bases.previews.iter())
@@ -107,7 +122,7 @@ impl Http {
                 ));
             }
         }
-        Ok((bases, discovery.surfaces))
+        Ok(discovery)
     }
 
     pub async fn metadata(&self, bases: &Bases) -> Result<Metadata> {
@@ -663,13 +678,6 @@ struct ApiRequest<'a> {
     path: &'a str,
     body: Option<&'a Value>,
     write: Option<&'a WriteKey>,
-}
-
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct Discovery {
-    bases: Bases,
-    surfaces: Vec<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
