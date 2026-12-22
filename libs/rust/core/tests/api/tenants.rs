@@ -1,5 +1,6 @@
 use lorebay_core::StorageOrigin;
 mod agent_controls;
+mod agent_removal_reruns;
 mod space_role_caps;
 
 use std::mem::take;
