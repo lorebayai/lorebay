@@ -539,6 +539,19 @@ pub(super) async fn reconcile_request(
     write: &mut Write<'_>,
     row: &request::Model,
 ) -> anyhow::Result<Option<crate::Refs>> {
+    let at = row
+        .decided_at
+        .map(wire_time)
+        .unwrap_or(wire_time(row.created_at));
+    reconcile_request_at(write, row, at).await
+}
+
+/// Takes the time from the caller: a reopened request keeps no decision time to read it from.
+pub(super) async fn reconcile_request_at(
+    write: &mut Write<'_>,
+    row: &request::Model,
+    at: i64,
+) -> anyhow::Result<Option<crate::Refs>> {
     let Some(task_id) = row.from_task_id else {
         return Ok(None);
     };
@@ -551,10 +564,6 @@ pub(super) async fn reconcile_request(
         return Ok(None);
     };
     let before = task.clone();
-    let at = row
-        .decided_at
-        .map(wire_time)
-        .unwrap_or(wire_time(row.created_at));
     reconcile_wait(write, &mut task, at).await?;
     if row.blocking && task.state == "waiting" && row.created_at > task.last_activity_at {
         task.last_activity_at = row.created_at;

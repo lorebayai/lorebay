@@ -991,7 +991,7 @@ pub(super) async fn attached_join_spaces(
     Ok(space_ids)
 }
 
-async fn lock_decision_target(
+pub(super) async fn lock_decision_target(
     write: &Write<'_>,
     caller: &Caller,
     target: PersonRequestTarget<'_>,

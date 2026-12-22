@@ -1,21 +1,25 @@
 use std::collections::{HashMap, HashSet};
 
+use chrono::Utc;
 use sea_orm::ConnectionTrait;
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
+use super::request_decide::{HoldAction, lock_decision_target, settle_or_take_back};
+use super::request_relays::{RelayAct, RelayTarget, relay_context};
 use super::{PersonRequestError, PersonRequestPerson};
 use crate::WriteOperation;
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
-    space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
-    space_person_request as request, space_request_relay as relay,
+    member, space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
+    space_person_request as request, space_request_relay as relay, space_task,
 };
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    RequestRelayRepository, TenantRepository,
+    RequestRelayRepository, TaskRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
 
@@ -62,7 +66,65 @@ pub struct NotMeEntry {
     pub key: String,
 }
 
+/// The tasks and agent memberships that decide whether a request's asker is still there.
+struct Askers {
+    tasks: HashMap<Uuid, space_task::Model>,
+    members: HashMap<(Uuid, Uuid), member::Model>,
+}
+
+impl Askers {
+    /// A task must still wait on this result; without a task, the asking agent must still be in the space.
+    fn gone(&self, row: &request::Model) -> bool {
+        // Only a Question or Approval waits on its asker; `askers` loads nothing for other kinds.
+        if !matches!(row.kind.as_str(), "question" | "approval") {
+            return false;
+        }
+        if let Some(task) = row.from_task_id {
+            return self.tasks.get(&task).is_none_or(|task| {
+                task.ended_at.is_some() || row.target_version < task.result_revision
+            });
+        }
+        row.space_id
+            .zip(row.requester_agent_id)
+            .is_some_and(|asker| {
+                self.members
+                    .get(&asker)
+                    .is_none_or(|member| member.state != "active")
+            })
+    }
+}
+
+async fn askers<'a>(
+    c: &impl ConnectionTrait,
+    rows: impl IntoIterator<Item = &'a request::Model>,
+) -> Result<Askers, PersonRequestError> {
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter(|row| matches!(row.kind.as_str(), "question" | "approval"))
+        .collect();
+    let task_ids: Vec<_> = rows.iter().filter_map(|row| row.from_task_id).collect();
+    let tasks = TaskRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(&task_ids)
+        .await?;
+    let spaces: Vec<_> = rows.iter().filter_map(|row| row.space_id).collect();
+    let members = MemberRepository::builder()
+        .connection(c)
+        .build()
+        .agents_in_spaces(&spaces)
+        .await?;
+    Ok(Askers {
+        tasks: tasks.into_iter().map(|task| (task.id, task)).collect(),
+        members: members
+            .into_iter()
+            .filter_map(|row| Some(((row.space_id, row.agent_id?), row)))
+            .collect(),
+    })
+}
+
 struct NotMeReadContext {
+    askers: Askers,
     reader: space_person::Model,
     entries: HashMap<Uuid, entry::Model>,
     versions: HashSet<(Uuid, i64)>,
@@ -147,7 +209,9 @@ async fn not_me_read_context(
         .into_iter()
         .filter_map(|row| Some(((row.knowledge_id?, row.version?), row)))
         .collect();
+    let askers = askers(c, requests.values()).await?;
     Ok(Some(NotMeReadContext {
+        askers,
         entries,
         versions,
         knowledge_relays,
@@ -267,7 +331,8 @@ impl NotMeReadContext {
         if relay.person_id != self.reader.id
             || (relay.operation != "approve_knowledge"
                 && relay.voided_at.is_none()
-                && !matches!(request.status.as_str(), "pending" | "resolved"))
+                && (!matches!(request.status.as_str(), "pending" | "resolved")
+                    || self.askers.gone(request)))
         {
             return Ok(NotMeRead::Hidden);
         }
@@ -390,16 +455,14 @@ pub async fn not_me_request(
         .map_err(|_| super::request_ask::invalid("decision", "Provide a decision UUID."))?;
     let observed = not_me_parent(write, caller, target).await?;
     let relay = relay_for_void(write, caller, &observed, decision).await?;
+    if observed.kind != "knowledge" {
+        return not_me_decision(write, caller, target, (&relay, input.quote)).await;
+    }
     let (locked, relay) = lock_not_me_target(write, caller, &observed, &relay).await?;
     check_reopened_waiter(write, caller, &locked).await?;
-    let context = super::request_relays::relay_context(
-        write,
-        caller,
-        &locked.parent,
-        super::request_relays::RelayTarget::Entry(&locked.entry),
-        (input.quote, super::request_relays::RelayAct::TakeBack),
-    )
-    .await?;
+    let act = (input.quote, RelayAct::TakeBack);
+    let target = RelayTarget::Entry(&locked.entry);
+    let context = relay_context(write, caller, &locked.parent, target, act).await?;
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     finish_not_me(write, caller, locked, relay, removed).await
 }
@@ -411,21 +474,55 @@ async fn finish_not_me(
     relay: relay::Model,
     removed: Vec<String>,
 ) -> Result<super::DecidedRequest, PersonRequestError> {
-    let decision = relay.id;
     let before = locked.parent.clone();
     let now = write.now_millis()?;
     let parent = reopen_decline(write, locked, relay.person_id, now).await?;
+    record_void(write, caller, (&before, &parent), (relay, now)).await?;
+    not_me_result(write, caller, &parent, removed).await
+}
+
+/// Takes back a relayed Question answer or plain Approval decision.
+async fn not_me_decision(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    target: super::PersonRequestTarget<'_>,
+    (observed, quote): (&relay::Model, Option<String>),
+) -> Result<super::DecidedRequest, PersonRequestError> {
+    let (mut row, _) = lock_decision_target(write, caller, target).await?;
+    let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+    settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
+    let relay = locked_relay(write, caller, row.id, observed).await?;
+    let asker = askers(write.transaction(), [&row]).await?;
+    if row.status != "resolved" || row.decision_id != Some(relay.id) || asker.gone(&row) {
+        return Err(PersonRequestError::NotFound);
+    }
+    let act = (quote, RelayAct::TakeBack);
+    let context = relay_context(write, caller, &row, RelayTarget::Request(&row), act).await?;
+    let removed = context.map_or_else(Vec::new, |context| context.removed);
+    let before = row.clone();
+    let parent = reopen_request(write, row, relay.person_id).await?;
+    let at = now.timestamp_millis();
+    record_void(write, caller, (&before, &parent), (relay, at)).await?;
+    // After the record, which gives the task's waiting entry its actor.
+    super::task_leases::reconcile_request_at(write, &parent, at).await?;
+    not_me_result(write, caller, &parent, removed).await
+}
+
+/// Voids a relay and records it, once its request waits again.
+async fn record_void(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    (before, parent): (&request::Model, &request::Model),
+    (relay, at): (relay::Model, i64),
+) -> Result<(), PersonRequestError> {
+    let decision = relay.id;
     RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .void(
-            relay,
-            super::stored::require_stored_id(caller.person_id())?,
-            now,
-        )
+        .void(relay, require_stored_id(caller.person_id())?, at)
         .await?;
     let mut metadata = super::person_request_events::request_event_metadata(
-        &before,
+        before,
         crate::REQUEST_DECISION_VOIDED,
         false,
     );
@@ -440,6 +537,15 @@ async fn finish_not_me(
             metadata,
         ),
     );
+    Ok(())
+}
+
+async fn not_me_result(
+    write: &crate::Write<'_>,
+    caller: &crate::Caller,
+    parent: &request::Model,
+    removed: Vec<String>,
+) -> Result<super::DecidedRequest, PersonRequestError> {
     let request = super::person_requests::person_request_result(
         &caller.tenant_id,
         Some(caller),
@@ -449,6 +555,34 @@ async fn finish_not_me(
     )
     .await?;
     Ok(super::DecidedRequest { request, removed })
+}
+
+async fn locked_relay(
+    write: &crate::Write<'_>,
+    caller: &crate::Caller,
+    request: Uuid,
+    observed: &relay::Model,
+) -> Result<relay::Model, PersonRequestError> {
+    RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked(request, observed.id)
+        .await?
+        .filter(|row| {
+            row.person_id == observed.person_id
+                && Some(row.person_id) == stored_id(caller.person_id())
+                && row.voided_at.is_none()
+        })
+        .ok_or(PersonRequestError::NotFound)
+}
+
+/// What a decision is called where Not me names it.
+fn decision_noun(operation: Option<&str>) -> &'static str {
+    match operation {
+        Some("answer_request") => "answer",
+        Some("approve_request") => "approval",
+        _ => "decline",
+    }
 }
 
 async fn relay_for_void(
@@ -462,23 +596,28 @@ async fn relay_for_void(
         .build()
         .peek(observed.id, decision)
         .await?;
-    let Some(relay) =
-        relay.filter(|relay| Some(relay.person_id) == super::stored::stored_id(caller.person_id()))
-    else {
-        let own = KnowledgeProposalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .children(&[observed.id])
-            .await?
-            .iter()
-            .any(|(child, _)| {
-                child.decision_id == Some(decision)
-                    && child.decided_by == super::stored::stored_id(caller.person_id())
-            });
+    let person = stored_id(caller.person_id());
+    let Some(relay) = relay.filter(|relay| Some(relay.person_id) == person) else {
+        let decided_it = observed.decision_id == Some(decision)
+            && observed.decided_by == person
+            && observed.decided_channel.as_deref() != Some("relay");
+        let own = decided_it
+            || KnowledgeProposalRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .children(&[observed.id])
+                .await?
+                .iter()
+                .any(|(child, _)| {
+                    child.decision_id == Some(decision) && child.decided_by == person
+                });
         return Err(if own {
+            let noun = decision_noun(observed.resolution_decision.as_deref());
             super::request_ask::invalid(
                 "decision",
-                "That decline was yours; Not me takes back only a decision recorded in your name.",
+                &format!(
+                    "That {noun} was yours; Not me takes back only a decision recorded in your name."
+                ),
             )
         } else {
             PersonRequestError::NotFound
@@ -543,17 +682,7 @@ async fn lock_not_me_target(
         ),
     )
     .await?;
-    let relay = RequestRelayRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .locked(parent.id, relay.id)
-        .await?
-        .filter(|row| {
-            row.person_id == relay.person_id
-                && Some(row.person_id) == super::stored::stored_id(caller.person_id())
-                && row.voided_at.is_none()
-        })
-        .ok_or(PersonRequestError::NotFound)?;
+    let relay = locked_relay(write, caller, parent.id, relay).await?;
     if locked.proposal.status != "rejected"
         || locked.proposal.decision_id != Some(relay.id)
         || !matches!(locked.parent.status.as_str(), "pending" | "resolved")
@@ -578,8 +707,7 @@ pub(super) async fn check_reopened_waiter(
         Some(super::SpaceRole::Admin | super::SpaceRole::Owner) => return Ok(()),
         Some(super::SpaceRole::Contributor)
             if locked.parent.reverses_decision.is_some()
-                || Some(locked.parent.requested_by)
-                    != super::stored::stored_id(caller.person_id()) => {}
+                || Some(locked.parent.requested_by) != stored_id(caller.person_id()) => {}
         _ => return Err(super::SpaceAccessError::PermissionRequired.into()),
     }
     let children = KnowledgeProposalRepository::builder()
@@ -640,13 +768,7 @@ pub(super) async fn reopen_parent(
     let original = parent;
     let mut parent = original.clone().into_active_model();
     if original.status == "resolved" {
-        parent.status = Set("pending".into());
-        parent.decided_by = Set(None);
-        parent.decided_at = Set(None);
-        parent.decided_channel = Set(None);
-        parent.decided_device = Set(None);
-        parent.decision_id = Set(None);
-        parent.waits_on = Set(Some(person));
+        await_again(&mut parent, person);
         if let Some(task) = original.from_task_id {
             parent.open_task_id = Set(requests.open_task(task).await?.is_none().then_some(task));
         }
@@ -654,6 +776,37 @@ pub(super) async fn reopen_parent(
         parent.waits_on = Set(Some(person));
     }
     Ok(requests.update(parent).await?)
+}
+
+/// Puts a Question or plain Approval back to its decider. No `open_task_id`: only a Knowledge
+/// batch takes the task's later proposals.
+async fn reopen_request(
+    write: &crate::Write<'_>,
+    row: request::Model,
+    person: Uuid,
+) -> Result<request::Model, PersonRequestError> {
+    use sea_orm::{IntoActiveModel, Set};
+    let mut parent = row.into_active_model();
+    await_again(&mut parent, person);
+    parent.resolution_decision = Set(None);
+    parent.resolution_option_id = Set(None);
+    parent.resolution_text = Set(None);
+    Ok(PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(parent)
+        .await?)
+}
+
+fn await_again(parent: &mut request::ActiveModel, person: Uuid) {
+    use sea_orm::Set;
+    parent.status = Set("pending".into());
+    parent.decided_by = Set(None);
+    parent.decided_at = Set(None);
+    parent.decided_channel = Set(None);
+    parent.decided_device = Set(None);
+    parent.decision_id = Set(None);
+    parent.waits_on = Set(Some(person));
 }
 
 async fn restore_create(
@@ -681,7 +834,7 @@ async fn restore_create(
     let mut model = entry.into_active_model();
     model.deleted_at = Set(None);
     model.path_key = Set(free.then_some(path_key));
-    model.updated_at = Set(super::stored::stored_time(now)?);
+    model.updated_at = Set(stored_time(now)?);
     repository.update(model).await?;
     Ok(())
 }
