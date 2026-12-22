@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::domain::stored::stored_id;
 use crate::domain::tenant_space;
 use crate::entity::space;
-use crate::members::may_join_open;
+use crate::members::sponsor_may_join_open;
 use crate::repository::{
     AgentFileRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
     PersonRequestRepository, SpaceRepository, TaskRepository, TenantRepository,
@@ -423,10 +423,15 @@ pub(crate) async fn visible_target_space(
         .any_by_space_and_account(&id, caller.person_id())
         .await?;
     let active = member.as_ref().is_some_and(|row| row.state == "active");
-    let visible = active
-        || (matches!(target, CallTarget::AgentJoin { .. })
-            && caller.tenant_kind == TenantKind::Org
-            && may_join_open(space, member.as_ref())?);
+    let visible = if !active && matches!(target, CallTarget::AgentJoin { .. }) {
+        match sponsor_may_join_open(transaction, caller, space, member.as_ref()).await {
+            Ok(joinable) => joinable,
+            Err(crate::SpaceAccessError::Tenant(crate::TenantError::NotFound)) => false,
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        active
+    };
     Ok(visible.then(|| TargetSpace {
         id,
         name: space.name.clone(),

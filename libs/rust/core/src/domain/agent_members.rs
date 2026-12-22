@@ -15,7 +15,7 @@ use super::space_access::tenant_space;
 use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{member, space, space_agent_approval, space_person_request};
-use crate::members::{may_join_open, save_joining_person};
+use crate::members::{save_joining_person, sponsor_may_join_open};
 use crate::operation::{OperationAccess, OperationHandle, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
@@ -25,8 +25,7 @@ use crate::repository::{
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin, HostTarget,
     LibraryState, MEMBER_JOINED, RequestForm, RouteAsk, SpaceAccessError, SpaceIdentity, SpaceRole,
-    TenantKind, Write, WriteOperation, lock_tenant_for_write, person_by_id, read_role,
-    require_live_tenant,
+    Write, WriteOperation, lock_tenant_for_write, person_by_id, read_role, require_live_tenant,
 };
 
 #[derive(Debug, Error)]
@@ -165,9 +164,11 @@ pub async fn check_join_target(
         return Err(AgentMembershipError::NotFound);
     }
     let role = read_role(write.transaction(), caller.person_id(), &found).await?;
+    let id = require_stored_id(&found)?;
+    write.check_planned_space(id)?;
     crate::open_space(
         write,
-        require_stored_id(&found)?,
+        id,
         role.map_or(crate::SpaceEntry::Other, crate::SpaceEntry::Target),
     )
     .await?;
@@ -2516,7 +2517,7 @@ async fn sponsor_standing(
         .build()
         .any_by_space_and_account(&id, caller.person_id())
         .await?;
-    if caller.tenant_kind == TenantKind::Org && may_join_open(space, row.as_ref())? {
+    if sponsor_may_join_open(transaction, caller, space, row.as_ref()).await? {
         return Ok(SponsorStanding::Joins(row.map(Box::new)));
     }
     Err(sponsor_not_member_error(
@@ -2536,16 +2537,18 @@ async fn sponsor_not_member_error(
     (agent_row, sponsor_row): (Option<&member::Model>, Option<&member::Model>),
     agent_name: &str,
 ) -> AgentMembershipError {
-    let removed = agent_row
-        .filter(|member| {
-            member.account_id.to_string() == caller.person_id()
-                && member.state == "removed"
-                && matches!(
-                    member.removed_cause.as_deref(),
-                    Some("sponsor_left" | "sponsor_removed")
-                )
-        })
-        .or_else(|| sponsor_row.filter(|row| row.removed_cause.as_deref() == Some("lead_removed")));
+    let removed = sponsor_row
+        .filter(|row| row.removed_cause.as_deref() == Some("lead_removed"))
+        .or_else(|| {
+            agent_row.filter(|member| {
+                member.account_id.to_string() == caller.person_id()
+                    && member.state == "removed"
+                    && matches!(
+                        member.removed_cause.as_deref(),
+                        Some("sponsor_left" | "sponsor_removed")
+                    )
+            })
+        });
     if let Some(member) = removed {
         let sponsor = match person_by_id(
             transaction,

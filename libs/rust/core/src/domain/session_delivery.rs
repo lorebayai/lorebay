@@ -23,6 +23,7 @@ use super::space_access::{READ_ROLES, SpaceAccessError, check_space_unlocked, re
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
 use super::stored::{stored_id, stored_time};
+use super::task_access::TaskAccessError;
 use super::tenants::TenantError;
 use super::{
     CallerError, KnowledgeError, NamespaceTaskSummary, PersonRequestError, TaskError,
@@ -159,6 +160,63 @@ impl DeliveryError {
             Self::Tenant(error) => error.code(),
         }
     }
+
+    fn is_caller_refusal(&self) -> bool {
+        let caller = match self {
+            Self::Caller(error)
+            | Self::Knowledge(KnowledgeError::Caller(error))
+            | Self::Membership(AgentMembershipError::Caller(error))
+            | Self::PersonalContext(PersonalContextError::Caller(error))
+            | Self::PersonalContext(PersonalContextError::Knowledge(KnowledgeError::Caller(
+                error,
+            )))
+            | Self::Request(PersonRequestError::Caller(error))
+            | Self::Request(PersonRequestError::Knowledge(KnowledgeError::Caller(error)))
+            | Self::Space(SpaceError::Caller(error))
+            | Self::Space(SpaceError::Tenant(TenantError::Caller(error)))
+            | Self::Task(TaskError::Caller(error))
+            | Self::Tenant(TenantError::Caller(error)) => error,
+            Self::Knowledge(KnowledgeError::Access(access))
+            | Self::Membership(AgentMembershipError::Space(access))
+            | Self::PersonalContext(PersonalContextError::Access(access))
+            | Self::PersonalContext(PersonalContextError::Knowledge(KnowledgeError::Access(
+                access,
+            )))
+            | Self::Request(PersonRequestError::Access(access))
+            | Self::Request(PersonRequestError::Knowledge(KnowledgeError::Access(access)))
+            | Self::Request(PersonRequestError::Task(TaskAccessError::Space(access)))
+            | Self::Space(SpaceError::Access(access))
+            | Self::SpaceAccess(access)
+            | Self::Task(TaskError::Access(TaskAccessError::Space(access))) => {
+                return matches!(
+                    access,
+                    SpaceAccessError::Caller(CallerError::Refused(_))
+                        | SpaceAccessError::Tenant(TenantError::Caller(CallerError::Refused(_)))
+                );
+            }
+            Self::Internal(error) => {
+                return matches!(
+                    error.downcast_ref::<CallerError>(),
+                    Some(CallerError::Refused(_))
+                );
+            }
+            _ => return false,
+        };
+        matches!(caller, CallerError::Refused(_))
+    }
+}
+
+/// Delivers session start after a committed join, omitting it if a caller check refuses.
+pub async fn deliver_join_session(
+    state: &LibraryState,
+    caller: &Caller,
+    target: CallTarget<'_>,
+    request: DeliveryRequest,
+) -> Result<Option<SessionDelivery>, DeliveryError> {
+    match deliver_session(state, caller, target, request).await {
+        Err(error) if error.is_caller_refusal() => Ok(None),
+        result => result,
+    }
 }
 
 /// Delivers authorized session start or space-switch Part 5 after the main call completes.
@@ -167,26 +225,6 @@ pub async fn deliver_session(
     caller: &Caller,
     target: CallTarget<'_>,
     request: DeliveryRequest,
-) -> Result<Option<SessionDelivery>, DeliveryError> {
-    deliver_session_with_policy(state, caller, target, request, false).await
-}
-
-/// Delivers session start after a committed join, omitting it if its caller policy refuses.
-pub async fn deliver_join_session(
-    state: &LibraryState,
-    caller: &Caller,
-    target: CallTarget<'_>,
-    request: DeliveryRequest,
-) -> Result<Option<SessionDelivery>, DeliveryError> {
-    deliver_session_with_policy(state, caller, target, request, true).await
-}
-
-async fn deliver_session_with_policy(
-    state: &LibraryState,
-    caller: &Caller,
-    target: CallTarget<'_>,
-    request: DeliveryRequest,
-    omit_refused_start: bool,
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
     validate_agent_session_key(request.session.as_deref())?;
     let Some(sign_in_id) = caller.agent_sign_in_id.as_deref() else {
@@ -209,7 +247,6 @@ async fn deliver_session_with_policy(
         &selected_caller,
         target,
         (&request, ids, &tagged_key),
-        omit_refused_start,
     )
     .await?;
     let Some(snapshot) = snapshot else {
@@ -242,7 +279,6 @@ struct WritePlan {
     space_id: Uuid,
     snapshot_admission: Uuid,
     inferred: bool,
-    omit_refused_start: bool,
 }
 
 enum SnapshotOutcome {
@@ -307,9 +343,8 @@ async fn allow_session_start_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     space_id: &str,
-    omit_refused_start: bool,
-) -> Result<bool, DeliveryError> {
-    let allowed = state
+) -> Result<(), DeliveryError> {
+    state
         .allow_caller_policy(
             transaction,
             &CallContext {
@@ -321,11 +356,8 @@ async fn allow_session_start_space(
                 new_agent: false,
             },
         )
-        .await?;
-    match allowed {
-        Err(CallerError::Refused(_)) if omit_refused_start => Ok(false),
-        result => Ok(result.map(|()| true)?),
-    }
+        .await?
+        .map_err(DeliveryError::Caller)
 }
 
 async fn read_delivery_snapshot(
@@ -333,7 +365,6 @@ async fn read_delivery_snapshot(
     caller: &Caller,
     target: CallTarget<'_>,
     (request, ids, tagged_key): (&DeliveryRequest, DeliveryIds, &str),
-    omit_refused_start: bool,
 ) -> Result<Option<SnapshotOutcome>, DeliveryError> {
     state
         .run_server_read(async |handle| {
@@ -360,11 +391,7 @@ async fn read_delivery_snapshot(
             )
             .await
             .map_err(map_space_access_error)?;
-            if !allow_session_start_space(state, tx, caller, &space_id_str, omit_refused_start)
-                .await?
-            {
-                return Ok(None);
-            }
+            allow_session_start_space(state, tx, caller, &space_id_str).await?;
             let Some(snapshot_admission) =
                 snapshot_missing_delivery(tx, (ids, tagged_key), space_uuid).await?
             else {
@@ -382,7 +409,6 @@ async fn read_delivery_snapshot(
                 space_id: space_uuid,
                 snapshot_admission,
                 inferred,
-                omit_refused_start,
             })))
         })
         .await
@@ -493,13 +519,13 @@ async fn run_delivery_write(
     let space_id_str = plan.space_id.to_string();
     state
         .run_write(async |write| {
-            if !write
-                .begin_delivery_operation(caller, &space_id_str, plan.omit_refused_start)
-                .await??
-            {
-                write.finish_without_record();
-                return Ok(None);
-            }
+            write
+                .begin_operation(
+                    caller,
+                    WriteOperation::RecordSpaceContextDelivery,
+                    CallTarget::Space(&space_id_str),
+                )
+                .await??;
             crate::lock_tenant_for_write(write.transaction(), &caller.tenant_id).await?;
             let mut verified_caller = caller.clone();
             let verified = state
@@ -566,10 +592,7 @@ async fn lock_and_revalidate(
     }
     let space_id_str = plan.space_id.to_string();
     let read_handle = OperationHandle::Read(tx);
-    if !allow_session_start_space(state, tx, caller, &space_id_str, plan.omit_refused_start).await?
-    {
-        return Ok(None);
-    }
+    allow_session_start_space(state, tx, caller, &space_id_str).await?;
     check_space_unlocked(
         OperationAccess::Read(read_handle),
         caller,

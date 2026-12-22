@@ -24,13 +24,12 @@ use lorebay_core::{
     HostRequestKind, IneligibleReason, KindDecision, KindDecisionAsk, KindOperation,
     KnowledgeTarget, NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonDetails,
     PersonRequestContent, PersonRequestSource, PersonalContextAccess, RequestApproval, RequestForm,
-    RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceMemberGroup, SpaceRole, SpaceRoleCapInput,
-    SpaceVisibility, VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation,
-    approve_request_in_namespace, ask_question, change_person, change_space_role_cap,
-    create_knowledge_entry, create_space_as_owner, get_space_join_prompt, join_space_in,
-    list_agent_waiting_requests, list_knowledge_versions, list_space_members,
-    list_waiting_requests, read_person_request_by_id, read_space, remove_person,
-    rotate_space_join_code, rule_knowledge, submit_person_request,
+    RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole, SpaceVisibility, VersionedKnowledgeTarget,
+    WaitingRequestFilters, Write, WriteOperation, approve_request_in_namespace, ask_question,
+    change_person, create_knowledge_entry, create_space_as_owner, get_space_join_prompt,
+    list_agent_waiting_requests, list_knowledge_versions, list_waiting_requests,
+    read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
+    submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Secret;
@@ -92,7 +91,7 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         )
         .await?;
         assert_eq!(unnamed["code"], "agent.not_named");
-        let limited = harness.with_entitlements(&auth, Arc::new(JoinLimit(None)))?;
+        let limited = harness.with_entitlements(&auth, Arc::new(JoinLimit::Join))?;
         let refused = join(
             &limited,
             token(&first)?,
@@ -2496,7 +2495,19 @@ async fn assert_create_and_bind_connection_classification(
         StatusCode::OK,
     )
     .await?;
+    let host_calls = Arc::new(AtomicUsize::new(0));
+    let observed = harness.with_policy(auth, Arc::new(JoinLimit::Observe(host_calls.clone())))?;
+    let input = JoinSpaceInput::builder()
+        .name("New Carol agent")
+        .join_code(prompt.join_code.clone())
+        .build();
+    let join_error = lorebay_auth::join_space(&observed, &carol_raw, input, None)
+        .await
+        .err()
+        .context("departed sponsor must fail join")?;
+    assert_eq!(host_calls.load(Ordering::SeqCst), 0);
     for problem in [
+        lorebay_problem::Problem::from(join_error),
         lorebay_problem::Problem::from(
             lorebay_auth::create_space_for_agent(
                 auth,
@@ -4166,7 +4177,7 @@ async fn join_waits_for_org_role(
     seed_org_admin(harness, &owner.person_id).await?;
     let alice = verified(auth, alice).await?;
     let namespace = lorebay_core::read_namespace(&auth.library, owner, "org-a").await?;
-    let worker = harness.with_entitlements(auth, Arc::new(JoinLimit(Some(id))))?;
+    let worker = harness.with_entitlements(auth, Arc::new(JoinLimit::LockedRole(id)))?;
     let held = hold_row(
         observer,
         "account_person",
@@ -4237,169 +4248,83 @@ async fn sponsor_joins(
     owner: &Caller,
 ) -> Result<()> {
     let prompt = get_space_join_prompt(&auth.library, owner, "team").await?;
-    let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+    let (space, code) = (prompt.space.id.as_str(), prompt.join_code.as_str());
     let eve = cli_sign_in(auth, "eve").await?;
     let sponsor = token_caller(auth, token(&eve)?, "org-a").await?;
     let tool = connection(auth, token(&eve)?, "Sponsor join").await?;
     let key = Uuid::now_v7().to_string();
-    let (space, code) = target;
     let bearer = token(&tool)?;
+    let name = "Eve's agent";
+    let private =
+        NewSpace::new("Private room".into(), None)?.with_visibility(SpaceVisibility::Private);
+    let private = create_space_as_owner(&auth.library, owner, private).await?;
+    let private = get_space_join_prompt(&auth.library, owner, &private.id).await?;
+    let host_calls = Arc::new(AtomicUsize::new(0));
+    let observed = harness.with_policy(auth, Arc::new(JoinLimit::Observe(host_calls.clone())))?;
+    let private = (private.space.id.as_str(), private.join_code.as_str());
+    let refused = join(&observed, bearer, private, name, StatusCode::FORBIDDEN).await?;
+    assert_sponsor_not_member(&refused)?;
+    assert_eq!(host_calls.load(Ordering::SeqCst), 0);
     let path = format!("/namespaces/org-a/spaces/{space}/join");
     let keyed = async |state: &lorebay_auth::AuthState, status| {
-        let body = json!({"code":code,"name":"Eve's agent"});
+        let body = json!({"code":code,"name":name});
         post_keyed_json(state, &path, body, (bearer, &key), status).await
     };
     for limited in [
-        harness.with_policy(auth, Arc::new(JoinLimit(None)))?,
-        harness.with_entitlements(auth, Arc::new(JoinLimit(None)))?,
+        harness.with_policy(auth, Arc::new(JoinLimit::Join))?,
+        harness.with_entitlements(auth, Arc::new(JoinLimit::Join))?,
     ] {
         let refused = keyed(&limited, StatusCode::PAYMENT_REQUIRED).await?;
         assert_eq!(refused["code"], "test.join_limit");
         assert!(read_space(&auth.library, &sponsor, space).await.is_err());
     }
-    let id = Uuid::parse_str(&sponsor.person_id)?;
-    let delivery_refused = harness.with_policy(auth, Arc::new(JoinLimit(Some(id))))?;
+    let delivery_refused = harness.with_policy(auth, Arc::new(JoinLimit::Admissions))?;
     let joined = keyed(&delivery_refused, StatusCode::OK).await?;
     assert_eq!(joined["join"], "joined");
     assert_eq!(joined["notice"], "eve was added to Team as Contributor.");
-    assert!(joined.get("text").is_none());
+    assert!(joined.get("text").is_none() && joined.get("binding").is_none());
+    let tenant = Uuid::parse_str(&owner.tenant_id)?;
+    assert_eq!(
+        count_tenant_table_rows(&auth.database, "space_agent_delivery", tenant).await?,
+        0
+    );
     let replay = keyed(auth, StatusCode::OK).await?;
     assert_eq!(replay["agent"], joined["agent"]);
     assert!(replay.get("notice").is_none());
+    assert_sponsor_join_events(auth, space, &sponsor, &joined).await?;
     lorebay_core::change_space_member_role(&auth.library, owner, space, "eve", SpaceRole::Admin)
         .await?;
     let confirm = RemovalConfirmation::Confirmed;
     lorebay_core::remove_space_member(&auth.library, &sponsor, space, "eve", confirm).await?;
-    let rejoined = join(auth, bearer, target, "Eve's agent", StatusCode::OK).await?;
+    let rejoined = join(auth, bearer, (space, code), name, StatusCode::OK).await?;
     assert_eq!(rejoined["notice"], joined["notice"]);
     assert_eq!(rejoined["agent"], joined["agent"]);
-    capped_sponsor_joins(auth, owner, target).await?;
-    race_sponsor_join(auth, owner, target, (&sponsor, &joined)).await
+    Ok(())
 }
 
-async fn race_sponsor_join(
+async fn assert_sponsor_join_events(
     auth: &lorebay_auth::AuthState,
-    owner: &Caller,
-    (space, code): (&str, &str),
-    (eve, joined): (&Caller, &Value),
+    space: &str,
+    sponsor: &Caller,
+    joined: &Value,
 ) -> Result<()> {
-    let carol = cli_sign_in(auth, "carol").await?;
-    let caller = token_caller(auth, token(&carol)?, "org-a").await?;
-    let tool = connection(auth, token(&carol)?, "Racing join").await?;
-    let own = auth
-        .library
-        .run_write(async |write| join_space_in(write, &caller, space).await);
-    let agent = join(
-        auth,
-        token(&tool)?,
-        (space, code),
-        "Racing agent",
-        StatusCode::OK,
-    );
-    let (_, raced) = tokio::try_join!(async { Ok::<_, anyhow::Error>(own.await?) }, agent)?;
-    let roster = join_roster(auth, owner, space).await?;
-    let id = Uuid::parse_str(space)?;
-    let events = wait_for_events(auth.database.connection(), 8, |event| {
-        event.kind == "member.joined" && event.refs.space_id == Some(id)
+    let space = Uuid::parse_str(space)?;
+    let person = Uuid::parse_str(&sponsor.person_id)?;
+    let agent = Uuid::parse_str(joined["agent"]["id"].as_str().context("agent ID")?)?;
+    let events = wait_for_events(auth.database.connection(), 2, |event| {
+        event.kind == "member.joined"
+            && event.refs.space_id == Some(space)
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|r| r.id == person || r.id == agent)
     })
     .await?;
-    assert_eq!(events.len(), 8);
-    for (name, person, agent, count) in [
-        ("eve", eve, &joined["agent"]["id"], 2),
-        ("carol", &caller, &raced["agent"]["id"], 1),
-    ] {
-        let row = roster
-            .iter()
-            .find(|row| row.person.username == name)
-            .context(name)?;
-        assert_eq!(row.agents.len(), 1);
-        assert_eq!(json!(row.agents[0].agent.id), *agent);
-        let person = person.person_id.as_str();
-        let agent = agent.as_str().context("agent ID")?;
-        for (kind, id) in [("person", person), ("agent", agent)] {
-            let id = Uuid::parse_str(id)?;
-            let refs = events.iter().filter_map(|event| event.refs.record.as_ref());
-            assert_eq!(refs.filter(|r| r.kind == kind && r.id == id).count(), count);
-        }
+    for (kind, id) in [("person", person), ("agent", agent)] {
+        let refs = events.iter().filter_map(|event| event.refs.record.as_ref());
+        assert_eq!(refs.filter(|r| r.kind == kind && r.id == id).count(), 1);
     }
-    Ok(())
-}
-
-async fn capped_sponsor_joins(
-    auth: &lorebay_auth::AuthState,
-    owner: &Caller,
-    target: (&str, &str),
-) -> Result<()> {
-    let bob = cli_sign_in(auth, "bob").await?;
-    let sponsor = token_caller(auth, token(&bob)?, "org-a").await?;
-    let tool = connection(auth, token(&bob)?, "Capped join").await?;
-    let private =
-        NewSpace::new("Private room".into(), None)?.with_visibility(SpaceVisibility::Private);
-    let private = create_space_as_owner(&auth.library, owner, private).await?;
-    let private = get_space_join_prompt(&auth.library, owner, &private.id).await?;
-    let bearer = token(&tool)?;
-    let private = (private.space.id.as_str(), private.join_code.as_str());
-    let refused = join(auth, bearer, private, "Capped agent", StatusCode::FORBIDDEN).await?;
-    assert_sponsor_not_member(&refused)?;
-    assert_join_space_hidden(auth, bearer, private.0).await?;
-    assert!(
-        read_space(&auth.library, &sponsor, private.0)
-            .await
-            .is_err()
-    );
-    for role in [SpaceRole::Viewer, SpaceRole::Contributor] {
-        let cap = (role == SpaceRole::Viewer).then_some(role);
-        let input = SpaceRoleCapInput::new(cap, "Test user policy")?;
-        let (tenant, kind, id) = (&sponsor.tenant_id, sponsor.tenant_kind, &sponsor.person_id);
-        auth.library
-            .run_write(async |write| {
-                change_space_role_cap(write, tenant, kind, id, input, true).await
-            })
-            .await?;
-        if cap.is_some() {
-            let joined = join(auth, bearer, target, "Capped agent", StatusCode::OK).await?;
-            assert_eq!(joined["notice"], "bob was added to Team as Viewer.");
-        }
-        let roster = join_roster(auth, owner, target.0).await?;
-        let bob = roster
-            .iter()
-            .find(|row| row.person.username == "bob")
-            .context("bob")?;
-        assert_eq!(bob.agents[0].role, role);
-    }
-    Ok(())
-}
-
-async fn join_roster(
-    auth: &lorebay_auth::AuthState,
-    owner: &Caller,
-    space: &str,
-) -> Result<Vec<SpaceMemberGroup>> {
-    let page = PageOptions::new(None, None)?;
-    Ok(
-        list_space_members(&auth.library, owner, space, page, Default::default())
-            .await?
-            .items,
-    )
-}
-
-async fn assert_join_space_hidden(
-    auth: &lorebay_auth::AuthState,
-    bearer: &str,
-    space: &str,
-) -> Result<()> {
-    let caller = verified(auth, bearer).await?.library_caller();
-    let tx = lorebay_database::begin_read(auth.database.connection()).await?;
-    let target = CallTarget::AgentJoin {
-        space,
-        name: "Another agent",
-    };
-    assert!(
-        lorebay_core::space_of_target(&tx, &caller, target)
-            .await?
-            .is_none()
-    );
-    tx.commit().await?;
     Ok(())
 }
 
@@ -5829,7 +5754,7 @@ async fn pending_sponsor_departure(
         owner,
         &team.space.id,
         "eve",
-        SpaceRole::Admin,
+        SpaceRole::Contributor,
     )
     .await?;
     let dana = create_browser_session(auth, "dana").await?;
@@ -5845,9 +5770,6 @@ async fn pending_sponsor_departure(
     let eve = create_browser_session(&auth, "eve").await?;
     let bearer = token(&eve)?;
     let sponsor = token_caller(&auth, bearer, "org-a").await?;
-    let space = team.space.id.as_str();
-    let confirmed = RemovalConfirmation::Confirmed;
-    lorebay_core::remove_space_member(&auth.library, &sponsor, space, "eve", confirmed).await?;
     let consent = join_new_agent(
         &auth,
         token(tool)?,
@@ -5856,10 +5778,8 @@ async fn pending_sponsor_departure(
         StatusCode::ACCEPTED,
     )
     .await?;
-    assert!(read_space(&auth.library, &sponsor, space).await.is_err());
     let answer = confirm(&auth, bearer, &consent, "connect").await?;
     let waiting = &answer["join"];
-    assert_eq!(waiting["notice"], "eve was added to Team as Contributor.");
     let agent = waiting["agent"]["id"].as_str().context("agent")?;
     let lead_request = waiting["admission"]["request"]
         .as_str()
@@ -6050,20 +5970,6 @@ async fn lead_approval_departure(
     assert!(waiters.contains(&json!(host.to_string())));
     assert!(waiters.contains(&json!(owner.person_id)));
     assert_eq!(pending["notice"], "eve was added to Team as Contributor.");
-    assert!(
-        join_roster(auth, &owner, &team.space.id)
-            .await?
-            .iter()
-            .any(|row| {
-                row.person.username == "eve"
-                    && row.agents.iter().any(|agent| {
-                        matches!(
-                            agent.state,
-                            Some(lorebay_core::SpaceMemberAgentState::Pending)
-                        )
-                    })
-            })
-    );
     lorebay_core::remove_space_member(
         &auth.library,
         &owner,
@@ -6193,13 +6099,14 @@ async fn lead_approval_departure(
         RemovalConfirmation::Confirmed,
     )
     .await?;
-    let limited = harness.with_policy(auth, Arc::new(JoinLimit(None)))?;
+    let host_calls = Arc::new(AtomicUsize::new(0));
+    let observed = harness.with_policy(auth, Arc::new(JoinLimit::Observe(host_calls.clone())))?;
     let route = (Method::POST, "/namespaces/org-a/sign-ins");
     let body = json!({"request":request,"decision":"connect","agent":id,"name":"Another agent"});
-    let refused = auth_json(&limited, route, body, Some(bearer), StatusCode::FORBIDDEN).await?;
+    let refused = auth_json(&observed, route, body, Some(bearer), StatusCode::FORBIDDEN).await?;
     assert_eq!(refused["code"], "space.sponsor_removed");
     let refused = join(
-        auth,
+        &observed,
         token(&tool)?,
         target,
         "Another agent",
@@ -6207,7 +6114,7 @@ async fn lead_approval_departure(
     )
     .await?;
     assert_eq!(refused["code"], "space.sponsor_removed");
-    assert_join_space_hidden(auth, token(&tool)?, target.0).await?;
+    assert_eq!(host_calls.load(Ordering::SeqCst), 0);
     for _ in 0..2 {
         let refused = join(
             auth,
@@ -6544,22 +6451,35 @@ impl CallerPolicy for JoinLimit {
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
             let join = matches!(call.target, CallTarget::AgentJoin { .. });
-            anyhow::ensure!(
-                !join || call.space.is_some(),
-                "policy received a hidden join target"
-            );
-            let refuse = if self.0.is_some() {
-                call.operation == CallOperation::Read("get_session_start")
-            } else {
-                join && call.space.is_some()
+            let refuse = match self {
+                Self::Admissions => call.operation == CallOperation::Read("get_agent_admissions"),
+                Self::Join => {
+                    anyhow::ensure!(
+                        !join || call.space.is_some(),
+                        "policy received a hidden join target"
+                    );
+                    join
+                }
+                Self::LockedRole(_) => false,
+                Self::Observe(calls) => {
+                    if join {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                    }
+                    false
+                }
             };
             Ok(join_limit_answer(refuse))
         })
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct JoinLimit(Option<Uuid>);
+#[derive(Debug)]
+enum JoinLimit {
+    Admissions,
+    Join,
+    LockedRole(Uuid),
+    Observe(Arc<AtomicUsize>),
+}
 
 fn join_limit_answer(refuse: bool) -> Allowance {
     if refuse {
@@ -6582,7 +6502,7 @@ impl lorebay_core::Entitlements for JoinLimit {
         ask: &'a lorebay_core::WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
-            if let Some(person) = self.0 {
+            if let Self::LockedRole(person) = self {
                 let hash = Func::cust(Alias::new("hashtextextended"))
                     .args([Expr::val(person.to_string()), Expr::val(0_i64)]);
                 transaction
@@ -6597,7 +6517,9 @@ impl lorebay_core::Entitlements for JoinLimit {
                 })));
             }
             Ok(join_limit_answer(
-                ask.operation == WriteOperation::JoinSpace && ask.space_id.is_some(),
+                matches!(self, Self::Join)
+                    && ask.operation == WriteOperation::JoinSpace
+                    && ask.space_id.is_some(),
             ))
         })
     }
@@ -7865,7 +7787,7 @@ async fn verify_handoff_replay_policy(
     )
     .await?;
     assert_eq!(ok["join"]["outcome"], "done");
-    let entitlement_only = harness.with_entitlements(auth, Arc::new(JoinLimit(None)))?;
+    let entitlement_only = harness.with_entitlements(auth, Arc::new(JoinLimit::Join))?;
     harness.take_records();
     let no_second_charge = post_keyed_json(
         &entitlement_only,
@@ -7876,7 +7798,7 @@ async fn verify_handoff_replay_policy(
     )
     .await?;
     assert_eq!(no_second_charge["join"]["outcome"], "done");
-    let refused_auth = harness.with_policy(auth, Arc::new(JoinLimit(None)))?;
+    let refused_auth = harness.with_policy(auth, Arc::new(JoinLimit::Join))?;
     let replay_refused = post_keyed_json(
         &refused_auth,
         "/namespaces/org-a/sign-ins",

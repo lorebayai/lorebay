@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use sea_orm::DbErr;
+use sea_orm::{DatabaseTransaction, DbErr};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -44,6 +44,19 @@ pub(crate) fn may_join_open(
         stored_visibility(space.visibility.as_deref())? == Some(SpaceVisibility::Open)
             && !membership.is_some_and(|row| row.removed_cause.as_deref() == Some("lead_removed")),
     )
+}
+
+pub(crate) async fn sponsor_may_join_open(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space: &space::Model,
+    membership: Option<&member::Model>,
+) -> Result<bool, SpaceAccessError> {
+    if caller.tenant_kind != TenantKind::Org || !may_join_open(space, membership)? {
+        return Ok(false);
+    }
+    check_active_person(OperationHandle::Read(transaction), caller).await?;
+    Ok(true)
 }
 
 pub(crate) async fn person_join_target(

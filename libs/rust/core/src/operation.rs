@@ -1168,24 +1168,10 @@ impl LibraryState {
         transaction: &DatabaseTransaction,
         call: &CallContext<'_>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        self.allow_call_or_omit(transaction, call, false)
-            .await
-            .map(|result| result.map(|_| ()))
-    }
-
-    async fn allow_call_or_omit(
-        &self,
-        transaction: &DatabaseTransaction,
-        call: &CallContext<'_>,
-        omit_policy_refusal: bool,
-    ) -> InterfaceResult<Result<bool, CallerError>> {
-        match self.allow_caller_policy(transaction, call).await? {
-            Err(CallerError::Refused(_)) if omit_policy_refusal => Ok(Ok(false)),
-            Err(error) => Ok(Err(error)),
-            Ok(()) => Ok(check_agent_in_space(self, transaction, call)
-                .await?
-                .map(|()| true)),
+        if let Err(error) = self.allow_caller_policy(transaction, call).await? {
+            return Ok(Err(error));
         }
+        check_agent_in_space(self, transaction, call).await
     }
 
     /// Checks the caller policy for a write preview inside the caller's read snapshot.
@@ -1650,9 +1636,8 @@ impl<'a> Write<'a> {
         target: CallTarget<'_>,
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        self.begin_operation_with_space(caller, operation, (target, None, false), subject)
+        self.begin_operation_with_space(caller, operation, (target, None), subject)
             .await
-            .map(|result| result.map(|_| ()))
     }
 
     pub(crate) async fn begin_add_member(
@@ -1664,23 +1649,7 @@ impl<'a> Write<'a> {
         self.begin_operation_with_space(
             caller,
             WriteOperation::AddMember,
-            (CallTarget::Space(reference), Some(checked), false),
-            None,
-        )
-        .await
-        .map(|result| result.map(|_| ()))
-    }
-
-    pub(crate) async fn begin_delivery_operation(
-        &mut self,
-        caller: &Caller,
-        space: &str,
-        omit_policy_refusal: bool,
-    ) -> InterfaceResult<Result<bool, CallerError>> {
-        self.begin_operation_with_space(
-            caller,
-            WriteOperation::RecordSpaceContextDelivery,
-            (CallTarget::Space(space), None, omit_policy_refusal),
+            (CallTarget::Space(reference), Some(checked)),
             None,
         )
         .await
@@ -1690,9 +1659,9 @@ impl<'a> Write<'a> {
         &mut self,
         caller: &Caller,
         operation: WriteOperation,
-        (target, checked, omit_policy_refusal): (CallTarget<'_>, Option<&TargetSpace>, bool),
+        (target, checked): (CallTarget<'_>, Option<&TargetSpace>),
         subject: Option<WriteSubject<'_>>,
-    ) -> InterfaceResult<Result<bool, CallerError>> {
+    ) -> InterfaceResult<Result<(), CallerError>> {
         let person_add = person_add_origin(operation, subject);
         let asked = self.caller_policy_asked.take();
         let preapproved = self.take_write_approval(caller, operation, target, subject);
@@ -1700,7 +1669,12 @@ impl<'a> Write<'a> {
         self.task_operation = Some(operation);
         self.current_operation = Some(operation);
         self.task_time = OnceLock::new();
-        let planned = self.plan_operation_space(caller, target, checked).await?;
+        let planned = if let Some(checked) = checked {
+            self.planned_space = Some(Some(require_stored_id(&checked.id)?));
+            None
+        } else {
+            self.plan_space(caller, target).await?
+        };
         let space = checked.or(planned.as_ref());
         let matches_asked = target == CallTarget::None
             && asked.is_some_and(|asked| {
@@ -1719,12 +1693,9 @@ impl<'a> Write<'a> {
             new_agent: false,
         };
         if !(matches_asked || first)
-            && let allowed @ (Err(_) | Ok(false)) = self
-                .state
-                .allow_call_or_omit(self.transaction, &call, omit_policy_refusal)
-                .await?
+            && let Err(refused) = self.state.allow_call(self.transaction, &call).await?
         {
-            return Ok(allowed);
+            return Ok(Err(refused));
         }
         let defer_allowance = matches!(
             operation,
@@ -1748,21 +1719,7 @@ impl<'a> Write<'a> {
         if self.operations == 1 {
             self.first_authorized_caller = Some(caller.clone());
         }
-        Ok(Ok(true))
-    }
-
-    async fn plan_operation_space(
-        &mut self,
-        caller: &Caller,
-        target: CallTarget<'_>,
-        checked: Option<&TargetSpace>,
-    ) -> InterfaceResult<Option<TargetSpace>> {
-        if let Some(checked) = checked {
-            self.planned_space = Some(Some(require_stored_id(&checked.id)?));
-            Ok(None)
-        } else {
-            self.plan_space(caller, target).await
-        }
+        Ok(Ok(()))
     }
 
     /// Starts a space-creation write on behalf of an already verified named agent.
