@@ -87,6 +87,12 @@ pub(crate) const SPACE_LAST_OWNER: ErrorCode = ErrorCode {
     title: "Last owner",
     exit_code: 1,
 };
+pub(crate) const SPACE_NOT_ARCHIVED: ErrorCode = ErrorCode {
+    code: "space.not_archived",
+    status: 409,
+    title: "Space is active",
+    exit_code: 1,
+};
 pub(crate) const SPACE_SLUG_TAKEN: ErrorCode = ErrorCode {
     code: "space.slug_taken",
     status: 409,
@@ -368,6 +374,12 @@ impl From<SpaceError> for ApiProblem {
                 problem.preview = Some(vec![PreviewItem::Record(record)]);
                 problem.into()
             }
+            SpaceError::DeleteConfirm(preview) => delete_space_preview(preview),
+            SpaceError::NotArchived => Problem::builder()
+                .code(SPACE_NOT_ARCHIVED)
+                .detail(error.to_string())
+                .build()
+                .into(),
             SpaceError::Caller(error) => error.into(),
             SpaceError::Tenant(error) => error.into(),
             SpaceError::Input(error) => error.into(),
@@ -385,6 +397,24 @@ impl From<SpaceError> for ApiProblem {
             error => Self::internal(&error),
         }
     }
+}
+
+fn delete_space_preview(preview: lorebay_core::DeletePreview) -> ApiProblem {
+    let mut problem = validation_failed(vec![
+        InvalidField::builder()
+            .field("confirm")
+            .code("required")
+            .detail("Confirm this deletion.")
+            .build(),
+    ]);
+    problem.detail = "Review what will be deleted before continuing.".into();
+    problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
+        ("goals".into(), preview.goals.into()),
+        ("tasks".into(), preview.tasks.into()),
+        ("knowledge_entries".into(), preview.knowledge_entries.into()),
+        ("files".into(), preview.files.into()),
+    ]))]);
+    problem.into()
 }
 
 impl From<SpaceMemberError> for ApiProblem {

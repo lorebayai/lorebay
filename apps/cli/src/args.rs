@@ -1027,6 +1027,15 @@ pub(crate) enum SpaceCommand {
         #[arg(long, value_enum, help = "Who can find the space in an org")]
         visibility: Option<SpaceVisibility>,
     },
+    /// Permanently delete an archived space.
+    Delete {
+        #[arg(help = "Space to delete")]
+        space: String,
+        #[arg(long, help = "The space's exact name")]
+        name: Option<String>,
+        #[arg(long, help = "Confirm deletion when --name is supplied")]
+        yes: bool,
+    },
     /// Join an Open space at its joining role.
     Join {
         #[arg(help = "Space slug or ID to join, optionally qualified by namespace")]

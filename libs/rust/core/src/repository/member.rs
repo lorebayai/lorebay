@@ -867,6 +867,11 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         model.insert(self.connection).await
     }
 
+    pub async fn remove_people_for_space(&self, id: Uuid, now: i64) -> Result<(), DbErr> {
+        self.remove_people(Cond::all().add(Column::SpaceId.eq(id)), now, None)
+            .await
+    }
+
     pub async fn remove_people_by_accounts(&self, ids: &[String], now: i64) -> Result<(), DbErr> {
         self.remove_people(
             Cond::all().add(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id)))),

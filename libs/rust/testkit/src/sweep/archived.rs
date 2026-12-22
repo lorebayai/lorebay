@@ -802,6 +802,7 @@ macro_rules! __archived_write_cases {
             RemoveMember => Refused(Case("archived_RemoveMember")); held,
             RemovePerson => Unscoped("operates outside a single space"),
             RemovePin => Refused(Case("archived_RemovePin")); held,
+            DeleteSpace => Allowed(Library("delete_space_deletes_archived_space_and_answers_generic_after")),
             RestoreSpace => Allowed(Case("archived_RestoreSpace")),
             ReturnTask => Refused(Case("archived_return_task")),
             ReviewTask => Refused(Case("archived_review_task")),

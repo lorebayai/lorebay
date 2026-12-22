@@ -62,6 +62,14 @@ impl<C: ConnectionTrait> AgentDepartureNoticeRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn delete_for_space(&self, id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::SpaceId.eq(id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete_for_tenant(&self, tenant: Uuid) -> Result<(), DbErr> {
         Entity::delete_many()
             .filter(Column::TenantId.eq(tenant))

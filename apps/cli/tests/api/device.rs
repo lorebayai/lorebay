@@ -312,6 +312,7 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["request", "show", "--help"],
     &["space", "--help"],
     &["space", "archive", "--help"],
+    &["space", "delete", "--help"],
     &["space", "change", "--help"],
     &["space", "create", "--help"],
     &["space", "join", "--help"],

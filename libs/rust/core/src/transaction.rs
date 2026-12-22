@@ -6,8 +6,8 @@ use uuid::Uuid;
 use lorebay_storage::ErasureRecord;
 
 use crate::{
-    AgentWriteReservation, Caller, EventKind, FactName, Refs, States, WriteOperation, WriteRecord,
-    WriteScope,
+    AgentWriteReservation, Caller, EventKind, FactName, Refs, States, StorageTotals,
+    WriteOperation, WriteRecord, WriteScope,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -15,6 +15,8 @@ use crate::{
 pub struct OperationWriteRecord {
     #[builder(default = Vec::new())]
     pub work_transitions: Vec<WorkTransition>,
+    #[builder(default = None)]
+    pub deleted_space: Option<StorageTotals>,
     pub operation: WriteOperation,
     #[builder(default = None)]
     pub event_kind: Option<EventKind>,

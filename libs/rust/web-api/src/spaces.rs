@@ -15,7 +15,7 @@ use lorebay_core::{
 };
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
-use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_http::{IdempotencyKey, OutcomeResponse, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
@@ -899,6 +899,88 @@ async fn write_space_state(
     Ok(Json(WriteResult::done(space.try_into()?)))
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeleteSpaceRequest {
+    #[serde(default)]
+    #[builder(default = false)]
+    confirm: bool,
+    #[builder(default = None)]
+    name: Option<String>,
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v1/namespaces/{namespace}/spaces/{space}",
+    operation_id = "delete_space",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+    ),
+    request_body = DeleteSpaceRequest,
+    responses(
+        (status = 200, body = OutcomeResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.not_archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn remove<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<DeleteSpaceRequest>,
+) -> Result<Json<OutcomeResponse>, ApiProblem> {
+    let state = state.library();
+    let operation = WriteOperation::DeleteSpace;
+    let (space, ids) = if key.is_some() {
+        let space = resolve_write_space(state, &caller, &path.space, operation).await?;
+        let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
+        (space, vec![id])
+    } else {
+        (path.space, Vec::new())
+    };
+    let keyed = keyed_write(&caller, key, ("DELETE", SPACE_ROUTE, ids), Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: CallTarget::Space(&space),
+    };
+    write_once(state, call, async |write| {
+        let id = lorebay_core::delete_space_in(
+            write,
+            &caller,
+            &space,
+            request.confirm,
+            request.name.as_deref(),
+        )
+        .await?;
+        Ok::<_, ApiProblem>((
+            (),
+            RecordedOutcome {
+                status: 200,
+                result_ids: vec![id],
+                erasure_entry_id: None,
+            },
+        ))
+    })
+    .await?;
+    Ok(Json(OutcomeResponse::done()))
+}
+
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(
@@ -931,7 +1013,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
         .route(
             "/namespaces/{namespace}/spaces/{space}",
-            get(read::<S>).patch(change::<S>),
+            get(read::<S>).patch(change::<S>).delete(remove::<S>),
         )
 }
 

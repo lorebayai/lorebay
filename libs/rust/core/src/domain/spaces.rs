@@ -64,6 +64,8 @@ pub enum SpaceError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("Review what will be deleted before continuing.")]
+    DeleteConfirm(super::DeletePreview),
     #[error("Personal spaces are not released on this server.")]
     FeatureUnsupported,
     #[error(transparent)]
@@ -74,6 +76,8 @@ pub enum SpaceError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    #[error("Only an archived space can be deleted.")]
+    NotArchived,
     #[error("{slug} is taken in this namespace. Try {suggestion}.")]
     SlugTaken { slug: String, suggestion: String },
     #[error(transparent)]
@@ -84,12 +88,13 @@ impl SpaceError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Access(error) => error.code(),
-            Self::ArchiveConfirm(_) => "validation.failed",
+            Self::ArchiveConfirm(_) | Self::DeleteConfirm(_) => "validation.failed",
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::FeatureUnsupported => "server.feature_unsupported",
             Self::Input(_) => "request.invalid_body",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
+            Self::NotArchived => "space.not_archived",
             Self::SlugTaken { .. } => "space.slug_taken",
             Self::Tenant(error) => error.code(),
         }
@@ -115,6 +120,8 @@ pub enum SpaceInputError {
     InvalidSlug,
     #[error("Use open or private.")]
     InvalidVisibility,
+    #[error("Type the space's name exactly.")]
+    NameMismatch,
     #[error("Provide a name, slug, about, visibility, joining_role, agent_ok or agent_role.")]
     NoChanges,
     #[error("Must not contain NUL bytes.")]
@@ -137,6 +144,7 @@ impl SpaceInputError {
             Self::InvalidHoldSentence => "sentence",
             Self::InvalidJoiningRole => "joining_role",
             Self::InvalidVisibility | Self::PersonalVisibility => "visibility",
+            Self::NameMismatch => "name",
             Self::NoChanges => "body",
         }
     }
@@ -150,6 +158,7 @@ impl SpaceInputError {
             | Self::InvalidJoiningRole
             | Self::InvalidSlug
             | Self::InvalidVisibility
+            | Self::NameMismatch
             | Self::NulByte(_)
             | Self::PersonalVisibility => "invalid",
             Self::TooManyChars(_, _) => "too_long",
@@ -1645,15 +1654,15 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
         DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
         DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
-        DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn,
-        DismissKnowledge, EditComment, EndAbandonedStores, FinishTask, JoinSpace, JoinSpaceAsOwner,
-        LinkFile, MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge,
-        NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext, RecordRequestPickup,
-        RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
-        RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreSpace,
-        ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry,
-        RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
-        VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        DeleteSpace, DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent,
+        DisconnectSignIn, DismissKnowledge, EditComment, EndAbandonedStores, FinishTask, JoinSpace,
+        JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkSeen, MarkUnusedAgentSignIn, MovePin,
+        NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
+        RecordRequestPickup, RecordSpaceContextDelivery, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin,
+        RestoreSpace, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
+        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -1665,7 +1674,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             caller.person()?;
             Ok(RepeatAccess::Pin)
         }
-        ArchiveSpace | RestoreSpace => {
+        ArchiveSpace | DeleteSpace | RestoreSpace => {
             caller.person()?;
             Ok(RepeatAccess::Roles(&[SpaceRole::Owner]))
         }

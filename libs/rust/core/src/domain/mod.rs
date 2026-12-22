@@ -93,12 +93,14 @@ pub use space_access::{
 };
 pub(crate) use space_access::{check_active_person, role_in_space, tenant_space};
 pub use space_archive::*;
+pub use space_delete::*;
 pub use space_files::*;
 pub use space_hold::{
     SpaceHold, SpaceHoldInput, SpaceHoldResult, SpaceHoldScope, change_space_hold,
     change_space_hold_in,
 };
 pub use space_role_cap::*;
+pub use space_rows_purge::space_rows_purge_functions;
 pub(crate) use space_state::{ArchiveRule, archive_rule};
 pub use space_state::{SpaceEntry, open_space};
 pub(crate) use spaces::build_space;
@@ -289,9 +291,11 @@ mod request_arrivals_format;
 pub(crate) mod request_routing;
 mod space_access;
 mod space_archive;
+mod space_delete;
 mod space_files;
 pub(crate) mod space_hold;
 mod space_role_cap;
+mod space_rows_purge;
 mod space_slug;
 pub(crate) mod space_state;
 mod spaces;

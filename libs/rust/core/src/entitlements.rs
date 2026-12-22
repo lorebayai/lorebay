@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Allows or refuses each write in its transaction after the caller policy.
-/// `CreateSpace` and `RestoreSpace` ask under the live tenant's lock.
+/// `CreateSpace`, `DeleteSpace` and `RestoreSpace` ask under the live tenant's lock.
 /// `ChangeSpace` and `AddMember` ask after access and state checks.
 /// `AddMember` asks for a new or returning member before Core locks the person or roster.
 /// `MarkSeen` asks under its caller, space and member locks.
@@ -494,6 +494,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DeleteKnowledgeEntry
         | WriteOperation::DeletePersonalContext
         | WriteOperation::DeleteSession
+        | WriteOperation::DeleteSpace
         | WriteOperation::DeleteReplacedRefreshTokens
         | WriteOperation::DeleteTask
         | WriteOperation::DeleteTenant

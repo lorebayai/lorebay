@@ -1,4 +1,4 @@
-use crate::StorageOrigin;
+use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::take;
@@ -1700,6 +1700,7 @@ impl<'a> Write<'a> {
             WriteOperation::AddMember
                 | WriteOperation::ChangeSpace
                 | WriteOperation::CreateSpace
+                | WriteOperation::DeleteSpace
                 | WriteOperation::RestoreSpace
         ) || removal_allowed;
         let space_id = space.map(|space| space.id.as_str());
@@ -2180,6 +2181,19 @@ impl<'a> Write<'a> {
         }
     }
 
+    pub(crate) fn record_space_deletion(
+        &mut self,
+        caller: &Caller,
+        refs: Vec<Refs>,
+        totals: StorageTotals,
+    ) {
+        self.record(WriteOperation::DeleteSpace, &caller.tenant_id, refs);
+        if let Some(record) = self.records.last_mut() {
+            record.caller = Some(caller.clone());
+            record.deleted_space = Some(totals);
+        }
+    }
+
     /// Attaches committed work transitions to the outer cause just recorded.
     /// Call this after recording the departure, rather than an intermediate write.
     pub fn record_departure(&mut self, effects: &crate::AgentDeparture) -> InterfaceResult<()> {
@@ -2387,6 +2401,7 @@ impl<'a> Write<'a> {
         }
         self.records.push(OperationWriteRecord {
             work_transitions: Vec::new(),
+            deleted_space: None,
             operation,
             event_kind: None,
             occurred_at: None,
@@ -2694,6 +2709,7 @@ pub enum WriteOperation {
     DeleteReadyExports,
     DeleteReplacedRefreshTokens,
     DeleteSession,
+    DeleteSpace,
     DeleteTask,
     DeleteTenant,
     DeleteUnusedClients,

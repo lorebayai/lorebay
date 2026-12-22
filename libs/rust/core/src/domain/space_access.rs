@@ -293,7 +293,7 @@ pub(crate) async fn tenant_space(
     let tenant = stored_id(&caller.tenant_id);
     // A slug may have a UUID's shape, so an ID naming no space in the tenant is tried as a slug.
     if let Some(found) = spaces
-        .by_id(space)
+        .live_by_id(space)
         .await?
         .filter(|found| Some(found.tenant_id) == tenant)
     {
@@ -309,7 +309,7 @@ pub(crate) async fn tenant_space(
         .ok_or(SpaceAccessError::NotFound)?;
     let space_id = row.space_id.to_string();
     let found = spaces
-        .by_id(&space_id)
+        .live_by_id(&space_id)
         .await?
         .filter(|found| Some(found.tenant_id) == tenant)
         .ok_or(SpaceAccessError::NotFound)?;

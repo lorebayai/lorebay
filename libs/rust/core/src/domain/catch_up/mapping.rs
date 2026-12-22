@@ -58,6 +58,7 @@ const IGNORED: &[&str] = &[
     "space.hold_changed",
     "space.join_code_rotated",
     "space.restored",
+    "space.deleted",
     "task.changed",
     "task.checkpoint_added",
     "task.flags_changed",
