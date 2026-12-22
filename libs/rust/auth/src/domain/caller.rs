@@ -69,7 +69,10 @@ impl VerifiedCaller {
             },
             agent,
             agent_sign_in_id,
-            agent_session_key: None,
+            agent_session_key: match self {
+                Self::Agent(caller) => caller.session.clone(),
+                Self::Person(_) => None,
+            },
             org_role: match self {
                 Self::Agent(caller) => caller.org_role,
                 Self::Person(caller) => caller.org_role,

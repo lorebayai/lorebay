@@ -3,7 +3,7 @@ use std::sync::PoisonError;
 use anyhow::Error;
 use axum::extract::{FromRef, FromRequestParts, MatchedPath};
 use axum::http::{HeaderMap, header, request::Parts};
-use lorebay_core::{Caller, CallerError, DeliveryCaller, TenantError};
+use lorebay_core::{Caller, CallerError, DeliveryCaller, TenantError, validate_agent_session_key};
 use lorebay_http::{TargetNamespace, mark_target_namespace};
 use lorebay_types::Secret;
 use typed_builder::TypedBuilder;
@@ -16,6 +16,11 @@ use crate::caller_resolver::{
 use crate::domain::caller::{PersonCallerError, VerifiedCaller};
 use crate::problem::{AuthProblem, internal_problem};
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, Verified};
+
+/// Request header naming the agent, among its sign-in's, that a Web API call acts as.
+pub const AGENT_HEADER: &str = "Lorebay-Agent";
+/// Request header naming the Session, at most 256 bytes, that a Web API call comes from.
+pub const SESSION_HEADER: &str = "Lorebay-Session";
 
 /// An authenticated person's account, in no tenant.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -151,6 +156,39 @@ pub(crate) fn bearer(headers: &HeaderMap) -> Option<Secret<String>> {
         .map(|(_, value)| Secret::from(value.to_owned()))
 }
 
+/// The agent and Session an agent's call names, each optional.
+pub(crate) fn agent_headers(
+    headers: &HeaderMap,
+) -> Result<(Option<&str>, Option<&str>), CallerError> {
+    let agent = single_header(headers, AGENT_HEADER)?;
+    let session = single_header(headers, SESSION_HEADER)?;
+    // The replaced error names the `session_id` field, which these callers never send.
+    validate_agent_session_key(session).map_err(|_| CallerError::InvalidCallerHeader {
+        header: SESSION_HEADER,
+        too_long: true,
+    })?;
+    Ok((agent, session))
+}
+
+fn single_header<'a>(
+    headers: &'a HeaderMap,
+    header: &'static str,
+) -> Result<Option<&'a str>, CallerError> {
+    let mut values = headers.get_all(header).iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    first
+        .to_str()
+        .ok()
+        .filter(|value| values.next().is_none() && !value.trim().is_empty())
+        .map(Some)
+        .ok_or(CallerError::InvalidCallerHeader {
+            header,
+            too_long: false,
+        })
+}
+
 async fn verified_account(
     state: &AuthState,
     parts: &Parts,
@@ -214,20 +252,19 @@ async fn agent_namespace_boundary(
     {
         return Ok(VerifiedCaller::Agent(connection));
     }
+    let (agent, session) = agent_headers(&parts.headers)?;
     let selected = state
         .library
         .select_agent(
             &VerifiedCaller::Agent(connection.clone()).library_caller(),
-            None,
-            None,
+            agent,
+            session,
         )
         .await
         .map_err(verification_problem)?;
-    selected
-        .agent
-        .as_ref()
-        .ok_or(PersonCallerError::PersonRequired)?;
+    selected.agent()?;
     connection.agent = selected.agent.clone();
+    connection.session = selected.agent_session_key.clone();
     lorebay_core::record_agent_call(&state.library, &selected)
         .await
         .map_err(|error| internal_problem(error.as_ref(), "agent activity"))?;

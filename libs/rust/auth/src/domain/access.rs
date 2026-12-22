@@ -52,6 +52,9 @@ pub struct AgentCaller {
     pub org_role: Option<OrgRole>,
     pub agent_sign_in_id: String,
     pub agent: Option<AgentIdentity>,
+    /// The Session the call names, when its transport takes one.
+    #[builder(default = None)]
+    pub session: Option<String>,
     #[builder(default = None)]
     pub channel: Option<lorebay_core::ActorChannel>,
 }
