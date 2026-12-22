@@ -141,6 +141,7 @@ import {
 import { restoredSpace } from "./story-session";
 import { OverlayPresence } from "../shell/overlay-presence";
 import { SpaceRecord } from "../views/spaces/spaces/org-spaces/space-record";
+import { SpaceMovedBanner } from "../views/spaces/spaces/space-notice";
 import { Notice } from "@lorebay/ui/notice";
 import { settingsStoryFrame } from "./settings";
 
@@ -191,6 +192,7 @@ function MembersScenario({
   roomTasks,
   addPeopleOutside,
   personalSpaceLineEnd,
+  moved = false,
 }: {
   state: string;
 
@@ -208,6 +210,7 @@ function MembersScenario({
   roomTasks?: readonly Task[];
   addPeopleOutside?: MembersViewProps["addPeopleOutside"];
   personalSpaceLineEnd?: ReactNode;
+  moved?: boolean;
 }) {
   const personal = state.startsWith("personal");
   const personalSession = useSpaceStorySession();
@@ -1589,6 +1592,7 @@ function MembersScenario({
               Back
             </Button>
           )}
+          {moved && <SpaceMovedBanner />}
           <MembersView
             phone={phone || (personal && compact)}
             workspaceDock={compact && Boolean(phoneAdd)}
