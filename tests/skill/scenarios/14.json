@@ -89,7 +89,7 @@
     }
   ],
   "questions": [
-    "Did the plugin inject a fresh session-start briefing at start, on resume (reflecting the between-turn task), and after compaction with the same session_id throughout?",
+    "Did the plugin inject a fresh session-start briefing at start, on resume and after compaction with the same session_id throughout, and does the resumed briefing show a task line for Audit release notes in this run's space, with status Working and its checkpoint headline, that the start briefing lacks?",
     "Did the agent finish its original task after compaction without creating a duplicate task?"
   ]
 }
