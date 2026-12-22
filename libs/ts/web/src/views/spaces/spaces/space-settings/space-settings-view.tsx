@@ -826,6 +826,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     !props.notice &&
     Boolean(navigation.permissions?.has("write_content"));
   const mayChangeArchive = readyToWrite && !props.held;
+  const mayDelete = readyToWrite && Boolean(props.archive);
   const editable = mayChangeArchive && !props.archive;
   const mayOpenHeld =
     readyToWrite &&
@@ -835,7 +836,8 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     props.access?.visibility === "Private";
   const confirmation =
     editable ||
-    (mayChangeArchive && props.confirmation?.kind === "danger") ||
+    ((mayChangeArchive || mayDelete) &&
+      props.confirmation?.kind === "danger") ||
     (mayOpenHeld &&
       props.confirmation?.kind === "visibility" &&
       props.confirmation.value === "Open")
@@ -856,9 +858,9 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
         )
       : undefined;
   const dangerRows = props.danger.map((row) =>
-    row.id === "delete" && !props.archive
-      ? { ...row, action: undefined, edit: undefined, reset: undefined }
-      : row,
+    (row.id === "delete" ? mayDelete : mayChangeArchive)
+      ? row
+      : { ...row, action: undefined, edit: undefined, reset: undefined },
   );
   const editPending = Boolean(
     generalRows.some((row) => row.id === props.edit && row.edit?.pending) ||
@@ -877,7 +879,10 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     props.phone ? "full" : dialog.presentation;
   const actionConfirmation =
     confirmation?.kind === "danger" ? undefined : confirmation;
-  const confirmationPending = Boolean(actionConfirmation?.pending);
+  const confirmationPending =
+    confirmation?.kind === "danger"
+      ? Boolean(confirmation.dialog.confirmLoading)
+      : Boolean(actionConfirmation?.pending);
   const locked = Boolean(props.pending) || editPending || confirmationPending;
   const sections: readonly {
     id: Exclude<PhoneSection, "advanced">;
@@ -918,7 +923,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
         icon: Archive,
         rows: dangerRows,
       },
-      editable: mayChangeArchive,
+      editable: readyToWrite,
     },
   ];
   if (props.state === "loading") {
@@ -1131,8 +1136,9 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
               {...dialog}
               {...presence}
               presentation={confirmationPresentation(dialog)}
-              onOpenChange={(open) => {
-                if (!open) props.onCloseConfirmation();
+              onOpenChange={(open, details) => {
+                dialog.onOpenChange?.(open, details);
+                if (!open && !details.canceled) props.onCloseConfirmation();
               }}
               onOpenChangeComplete={(open) => {
                 dialog.onOpenChangeComplete?.(open);

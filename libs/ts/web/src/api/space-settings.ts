@@ -84,6 +84,18 @@ export const changeSpace = endpoint({
 export type ChangeSpaceInput = z.input<typeof changeSpace.input>;
 export type ChangedSpace = z.infer<typeof changeSpace.answer>;
 
+export const deleteSpace = endpoint({
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}",
+  input: scope.extend({
+    confirm: z.boolean(),
+    name: z.string().optional(),
+  }),
+  answer: z.object({ outcome: z.literal("done") }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
 export const getJoinPrompt = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",

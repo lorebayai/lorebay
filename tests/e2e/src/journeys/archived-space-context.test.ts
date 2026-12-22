@@ -1,3 +1,4 @@
+import { at, sameAddress } from "../address";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
@@ -10,6 +11,7 @@ import {
   toolRecord,
   toolWrite,
 } from "../flows";
+import { expectGenericPage } from "../pages/notices";
 
 interface ContextView {
   readonly revision: string;
@@ -41,7 +43,8 @@ test("core/cli/cli: Return to an archived space and keep Personal context in han
   const owners = await signIn(org, owner);
   const writers = await signIn(org, writer);
   const viewers = await signIn(org, viewer);
-  const space = await spaceWith(owners, `Handover ${owner.username}`, [
+  const spaceName = `Handover ${owner.username}`;
+  const space = await spaceWith(owners, spaceName, [
     [writer, "contributor"],
     [viewer, "viewer"],
   ]);
@@ -135,4 +138,36 @@ test("core/cli/cli: Return to an archived space and keep Personal context in han
       await writers.cli.run("context", "show", ...location),
     ).text,
   ).toBeNull();
+
+  if (test.needs("surface.space_settings")) {
+    await test.step("an owner confirms permanent deletion once from settings", async () => {
+      const web = org.web ?? discovery.bases.web;
+      const settings = at(web, `${org.slug}/${space.slug}/settings`);
+      await owners.page.goto(settings.href);
+      await owners.page
+        .getByRole("button", { name: "Delete…", exact: true })
+        .click();
+      const dialog = owners.page.getByRole("alertdialog");
+      const name = dialog.getByRole("textbox", { name: "Space name" });
+      const remove = dialog.getByRole("button", { name: "Delete for good" });
+      await expect(remove).toBeDisabled();
+      await name.fill(`${spaceName} `);
+      await expect(remove).toBeDisabled();
+      await name.fill(spaceName);
+      await expect(remove).toBeEnabled();
+
+      let submissions = 0;
+      owners.page.on("request", (request) => {
+        if (request.method() === "POST" && request.url() === settings.href)
+          submissions += 1;
+      });
+      await remove.click({ clickCount: 2 });
+      await expect(owners.page).toHaveURL((url) =>
+        sameAddress(url, at(web, org.slug)),
+      );
+      expect(submissions).toBe(1);
+      await owners.page.goto(settings.href);
+      await expectGenericPage(owners.page);
+    });
+  }
 });

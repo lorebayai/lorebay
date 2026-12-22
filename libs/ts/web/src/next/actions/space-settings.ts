@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import {
   changeSpace,
+  deleteSpace,
   rotateJoinCode,
   spaceAccessPatch,
   type ChangedSpace,
@@ -45,6 +46,22 @@ const rotateJoinCodeSchema = z.strictObject({
   space: liveSlug,
   idempotencyKey: z.uuidv7(),
 });
+
+const deleteSpaceSchema = deleteSpace.input.strict().extend({
+  namespace: liveSlug,
+  idempotencyKey: z.uuidv7(),
+});
+
+const deletePreview = z.tuple([
+  z.object({
+    goals: z.int().nonnegative(),
+    tasks: z.int().nonnegative(),
+    knowledge_entries: z.int().nonnegative(),
+    files: z.int().nonnegative(),
+  }),
+]);
+
+export type SpaceDeletionPreview = z.infer<typeof deletePreview>[0];
 
 export type SpaceSettingsActionResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -106,4 +123,36 @@ export async function rotateJoinCodeAction(
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
     field: result.fieldErrors?.[0]?.field,
   };
+}
+
+export async function deleteSpaceAction(
+  input: z.input<typeof deleteSpaceSchema>,
+): Promise<
+  SpaceSettingsActionResult<
+    { kind: "preview"; counts: SpaceDeletionPreview } | { kind: "deleted" }
+  >
+> {
+  const checked = deleteSpaceSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...payload } = checked.data;
+  return answerAction(async () => {
+    await ensureSettingsReleased();
+    try {
+      await call(deleteSpace, payload, { idempotencyKey });
+      return { kind: "deleted" };
+    } catch (error) {
+      if (
+        payload.confirm ||
+        !(error instanceof WebApiError) ||
+        error.kind !== "problem" ||
+        error.status !== 422 ||
+        !error.fieldErrors?.some(({ field }) => field === "confirm")
+      ) {
+        throw error;
+      }
+      const preview = deletePreview.safeParse(error.preview);
+      if (!preview.success) throw error;
+      return { kind: "preview", counts: preview.data[0] };
+    }
+  }, unavailableMessage);
 }
