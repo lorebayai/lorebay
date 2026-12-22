@@ -2721,6 +2721,7 @@ pub enum WriteOperation {
     AddMember,
     AddPerson,
     AddPin,
+    AddRenditions,
     AddRequestReminders,
     AnswerRequest,
     ApprovePersonRequest,

@@ -1,13 +1,19 @@
 pub use consumer::previews_consumer;
+pub use dispatch::PreviewDispatchJob;
 pub use kinds::PREVIEW_SIZE_LIMIT;
 pub(crate) use purge::queue_rendition_bytes;
 pub use purge::{render_job_location_owners, render_job_purge_functions};
 pub use read::*;
 
 mod consumer;
+mod dispatch;
 mod kinds;
+mod plain_text;
 mod purge;
 mod read;
+mod renditions;
+
+const TEXT_PART: &str = "text";
 
 #[derive(Clone, Copy)]
 enum RenditionState {

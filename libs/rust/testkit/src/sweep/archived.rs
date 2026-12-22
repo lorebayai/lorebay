@@ -712,6 +712,7 @@ macro_rules! __archived_write_cases {
             AddExportContents => Allowed(Library("create_export_saves_space_zip_for_owner")),
             AddMember => Refused(Case("archived_AddMember")),
             AddPerson => Unscoped("operates outside a single space"),
+            AddRenditions => Allowed(Library("previews dispatch scenario")),
             AddPin => Refused(Case("archived_AddPin")); held,
             ChangeGoal => Refused(Case("archived_ChangeGoal")); held,
             ChangeGoalGates => Refused(Case("archived_ChangeGoalGates")); held,

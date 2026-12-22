@@ -1,8 +1,9 @@
-use lorebay_storage::{Scope, ScopeKind};
-use sea_orm::sea_query::OnConflict;
+use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, OnConflict};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    QueryTrait,
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, Order, QueryFilter,
+    QueryOrder, QuerySelect, QueryTrait, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -36,6 +37,134 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
             .filter(Column::VersionId.eq(id))
             .all(self.connection)
             .await
+    }
+
+    /// The next claimable job of a converted `(file kind, rendition kind)` pair, `still` first,
+    /// locked past other claimers.
+    pub async fn claim(
+        &self,
+        pairs: &[(&str, &str)],
+        skipped: &[Uuid],
+        now: DateTimeWithTimeZone,
+    ) -> Result<Option<Model>, DbErr> {
+        let converted = pairs
+            .iter()
+            .fold(Condition::any(), |any, &(file_kind, rendition_kind)| {
+                any.add(
+                    Condition::all()
+                        .add(Column::FileKind.eq(file_kind))
+                        .add(Column::RenditionKind.eq(rendition_kind)),
+                )
+            });
+        let mut query = Entity::find()
+            .filter(Column::State.eq("pending"))
+            .filter(converted)
+            .filter(
+                Condition::any()
+                    .add(Column::ClaimedUntil.is_null())
+                    .add(Column::ClaimedUntil.lt(now)),
+            )
+            .filter(Column::Id.is_not_in(skipped.iter().copied()));
+        // An erased scope's jobs wait for their purge and must not hold back the others.
+        for (kind, column) in [
+            (ScopeKind::Tenant, Column::TenantId),
+            (ScopeKind::Space, Column::SpaceId),
+            (ScopeKind::Record, Column::TaskId),
+            (ScopeKind::File, Column::FileId),
+            (ScopeKind::Version, Column::VersionId),
+        ] {
+            query = query.filter(scope_has_tombstone(kind, Expr::col((Entity, column))).not());
+        }
+        let mut query = query
+            .order_by(Column::RenditionKind.eq("still"), Order::Desc)
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .limit(1);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn lock(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn start_attempt(
+        &self,
+        job: &Model,
+        (attempt, location): (Uuid, &str),
+        (now, until): (DateTimeWithTimeZone, DateTimeWithTimeZone),
+    ) -> Result<(), DbErr> {
+        self.update(
+            job.id,
+            ActiveModel {
+                attempts: Set(job.attempts + 1),
+                attempt_id: Set(Some(attempt)),
+                location: Set(Some(location.to_owned())),
+                claimed_until: Set(Some(until)),
+                updated_at: Set(now),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    pub async fn release(&self, id: Uuid, now: DateTimeWithTimeZone) -> Result<(), DbErr> {
+        self.update(
+            id,
+            ActiveModel {
+                claimed_until: Set(None),
+                updated_at: Set(now),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    pub async fn record(
+        &self,
+        id: Uuid,
+        (size, parts): (i64, i32),
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        self.update(
+            id,
+            ActiveModel {
+                state: Set("recorded".into()),
+                recorded_at: Set(Some(now)),
+                rendition_size: Set(Some(size)),
+                parts: Set(Some(parts)),
+                claimed_until: Set(None),
+                updated_at: Set(now),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    pub async fn fail(
+        &self,
+        id: Uuid,
+        reason: &str,
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        self.update(
+            id,
+            ActiveModel {
+                state: Set("failed".into()),
+                reason: Set(Some(reason.to_owned())),
+                failed_at: Set(Some(now)),
+                claimed_until: Set(None),
+                updated_at: Set(now),
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     pub async fn recorded_locations_for_versions(
@@ -128,5 +257,14 @@ impl<C: ConnectionTrait> RenderJobRepository<'_, C> {
             );
         }
         Ok(locations)
+    }
+
+    async fn update(&self, id: Uuid, row: ActiveModel) -> Result<(), DbErr> {
+        Entity::update_many()
+            .set(row)
+            .filter(Column::Id.eq(id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 }

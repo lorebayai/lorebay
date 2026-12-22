@@ -16,7 +16,7 @@ use lorebay_storage::{
     lock_scope_for_publish, open, open_range, record_bytes, record_bytes_many, seal, seal_part,
     sealed_len, take_bytes, write as write_blob,
 };
-use lorebay_types::{Clock, Sha256};
+use lorebay_types::{Clock, Sha256, TextHiddenRun};
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
@@ -2590,7 +2590,9 @@ async fn reserve_extracted_text(
     Ok(live)
 }
 
-fn scanned_text_ref(row: &version::Model) -> Result<Option<FileTextRef>, AgentFileError> {
+pub(super) fn scanned_text_ref(
+    row: &version::Model,
+) -> Result<Option<FileTextRef>, AgentFileError> {
     if row.scanned != Some(true) {
         return Ok(None);
     }
@@ -2655,21 +2657,7 @@ async fn read_texts_ranged(
     plain_size: u64,
 ) -> Result<file_scan::RenderedAgentText, AgentFileError> {
     let sealed = sealed_len(plain_size);
-    let first_end = (FRAME_LEN as u64).min(plain_size);
-    let first = collect_stream(
-        content_bytes(streams, key, location, sealed, Some(0..first_end)).await?,
-        first_end as usize,
-    )
-    .await?;
-    let runs_len = file_scan::parse_runs_len(&first)?;
-    let text_offset = (file_scan::RUNS_LEN_BYTES as u64)
-        .checked_add(runs_len)
-        .ok_or(StorageError::Corrupt)?;
-    if text_offset > plain_size {
-        return Err(StorageError::Corrupt.into());
-    }
-    let runs_bytes = read_runs_bytes(streams, (key, location, sealed), &first, text_offset).await?;
-    let runs = file_scan::parse_runs_json(&runs_bytes)?;
+    let (runs, text_offset) = read_texts_runs(streams, key, location, plain_size).await?;
     let raw_len = plain_size - text_offset;
     let merged = file_scan::merged_hidden_spans(&runs, raw_len)?;
     let plan = file_scan::visible_read_plan(&merged, raw_len, FRAME_LEN as u64);
@@ -2698,6 +2686,66 @@ async fn read_texts_ranged(
         plan.total_stripped_bytes,
         runs.len() as u64,
     )
+}
+
+/// A `texts` object's hidden runs and where its raw text starts.
+async fn read_texts_runs(
+    streams: &FileStreams,
+    key: &ScopeKey,
+    location: &Location,
+    plain_size: u64,
+) -> Result<(Vec<TextHiddenRun>, u64), AgentFileError> {
+    let sealed = sealed_len(plain_size);
+    let first_end = (FRAME_LEN as u64).min(plain_size);
+    let first = collect_stream(
+        content_bytes(streams, key, location, sealed, Some(0..first_end)).await?,
+        first_end as usize,
+    )
+    .await?;
+    let runs_len = file_scan::parse_runs_len(&first)?;
+    let text_offset = (file_scan::RUNS_LEN_BYTES as u64)
+        .checked_add(runs_len)
+        .ok_or(StorageError::Corrupt)?;
+    if text_offset > plain_size {
+        return Err(StorageError::Corrupt.into());
+    }
+    let runs_bytes = read_runs_bytes(streams, (key, location, sealed), &first, text_offset).await?;
+    Ok((file_scan::parse_runs_json(&runs_bytes)?, text_offset))
+}
+
+/// The start of a `texts` object's raw text, that text's whole length and its hidden runs.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct TextsPrefix {
+    pub kept: Vec<u8>,
+    pub len: u64,
+    pub runs: Vec<TextHiddenRun>,
+}
+
+/// Reads a `texts` object's runs and at most the first `keep` bytes of its raw text.
+pub(super) async fn read_texts_prefix(
+    streams: &FileStreams,
+    key: &ScopeKey,
+    (location, plain_size): (&Location, u64),
+    keep: u64,
+) -> Result<TextsPrefix, AgentFileError> {
+    let (runs, text_offset) = read_texts_runs(streams, key, location, plain_size).await?;
+    let len = plain_size - text_offset;
+    let end = text_offset + len.min(keep);
+    let kept = if end == text_offset {
+        Vec::new()
+    } else {
+        let sealed = sealed_len(plain_size);
+        collect_stream(
+            content_bytes(streams, key, location, sealed, Some(text_offset..end)).await?,
+            (end - text_offset) as usize,
+        )
+        .await?
+    };
+    if kept.len() as u64 != end - text_offset {
+        return Err(StorageError::Corrupt.into());
+    }
+    Ok(TextsPrefix { kept, len, runs })
 }
 
 async fn read_runs_bytes(

@@ -29,6 +29,7 @@ pub(super) enum Planned {
 }
 
 pub(super) enum Reason {
+    Failed,
     NoPreview,
     OverLimit,
 }
@@ -79,6 +80,7 @@ impl PreviewFileKind {
 impl Reason {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Failed => "failed",
             Self::NoPreview => "no_preview",
             Self::OverLimit => "over_limit",
         }
@@ -86,6 +88,7 @@ impl Reason {
 
     pub fn detail(&self, size: u64) -> String {
         match self {
+            Self::Failed => "preview failed".into(),
             Self::NoPreview => "no preview for this kind".into(),
             Self::OverLimit => {
                 let tenths = decimal_mb_tenths(size);
