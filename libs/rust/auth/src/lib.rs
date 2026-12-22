@@ -2,7 +2,7 @@
 
 pub use account_store::*;
 pub use bot_check::*;
-pub use caller::{AGENT_HEADER, PersonAccount, SESSION_HEADER};
+pub use caller::{AGENT_HEADER, PersonAccount, SESSION_HEADER, reads_agent_headers};
 pub use caller_resolver::*;
 pub use config::*;
 pub use database_accounts::*;
