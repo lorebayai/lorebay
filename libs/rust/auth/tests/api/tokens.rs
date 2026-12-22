@@ -4381,9 +4381,9 @@ async fn verify_second_agent_handoff_at_cap(
     assert_cap_402(auth, tok, "org-a", 1, client_other).await?;
     let req_id = handoff_request_id(auth, tok, &live_tok, prompt, "Beta").await?;
     let k_ho = Uuid::now_v7().to_string();
-    let ho_ok = decide_json(auth, ("org-a", tok), json!({"request": req_id, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), Some(&k_ho), StatusCode::OK).await?;
+    let ho_ok = decide_json(auth, ("org-a", tok), json!({"request": req_id, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), Some(&k_ho), StatusCode::CREATED).await?;
     assert!(ho_ok.get("redirect").is_none());
-    let ho_replay = decide_json(auth, ("org-a", tok), json!({"request": req_id, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), Some(&k_ho), StatusCode::OK).await?;
+    let ho_replay = decide_json(auth, ("org-a", tok), json!({"request": req_id, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), Some(&k_ho), StatusCode::CREATED).await?;
     assert!(ho_replay.get("redirect").is_none());
     Ok(())
 }
@@ -4400,7 +4400,7 @@ async fn confirm_second_sign_in_handoff(
         ("org-a", tok),
         json!({"request": req_id, "decision": "connect", "agent": agent_id, "name": name, "posts": false}),
         None,
-        StatusCode::OK,
+        StatusCode::CREATED,
     )
     .await
 }
@@ -4453,7 +4453,7 @@ async fn verify_handoffs_at_cap_and_with_one_remaining_start(db: &TestDatabase) 
     .await?;
     confirm_second_sign_in_handoff(&auth, &tok, (&t2, &prompt), (&alpha, "Alpha")).await?;
     let req_beta = handoff_request_id(&auth, &tok, &t2, &prompt, "Beta").await?;
-    decide_json(&auth, ("org-a", &tok), json!({"request": req_beta, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), None, StatusCode::OK).await?;
+    decide_json(&auth, ("org-a", &tok), json!({"request": req_beta, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), None, StatusCode::CREATED).await?;
     let (c3, code3) = register_and_authorize(&auth, &tok, "SharedTool").await?;
     let t3 = response_json(
         exchange_code_response(&auth, &c3, &code3).await?,
@@ -5067,7 +5067,7 @@ async fn verify_handoff_allowed_under_rate_limit(
         .context("alpha")?
         .to_owned();
     let req_id = handoff_request_id(auth, tok, agent_tok, &prompt, "Beta").await?;
-    decide_json(auth, ("org-a", tok), json!({"request": req_id, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), None, StatusCode::OK).await?;
+    decide_json(auth, ("org-a", tok), json!({"request": req_id, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), None, StatusCode::CREATED).await?;
     Ok(())
 }
 
@@ -5080,7 +5080,7 @@ async fn verify_second_account_and_one_remaining_handoff_rate(db: &TestDatabase)
     let bob_tok = token(&create_browser_session(&auth, "bob").await?)?.to_owned();
     let (prompt, t1, alpha) = setup_space_and_alpha(&auth, &tok).await?;
     let req_beta = handoff_request_id(&auth, &tok, &t1, &prompt, "Beta").await?;
-    decide_json(&auth, ("org-a", &tok), json!({"request": req_beta, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), None, StatusCode::OK).await?;
+    decide_json(&auth, ("org-a", &tok), json!({"request": req_beta, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), None, StatusCode::CREATED).await?;
     let (c_last, code_last) = register_and_authorize(&auth, &tok, "SharedTool").await?;
     let t_last = response_json(
         exchange_code_response(&auth, &c_last, &code_last).await?,
@@ -5118,6 +5118,15 @@ enum ReplayExpectation {
     Connected,
 }
 
+impl ReplayExpectation {
+    const fn status(self) -> StatusCode {
+        match self {
+            Self::Canceled => StatusCode::OK,
+            Self::Connected => StatusCode::CREATED,
+        }
+    }
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ReplayCase {
@@ -5139,7 +5148,7 @@ async fn confirm_replay_case(
         ("org-a", tok),
         payload.clone(),
         Some(&key),
-        StatusCode::OK,
+        expectation.status(),
     )
     .await?;
     Ok(ReplayCase::builder()
@@ -5266,7 +5275,7 @@ async fn rename_and_verify_handoff_replays(
                 ("org-a", tok),
                 case.payload.clone(),
                 Some(&case.key),
-                StatusCode::OK,
+                case.expectation.status(),
             )
             .await?;
             assert_eq!(replayed["sign_in"]["id"], case.first["sign_in"]["id"]);

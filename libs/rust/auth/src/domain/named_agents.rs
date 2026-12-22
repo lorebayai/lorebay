@@ -1535,17 +1535,10 @@ async fn execute_hand_off(
     )
     .await?;
     if let (Some(run), JoinAttempt::Answer(answer)) = (run, &attempt) {
-        let result_ids = hand_off_result_ids(discovered.agent_sign_in_id, answer, input.decision)?;
-        run.record(
-            write.transaction(),
-            &RecordedOutcome {
-                status: 200,
-                result_ids,
-                erasure_entry_id: None,
-            },
-        )
-        .await
-        .map_err(NamedAgentError::from)?;
+        let outcome = hand_off_outcome(discovered.agent_sign_in_id, answer, input.decision)?;
+        run.record(write.transaction(), &outcome)
+            .await
+            .map_err(NamedAgentError::from)?;
     }
     Ok((discovered.agent_sign_in_id, attempt))
 }
@@ -1627,21 +1620,28 @@ async fn hand_off_allowance(
         .map_err(|error| NamedAgentError::from(error).into())
 }
 
-fn hand_off_result_ids(
+fn hand_off_outcome(
     sign_in_id: Uuid,
     answer: &NamedJoin,
     decision: AuthorizationDecision,
-) -> Result<Vec<Uuid>, HandOffDecisionError> {
-    if decision == AuthorizationDecision::Decline {
-        return Ok(vec![sign_in_id]);
-    }
-    let agent = answer.agent.as_ref().ok_or(NamedAgentError::NotFound)?;
-    let admission = answer.admission.as_ref().ok_or(NamedAgentError::NotFound)?;
-    Ok(vec![
-        sign_in_id,
-        require_stored_id(&agent.id)?,
-        require_stored_id(&admission.space_id)?,
-    ])
+) -> Result<RecordedOutcome, HandOffDecisionError> {
+    let (status, result_ids) = if decision == AuthorizationDecision::Decline {
+        (200, vec![sign_in_id])
+    } else {
+        let agent = answer.agent.as_ref().ok_or(NamedAgentError::NotFound)?;
+        let admission = answer.admission.as_ref().ok_or(NamedAgentError::NotFound)?;
+        let result_ids = vec![
+            sign_in_id,
+            require_stored_id(&agent.id)?,
+            require_stored_id(&admission.space_id)?,
+        ];
+        (201, result_ids)
+    };
+    Ok(RecordedOutcome {
+        status,
+        result_ids,
+        erasure_entry_id: None,
+    })
 }
 
 async fn lock_pending_hand_off(

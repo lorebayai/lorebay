@@ -10,19 +10,13 @@ use crate::accounts::device_sign_in::{codes, decide, exchange};
 
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, authorize_for, create_password_session_ok, create_space,
-    list_page, list_response, namespace_space_path, request, task_key, two_people, with_millis,
+    list_page, list_response, namespace_space_path, request, task_key, two_people,
 };
 
 pub const SPACE: &str = "team";
 
 pub fn tasks_path() -> String {
     format!("{}/tasks", namespace_space_path(SPACE))
-}
-
-pub fn mcp_task(task: Value) -> Value {
-    let mut task = with_millis(task);
-    assert!(task.as_object_mut().unwrap().remove("space").is_some());
-    task
 }
 
 pub async fn setup() -> (Server, Value, Value) {

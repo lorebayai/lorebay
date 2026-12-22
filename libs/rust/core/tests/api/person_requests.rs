@@ -933,6 +933,43 @@ async fn assert_namespace_key_policy(fixture: &Fixture, proposal: &str) -> anyho
     Ok(())
 }
 
+#[tokio::test]
+async fn read_person_request_in_namespace_refuses_agent_when_sign_in_names_no_agent() {
+    with_sqlite(async |fixture, _| assert_unnamed_agent_key_refusal(fixture).await.unwrap()).await;
+    with_postgres(async |fixture| assert_unnamed_agent_key_refusal(fixture).await.unwrap()).await;
+}
+
+async fn assert_unnamed_agent_key_refusal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    submit(&fixture.state, &fixture.person, "Guide").await?;
+    let other = NewSpace::new("Other".into(), None)?;
+    let other = create_space_as_owner(&fixture.state, &fixture.person, other).await?;
+    let source = PersonRequestSource::Space(&other.slug);
+    let entry = NewKnowledgeEntry::new("Guide".into(), None, "Summary".into(), "Text".into())?;
+    let content = PersonRequestContent::Create {
+        entry,
+        rationale: None,
+    };
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(write, &fixture.person, source, content).await
+        })
+        .await?;
+    let unnamed = Caller {
+        agent: None,
+        agent_sign_in_id: Some(uuid::Uuid::now_v7().to_string()),
+        ..fixture.person.clone()
+    };
+    let mut codes = Vec::new();
+    for key in ["R-1", "R-999999"] {
+        let read = read_person_request_in_namespace(&fixture.state, &unnamed, key).await;
+        codes.push(read.err().map(|error| error.code()));
+    }
+    assert_eq!(codes, [Some("agent.not_named"); 2]);
+    Ok(())
+}
+
 async fn assert_other_space_policy(fixture: &Fixture, proposal: &str) -> anyhow::Result<()> {
     let other = create_space_as_owner(
         &fixture.state,

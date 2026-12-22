@@ -1298,6 +1298,61 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_task_id_only_call_updates_saved_space_unless_confirmed(self):
+        def responder(_query, _auth, _count):
+            return 200, {
+                "agent": {"id": "agent-a", "name": "Harbor"},
+                "space": {"id": "space-a", "slug": "alpha"},
+                "text": "ok",
+            }
+
+        server = _start_fake_server(responder)
+        try:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                repo = root / "repo"
+                repo.mkdir()
+                subprocess.run(["git", "init"], cwd=repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                env, data_dir = _setup_claude_env(root / "home", mcp_url)
+                choices_path = data_dir / "choices.json"
+                _run_hook("session-start", {"session_id": "sess-1", "cwd": str(repo), "source": "startup"}, env)
+                seed = _post_tool(
+                    "sess-1",
+                    repo,
+                    "mcp__plugin_lorebay_lorebay__get_session_start",
+                    tool_response={"agent": {"id": "agent-a"}, "space": {"id": "space-a", "slug": "alpha"}},
+                )
+                _run_hook("post-tool-use", seed, env)
+
+                def change_in(space_id: str, slug: str):
+                    change = _post_tool(
+                        "sess-1",
+                        repo,
+                        "mcp__plugin_lorebay_lorebay__change_task",
+                        {"task_id": "task-1", "title": "Moved"},
+                        {"structuredContent": {"space": {"id": space_id, "slug": slug}}},
+                    )
+                    result = _run_hook("post-tool-use", change, env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    choices = json.loads(choices_path.read_text(encoding="utf-8"))
+                    sessions = json.loads((data_dir / "sessions.json").read_text(encoding="utf-8"))["sessions"]
+                    return choices["repositories"][str(repo.resolve())], sessions["sess-1"]
+
+                choice, session = change_in("space-b", "beta")
+                self.assertEqual((choice["space_id"], choice["space_slug"]), ("space-b", "beta"))
+                self.assertEqual((session["space_id"], session["space_slug"]), ("space-b", "beta"))
+
+                saved = json.loads(choices_path.read_text(encoding="utf-8"))
+                saved["repositories"][str(repo.resolve())]["confirmed"] = True
+                choices_path.write_text(json.dumps(saved), encoding="utf-8")
+                choice, session = change_in("space-c", "gamma")
+                self.assertEqual((choice["space_id"], choice["space_slug"]), ("space-b", "beta"))
+                self.assertEqual((session["space_id"], session["space_slug"]), ("space-c", "gamma"))
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_switching_agent_clears_stale_space_in_choices_and_sessions(self):
         next_response = {
             "agent": {"id": "agent-a", "name": "Harbor"},

@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::knowledge::keyword_condition;
-use super::member::reader_active_spaces;
+use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
     held_not_me_by, held_void_scope,
@@ -300,15 +300,16 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         tenant: &str,
         person: &str,
+        agent: Option<Uuid>,
         number: i64,
     ) -> Result<Vec<Model>, DbErr> {
-        let Some(person) = stored_id(person) else {
+        if stored_id(person).is_none() {
             return Ok(Vec::new());
-        };
+        }
         Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Number.eq(number))
-            .filter(Column::SpaceId.in_subquery(reader_active_spaces(person)))
+            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent)))
             .limit(2)
             .all(self.connection)
             .await

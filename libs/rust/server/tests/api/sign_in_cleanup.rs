@@ -469,7 +469,7 @@ async fn team_get(auth: &AuthState, bearer: &str, path: &str) -> Result<Value> {
 async fn team_post(auth: &AuthState, bearer: &str, path: &str, body: Value) -> Result<Value> {
     credential_body(
         credential_request(auth, (Method::POST, path, body, Some(bearer))).await?,
-        StatusCode::OK,
+        StatusCode::CREATED,
     )
     .await
 }

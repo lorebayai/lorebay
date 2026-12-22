@@ -648,7 +648,7 @@ pub async fn confirm_agent_join(server: &Server, person: &Value, waiting: &Value
         .unwrap();
     assert_eq!(
         response.status(),
-        StatusCode::OK,
+        StatusCode::CREATED,
         "{}",
         response.text().await.unwrap()
     );

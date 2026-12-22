@@ -550,7 +550,7 @@ async fn call_create_task_returns_task_id_and_key() {
             json!({"task_id":created["task_id"]})
         )
         .await,
-        tasks::mcp_task(task)
+        with_millis(task)
     );
     assert_multi_agent_selection(&server, &person, &agent, &prompt, &joined).await;
     server.stop().await;
@@ -622,7 +622,7 @@ async fn assert_multi_agent_selection(
     let session = create_password_session_ok(server, DEVICE_A).await;
     let accepted = server.internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
         .bearer_auth(session["access_token"].as_str().unwrap()).json(&json!({"request":resolved["request"],"decision":"connect","name":"Second carried identity","posts":false})).send().await.unwrap();
-    assert_eq!(accepted.status(), StatusCode::OK);
+    assert_eq!(accepted.status(), StatusCode::CREATED);
     let unnamed = call_error(
         server,
         agent,
@@ -1188,7 +1188,7 @@ async fn call_get_task_returns_outline_page_when_requested() {
     ] {
         let (read, web) = read_previews(&server, &agent, &task, paging).await;
         assert_eq!(read["outline"], json!({"items":expected,"omitted":0}));
-        assert_eq!(read, tasks::mcp_task(web));
+        assert_eq!(read, with_millis(web));
     }
     assert_preview_boundary(&server, &agent).await;
     expected.reverse();

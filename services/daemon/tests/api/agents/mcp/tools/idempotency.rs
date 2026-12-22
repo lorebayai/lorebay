@@ -32,7 +32,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     let task = resend(&server, &agent, "create_task", plan_args).await;
     assert_eq!(task["state"], "planned");
     let task_arguments = json!({"task_id":task["task_id"]});
-    resend(&server, &agent, "claim_task", task_arguments.clone()).await;
+    let claimed = resend(&server, &agent, "claim_task", task_arguments.clone()).await;
     call(&server, &agent, "claim_task", task_arguments).await;
     let checkpoint = resend(
         &server,
@@ -98,6 +98,9 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     )
     .await;
     assert_eq!(canceled["state"], "canceled");
+    for answer in [&parent, &task, &claimed, &updated, &finished, &canceled] {
+        tasks::assert_task_space(&server, &person, answer).await;
+    }
     let requests = call(
         &server,
         &agent,

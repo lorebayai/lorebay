@@ -671,7 +671,7 @@ async fn confirm(
     decision: &str,
 ) -> Result<Value> {
     let (token, request, details) = read_hand_off(auth, browser, waiting).await?;
-    let answer = response_json(auth_request(auth, Method::POST, "/namespaces/org-a/sign-ins", json!({"request":request,"decision":decision,"agent":details["agent"]["id"],"name":details["name"],"posts":false}), Some(browser)).await?, StatusCode::OK).await?;
+    let answer = response_json(auth_request(auth, Method::POST, "/namespaces/org-a/sign-ins", json!({"request":request,"decision":decision,"agent":details["agent"]["id"],"name":details["name"],"posts":false}), Some(browser)).await?, StatusCode::CREATED).await?;
     assert!(answer.get("redirect").is_none());
     response_json(
         auth_request(
@@ -3298,7 +3298,7 @@ async fn confirming_a_link_and_disconnecting_the_agent_cannot_restore_prior_cons
         response_json(disconnected, StatusCode::OK).await?;
         assert!(matches!(
             confirmation.status(),
-            StatusCode::OK | StatusCode::NOT_FOUND
+            StatusCode::CREATED | StatusCode::NOT_FOUND
         ));
         let status = confirmation.status();
         response_json(confirmation, status).await?;
@@ -4304,7 +4304,7 @@ async fn handoff_connect_existing_agent(
             Some(token(&browser)?),
         )
         .await?,
-        StatusCode::OK,
+        StatusCode::CREATED,
     )
     .await?;
     Ok(())
@@ -5336,7 +5336,7 @@ async fn verify_handoff_pre_sweep_expired_tool_omitted(
         (Method::POST, "/namespaces/org-a/sign-ins"),
         json!({"request": req, "decision": "connect", "agent": alpha, "name": "Alpha", "posts": false}),
         Some(token(&browser)?),
-        StatusCode::OK,
+        StatusCode::CREATED,
     )
     .await?;
     assert_eq!(confirmed["join"]["agent"]["id"], alpha);
@@ -5402,7 +5402,7 @@ async fn verify_handoff_replay_policy(
         "/namespaces/org-a/sign-ins",
         json!({"request": req1, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}),
         (token(browser)?, &k_connect),
-        StatusCode::OK,
+        StatusCode::CREATED,
     )
     .await?;
     assert_eq!(ok["join"]["outcome"], "done");
@@ -5413,7 +5413,7 @@ async fn verify_handoff_replay_policy(
         "/namespaces/org-a/sign-ins",
         json!({"request": req1, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}),
         (token(browser)?, &k_connect),
-        StatusCode::OK,
+        StatusCode::CREATED,
     )
     .await?;
     assert_eq!(no_second_charge["join"]["outcome"], "done");
@@ -6740,7 +6740,7 @@ async fn assert_posting_sign_in_omits_personal_context(
             Some(token(&browser)?),
         )
         .await?,
-        StatusCode::OK,
+        StatusCode::CREATED,
     )
     .await?;
     let posted = start_query(

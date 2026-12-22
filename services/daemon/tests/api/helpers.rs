@@ -84,12 +84,15 @@ pub fn with_millis(value: Value) -> Value {
             fields
                 .into_iter()
                 .map(|(key, field)| match field {
-                    // Request `asked_at` and `resolved_at` stay RFC 3339 (`ApiTime`) on MCP as well as the Web API.
+                    // Request `asked_at`, `resolved_at` and space `archived_at` stay RFC 3339 (`ApiTime`) on MCP too.
                     Value::String(_)
                         if key == "time"
                             || key == "at"
                             || (key.ends_with("_at")
-                                && !matches!(key.as_str(), "asked_at" | "resolved_at")) =>
+                                && !matches!(
+                                    key.as_str(),
+                                    "archived_at" | "asked_at" | "resolved_at"
+                                )) =>
                     {
                         (key, millis(&field))
                     }

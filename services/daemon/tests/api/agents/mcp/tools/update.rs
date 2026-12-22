@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     NEWEST_VERSION, Server, assert_problem, authorize_for, call_error, call_version, initialize,
-    invoke, login, request, task_key,
+    invoke, login, request, task_key, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -277,7 +277,7 @@ async fn assert_readback(server: &Server, person: &Value, updated: &Value) {
     object.remove("say");
     assert_eq!(object.remove("outcome"), Some(json!("done")));
     assert_eq!(
-        tasks::mcp_task(tasks::read(server, person, updated["key"].as_str().unwrap()).await),
+        with_millis(tasks::read(server, person, updated["key"].as_str().unwrap()).await),
         expected
     );
 }
