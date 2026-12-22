@@ -163,21 +163,28 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
     let (server, person) = setup().await;
     let agent = authorize_for(&server, &person, "Reconciler").await;
     seed(&server, &person, "Guide").await;
-    for (index, changes) in [
-        json!({"content":"Concurrent content"}),
-        json!({"summary":"Concurrent summary"}),
-        json!({"path":"Renamed guide"}),
+    for (index, (mut proposal, changes)) in [
+        (
+            json!({"content":"Proposed"}),
+            json!({"content":"Concurrent content"}),
+        ),
+        (
+            json!({"summary":"Proposed summary"}),
+            json!({"summary":"Concurrent summary"}),
+        ),
+        (
+            json!({"path":"Proposed guide"}),
+            json!({"path":"Renamed guide"}),
+        ),
     ]
     .into_iter()
     .enumerate()
     {
         let key = request_key(index + 1);
-        let initial = submit(
-            &server,
-            &person,
-            json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Proposed"}),
-        )
-        .await;
+        proposal["action"] = json!("change");
+        proposal["target_key"] = json!(knowledge_key(1));
+        proposal["version"] = entry(&server, &person, &knowledge_key(1)).await["version"].clone();
+        let initial = submit(&server, &person, proposal).await;
         let current = change_entry(&server, &person, &knowledge_key(1), changes).await;
         let outdated = read(&server, &person, &key).await;
         assert_eq!(outdated["proposals"][0]["outdated"], true);

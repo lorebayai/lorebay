@@ -1909,17 +1909,29 @@ async fn assert_person_rationale_and_batch(server: &Server, owner: &Value, agent
 }
 
 async fn assert_person_proposal_versions(server: &Server, owner: &Value, key: &str) {
-    let older = submit(
-        server,
-        owner,
-        json!({"action":"change","target_key":key,"version":1,"content":"Older proposal"}),
-    )
-    .await;
-    assert_eq!(older["proposals"][0]["base_version"], 1);
-    assert_eq!(older["proposals"][0]["outdated"], true);
-    assert_eq!(older["proposals"][0].get("rationale"), Some(&Value::Null));
+    let before = list_page(server, owner, &requests_path(), &[]).await;
+    let stale = json!({"action":"change","target_key":key,"version":1,"content":"Older proposal"});
+    for proposals in [
+        json!([stale]),
+        json!([{"action":"change","target_key":key,"version":3,"content":"Future"}]),
+        json!([{"action":"delete","target_key":key,"version":1}]),
+        json!([{"action":"delete","target_key":key,"version":3}]),
+        json!([creation("Rolled back"), stale]),
+    ] {
+        let body = json!({"proposals":proposals});
+        let problem = assert_problem(
+            request(server, owner, Method::POST, &submit_path(), body).await,
+            StatusCode::CONFLICT,
+            "knowledge.version_changed",
+        )
+        .await;
+        assert!(problem["detail"].as_str().unwrap().contains("version 2"));
+    }
+    assert_eq!(
+        list_page(server, owner, &requests_path(), &[]).await,
+        before
+    );
     for proposal in [
-        json!({"action":"change","target_key":key,"version":3,"content":"Future"}),
         json!({"action":"delete","target_key":key}),
         json!({"action":"change","target_key":key,"content":"Missing version"}),
         json!({"action":"create","path":"Version on create","version":1,"summary":"Summary","content":"Body"}),
@@ -1932,29 +1944,6 @@ async fn assert_person_proposal_versions(server: &Server, owner: &Value, key: &s
         .await;
         assert_eq!(problem["errors"][0]["field"], "version");
     }
-    let decision = format!(
-        "{}/knowledge/proposals/{}/approve",
-        namespace_space_path("team"),
-        older["proposals"][0]["id"].as_str().unwrap()
-    );
-    assert_problem(
-        request(
-            server,
-            owner,
-            Method::POST,
-            &decision,
-            json!({"hash":"unread"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "knowledge.proposal_out_of_date",
-    )
-    .await;
-    revise(server, owner, older["key"].as_str().unwrap(), json!({})).await;
-    assert_eq!(
-        approve_revision(server, owner, older["key"].as_str().unwrap(), 2).await["proposals"][0]["status"],
-        "approved"
-    );
 }
 
 async fn assert_proposal_body(server: &Server, owner: &Value, caller: &Value, body: String) {

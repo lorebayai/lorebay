@@ -45,8 +45,6 @@ pub enum KnowledgeInputError {
         actual: usize,
         limit: usize,
     },
-    #[error("Choose an existing entry version.")]
-    UnknownVersion,
     #[error("Provide a positive version.")]
     Version,
 }
@@ -63,7 +61,7 @@ impl KnowledgeInputError {
             Self::InvalidTarget => "target",
             Self::KeyShapedName | Self::Name | Self::PathChange => "path",
             Self::NoChanges => "body",
-            Self::RollbackVersion | Self::UnknownVersion | Self::Version => "version",
+            Self::RollbackVersion | Self::Version => "version",
         }
     }
 }

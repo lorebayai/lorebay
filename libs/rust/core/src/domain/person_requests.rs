@@ -11,7 +11,9 @@ use lorebay_types::Secret;
 
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::{clean_changes, clean_new_entry, ensure_path_available, insert_entry};
+use super::knowledge::{
+    check_version, clean_changes, clean_new_entry, ensure_path_available, insert_entry,
+};
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
@@ -927,7 +929,6 @@ async fn lock_targets(
 }
 
 fn proposal_basis(
-    caller: &Caller,
     content: &PersonRequestContent,
     entries: &[entry::Model],
 ) -> Result<(Option<i64>, Option<String>), PersonRequestError> {
@@ -937,17 +938,7 @@ fn proposal_basis(
             target, rationale, ..
         }
         | PersonRequestContent::Delete { target, rationale } => {
-            let entry = target_entry(&target.target, entries)?;
-            let current = entry.latest_version.ok_or(KnowledgeError::NotFound)?;
-            if caller.is_agent() && target.version != current {
-                return Err(KnowledgeError::VersionChanged {
-                    current_version: current,
-                }
-                .into());
-            }
-            if !caller.is_agent() && target.version > current {
-                return Err(super::KnowledgeInputError::UnknownVersion.into());
-            }
+            check_version(&target_entry(&target.target, entries)?, target.version)?;
             (Some(target.version), rationale.clone())
         }
     };
@@ -961,7 +952,7 @@ async fn proposed_model(
     content: PersonRequestContent,
     entries: &[entry::Model],
 ) -> Result<proposal::Model, PersonRequestError> {
-    let (version, rationale) = proposal_basis(caller, &content, entries)?;
+    let (version, rationale) = proposal_basis(&content, entries)?;
     let (action, entry, changes) = proposal_content(transaction, parent, content, entries).await?;
     if action == "change" {
         super::knowledge_rules::check_proposal_rules_limit(

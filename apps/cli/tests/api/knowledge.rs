@@ -183,7 +183,7 @@ async fn assert_contributor_and_viewer_rule(server: &Server, space: &str, refere
         "rule",
         reference,
         "--version",
-        "4",
+        "5",
         "--rule",
         "true",
     ];

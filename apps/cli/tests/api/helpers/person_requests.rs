@@ -432,7 +432,7 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
                 "change",
                 target,
                 "--version",
-                "1",
+                "3",
                 "--space",
                 space,
                 "--summary",

@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, ask_approval_request, ask_question_request, ask_request,
     assert_current_request_approval, assert_decision_receipt, assert_human_request_creation,
-    assert_json_request_decline, assert_keyword_request_pages, assert_no_knowledge,
-    assert_own_request_approval_refused, assert_pending_request_listing,
+    assert_json_request_decline, assert_keyword_request_pages, assert_knowledge_error,
+    assert_no_knowledge, assert_own_request_approval_refused, assert_pending_request_listing,
     assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
     assert_person_request_sources, assert_person_request_usage, assert_request_command_failure,
     assert_request_decision_failure, assert_request_opened, assert_success, assert_usage, body,
@@ -184,7 +184,7 @@ async fn person_request_change_proposes_prior_version_as_rollback() {
             show_entry(&server, &space, &knowledge_key(1)).await,
             current
         );
-        refresh_prior_proposal(&server, &space, &person_request).await;
+        person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
         let restored = show_entry(&server, &space, &knowledge_key(1)).await;
         assert_eq!(restored["version"], 4);
         assert_eq!(restored["path"], name);
@@ -195,6 +195,35 @@ async fn person_request_change_proposes_prior_version_as_rollback() {
             current
         );
     }
+}
+
+#[tokio::test]
+async fn knowledge_edit_and_request_change_fail_when_contributor_version_is_older() {
+    let (server, space) = knowledge_context().await;
+    create_entry(&server, &space, "guide.md", "Summary", "Content").await;
+    let key = knowledge_key(1);
+    knowledge_json(
+        &server,
+        &["edit", &key, "--space", &space, "--content", "Current"],
+    )
+    .await;
+    contributor(&server, &space).await;
+    for command in [["knowledge", "edit"], ["request", "change"]] {
+        for mode in ["human", "json"] {
+            let mut arguments = [command.as_slice(), &[&key, "--space", &space]].concat();
+            arguments.extend(["--version", "1", "--content", "Stale"]);
+            let output = server
+                .run_as(SECOND_USERNAME, &output_args(mode, &arguments))
+                .await;
+            assert_knowledge_error(&output, mode, "knowledge.version_changed");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("version 2 is in force"));
+        }
+    }
+    let listed = server
+        .run(&["request", "list", "--space", &space, "--json"])
+        .await;
+    assert_success(&listed);
+    assert!(list_items(&listed).is_empty());
 }
 
 #[tokio::test]
@@ -734,7 +763,7 @@ async fn person_request_approve_fails_with_server_error_when_contributor_approve
 
 fn assert_proposal_snapshot(person_request: &Value, prior: &Value, current: &Value) {
     assert_eq!(person_request["status"], "pending");
-    assert_eq!(person_request["proposals"][0]["outdated"], true);
+    assert_eq!(person_request["proposals"][0]["outdated"], false);
     assert_eq!(person_request["proposals"][0]["action"], "change");
     assert_eq!(
         person_request["target"],
@@ -751,7 +780,7 @@ fn assert_proposal_snapshot(person_request: &Value, prior: &Value, current: &Val
     );
     assert_eq!(
         person_request["proposals"][0]["base_version"],
-        prior["version"]
+        current["version"]
     );
 }
 
@@ -816,34 +845,6 @@ async fn assert_sponsor_cannot_revise(server: &Server, space: &str, person_reque
         serde_json::from_slice::<Value>(&refusal.stderr).unwrap()["code"],
         "access.role_not_allowed"
     );
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "Fixture assertions require the returned child ID."
-)]
-async fn refresh_prior_proposal(server: &Server, space: &str, person_request: &Value) {
-    let revised = server
-        .run_as(
-            SECOND_USERNAME,
-            &[
-                "request",
-                "revise",
-                &request_key(1),
-                "--space",
-                space,
-                "--proposal-id",
-                person_request["proposals"][0]["id"].as_str().unwrap(),
-                "--json",
-            ],
-        )
-        .await;
-    assert_success(&revised);
-    assert_eq!(
-        body(&revised)["proposals"][0]["base_version"],
-        show_entry(server, space, &knowledge_key(1)).await["version"]
-    );
-    person_request_json(server, &["approve", &request_key(1), "--space", space]).await;
 }
 
 #[tokio::test]
