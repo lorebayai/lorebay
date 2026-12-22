@@ -15,6 +15,11 @@ pub fn host_cases() -> HostCases {
     HostCases::builder()
         .routes(vec![
             RouteCase::builder()
+                .method("GET")
+                .path("/v1/ref/namespaces/{namespace}/facts")
+                .run(namespace_facts_case as CaseDriver)
+                .build(),
+            RouteCase::builder()
                 .method("POST")
                 .path("/v1/ref/orgs")
                 .run(create_org_case as CaseDriver)
@@ -31,6 +36,36 @@ pub fn host_cases() -> HostCases {
                 .build(),
         ])
         .build()
+}
+
+fn namespace_facts_case<'a>(
+    server: &'a RunningServer,
+    fixture: &'a TwoTenants,
+) -> LocalBoxFuture<'a, Result<()>> {
+    Box::pin(async move {
+        let path = format!("/v1/ref/namespaces/{}/facts", fixture.personal_a.slug);
+        let facts = read(server, &path, &fixture.alice.browser).await?;
+        assert_eq!(facts["kind"], "personal");
+        let agent = caller_token(
+            server,
+            &fixture.alice,
+            &fixture.personal_a,
+            AuthKind::AgentSignIn,
+        )
+        .await?;
+        for (token, status, code) in [
+            (
+                &fixture.bob.browser,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            ),
+            (&agent, StatusCode::FORBIDDEN, "caller.person_only"),
+        ] {
+            let request = server.request(Method::GET, &path, Some(token));
+            problem(request.send().await?, status, code).await?;
+        }
+        Ok(())
+    })
 }
 
 fn vendor_key_case<'a>(

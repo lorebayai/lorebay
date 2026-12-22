@@ -1,7 +1,7 @@
 use lorebay_core::{
-    Caller, CallerError, NewSpace, NewTenant, Person, PersonDetails, PersonError, Space,
-    SpaceError, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteOperation, add_person,
-    create_space, create_tenant,
+    ActorChannel, Caller, CallerError, NewSpace, NewTenant, Person, PersonDetails, PersonError,
+    Space, SpaceError, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteOperation,
+    add_person, create_space, create_tenant,
 };
 use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL};
 use sea_orm::{DbErr, Set};
@@ -26,6 +26,8 @@ pub struct NewOrg {
     pub details: TenantDetails,
     /// The account that will become the org's admin.
     pub creator: Uuid,
+    /// The calling channel, retained on the creation events.
+    pub channel: ActorChannel,
     /// A first space, which the creator owns.
     #[builder(default = None)]
     pub first_space: Option<NewSpace>,
@@ -131,7 +133,7 @@ pub async fn create_org_in_write(
         agent_session_key: None,
         tenant_id: tenant_id.to_string(),
         tenant_kind: TenantKind::Org,
-        channel: Some(lorebay_core::ActorChannel::WebApi),
+        channel: Some(org.channel),
     };
     create_org_in(write, org, &caller, tenant_id, person_id).await
 }

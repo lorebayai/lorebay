@@ -236,6 +236,7 @@ async fn make_org(harness: &AuthHarness, username: &str, slug: &str) -> Result<C
         &harness.state,
         NewOrg {
             creator: harness.account_id_from_records(&personal.id)?,
+            channel: ActorChannel::WebApi,
             details: TenantDetails::new(slug.to_owned(), slug.to_owned().try_into()?)?,
             first_space: None,
         },

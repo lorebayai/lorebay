@@ -1,0 +1,113 @@
+use lorebay_core::{OrgRole, TenantError, TenantKind, require_live_tenant, tenants_by_id};
+use lorebay_types::Secret;
+use sea_orm::{DatabaseTransaction, DbErr};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::domain::access::tenant_kind;
+use crate::repository::account::{AccountEmailRow, AccountRepository};
+use crate::repository::account_person::AccountPersonRepository;
+
+/// State of a retained account-to-person link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AccountPersonState {
+    Active,
+    Removed,
+    TenantDeleting,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AccountPerson {
+    pub tenant_id: Uuid,
+    pub person_id: Uuid,
+    /// Only active org links have a role.
+    pub role: Option<OrgRole>,
+    pub state: AccountPersonState,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AccountAddress {
+    pub address: Secret<String>,
+    pub verified: bool,
+}
+
+/// Returns the kind of a live tenant or `NotFound` in the supplied snapshot.
+pub async fn tenant_kind_in(
+    tx: &DatabaseTransaction,
+    tenant_id: &str,
+) -> Result<TenantKind, TenantError> {
+    require_live_tenant(tx, tenant_id).await?;
+    Ok(tenant_kind(tx, tenant_id).await?)
+}
+
+/// Reads retained links in tenant and person ID order, or none for a missing or deleting account.
+pub async fn account_people_in(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<Vec<AccountPerson>, TenantError> {
+    if live_account(tx, account_id).await?.is_none() {
+        return Ok(Vec::new());
+    }
+    let links = AccountPersonRepository::builder()
+        .connection(tx)
+        .build()
+        .account_people(account_id)
+        .await?;
+    let ids: Vec<_> = links
+        .iter()
+        .map(|link| link.tenant_id.to_string())
+        .collect();
+    let live_tenants = tenants_by_id(tx, &ids).await?;
+    Ok(links
+        .into_iter()
+        .zip(ids)
+        .map(|(link, id)| {
+            let state = if !live_tenants.contains_key(&id) {
+                AccountPersonState::TenantDeleting
+            } else if link.removed_at.is_some() {
+                AccountPersonState::Removed
+            } else {
+                AccountPersonState::Active
+            };
+            let role = link
+                .role
+                .as_deref()
+                .filter(|_| state == AccountPersonState::Active)
+                .and_then(OrgRole::parse);
+            AccountPerson {
+                tenant_id: link.tenant_id,
+                person_id: link.person_id,
+                role,
+                state,
+            }
+        })
+        .collect())
+}
+
+/// Reads the current address of a live account, including an unverified address.
+pub async fn account_address_in(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<Option<AccountAddress>, DbErr> {
+    Ok(live_account(tx, account_id).await?.and_then(|row| {
+        row.email.map(|address| AccountAddress {
+            address: address.into(),
+            verified: row.email_verified_at.is_some(),
+        })
+    }))
+}
+
+async fn live_account(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<Option<AccountEmailRow>, DbErr> {
+    Ok(AccountRepository::builder()
+        .connection(tx)
+        .build()
+        .email_rows_by_ids(&[account_id])
+        .await?
+        .into_iter()
+        .find(|row| !row.deleting))
+}

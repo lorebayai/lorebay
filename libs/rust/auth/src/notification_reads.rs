@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
-use lorebay_core::{OrgRole, PersonIdentities};
+use lorebay_core::{OrgRole, PersonIdentities, TenantError, require_live_tenant};
 use lorebay_types::Secret;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect,
@@ -160,12 +160,19 @@ pub async fn notification_accounts_in(
     Ok(accounts)
 }
 
-/// Resolves active tenant people to their account IDs and org roles in the supplied snapshot.
+/// Resolves active people with live accounts in a live tenant, in the supplied snapshot.
 pub async fn person_identities_in(
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     ids: &[Uuid],
 ) -> Result<PersonIdentities, DbErr> {
+    match require_live_tenant(transaction, &tenant_id.to_string()).await {
+        Ok(()) => {}
+        Err(TenantError::NotFound) => return Ok(HashMap::new()),
+        Err(TenantError::Database(error)) => return Err(error),
+        Err(error) => return Err(DbErr::Custom(error.to_string())),
+    }
+    let ids = unique_ids(ids);
     let links = AccountPersonRepository::builder()
         .connection(transaction)
         .build();

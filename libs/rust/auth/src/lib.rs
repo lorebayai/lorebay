@@ -33,6 +33,7 @@ pub use domain::{
 };
 
 pub use fresh_sign_in::{FreshCaller, FreshClaim, FreshWrite};
+pub use host_reads::*;
 pub use hosted::{
     AddOrgPersonError, CreateOrgError, CreatedOrg, InviteOrgPersonError, NewOrg,
     OrgPersonInvitation, OrgPersonJoin, add_org_person, create_org, create_org_in_write,
@@ -78,6 +79,7 @@ mod domain;
 )]
 mod entity;
 mod fresh_sign_in;
+mod host_reads;
 mod hosted;
 mod inbound;
 mod jobs;
