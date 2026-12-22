@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
-    NEWEST_VERSION, REDIRECT_URI, Server, call, call_error, create_space, exchange_client_with,
-    invoke, join_agent_in_space, two_people, upload_ok,
+    NEWEST_VERSION, REDIRECT_URI, Server, authorize_for, call, call_error, create_space,
+    exchange_client_with, invoke, join_agent_in_space, two_people, upload_ok,
 };
 use crate::person_requests::helpers as person_requests;
 use crate::tasks::helpers as tasks;
@@ -124,6 +124,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     assert_eq!(tasks_page["items"].as_array().unwrap().len(), 3);
     let outline = tasks::outline(&server, &person, task["key"].as_str().unwrap()).await;
     assert_eq!(outline.as_array().unwrap().len(), 1);
+    assert_request_relay_replays(&server, &person, &agent).await;
     server.stop().await;
 }
 
@@ -153,6 +154,31 @@ async fn assert_relay_replays(server: &Server, person: &Value, agent: &Value) {
         "entry_id":approved["target"]["id"], "version":1, "confirm":true, "quote":"That was not my approval."})).await;
     assert_eq!(taken_back["entry"]["version"], 2);
     assert_eq!(taken_back["entry"]["kind"], "deletion");
+}
+
+async fn assert_request_relay_replays(server: &Server, person: &Value, agent: &Value) {
+    // Another agent asks, so no decision lands in the relaying agent's own arrivals.
+    let asker = authorize_for(server, person, "Asking agent").await;
+    let spaces = call(server, agent, "list_spaces", json!({})).await;
+    let to = &spaces["items"][0]["caller_person_id"];
+    for tool in ["answer_request", "approve_request", "decline_request"] {
+        let (ask, input) = match tool {
+            "answer_request" => ("ask_question", json!({"question":"Which road?"})),
+            _ => ("ask_approval", json!({"action":"Deploy"})),
+        };
+        let mut arguments = input;
+        arguments["space_id"] = json!(server.space_id());
+        arguments["to"] = to.clone();
+        let asked = call(server, &asker, ask, arguments).await;
+        let mut arguments = json!({"request_id":asked["id"], "quote":"Do that."});
+        if tool == "answer_request" {
+            arguments["text"] = json!("Coast");
+        }
+        let decided = resend(server, agent, tool, arguments).await;
+        assert_eq!(decided["state"], "resolved", "{tool}");
+        let read = person_requests::read(server, person, asked["id"].as_str().unwrap()).await;
+        assert!(read["resolution"]["relay"].is_object(), "{tool}: {read}");
+    }
 }
 
 async fn assert_withdraw_replay(server: &Server, agent: &Value, request: &Value) {

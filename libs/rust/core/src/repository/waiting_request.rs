@@ -13,7 +13,8 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::request_hold::{
-    PickDeadlines, RequestHoldRepository, effective_request_status, expired_holds,
+    PickDeadlines, RequestHoldRepository, due_voided_decisions, effective_request_status,
+    effective_waits_on, expired_holds, held_not_me_by,
 };
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{Column, Entity, Model, Relation};
@@ -98,14 +99,29 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         Expr::exists(query)
     }
 
-    fn waiting(&self) -> Condition {
+    fn waiting(&self, waits_on: SimpleExpr) -> Condition {
         Condition::any()
-            .add(Column::WaitsOn.eq(stored_id(self.person)))
+            .add(Expr::expr(waits_on).eq(stored_id(self.person)))
             .add(
                 Condition::all()
                     .add(Column::Kind.eq("agent_join"))
                     .add(self.approval(true)),
             )
+    }
+
+    /// Every row that can wait on the person, those their own due Not me reopens included.
+    fn waiting_scope(&self) -> Condition {
+        Condition::any()
+            .add(self.waiting(Expr::col((Entity, Column::WaitsOn))))
+            .add(Column::Id.in_subquery(held_not_me_by(stored_id(self.person))))
+    }
+
+    async fn effectively_waiting(&self, query: Select<Entity>) -> Result<Select<Entity>, DbErr> {
+        let query = query.filter(self.waiting_scope());
+        let picks = self.picks(&query).await?;
+        Ok(query
+            .filter(effective_request_status(self.now, &picks).eq("pending"))
+            .filter(self.waiting(effective_waits_on(self.now, &picks))))
     }
 
     fn accessible(&self) -> Select<Entity> {
@@ -187,27 +203,29 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         view: WaitingRequestView,
     ) -> Result<Select<Entity>, DbErr> {
         let query = self.selected(selection);
-        let query = match view {
-            WaitingRequestView::AlsoDecide => query
-                .filter(Column::Kind.is_in(["knowledge", "result"]))
-                .filter(
-                    Condition::any()
-                        .add(Column::WaitsOn.is_null())
-                        .add(Column::WaitsOn.ne(stored_id(self.person))),
-                )
-                .filter(Column::RequestedBy.ne(stored_id(self.person)))
-                .filter(self.also_decide_eligible()),
-            WaitingRequestView::Waiting => query.filter(self.waiting()),
-        };
-        self.effectively_pending(query).await
+        match view {
+            WaitingRequestView::AlsoDecide => self.also_decide(query).await,
+            WaitingRequestView::Waiting => self.effectively_waiting(query).await,
+        }
     }
 
-    async fn effectively_pending(&self, query: Select<Entity>) -> Result<Select<Entity>, DbErr> {
+    async fn also_decide(&self, query: Select<Entity>) -> Result<Select<Entity>, DbErr> {
+        let query = query
+            .filter(Column::Kind.is_in(["knowledge", "result"]))
+            .filter(Column::RequestedBy.ne(stored_id(self.person)));
         let picks = self.picks(&query).await?;
-        Ok(query.filter(effective_request_status(self.now, &picks).eq("pending")))
+        let waits_on = effective_waits_on(self.now, &picks);
+        Ok(query
+            .filter(
+                Condition::any()
+                    .add(Expr::expr(waits_on.clone()).is_null())
+                    .add(Expr::expr(waits_on).ne(stored_id(self.person))),
+            )
+            .filter(self.also_decide_eligible(&picks))
+            .filter(effective_request_status(self.now, &picks).eq("pending")))
     }
 
-    fn also_decide_eligible(&self) -> Condition {
+    fn also_decide_eligible(&self, picks: &PickDeadlines) -> Condition {
         let lead_spaces = Query::select()
             .column(member::Column::SpaceId)
             .from(member::Entity)
@@ -236,7 +254,14 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 Expr::col((proposal::Entity, proposal::Column::RequestId))
                     .equals((Entity, Column::Id)),
             )
-            .and_where(proposal::Column::Status.eq("pending"))
+            .cond_where(
+                Condition::any()
+                    .add(proposal::Column::Status.eq("pending"))
+                    .add(
+                        proposal::Column::DecisionId
+                            .in_subquery(due_voided_decisions(self.now, picks)),
+                    ),
+            )
             .and_where(proposal::Column::NewRule.is_null())
             .and_where(knowledge::Column::Rule.eq(false))
             .to_owned();
@@ -256,13 +281,10 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     }
 
     pub async fn counts(&self) -> Result<BTreeMap<Uuid, u64>, DbErr> {
-        let query = self
-            .accessible()
-            .filter(Column::SpaceId.is_not_null())
-            .filter(self.waiting());
-        let picks = self.picks(&query).await?;
-        Ok(query
-            .filter(effective_request_status(self.now, &picks).eq("pending"))
+        let query = self.accessible().filter(Column::SpaceId.is_not_null());
+        Ok(self
+            .effectively_waiting(query)
+            .await?
             .select_only()
             .column(Column::SpaceId)
             .column_as(Column::Id.count(), "total")
@@ -299,11 +321,8 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                         .and(Column::RequesterAgentId.eq(agent)),
                 )
             });
-        let query = self
-            .selected(&WaitingSelection::default())
-            .filter(self.waiting())
-            .filter(pairs);
-        self.count_agents(self.effectively_pending(query).await?)
+        let query = self.selected(&WaitingSelection::default()).filter(pairs);
+        self.count_agents(self.effectively_waiting(query).await?)
             .await
     }
 
@@ -555,7 +574,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .picks(
                 &scope.clone().filter(
                     Condition::any()
-                        .add(self.waiting())
+                        .add(self.waiting_scope())
                         .add(self.waited_on_person()),
                 ),
             )
@@ -576,7 +595,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 .add(
                     Condition::all()
                         .add(Expr::expr(status.clone()).eq("pending"))
-                        .add(self.waiting()),
+                        .add(self.waiting(effective_waits_on(self.now, &picks))),
                 )
                 .add(
                     Condition::all()
@@ -625,7 +644,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
 }
 
 fn effective_decided_at(now: DateTime<Utc>, picks: &PickDeadlines) -> SimpleExpr {
-    let mut deadline = expired_holds(now, picks);
+    let mut deadline = expired_holds(now, picks, "pick");
     deadline
         .clear_selects()
         .expr(picks.deadline_sql())

@@ -1,8 +1,10 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, Query, SelectStatement, SimpleExpr};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Select,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -11,8 +13,9 @@ use super::space_hold::{HoldClock, hold_history, space_intervals};
 use crate::domain::space_hold::{EffectivePick, Episode, HoldEpisodes, effective_pick_deadline};
 use crate::entity::space_request_hold::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
-    space_hold as space_pause, space_person_request as request,
-    space_request_attachment_span as span, space_task as task,
+    space_hold as space_pause, space_knowledge_proposal as proposal,
+    space_person_request as request, space_request_attachment_span as span,
+    space_request_relay as relay, space_task as task,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -64,6 +67,69 @@ impl PickDeadlines {
 }
 
 impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
+    /// The entries settling a held Not me on these requests may write: each declined create's.
+    pub async fn held_void_entries(&self, requests: &[Uuid]) -> Result<BTreeSet<Uuid>, DbErr> {
+        if requests.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let decisions = held_not_me(Column::DecisionId)
+            .and_where(Column::RequestId.is_in(requests.iter().copied()))
+            .to_owned();
+        let proposals = Query::select()
+            .column(relay::Column::ProposalId)
+            .from(relay::Entity)
+            .and_where(relay::Column::Operation.eq("decline_knowledge"))
+            .and_where(relay::Column::Id.in_subquery(decisions))
+            .to_owned();
+        Ok(proposal::Entity::find()
+            .select_only()
+            .column(proposal::Column::KnowledgeId)
+            .filter(proposal::Column::Action.eq("create"))
+            .filter(proposal::Column::Id.in_subquery(proposals))
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
+    /// Requests of any status whose held Not me would put a proposal back on this entry.
+    pub async fn held_void_parent_ids_for_entry(&self, entry: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        // Joins by primary key from the live holds, whatever the size of the history.
+        let decision = Entity::belongs_to(relay::Entity)
+            .from(Column::DecisionId)
+            .to(relay::Column::Id)
+            .into();
+        Entity::find()
+            .select_only()
+            .column(Column::RequestId)
+            .join(JoinType::InnerJoin, decision)
+            .join(
+                JoinType::InnerJoin,
+                relay::Relation::SpaceKnowledgeProposal.def(),
+            )
+            .filter(Column::State.eq("held"))
+            .filter(Column::Kind.eq("not_me"))
+            .filter(proposal::Column::KnowledgeId.eq(entry))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    /// Requests in these spaces that the person's held Not me would reopen, whoever they wait on.
+    pub async fn held_by(
+        &self,
+        spaces: &[Uuid],
+        person: Uuid,
+    ) -> Result<Vec<request::Model>, DbErr> {
+        request::Entity::find()
+            .filter(request::Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(request::Column::Id.in_subquery(held_not_me_by(Some(person))))
+            .order_by_asc(request::Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn for_requests(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::RequestId.is_in(ids.iter().copied()))
@@ -262,7 +328,7 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
             request::Entity::find()
                 .filter(request::Column::FromTaskId.in_subquery(ids))
                 .filter(request::Column::Blocking.eq(true))
-                .filter(request::Column::Status.eq("pending")),
+                .filter(held_void_scope()),
             now,
         )
         .await
@@ -385,7 +451,7 @@ fn pick_has_hold_history() -> Expr {
 
 fn due_request_scope() -> Select<request::Entity> {
     request::Entity::find()
-        .filter(request::Column::Status.eq("pending"))
+        .filter(held_void_scope())
         .filter(request::Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
         .filter(
             request::Column::SpaceId
@@ -400,27 +466,90 @@ fn request_ids(scope: Select<request::Entity>) -> SelectStatement {
         .to_owned()
 }
 
-pub(super) fn expired_holds(now: DateTime<Utc>, picks: &PickDeadlines) -> SelectStatement {
+fn held_not_me(column: Column) -> SelectStatement {
+    Query::select()
+        .column(column)
+        .from(Entity)
+        .and_where(Column::State.eq("held"))
+        .and_where(Column::Kind.eq("not_me"))
+        .to_owned()
+}
+
+/// Request ids this person's held Not me names.
+pub(super) fn held_not_me_by(person: Option<Uuid>) -> SelectStatement {
+    held_not_me(Column::RequestId)
+        .and_where(Column::HolderPersonId.eq(person))
+        .to_owned()
+}
+
+/// Requests a hold can still change: pending ones, and resolved ones a held Not me can reopen.
+pub(super) fn held_void_scope() -> Condition {
+    Condition::any()
+        .add(request::Column::Status.eq("pending"))
+        .add(request::Column::Id.in_subquery(held_not_me(Column::RequestId)))
+}
+
+pub(super) fn expired_holds(
+    now: DateTime<Utc>,
+    picks: &PickDeadlines,
+    kind: &str,
+) -> SelectStatement {
     Query::select()
         .column(Column::RequestId)
         .from(Entity)
         .and_where(Column::State.eq("held"))
+        .and_where(Column::Kind.eq(kind))
         .and_where(Expr::expr(picks.deadline_sql()).lte(now))
         .to_owned()
 }
 
+/// Decisions a due Not me has voided before its hold settles.
+pub(super) fn due_voided_decisions(now: DateTime<Utc>, picks: &PickDeadlines) -> SelectStatement {
+    let mut query = expired_holds(now, picks, "not_me");
+    query.clear_selects().column(Column::DecisionId);
+    query
+}
+
+fn id_is_in(rows: SelectStatement) -> SimpleExpr {
+    Expr::col((request::Entity, request::Column::Id)).in_subquery(rows)
+}
+
 pub(super) fn effective_request_status(now: DateTime<Utc>, picks: &PickDeadlines) -> SimpleExpr {
+    let status = Expr::col((request::Entity, request::Column::Status));
     Expr::case(
-        Expr::col((request::Entity, request::Column::Status))
+        status
+            .clone()
             .eq("pending")
             .and(Expr::col((request::Entity, request::Column::HostKind)).is_null())
-            .and(
-                Expr::col((request::Entity, request::Column::Id))
-                    .in_subquery(expired_holds(now, picks)),
-            ),
+            .and(id_is_in(expired_holds(now, picks, "pick"))),
         "resolved",
     )
-    .finally(Expr::col((request::Entity, request::Column::Status)))
+    .case(
+        status
+            .clone()
+            .eq("resolved")
+            .and(id_is_in(expired_holds(now, picks, "not_me"))),
+        "pending",
+    )
+    .finally(status)
     .into()
 }
-use std::collections::{BTreeMap, BTreeSet};
+
+/// Who a request waits on once a due Not me has reopened it: its holder, where no one else was asked.
+pub(super) fn effective_waits_on(now: DateTime<Utc>, picks: &PickDeadlines) -> SimpleExpr {
+    let waits_on = Expr::col((request::Entity, request::Column::WaitsOn));
+    let holder = held_not_me(Column::HolderPersonId)
+        .and_where(
+            Expr::col((Entity, Column::RequestId)).equals((request::Entity, request::Column::Id)),
+        )
+        .to_owned();
+    Expr::case(
+        Expr::col((request::Entity, request::Column::Status))
+            .eq("resolved")
+            .or(waits_on.clone().is_null())
+            .and(id_is_in(expired_holds(now, picks, "not_me"))),
+        SimpleExpr::SubQuery(None, Box::new(holder.into())),
+    )
+    .finally(waits_on)
+    .into()
+}

@@ -1,14 +1,16 @@
 use std::collections::BTreeSet;
 
+use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, JoinType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult,
-    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::request_hold::{RequestHoldRepository, due_voided_decisions, effective_waits_on};
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::{
@@ -177,10 +179,29 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
 
     pub async fn open_meta_in_space(
         &self,
-        space: Uuid,
-        batch: Option<ItemRef<'_>>,
+        (space, batch): (Uuid, Option<ItemRef<'_>>),
+        now: DateTime<Utc>,
     ) -> Result<Vec<OpenProposalMeta>, DbErr> {
-        let mut query = open_in_space(space);
+        let holds = RequestHoldRepository::builder()
+            .connection(self.connection)
+            .build();
+        let scope = request::Entity::find()
+            .filter(request::Column::SpaceId.eq(space))
+            .filter(request::Column::Kind.eq("knowledge"));
+        let picks = holds.deadlines(scope, now).await?;
+        // A proposal a due Not me put back lists before the settle writes it.
+        let reopened = proposal::Column::DecisionId.in_subquery(due_voided_decisions(now, &picks));
+        let mut query = proposals_in_space(space)
+            .column_as(effective_waits_on(now, &picks), "request_waits_on")
+            .filter(
+                Condition::any()
+                    .add(
+                        Condition::all()
+                            .add(proposal::Column::Status.eq("pending"))
+                            .add(request::Column::Status.eq("pending")),
+                    )
+                    .add(reopened),
+            );
         if let Some(batch) = batch {
             let Some(condition) = batch.condition(request::Column::Number, request::Column::Id)
             else {
@@ -210,6 +231,14 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
 }
 
 fn open_in_space(space: Uuid) -> Select<proposal::Entity> {
+    proposals_in_space(space)
+        .column_as(request::Column::WaitsOn, "request_waits_on")
+        .filter(proposal::Column::Status.eq("pending"))
+        .filter(request::Column::Status.eq("pending"))
+}
+
+/// The columns of [`OpenProposalMeta`] but `request_waits_on`, over the space's Knowledge batches.
+fn proposals_in_space(space: Uuid) -> Select<proposal::Entity> {
     proposal::Entity::find()
         .select_only()
         .columns([
@@ -224,7 +253,6 @@ fn open_in_space(space: Uuid) -> Select<proposal::Entity> {
         ])
         .column_as(request::Column::ReversesDecision, "reverses_decision")
         .column_as(request::Column::Number, "request_number")
-        .column_as(request::Column::WaitsOn, "request_waits_on")
         .column_as(request::Column::CreatedAt, "request_created_at")
         .column_as(entry::Column::Path, "entry_path")
         .column_as(entry::Column::Rule, "entry_rule")
@@ -237,8 +265,6 @@ fn open_in_space(space: Uuid) -> Select<proposal::Entity> {
             proposal::Relation::SpaceKnowledge1.def(),
         )
         .filter(proposal::Column::SpaceId.eq(space))
-        .filter(proposal::Column::Status.eq("pending"))
         .filter(request::Column::SpaceId.eq(space))
-        .filter(request::Column::Status.eq("pending"))
         .filter(request::Column::Kind.eq("knowledge"))
 }

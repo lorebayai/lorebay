@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::slice::from_ref;
 use uuid::Uuid;
 
@@ -27,7 +28,8 @@ use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, MemberRepository,
-    PersonRequestRepository, SpaceRepository, TenantRepository,
+    PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
+    TenantRepository,
 };
 use crate::{
     CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
@@ -114,7 +116,7 @@ pub async fn create_knowledge_entry(
         caller,
         space,
         SpaceWriteLock::Share,
-        async |_, _| Ok(()),
+        async |_, _, _| Ok(()),
     )
     .await?;
     if role == SpaceRole::Contributor {
@@ -210,12 +212,18 @@ pub async fn delete_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let (space_id, role, entry) = knowledge_write_entry(
+    let (space_id, role, entry) = knowledge_write_space_with_lock(
         write,
         caller,
         space,
-        &target.target,
         SpaceWriteLock::SharePins,
+        async |transaction, id, role| {
+            // A Contributor only proposes the deletion, which settles no batch here.
+            if role == SpaceRole::Contributor {
+                return locked_entry(transaction, id, &target.target).await;
+            }
+            lock_swept_entry(transaction, id, &target.target, BatchTasks::Lock).await
+        },
     )
     .await?;
     if role == SpaceRole::Contributor {
@@ -308,7 +316,9 @@ pub async fn roll_back_knowledge_entry(
         caller,
         space,
         SpaceWriteLock::Share,
-        async |transaction, space_id| rollback_entry(transaction, space_id, &target.target).await,
+        async |transaction, space_id, _| {
+            rollback_entry(transaction, space_id, &target.target).await
+        },
     )
     .await?;
     check_version(&entry, target.version)?;
@@ -847,6 +857,13 @@ async fn apply_direct_change(
     Ok(result)
 }
 
+/// Whether the write still has to lock the tasks of the batches a held Not me would reopen.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum BatchTasks {
+    Held,
+    Lock,
+}
+
 pub(super) enum SpaceWriteLock {
     Exclusive,
     Share,
@@ -860,18 +877,18 @@ pub(super) async fn knowledge_write_entry(
     target: &KnowledgeTarget,
     lock: SpaceWriteLock,
 ) -> Result<(String, SpaceRole, entry::Model), KnowledgeError> {
-    knowledge_write_space_with_lock(write, caller, space, lock, async |transaction, id| {
+    knowledge_write_space_with_lock(write, caller, space, lock, async |transaction, id, _| {
         locked_entry(transaction, id, target).await
     })
     .await
 }
 
-async fn knowledge_write_space_with_lock<T>(
+pub(super) async fn knowledge_write_space_with_lock<T>(
     write: &Write<'_>,
     caller: &Caller,
     space: &str,
     lock: SpaceWriteLock,
-    read: impl AsyncFnOnce(&DatabaseTransaction, &str) -> Result<T, KnowledgeError>,
+    read: impl AsyncFnOnce(&DatabaseTransaction, &str, SpaceRole) -> Result<T, KnowledgeError>,
 ) -> Result<(String, SpaceRole, T), KnowledgeError> {
     write.check_tenant(&caller.tenant_id)?;
     let transaction = write.transaction();
@@ -904,9 +921,58 @@ async fn knowledge_write_space_with_lock<T>(
     if role == SpaceRole::Viewer {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    let target = read(transaction, &id).await?;
+    let target = read(transaction, &id, role).await?;
     crate::open_space(write, space.id, crate::SpaceEntry::Target(role)).await?;
     Ok((id, role, target))
+}
+
+/// Locks an entry whose open and held-declined batches this write may settle: the latter's tasks
+/// first, when asked, then this entry and theirs in ascending order.
+pub(super) async fn lock_swept_entry(
+    transaction: &DatabaseTransaction,
+    space: &str,
+    target: &KnowledgeTarget,
+    tasks: BatchTasks,
+) -> Result<entry::Model, KnowledgeError> {
+    let entries = KnowledgeRepository::builder()
+        .connection(transaction)
+        .build();
+    let found = entries
+        .target(space, target, false)
+        .await?
+        .ok_or(KnowledgeError::NotFound)?;
+    let holds = RequestHoldRepository::builder()
+        .connection(transaction)
+        .build();
+    let mut batches = holds.held_void_parent_ids_for_entry(found.id).await?;
+    if matches!(tasks, BatchTasks::Lock) {
+        let reopening: BTreeSet<_> = PersonRequestRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_ids(&batches)
+            .await?
+            .into_iter()
+            .filter_map(|batch| batch.from_task_id)
+            .collect();
+        TaskRepository::builder()
+            .connection(transaction)
+            .build()
+            .lock_ids(&reopening.into_iter().collect::<Vec<_>>())
+            .await?;
+    }
+    batches.extend(
+        KnowledgeProposalRepository::builder()
+            .connection(transaction)
+            .build()
+            .pending_parent_ids_for_entry(found.id)
+            .await?,
+    );
+    let mut settled = holds.held_void_entries(&batches).await?;
+    if !settled.is_empty() {
+        settled.insert(found.id);
+        entries.lock_ids(&settled).await?;
+    }
+    locked_entry(transaction, space, target).await
 }
 
 pub(super) async fn locked_entry(

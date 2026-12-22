@@ -94,12 +94,16 @@ struct AnswerBody {
     version: Option<i64>,
     hold: Option<bool>,
     undo: Option<bool>,
+    /// The person's own words, from their agent relaying their decision.
+    quote: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ApproveBody {
     version: Option<i64>,
+    /// The person's own words, from their agent relaying their decision.
+    quote: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -107,6 +111,8 @@ struct ApproveBody {
 struct DeclineBody {
     reason: Option<String>,
     version: Option<i64>,
+    /// The person's own words, from their agent relaying their decision.
+    quote: Option<String>,
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask", operation_id = "ask_question",
@@ -190,7 +196,7 @@ pub(crate) async fn ask_approval<S: WebApiState>(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -227,7 +233,7 @@ pub(crate) async fn answer<S: WebApiState>(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -264,7 +270,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
         (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -302,7 +308,7 @@ pub(crate) async fn approve<S: WebApiState>(
         (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -338,7 +344,7 @@ pub(crate) async fn approve_namespace<S: WebApiState>(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -375,7 +381,7 @@ pub(crate) async fn decline<S: WebApiState>(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.browser_only; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -412,7 +418,7 @@ pub(crate) async fn not_me<S: WebApiState>(
         (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -733,12 +739,9 @@ async fn prepare_action<S: WebApiState>(
     operation: WriteOperation,
     body: &Value,
 ) -> Result<(Option<String>, String, Action), ApiProblem> {
-    match operation {
-        WriteOperation::AskApproval => {
-            caller.agent()?;
-        }
-        WriteOperation::AskQuestion | WriteOperation::NotMeRequest => {}
-        _ => caller.person()?,
+    // Core judges every other caller, since a person's own agent may decide for them.
+    if operation == WriteOperation::AskApproval {
+        caller.agent()?;
     }
     let action = Action::parse(operation, body.clone())?;
     action.validate(caller)?;

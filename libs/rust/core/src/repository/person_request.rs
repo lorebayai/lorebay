@@ -19,7 +19,10 @@ use uuid::Uuid;
 use super::DepartureSpaces;
 use super::knowledge::keyword_condition;
 use super::member::reader_active_spaces;
-use super::request_hold::{RequestHoldRepository, effective_request_status};
+use super::request_hold::{
+    PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
+    held_not_me_by, held_void_scope,
+};
 use super::space::addressable_space;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
@@ -54,16 +57,24 @@ pub(crate) struct PersonRequestAfter {
 }
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
+    async fn picks(
+        &self,
+        scope: &sea_orm::Select<Entity>,
+        now: DateTime<Utc>,
+    ) -> Result<PickDeadlines, DbErr> {
+        RequestHoldRepository::builder()
+            .connection(self.connection)
+            .build()
+            .deadlines(scope.clone(), now)
+            .await
+    }
+
     async fn status(
         &self,
         scope: &sea_orm::Select<Entity>,
         now: DateTime<Utc>,
     ) -> Result<SimpleExpr, DbErr> {
-        let picks = RequestHoldRepository::builder()
-            .connection(self.connection)
-            .build()
-            .deadlines(scope.clone(), now)
-            .await?;
+        let picks = self.picks(scope, now).await?;
         Ok(effective_request_status(now, &picks))
     }
 
@@ -110,7 +121,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Entity::find()
             .filter(Column::FromTaskId.is_in(task_ids.iter().copied().collect::<BTreeSet<_>>()))
             .filter(Column::Kind.is_in(["question", "approval"]))
-            .filter(Column::Status.eq("pending"))
+            .filter(held_void_scope())
             .filter(Column::Blocking.eq(true))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
@@ -213,6 +224,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await?;
         Entity::update_many()
             .col_expr(Column::FromTaskId, Expr::value(Option::<Uuid>::None))
+            .col_expr(Column::FromTaskDeleted, Expr::value(true))
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::FromTaskId.eq(task_id))
             .exec(self.connection)
@@ -242,12 +254,25 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let mut query = Entity::find()
             .filter(Column::FromTaskId.is_in(tasks.iter().copied()))
             .filter(Column::Kind.is_in(["question", "approval"]))
-            .filter(Column::Status.eq("pending"))
+            .filter(held_void_scope())
             .filter(Column::TargetVersion.lt(version))
             .order_by_asc(Column::Id);
         if !include_host_kinds {
             query = query.filter(Column::HostKind.is_null());
         }
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
+    }
+    /// The task's resolved Blocking requests a held Not me can reopen, locked.
+    pub async fn reopenable_blocking(&self, task: Uuid) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::FromTaskId.eq(task))
+            .filter(Column::Blocking.eq(true))
+            .filter(Column::Status.eq("resolved"))
+            .filter(held_void_scope())
+            .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::NoKeyUpdate);
         }
@@ -298,15 +323,9 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
-            .filter(Column::RequesterAgentId.eq(agent))
-            .filter(
-                Condition::any()
-                    .add(Column::WaitsOn.eq(sponsor))
-                    .add(Column::Id.in_subquery(pending_approvals(sponsor))),
-            );
-        let status = self.status(&query, now).await?;
-        query
-            .filter(status.eq("pending"))
+            .filter(Column::RequesterAgentId.eq(agent));
+        self.effectively_waiting(query, sponsor, now)
+            .await?
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .all(self.connection)
@@ -384,7 +403,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             )
             .to_owned();
         Entity::find()
-            .filter(Column::Status.eq("pending"))
+            .filter(held_void_scope())
             .filter(addressable_space((Entity, Column::SpaceId)))
             .filter(
                 Condition::any()
@@ -416,7 +435,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .and_where(space_agent_approval::Column::State.eq("pending"))
             .to_owned();
         Entity::find()
-            .filter(Column::Status.eq("pending"))
+            .filter(held_void_scope())
             .filter(
                 Column::SpaceId.eq(space).or(Column::SpaceId
                     .is_null()
@@ -427,17 +446,19 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    /// Each ID still pending at `now`, with the person it then waits on.
     pub async fn pending_ids_at(
         &self,
         ids: &[Uuid],
         now: DateTime<Utc>,
-    ) -> Result<Vec<Uuid>, DbErr> {
+    ) -> Result<Vec<(Uuid, Option<Uuid>)>, DbErr> {
         let query = Entity::find().filter(Column::Id.is_in(ids.iter().copied()));
-        let status = self.status(&query, now).await?;
+        let picks = self.picks(&query, now).await?;
         query
-            .filter(status.eq("pending"))
+            .filter(effective_request_status(now, &picks).eq("pending"))
             .select_only()
             .column(Column::Id)
+            .expr_as(effective_waits_on(now, &picks), "waits_on")
             .into_tuple()
             .all(self.connection)
             .await
@@ -582,7 +603,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if spaces.is_empty() {
             return Ok(Vec::new());
         }
-        self.waiting_on_query(spaces, person)
+        self.waiting_on_query(spaces)
+            .filter(
+                Condition::any()
+                    .add(Column::WaitsOn.eq(person))
+                    .add(Column::Id.in_subquery(pending_approvals(person))),
+            )
             .filter(Column::Status.eq("pending"))
             .all(self.connection)
             .await
@@ -597,23 +623,39 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if spaces.is_empty() {
             return Ok(Vec::new());
         }
-        let query = self.waiting_on_query(spaces, person);
-        let status = self.status(&query, now).await?;
-        query
-            .filter(status.eq("pending"))
+        self.effectively_waiting(self.waiting_on_query(spaces), person, now)
+            .await?
             .all(self.connection)
             .await
     }
 
-    fn waiting_on_query(&self, spaces: &[Uuid], person: Uuid) -> sea_orm::Select<Entity> {
+    fn waiting_on_query(&self, spaces: &[Uuid]) -> sea_orm::Select<Entity> {
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .order_by_asc(Column::Id)
+    }
+
+    /// Narrows to what waits on the person at `now`, the rows their own due Not me reopens included.
+    async fn effectively_waiting(
+        &self,
+        query: sea_orm::Select<Entity>,
+        person: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<sea_orm::Select<Entity>, DbErr> {
+        let query = query.filter(
+            Condition::any()
+                .add(Column::WaitsOn.eq(person))
+                .add(Column::Id.in_subquery(pending_approvals(person)))
+                .add(Column::Id.in_subquery(held_not_me_by(Some(person)))),
+        );
+        let picks = self.picks(&query, now).await?;
+        Ok(query
+            .filter(effective_request_status(now, &picks).eq("pending"))
             .filter(
                 Condition::any()
-                    .add(Column::WaitsOn.eq(person))
+                    .add(Expr::expr(effective_waits_on(now, &picks)).eq(person))
                     .add(Column::Id.in_subquery(pending_approvals(person))),
-            )
-            .order_by_asc(Column::Id)
+            ))
     }
 
     pub async fn pending_for_agents(

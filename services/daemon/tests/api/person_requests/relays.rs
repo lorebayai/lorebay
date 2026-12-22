@@ -1,10 +1,14 @@
 use super::helpers::*;
 use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
-    REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
-    call_error, create_space, list_page, login, namespace_path, namespace_space_path, request,
-    two_people,
+    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, assert_problem, authorize_for,
+    authorize_for_client_with, call, call_error, create_password_session_ok, create_space,
+    grant_org_admin, list_page, login, named_agent_id, namespace_path, namespace_space_path,
+    password_session, request, two_people,
 };
+use crate::idempotency::send;
+use crate::live::events;
+use crate::space_members::helpers::pending_member_join;
 use crate::tasks::helpers as tasks;
 use crate::tasks::{assert_outline_reset_after_write, read_settled_outline};
 use chrono::DateTime;
@@ -93,12 +97,26 @@ async fn feed_answer_lines_keep_their_own_decisions_after_not_me() {
     let sam = server.tokens().await;
     let (_, pending) = historical_decline_subject(&server, &sam).await;
     approve(&server, &sam, pending["key"].as_str().unwrap()).await;
+    let lines = answer_lines(&server, &sam, &pending["id"], 2).await;
+    assert_eq!(
+        lines,
+        vec![json!("answer: Approved"), json!("answer: Declined")]
+    );
+}
+
+/// The request's answer lines, once Activity has indexed `count` of them.
+async fn answer_lines(
+    server: &Server,
+    person: &Value,
+    request: &Value,
+    count: usize,
+) -> Vec<Value> {
     let mut last_feed = Value::Null;
     let result = timeout(Duration::from_secs(10), async {
         loop {
             let feed = list_page(
-                &server,
-                &sam,
+                server,
+                person,
                 &namespace_path("/feed"),
                 &[("space", "team")],
             )
@@ -109,13 +127,11 @@ async fn feed_answer_lines_keep_their_own_decisions_after_not_me() {
                 .iter()
                 .flat_map(|card| card["lines"].as_array().unwrap())
                 .flat_map(|line| once(line).chain(line["folded"].as_array().into_iter().flatten()))
-                .filter(|line| {
-                    line["kind"] == "answer" && line["records"][0]["id"] == pending["id"]
-                })
+                .filter(|line| line["kind"] == "answer" && line["records"][0]["id"] == *request)
                 .map(|line| line["text"].clone())
                 .collect();
             last_feed = feed;
-            if answers.len() == 2 {
+            if answers.len() == count {
                 break answers;
             }
             sleep(Duration::from_millis(50)).await;
@@ -124,24 +140,39 @@ async fn feed_answer_lines_keep_their_own_decisions_after_not_me() {
     .await;
     assert!(
         result.is_ok(),
-        "Activity did not index both answers: {last_feed}"
+        "Activity did not index {count} answers: {last_feed}"
     );
-    let lines = result.unwrap();
-    assert_eq!(
-        lines,
-        vec![json!("answer: Approved"), json!("answer: Declined")]
-    );
+    result.unwrap()
+}
+
+#[tokio::test]
+async fn feed_keeps_outcomes_of_taken_back_question_and_approval_relays() {
+    let server = Server::configured(|s| s["release"]["activity"] = json!(true)).await;
+    let sam = server.tokens().await;
+    create_space(&server, &sam, "Team").await;
+    let harbor = authorize_for(&server, &sam, "Harbor").await;
+    let juno = authorize_claude_agent(&server, &sam, "Juno").await;
+    let sam_id = sponsor_id(&server, &juno).await;
+    let question = ask(&server, &harbor, &sam_id, None).await;
+    let answered = relay_answer(&server, &juno, &sam, &question).await;
+    let arguments = json!({"space_id":server.space_id(),"to":sam_id,"action":"Deploy"});
+    let approval = call(&server, &harbor, "ask_approval", arguments).await;
+    let arguments = json!({"request_id":approval["id"],"quote":ANSWER_WORDS});
+    call(&server, &juno, "approve_request", arguments).await;
+    let approved = read(&server, &sam, approval["id"].as_str().unwrap()).await;
+    for (relayed, outcome) in [(&answered, "Coast"), (&approved, "Approved")] {
+        body(
+            take_back(&server, &sam, relayed, None).await,
+            StatusCode::OK,
+        )
+        .await;
+        let lines = answer_lines(&server, &sam, &relayed["id"], 1).await;
+        assert_eq!(lines, vec![json!(format!("answer: {outcome}"))]);
+    }
 }
 
 async fn setup_relay() -> (Server, Value, Value, Value) {
-    let server = two_people().await;
-    let sam = server.tokens().await;
-    create_space(&server, &sam, "Team").await;
-    tasks::space_member(&server, &sam, Method::POST, "owner").await;
-    let juno = authorize_claude_agent(&server, &sam, "Juno").await;
-    let dana = login(&server, "bob").await;
-    let harbor = authorize_for(&server, &dana, "Harbor").await;
-    let task = tasks::create(&server, &harbor, "team", "Improve guide").await;
+    let (server, sam, juno, harbor, task) = setup_team().await;
     let proposal = submit(
         &server,
         &harbor,
@@ -622,4 +653,482 @@ async fn not_me_request_reopens_batch_closed_without_decision_id() {
     let withdrawn = read(&server, &sam, pending["id"].as_str().unwrap()).await;
     assert_eq!(withdrawn["state"], "withdrawn");
     assert!(withdrawn["resolution"]["not_me"].is_null());
+}
+
+const ANSWER_WORDS: &str = "Take the coast road.";
+
+async fn sponsor_id(server: &Server, agent: &Value) -> Value {
+    call(server, agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"].clone()
+}
+
+async fn ask(server: &Server, agent: &Value, to: &Value, task: Option<&Value>) -> Value {
+    let mut arguments = json!({"space_id":server.space_id(),"to":to,"question":"Which road?",
+        "options":[{"label":"Coast"},{"label":"Hills"}],"session_id":"sess-h"});
+    if let Some(task) = task {
+        arguments["task_id"] = task["task_id"].clone();
+        arguments["wait"] = json!(true);
+    }
+    call(server, agent, "ask_question", arguments).await
+}
+
+async fn relay_answer(server: &Server, agent: &Value, person: &Value, question: &Value) -> Value {
+    let id = question["id"].as_str().unwrap();
+    call(
+        server,
+        agent,
+        "answer_request",
+        json!({"request_id":id,"option":question["words"]["options"][0]["id"],
+            "quote":ANSWER_WORDS}),
+    )
+    .await;
+    read(server, person, id).await
+}
+
+#[tokio::test]
+async fn answer_request_records_sams_answer_when_juno_relays_his_words() {
+    let (server, sam, juno, harbor, task) = setup_team().await;
+    let session = json!({"session_id":"sess-h"});
+    call(&server, &harbor, "list_arrivals", session.clone()).await;
+    let question = ask(
+        &server,
+        &harbor,
+        &sponsor_id(&server, &juno).await,
+        Some(&task),
+    )
+    .await;
+    let current = relay_answer(&server, &juno, &sam, &question).await;
+    assert_eq!(current["state"], "resolved");
+    let resolution = &current["resolution"];
+    assert_eq!(resolution["by"]["name"], "alice");
+    assert_eq!(resolution["channel"], "in chat, relayed by Juno (Claude)");
+    assert_eq!(resolution["relay"]["quote"], ANSWER_WORDS);
+    assert_eq!(
+        resolution["relay"]["mapped_option"],
+        json!({"id":question["words"]["options"][0]["id"],"label":"Coast"})
+    );
+    assert!(resolution["relay"]["attribution"].is_null());
+    assert_eq!(resolution["not_me"]["state"], "available");
+    assert_eq!(resolution["not_me"]["mode"], "hold");
+    let arrived = call(&server, &harbor, "list_arrivals", session).await;
+    let item = &arrived["items"][0];
+    let hhmm = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
+        .unwrap()
+        .format("%H:%M");
+    assert_eq!(
+        item["words"],
+        format!(
+            "{} answered by alice in chat, relayed by Juno (Claude) at {hhmm}: 'Coast'",
+            question["key"].as_str().unwrap()
+        )
+    );
+}
+
+fn request_link(server: &Server, request: &Value) -> String {
+    format!(
+        "{}/team/team/requests/{}",
+        server.public_url.trim_end_matches('/'),
+        request["key"].as_str().unwrap()
+    )
+}
+
+async fn assert_open(server: &Server, person: &Value, request: &Value) {
+    let current = read(server, person, request["id"].as_str().unwrap()).await;
+    assert_eq!(current["state"], "open", "{current}");
+}
+
+async fn assert_unquoted_answer_refused(
+    server: &Server,
+    (sam, juno): (&Value, &Value),
+    question: &Value,
+    subject: &str,
+) {
+    let arguments = json!({"request_id":question["id"],
+        "option":question["words"]["options"][0]["id"]});
+    let error = call_error(server, juno, "answer_request", arguments).await;
+    assert_eq!(error["code"], "validation.failed");
+    assert_eq!(
+        error["errors"][0]["detail"],
+        format!(
+            "Harbor's question on {subject} isn't answered yet ({}). A relay needs alice's own words, quoted, so alice answers in their own words or at {}.",
+            question["key"].as_str().unwrap(),
+            request_link(server, question)
+        )
+    );
+    assert_open(server, sam, question).await;
+}
+
+async fn assert_quote_and_hold_refused(
+    server: &Server,
+    (sam, juno): (&Value, &Value),
+    harbor: &Value,
+    question: &Value,
+) {
+    let approval = call(
+        server,
+        harbor,
+        "ask_approval",
+        json!({"space_id":server.space_id(),"to":sponsor_id(server, juno).await,"action":"Deploy"}),
+    )
+    .await;
+    let path = format!("{}/approve", by_key(approval["id"].as_str().unwrap()));
+    assert_problem(
+        request(
+            server,
+            sam,
+            Method::POST,
+            &path,
+            json!({"quote":ANSWER_WORDS}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_open(server, sam, &approval).await;
+    let path = format!("{}/answer", by_key(question["id"].as_str().unwrap()));
+    let held = json!({"option":question["words"]["options"][0]["id"],"hold":true,
+        "quote":ANSWER_WORDS});
+    assert_problem(
+        request(server, juno, Method::POST, &path, held).await,
+        StatusCode::FORBIDDEN,
+        "caller.browser_only",
+    )
+    .await;
+    assert_open(server, sam, question).await;
+}
+
+async fn assert_other_decider_refused(
+    server: &Server,
+    (sam, juno): (&Value, &Value),
+    (harbor, task): (&Value, &Value),
+) {
+    let question = ask(
+        server,
+        harbor,
+        &sponsor_id(server, harbor).await,
+        Some(task),
+    )
+    .await;
+    let error = call_error(
+        server,
+        juno,
+        "answer_request",
+        json!({"request_id":question["id"],"text":"Coast","quote":ANSWER_WORDS}),
+    )
+    .await;
+    assert_eq!(error["code"], "request.not_decider");
+    assert_eq!(
+        error["detail"],
+        format!(
+            "Harbor's question on Team · {} Improve guide isn't answered yet ({}). It waits on bob, so bob answers it at {}.",
+            task["key"].as_str().unwrap(),
+            question["key"].as_str().unwrap(),
+            request_link(server, &question)
+        )
+    );
+    assert_open(server, sam, &question).await;
+}
+
+async fn assert_join_relay_refused(server: &Server, sam: &Value, juno: &Value) {
+    body(
+        request(
+            server,
+            sam,
+            Method::PATCH,
+            &namespace_space_path("team"),
+            json!({"agent_ok":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let dana = login(server, "bob").await;
+    pending_member_join(server, &dana, "Gated").await;
+    let listed = list_page(server, sam, &requests_path(), &[]).await;
+    let join = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["agent_join"].is_object())
+        .unwrap();
+    let arguments = json!({"request_id":join["id"],"quote":ANSWER_WORDS});
+    assert_eq!(
+        call_error(server, juno, "approve_request", arguments).await["code"],
+        "request.relay_not_allowed"
+    );
+    assert_open(server, sam, join).await;
+}
+
+async fn assert_viewer_not_me_refused(server: &Server, sam: &Value, harbor: &Value) {
+    let question = ask(server, harbor, &sponsor_id(server, harbor).await, None).await;
+    let dana = login(server, "bob").await;
+    let answered = relay_answer(server, harbor, &dana, &question).await;
+    let path = format!("{}/members/bob", namespace_space_path("team"));
+    body(
+        request(server, sam, Method::PATCH, &path, json!({"role":"viewer"})).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_problem(
+        take_back(server, &dana, &answered, None).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    assert_eq!(
+        read(server, sam, question["id"].as_str().unwrap()).await["state"],
+        "resolved"
+    );
+}
+
+#[tokio::test]
+async fn question_and_approval_relays_answer_documented_refusals() {
+    let (server, sam, juno, harbor, task) = setup_team().await;
+    let sam_id = sponsor_id(&server, &juno).await;
+    let question = ask(&server, &harbor, &sam_id, Some(&task)).await;
+    let subject = format!("Team · {} Improve guide", task["key"].as_str().unwrap());
+    assert_unquoted_answer_refused(&server, (&sam, &juno), &question, &subject).await;
+    let taskless = ask(&server, &harbor, &sam_id, None).await;
+    assert_unquoted_answer_refused(&server, (&sam, &juno), &taskless, "Team").await;
+    assert_quote_and_hold_refused(&server, (&sam, &juno), &harbor, &question).await;
+    assert_other_decider_refused(&server, (&sam, &juno), (&harbor, &task)).await;
+    assert_join_relay_refused(&server, &sam, &juno).await;
+    assert_viewer_not_me_refused(&server, &sam, &harbor).await;
+}
+
+#[tokio::test]
+async fn not_me_request_reopens_answered_question_and_task_waits_again() {
+    let (server, sam, juno, harbor, task) = setup_team().await;
+    let question = ask(
+        &server,
+        &harbor,
+        &sponsor_id(&server, &juno).await,
+        Some(&task),
+    )
+    .await;
+    let answered = relay_answer(&server, &juno, &sam, &question).await;
+    let key = task["key"].as_str().unwrap();
+    assert_eq!(tasks::read(&server, &sam, key).await["state"], "working");
+    let reopened = body(
+        take_back(&server, &sam, &answered, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(reopened["state"], "open");
+    assert_eq!(reopened["waits_on"]["name"], "alice");
+    assert!(reopened["resolution"].is_null());
+    assert_eq!(tasks::read(&server, &sam, key).await["state"], "waiting");
+    let path = format!("{}/answer", by_key(question["id"].as_str().unwrap()));
+    let direct = body(
+        request(&server, &sam, Method::POST, &path, json!({"text":"Hills"})).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(direct["state"], "resolved");
+    assert!(direct["resolution"]["relay"].is_null());
+}
+
+#[tokio::test]
+async fn contributor_takes_back_relay_on_own_agents_question_and_task_proposal_opens_own_batch() {
+    let (server, sam, juno, _, _) = setup_team().await;
+    let dana = login(&server, "bob").await;
+    let path = format!("{}/members/alice", namespace_space_path("team"));
+    let demoted = json!({"role":"contributor"});
+    body(
+        request(&server, &dana, Method::PATCH, &path, demoted).await,
+        StatusCode::OK,
+    )
+    .await;
+    let own = tasks::create(&server, &juno, "team", "Own work").await;
+    let question = ask(
+        &server,
+        &juno,
+        &sponsor_id(&server, &juno).await,
+        Some(&own),
+    )
+    .await;
+    let answered = relay_answer(&server, &juno, &sam, &question).await;
+    let reopened = body(
+        take_back(&server, &sam, &answered, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(reopened["state"], "open");
+    assert_eq!(reopened["waits_on"]["name"], "alice");
+    let proposed = submit_from_task(&server, &juno, &own).await;
+    assert_ne!(proposed["key"], question["key"]);
+    let current = read(&server, &sam, question["id"].as_str().unwrap()).await;
+    assert_eq!(current["words"], reopened["words"]);
+    assert!(current["proposals"].as_array().is_none_or(Vec::is_empty));
+}
+
+async fn assert_no_not_me(server: &Server, sam: &Value, answered: &Value) {
+    let current = read(server, sam, answered["id"].as_str().unwrap()).await;
+    assert!(current["resolution"]["not_me"].is_null(), "{current}");
+    assert_problem(
+        take_back(server, sam, answered, None).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_request_offers_nothing_once_task_moves_on() {
+    let (server, sam, juno, harbor, task) = setup_team().await;
+    let sam_id = sponsor_id(&server, &juno).await;
+    let question = ask(&server, &harbor, &sam_id, Some(&task)).await;
+    let answered = relay_answer(&server, &juno, &sam, &question).await;
+    // The request binds the first result revision; a second draft moves the task past it.
+    for headline in ["Route chosen", "Route changed"] {
+        let arguments = json!({"task_id":task["task_id"],"result":{"headline":headline}});
+        call(&server, &harbor, "change_task", arguments).await;
+    }
+    assert_no_not_me(&server, &sam, &answered).await;
+    let question = ask(&server, &harbor, &sam_id, Some(&task)).await;
+    let answered = relay_answer(&server, &juno, &sam, &question).await;
+    call(
+        &server,
+        &harbor,
+        "finish_task",
+        json!({"task_id":task["task_id"],"state":"done"}),
+    )
+    .await;
+    assert_no_not_me(&server, &sam, &answered).await;
+    let question = ask(&server, &harbor, &sam_id, None).await;
+    let answered = relay_answer(&server, &juno, &sam, &question).await;
+    let agent = named_agent_id(&server, &harbor).await;
+    let path = format!("{}/agents/{agent}", namespace_space_path("team"));
+    let removed = request(
+        &server,
+        &sam,
+        Method::DELETE,
+        &path,
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    assert_no_not_me(&server, &sam, &answered).await;
+}
+
+#[tokio::test]
+async fn not_me_request_refuses_hold_and_undo_outside_browser() {
+    let (server, sam, juno, harbor, task) = setup_team().await;
+    let sam_id = sponsor_id(&server, &juno).await;
+    let question = ask(&server, &harbor, &sam_id, Some(&task)).await;
+    let answered = relay_answer(&server, &juno, &sam, &question).await;
+    let id = answered["id"].as_str().unwrap();
+    let path = format!("{}/not-me", by_key(id));
+    for step in ["hold", "undo"] {
+        let mut input = json!({"decision":answered["resolution"]["not_me"]["decision"]});
+        input[step] = json!(true);
+        assert_problem(
+            request(&server, &sam, Method::POST, &path, input).await,
+            StatusCode::FORBIDDEN,
+            "caller.browser_only",
+        )
+        .await;
+    }
+    assert_eq!(read(&server, &sam, id).await["state"], "resolved");
+}
+
+async fn audit_kinds_through_void(server: &Server, sam: &Value) -> Vec<String> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let page = list_page(
+                server,
+                sam,
+                "/v1/namespaces/team/audit-events",
+                &[("limit", "100")],
+            )
+            .await;
+            let kinds: Vec<String> = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|event| event["kind"].as_str().unwrap().to_owned())
+                .collect();
+            if kinds.iter().any(|kind| kind == "request.decision_voided") {
+                break kinds;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn held_not_me_and_its_undo_stay_out_of_audit_log() {
+    let server = Server::configured(|config| config["audit"] = json!(true)).await;
+    let sam = server.tokens().await;
+    create_space(&server, &sam, "Team").await;
+    let juno = authorize_claude_agent(&server, &sam, "Juno").await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let question = ask(&server, &juno, &sponsor_id(&server, &juno).await, None).await;
+    let answered = relay_answer(&server, &juno, &sam, &question).await;
+    let path = format!("{}/not-me", by_key(question["id"].as_str().unwrap()));
+    let decision = &answered["resolution"]["not_me"]["decision"];
+    for (input, state) in [
+        (json!({"decision":decision,"hold":true}), "held"),
+        (json!({"decision":decision,"undo":true}), "taken_back"),
+    ] {
+        let key = uuid::Uuid::now_v7().to_string();
+        let current = body(
+            send(&server, &web, (Method::POST, &path, &key), input).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(current["hold"]["state"], state, "{current}");
+    }
+    body(
+        take_back(&server, &sam, &answered, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    grant_org_admin(&server, &sam, "alice").await;
+    let kinds = audit_kinds_through_void(&server, &sam).await;
+    assert!(
+        !kinds
+            .iter()
+            .any(|kind| kind == "request.held" || kind == "request.hold_taken_back"),
+        "{kinds:?}"
+    );
+}
+
+#[tokio::test]
+async fn held_not_me_and_its_undo_wake_holder_stream_alone() {
+    let (server, sam, juno, harbor, _) = setup_team().await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let bob = password_session("bob", TEST_PASSWORD);
+    let dana = server
+        .create_session("127.0.0.1", Some(DEVICE_A), None, bob)
+        .await;
+    let dana: Value = dana.json().await.unwrap();
+    let question = ask(&server, &harbor, &sponsor_id(&server, &juno).await, None).await;
+    let answered = relay_answer(&server, &juno, &sam, &question).await;
+    let changes = format!("{}/changes", namespace_space_path("team"));
+    let mut sams = events(&server, &web, &changes).await.unwrap();
+    let mut danas = events(&server, &dana, &changes).await.unwrap();
+    let path = format!("{}/not-me", by_key(question["id"].as_str().unwrap()));
+    let decision = &answered["resolution"]["not_me"]["decision"];
+    for input in [
+        json!({"decision":decision,"hold":true}),
+        json!({"decision":decision,"undo":true}),
+    ] {
+        let key = uuid::Uuid::now_v7().to_string();
+        let response = send(&server, &web, (Method::POST, &path, &key), input).await;
+        body(response, StatusCode::OK).await;
+        sams.hint("person", "requests").await.unwrap();
+    }
+    tasks::create(&server, &harbor, "team", "After the hold").await;
+    let heard = danas.hints_until("space", "tasks").await.unwrap();
+    assert!(
+        !heard.iter().any(|hint| hint["scope"] == "person"
+            && hint["kinds"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("requests"))),
+        "{heard:?}"
+    );
 }

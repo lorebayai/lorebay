@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::request_hold::{PickDeadlines, effective_request_status};
+use super::request_hold::{PickDeadlines, effective_request_status, expired_holds};
 use crate::entity::space_task::{Column, Entity};
 use crate::entity::{space_person_request as request, space_request_hold as hold};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -192,10 +192,17 @@ fn last_end(
                         .or(hold::Column::State.eq("settled").and(
                             Expr::col((request::Entity, request::Column::ResolutionOptionId))
                                 .equals((hold::Entity, hold::Column::OptionId)),
-                        )),
+                        ))
+                        .and(hold::Column::Kind.eq("pick")),
                 ),
         )
         .and_where(end.clone().is_not_null())
+        // A due Not me has reopened the request, so it ended no wait.
+        .and_where(request::Column::Id.not_in_subquery(expired_holds(
+            now.to_utc(),
+            picks,
+            "not_me",
+        )))
         .order_by_expr(sort_time, Order::Desc)
         .order_by((request::Entity, request::Column::Id), Order::Desc)
         .limit(1)

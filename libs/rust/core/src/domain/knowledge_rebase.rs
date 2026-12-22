@@ -5,11 +5,12 @@ use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::KnowledgeError;
 use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
 use super::person_request_events::request_event_metadata;
+use super::request_decide::{HoldAction, settle_held_voids};
 use super::stored::stored_time;
 use super::time::now_millis;
+use super::{KnowledgeError, PersonRequestError};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request as request,
 };
@@ -17,6 +18,7 @@ use crate::events::{REQUEST_RESOLVED, REQUEST_STALE};
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeVersionRepository, PersonRequestRepository,
+    RequestHoldRepository,
 };
 use crate::{Caller, Write, WriteOperation};
 
@@ -99,15 +101,35 @@ pub(super) async fn stale_open_proposals(
     entry_id: Uuid,
     exclude: Option<(Uuid, Uuid)>,
 ) -> Result<(), KnowledgeError> {
-    let proposals = KnowledgeProposalRepository::builder()
+    let voided = RequestHoldRepository::builder()
         .connection(write.transaction())
-        .build();
-    let ids = proposals.pending_parent_ids_for_entry(entry_id).await?;
-    let parents = PersonRequestRepository::builder()
+        .build()
+        .held_void_parent_ids_for_entry(entry_id)
+        .await?;
+    let mut ids = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pending_parent_ids_for_entry(entry_id)
+        .await?;
+    ids.extend(&voided);
+    let mut parents = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .locked_ids(&ids)
         .await?;
+    // A counting Not me cannot reopen a proposal on a new or deleted version.
+    settle_held_voids(write, &mut parents, |row, _| {
+        if voided.contains(&row.id) {
+            HoldAction::TakeBack
+        } else {
+            HoldAction::Keep
+        }
+    })
+    .await
+    .map_err(settle_error)?;
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build();
     let children = proposals
         .pending_for_entry_locked(entry_id)
         .await?
@@ -138,6 +160,17 @@ pub(super) async fn stale_open_proposals(
         settle_stale_parent(write, caller, operation, parent, &history).await?;
     }
     Ok(())
+}
+
+/// A failed settle keeps its access, database and Knowledge errors in a Knowledge write.
+pub(super) fn settle_error(error: PersonRequestError) -> KnowledgeError {
+    match error {
+        PersonRequestError::Access(error) => error.into(),
+        PersonRequestError::Database(error) => error.into(),
+        PersonRequestError::Internal(error) => error.into(),
+        PersonRequestError::Knowledge(error) => error,
+        error => KnowledgeError::Internal(error.into()),
+    }
 }
 
 async fn settle_stale_parent(

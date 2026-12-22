@@ -97,12 +97,11 @@ pub async fn identical_questions_in(
             .filter(spr::Column::Id.is_in(chunk.iter().copied()))
             .all(c)
             .await?;
-        let pending = repo.pending_ids_at(chunk, now).await?;
+        let pending: HashMap<_, _> = repo.pending_ids_at(chunk, now).await?.into_iter().collect();
         rows.extend(
             found
                 .into_iter()
-                .filter(|row| pending.contains(&row.id))
-                .map(|row| (row.id, row)),
+                .filter_map(|mut row| as_pending(&mut row, &pending).then_some((row.id, row))),
         );
     }
     let mut identical = HashSet::new();
@@ -127,6 +126,16 @@ pub async fn identical_questions_in(
     Ok(identical)
 }
 
+/// Reads a row as it stands: pending, waiting on whom a due Not me may have put it back to.
+fn as_pending(row: &mut spr::Model, pending: &HashMap<Uuid, Option<Uuid>>) -> bool {
+    let Some(&waits_on) = pending.get(&row.id) else {
+        return false;
+    };
+    row.status = "pending".into();
+    row.waits_on = waits_on;
+    true
+}
+
 /// Reads the current request facts for each ID, filtered by tenant.
 pub async fn request_notifications_in(
     c: &impl ConnectionTrait,
@@ -149,9 +158,9 @@ pub async fn request_notifications_in(
             .filter(spr::Column::Id.is_in(chunk.iter().copied()))
             .all(c)
             .await?;
-        let pending = repo.pending_ids_at(chunk, now).await?;
-        for row in rows {
-            if pending.contains(&row.id) && row.waits_on == Some(person_id) {
+        let pending: HashMap<_, _> = repo.pending_ids_at(chunk, now).await?.into_iter().collect();
+        for mut row in rows {
+            if as_pending(&mut row, &pending) && row.waits_on == Some(person_id) {
                 open.push(row);
             } else {
                 out.insert(row.id, RequestNotificationRead::Closed);
@@ -336,8 +345,9 @@ async fn load_identical_counts(
             .await?;
         for batch in rows.chunks(READ_BATCH) {
             let ids: Vec<_> = batch.iter().map(|row| row.id).collect();
-            let pending = repo.pending_ids_at(&ids, now).await?;
-            for row in batch.iter().filter(|row| pending.contains(&row.id)) {
+            let pending: HashMap<_, _> =
+                repo.pending_ids_at(&ids, now).await?.into_iter().collect();
+            for row in batch.iter().filter(|row| pending.contains_key(&row.id)) {
                 *counts.entry(question_key(row)).or_insert(0) += 1;
             }
         }
@@ -391,7 +401,9 @@ fn build_open_facts(
     };
     Some(RequestNotificationFacts {
         space_id: row.space_id,
-        relayable: row.kind == "knowledge" && row.space_id.is_some(),
+        relayable: matches!(row.kind.as_str(), "knowledge" | "question" | "approval")
+            && row.host_kind.is_none()
+            && row.space_id.is_some(),
         asker_agent_id: row.requester_agent_id,
         asker_person_id: row.requested_by,
         kind: row.kind.clone(),

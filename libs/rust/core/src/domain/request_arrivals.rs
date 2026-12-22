@@ -26,6 +26,7 @@ use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
 };
 
+use super::agent_names::agent_names;
 use super::agent_waiting::{
     allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
 };
@@ -36,6 +37,7 @@ use super::request_arrivals_format::{
     format_goal_dropped, format_handoff, format_readable_request, format_unreadable_request,
 };
 use super::request_decide::live_database_now;
+use super::request_not_me::apply_due_void;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -355,6 +357,7 @@ struct LoadedLookups {
     assignments: HashMap<Uuid, space_request_assignment::Model>,
     proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
     relays: HashMap<Uuid, space_request_relay::Model>,
+    agents: HashMap<Uuid, String>,
     expired_picks: HashSet<Uuid>,
     pending_approvals: HashSet<Uuid>,
     projected_requests: HashMap<Uuid, PersonRequestListItem>,
@@ -584,28 +587,23 @@ async fn load_lookups(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let requests: HashMap<Uuid, space_person_request::Model> = PersonRequestRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&request_ids)
-        .await?
-        .into_iter()
-        .map(|row| (row.id, row))
-        .collect();
+    let mut requests: HashMap<Uuid, space_person_request::Model> =
+        PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .by_ids(&request_ids)
+            .await?
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect();
     let tasks = load_tasks(tx, rows, &requests).await?;
     let goals = load_goals(tx, rows, &tasks).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
-    let proposals = load_proposals_by_request(tx, rows, &requests).await?;
+    let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
+    let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
-    let expired_picks = RequestHoldRepository::builder()
-        .connection(tx)
-        .build()
-        .resolve(load_holds(tx, &request_ids).await?, context.now)
-        .await?
-        .into_iter()
-        .filter(|pick| pick.effective.expired_at().is_some())
-        .map(|pick| pick.hold.request_id)
-        .collect();
+    let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
+    let agents = agent_names(tx, &relay_spaces).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
     let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
     let names = load_people_names(
@@ -624,6 +622,7 @@ async fn load_lookups(
         assignments,
         proposals,
         relays,
+        agents,
         expired_picks,
         pending_approvals,
         projected_requests: HashMap::new(),
@@ -664,11 +663,14 @@ async fn load_missed_relays(
         .filter_map(|row| {
             let request = requests.get(&row.request_id?)?;
             let id = row.source_id?;
-            (request.kind == "knowledge"
-                && !proposals.get(&request.id).is_some_and(|list| {
+            // A Question or plain Approval decision is worded from its relay, voided or not.
+            let missed = match request.kind.as_str() {
+                "knowledge" => !proposals.get(&request.id).is_some_and(|list| {
                     list.iter().any(|proposal| proposal.decision_id == Some(id))
-                }))
-            .then_some(id)
+                }),
+                kind => matches!(kind, "question" | "approval"),
+            };
+            missed.then_some(id)
         })
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -703,6 +705,48 @@ async fn load_tasks(
         .into_iter()
         .map(|row| (row.id, row))
         .collect())
+}
+
+/// Returns the requests a due pick has answered, and reopens in memory those a due Not me has.
+async fn apply_due_holds(
+    tx: &DatabaseTransaction,
+    (requests, proposals): (
+        &mut HashMap<Uuid, space_person_request::Model>,
+        &mut HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    ),
+    now: DateTime<Utc>,
+) -> Result<HashSet<Uuid>, DbErr> {
+    let request_ids: Vec<_> = requests.keys().copied().collect();
+    let holds = load_holds(tx, &request_ids).await?;
+    let due = RequestHoldRepository::builder()
+        .connection(tx)
+        .build()
+        .resolve(holds, now)
+        .await?
+        .into_iter()
+        .filter(|pick| pick.effective.expired_at().is_some());
+    let mut picked = HashSet::new();
+    for pick in due {
+        if pick.hold.kind == "pick" {
+            picked.insert(pick.hold.request_id);
+        } else if let Some(row) = requests.get_mut(&pick.hold.request_id) {
+            apply_due_void(row, pick.hold.holder_person_id);
+            void_proposals(proposals, &pick.hold);
+        }
+    }
+    Ok(picked)
+}
+
+/// A voided Knowledge decision is worded from its relay, as after the job settles it.
+fn void_proposals(
+    proposals: &mut HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    hold: &space_request_hold::Model,
+) {
+    for proposal in proposals.get_mut(&hold.request_id).into_iter().flatten() {
+        if proposal.decision_id == hold.decision_id {
+            proposal.decision_id = None;
+        }
+    }
 }
 
 async fn load_holds(
@@ -1045,6 +1089,7 @@ fn assemble_items(
         assignments: &lookups.assignments,
         proposals: &lookups.proposals,
         relays: &lookups.relays,
+        agents: &lookups.agents,
         words_input: &context.words_input,
         audience: context.audience,
     };

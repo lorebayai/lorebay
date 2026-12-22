@@ -17,6 +17,7 @@ use super::key::{KeyKind, format_key};
 use super::person_request_list::person as named_person;
 use super::request_arrivals::ArrivalItem;
 use super::request_decide::{decision_channel, decision_outcome};
+use super::request_relays::relay_channel;
 use super::spaces::space_address;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
@@ -29,6 +30,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
     pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
+    pub agents: &'a HashMap<Uuid, String>,
     pub words_input: &'a ServerWordsInput,
     pub audience: RequestAudience,
 }
@@ -334,14 +336,15 @@ fn answer_words(
     let label = key.unwrap_or("The request");
     match request.kind.as_str() {
         "knowledge" => knowledge_answer_words(row, request, label, lookups),
-        "question" => {
+        "question" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
             let hhmm = decided_hhmm(request.decided_at, row.created_at);
-            let channel = decision_channel(request);
+            let channel = channel_words(request, lookups);
             let outcome = decision_outcome(request);
             format!("{label} answered by {decider} {channel} at {hhmm}: '{outcome}'")
-        }
-        "approval" => approval_answer_words(row, request, label, lookups),
+        }),
+        "approval" => voided_relay_words(row, request, label, lookups)
+            .unwrap_or_else(|| approval_answer_words(row, request, label, lookups)),
         "agent_join" => {
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
             let hhmm = decided_hhmm(request.decided_at, row.created_at);
@@ -428,7 +431,7 @@ fn approval_answer_words(
 ) -> String {
     let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
     let hhmm = decided_hhmm(request.decided_at, row.created_at);
-    let channel = decision_channel(request);
+    let channel = channel_words(request, lookups);
     if request.resolution_decision.as_deref() == Some("approve_request") {
         return format!("{label} approved by {decider} {channel} at {hhmm}");
     }
@@ -440,6 +443,43 @@ fn approval_answer_words(
         Some(reason) => format!("{label} declined by {decider} {channel} at {hhmm}: '{reason}'"),
         None => format!("{label} declined by {decider} {channel} at {hhmm}"),
     }
+}
+
+/// Words a decision voided before its delivery from the relay alone, without its outcome.
+fn voided_relay_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<String> {
+    let relay = row
+        .source_id
+        .filter(|id| request.decision_id != Some(*id))
+        .and_then(|id| lookups.relays.get(&id))?;
+    let verb = match relay.operation.as_str() {
+        "answer_request" => "answered",
+        "approve_request" => "approved",
+        _ => "declined",
+    };
+    let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
+    let channel = relayed_words(relay, lookups);
+    let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
+    Some(format!("{label} {verb} by {decider} {channel} at {hhmm}"))
+}
+
+fn channel_words(request: &space_person_request::Model, lookups: &ArrivalLookups<'_>) -> String {
+    request
+        .decision_id
+        .and_then(|id| lookups.relays.get(&id))
+        .map_or_else(
+            || decision_channel(request),
+            |relay| relayed_words(relay, lookups),
+        )
+}
+
+fn relayed_words(relay: &space_request_relay::Model, lookups: &ArrivalLookups<'_>) -> String {
+    let agent = lookups.agents.get(&relay.agent_id);
+    relay_channel(relay, agent.map_or("an agent", String::as_str))
 }
 
 fn request_web_address(

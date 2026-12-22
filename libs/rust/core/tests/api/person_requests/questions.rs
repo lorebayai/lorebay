@@ -905,7 +905,8 @@ async fn decision_refusals(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()
     let agent = answer(fixture, &fixture.agent, id, json!({"text":"wrong caller"}))
         .await
         .unwrap_err();
-    assert_eq!(agent.code(), "caller.person_only");
+    // An agent may decide only what waits on its own sponsor.
+    assert_eq!(agent.code(), "request.not_decider");
     let viewer = person(fixture, "viewer").await?;
     member(fixture, "viewer", SpaceRole::Viewer).await?;
     let error = answer(fixture, &viewer, id, json!({"text":"Viewer answer"}))
@@ -979,7 +980,7 @@ async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<(
                     &asked.request.details.id,
                     RequestDecline {
                         reason: reason.clone(),
-                        version: None,
+                        ..RequestDecline::default()
                     },
                 )
                 .await
@@ -1852,7 +1853,7 @@ pub(super) async fn backdate(fixture: &Fixture, id: &str) -> anyhow::Result<Date
     Ok(deadline)
 }
 
-async fn set_pick_deadline(
+pub(super) async fn set_pick_deadline(
     fixture: &Fixture,
     id: &str,
     deadline: DateTime<Utc>,

@@ -265,6 +265,16 @@ pub const REQUEST_DECISION_VOIDED: EventKind = EventKind {
     name: "request.decision_voided",
     version: 1,
 };
+/// The holder's Not me started counting down; it reaches no one else.
+pub const REQUEST_HELD: EventKind = EventKind {
+    name: "request.held",
+    version: 1,
+};
+/// The holder undid a counting Not me; it reaches no one else.
+pub const REQUEST_HOLD_TAKEN_BACK: EventKind = EventKind {
+    name: "request.hold_taken_back",
+    version: 1,
+};
 /// `SubmitPersonRequest`: a moment for its waiter, with immutable request routing facts.
 pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
@@ -443,6 +453,8 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_REMOVED,
     REQUEST_CREATED,
     REQUEST_DECISION_VOIDED,
+    REQUEST_HELD,
+    REQUEST_HOLD_TAKEN_BACK,
     REQUEST_PASSED_ON,
     REQUEST_REMINDER_DUE,
     REQUEST_RESOLVED,

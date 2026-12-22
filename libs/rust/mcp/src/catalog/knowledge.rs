@@ -218,6 +218,39 @@ pub(super) fn not_me_request() -> (ToolName, Tool) {
     ))
 }
 
+pub(super) fn answer_request() -> (ToolName, Tool) {
+    with_request_card(tool(
+        ToolName::AnswerRequest,
+        "Record your person's own answer to a Question in their name, with their exact words in quote, and the option those words choose. Never use your own judgment.",
+        json!({"request_id":request_id(), "option":{"type":"string"}, "text":{"type":"string"},
+            "quote":{"type":"string"}, "version":{"type":"integer","minimum":1}}),
+        &["request_id"],
+        false,
+    ))
+}
+
+pub(super) fn approve_request() -> (ToolName, Tool) {
+    with_request_card(tool(
+        ToolName::ApproveRequest,
+        "Record your person's own approval of an Approval request in their name, with their exact words in quote. Never use your own judgment.",
+        json!({"request_id":request_id(), "quote":{"type":"string"},
+            "version":{"type":"integer","minimum":1}}),
+        &["request_id"],
+        false,
+    ))
+}
+
+pub(super) fn decline_request() -> (ToolName, Tool) {
+    with_request_card(tool(
+        ToolName::DeclineRequest,
+        "Record your person's own decline of an Approval request in their name, with their exact words in quote. Never use your own judgment.",
+        json!({"request_id":request_id(), "reason":{"type":"string"}, "quote":{"type":"string"},
+            "version":{"type":"integer","minimum":1}}),
+        &["request_id"],
+        false,
+    ))
+}
+
 pub(super) fn approve_knowledge() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ApproveKnowledge,

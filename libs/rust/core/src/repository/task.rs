@@ -19,7 +19,9 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
-use super::request_hold::{PickDeadlines, RequestHoldRepository, effective_request_status};
+use super::request_hold::{
+    PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
+};
 use super::space::addressable_space;
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
@@ -987,6 +989,7 @@ fn waiting_lapse_pick(db_now: DateTime<Utc>) -> SelectStatement {
             request::Column::Id.in_subquery(super::request_hold::expired_holds(
                 db_now,
                 &PickDeadlines::default(),
+                "pick",
             )),
         )
         .to_owned()
@@ -1009,7 +1012,7 @@ fn waiting_order(
             Expr::expr(effective_request_status(snapshot.db_now, &snapshot.picks)).eq("pending"),
         )
         .and_where(request::Column::Blocking.eq(true))
-        .and_where(request::Column::WaitsOn.eq(reader))
+        .and_where(Expr::expr(effective_waits_on(snapshot.db_now, &snapshot.picks)).eq(reader))
         .take();
     let mine: Expr = CaseStatement::new()
         .case(Expr::exists(waiting), 1)

@@ -336,7 +336,7 @@ pub async fn list_knowledge_proposals(
                 let rows = KnowledgeProposalRepository::builder()
                     .connection(handle.transaction())
                     .build()
-                    .open_meta_in_space(access.space.id, batch_ref)
+                    .open_meta_in_space((access.space.id, batch_ref), now)
                     .await?;
                 let matched = filter_by_folder(rows, filters.folder.as_deref());
                 let summary = classify_rows(matched, reader_id, access.role, now);

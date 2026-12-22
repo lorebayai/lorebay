@@ -1,16 +1,18 @@
 use super::stored::stored_time;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 
 use super::request_decide::{
-    HoldAction, live_database_now, lock_request, lock_request_in_tenant, settle_or_take_back_hold,
+    HoldAction, live_database_now, lock_request_in_tenant, lock_request_with,
+    settle_or_take_back_hold,
 };
 use super::tenants::lock_live_job_tenant;
-use crate::entity::space_request_hold;
+use crate::entity::{space_person_request, space_request_hold};
 use crate::repository::{MemberRepository, PersonRequestRepository, RequestHoldRepository};
-use crate::{LibraryState, PersonRequestError, Write};
+use crate::{LibraryState, PersonRequestError, Write, WriteOperation};
 
 pub const SETTLE_HELD_DECISIONS_LEASE: LeaseKey = LeaseKey::new(13);
 const HOLD_SETTLE_STEP_BUDGET: Duration = Duration::from_secs(20);
@@ -70,7 +72,11 @@ async fn settle_next(
     write: &mut Write<'_>,
     hold: space_request_hold::Model,
 ) -> anyhow::Result<bool> {
-    write.begin_server_operation_as(crate::WriteOperation::AnswerRequest)?;
+    write.begin_server_operation_as(if hold.kind == "not_me" {
+        WriteOperation::NotMeRequest
+    } else {
+        WriteOperation::AnswerRequest
+    })?;
     if lock_live_job_tenant(write.transaction(), hold.tenant_id).await? {
         return settle_hold(write, hold).await;
     }
@@ -78,16 +84,20 @@ async fn settle_next(
     Ok(false)
 }
 
-async fn settle_hold(
+/// Locks a held decision's request, after its space and entry when settling writes them.
+async fn lock_held_request(
     write: &mut Write<'_>,
-    hold: space_request_hold::Model,
-) -> anyhow::Result<bool> {
-    if PersonRequestRepository::builder()
+    hold: &space_request_hold::Model,
+) -> anyhow::Result<Option<space_person_request::Model>> {
+    let request = hold.request_id.to_string();
+    let observed = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_id(&hold.request_id.to_string())
-        .await?
-        .is_some_and(|row| row.host_kind.is_some())
+        .by_id(&request)
+        .await?;
+    let voids_knowledge =
+        hold.kind == "not_me" && observed.as_ref().is_some_and(|row| row.kind == "knowledge");
+    if (voids_knowledge || observed.is_some_and(|row| row.host_kind.is_some()))
         && let Some(space_id) = hold.space_id
     {
         MemberRepository::builder()
@@ -96,26 +106,35 @@ async fn settle_hold(
             .share_space(&space_id.to_string())
             .await?;
     }
-    let locked = match hold.space_id {
-        Some(space_id) => {
-            lock_request(write, &space_id.to_string(), &hold.request_id.to_string()).await
-        }
-        None => {
-            lock_request_in_tenant(
-                write,
-                &hold.tenant_id.to_string(),
-                &hold.request_id.to_string(),
-            )
-            .await
-        }
+    let entries = if voids_knowledge {
+        RequestHoldRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .held_void_entries(&[hold.request_id])
+            .await?
+    } else {
+        BTreeSet::new()
     };
-    let mut row = match locked {
-        Ok(row) if row.status == "pending" => row,
-        Ok(_) | Err(PersonRequestError::NotFound) => {
-            write.finish_without_record();
-            return Ok(false);
-        }
-        Err(error) => return Err(error.into()),
+    let locked = match hold.space_id {
+        Some(space) => lock_request_with(write, &space.to_string(), &request, &entries).await,
+        None => lock_request_in_tenant(write, &hold.tenant_id.to_string(), &request).await,
+    };
+    match locked {
+        Ok(row) => Ok(Some(row)),
+        Err(PersonRequestError::NotFound) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn settle_hold(
+    write: &mut Write<'_>,
+    hold: space_request_hold::Model,
+) -> anyhow::Result<bool> {
+    let Some(mut row) = lock_held_request(write, &hold).await?.filter(|row| {
+        row.status == "pending" || (hold.kind == "not_me" && row.status == "resolved")
+    }) else {
+        write.finish_without_record();
+        return Ok(false);
     };
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     if let Some(space) = hold.space_id
@@ -134,7 +153,10 @@ async fn settle_hold(
         return Ok(false);
     };
     let settled = settle_or_take_back_hold(write, &mut row, now, HoldAction::Keep, current).await?;
-    super::task_leases::reconcile_request(write, &row).await?;
+    // A settled Not me has already put the task back to waiting at its deadline.
+    if hold.kind == "pick" {
+        super::task_leases::reconcile_request(write, &row).await?;
+    }
     if settled.state != "settled" {
         write.finish_without_record();
     }

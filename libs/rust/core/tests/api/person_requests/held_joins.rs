@@ -7,7 +7,7 @@ use lorebay_core::{
     KindOperation, LibraryState, NewSpace, PageOptions, PersonRequestError, PersonRequestStatus,
     PersonRequestTarget, Refusal, RefusalKind, RequestApproval, RequestDecline, RequestForm,
     RequestKinds, RouteAsk, SpaceRole, TaskState, WaitingRequestFilters, Write, admit_named_agent,
-    agent_join_code, approve_request_in_namespace, ask_approval, ask_request,
+    agent_join_code, approve_request_in_namespace, ask_approval, ask_request, create_space,
     create_space_as_owner, decide_agent_join_in, decline_request_in_namespace,
     list_waiting_requests, read_agent_admissions, read_agent_session_start_spaces,
     read_person_request_by_id, read_space, remove_agent, withdraw_host_request,
@@ -269,6 +269,7 @@ async fn pending_until_approved(fixture: &Fixture) -> anyhow::Result<()> {
 
     let refused = read_space(&state, &agent_caller, SPACE).await.unwrap_err();
     assert_eq!(refused.code(), "agent.join_waiting");
+    assert_other_agent_refused(&state, &fixture.agent, &r_id).await;
 
     let ApproveRequestOutcome::Done(approved) = state
         .run_write(async |write| {
@@ -286,6 +287,51 @@ async fn pending_until_approved(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(admissions.len(), 1);
     assert_eq!(admissions[0].state, "active");
     assert_eq!(read_space(&state, &agent_caller, SPACE).await?.slug, SPACE);
+    Ok(())
+}
+
+/// A request in no space is reached only by the agent that asked it.
+async fn assert_other_agent_refused(state: &LibraryState, agent: &Caller, request: &str) {
+    let input = RequestApproval {
+        quote: Some("Let it in.".into()),
+        ..RequestApproval::default()
+    };
+    let error = state
+        .run_write(async |write| approve_request_in_namespace(write, agent, request, input).await)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "person_request.not_found");
+}
+
+#[tokio::test]
+async fn held_join_keeps_asking_agent_off_its_own_request() {
+    with_postgres(async |fixture| asking_agent_refused(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| asking_agent_refused(fixture).await.unwrap()).await;
+}
+
+/// The agent is already in a space, so it reaches its request in no space.
+async fn asking_agent_refused(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let dock = NewSpace::new("Dock".to_owned(), None)?;
+    fixture
+        .state
+        .run_write(async |write| create_space(write, &fixture.person, dock).await)
+        .await?;
+    let host = web_host(fixture, "bob").await?;
+    let (state, _, _) = held_state(fixture, Uuid::parse_str(&host.person_id)?, false, None);
+    let known = fixture.agent.agent.clone().unwrap();
+    let identity = (known.id.as_str(), known.name.as_str(), true);
+    let (agent, pending) = join_held_agent(&state, &fixture.person, "dock", identity).await?;
+    let request = pending.request.unwrap();
+    let input = RequestApproval {
+        quote: Some("Let me in.".into()),
+        ..RequestApproval::default()
+    };
+    let error = state
+        .run_write(async |write| approve_request_in_namespace(write, &agent, &request, input).await)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.relay_not_allowed");
     Ok(())
 }
 

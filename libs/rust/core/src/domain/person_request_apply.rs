@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
@@ -18,7 +18,7 @@ use crate::events::{
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, PinLockRepository,
-    TaskRepository,
+    RequestHoldRepository, TaskRepository,
 };
 use crate::{CallTarget, Caller, TextSanitizer, Write, WriteOperation};
 
@@ -32,7 +32,8 @@ use super::person_request_events::request_event_metadata;
 use super::person_request_input::validate_proposal_hash;
 use super::person_requests::person_request_result;
 use super::pins::remove_entry_pins;
-use super::request_relays::{RelayAct, RelayContext, kept_from_relay};
+use super::request_decide::{HoldAction, settle_held_voids};
+use super::request_relays::{RelayAct, RelayContext, RelayTarget, kept_from_relay};
 use super::request_routing::lock_request_space;
 use super::space_access::{READ_ROLES, SpaceRole, check_space_membership, tenant_space};
 use super::spaces::SpaceIdentity;
@@ -204,7 +205,7 @@ pub async fn reject_person_request(
     )
     .await?;
     if let Some(relay) = &relay {
-        let recorded = (proposal_id, decision.0, RelayAct::Decline, None);
+        let recorded = (Some(proposal_id), decision.0, RelayAct::Decline, None, None);
         relay.record(write, caller, &parent, recorded).await?;
         removed.extend(relay.removed.iter().cloned());
     }
@@ -323,7 +324,7 @@ async fn finish_decision(
 }
 
 async fn decision_person_request(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     proposal_id: &str,
@@ -395,7 +396,7 @@ async fn decision_person_request(
 }
 
 pub(super) async fn lock_parent_child(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
@@ -415,7 +416,7 @@ pub(super) async fn lock_parent_child(
 }
 
 pub(super) async fn lock_proposal_rows(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
@@ -439,35 +440,30 @@ pub(super) async fn lock_proposal_rows(
     if space.role == SpaceRole::Viewer {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    let requests = PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let observed = requests
-        .read(&space.space.id.to_string(), item)
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
-    if let Some(task) = observed.from_task_id {
-        TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_by_id(&task.to_string())
-            .await?;
-    }
-    let child_observed = proposals
-        .by_id(child)
-        .await?
-        .filter(|child| child.request_id == observed.id)
-        .ok_or(PersonRequestError::NotFound)?;
-    let (parent, entry, duplicate) = lock_proposal_parent(
+    let (observed, child_observed) = observed_rows(write, space.space.id, item, child).await?;
+    let batches = lock_batch_tasks(write, operation, (&observed, &child_observed)).await?;
+    let (mut parents, mut entry, mut duplicate) = lock_proposal_parent(
         write,
         space.space.tenant_id,
         (&observed, &child_observed),
-        (operation, duplicate_id),
+        (operation, duplicate_id, batches),
     )
     .await?;
-    let child = proposals
-        .locked(parent.id, child)
+    let mut child = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked(observed.id, child)
         .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    settle_batches(
+        write,
+        &mut parents,
+        (&mut child, &mut entry, duplicate.as_mut()),
+    )
+    .await?;
+    let parent = parents
+        .into_iter()
+        .find(|parent| parent.id == observed.id)
         .ok_or(PersonRequestError::NotFound)?;
     Ok((
         LockedProposalChild {
@@ -479,6 +475,128 @@ pub(super) async fn lock_proposal_rows(
         },
         space,
     ))
+}
+
+/// The batch and its proposal, read before any lock names what to lock.
+async fn observed_rows(
+    write: &Write<'_>,
+    space: Uuid,
+    item: ItemRef<'_>,
+    child: &str,
+) -> Result<(person_request::Model, proposal::Model), PersonRequestError> {
+    let parent = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read(&space.to_string(), item)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let child = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(child)
+        .await?
+        .filter(|child| child.request_id == parent.id)
+        .ok_or(PersonRequestError::NotFound)?;
+    Ok((parent, child))
+}
+
+/// Locks the task of every batch this write may settle, before any entry, and names the other
+/// batches on the entry that a delete or a taken-back approval sweeps.
+async fn lock_batch_tasks(
+    write: &Write<'_>,
+    operation: WriteOperation,
+    (observed, child): (&person_request::Model, &proposal::Model),
+) -> Result<Vec<Uuid>, PersonRequestError> {
+    let tasks = TaskRepository::builder()
+        .connection(write.transaction())
+        .build();
+    if !sweeps_entry(operation, child) {
+        if let Some(task) = observed.from_task_id {
+            tasks.lock_by_id(&task.to_string()).await?;
+        }
+        return Ok(Vec::new());
+    }
+    let batches = entry_batches(write, child.knowledge_id).await?;
+    let mut task_ids: BTreeSet<_> = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&batches)
+        .await?
+        .into_iter()
+        .filter_map(|batch| batch.from_task_id)
+        .collect();
+    task_ids.extend(observed.from_task_id);
+    tasks
+        .lock_ids(&task_ids.into_iter().collect::<Vec<_>>())
+        .await?;
+    Ok(batches)
+}
+
+/// Whether the write stales the entry's other batches: a delete, or a taken-back approval.
+fn sweeps_entry(operation: WriteOperation, child: &proposal::Model) -> bool {
+    operation == WriteOperation::NotMeKnowledge
+        || (operation == WriteOperation::ApprovePersonRequest && child.action == "delete")
+}
+
+/// The batches a sweep of the entry may settle: with an open proposal on it, or a held Not me.
+async fn entry_batches(write: &Write<'_>, entry: Uuid) -> Result<Vec<Uuid>, PersonRequestError> {
+    let mut batches = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pending_parent_ids_for_entry(entry)
+        .await?;
+    batches.extend(
+        RequestHoldRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .held_void_parent_ids_for_entry(entry)
+            .await?,
+    );
+    Ok(batches)
+}
+
+/// Settles the batches' due Not me, then reads again what a settle writes: the proposal and, for a
+/// declined create, its entry.
+async fn settle_batches(
+    write: &mut Write<'_>,
+    batches: &mut [person_request::Model],
+    (child, entry, duplicate): (
+        &mut proposal::Model,
+        &mut entry::Model,
+        Option<&mut entry::Model>,
+    ),
+) -> Result<(), PersonRequestError> {
+    if !settle_held_voids(write, batches, |_, _| HoldAction::Keep).await? {
+        return Ok(());
+    }
+    *child = reload_proposal(write, child.id).await?;
+    *entry = reload_entry(write, entry.id).await?;
+    if let Some(row) = duplicate {
+        *row = reload_entry(write, row.id).await?;
+    }
+    Ok(())
+}
+
+async fn reload_proposal(
+    write: &Write<'_>,
+    id: Uuid,
+) -> Result<proposal::Model, PersonRequestError> {
+    KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&id.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)
+}
+
+async fn reload_entry(write: &Write<'_>, id: Uuid) -> Result<entry::Model, PersonRequestError> {
+    KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&[id])
+        .await?
+        .pop()
+        .ok_or(PersonRequestError::NotFound)
 }
 
 async fn lock_delete_proposal_pins(
@@ -909,78 +1027,88 @@ async fn lock_knowledge_entries(
     tenant_id: Uuid,
     entry_id: Uuid,
     duplicate_id: Option<Uuid>,
+    settled: &BTreeSet<Uuid>,
 ) -> Result<(entry::Model, Option<entry::Model>), PersonRequestError> {
     let knowledge = KnowledgeRepository::builder()
         .connection(transaction)
         .build();
-    let Some(dup_id) = duplicate_id.filter(|&id| id != entry_id) else {
-        let entry = knowledge
-            .lock_by_id(&entry_id.to_string())
-            .await?
-            .ok_or(PersonRequestError::NotFound)?;
-        let dup = duplicate_id.map(|_| entry.clone());
-        return Ok((entry, dup));
-    };
-    // Lock same-table knowledge rows in ascending UUID order so cross-duplicate rejections cannot deadlock.
-    let (entry, dup) = if dup_id < entry_id {
-        let dup = knowledge.lock_key_share_by_id(tenant_id, dup_id).await?;
-        let entry = knowledge
-            .lock_by_id(&entry_id.to_string())
-            .await?
-            .ok_or(PersonRequestError::NotFound)?;
-        (entry, dup)
-    } else {
-        let entry = knowledge
-            .lock_by_id(&entry_id.to_string())
-            .await?
-            .ok_or(PersonRequestError::NotFound)?;
-        let dup = knowledge.lock_key_share_by_id(tenant_id, dup_id).await?;
-        (entry, dup)
-    };
-    Ok((entry, dup))
+    let mut ids = settled.clone();
+    ids.insert(entry_id);
+    ids.extend(duplicate_id);
+    let mut locked = BTreeMap::new();
+    // One row at a time in ascending UUID order, so that writes cannot deadlock; a duplicate that
+    // no settle writes takes the weaker lock.
+    for id in ids {
+        let row = if Some(id) == duplicate_id && id != entry_id && !settled.contains(&id) {
+            knowledge.lock_key_share_by_id(tenant_id, id).await?
+        } else {
+            knowledge.lock_by_id(&id.to_string()).await?
+        };
+        locked.insert(id, row);
+    }
+    let entry = locked
+        .get(&entry_id)
+        .cloned()
+        .flatten()
+        .ok_or(PersonRequestError::NotFound)?;
+    let duplicate = duplicate_id.and_then(|id| locked.remove(&id).flatten());
+    Ok((entry, duplicate))
 }
 
+/// Locks the entries, then the observed batch and the entry's other `batches`.
 async fn lock_proposal_parent(
     write: &Write<'_>,
     tenant_id: Uuid,
     (observed, child_observed): (&person_request::Model, &proposal::Model),
-    (operation, duplicate_id): (WriteOperation, Option<Uuid>),
-) -> Result<(person_request::Model, entry::Model, Option<entry::Model>), PersonRequestError> {
-    let proposals = KnowledgeProposalRepository::builder()
+    (operation, duplicate_id, mut batches): (WriteOperation, Option<Uuid>, Vec<Uuid>),
+) -> Result<
+    (
+        Vec<person_request::Model>,
+        entry::Model,
+        Option<entry::Model>,
+    ),
+    PersonRequestError,
+> {
+    batches.push(observed.id);
+    let settled = RequestHoldRepository::builder()
         .connection(write.transaction())
-        .build();
-    let requests = PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build();
+        .build()
+        .held_void_entries(&batches)
+        .await?;
     let (entry, duplicate) = lock_knowledge_entries(
         write.transaction(),
         tenant_id,
         child_observed.knowledge_id,
         duplicate_id,
+        &settled,
     )
     .await?;
-    let mut ids = if (child_observed.action == "delete"
-        && operation == WriteOperation::ApprovePersonRequest)
-        || (child_observed.action == "create" && operation == WriteOperation::NotMeKnowledge)
+    // The entry lock now stops new proposals. A batch that joined since `batches` was read would
+    // be locked after the space row, so plan again with it.
+    if sweeps_entry(operation, child_observed)
+        && entry_batches(write, entry.id)
+            .await?
+            .iter()
+            .any(|batch| !batches.contains(batch))
     {
-        proposals.pending_parent_ids_for_entry(entry.id).await?
-    } else {
-        Vec::new()
-    };
-    ids.push(observed.id);
-    let parent = requests
-        .locked_ids(&ids)
-        .await?
-        .into_iter()
-        .find(|parent| parent.id == observed.id)
-        .ok_or(PersonRequestError::NotFound)?;
+        return Err(PersonRequestError::StalePlan);
+    }
+    let parents = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked_ids(&batches)
+        .await?;
     if matches!(
         operation,
         WriteOperation::ApprovePersonRequest | WriteOperation::NotMeKnowledge
     ) {
-        proposals.pending_for_entry_locked(entry.id).await?;
+        KnowledgeProposalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .pending_for_entry_locked(entry.id)
+            .await?;
     }
-    Ok((parent, entry, duplicate))
+    Ok((parents, entry, duplicate))
 }
 
 fn clean_rejection(
@@ -1079,10 +1207,11 @@ async fn persist_approval(
                 caller,
                 parent,
                 (
-                    proposal_id,
+                    Some(proposal_id),
                     decision.0,
                     RelayAct::Approve,
                     Some((entry.id, version.version)),
+                    None,
                 ),
             )
             .await?;
@@ -1115,7 +1244,7 @@ async fn decision_relay(
             write,
             caller,
             &locked.parent,
-            &locked.entry,
+            RelayTarget::Entry(&locked.entry),
             (
                 quote,
                 if operation == WriteOperation::ApprovePersonRequest {

@@ -14,14 +14,7 @@ use crate::tasks::helpers as tasks;
 const WORDS: &str = "Please approve this change exactly as proposed.";
 
 async fn setup_approval() -> (Server, Value, Value, Value, Value) {
-    let server = two_people().await;
-    let sam = server.tokens().await;
-    create_space(&server, &sam, "Team").await;
-    tasks::space_member(&server, &sam, Method::POST, "owner").await;
-    let dana = login(&server, "bob").await;
-    let harbor = authorize_for(&server, &dana, "Harbor").await;
-    let task = tasks::create(&server, &harbor, "team", "Improve guide").await;
-    let juno = authorize_claude_agent(&server, &sam, "Juno").await;
+    let (server, sam, juno, harbor, task) = setup_team().await;
     let guide = seed(&server, &sam, "Harbor guide").await;
     let pending = submit(
         &server,
@@ -895,4 +888,55 @@ async fn assert_removed_delete_relay_refused(server: &Server, sam: &Value, juno:
         "resolved"
     );
     assert_eq!(entry(server, sam, key).await["version"], 2);
+}
+
+async fn ask_approval(server: &Server, agent: &Value, to: &Value) -> Value {
+    call(
+        server,
+        agent,
+        "ask_approval",
+        json!({"space_id":server.space_id(),"to":to,"action":"Deploy"}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn approve_and_decline_request_record_relays_by_juno() {
+    let (server, sam, juno, harbor, _) = setup_team().await;
+    let spaces = call(&server, &juno, "list_spaces", json!({})).await;
+    let sam_id = &spaces["items"][0]["caller_person_id"];
+    let asked = ask_approval(&server, &harbor, sam_id).await;
+    let id = asked["id"].as_str().unwrap();
+    let path = format!("{}/approve", by_key(id));
+    body(
+        request(&server, &juno, Method::POST, &path, json!({"quote":WORDS})).await,
+        StatusCode::OK,
+    )
+    .await;
+    let current = read(&server, &sam, id).await;
+    assert_eq!(current["resolution"]["by"]["name"], "alice");
+    assert_eq!(current["resolution"]["outcome"], "Approved");
+    assert_eq!(current["resolution"]["channel"], "relayed by Juno (Claude)");
+    assert!(current["resolution"]["relay"]["attribution"].is_null());
+    let own = ask_approval(&server, &juno, sam_id).await;
+    call(
+        &server,
+        &juno,
+        "decline_request",
+        json!({"request_id":own["id"],"reason":"Not yet","quote":WORDS}),
+    )
+    .await;
+    let current = read(&server, &sam, own["id"].as_str().unwrap()).await;
+    assert_eq!(current["resolution"]["outcome"], "Not yet");
+    assert_eq!(
+        current["resolution"]["channel"],
+        "in chat, relayed by Juno (Claude)"
+    );
+    assert_eq!(
+        current["resolution"]["relay"]["attribution"],
+        format!(
+            "relayed by Juno, which raised {}",
+            own["key"].as_str().unwrap()
+        )
+    );
 }

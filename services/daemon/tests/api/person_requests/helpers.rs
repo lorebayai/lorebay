@@ -2,11 +2,29 @@ use crate::helpers::done_result;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
+use super::knowledge_proposals::authorize_claude_agent;
 use crate::knowledge::helpers::change as change_knowledge;
+use crate::tasks::helpers as tasks;
 
-use crate::helpers::{Server, create_space, list_page, namespace_space_path, request, request_key};
+use crate::helpers::{
+    Server, authorize_for, create_space, list_page, login, namespace_space_path, request,
+    request_key, two_people,
+};
 
 pub const BODY_LIMIT: usize = 12 * 50_000 + 12 * (200 + 200 + 120 + 200 + 200) + 6 + 1024;
+
+/// Sam and Juno, and Dana's agent Harbor holding a task in their space.
+pub async fn setup_team() -> (Server, Value, Value, Value, Value) {
+    let server = two_people().await;
+    let sam = server.tokens().await;
+    create_space(&server, &sam, "Team").await;
+    tasks::space_member(&server, &sam, Method::POST, "owner").await;
+    let juno = authorize_claude_agent(&server, &sam, "Juno").await;
+    let dana = login(&server, "bob").await;
+    let harbor = authorize_for(&server, &dana, "Harbor").await;
+    let task = tasks::create(&server, &harbor, "team", "Improve guide").await;
+    (server, sam, juno, harbor, task)
+}
 
 pub fn knowledge_path() -> String {
     format!("{}/knowledge", namespace_space_path("team"))

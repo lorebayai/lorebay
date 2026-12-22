@@ -1104,4 +1104,10 @@ impl ArchiveRequests {
     clippy::unwrap_used,
     reason = "integration assertions require successful public outcomes"
 )]
+mod held_not_me;
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration assertions require successful public outcomes"
+)]
 mod relays;

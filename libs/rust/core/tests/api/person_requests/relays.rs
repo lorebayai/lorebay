@@ -5,10 +5,10 @@ use lorebay_core::{
     ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeTarget,
     KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead, NotMeRequestInput,
     PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestRejection,
-    PersonRequestSource, PersonRequestTarget, Position, RelaySignIn, RelayVendor, SpaceRole,
-    VersionedKnowledgeTarget, add_pin, delete_knowledge_entry, not_me_knowledge, not_me_request,
-    read_events, read_not_me_states, read_person_request, reject_person_request,
-    submit_person_request, withdraw_person_request,
+    PersonRequestSource, PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer,
+    SpaceRole, VersionedKnowledgeTarget, add_pin, answer_request, answer_request_in_namespace,
+    delete_knowledge_entry, not_me_knowledge, not_me_request, read_events, read_not_me_states,
+    read_person_request, reject_person_request, submit_person_request, withdraw_person_request,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -17,6 +17,7 @@ use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TestCallerResolver, wait_for_database_lock_waiters,
     wait_for_events, with_postgres, with_sqlite,
 };
+use super::questions;
 
 const WORDS: &str = "Please decline this change.";
 
@@ -108,6 +109,8 @@ pub(super) async fn void(
                 NotMeRequestInput {
                     decision: decision.to_string(),
                     quote: None,
+                    hold: None,
+                    undo: None,
                 },
             )
             .await
@@ -115,6 +118,48 @@ pub(super) async fn void(
         .await
         .unwrap()
         .request
+}
+
+#[tokio::test]
+async fn request_decision_refuses_unnamed_agent_before_looking_up_request() {
+    with_sqlite(async |fixture, _| unnamed_agent_refused(fixture).await).await;
+    with_postgres(unnamed_agent_refused).await;
+}
+
+async fn unnamed_agent_refused(fixture: &Fixture) {
+    fixture.space().await;
+    let body = json!({"question":"Which way?"});
+    let asked = questions::question(fixture, &fixture.agent, &fixture.person, body)
+        .await
+        .unwrap();
+    let real = asked.request.details.id.clone();
+    let unnamed = Caller {
+        agent: None,
+        agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..fixture.person.clone()
+    };
+    for id in [real, Uuid::now_v7().to_string()] {
+        let input = RequestAnswer {
+            text: Some("East".into()),
+            quote: Some(WORDS.into()),
+            ..RequestAnswer::default()
+        };
+        let answered = fixture
+            .state
+            .run_write(async |write| answer_request_in_namespace(write, &unnamed, &id, input).await)
+            .await
+            .unwrap_err();
+        assert_eq!(answered.code(), "agent.not_named");
+        let input = serde_json::from_value(json!({"decision":Uuid::now_v7()})).unwrap();
+        let voided = fixture
+            .state
+            .run_write(async |write| {
+                not_me_request(write, &unnamed, PersonRequestTarget::Id(&id), input).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(voided.code(), "agent.not_named");
+    }
 }
 
 #[tokio::test]
@@ -239,6 +284,8 @@ async fn assert_own_decline_refused(
                 NotMeRequestInput {
                     decision: own_decision.to_string(),
                     quote: None,
+                    hold: None,
+                    undo: None,
                 },
             )
             .await
@@ -366,10 +413,7 @@ async fn assert_withdrawn(fixture: &Fixture, state: &LibraryState, agent: &Calle
                 write,
                 &fixture.person,
                 PersonRequestTarget::Id(&request.details.id),
-                NotMeRequestInput {
-                    decision: decision.to_string(),
-                    quote: None,
-                },
+                serde_json::from_value(json!({ "decision": decision.to_string() })).unwrap(),
             )
             .await
         })
@@ -1022,4 +1066,61 @@ async fn take_back_restored_entry_after_later_edit(fixture: &Fixture) {
     assert_eq!(proposal.action, lorebay_core::PersonRequestAction::Delete);
     assert_eq!(proposal.base_version, Some(3));
     assert_eq!(proposal.outdated, Some(true));
+}
+
+#[tokio::test]
+async fn relayed_answer_beats_sams_held_pick() {
+    with_sqlite(async |fixture, _| beats_pick(fixture).await).await;
+    with_postgres(beats_pick).await;
+}
+
+async fn beats_pick(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let asked = questions::hold_question(fixture, &web).await.unwrap();
+    let id = asked.request.details.id.clone();
+    let words = serde_json::to_value(&asked.request).unwrap();
+    let pick = json!({"option":words["words"]["options"][1]["id"],"hold":true});
+    questions::answer(fixture, &web, &id, pick).await.unwrap();
+    let input = RequestAnswer {
+        text: Some("East".into()),
+        quote: Some("Go East.".into()),
+        ..RequestAnswer::default()
+    };
+    state
+        .run_write(async |write| answer_request(write, &agent, SPACE, &id, input).await)
+        .await
+        .unwrap();
+    assert_pick_beaten(&state, &web, &id).await;
+    let is_resolved = |event: &Event| event.kind == "request.resolved";
+    let events = wait_for_events(&fixture.database, 1, is_resolved)
+        .await
+        .unwrap();
+    let resolved = events.iter().find(|event| is_resolved(event));
+    let person = Uuid::parse_str(web.person_id()).unwrap();
+    assert!(resolved.unwrap().recipients.contains(&person));
+    let input = json!({"decision":decision(fixture, &id).await});
+    let input = serde_json::from_value(input).unwrap();
+    state
+        .run_write(async |write| {
+            not_me_request(write, &web, PersonRequestTarget::Id(&id), input).await
+        })
+        .await
+        .unwrap();
+    assert_pick_beaten(&state, &web, &id).await;
+}
+
+async fn assert_pick_beaten(state: &LibraryState, person: &Caller, id: &str) {
+    let request = read_person_request(state, person, SPACE, id).await.unwrap();
+    let hold = request.details.hold.unwrap();
+    assert_eq!(
+        (hold.kind.as_str(), hold.state.as_str()),
+        ("pick", "beaten")
+    );
+    let beaten = hold.beaten_by.unwrap();
+    assert_eq!(beaten.by.id, person.person_id());
+    assert_eq!(beaten.channel, "in chat, relayed by research (Juno)");
 }

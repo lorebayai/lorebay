@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::agent_members::AgentMembershipError;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::request_routing::{departing_requests, lock_held_void_entries};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
@@ -497,30 +498,23 @@ async fn take_back_departure_holds(
     requests: &mut Vec<space_person_request::Model>,
 ) -> Result<(), AgentMembershipError> {
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
-    let ids: Vec<_> = requests
-        .iter()
-        .filter(|row| matches!(row.kind.as_str(), "question" | "approval"))
-        .map(|row| row.id)
-        .collect();
+    let ids: Vec<_> = requests.iter().map(|row| row.id).collect();
     let mut holds = RequestHoldRepository::builder()
         .connection(write.transaction())
         .build()
         .active_for_requests(&ids)
         .await?;
     // Settling a due hold runs that request's decision and host effects.
-    for (request, hold) in requests
-        .iter_mut()
-        .filter_map(|row| holds.remove(&row.id).map(|hold| (row, hold)))
-    {
-        super::request_decide::settle_or_take_back_hold(
-            write,
-            request,
-            now,
-            super::request_decide::HoldAction::TakeBack,
-            hold,
-        )
-        .await
-        .map_err(anyhow::Error::from)?;
+    for (request, hold) in super::request_decide::holds_by_deadline(requests, &mut holds) {
+        // A decided batch that a due Not me reopens is withdrawn with the rest.
+        let action = if request.status == "resolved" && request.kind == "knowledge" {
+            super::request_decide::HoldAction::Keep
+        } else {
+            super::request_decide::HoldAction::TakeBack
+        };
+        super::request_decide::settle_or_take_back_hold(write, request, now, action, hold)
+            .await
+            .map_err(anyhow::Error::from)?;
     }
     requests.retain(|row| row.status == "pending");
     Ok(())
@@ -1125,6 +1119,7 @@ impl SpaceDeparture {
             .chain(&self.rows.host_joins)
             .map(|row| row.id)
             .collect();
+        lock_held_void_entries(tx, &requests).await?;
         PersonRequestRepository::builder()
             .connection(tx)
             .build()
@@ -1141,7 +1136,12 @@ impl SpaceDeparture {
     pub async fn preview(&self, write: &Write<'_>) -> anyhow::Result<ArchivePreview> {
         let now = write.pick_now().await?;
         let counts = self.rows.counts();
-        let mut requests = self.rows.requests.len() as u64;
+        let mut requests = self
+            .rows
+            .requests
+            .iter()
+            .filter(|row| row.status == "pending")
+            .count() as u64;
         let picks: BTreeMap<_, _> = RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
@@ -1156,7 +1156,12 @@ impl SpaceDeparture {
                     .await?
                     .is_some()
             {
-                requests -= 1;
+                // A due pick has answered its request; a due Not me has reopened it.
+                match (pick.hold.kind.as_str(), row.status.as_str()) {
+                    ("pick", "pending") => requests -= 1,
+                    ("not_me", "resolved") => requests += 1,
+                    _ => {}
+                }
             }
         }
         Ok(ArchivePreview {
@@ -1173,18 +1178,28 @@ impl SpaceDeparture {
         caller: &Caller,
         now: DateTime<Utc>,
     ) -> anyhow::Result<AgentDeparture> {
-        for row in &mut self.rows.requests {
-            if let Some(hold) = self.holds.remove(&row.id) {
-                super::request_decide::settle_or_take_back_hold(
-                    write,
-                    row,
-                    now,
-                    super::request_decide::HoldAction::TakeBack,
-                    hold,
-                )
-                .await?;
-                super::task_leases::reconcile_request(write, row).await?;
-            }
+        // Every hold ends before a task reconciles, which would settle a sibling still read here.
+        let mut held = Vec::new();
+        for (row, hold) in
+            super::request_decide::holds_by_deadline(&mut self.rows.requests, &mut self.holds)
+        {
+            super::request_decide::settle_or_take_back_hold(
+                write,
+                row,
+                now,
+                super::request_decide::HoldAction::TakeBack,
+                hold,
+            )
+            .await?;
+            held.push(row.id);
+        }
+        for row in self
+            .rows
+            .requests
+            .iter()
+            .filter(|row| held.contains(&row.id))
+        {
+            super::task_leases::reconcile_request(write, row).await?;
         }
         self.rows.requests.retain(|row| row.status == "pending");
         let input = AgentDepartureInput {
@@ -1310,6 +1325,7 @@ impl DepartureRows {
             )
             .await?
             .into_iter()
+            .map(|(id, _)| id)
             .collect::<BTreeSet<_>>();
         self.requests.retain(|row| pending.contains(&row.id));
         Ok(self.counts())
@@ -1388,19 +1404,19 @@ async fn locked_departure_rows(
         .await?;
     let mut after_tasks = departure_rows(transaction, tenant, input).await?;
     after_tasks.retain_locked(&locked);
+    let ids: Vec<_> = after_tasks
+        .requests
+        .iter()
+        .chain(&after_tasks.host_joins)
+        .map(|row| row.id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    lock_held_void_entries(transaction, &ids).await?;
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
-        .locked_ids(
-            &after_tasks
-                .requests
-                .iter()
-                .chain(&after_tasks.host_joins)
-                .map(|row| row.id)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>(),
-        )
+        .locked_ids(&ids)
         .await?;
     let mut rows = departure_rows(transaction, tenant, input).await?;
     rows.retain_locked(&locked);
@@ -1758,11 +1774,7 @@ async fn lock_sponsor_work(
 ) -> anyhow::Result<()> {
     let scope = DepartureSpaces::Selected(spaces);
     let (tasks, _) = departure_tasks(transaction, (scope, agents), in_scope).await?;
-    let waiting = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .pending_waiting_on(spaces, person)
-        .await?;
+    let (waiting, _) = departing_requests(transaction, spaces, person).await?;
     let task_ids = tasks
         .iter()
         .map(|row| row.id)
@@ -1778,18 +1790,18 @@ async fn lock_sponsor_work(
         .await?;
     let requests =
         departure_requests(transaction, &tasks, member_ids, (scope, agents), in_scope).await?;
+    let ids: Vec<_> = requests
+        .iter()
+        .chain(&waiting)
+        .map(|row| row.id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    lock_held_void_entries(transaction, &ids).await?;
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
-        .locked_ids(
-            &requests
-                .iter()
-                .chain(&waiting)
-                .map(|row| row.id)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>(),
-        )
+        .locked_ids(&ids)
         .await?;
     Ok(())
 }

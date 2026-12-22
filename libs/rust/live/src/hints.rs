@@ -6,13 +6,14 @@ use std::time::Duration;
 use anyhow::Result;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
-    Applied, ChangeConsumer, Event, EventScopes, HandlerVersion, Hint, LiveBus, LogHandler,
-    RESYNC_KIND, Scope, Start,
+    Applied, ChangeConsumer, Event, EventScopes, HOLDER_ACCOUNT_ID, HandlerVersion, Hint, LiveBus,
+    LogHandler, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, RESYNC_KIND, Scope, Start,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
 use lorebay_types::Parts;
 use sea_orm::DatabaseTransaction;
+use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -194,6 +195,17 @@ fn targets(event: &Event) -> Vec<Scope> {
             .into_iter()
             .collect();
     };
+    // A held decision is its holder's alone: no shared page changes until it settles.
+    if [REQUEST_HELD.name, REQUEST_HOLD_TAKEN_BACK.name].contains(&event.kind.as_str()) {
+        return event
+            .metadata
+            .get(HOLDER_ACCOUNT_ID)
+            .and_then(Value::as_str)
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .map(|account_id| Scope::Account { account_id })
+            .into_iter()
+            .collect();
+    }
     let mut scopes = Vec::new();
     if let Some(space_id) = event.refs.space_id {
         scopes.push(Scope::Space {

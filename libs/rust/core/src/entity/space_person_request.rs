@@ -21,6 +21,7 @@ pub struct Model {
     pub requester_agent_id: Option<Uuid>,
     pub reverses_decision: Option<Uuid>,
     pub from_task_id: Option<Uuid>,
+    pub from_task_deleted: bool,
     #[sea_orm(unique)]
     pub open_task_id: Option<Uuid>,
     pub waits_on: Option<Uuid>,

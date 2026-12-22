@@ -9,6 +9,9 @@ use crate::StorageTotals;
 
 /// Metadata key naming a tenant's creating account, or null for accountless creation.
 pub const CREATOR_ACCOUNT_ID: &str = "creator_account_id";
+/// Metadata key of `request.held` and `request.hold_taken_back`: the holder's account, whose live
+/// stream alone hears of them; null where no account is linked.
+pub const HOLDER_ACCOUNT_ID: &str = "holder_account_id";
 /// Metadata key of a `file.version_deleted` event: `true` when Core authorized the actor as the space's Owner in that write.
 pub const OWNER_AUTHORIZED: &str = "owner_authorized";
 /// A request's personal asker, or null for an agent's request.

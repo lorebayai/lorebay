@@ -19,7 +19,7 @@ use super::request_ask::invalid;
 use super::request_not_me::{
     check_reopened_waiter, not_me_space, reopen_parent, reopened_proposal,
 };
-use super::request_relays::{RelayAct, relay_gate, relay_words};
+use super::request_relays::{RelayAct, RelayTarget, relay_gate, relay_words};
 use super::space_access::{READ_ROLES, check_space};
 use super::stored::{require_stored_id, stored_time};
 use super::time::now_millis;
@@ -112,7 +112,7 @@ pub async fn not_me_knowledge(
         write,
         caller,
         &context.locked.parent,
-        &context.locked.entry,
+        RelayTarget::Entry(&context.locked.entry),
         (input.quote.is_some(), RelayAct::TakeBack),
     )
     .await?;
@@ -125,7 +125,7 @@ pub async fn not_me_knowledge(
         write,
         caller,
         &context.locked.parent,
-        &context.locked.entry,
+        RelayTarget::Entry(&context.locked.entry),
         (sign_in, input.quote, RelayAct::TakeBack),
     )
     .await?;
@@ -186,7 +186,7 @@ pub async fn read_knowledge_taken_back(
 }
 
 async fn take_back_context(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     target: &KnowledgeTarget,
@@ -669,7 +669,7 @@ async fn observed_approval(
 }
 
 async fn lock_approval_target(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     relay: relay::Model,
 ) -> Result<(LockedProposalChild, relay::Model), PersonRequestError> {
@@ -679,7 +679,10 @@ async fn lock_approval_target(
         &relay.space_id.to_string(),
         ItemRef::Id(&relay.request_id.to_string()),
         (
-            &relay.proposal_id.to_string(),
+            &relay
+                .proposal_id
+                .ok_or(PersonRequestError::NotFound)?
+                .to_string(),
             WriteOperation::NotMeKnowledge,
             None,
         ),

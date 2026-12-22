@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals};
+use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, settle_error};
 use lorebay_types::SortKey;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
@@ -9,10 +9,13 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::{
-    SpaceWriteLock, append_version, check_version, display_name_or_derived, knowledge_write_entry,
-    latest, locked_target, named_entry, next_version,
+    BatchTasks, SpaceWriteLock, append_version, check_version, display_name_or_derived,
+    knowledge_write_space_with_lock, latest, lock_swept_entry, locked_entry, locked_target,
+    named_entry, next_version,
 };
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::request_decide::{HoldAction, settle_held_voids};
+use super::request_routing::holder_may_wait;
 use super::space_access::{READ_ROLES, SpaceRole, check_space};
 use super::stored::stored_time;
 use super::time::now_millis;
@@ -20,7 +23,7 @@ use crate::entity::{space_knowledge, space_knowledge_proposal};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeRuleRow, KnowledgeVersionRepository,
-    PersonRequestRepository, TaskRepository,
+    MemberRepository, PersonRequestRepository, RequestHoldRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeTarget,
@@ -144,7 +147,7 @@ pub async fn rule_knowledge(
         SpaceWriteLock::Share
     };
     let (space, role, entry) =
-        knowledge_write_entry(write, caller, space, &target.target, lock).await?;
+        lock_rule_target(write, caller, space, (&target.target, rule, lock)).await?;
     if role == SpaceRole::Contributor {
         let changes =
             KnowledgeChanges::new(None, super::DisplayNameChange::Keep, None, None, Some(rule))?;
@@ -184,6 +187,22 @@ pub async fn rule_knowledge(
     let version = latest(write.transaction(), &entry).await?;
     let entry = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
     Ok(KnowledgeWriteOutcome::Direct(change(entry, before, after)))
+}
+
+async fn lock_rule_target(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    (target, rule, lock): (&KnowledgeTarget, bool, SpaceWriteLock),
+) -> Result<(String, SpaceRole, space_knowledge::Model), KnowledgeError> {
+    knowledge_write_space_with_lock(write, caller, space, lock, async |transaction, id, role| {
+        // Only a direct Rule turn-on reaches the pending batches.
+        if !rule || role == SpaceRole::Contributor {
+            return locked_entry(transaction, id, target).await;
+        }
+        lock_swept_entry(transaction, id, target, BatchTasks::Held).await
+    })
+    .await
 }
 
 /// Rebuilds a completed Rule write from the entry and usage currently visible to its caller.
@@ -370,11 +389,18 @@ async fn pass_pending_rule_parents(
     tenant: &str,
     entry: &space_knowledge::Model,
 ) -> Result<(), KnowledgeError> {
-    let ids = KnowledgeProposalRepository::builder()
+    let mut ids = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
         .pending_parent_ids_for_entry(entry.id)
         .await?;
+    ids.extend(
+        RequestHoldRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .held_void_parent_ids_for_entry(entry.id)
+            .await?,
+    );
     if ids.is_empty() {
         return Ok(());
     }
@@ -395,6 +421,20 @@ async fn pass_pending_rule_parents(
         .share_ids(&task_ids)
         .await?;
     let mut parents = requests.locked_ids(&ids).await?;
+    let roster = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_space(tenant, &entry.space_id.to_string())
+        .await?;
+    settle_held_voids(write, &mut parents, |row, hold| {
+        if holder_may_wait(row, &roster, hold, true) {
+            HoldAction::Keep
+        } else {
+            HoldAction::TakeBack
+        }
+    })
+    .await
+    .map_err(settle_error)?;
     let mut targets: Vec<_> = parents.iter_mut().collect();
     super::request_routing::pass_rule_requests(write, tenant, entry.space_id, &mut targets).await?;
     Ok(())

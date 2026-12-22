@@ -1,8 +1,10 @@
 use lorebay_core::{
-    CallTarget, Caller, KnowledgeChanges, LibraryState, PersonRequestRevision, PersonRequestSource,
-    PersonRequestTarget, SpaceIdentity, SubmittedPersonRequest, TargetKind, WriteOperation,
-    list_knowledge, list_person_requests, read_knowledge_entry, read_knowledge_entry_by_id,
-    read_person_request_after_withdrawal, read_person_request_by_id,
+    ApproveRequestOutcome, CallTarget, Caller, DecidedRequest, KnowledgeChanges, LibraryState,
+    PersonRequestRevision, PersonRequestSource, PersonRequestTarget, RequestAnswer,
+    RequestApproval, RequestDecline, SpaceIdentity, SubmittedPersonRequest, TargetKind, Write,
+    WriteOperation, answer_request_in_namespace, approve_request_in_namespace,
+    decline_request_in_namespace, list_knowledge, list_person_requests, read_knowledge_entry,
+    read_knowledge_entry_by_id, read_person_request_after_withdrawal, read_person_request_by_id,
     read_person_request_by_proposal_id, read_task_by_id, revise_person_request_by_id,
     submit_person_request_with_space, withdraw_person_request,
 };
@@ -344,6 +346,8 @@ pub(super) async fn not_me(
     let input = lorebay_core::NotMeRequestInput {
         decision: arguments.string("decision")?,
         quote: arguments.optional_string("quote"),
+        hold: None,
+        undo: None,
     };
     let call = arguments.write_call(
         caller,
@@ -362,12 +366,85 @@ pub(super) async fn not_me(
         Ok::<_, ToolError>((result, recorded(id)))
     })
     .await?;
+    decided(state, caller, written).await
+}
+
+/// Records the person's decision on a Question or Approval through their agent.
+pub(super) async fn decide_request(
+    state: &LibraryState,
+    caller: &Caller,
+    name: ToolName,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let request_id = arguments.id("request_id")?;
+    let operation = match name {
+        ToolName::AnswerRequest => WriteOperation::AnswerRequest,
+        ToolName::ApproveRequest => WriteOperation::ApproveRequest,
+        _ => WriteOperation::DeclineRequest,
+    };
+    let call = arguments.write_call(
+        caller,
+        operation,
+        CallTarget::Object(TargetKind::Request, &request_id),
+    );
+    let written = write_once(state, call, async |write| {
+        let result = relay_decision(write, caller, (&request_id, name), arguments).await?;
+        let id = record_id(&result.request.details.id)?;
+        Ok::<_, ToolError>((result, recorded(id)))
+    })
+    .await?;
+    decided(state, caller, written).await
+}
+
+async fn relay_decision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (request, name): (&str, ToolName),
+    arguments: &Arguments,
+) -> Result<DecidedRequest, ToolError> {
+    let version = arguments.optional_i64("version");
+    let quote = arguments.optional_string("quote");
+    Ok(match name {
+        ToolName::AnswerRequest => {
+            let input = RequestAnswer {
+                option: arguments.optional_string("option"),
+                text: arguments.optional_string("text"),
+                version,
+                quote,
+                ..RequestAnswer::default()
+            };
+            answer_request_in_namespace(write, caller, request, input).await?
+        }
+        ToolName::ApproveRequest => {
+            let input = RequestApproval { version, quote };
+            match approve_request_in_namespace(write, caller, request, input).await? {
+                ApproveRequestOutcome::Done(result) => *result,
+                // Only an agent's join waits on a step-up, and no agent decides one.
+                ApproveRequestOutcome::Waiting(_) => return Err(ToolError::internal()),
+            }
+        }
+        _ => {
+            let input = RequestDecline {
+                reason: arguments.optional_string("reason"),
+                version,
+                quote,
+            };
+            decline_request_in_namespace(write, caller, request, input).await?
+        }
+    })
+}
+
+async fn decided(
+    state: &LibraryState,
+    caller: &Caller,
+    written: Written<DecidedRequest>,
+) -> Result<CallToolResult, ToolError> {
     let result = match written {
         Written::First(result) => result,
         Written::Repeated(outcome) => {
             let (request, _) =
                 read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
-            lorebay_core::DecidedRequest {
+            DecidedRequest {
                 request,
                 removed: Vec::new(),
             }
@@ -396,18 +473,25 @@ pub(super) async fn approve(
         WriteOperation::ApprovePersonRequest,
         CallTarget::Space(&space),
     );
-    let written = write_once(state, call, async |write| {
-        let lorebay_core::ApprovePersonRequestOutcome::Done { request, removed } =
-            lorebay_core::approve_person_request(write, caller, &space, &proposal, input).await?
-        else {
-            return Err(ToolError::internal());
-        };
-        let result = lorebay_core::PersonRequestWrite {
-            request: *request,
-            removed,
-        };
-        Ok::<_, ToolError>((result, recorded(record_id(&proposal)?)))
-    })
+    let written = lorebay_core::run_retrying_write(
+        || {
+            let (space, proposal, input) = (&space, &proposal, input.clone());
+            write_once(state, call.clone(), async move |write| {
+                let lorebay_core::ApprovePersonRequestOutcome::Done { request, removed } =
+                    lorebay_core::approve_person_request(write, caller, space, proposal, input)
+                        .await?
+                else {
+                    return Err(ToolError::internal());
+                };
+                let result = lorebay_core::PersonRequestWrite {
+                    request: *request,
+                    removed,
+                };
+                Ok::<_, ToolError>((result, recorded(record_id(proposal)?)))
+            })
+        },
+        ToolError::is_stale_plan,
+    )
     .await?;
     let result = match written {
         Written::First(result) => result,
@@ -447,15 +531,22 @@ pub(super) async fn take_back(
         WriteOperation::NotMeKnowledge,
         CallTarget::Space(&space),
     );
-    let written = write_once(state, call, async |write| {
-        let target = lorebay_core::KnowledgeTarget::from_reference(entry.clone())?;
-        let result = lorebay_core::not_me_knowledge(write, caller, &space, target, input).await?;
-        let mut outcome = recorded(record_id(&result.entry.id)?);
-        outcome
-            .result_ids
-            .push(record_id(&result.request.details.id)?);
-        Ok::<_, ToolError>((result, outcome))
-    })
+    let written = lorebay_core::run_retrying_write(
+        || {
+            let (space, entry, input) = (&space, entry.clone(), input.clone());
+            write_once(state, call.clone(), async move |write| {
+                let target = lorebay_core::KnowledgeTarget::from_reference(entry)?;
+                let result =
+                    lorebay_core::not_me_knowledge(write, caller, space, target, input).await?;
+                let mut outcome = recorded(record_id(&result.entry.id)?);
+                outcome
+                    .result_ids
+                    .push(record_id(&result.request.details.id)?);
+                Ok::<_, ToolError>((result, outcome))
+            })
+        },
+        ToolError::is_stale_plan,
+    )
     .await?;
     let result = match written {
         Written::First(result) => result,

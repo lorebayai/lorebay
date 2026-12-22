@@ -346,6 +346,15 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
             ..
         }
     ));
+    let quoted = RequestApproval {
+        quote: Some("Yes.".into()),
+        ..RequestApproval::default()
+    };
+    let kept = state
+        .run_write(async |write| approve_request(write, &fixture.agent, SPACE, id, quoted).await)
+        .await
+        .unwrap_err();
+    assert_eq!(kept.code(), "request.relay_not_allowed");
     assert_eq!(counts.check.load(Ordering::SeqCst), 0);
     let ApproveRequestOutcome::Done(first) = state
         .run_write(async |write| {
@@ -394,6 +403,7 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
                 RequestDecline {
                     reason: Some("No".into()),
                     version: None,
+                    quote: None,
                 },
             )
             .await
@@ -509,6 +519,7 @@ async fn decides_task_linked_at_result_v2(
                 &opened.request.details.id,
                 RequestApproval {
                     version: Some(advertised),
+                    quote: None,
                 },
             )
             .await

@@ -19,6 +19,7 @@ use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
     PersonRequestListItem, RequestProjectionMode, project_requests, project_requests_at,
 };
+use super::request_decide::{HoldAction, settle_held_voids};
 use super::request_routing::{lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::spaces::{SpaceIdentity, space_identity};
@@ -34,7 +35,7 @@ use crate::events::{KNOWLEDGE_PROPOSED, REQUEST_CREATED};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
     AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
-    PersonRequestRepository, SpaceRepository, TaskRepository,
+    PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer, Write,
@@ -535,13 +536,14 @@ fn clean_proposal(
 }
 
 async fn prepare_batches(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     task_id: Option<Uuid>,
     contents: Vec<PersonRequestContent>,
 ) -> Result<Vec<PreparedBatch>, PersonRequestError> {
-    let entries = lock_targets(write.transaction(), space, &contents).await?;
+    let settled = held_void_entries(write, caller, task_id).await?;
+    let entries = lock_targets(write.transaction(), space, &contents, &settled).await?;
     let parents = submission_parents(write, caller, space, task_id, contents.len()).await?;
     let mut contents = contents.into_iter();
     let mut batches = Vec::new();
@@ -624,26 +626,54 @@ async fn project_submissions(
     .into_iter()
     .zip(rows)
     .zip(selected)
-    .map(|((details, row), proposal_ids)| SubmittedPersonRequest {
-        say: None,
-        person_request: PersonRequest {
-            details: Box::new(details),
-            from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
-            from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
-            decided_by: row
-                .decided_by
-                .and_then(|id| names.get(&id.to_string()).cloned()),
-            decided_at: row.decided_at.map(wire_time),
-        },
-        removed: Vec::new(),
-        proposal_ids,
-        task_title: task.map(|task| task.title.clone()),
+    .map(|((details, row), proposal_ids)| {
+        let decider = row
+            .decided_by
+            .and_then(|id| names.get(&id.to_string()).cloned());
+        let (decided_by, decided_at) = decided(row, &details, decider);
+        SubmittedPersonRequest {
+            say: None,
+            person_request: PersonRequest {
+                details: Box::new(details),
+                from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
+                from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
+                decided_by,
+                decided_at,
+            },
+            removed: Vec::new(),
+            proposal_ids,
+            task_title: task.map(|task| task.title.clone()),
+        }
     })
     .collect())
 }
 
-async fn submission_parents(
+/// The entries a due Not me on the task's open batch writes when this submission settles it.
+async fn held_void_entries(
     write: &Write<'_>,
+    caller: &Caller,
+    task_id: Option<Uuid>,
+) -> Result<BTreeSet<Uuid>, PersonRequestError> {
+    let Some(task) = task_id.filter(|_| caller.is_agent()) else {
+        return Ok(BTreeSet::new());
+    };
+    let Some(open) = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .open_task(task)
+        .await?
+    else {
+        return Ok(BTreeSet::new());
+    };
+    Ok(RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .held_void_entries(&[open.id])
+        .await?)
+}
+
+async fn submission_parents(
+    write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     task_id: Option<Uuid>,
@@ -659,13 +689,9 @@ async fn submission_parents(
     } else {
         None
     };
-    let existing = if let Some(parent) = existing {
-        requests
-            .locked(space, ItemRef::Id(&parent.id.to_string()))
-            .await?
-            .filter(|parent| parent.status == "pending")
-    } else {
-        None
+    let existing = match existing {
+        Some(parent) => open_batch(write, space, parent.id).await?,
+        None => None,
     };
     let mut parents = Vec::new();
     if let Some(parent) = existing {
@@ -690,6 +716,21 @@ async fn submission_parents(
         }
     }
     Ok(parents)
+}
+
+/// Locks the task's batch and settles its due Not me, which leaves it pending to take proposals.
+async fn open_batch(
+    write: &mut Write<'_>,
+    space: &str,
+    id: Uuid,
+) -> Result<Option<person_request::Model>, PersonRequestError> {
+    let mut parent = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked(space, ItemRef::Id(&id.to_string()))
+        .await?;
+    settle_held_voids(write, parent.as_mut_slice(), |_, _| HoldAction::Keep).await?;
+    Ok(parent.filter(|parent| parent.status == "pending"))
 }
 
 async fn prepare_batch(
@@ -802,16 +843,7 @@ pub(super) async fn project_request_result(
     } else {
         None
     };
-    let decided_at = details
-        .resolution
-        .as_ref()
-        .map(|resolution| resolution.resolved_at.0.timestamp_millis())
-        .or_else(|| row.decided_at.map(wire_time));
-    let decided_by = details
-        .resolution
-        .as_ref()
-        .map(|resolution| resolution.by.name.clone())
-        .or(decided_by);
+    let (decided_by, decided_at) = decided(row, &details, decided_by);
     Ok(PersonRequest {
         details,
         from_task_id: task
@@ -821,6 +853,23 @@ pub(super) async fn project_request_result(
         decided_by,
         decided_at,
     })
+}
+
+/// A request's decider and decision time. A due Not me reads as open before its row says so, so
+/// the row's decision then no longer stands.
+pub(super) fn decided(
+    row: &person_request::Model,
+    details: &PersonRequestListItem,
+    decider: Option<String>,
+) -> (Option<String>, Option<i64>) {
+    if let Some(resolution) = &details.resolution {
+        let at = resolution.resolved_at.0.timestamp_millis();
+        return (Some(resolution.by.name.clone()), Some(at));
+    }
+    if details.status == PersonRequestStatus::Pending {
+        return (None, None);
+    }
+    (decider, row.decided_at.map(wire_time))
 }
 
 async fn submission_space(
@@ -892,6 +941,7 @@ pub(super) fn new_parent(
         resolution_decision: None,
         resolution_option_id: None,
         resolution_text: None,
+        from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
         host_kind: None,
@@ -909,6 +959,7 @@ async fn lock_targets(
     transaction: &DatabaseTransaction,
     space: &str,
     contents: &[PersonRequestContent],
+    settled: &BTreeSet<Uuid>,
 ) -> Result<Vec<entry::Model>, PersonRequestError> {
     let targets: Vec<_> = contents
         .iter()
@@ -918,14 +969,17 @@ async fn lock_targets(
             PersonRequestContent::Create { .. } => None,
         })
         .collect();
-    if targets.is_empty() {
+    if targets.is_empty() && settled.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(KnowledgeRepository::builder()
+    let mut entries = KnowledgeRepository::builder()
         .connection(transaction)
         .build()
-        .lock_targets(space, &targets)
-        .await?)
+        .lock_targets(space, &targets, settled)
+        .await?;
+    // A declined create's entry is only locked here: it has no version to propose against.
+    entries.retain(|entry| entry.latest_version.is_some());
+    Ok(entries)
 }
 
 fn proposal_basis(
