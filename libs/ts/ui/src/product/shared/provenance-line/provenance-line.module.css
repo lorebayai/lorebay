@@ -177,12 +177,8 @@
   display: block;
   block-size: 100%;
   background: var(--color-primary);
-  transform-origin: left;
+  transform-origin: calc(50% - 50% * var(--inline-direction-sign));
   animation: drain var(--duration-provenance-undo) var(--easing-linear) forwards;
-}
-
-.timer > span:dir(rtl) {
-  transform-origin: right;
 }
 
 @keyframes drain {

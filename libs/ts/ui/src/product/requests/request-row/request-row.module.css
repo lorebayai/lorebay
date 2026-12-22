@@ -319,7 +319,7 @@
   display: block;
   block-size: 100%;
   background: var(--color-primary);
-  transform-origin: left;
+  transform-origin: calc(50% - 50% * var(--inline-direction-sign));
   animation: drain var(--request-row-undo-duration-size) var(--easing-linear)
     forwards;
 }
@@ -332,10 +332,6 @@
 :global([data-ending-style]) .timer > span {
   visibility: hidden;
   animation: none;
-}
-
-.timer:dir(rtl) > span {
-  transform-origin: right;
 }
 
 @keyframes drain {

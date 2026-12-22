@@ -32,9 +32,8 @@
   height: var(--object-ref-chevron-size);
   max-width: none;
 }
-
-.chevronIcon:dir(rtl) {
-  transform: scaleX(-1);
+.chevronIcon {
+  scale: var(--inline-direction-sign) 1;
 }
 
 .inactive {

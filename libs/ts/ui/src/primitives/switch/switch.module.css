@@ -1,7 +1,10 @@
 .switch {
-  --thumb-travel: calc(var(--switch-width) - var(--switch-height));
+  --thumb-travel: calc(
+    (var(--switch-width) - var(--switch-height)) * var(--inline-direction-sign)
+  );
   --thumb-stretch: calc(
-    var(--switch-thumb-pressed-width) - var(--switch-thumb-size)
+    (var(--switch-thumb-pressed-width) - var(--switch-thumb-size)) *
+      var(--inline-direction-sign)
   );
 
   position: relative;
@@ -56,13 +59,6 @@
 
 .thumb[data-disabled] {
   background: var(--color-on-surface-muted);
-}
-
-.switch:dir(rtl) {
-  --thumb-travel: calc(var(--switch-height) - var(--switch-width));
-  --thumb-stretch: calc(
-    var(--switch-thumb-size) - var(--switch-thumb-pressed-width)
-  );
 }
 
 .switch:active:not([data-disabled], [data-readonly]) .thumb {

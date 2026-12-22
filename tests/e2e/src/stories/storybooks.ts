@@ -1,3 +1,4 @@
+import { expect, test as base, type Page } from "@playwright/test";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -106,4 +107,87 @@ export async function serveStorybooks(): Promise<{
         });
       }),
   };
+}
+
+export const test = base.extend<object, { origin: string }>({
+  origin: [
+    async ({}, use) => {
+      const server = await serveStorybooks();
+      await use(server.origin);
+      await server.close();
+    },
+    { scope: "worker" },
+  ],
+});
+
+export type Storybook = {
+  __STORYBOOK_PREVIEW__?: {
+    currentRender?: {
+      phase?: string;
+      story?: {
+        storyGlobals: { viewport?: { value?: string }; direction?: string };
+      };
+    };
+  };
+};
+
+export async function openStory(
+  page: Page,
+  origin: string,
+  story: Story,
+  theme: "light" | "dark",
+  errors: string[],
+  direction?: "rtl",
+) {
+  await page.emulateMedia({ colorScheme: theme });
+  const query = new URLSearchParams({
+    id: story.id,
+    viewMode: "story",
+    globals: `theme:${theme}${direction ? ";direction:rtl" : ""}`,
+  });
+  await page.goto(`${origin}/${story.book}/iframe.html?${query.toString()}`);
+  await page.waitForFunction(() => {
+    const preview = (window as Storybook).__STORYBOOK_PREVIEW__;
+    const classes = document.body.classList;
+    return (
+      preview?.currentRender?.phase === "finished" ||
+      classes.contains("sb-show-errordisplay") ||
+      classes.contains("sb-show-nopreview")
+    );
+  });
+  await expect(
+    page.locator("body"),
+    `story rendered${errors.length ? `: ${errors.join("; ")}` : ""}`,
+  ).toHaveClass(/sb-show-main/);
+  await settle(page);
+}
+
+export async function settle(page: Page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const frame = () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      );
+    const deadline = performance.now() + 5000;
+    let quiet = 0;
+    while (quiet < 2 && performance.now() < deadline) {
+      const running = document.getAnimations().filter((animation) => {
+        const timing = animation.effect?.getComputedTiming();
+        return (
+          animation.playState === "running" &&
+          timing?.iterations !== Infinity &&
+          Number.isFinite(timing?.endTime)
+        );
+      });
+      quiet = running.length ? 0 : quiet + 1;
+      await Promise.race([
+        Promise.all(
+          running.map((animation) => animation.finished.catch(() => undefined)),
+        ),
+        new Promise((done) => setTimeout(done, 250)),
+      ]);
+      await frame();
+    }
+  });
 }

@@ -136,12 +136,8 @@
   display: block;
   block-size: 100%;
   background: var(--color-primary);
-  transform-origin: left;
+  transform-origin: calc(50% - 50% * var(--inline-direction-sign));
   animation: drain var(--not-me-undo-duration) var(--easing-linear) forwards;
-}
-
-.track:dir(rtl) > span {
-  transform-origin: right;
 }
 
 .track > [data-preview] {

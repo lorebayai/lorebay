@@ -146,15 +146,7 @@
 
 .root[data-variant="phone"][data-overflow] {
   mask-image: linear-gradient(
-    to left,
-    transparent,
-    var(--color-on-surface) var(--space-control-sm)
-  );
-}
-
-.root[data-variant="phone"][data-overflow]:dir(rtl) {
-  mask-image: linear-gradient(
-    to right,
+    calc(-90deg * var(--inline-direction-sign)),
     transparent,
     var(--color-on-surface) var(--space-control-sm)
   );

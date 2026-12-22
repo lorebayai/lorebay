@@ -71,9 +71,8 @@
   min-block-size: var(--space-target-touch);
   min-inline-size: var(--space-control-lg);
 }
-
-.stripArrow:dir(rtl) > svg {
-  scale: -1 1;
+.stripArrow > svg {
+  scale: var(--inline-direction-sign) 1;
 }
 
 .chapters {
@@ -94,8 +93,8 @@
 }
 
 .chapters[data-scrolls] {
-  --strip-edge-left: 0px;
-  --strip-edge-right: 0px;
+  --strip-edge-start: 0px;
+  --strip-edge-end: 0px;
   --strip-columns: 1;
 
   display: grid;
@@ -131,22 +130,18 @@
 
 .chapters[data-scrolls]:is([data-fade-start], [data-fade-end]) {
   mask-image: linear-gradient(
-    to right,
+    calc(90deg * var(--inline-direction-sign)),
     transparent,
-    var(--color-on-surface) var(--strip-edge-left),
-    var(--color-on-surface) calc(100% - var(--strip-edge-right)),
+    var(--color-on-surface) var(--strip-edge-start),
+    var(--color-on-surface) calc(100% - var(--strip-edge-end)),
     transparent
   );
 }
-
-.chapters[data-fade-start]:dir(ltr),
-.chapters[data-fade-end]:dir(rtl) {
-  --strip-edge-left: var(--space-md);
+.chapters[data-fade-start] {
+  --strip-edge-start: var(--space-md);
 }
-
-.chapters[data-fade-end]:dir(ltr),
-.chapters[data-fade-start]:dir(rtl) {
-  --strip-edge-right: var(--space-md);
+.chapters[data-fade-end] {
+  --strip-edge-end: var(--space-md);
 }
 
 .chapters button {

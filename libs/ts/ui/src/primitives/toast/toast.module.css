@@ -274,13 +274,9 @@
   inset: auto 0 0;
   height: var(--space-3xs);
   background: color-mix(in oklab, var(--toast-text-color) 55%, transparent);
-  transform-origin: left;
+  transform-origin: calc(50% - 50% * var(--inline-direction-sign));
   pointer-events: none;
   animation: countdown var(--toast-progress-duration) var(--easing-linear) both;
-}
-
-.progress:dir(rtl) {
-  transform-origin: right;
 }
 
 .region:focus-within .progress,

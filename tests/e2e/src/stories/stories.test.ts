@@ -1,34 +1,14 @@
 import AxeBuilder from "@axe-core/playwright";
+import { expect, type Browser, type Page } from "@playwright/test";
+
 import {
-  expect,
-  test as base,
-  type Browser,
-  type Page,
-} from "@playwright/test";
-
-import { listStories, serveStorybooks, type Story } from "./storybooks";
-
-const test = base.extend<object, { origin: string }>({
-  origin: [
-    async ({}, use) => {
-      const server = await serveStorybooks();
-      await use(server.origin);
-      await server.close();
-    },
-    { scope: "worker" },
-  ],
-});
-
-type Storybook = {
-  __STORYBOOK_PREVIEW__?: {
-    currentRender?: {
-      phase?: string;
-      story?: {
-        storyGlobals: { viewport?: { value?: string }; direction?: string };
-      };
-    };
-  };
-};
+  listStories,
+  openStory,
+  settle,
+  test,
+  type Story,
+  type Storybook,
+} from "./storybooks";
 
 const themes = ["light", "dark"] as const;
 const phoneFrame = { viewport: { width: 375, height: 812 }, hasTouch: true };
@@ -161,65 +141,4 @@ async function scanStill(page: Page) {
     if (!changed || attempt === 3) return violations;
     await settle(page);
   }
-}
-
-async function openStory(
-  page: Page,
-  origin: string,
-  story: Story,
-  theme: (typeof themes)[number],
-  errors: string[],
-  direction?: "rtl",
-) {
-  await page.emulateMedia({ colorScheme: theme });
-  const query = new URLSearchParams({
-    id: story.id,
-    viewMode: "story",
-    globals: `theme:${theme}${direction ? ";direction:rtl" : ""}`,
-  });
-  await page.goto(`${origin}/${story.book}/iframe.html?${query.toString()}`);
-  await page.waitForFunction(() => {
-    const preview = (window as Storybook).__STORYBOOK_PREVIEW__;
-    const classes = document.body.classList;
-    return (
-      preview?.currentRender?.phase === "finished" ||
-      classes.contains("sb-show-errordisplay") ||
-      classes.contains("sb-show-nopreview")
-    );
-  });
-  await expect(
-    page.locator("body"),
-    `story rendered${errors.length ? `: ${errors.join("; ")}` : ""}`,
-  ).toHaveClass(/sb-show-main/);
-  await settle(page);
-}
-
-async function settle(page: Page) {
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-    const frame = () =>
-      new Promise((done) =>
-        requestAnimationFrame(() => requestAnimationFrame(done)),
-      );
-    const deadline = performance.now() + 5000;
-    let quiet = 0;
-    while (quiet < 2 && performance.now() < deadline) {
-      const running = document.getAnimations().filter((animation) => {
-        const timing = animation.effect?.getComputedTiming();
-        return (
-          animation.playState === "running" &&
-          timing?.iterations !== Infinity &&
-          Number.isFinite(timing?.endTime)
-        );
-      });
-      quiet = running.length ? 0 : quiet + 1;
-      await Promise.race([
-        Promise.all(
-          running.map((animation) => animation.finished.catch(() => undefined)),
-        ),
-        new Promise((done) => setTimeout(done, 250)),
-      ]);
-      await frame();
-    }
-  });
 }

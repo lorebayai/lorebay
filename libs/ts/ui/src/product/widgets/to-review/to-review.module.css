@@ -108,19 +108,20 @@
   max-inline-size: calc(100% + var(--to-review-meta-width));
   margin-inline-start: calc(-1 * var(--to-review-meta-width));
   clip-path: inset(
-    calc(-1 * var(--space-xs)) calc(-1 * var(--space-xs))
-      calc(-1 * var(--space-xs)) var(--to-review-meta-width)
+    calc(-1 * var(--space-xs))
+      calc(
+        calc(-1 * var(--space-xs)) * (1 + var(--inline-direction-sign)) / 2 +
+          var(--to-review-meta-width) * (1 - var(--inline-direction-sign)) / 2
+      )
+      calc(-1 * var(--space-xs))
+      calc(
+        var(--to-review-meta-width) * (1 + var(--inline-direction-sign)) / 2 +
+          calc(-1 * var(--space-xs)) * (1 - var(--inline-direction-sign)) / 2
+      )
   );
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
   overflow-wrap: anywhere;
-}
-
-.meta:dir(rtl) {
-  clip-path: inset(
-    calc(-1 * var(--space-xs)) var(--to-review-meta-width)
-      calc(-1 * var(--space-xs)) calc(-1 * var(--space-xs))
-  );
 }
 
 .meta > span {

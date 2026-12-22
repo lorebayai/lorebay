@@ -13,6 +13,7 @@ const easing = /(?<![\w-])(?:cubic-bezier|ease(?:-in|-out|-in-out)?|linear)\b/;
 export default {
   ignoreFiles: ["src/styles/tokens.css"],
   rules: {
+    "selector-pseudo-class-disallowed-list": ["dir"],
     "color-no-hex": true,
     "color-named": "never",
     "function-disallowed-list": [

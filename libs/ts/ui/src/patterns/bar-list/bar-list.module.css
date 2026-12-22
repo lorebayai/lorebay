@@ -155,14 +155,20 @@
   align-items: baseline;
   margin: 0;
   margin-inline-start: calc(-1 * var(--bar-list-words-size));
-  clip-path: inset(-8px -8px -8px var(--bar-list-words-size));
+  clip-path: inset(
+    -8px
+      calc(
+        -8px * (1 + var(--inline-direction-sign)) / 2 +
+          var(--bar-list-words-size) * (1 - var(--inline-direction-sign)) / 2
+      ) -8px
+      calc(
+        var(--bar-list-words-size) * (1 + var(--inline-direction-sign)) / 2 +
+          -8px * (1 - var(--inline-direction-sign)) / 2
+      )
+  );
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
   overflow-wrap: anywhere;
-}
-
-.parts:dir(rtl) {
-  clip-path: inset(-8px var(--bar-list-words-size) -8px -8px);
 }
 
 .parts > span {
@@ -228,7 +234,7 @@
 }
 
 .tint {
-  --tint-edge-offset: var(--space-border);
+  --tint-edge-offset: calc(var(--space-border) * var(--inline-direction-sign));
 
   position: absolute;
   inset-block: 0;
@@ -239,10 +245,6 @@
     inset var(--tint-edge-offset) 0 var(--color-outline-strong),
     inset 0 var(--space-border) var(--color-outline-strong),
     inset 0 calc(-1 * var(--space-border)) var(--color-outline-strong);
-}
-
-.tint:dir(rtl) {
-  --tint-edge-offset: calc(-1 * var(--space-border));
 }
 
 @media (pointer: coarse) {

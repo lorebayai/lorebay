@@ -208,7 +208,7 @@
 
 .tableScroll:is([data-fade-start], [data-fade-end]) {
   mask-image: linear-gradient(
-    to right,
+    calc(90deg * var(--inline-direction-sign)),
     transparent,
     var(--color-on-surface) var(--fade-start),
     var(--color-on-surface) calc(100% - var(--fade-end)),
@@ -222,16 +222,6 @@
 
 .tableScroll[data-fade-end] {
   --fade-end: var(--space-xl);
-}
-
-[dir="rtl"] .tableScroll:is([data-fade-start], [data-fade-end]) {
-  mask-image: linear-gradient(
-    to left,
-    transparent,
-    var(--color-on-surface) var(--fade-start),
-    var(--color-on-surface) calc(100% - var(--fade-end)),
-    transparent
-  );
 }
 
 .table {

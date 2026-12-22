@@ -2,8 +2,8 @@
   min-inline-size: 0;
 
   --tabs-inline-padding: var(--tabs-underline-padding);
-  --tabs-edge-left: 0px;
-  --tabs-edge-right: 0px;
+  --tabs-edge-start: 0px;
+  --tabs-edge-end: 0px;
   --tabs-slide-duration: var(--duration-base);
   --tabs-color-duration: var(--duration-fast);
   --tabs-press-duration: var(--duration-button-press);
@@ -27,22 +27,18 @@
 
 .viewport:is([data-fade-start], [data-fade-end]) {
   mask-image: linear-gradient(
-    to right,
+    calc(90deg * var(--inline-direction-sign)),
     transparent,
-    var(--color-on-surface) var(--tabs-edge-left),
-    var(--color-on-surface) calc(100% - var(--tabs-edge-right)),
+    var(--color-on-surface) var(--tabs-edge-start),
+    var(--color-on-surface) calc(100% - var(--tabs-edge-end)),
     transparent
   );
 }
-
-.viewport[data-fade-start]:dir(ltr),
-.viewport[data-fade-end]:dir(rtl) {
-  --tabs-edge-left: var(--space-md);
+.viewport[data-fade-start] {
+  --tabs-edge-start: var(--space-md);
 }
-
-.viewport[data-fade-end]:dir(ltr),
-.viewport[data-fade-start]:dir(rtl) {
-  --tabs-edge-right: var(--space-md);
+.viewport[data-fade-end] {
+  --tabs-edge-end: var(--space-md);
 }
 
 .list {

@@ -54,12 +54,7 @@
   block-size: max(var(--bar-height), var(--space-3xs));
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   background: var(--bar-color);
-  transform: translateX(-50%);
-}
-
-.bar:dir(rtl),
-.value:dir(rtl) {
-  transform: translateX(50%);
+  transform: translateX(calc(-50% * var(--inline-direction-sign)));
 }
 
 .column[data-soft] .bar {
@@ -93,7 +88,7 @@
   font: var(--type-mono-sm);
   line-height: 1;
   white-space: nowrap;
-  transform: translateX(-50%);
+  transform: translateX(calc(-50% * var(--inline-direction-sign)));
 }
 
 .column[data-zero] .value {
@@ -163,13 +158,8 @@
 }
 
 .axis > [data-end] {
-  text-align: right;
-  direction: rtl;
-}
-
-.axis > [data-end]:dir(rtl) {
-  text-align: left;
-  direction: ltr;
+  display: flex;
+  justify-content: flex-end;
 }
 
 .axis > span > span {

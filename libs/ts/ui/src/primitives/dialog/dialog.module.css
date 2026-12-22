@@ -142,7 +142,10 @@
 }
 
 .content[data-presentation="sheet"] {
-  --dialog-safe-inline-end: env(safe-area-inset-right);
+  --dialog-safe-inline-end: calc(
+    env(safe-area-inset-right) * (1 + var(--inline-direction-sign)) / 2 +
+      env(safe-area-inset-left) * (1 - var(--inline-direction-sign)) / 2
+  );
   --figure-surface: var(--color-surface-raised);
 
   width: auto;
@@ -208,10 +211,6 @@
       min(100dvh, var(--visual-viewport-height, 100dvh)) - 2 * var(--space-2xl)
     );
   }
-}
-
-.content[data-presentation="sheet"]:dir(rtl) {
-  --dialog-safe-inline-end: env(safe-area-inset-left);
 }
 
 .content[data-presentation="sheet"] .close[data-icon-only] {

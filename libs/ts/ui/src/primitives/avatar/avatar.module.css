@@ -136,9 +136,8 @@
   margin-inline-start: auto;
   color: var(--color-on-surface-subtle);
 }
-
-.stackTrigger:dir(rtl) .stackChevron {
-  transform: scaleX(-1);
+.stackTrigger .stackChevron {
+  scale: var(--inline-direction-sign) 1;
 }
 
 .stackFaces {

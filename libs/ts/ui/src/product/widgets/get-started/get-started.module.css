@@ -113,14 +113,10 @@ details[open] > .go .chevron {
     var(--color-inverse-on-surface-muted) 55%,
     transparent
   );
-  transform-origin: left;
+  transform-origin: calc(50% - 50% * var(--inline-direction-sign));
   animation: countdown var(--get-started-undo-size) var(--easing-linear) both;
   pointer-events: none;
   content: "";
-}
-
-.undoToast:dir(rtl)::after {
-  transform-origin: right;
 }
 
 @keyframes countdown {

@@ -347,11 +347,18 @@
   align-items: baseline;
   margin: 0;
   margin-inline-start: calc(-1 * var(--meter-segment-divider-width));
-  clip-path: inset(0 0 0 var(--meter-segment-divider-width));
-}
-
-.segmentLabels:dir(rtl) {
-  clip-path: inset(0 var(--meter-segment-divider-width) 0 0);
+  clip-path: inset(
+    0
+      calc(
+        var(--meter-segment-divider-width) *
+          (1 - var(--inline-direction-sign)) / 2
+      )
+      0
+      calc(
+        var(--meter-segment-divider-width) *
+          (1 + var(--inline-direction-sign)) / 2
+      )
+  );
 }
 
 .segmentLabels > span {

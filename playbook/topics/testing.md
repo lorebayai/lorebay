@@ -148,7 +148,8 @@ web, the CLI or MCP.
   `@lorebay/ui` and `@lorebay/web` Storybooks in Chromium, in the light and
   dark themes and right-to-left for stories tagged `rtl`, and fails on
   horizontal overflow, a console error or an axe
-  violation. Its moon task builds both Storybooks and also sets
+  violation. It also checks that right-to-left styles follow `dir` in the
+  built CSS. Its moon task builds both Storybooks and also sets
   `runInCI: false`; run it by hand with `moon run tests/e2e:story-sweep`.
 - A journey runs once, with no retry, and keeps a trace when it fails. A
   journey that fails with no cause in the change it runs on is flaky; delete

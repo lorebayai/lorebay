@@ -112,11 +112,18 @@
   flex-wrap: wrap;
   align-items: baseline;
   margin-inline-start: calc(-1 * var(--evidence-for-checks-separator-width));
-  clip-path: inset(0 0 0 var(--evidence-for-checks-separator-width));
-}
-
-.parts:dir(rtl) {
-  clip-path: inset(0 var(--evidence-for-checks-separator-width) 0 0);
+  clip-path: inset(
+    0
+      calc(
+        var(--evidence-for-checks-separator-width) *
+          (1 - var(--inline-direction-sign)) / 2
+      )
+      0
+      calc(
+        var(--evidence-for-checks-separator-width) *
+          (1 + var(--inline-direction-sign)) / 2
+      )
+  );
 }
 
 .parts > span {

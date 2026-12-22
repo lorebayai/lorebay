@@ -22,7 +22,7 @@
     },
     "tests/e2e": {
       "entry": [
-        "src/stories/{stories.test.ts,storybooks.ts}",
+        "src/stories/{stories.test.ts,direction.test.ts,storybooks.ts}",
         "stories.config.ts"
       ],
       "ignoreDependencies": ["@axe-core/playwright"]

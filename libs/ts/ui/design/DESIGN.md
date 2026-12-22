@@ -523,6 +523,16 @@ controls.
   `lang="en"`. A story that should hold in both directions carries the `rtl`
   tag for the sweep; one that exists only to show right-to-left pins
   `globals.direction` and carries no `rtl` tag.
+- **Form.** Use logical properties first: `inset-inline-*`, logical corner
+  radii, `text-align: end` and flex alignment. Other mirrored styles use the
+  inherited `--inline-direction-sign` (`s = 1` for LTR, `s = -1` for RTL)
+  for scale, translation, transform origins, gradient angles and safe-area
+  swaps. A horizontal clip swaps both the start inset `X` and end bleed `E`:
+  `inset(t calc(E * (1 + s) / 2 + X * (1 - s) / 2) b
+  calc(X * (1 + s) / 2 + E * (1 - s) / 2))`.
+  Never use `:dir()` or a `[dir] .part` descendant selector. Keep the existing
+  direction container queries; add none. `dir="auto"` sets text direction
+  only; a part that mirrors sits under an explicit `dir`.
 
 ## Elevation & Depth
 

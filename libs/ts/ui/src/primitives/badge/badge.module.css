@@ -66,11 +66,10 @@
   .badge[data-placement="phone"] {
     inset-inline: auto 0;
     /* Use the pill's width so enlarged numerals stay inside the host's hit area. */
-    translate: min(0px, calc(100% - 50cqi + var(--space-2xs)));
-  }
-
-  .badge[data-placement="phone"]:dir(rtl) {
-    translate: max(0px, calc(50cqi - 100% - var(--space-2xs)));
+    translate: calc(
+      min(0px, calc(100% - 50cqi + var(--space-2xs))) *
+        var(--inline-direction-sign)
+    );
   }
 }
 

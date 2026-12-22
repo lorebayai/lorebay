@@ -62,11 +62,10 @@
   flex-wrap: wrap;
   align-items: baseline;
   margin-inline-start: calc(-1 * var(--space-md));
-  clip-path: inset(0 0 0 var(--space-md));
-}
-
-.dotted:dir(rtl) {
-  clip-path: inset(0 var(--space-md) 0 0);
+  clip-path: inset(
+    0 calc(var(--space-md) * (1 - var(--inline-direction-sign)) / 2) 0
+      calc(var(--space-md) * (1 + var(--inline-direction-sign)) / 2)
+  );
 }
 
 .dotted > * {
