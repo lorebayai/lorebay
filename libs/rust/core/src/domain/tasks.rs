@@ -1409,7 +1409,7 @@ pub(super) async fn goal_actor_name(
     tx: &DatabaseTransaction,
     tenant: &str,
     person_id: Option<Uuid>,
-) -> Result<String, TaskError> {
+) -> Result<String, DbErr> {
     let Some(person_id) = person_id else {
         return Ok("Someone".into());
     };

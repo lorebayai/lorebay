@@ -298,7 +298,27 @@ async fn seed_export(
         )
         .await,
     );
-    let task = create(server, agent, SPACE, "Verify release").await;
+    let goal = record(
+        server,
+        owner,
+        (Method::POST, &format!("{space}/goals")),
+        json!({
+            "title": "Ship release",
+            "outcome": "Release is verified",
+            "checks": [{"wording": "Output verified"}],
+            "due": "2099-12-31",
+        }),
+        StatusCode::CREATED,
+    )
+    .await;
+    let task = record(
+        server,
+        agent,
+        (Method::POST, &format!("{space}/tasks")),
+        json!({"title":"Verify release","goal":goal["key"]}),
+        StatusCode::CREATED,
+    )
+    .await;
     append(server, agent, &task, "Check the output").await;
     let file = upload_file(server, agent, &task, data).await;
     let revised = upload_file(server, agent, &task, b"Revised release report").await;
@@ -469,6 +489,7 @@ fn assert_zip(
     let task_json: Value =
         serde_json::from_slice(&entry(&mut zip, task_item["path"].as_str().unwrap())).unwrap();
     assert_eq!(task_json["checkpoints"][0]["headline"], "Check the output");
+    assert_eq!(task_json["task"]["goal"]["key"], "G-1");
     assert_eq!(task_json["task"]["result"]["headline"], "Release verified");
     let markdown = String::from_utf8(entry(
         &mut zip,

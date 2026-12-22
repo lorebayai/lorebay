@@ -18,8 +18,8 @@ use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, resul
 use super::task_review::{TaskReviewContext, apply_task_review};
 use super::task_verdicts::build_verdicts_by_result;
 use super::tasks::{
-    apply_returned_task_reason, current_result_versions, name_task_state_changer, named_checkpoint,
-    named_task, parents_for,
+    apply_returned_task_reason, current_result_versions, goals_for, name_task_state_changer,
+    named_checkpoint, named_task, parents_for,
 };
 use crate::entity::{
     space_checkpoint as checkpoint, space_person_request as request, space_task as task,
@@ -30,8 +30,8 @@ use crate::repository::{
     TaskVerdictRepository,
 };
 use crate::{
-    Checkpoint, LibraryState, OperationHandle, ParentTask, ResultDeliverable, Task, TaskResult,
-    TaskResultVersion, TaskState, TaskVerdict, TombstoneDeliverableRole,
+    Checkpoint, LibraryState, OperationHandle, ParentTask, ResultDeliverable, Task, TaskGoal,
+    TaskResult, TaskResultVersion, TaskState, TaskVerdict, TombstoneDeliverableRole,
 };
 
 pub(super) struct ExportTask {
@@ -94,6 +94,7 @@ async fn project_tasks(
             .map(|(id, name)| (id.to_string(), name.clone())),
     );
     let parents = parents_for(handle, &rows).await?;
+    let goals = goals_for(handle, &rows).await?;
     let space_name = space_identity(tx, &space.to_string()).await?.name;
     let last_calls = load_holder_activity(tx, tenant, &rows).await?;
     let episodes = task_episodes_since(tx, &rows, last_calls.values().copied().min())
@@ -103,6 +104,7 @@ async fn project_tasks(
     let context = TaskContext {
         names,
         parents,
+        goals,
         space_name,
         now,
         episodes,
@@ -183,6 +185,7 @@ async fn load_checkpoints(
 struct TaskContext<'a> {
     names: HashMap<String, String>,
     parents: HashMap<Uuid, ParentTask>,
+    goals: HashMap<Uuid, TaskGoal>,
     space_name: String,
     now: i64,
     episodes: HoldEpisodes,
@@ -303,7 +306,7 @@ impl TaskResults {
             &context.names,
             (context.now, &context.episodes, context.timers),
             true,
-            (&context.parents, &HashMap::new()),
+            (&context.parents, &context.goals),
         )?;
         task.result = current_result_versions(&row)
             .find_map(|version| rows.iter().find(|result| result.version == version))

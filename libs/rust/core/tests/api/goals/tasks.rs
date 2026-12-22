@@ -5,11 +5,12 @@ use std::time::{Duration, SystemTime};
 use lorebay_core::{
     ActorChannel, AskedRequest, Caller, CreatedTask, GoalChanges, GoalDrop, GoalError,
     GoalGateChanges, GoalWrite, LibraryState, NewGoalGate, NewSpace, NewTask, PageOptions,
-    SpaceRole, TASK_CANCELED, Task, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput,
-    TaskGroup, TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
-    TaskTimers, answer_request, ask_question, change_goal, change_goal_gates, change_lapsed_claims,
-    claim_task, create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task,
-    get_goal, list_arrivals, list_namespace_tasks, list_task_groups, plan_task, read_task,
+    PersonDetails, SpaceRole, TASK_CANCELED, Task, TaskEnding, TaskError, TaskFailureInput,
+    TaskFinishInput, TaskGroup, TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskState, TaskTimers, answer_request, ask_question, change_goal,
+    change_goal_gates, change_lapsed_claims, change_person, claim_task, create_space, create_task,
+    deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
+    list_namespace_tasks, list_task_groups, plan_task, read_task, remove_agent,
 };
 use serde_json::{Value, json};
 
@@ -796,6 +797,106 @@ async fn change_goal_locks_open_tasks_before_queuing_notices() {
                     .as_deref()
                     .is_some_and(|w| w.contains("terms v2 now") && w.contains(&goal.owner.name))
         }));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn departed_agent_task_under_a_dropped_goal_is_canceled() {
+    databases(async |f| {
+        f.space().await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let root = start(&f.state, &f.agent, SPACE, "Planner root", Some("G-1")).await;
+        let leaf = try_plan(
+            &f.state,
+            (&f.agent, SPACE),
+            root.task_id.expose(),
+            "Planned leaf",
+            None,
+        )
+        .await
+        .unwrap();
+        fail_task(&f.state, &f.agent, &root).await;
+        f.state
+            .run_write(async |w| claim_task(w, &f.agent, target(&leaf)).await)
+            .await
+            .unwrap();
+        drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Stopped", true))
+            .await
+            .unwrap();
+        let preview = remove_agent(&f.state, &f.person, SPACE, f.agent.agent().unwrap(), false)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                preview.effects.working_tasks,
+                preview.effects.planned_assignments
+            ),
+            (1, 0)
+        );
+        assert_eq!(preview.effects.canceled_task_keys[0].key, leaf.key);
+        let removed = remove_agent(&f.state, &f.person, SPACE, f.agent.agent().unwrap(), true)
+            .await
+            .unwrap();
+        assert_eq!(removed.effects.canceled_task_keys[0].key, leaf.key);
+        assert!(removed.effects.returned_task_keys.is_empty());
+        let task = read_t(&f.state, &f.person, SPACE, &leaf.key).await;
+        assert_eq!(
+            (task.state, task.state_reason.as_deref()),
+            (
+                TaskState::Canceled,
+                Some(format!("not needed: G-1 was dropped by {}", goal.owner.name).as_str())
+            )
+        );
+        assert!(
+            !goal_keys(&f.state, &f.person, SPACE, None, Some(TaskState::Planned))
+                .await
+                .contains(&leaf.key)
+        );
+        let other = f.agent_named(&f.person, "Replacement").await;
+        assert!(
+            f.state
+                .run_write(async |w| claim_task(w, &other, target(&leaf)).await)
+                .await
+                .is_err()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn drop_goal_normalizes_multiline_dropper_name_in_task_reason() {
+    databases(async |f| {
+        f.space().await;
+        let details =
+            PersonDetails::new("alice".into(), format!("雪\r\n{}", "é".repeat(1997))).unwrap();
+        f.state
+            .run_write(async |w| {
+                change_person(w, &f.person.tenant_id, f.person.person_id(), details).await
+            })
+            .await
+            .unwrap();
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let root = start(&f.state, &f.agent, SPACE, "Root", Some("G-1")).await;
+        let planned = try_plan(
+            &f.state,
+            (&f.agent, SPACE),
+            root.task_id.expose(),
+            "Planned leaf",
+            None,
+        )
+        .await
+        .unwrap();
+        drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Stopped", true))
+            .await
+            .unwrap();
+        let task = read_t(&f.state, &f.person, SPACE, &planned.key).await;
+        let reason = task.state_reason.unwrap();
+        assert_eq!(task.state, TaskState::Canceled);
+        assert_eq!(reason.chars().count(), 2000);
+        assert!(reason.starts_with("not needed: G-1 was dropped by 雪  é"));
+        assert!(reason.ends_with('…'));
+        assert!(!reason.contains(['\r', '\n', '\0']));
     })
     .await;
 }

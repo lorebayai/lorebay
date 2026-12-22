@@ -7,6 +7,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::*;
+use crate::domain::TASK_REASON_MAX_CHARACTERS;
+use crate::domain::agent_departure::bounded_reason_name;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::stored::require_stored_id;
@@ -331,7 +333,9 @@ pub(super) fn passed_on(
 }
 
 pub(in crate::domain) fn goal_dropped_reason(goal_key: &str, dropper: &str) -> String {
-    format!("not needed: {goal_key} was dropped by {dropper}")
+    let prefix = format!("not needed: {goal_key} was dropped by ");
+    let limit = TASK_REASON_MAX_CHARACTERS.saturating_sub(prefix.chars().count());
+    format!("{prefix}{}", bounded_reason_name(dropper, limit))
 }
 
 pub(super) fn queue_goal_task_notices(

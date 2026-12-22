@@ -7,7 +7,9 @@ use std::time::Duration;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, IntoActiveModel};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel,
+};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -1070,14 +1072,12 @@ async fn lapse_outcome(
         row.state_changed_by = None;
         row.state_changed_agent_id = None;
         if let Some(planner) = row.planner_person_id {
-            if let Some(goal) = goal.filter(|goal| goal.state != "active") {
-                let goal_key = format_key(KeyKind::Goal, goal.number);
-                let dropper =
-                    goal_actor_name(write.transaction(), tenant, goal.finished_by_person_id)
-                        .await?;
+            if let Some(reason) =
+                inactive_goal_cancel_reason(write.transaction(), tenant, goal).await?
+            {
                 row.state = "canceled".into();
                 row.ended_at = Some(ended);
-                row.state_reason = Some(super::goals::goal_dropped_reason(&goal_key, &dropper));
+                row.state_reason = Some(reason);
                 suspend_claim(row);
                 TASK_CANCELED
             } else {
@@ -1102,6 +1102,19 @@ async fn lapse_outcome(
             TASK_FINISHED
         }
     })
+}
+
+pub(super) async fn inactive_goal_cancel_reason(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    goal: Option<&space_goal::Model>,
+) -> Result<Option<String>, sea_orm::DbErr> {
+    let Some(goal) = goal.filter(|goal| goal.state != "active") else {
+        return Ok(None);
+    };
+    let goal_key = format_key(KeyKind::Goal, goal.number);
+    let dropper = goal_actor_name(tx, tenant, goal.finished_by_person_id).await?;
+    Ok(Some(super::goals::goal_dropped_reason(&goal_key, &dropper)))
 }
 
 pub(super) fn suspend_claim(row: &mut task::Model) {
