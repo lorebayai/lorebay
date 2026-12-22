@@ -23,6 +23,7 @@ encoding_rs = "0.8.44"
 fluent-uri = "0.4.1"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
 html5ever = "0.40.1"
 http = "1.5.0"
 http-body = "1.1.0"
@@ -63,12 +64,14 @@ opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
 pdfium-render = { version = "0.9.6", default-features = false }
 percent-encoding = { version = "2.3.2", default-features = false, features = ["alloc"] }
 pin-project-lite = "0.2.19"
+png = "0.18.1"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 quick-xml = "0.42.0"
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["form", "json"] }
+resvg = { version = "0.51.0", default-features = false }
 rmcp = { version = ">=3.10.0, <3.13", default-features = false, features = ["server", "transport-streamable-http-server"] }
-rustix = { version = "1.1.6", features = ["fs"] }
+rustix = "1.1.6"
 rustls = { version = "0.23", default-features = false }
 sea-orm = { version = "2.0.4", default-features = false, features = ["macros", "runtime-tokio"] }
 sea-orm-migration = { version = "2.0.4", default-features = false, features = ["runtime-tokio"] }
