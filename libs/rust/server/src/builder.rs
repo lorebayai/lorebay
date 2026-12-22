@@ -16,7 +16,7 @@ use lorebay_auth::{
     DatabaseAccounts, Identity, OrgTenant, PeopleSource, SetupLinkUsedCallback, SignInMethod,
     SignUpPolicy, UsersFileAccountMap, UsersFileAccounts, account_purge_functions,
     change_allowlist_in, default_account_store, default_bot_check, default_sign_in_methods,
-    default_sign_up_policy, space_purge_functions, token_verifier,
+    default_sign_up_policy, rotate_signing_key, space_purge_functions, token_verifier,
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
@@ -326,28 +326,26 @@ impl ServerBuilder {
 
     /// Parses process arguments unless `command` is set; omission selects `Serve`.
     /// Uses clap's help/error exits. Serves until SIGINT or SIGTERM, then drains
-    /// and closes stores. An allowlist command updates the list and exits.
+    /// and closes stores. Maintenance commands run once and exit.
     pub async fn run(mut self) -> Result<()> {
         let command = self.command.take().unwrap_or_else(|| {
             ServerCommand::try_parse_from(env::args_os()).unwrap_or_else(|error| error.exit())
         });
-        match command {
-            ServerCommand::Allowlist { action } => {
-                let filter = EnvFilter::builder().parse_lossy(&self.config.telemetry.log_filter);
-                let logs = fmt::layer().with_writer(io::stderr);
-                let logs = match self.config.telemetry.log_format {
-                    LogFormat::Json => logs.json().boxed(),
-                    LogFormat::Text => logs.boxed(),
-                };
-                self.run_allowlist(action)
-                    .with_subscriber(registry().with(filter).with(logs))
-                    .await
-            }
-            ServerCommand::Serve => self.run_server().await,
+        if matches!(command, ServerCommand::Serve) {
+            return self.run_server().await;
         }
+        let filter = EnvFilter::builder().parse_lossy(&self.config.telemetry.log_filter);
+        let logs = fmt::layer().with_writer(io::stderr);
+        let logs = match self.config.telemetry.log_format {
+            LogFormat::Json => logs.json().boxed(),
+            LogFormat::Text => logs.boxed(),
+        };
+        self.run_command(command)
+            .with_subscriber(registry().with(filter).with(logs))
+            .await
     }
 
-    async fn run_allowlist(mut self, action: AllowlistAction) -> Result<()> {
+    async fn run_command(mut self, command: ServerCommand) -> Result<()> {
         self.config.validate()?;
         create_data_directory(&self.config.data_directory).with_context(|| {
             format!(
@@ -357,36 +355,56 @@ impl ServerBuilder {
         })?;
         let options = self.migrate().await?;
         let database = Database::connect(&options).await?;
-        let (change, address) = match action {
-            AllowlistAction::Add { address } => (AllowlistChange::Add, address),
-            AllowlistAction::Remove { address } => (AllowlistChange::Remove, address),
-        };
-        let changed = change_allowlist_in(&database, &self.config.identity, change, &address).await;
+        let outcome = self.execute_command(&database, command).await;
         let closed = database
             .connection()
             .clone()
             .close()
             .await
             .context("could not close database");
-        let changed = changed.map_err(|error| match error {
-            AllowlistError::Internal(error) => error,
-            AllowlistError::NotAnAddress => anyhow!("{address} is not an email address"),
-        })?;
+        let message = outcome?;
         closed?;
-        let address = address.trim().to_lowercase();
-        let message = match (change, changed) {
-            (AllowlistChange::Add, true) => format!("Added {address} to the sign-up allowlist."),
-            (AllowlistChange::Add, false) => {
-                format!("{address} was already on the sign-up allowlist.")
+        writeln!(io::stdout().lock(), "{message}").context("could not write command result")
+    }
+
+    async fn execute_command(&self, database: &Database, command: ServerCommand) -> Result<String> {
+        match command {
+            ServerCommand::Allowlist { action } => {
+                let (change, address) = match action {
+                    AllowlistAction::Add { address } => (AllowlistChange::Add, address),
+                    AllowlistAction::Remove { address } => (AllowlistChange::Remove, address),
+                };
+                let changed =
+                    change_allowlist_in(database, &self.config.identity, change, &address)
+                        .await
+                        .map_err(|error| match error {
+                            AllowlistError::Internal(error) => error,
+                            AllowlistError::NotAnAddress => {
+                                anyhow!("{address} is not an email address")
+                            }
+                        })?;
+                Ok(allowlist_message(change, changed, &address))
             }
-            (AllowlistChange::Remove, true) => {
-                format!("Removed {address} from the sign-up allowlist.")
+            ServerCommand::RotateSigningKey => {
+                let keys = self
+                    .parts
+                    .get::<Arc<dyn KeyProvider>>()
+                    .context("missing KeyProvider")?;
+                let clock = self
+                    .parts
+                    .get::<Arc<dyn Clock>>()
+                    .context("missing Clock")?;
+                rotate_signing_key(
+                    database,
+                    keys.as_ref(),
+                    &self.config.identity,
+                    clock.as_ref(),
+                )
+                .await?;
+                Ok("Replaced the signing key. Running servers sign with the new key in about a minute. Tokens the old key signed work until they expire.".to_owned())
             }
-            (AllowlistChange::Remove, false) => {
-                format!("{address} was not on the sign-up allowlist.")
-            }
-        };
-        writeln!(io::stdout().lock(), "{message}").context("could not write allowlist result")
+            ServerCommand::Serve => Err(anyhow!("unexpected serve command")),
+        }
     }
 
     async fn run_server(self) -> Result<()> {
@@ -1199,4 +1217,20 @@ async fn register_log_positions(parts: &Parts, database: &Database) -> Result<()
         .context("missing change consumers")?;
     register_positions(database, &consumers).await?;
     Ok(())
+}
+
+fn allowlist_message(change: AllowlistChange, changed: bool, address: &str) -> String {
+    let address = address.trim().to_lowercase();
+    match (change, changed) {
+        (AllowlistChange::Add, true) => format!("Added {address} to the sign-up allowlist."),
+        (AllowlistChange::Add, false) => {
+            format!("{address} was already on the sign-up allowlist.")
+        }
+        (AllowlistChange::Remove, true) => {
+            format!("Removed {address} from the sign-up allowlist.")
+        }
+        (AllowlistChange::Remove, false) => {
+            format!("{address} was not on the sign-up allowlist.")
+        }
+    }
 }

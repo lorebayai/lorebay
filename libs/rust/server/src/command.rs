@@ -11,6 +11,8 @@ pub enum ServerCommand {
         #[command(subcommand)]
         action: AllowlistAction,
     },
+    /// Replace the token-signing key; running servers pick the new one up.
+    RotateSigningKey,
     /// Bind the configured role listeners and run until shutdown.
     #[default]
     Serve,

@@ -62,9 +62,7 @@ async fn main() -> Result<()> {
         Some(Command::Server(command)) => command,
         _ => ServerCommand::default(),
     };
-    let _telemetry = if matches!(command, ServerCommand::Allowlist { .. }) {
-        None
-    } else {
+    let _telemetry = if matches!(command, ServerCommand::Serve) {
         Some(init(
             &ServiceInfo::builder()
                 .name("lorebayd")
@@ -73,6 +71,8 @@ async fn main() -> Result<()> {
                 .build(),
             &config.telemetry,
         )?)
+    } else {
+        None
     };
     run(config, command).await
 }

@@ -84,5 +84,10 @@ pub fn retention_rules(_config: &Config, sign_in_retention: Duration) -> Vec<Ret
             .age_column("expires_at")
             .window(30 * DAY)
             .build(),
+        RetentionRule::builder()
+            .table("token_signing_key")
+            .age_column("expires_at")
+            .window(Duration::ZERO)
+            .build(),
     ]
 }

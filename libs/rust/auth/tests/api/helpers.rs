@@ -857,6 +857,16 @@ impl AuthHarness {
         Ok(JobRunner::start(db.runner_settings(self.parts.clone()), vec![job]).await?)
     }
 
+    pub async fn start_signing_keys_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
+        let job = jobs(Duration::from_secs(60), Duration::from_secs(60))
+            .into_iter()
+            .find(|job| job.key() == "signing_keys")
+            .context("missing signing_keys job")?;
+        let mut settings = db.runner_settings(self.parts.clone());
+        settings.roles = vec![ProcessRole::Serve];
+        Ok(JobRunner::start(settings, vec![job]).await?)
+    }
+
     pub async fn personal_tenant(&self, username: &str) -> Result<Tenant> {
         let transaction = self.state.database.connection().begin().await?;
         let tenant = resolve_tenant_slug(&transaction, username).await?;

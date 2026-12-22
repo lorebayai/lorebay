@@ -1,8 +1,7 @@
 # lorebayd
 
-The Lorebay server serves Web API and MCP tools and proxies all web pages
-to the web process. Product identity lives here; the library owns spaces
-and MCP tools.
+The Lorebay server serves Web API and MCP tools and proxies web pages to the
+web process. Product identity lives here; the library owns spaces and MCP tools.
 
 ## Usage
 
@@ -14,6 +13,7 @@ lorebayd hash-password < /path/to/password.txt
 lorebayd --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd readiness --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd allowlist add you@example.com --config /path/to/lorebayd.json
+lorebayd rotate-signing-key --config /path/to/lorebayd.json
 ```
 
 `serve` is default (`cargo run -p lorebay-daemon --` from source); flags are
@@ -96,5 +96,5 @@ HTTPS beyond loopback and reserved first segments (only root web overlaps).
 Rate limits group IPv4 peers and IPv6 /64s; untrusted proxies share a budget.
 Logs omit config and credentials. Startup creates the data directory as
 `0700`; default-path local storage adds `blobs/` as `0700`. New SQLite files
-use `0600`; existing modes don't change. `keys` unwraps the DB token-signing
-key (loss refuses start until that key's row is deleted). Keys are `0600`; readers can forge. Stop and back up the data directory.
+use `0600`; existing modes don't change. `keys` unwraps DB token-signing keys
+(`0600`; readers can forge, loss refuses start or rotation). Back up data dir.

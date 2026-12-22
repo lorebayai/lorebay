@@ -1,7 +1,7 @@
 # lorebay-auth
 
-`lorebay-auth` provides account ports, sign-in, OAuth, ES256 signing, routes,
-jobs and migrations. `AccountStore` implements the Host's sign-in methods;
+`lorebay-auth` handles accounts, sign-in, OAuth, ES256 (`rotate_signing_key`),
+`signing_keys` job, routes and migrations. `AccountStore` holds Host sign-ins;
 `UsersFileAccounts` supplies the OSS password adapter. `AccountInbound` handles
 account creation, email, session ends, deletion and events in-process, with Host write forms for email, session ends and events.
 `default_account_store` provides database accounts; `default_sign_in_methods` exports password and device grants.
