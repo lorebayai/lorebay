@@ -32,14 +32,17 @@ lorebay-problem.workspace = true
 lorebay-renderer.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true
+pulldown-cmark.workspace = true
 regex = { workspace = true }
 sea-orm = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration = { workspace = true, features = ["with-chrono", "with-uuid"] }
 serde.workspace = true
 serde_json.workspace = true
+syntect.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
+two-face.workspace = true
 typed-builder.workspace = true
 unicode-normalization.workspace = true
 utoipa.workspace = true

@@ -1,13 +1,13 @@
 use crate::HiddenRun;
 use crate::convert::{ConvertError, failed};
-use crate::lines::{Breaks, lines};
+use crate::lines::{Breaks, PreviewText, lines};
 use crate::odf::OdfText;
 
 /// A document's or deck's text as `lines` JSON, with Core's `runs` marked; each LF separates two paragraphs.
 pub(crate) fn lines_text(odf: &OdfText, runs: &[HiddenRun]) -> Result<Vec<u8>, ConvertError> {
     let text = &odf.text;
     let lines = lines(&text.kept, (text.lines, text.len), runs, Breaks::Separator);
-    serde_json::to_vec(&lines).map_err(failed)
+    serde_json::to_vec(&PreviewText::Lines(lines)).map_err(failed)
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ use super::renditions::{
     Failing, MAX_JOB_ATTEMPTS, Rendition, fail_job, record_rendition, reserve_rendition,
 };
 use crate::entity::{render_job, space_agent_file_version as version};
-use crate::repository::{AgentFileVersionRepository, RenderJobRepository};
+use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
 use crate::{AgentFileError, FileStreams, LibraryState, PREVIEWS_SURFACE, Write};
 
 /// Why an attempt made no rendition.
@@ -159,31 +159,46 @@ impl Attempt {
     }
 
     async fn convert(&self) -> Result<(version::Model, Rendition), AttemptFailure> {
-        let version = self
-            .state
-            .run_server_read(async |handle| {
-                Ok::<_, anyhow::Error>(
-                    AgentFileVersionRepository::builder()
-                        .connection(handle.transaction())
-                        .build()
-                        .by_id(self.job.version_id, false)
-                        .await?,
-                )
-            })
-            .await
-            .map_err(AttemptFailure::Failed)?
-            .filter(|row| row.completed_at.is_some() && row.erased_at.is_none())
-            .ok_or(AttemptFailure::Refused)?;
+        use PreviewFileKind::{Code, Json, Markdown, PlainText};
+        let (version, name) = self.source().await?;
         let rendition = match (
             PreviewFileKind::parse(&self.job.file_kind),
             self.job.rendition_kind.as_str(),
         ) {
-            (Some(PreviewFileKind::PlainText), "text") => {
-                plain_text::convert(&self.streams, &version).await?
+            (Some(kind @ (Code | Json | Markdown | PlainText)), "text") => {
+                plain_text::convert(&self.streams, &version, (kind, name)).await?
             }
             _ => return Err(AttemptFailure::Failed(anyhow!("no converter for this job"))),
         };
         Ok((version, rendition))
+    }
+
+    /// The job's version, and its file's name, which gives a code file its language.
+    async fn source(&self) -> Result<(version::Model, String), AttemptFailure> {
+        let (version, file) = self
+            .state
+            .run_server_read(async |handle| {
+                let version = AgentFileVersionRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(self.job.version_id, false)
+                    .await?;
+                let file = AgentFileRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(self.job.file_id)
+                    .await?;
+                Ok::<_, anyhow::Error>((version, file))
+            })
+            .await
+            .map_err(AttemptFailure::Failed)?;
+        let version = version
+            .filter(|row| row.completed_at.is_some() && row.erased_at.is_none())
+            .ok_or(AttemptFailure::Refused)?;
+        let name = file
+            .and_then(|file| file.file_name)
+            .ok_or(AttemptFailure::Refused)?;
+        Ok((version, name))
     }
 
     async fn store(&self, version: &version::Model, bytes: Vec<u8>) -> Result<(), AttemptFailure> {
@@ -222,11 +237,10 @@ impl Attempt {
 }
 
 /// The `(file kind, rendition kind)` pairs this build converts; other jobs stay pending.
-fn converted_pairs() -> [(&'static str, &'static str); 1] {
-    [(
-        PreviewFileKind::PlainText.as_str(),
-        rendition_name(RenditionKind::Text),
-    )]
+fn converted_pairs() -> [(&'static str, &'static str); 4] {
+    use PreviewFileKind::{Code, Json, Markdown, PlainText};
+    [Code, Json, Markdown, PlainText]
+        .map(|kind| (kind.as_str(), rendition_name(RenditionKind::Text)))
 }
 
 async fn tick(context: &JobContext, attempts: &mut JoinSet<()>) -> Result<()> {

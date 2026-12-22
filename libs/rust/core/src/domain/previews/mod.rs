@@ -1,15 +1,19 @@
 pub use consumer::previews_consumer;
 pub use dispatch::PreviewDispatchJob;
 pub use kinds::PREVIEW_SIZE_LIMIT;
-pub use lorebay_renderer::{CutUnit, LinesText, Mark, PreviewText};
+pub use lorebay_renderer::{
+    Block, BlockKind, Cut, CutUnit, LinesText, Mark, MarkdownText, PreviewText, Span, Token,
+};
 pub(crate) use purge::queue_rendition_bytes;
 pub use purge::{render_job_location_owners, render_job_purge_functions};
 pub use read::*;
 pub use versions::*;
 
+mod code;
 mod consumer;
 mod dispatch;
 mod kinds;
+mod markdown;
 mod plain_text;
 mod purge;
 mod read;

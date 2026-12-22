@@ -1,8 +1,10 @@
-//! The writes that record a preview attempt's outcome.
+//! The pack of a text rendition and the writes that record a preview attempt's outcome.
 
+use std::io;
 use std::time::{Duration, SystemTime};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
+use lorebay_renderer::{Pack, PreviewText, RenditionKind, write_pack};
 use lorebay_storage::{
     Location, PurgeClass, StorageError, covering_tombstones, lock_scope_for_publish, record_bytes,
     take_bytes,
@@ -16,8 +18,9 @@ use super::super::agent_file_stores::{scope_chain, version_scopes};
 use super::super::agent_files::agent_file_refs;
 use super::super::request_decide::database_now;
 use super::super::tenants::lock_live_job_tenant;
-use super::RenditionState;
+use super::dispatch::AttemptFailure;
 use super::kinds::Reason;
+use super::{RenditionState, TEXT_PART};
 use crate::entity::{render_job, space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
 use crate::{Write, WriteOperation};
@@ -41,6 +44,31 @@ pub(super) enum Failing {
 pub(super) struct Rendition {
     pub bytes: Vec<u8>,
     pub parts: u32,
+}
+
+/// Packs `text` as a `text` rendition, refusing one that passes its bound while its JSON is written.
+pub(super) fn pack_text(text: &PreviewText) -> Result<Rendition, AttemptFailure> {
+    let bound = RenditionKind::Text.bound_limit();
+    let mut json = BoundedBytes {
+        bytes: Vec::new(),
+        limit: usize::try_from(bound).unwrap_or(usize::MAX),
+    };
+    serde_json::to_writer(&mut json, text).map_err(|error| {
+        // The writer fails only for a write past its limit.
+        if error.is_io() {
+            AttemptFailure::OverBound
+        } else {
+            AttemptFailure::Failed(error.into())
+        }
+    })?;
+    let mut pack = Pack::default();
+    pack.part(TEXT_PART, "application/json", json.bytes);
+    let bytes =
+        write_pack(pack).map_err(|error| AttemptFailure::Failed(anyhow!(error.to_string())))?;
+    if bytes.len() as u64 > bound {
+        return Err(AttemptFailure::OverBound);
+    }
+    Ok(Rendition { bytes, parts: 1 })
 }
 
 /// Reserves the attempt's location for the purge job before any byte is written there.
@@ -131,6 +159,26 @@ pub(super) async fn fail_job(
 }
 
 const BYTES_DUE: Duration = Duration::from_secs(3600);
+
+/// Bytes that refuse a write past `limit`, so no more than that is ever held.
+struct BoundedBytes {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl io::Write for BoundedBytes {
+    fn write(&mut self, part: &[u8]) -> io::Result<usize> {
+        if part.len() > self.limit - self.bytes.len() {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(part);
+        Ok(part.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

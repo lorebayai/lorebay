@@ -5,8 +5,9 @@ use typed_builder::TypedBuilder;
 
 use crate::HiddenRun;
 use crate::cut::{Cut, CutUnit, count};
+use crate::markdown::MarkdownText;
 
-// Even escaped and split into spans, 1,000,000 bytes of text stay within the text rendition's 8,000,000-byte bound.
+// The design's cut; text split into many short spans can still pass the rendition's bound, which packing checks.
 pub const LINES_MAX_BYTES: usize = 1_000_000;
 
 /// Where a text's lines end.
@@ -23,12 +24,35 @@ pub enum Breaks {
 #[serde(tag = "form", rename_all = "snake_case")]
 pub enum PreviewText {
     Lines(LinesText),
+    Markdown(MarkdownText),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mark {
+    Code,
+    Emphasis,
     Hidden,
+    Link,
+    Strike,
+    Strong,
+}
+
+/// The highlighting class of a span of code.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Token {
+    Comment,
+    Constant,
+    Entity,
+    Invalid,
+    Keyword,
+    Markup,
+    Punctuation,
+    Storage,
+    String,
+    Support,
+    Variable,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -36,6 +60,13 @@ pub enum Mark {
 pub struct Span {
     pub text: String,
     pub marks: Vec<Mark>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<Token>,
+    /// Where a span marked `link` leads, as written.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
 }
 
 impl Span {
@@ -52,7 +83,7 @@ pub fn lines(
     (total_lines, total_bytes): (u64, u64),
     runs: &[HiddenRun],
     breaks: Breaks,
-) -> PreviewText {
+) -> LinesText {
     let shown = shown_lines(kept, total_lines, total_bytes, breaks);
     let merged = merged_runs(runs);
     let lines: Vec<Line> = shown
@@ -73,19 +104,31 @@ pub fn lines(
         .flat_map(|line| &line.spans)
         .filter(|span| span.is_hidden())
         .count();
-    PreviewText::Lines(
-        LinesText::builder()
-            .language(None)
-            .lines(lines)
-            .cut(shown.cut)
-            .hidden_runs(hidden_runs)
-            .build(),
-    )
+    LinesText::builder()
+        .language(None)
+        .lines(lines)
+        .cut(shown.cut)
+        .hidden_runs(hidden_runs)
+        .build()
+}
+
+/// The start of `kept` whose lines `lines` shows, without the last one's break, and its cut.
+pub fn shown_text(
+    kept: &str,
+    (total_lines, total_bytes): (u64, u64),
+    breaks: Breaks,
+) -> (&str, Option<Cut>) {
+    let shown = shown_lines(kept, total_lines, total_bytes, breaks);
+    let end = shown
+        .lines
+        .last()
+        .map_or(0, |line| line.start + line.text.len());
+    (kept.get(..end).unwrap_or_default(), shown.cut)
 }
 
 /// `text`, which starts at offset `start` of the whole text, as spans split where `runs` begin and end, in whole
 /// characters, those inside a run marked hidden; overlapping or touching runs make one span.
-pub(crate) fn marked_spans(text: &str, start: u64, runs: &[HiddenRun]) -> Vec<Span> {
+pub fn marked_spans(text: &str, start: u64, runs: &[HiddenRun]) -> Vec<Span> {
     let mut spans = Vec::new();
     for (range, hidden) in hidden_parts(text, start, runs) {
         if let Some(part) = text.get(range) {
@@ -96,7 +139,7 @@ pub(crate) fn marked_spans(text: &str, start: u64, runs: &[HiddenRun]) -> Vec<Sp
 }
 
 /// Core's runs, which may come in any order and overlap, merged where they overlap or touch, sorted by start.
-pub(crate) fn merged_runs(runs: &[HiddenRun]) -> Vec<HiddenRun> {
+pub fn merged_runs(runs: &[HiddenRun]) -> Vec<HiddenRun> {
     let mut sorted = runs.to_vec();
     sorted.sort_unstable_by_key(|run| run.start);
     let mut merged: Vec<HiddenRun> = Vec::with_capacity(sorted.len());
@@ -110,7 +153,7 @@ pub(crate) fn merged_runs(runs: &[HiddenRun]) -> Vec<HiddenRun> {
 }
 
 /// The runs of `merged`, as `merged_runs` gives them, that overlap `start..end`.
-pub(crate) fn runs_over(merged: &[HiddenRun], start: u64, end: u64) -> &[HiddenRun] {
+pub fn runs_over(merged: &[HiddenRun], start: u64, end: u64) -> &[HiddenRun] {
     let rest = merged
         .get(merged.partition_point(|run| run.end <= start)..)
         .unwrap_or_default();
@@ -273,6 +316,8 @@ fn push_merged(spans: &mut Vec<Span>, text: &str, hidden: bool) {
     spans.push(Span {
         text: text.to_owned(),
         marks,
+        token: None,
+        href: None,
     });
 }
 
@@ -490,7 +535,7 @@ mod tests {
     fn lines_ends_each_line_at_its_terminator() {
         // A CR before an LF leaves the line but keeps its offset, so a later run still lands.
         let runs = [run(1, 2), run(4, 5)];
-        let PreviewText::Lines(text) = lines("a\r\nbc\n", (2, 6), &runs, Breaks::Terminator);
+        let text = lines("a\r\nbc\n", (2, 6), &runs, Breaks::Terminator);
         let shown: Vec<Vec<(&str, bool)>> = text
             .lines
             .iter()
@@ -506,7 +551,7 @@ mod tests {
         for ending in ["\n", "\r\n"] {
             let kept = format!("{}{ending}b", "x".repeat(LINES_MAX_BYTES));
             let total = (2, count(kept.len()));
-            let PreviewText::Lines(text) = lines(&kept, total, &[], Breaks::Terminator);
+            let text = lines(&kept, total, &[], Breaks::Terminator);
             let expected = Some(cut(1, 2, CutUnit::Lines));
             assert_eq!((text.lines.len(), text.cut), (1, expected), "{ending:?}");
         }
