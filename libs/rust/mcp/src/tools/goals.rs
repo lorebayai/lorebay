@@ -64,7 +64,7 @@ async fn write_goal(
     state: &LibraryState,
     caller: &Caller,
     (args, operation): (&Arguments, WriteOperation),
-    write: impl AsyncFnOnce(&mut Write<'_>, PursuitTarget<'_>) -> Result<Goal, GoalError>,
+    write: impl AsyncFnOnce(&mut Write<'_>, PursuitTarget<'_>) -> Result<Goal, GoalError> + Clone,
 ) -> Result<Value, ToolError> {
     let goal_id = args.id("goal_id")?;
     let target = CallTarget::Object(TargetKind::Goal, &goal_id);

@@ -1040,6 +1040,7 @@ pub(super) async fn recheck_attached_join_spaces(
     locked: &BTreeSet<Uuid>,
 ) -> Result<(), PersonRequestError> {
     if attached_join_spaces(write, row).await? != *locked {
+        write.mark_stale_plan();
         return Err(PersonRequestError::StalePlan);
     }
     Ok(())

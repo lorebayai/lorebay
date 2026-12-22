@@ -446,7 +446,7 @@ pub async fn report_agent_file(
 ) -> Result<AgentFileCompleted, AgentFileError> {
     let prepared = prepare_agent_file_report(state, streams, caller, report).await?;
     state
-        .run_write(async |write| complete_agent_file(write, caller, prepared).await)
+        .run_retrying_write(async |write| complete_agent_file(write, caller, prepared).await)
         .await
 }
 
@@ -2013,7 +2013,9 @@ async fn send_part(
         None
     };
     let claimed = state
-        .run_write(async |write| claim_part(write, caller, part, &sealed, ours.as_ref()).await)
+        .run_retrying_write(async |write| {
+            claim_part(write, caller, part, &sealed, ours.as_ref()).await
+        })
         .await;
     let adopted = claimed.as_ref().is_ok_and(|(_, adopted)| *adopted);
     if !adopted
@@ -2033,7 +2035,7 @@ async fn send_part(
         .put_part(&upload, number, sealed.bytes.clone())
         .await?;
     state
-        .run_write(async |write| commit_part(write, caller, part, &sealed, receipt).await)
+        .run_retrying_write(async |write| commit_part(write, caller, part, &sealed, receipt).await)
         .await
 }
 
@@ -2160,7 +2162,7 @@ async fn end_scan_refusal(
     error: AgentFileError,
 ) -> Result<bool, AgentFileError> {
     let row = state
-        .run_write(async |write| {
+        .run_retrying_write(async |write| {
             write
                 .begin_operation(
                     caller,
@@ -2213,7 +2215,7 @@ async fn end_oversized(
     part: &StorePart<'_>,
 ) -> Result<StoreProgress, AgentFileError> {
     let row = state
-        .run_write(async |write| {
+        .run_retrying_write(async |write| {
             write
                 .begin_operation(
                     caller,

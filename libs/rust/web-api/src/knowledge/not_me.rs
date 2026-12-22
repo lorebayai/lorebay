@@ -78,24 +78,17 @@ pub(crate) async fn not_me<S: WebApiState>(
         operation: WriteOperation::NotMeKnowledge,
         target: CallTarget::Space(&space),
     };
-    let written = lorebay_core::run_retrying_write(
-        || {
-            let (target, input) = (target.clone(), input.clone());
-            let (caller, space) = (&caller, &space);
-            write_once(state.library(), call.clone(), async move |write| {
-                let result = not_me_knowledge(write, caller, space, target, input).await?;
-                let outcome = RecordedOutcome::builder()
-                    .status(200_u16)
-                    .result_ids(vec![
-                        entry_id,
-                        Uuid::parse_str(&result.request.details.id).map_err(anyhow::Error::from)?,
-                    ])
-                    .build();
-                Ok::<_, ApiProblem>((result, outcome))
-            })
-        },
-        ApiProblem::is_stale_plan,
-    )
+    let written = write_once(state.library(), call, async |write| {
+        let result = not_me_knowledge(write, &caller, &space, target, input).await?;
+        let outcome = RecordedOutcome::builder()
+            .status(200_u16)
+            .result_ids(vec![
+                entry_id,
+                Uuid::parse_str(&result.request.details.id).map_err(anyhow::Error::from)?,
+            ])
+            .build();
+        Ok::<_, ApiProblem>((result, outcome))
+    })
     .await?;
     let result = match written {
         Written::First(result) => result,

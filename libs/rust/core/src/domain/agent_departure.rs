@@ -913,7 +913,7 @@ pub async fn remove_agent_for_sponsor_keyed(
     keyed: Option<&KeyedWrite>,
 ) -> Result<AgentRemoval, AgentMembershipError> {
     // Reruns wrap the role refresh, so a refresh never restarts the count of stale attempts.
-    crate::run_retrying_write(
+    crate::retry_stale_plan(
         || remove_agent_with_refreshed_role(state, caller, space, &input, keyed),
         |error| {
             matches!(

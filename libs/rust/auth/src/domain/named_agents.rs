@@ -674,7 +674,7 @@ async fn join_with_code(
     keyed: Option<KeyedWrite>,
 ) -> Result<(NamedJoin, Option<lorebay_core::OrgRole>), NamedAgentError> {
     loop {
-        match lorebay_core::run_retrying_write(
+        match lorebay_core::retry_stale_plan(
             || {
                 Box::pin(try_join_with_code(
                     state,

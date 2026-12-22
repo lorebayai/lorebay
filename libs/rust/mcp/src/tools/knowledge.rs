@@ -246,17 +246,11 @@ pub(super) async fn withdraw(
     );
     let request_target = PersonRequestTarget::Id(&request_id);
     let proposal = proposal_id.as_deref();
-    let written = lorebay_core::run_retrying_write(
-        || {
-            write_once(state, call.clone(), async move |write| {
-                let request =
-                    withdraw_person_request(write, caller, request_target, proposal).await?;
-                let id = record_id(&request.details.id)?;
-                Ok::<_, ToolError>((request, recorded(id)))
-            })
-        },
-        ToolError::is_stale_plan,
-    )
+    let written = write_once(state, call, async |write| {
+        let request = withdraw_person_request(write, caller, request_target, proposal).await?;
+        let id = record_id(&request.details.id)?;
+        Ok::<_, ToolError>((request, recorded(id)))
+    })
     .await?;
     let request = match written {
         Written::First(request) => request,
@@ -473,25 +467,18 @@ pub(super) async fn approve(
         WriteOperation::ApprovePersonRequest,
         CallTarget::Space(&space),
     );
-    let written = lorebay_core::run_retrying_write(
-        || {
-            let (space, proposal, input) = (&space, &proposal, input.clone());
-            write_once(state, call.clone(), async move |write| {
-                let lorebay_core::ApprovePersonRequestOutcome::Done { request, removed } =
-                    lorebay_core::approve_person_request(write, caller, space, proposal, input)
-                        .await?
-                else {
-                    return Err(ToolError::internal());
-                };
-                let result = lorebay_core::PersonRequestWrite {
-                    request: *request,
-                    removed,
-                };
-                Ok::<_, ToolError>((result, recorded(record_id(proposal)?)))
-            })
-        },
-        ToolError::is_stale_plan,
-    )
+    let written = write_once(state, call, async |write| {
+        let lorebay_core::ApprovePersonRequestOutcome::Done { request, removed } =
+            lorebay_core::approve_person_request(write, caller, &space, &proposal, input).await?
+        else {
+            return Err(ToolError::internal());
+        };
+        let result = lorebay_core::PersonRequestWrite {
+            request: *request,
+            removed,
+        };
+        Ok::<_, ToolError>((result, recorded(record_id(&proposal)?)))
+    })
     .await?;
     let result = match written {
         Written::First(result) => result,
@@ -531,22 +518,15 @@ pub(super) async fn take_back(
         WriteOperation::NotMeKnowledge,
         CallTarget::Space(&space),
     );
-    let written = lorebay_core::run_retrying_write(
-        || {
-            let (space, entry, input) = (&space, entry.clone(), input.clone());
-            write_once(state, call.clone(), async move |write| {
-                let target = lorebay_core::KnowledgeTarget::from_reference(entry)?;
-                let result =
-                    lorebay_core::not_me_knowledge(write, caller, space, target, input).await?;
-                let mut outcome = recorded(record_id(&result.entry.id)?);
-                outcome
-                    .result_ids
-                    .push(record_id(&result.request.details.id)?);
-                Ok::<_, ToolError>((result, outcome))
-            })
-        },
-        ToolError::is_stale_plan,
-    )
+    let written = write_once(state, call, async |write| {
+        let target = lorebay_core::KnowledgeTarget::from_reference(entry)?;
+        let result = lorebay_core::not_me_knowledge(write, caller, &space, target, input).await?;
+        let mut outcome = recorded(record_id(&result.entry.id)?);
+        outcome
+            .result_ids
+            .push(record_id(&result.request.details.id)?);
+        Ok::<_, ToolError>((result, outcome))
+    })
     .await?;
     let result = match written {
         Written::First(result) => result,

@@ -29,7 +29,7 @@ pub async fn archive_space(
     confirm: bool,
 ) -> Result<Space, SpaceError> {
     state
-        .run_write(async |write| archive_space_in(write, caller, target, confirm).await)
+        .run_retrying_write(async |write| archive_space_in(write, caller, target, confirm).await)
         .await
 }
 
@@ -84,7 +84,7 @@ pub async fn restore_space(
     target: &str,
 ) -> Result<Space, SpaceError> {
     state
-        .run_write(async |write| restore_space_in(write, caller, target).await)
+        .run_retrying_write(async |write| restore_space_in(write, caller, target).await)
         .await
 }
 

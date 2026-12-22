@@ -263,7 +263,7 @@ pub async fn rotate_space_join_code(
     target: &str,
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
     state
-        .run_write(async |write| rotate_space_join_code_in(write, caller, target).await)
+        .run_retrying_write(async |write| rotate_space_join_code_in(write, caller, target).await)
         .await?;
     get_space_join_prompt(state, caller, target).await
 }
@@ -329,7 +329,7 @@ pub async fn admit_named_agent(
         .connection(write.transaction())
         .build();
     members.lock_space(&found).await?;
-    let locked_hold = lock_held_request(write.transaction(), agent, prepared_hold).await?;
+    let locked_hold = lock_held_request(write, agent, prepared_hold).await?;
     let space = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -431,7 +431,7 @@ async fn finish_existing_admission(
 }
 
 async fn lock_held_request(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     agent: Uuid,
     prepared: Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>,
 ) -> Result<Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>, AgentMembershipError> {
@@ -441,7 +441,7 @@ async fn lock_held_request(
     let locked_r = match existing_r {
         Some(observed) => Some(
             PersonRequestRepository::builder()
-                .connection(transaction)
+                .connection(write.transaction())
                 .build()
                 .locked_ids(&[observed.id])
                 .await?
@@ -455,7 +455,10 @@ async fn lock_held_request(
                         && row.requester_agent_id == Some(agent)
                         && row.waits_on == observed.waits_on
                 })
-                .ok_or(SpaceAccessError::StalePlan)?,
+                .ok_or_else(|| {
+                    write.mark_stale_plan();
+                    SpaceAccessError::StalePlan
+                })?,
         ),
         None => None,
     };
@@ -612,6 +615,7 @@ async fn lock_rename_memberships(
         return Err(AgentMembershipError::NotJoined);
     }
     if ids != current.iter().map(|row| row.id).collect() {
+        write.mark_stale_plan();
         return Err(SpaceAccessError::StalePlan.into());
     }
     super::space_state::open_spaces(
@@ -630,7 +634,9 @@ pub async fn decide_agent_join(
     approve: bool,
 ) -> Result<AgentAdmission, AgentMembershipError> {
     state
-        .run_write(async |write| decide_agent_join_in(write, caller, request, approve).await)
+        .run_retrying_write(async |write| {
+            decide_agent_join_in(write, caller, request, approve).await
+        })
         .await
 }
 

@@ -26,8 +26,9 @@ pub struct ReachJoin {
 
 /// Joins or raises a person with reach to Owner, subject to their Space-role cap.
 ///
-/// On `SpaceAccessError::StalePlan`, roll back the whole transaction, including any host
-/// writes and idempotency claim, and retry the original inputs with [`crate::retry_stale_plan`].
+/// `write_once` and `LibraryState::run_retrying_write` rerun this on `SpaceAccessError::StalePlan`.
+/// In a transaction of your own, roll it back, host writes and idempotency claim included, and
+/// retry the original inputs with [`crate::retry_stale_plan`].
 pub async fn join_space_as_owner_in(
     write: &mut Write<'_>,
     caller: &Caller,

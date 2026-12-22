@@ -111,7 +111,7 @@ pub(crate) struct RemoveCommentResponse {
     comment: lorebay_core::Comment,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(untagged)]
 enum Mutation {
     Add(AddCommentRequest),
@@ -454,6 +454,13 @@ async fn mutate(
         number: path.comment,
     };
     let expected = prepare_comment_call(library, caller, call).await?;
+    // The slug can move to another space, so everything from here names the space by ID.
+    let space = expected.space_id.to_string();
+    let target = CommentTarget {
+        space: &space,
+        ..target
+    };
+    let call = CommentCall { target, ..call };
     if key.is_some() {
         authorize_repeat(library, caller, operation, CallTarget::Space(target.space)).await?;
     }

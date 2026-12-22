@@ -5,8 +5,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::routing::{delete, post};
 use lorebay_core::{
-    AgentDeparture, AgentDepartureKey, CallTarget, Caller, LibraryState, WriteCall, WriteOperation,
-    Written, retry_stale_plan, write_once,
+    AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
     FoundSpace, ListedSpace, NewSpace, OpenSpace, Space, SpaceChanges, SpaceInputError, SpaceRole,
@@ -681,41 +680,29 @@ pub(crate) async fn join_as_owner<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<JoinAsOwnerRequest>,
 ) -> Result<(StatusCode, Json<WriteResult<SpaceMemberResponse>>), ApiProblem> {
-    retry_stale_plan(
-        || join_attempt(state.library(), &caller, (&path.space, key), &request),
-        ApiProblem::is_stale_plan,
-    )
-    .await
-}
-
-async fn join_attempt(
-    library: &LibraryState,
-    caller: &Caller,
-    (reference, key): (&str, Option<IdempotencyKey>),
-    request: &JoinAsOwnerRequest,
-) -> Result<(StatusCode, Json<WriteResult<SpaceMemberResponse>>), ApiProblem> {
+    let (library, reference) = (state.library(), path.space.as_str());
     let operation = WriteOperation::JoinSpaceAsOwner;
     let (space, ids) = if key.is_some() {
-        let space = resolve_reach_space(library, caller, reference).await?;
+        let space = resolve_reach_space(library, &caller, reference).await?;
         let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
         (space, vec![id])
     } else {
         (reference.to_owned(), Vec::new())
     };
     let keyed = keyed_write(
-        caller,
+        &caller,
         key,
         ("POST", JOIN_AS_OWNER_ROUTE, ids),
-        Some(request),
+        Some(&request),
     )?;
     let call = WriteCall {
-        caller,
+        caller: &caller,
         keyed: keyed.as_ref(),
         operation,
         target: CallTarget::Space(&space),
     };
     let written = write_once(library, call, async |write| {
-        let result = join_space_as_owner_in(write, caller, &space, request.confirm).await?;
+        let result = join_space_as_owner_in(write, &caller, &space, request.confirm).await?;
         let status = if result.joined {
             StatusCode::CREATED
         } else {
@@ -728,7 +715,7 @@ async fn join_attempt(
     .await?;
     let (status, member) = match written {
         Written::First(result) => result,
-        Written::Repeated(outcome) => repeat_member(library, caller, &outcome).await?,
+        Written::Repeated(outcome) => repeat_member(library, &caller, &outcome).await?,
     };
     Ok((status, Json(WriteResult::done(member.into()))))
 }

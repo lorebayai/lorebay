@@ -447,6 +447,7 @@ async fn review(
     value(WriteResult::done(reviewed))
 }
 
+#[derive(Clone)]
 enum VerdictCall {
     Accept(AcceptTaskInput),
     Decline(DeclineTaskInput),
@@ -590,7 +591,7 @@ async fn write_task(
     caller: &Caller,
     arguments: &Arguments,
     operation: WriteOperation,
-    write: impl AsyncFnOnce(&mut Write<'_>, TaskTarget<'_>) -> Result<TaskWrite, TaskError>,
+    write: impl AsyncFnOnce(&mut Write<'_>, TaskTarget<'_>) -> Result<TaskWrite, TaskError> + Clone,
 ) -> Result<TaskWrite, ToolError> {
     let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, operation, target(&task_id));
