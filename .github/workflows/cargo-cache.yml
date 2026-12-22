@@ -6,7 +6,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -52,33 +52,24 @@ jobs:
         env:
           CI: ""
         run: moon run libs/rust/server:entity-generator
-      - name: Run Cargo Warmup
+      - name: Run Workspace Clippy
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run :lint :build --query "taskToolchain=rust"
-      - name: Build Test Targets
+        run: cargo clippy --workspace --all-targets --locked --features lorebay-server/entity-generation -- -D warnings
+      - name: Build Unit Tests
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run :test :integration :integration-postgres --query "taskToolchain=rust && project!=[libs/rust/renderer,lorebay-renderer]" -- --no-run
-      - name: Build Renderer Tests
+        run: cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation --no-run
+      - name: Build Entity Preparer
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: cargo test --package lorebay-renderer --locked --no-run
-      # A batch builds its own dependency variants; this warms each whole-shard batch, which PRs that affect a whole shard run.
+        run: bash ci/generate-entities.sh --build-only
       - name: Build Batch Targets
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: moon run root:integration-batch root:integration-postgres-batch -- all --no-run
-
-  renderer:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Repo
-        uses: actions/checkout@v7.0.1
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v4.4.1
-      - name: Cache Renderer Dependencies
-        uses: docker/build-push-action@v7.4.0
-        with:
-          context: .
-          file: libs/rust/renderer/Dockerfile
-          target: deps
-          build-args: PROFILE=dev
-          cache-from: type=gha,scope=renderer
-          cache-to: type=gha,scope=renderer,mode=max
+      - name: Build Reference Host
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo build --locked --package lorebay-server --example reference_host
+      - name: Build Server Tests
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo test --package lorebay-server --test api --locked --no-run
+      - name: Build Renderer Tests
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo test --package lorebay-renderer --test api --locked --no-run

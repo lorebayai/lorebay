@@ -80,7 +80,8 @@ moon ci
 `services/daemon:integration` and `services/daemon:integration-postgres`.
 It regenerates the entities of every crate with an `entity-tables.txt` on
 Postgres, through `root:entities-check-<crate>`, and compares them with the
-committed files. Both backends use these entity files. Run
+committed files. The checks in one Moon run share the database preparer build.
+Both backends use these entity files. Run
 `moon run root:generate-entities-<crate>`, such as
 `moon run root:generate-entities-core`, or
 `bash ci/generate-entities.sh <crate>` to update one crate's entities.
@@ -91,7 +92,7 @@ the requested crate's existing tables and leaves its folder alone if none
 exist. The generator accepts every column type.
 The shared script builds `sea-orm-cli` at the workspace's SeaORM version with
 `sqlx-postgres`; CI caches the executable and its build directory. The install
-root is `$HOME/.cache/lorebay/entity-tools-postgres`; its build directory is
+root is `$HOME/.cache/lorebay/entity-tools-postgres` and the build directory is
 `$HOME/.cache/lorebay/entity-tools-postgres-build`.
 
 ## Making a change

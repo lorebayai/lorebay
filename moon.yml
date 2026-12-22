@@ -58,9 +58,16 @@ tasks:
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
+  build-entity-database:
+    toolchains: ["system"]
+    command: "bash ci/generate-entities.sh --build-only"
+    inputs: ["@group(entities)"]
+    options:
+      cache: false
   generate-entities-audit:
     toolchains: ["system"]
-    command: "bash ci/generate-entities.sh audit"
+    command: "bash ci/generate-entities.sh --skip-build audit"
+    deps: ["~:build-entity-database"]
     inputs:
       - "@group(entities)"
       - "libs/rust/audit/entity-tables.txt"
@@ -75,7 +82,8 @@ tasks:
       runInCI: true
   generate-entities-http:
     toolchains: ["system"]
-    command: "bash ci/generate-entities.sh http"
+    command: "bash ci/generate-entities.sh --skip-build http"
+    deps: ["~:build-entity-database"]
     inputs:
       - "@group(entities)"
       - "libs/rust/http/entity-tables.txt"
@@ -90,7 +98,8 @@ tasks:
       runInCI: true
   generate-entities-jobs:
     toolchains: ["system"]
-    command: "bash ci/generate-entities.sh jobs"
+    command: "bash ci/generate-entities.sh --skip-build jobs"
+    deps: ["~:build-entity-database"]
     inputs:
       - "@group(entities)"
       - "libs/rust/jobs/entity-tables.txt"
@@ -105,7 +114,8 @@ tasks:
       runInCI: true
   generate-entities-auth:
     toolchains: ["system"]
-    command: "bash ci/generate-entities.sh auth"
+    command: "bash ci/generate-entities.sh --skip-build auth"
+    deps: ["~:build-entity-database"]
     inputs:
       - "@group(entities)"
       - "libs/rust/auth/entity-tables.txt"
@@ -120,7 +130,8 @@ tasks:
       runInCI: true
   generate-entities-core:
     toolchains: ["system"]
-    command: "bash ci/generate-entities.sh core"
+    command: "bash ci/generate-entities.sh --skip-build core"
+    deps: ["~:build-entity-database"]
     inputs:
       - "@group(entities)"
       - "libs/rust/core/entity-tables.txt"
@@ -135,7 +146,8 @@ tasks:
       runInCI: true
   generate-entities-live:
     toolchains: ["system"]
-    command: "bash ci/generate-entities.sh live"
+    command: "bash ci/generate-entities.sh --skip-build live"
+    deps: ["~:build-entity-database"]
     inputs:
       - "@group(entities)"
       - "libs/rust/live/entity-tables.txt"
@@ -150,7 +162,8 @@ tasks:
       runInCI: true
   generate-entities-notifications:
     toolchains: ["system"]
-    command: "bash ci/generate-entities.sh notifications"
+    command: "bash ci/generate-entities.sh --skip-build notifications"
+    deps: ["~:build-entity-database"]
     inputs:
       - "@group(entities)"
       - "libs/rust/notifications/entity-tables.txt"
@@ -165,7 +178,8 @@ tasks:
       runInCI: true
   generate-entities-server:
     toolchains: ["system"]
-    command: "bash ci/generate-entities.sh server"
+    command: "bash ci/generate-entities.sh --skip-build server"
+    deps: ["~:build-entity-database"]
     inputs:
       - "@group(entities)"
       - "libs/rust/server/entity-tables.txt"
@@ -179,7 +193,8 @@ tasks:
       runInCI: true
   generate-entities-storage:
     toolchains: ["system"]
-    command: "bash ci/generate-entities.sh storage"
+    command: "bash ci/generate-entities.sh --skip-build storage"
+    deps: ["~:build-entity-database"]
     inputs:
       - "@group(entities)"
       - "libs/rust/storage/entity-tables.txt"

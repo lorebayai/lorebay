@@ -122,11 +122,16 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
-      # moon ci takes no --query; these flags reproduce it, and lint-root runs root:lint.
+      - name: Check Rust Changes
+        id: rust
+        shell: bash
+        run: moon query tasks --affected --id lint --toolchain rust | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
+      - name: Run Workspace Clippy
+        if: steps.rust.outputs.affected == 'true'
+        run: cargo clippy --workspace --all-targets --locked --features lorebay-server/entity-generation -- -D warnings
       - name: Run Lint Checks
-        run: moon exec :lint :check :plugin --query "project!=[root,lorebay]" --ci --affected --on-failure continue --summary detailed --downstream none
-      # moon exec's --query keeps or drops whole projects, so the root project's checks
-      # run in their own step, which runs even after a lint failure.
+        if: ${{ !cancelled() }}
+        run: moon exec :lint :check :plugin --query "project!=[root,lorebay] && language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
       - name: Run Repo Checks
         if: ${{ !cancelled() }}
         env:
@@ -272,7 +277,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [daemon, server, rest]
+        shard: [daemon, cli, server, rest]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1

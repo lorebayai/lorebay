@@ -38,6 +38,7 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS deps
 ARG PROFILE
+ENV CARGO_PROFILE_DEV_DEBUG=0
 COPY --from=planner /repo/recipe.json recipe.json
 # The skeleton's empty sources trigger unused_dependencies; scoping this to cook keeps the build stage's workspace lints active.
 RUN CARGO_BUILD_WARNINGS=allow cargo chef cook --locked --profile "$PROFILE" --package lorebay-renderer --features sidecar --recipe-path recipe.json

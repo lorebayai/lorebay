@@ -33,6 +33,17 @@ Imported by `.github/AGENTS.md`.
 - Local actions in `.github/actions/` take no version.
 - Dependabot updates actions and their lockfile entries in the same PR.
 
+## Cargo cache
+
+- `cargo-cache.yml` warms the shared compiled dependency cache on `main`
+  using `Swatinem/rust-cache` with third-party dependencies only. It sets
+  `cancel-in-progress: false` so a push never cancels a run saving a new key.
+- Jobs that share the cache run `bash ci/rust-toolchain.sh`, declare the same
+  `CARGO*` profile variables, and use the same `shared-key` and
+  `cache-directories`. Bump `shared-key` when `Cargo.toml` changes
+  `[profile]` or `[workspace.dependencies]` features.
+- `renderer-cache.yml` keeps the renderer image's BuildKit cache warm.
+
 ## Runs
 
 - Each workflow runs from one automatic trigger, except that the workflow
