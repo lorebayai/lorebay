@@ -7,8 +7,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use lorebay_auth::{AuthState, ProfileChange, ProfileError, change_profile, delete_account};
 use lorebay_core::{
-    OperationWriteRecord, Person, PersonError, TenantError, TenantSlug, WriteOperation, WriteScope,
-    person_by_id, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    OperationWriteRecord, Person, PersonError, TenantError, TenantKind, TenantSlug, WriteOperation,
+    WriteScope, person_by_id, tenant_slug_availability, tenants_by_id, tenants_by_slug,
 };
 use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseConnection, TransactionTrait};
@@ -102,30 +102,51 @@ async fn verify_reclaim_and_org_claim(
         };
         assert_slug_state(harness, &[reserved], false).await?;
     }
-    assert_claimed_slug(harness, "alice", &alice.personal.to_string()).await?;
+    assert_claimed_slug(
+        harness,
+        "alice",
+        &alice.personal.to_string(),
+        TenantKind::Personal,
+    )
+    .await?;
     let runner = harness.start_job(db).await?;
     until(LONG_WAIT, async || {
         let tx = harness.state.database.connection().begin().await?;
-        let free = tenant_slug_availability(&tx, &TenantSlug::try_from("alice-2".to_owned())?)
-            .await?
-            .available;
+        let free = tenant_slug_availability(
+            &tx,
+            &TenantSlug::try_from("alice-2".to_owned())?,
+            TenantKind::Personal,
+        )
+        .await?
+        .available;
         tx.commit().await?;
         Ok(free.then_some(()))
     })
     .await?;
     runner.stop().await;
-    assert_claimed_slug(harness, "alice", &alice.personal.to_string()).await?;
+    assert_claimed_slug(
+        harness,
+        "alice",
+        &alice.personal.to_string(),
+        TenantKind::Personal,
+    )
+    .await?;
     assert_slug_state(harness, &["alice-2"], true).await?;
     let claimed = harness.create_org(past_org_id(5), "alice-2").await?;
-    assert_claimed_slug(harness, "alice-2", &claimed.id).await?;
+    assert_claimed_slug(harness, "alice-2", &claimed.id, TenantKind::Org).await?;
     Ok(())
 }
 
-async fn assert_claimed_slug(harness: &AuthHarness, slug: &str, tenant: &str) -> Result<()> {
+async fn assert_claimed_slug(
+    harness: &AuthHarness,
+    slug: &str,
+    tenant: &str,
+    kind: TenantKind,
+) -> Result<()> {
     assert_eq!(harness.personal_tenant(slug).await?.id, tenant);
     let transaction = harness.state.database.connection().begin().await?;
     assert!(
-        !tenant_slug_availability(&transaction, &TenantSlug::try_from(slug.to_owned())?)
+        !tenant_slug_availability(&transaction, &TenantSlug::try_from(slug.to_owned())?, kind)
             .await?
             .available
     );
@@ -169,8 +190,12 @@ async fn verify_rename(
     wait_for_people_and_commits(harness, alice, ("alice-2", "Alice Two"), 5, LONG_WAIT).await?;
     until(LONG_WAIT, async || {
         let read = harness.state.database.connection().begin().await?;
-        let free =
-            tenant_slug_availability(&read, &TenantSlug::try_from("alice".to_owned())?).await?;
+        let free = tenant_slug_availability(
+            &read,
+            &TenantSlug::try_from("alice".to_owned())?,
+            TenantKind::Personal,
+        )
+        .await?;
         read.commit().await?;
         Ok(free.available.then_some(()))
     })
@@ -203,9 +228,13 @@ async fn assert_slug_state(harness: &AuthHarness, slugs: &[&str], available: boo
                 .is_empty()
         );
         assert_eq!(
-            tenant_slug_availability(&tx, &TenantSlug::try_from((*slug).to_owned())?)
-                .await?
-                .available,
+            tenant_slug_availability(
+                &tx,
+                &TenantSlug::try_from((*slug).to_owned())?,
+                TenantKind::Personal,
+            )
+            .await?
+            .available,
             available
         );
     }

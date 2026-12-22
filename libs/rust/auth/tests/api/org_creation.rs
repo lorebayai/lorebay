@@ -237,7 +237,7 @@ async fn create_org_rolls_back_first_space_and_host_rows_when_host_write_fails()
                 .is_empty()
         );
         assert!(
-            tenant_slug_availability(&read, &"new-org".to_owned().try_into()?)
+            tenant_slug_availability(&read, &"new-org".to_owned().try_into()?, TenantKind::Org)
                 .await?
                 .available
         );
