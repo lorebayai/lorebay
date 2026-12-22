@@ -710,6 +710,7 @@ macro_rules! __archived_write_cases {
     () => {
         $crate::__archived_write_cases! {
             AcceptTask => Refused(Case("archived_accept_task")),
+            AddAccountEvent => Unscoped("operates outside a single space"),
             AddCheckpoint => Refused(Case("archived_add_checkpoint")),
             AddComment => Refused(Case("archived_AddComment")),
             AddExportContents => Allowed(Library("create_export_saves_space_zip_for_owner")),

@@ -140,9 +140,8 @@ pub(crate) fn valid_device_id(value: &str) -> bool {
             .is_some_and(|bytes| bytes.len() == DEVICE_ID_BYTES)
 }
 
-pub(crate) fn parse_client_agent(
-    agent: Option<&str>,
-) -> (Option<&'static str>, Option<&'static str>) {
+/// The browser and system of a `Lorebay-Client-Agent` value, from the fixed list.
+pub fn parse_client_agent(agent: Option<&str>) -> (Option<&'static str>, Option<&'static str>) {
     let Some(agent) = agent else {
         return (None, None);
     };

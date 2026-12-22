@@ -373,8 +373,9 @@ async fn report_released(State(released): State<Released>) -> Json<BTreeMap<&'st
 async fn unreleased_surface_answers_not_released() {
     let mut fixture = Fixture::new().await;
     let token = sign_in(&mut fixture).await;
-    fixture.config.release.insert("mcp".into(), false);
-    fixture.config.release.insert("audit_log".into(), false);
+    for name in ["mcp", "audit_log", "sign_in_security", "social_sign_in"] {
+        fixture.config.release.insert(name.into(), false);
+    }
     let host = HostRoute::builder()
         .listener(Listener::Public)
         .path("/v1/ref")
@@ -411,6 +412,7 @@ async fn unreleased_surface_answers_not_released() {
         .await;
     }
     assert_closed_comment_routes(&router).await;
+    assert_closed_identity_routes(&router).await;
     let denied = call(&router, "POST", "/api/v1/ref/closed", Some("bad")).await;
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(denied.headers()["www-authenticate"], "Bearer");
@@ -424,6 +426,16 @@ async fn unreleased_surface_answers_not_released() {
         .unwrap();
     assert_unsupported(router.oneshot(oversized).await.unwrap(), "personal_spaces").await;
     fixture.close().await;
+}
+
+async fn assert_closed_identity_routes(router: &Router) {
+    for (method, path) in [
+        ("PUT", "/api/v1/me/identities"),
+        ("GET", "/api/v1/me/identities/id"),
+    ] {
+        let response = call(router, method, path, None).await;
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
 }
 
 async fn assert_closed_comment_routes(router: &Router) {

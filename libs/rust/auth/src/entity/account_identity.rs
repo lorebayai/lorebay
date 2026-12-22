@@ -11,6 +11,12 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
     pub subject: String,
     pub linked_at: DateTimeWithTimeZone,
+    #[sea_orm(unique)]
+    pub id: Uuid,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub provider: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub address: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

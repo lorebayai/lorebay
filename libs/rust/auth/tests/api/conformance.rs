@@ -57,8 +57,69 @@ mod users_file {
 }
 
 mod database {
+    use anyhow::{Context as _, Result};
+    use axum::http::{Method, StatusCode};
+    use serde_json::Value;
+    use uuid::Uuid;
+
+    use super::super::helpers::{auth_request, create_browser_session, response_json, token};
     use super::{IdentityDriver, make_database};
     lorebay_testkit::conformance_account_store!(make_database, IdentityDriver, database);
+
+    #[tokio::test]
+    async fn ways_to_sign_in_lists_identities_that_name_a_provider() -> Result<()> {
+        make_database(async |driver| {
+            let session = create_browser_session(driver.state(), "alice").await?;
+            let bearer = token(&session)?;
+            let profile = response_json(
+                auth_request(
+                    driver.state(),
+                    Method::GET,
+                    "/me/profile",
+                    Value::Null,
+                    Some(bearer),
+                )
+                .await?,
+                StatusCode::OK,
+            )
+            .await?;
+            let account = Uuid::parse_str(profile["id"].as_str().context("missing account id")?)?;
+            let listed_id = driver
+                .seed_identity(
+                    account,
+                    "https://issuer.example",
+                    "listed-subject",
+                    Some(("google", "alice@example.com")),
+                )
+                .await?;
+            driver
+                .seed_identity(account, "https://issuer.example", "unlisted-subject", None)
+                .await?;
+            let response = auth_request(
+                driver.state(),
+                Method::GET,
+                "/me/identities",
+                Value::Null,
+                Some(bearer),
+            )
+            .await?;
+            assert!(
+                response.headers()["cache-control"]
+                    .to_str()?
+                    .contains("no-store")
+            );
+            let body = response_json(response, StatusCode::OK).await?;
+            assert!(body["password"]["set_at"].is_string());
+            let identities = body["identities"].as_array().context("identities array")?;
+            assert_eq!(identities.len(), 1);
+            assert_eq!(identities[0]["id"], listed_id.to_string());
+            assert_eq!(identities[0]["provider"], "google");
+            assert_eq!(identities[0]["address"], "alice@example.com");
+            assert!(identities[0]["linked_at"].is_string());
+            Ok(())
+        })
+        .await
+    }
 }
 
 mod fake_hosted {

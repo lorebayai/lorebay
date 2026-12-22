@@ -9,6 +9,7 @@ import type {
   BrowserSession,
   SecurityChange,
   SecurityDialog,
+  SecurityMethod,
   SecuritySubmission,
 } from "../../views/account/accounts/sign-in-and-security/security-model";
 import { SecurityView } from "../../views/account/accounts/sign-in-and-security/security-view";
@@ -18,10 +19,12 @@ import { PersonalSection } from "./personal-section";
 
 export function SettingsSecurityClient({
   viewerId,
+  initialMethods,
   initialBrowsers,
   showSecurityEmails,
 }: {
   viewerId: string;
+  initialMethods: readonly SecurityMethod[];
   initialBrowsers: readonly BrowserSession[];
   showSecurityEmails: boolean;
 }) {
@@ -162,7 +165,7 @@ export function SettingsSecurityClient({
           frame={frame}
           guardChange={guardChange}
           state={offline ? "offline" : "ready"}
-          methods={[]}
+          methods={initialMethods}
           browsers={browsers}
           supportsSecondStep={false}
           tokenCount={0}

@@ -202,11 +202,25 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
     "label"
-    "value"
-    "action"
-    "reason";
+    "value";
   row-gap: var(--space-xs);
   padding-inline-end: 0;
+}
+
+.methodRow[data-phone][data-variant="sign-in"][data-has-action]
+  [data-slot="settings-row-content"] {
+  grid-template-areas:
+    "label"
+    "value"
+    "action";
+}
+
+.methodRow[data-phone][data-variant="sign-in"][data-has-reason]
+  [data-slot="settings-row-content"] {
+  grid-template-areas:
+    "label"
+    "value"
+    "reason";
 }
 
 .methodRow[data-phone][data-variant="sign-in"]

@@ -374,12 +374,39 @@ fn account_identity() -> TableCreateStatement {
         .col(text(AccountIdentity::Issuer))
         .col(text(AccountIdentity::Subject))
         .col(timestamp_with_time_zone(AccountIdentity::LinkedAt))
+        .col(uuid(AccountIdentity::Id))
+        .col(text_null(AccountIdentity::Provider))
+        .col(text_null(AccountIdentity::Address))
         .primary_key(
             Index::create()
                 .name("account_identity_pkey")
                 .col(AccountIdentity::Issuer)
                 .col(AccountIdentity::Subject),
         )
+        .index(
+            Index::create()
+                .name("account_identity_id_key")
+                .unique()
+                .col(AccountIdentity::Id),
+        )
+        .check((
+            "account_identity_provider_address_check",
+            Expr::col(AccountIdentity::Provider)
+                .is_null()
+                .eq(Expr::col(AccountIdentity::Address).is_null()),
+        ))
+        .check((
+            "account_identity_address_check",
+            Expr::col(AccountIdentity::Address)
+                .is_null()
+                .or(length(AccountIdentity::Address).between(1, 254)),
+        ))
+        .check((
+            "account_identity_provider_check",
+            Expr::col(AccountIdentity::Provider)
+                .is_null()
+                .or(length(AccountIdentity::Provider).between(1, 64)),
+        ))
         .foreign_key(
             ForeignKey::create()
                 .name("account_identity_account_id_fkey")

@@ -28,6 +28,7 @@ pub use domain::{
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},
     person_sign_in::Identity,
     profile::{ProfileChange, ProfileError, change_profile, person_time_zone},
+    session::parse_client_agent,
     tenant_deletion::{
         DeletionCounts, OrgDeletion, TenantDeletionError, TenantDeletionPreview, delete_org_tenant,
         delete_org_tenant_checked_in_write, delete_org_tenant_in_write, preview_delete_tenant,
@@ -46,7 +47,8 @@ pub use inbound::*;
 pub use jobs::*;
 pub use lorebay_core::OrgRole;
 pub use me::{
-    delete_current_session_route, delete_session_route, list_sessions_route, profile_routes,
+    add_identity_route, delete_current_session_route, delete_session_route, list_identities_route,
+    list_sessions_route, profile_routes, remove_identity_route,
 };
 pub use migration::*;
 pub use notification_reads::*;

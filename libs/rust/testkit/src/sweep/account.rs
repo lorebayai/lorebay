@@ -555,5 +555,41 @@ async fn profile_sessions(
     );
     record(ledger, "GET", "/v1/me/sessions");
     record(ledger, "DELETE", "/v1/me/sessions/{session}");
+    identities(server, fixture, ledger).await
+}
+
+async fn identities(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let identities = read(server, "/v1/me/identities", &fixture.bob.browser).await?;
+    ensure!(identities["identities"].is_array(), "missing identities");
+    record(ledger, "GET", "/v1/me/identities");
+    for (method, path) in [
+        (Method::POST, "/v1/me/identities"),
+        (
+            Method::DELETE,
+            "/v1/me/identities/00000000-0000-7000-8000-000000000001",
+        ),
+    ] {
+        let response = server
+            .request(method.clone(), path, Some(&fixture.bob.browser))
+            .json(&json!({}))
+            .send()
+            .await?;
+        problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+        let recorded = if method == Method::DELETE {
+            "/v1/me/identities/{identity}"
+        } else {
+            path
+        };
+        record(ledger, method.as_str(), recorded);
+    }
     Ok(())
 }

@@ -1641,8 +1641,8 @@ enum RepeatAccess {
 fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAccess, CallerError> {
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
-        AcceptTask, AddCheckpoint, AddComment, AddExportContents, AddMember, AddPerson, AddPin,
-        AddRenditions, AddRequestReminders, AnswerRequest, ApprovePersonRequest,
+        AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddMember,
+        AddPerson, AddPin, AddRenditions, AddRequestReminders, AnswerRequest, ApprovePersonRequest,
         ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace, AskApproval, AskQuestion,
         BindAgentSession, CancelTask, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
         ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
@@ -1762,6 +1762,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | DeleteExpiredDeviceSignInRequests
         | DeleteExpiredSignIns
         | DeleteReplacedRefreshTokens
+        | AddAccountEvent
         | DeleteSession
         | DeleteTask
         | DeleteTenant

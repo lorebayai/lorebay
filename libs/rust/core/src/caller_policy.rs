@@ -306,6 +306,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DeclinePersonalContextProposal
             | WriteOperation::DeleteKnowledgeEntry
             | WriteOperation::DeletePersonalContext
+            | WriteOperation::AddAccountEvent
             | WriteOperation::DeleteSession
             | WriteOperation::DeleteSpace
             | WriteOperation::DeleteReplacedRefreshTokens

@@ -85,7 +85,7 @@ function SignInMethodRow({
   phone: boolean;
   onOpen: (change: SecurityChange) => void;
 }) {
-  const { method, value, change, blockedReason } = entry;
+  const { method, value, set, change, blockedReason } = entry;
   const action = change && (
     <Button
       size={phone ? "touch" : "page-action"}
@@ -117,6 +117,8 @@ function SignInMethodRow({
     method.kind === "password" ? (
       value ? (
         `Changed ${value}`
+      ) : set ? (
+        "Set"
       ) : (
         "Not set"
       )
@@ -129,6 +131,8 @@ function SignInMethodRow({
     <SettingsRow
       className={styles.methodRow}
       data-phone={phone || undefined}
+      data-has-action={change ? "" : undefined}
+      data-has-reason={blockedReason ? "" : undefined}
       label={securityMethodLabel(method)}
       leading={<ProviderMark method={method} decorative />}
       value={reading}
@@ -198,7 +202,7 @@ export function SecurityView({
               <div>
                 {methods.map((entry) => (
                   <SignInMethodRow
-                    key={securityMethodKey(entry.method)}
+                    key={entry.key ?? securityMethodKey(entry.method)}
                     entry={entry}
                     phone={phone}
                     onOpen={openChange}

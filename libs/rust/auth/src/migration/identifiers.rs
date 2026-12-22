@@ -189,8 +189,11 @@ pub(super) enum AccountDeletion {
 #[derive(DeriveIden)]
 pub(super) enum AccountIdentity {
     AccountId,
+    Address,
+    Id,
     Issuer,
     LinkedAt,
+    Provider,
     Subject,
     Table,
 }

@@ -1,11 +1,12 @@
 use chrono::{DateTime, Utc};
-use lorebay_core::{Event, LibraryState};
+use lorebay_core::{Event, LibraryState, WriteOperation, WriteOutcome};
 use sea_orm::DatabaseTransaction;
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{AccountInbound, InboundError};
+use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::repository::account::AccountRepository;
@@ -40,6 +41,19 @@ impl AccountInbound {
             .prepare_account_event(&transaction, account, event)
             .await;
         finish_write(&self.state.library, transaction, result, "account event").await
+    }
+
+    /// Records a newly linked identity or passkey inside the Host's write and leaves sessions live.
+    /// Finish the write with the returned records or roll back on error.
+    pub async fn add_account_event_in_write(
+        &self,
+        transaction: &DatabaseTransaction,
+        account: Uuid,
+        event: SignInEvent,
+    ) -> Result<WriteOutcome<()>, InboundError> {
+        self.prepare_account_event(transaction, account, event)
+            .await
+            .map(PreparedWrite::into_outcome)
     }
 
     async fn prepare_account_event(
@@ -79,7 +93,13 @@ impl AccountInbound {
             .occurred_at(DateTime::<Utc>::from(self.state.clock.now()))
             .build();
         append_account_event(&self.state.library, transaction, event).await?;
-        Ok(PreparedWrite::empty(()))
+        let record = account_scoped_record(
+            WriteOperation::AddAccountEvent,
+            account_id,
+            "account",
+            account_id,
+        );
+        Ok(PreparedWrite::records((), vec![record]))
     }
 }
 

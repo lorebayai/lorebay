@@ -1,6 +1,6 @@
 use axum::Router;
 use axum::extract::FromRef;
-use axum::routing::{MethodRouter, delete, get};
+use axum::routing::{MethodRouter, delete, get, post};
 
 use lorebay_http::idempotency_layer;
 
@@ -19,9 +19,37 @@ where
         .layer(idempotency_layer())
 }
 
+pub(crate) mod identities;
 pub(crate) mod namespaces;
 pub(crate) mod profile;
 pub(crate) mod sessions;
+
+/// Reads ways to sign in, mounted behind `web_api` and `sign_in_security`.
+pub fn list_identities_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    get(identities::list)
+}
+
+/// Refuses identity linking until social sign-in runs, behind `web_api`, `sign_in_security` and `social_sign_in`.
+pub fn add_identity_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    post(identities::add).layer(idempotency_layer())
+}
+
+/// Refuses identity unlinking until social sign-in runs, behind `web_api` and `sign_in_security`.
+pub fn remove_identity_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    delete(identities::remove).layer(idempotency_layer())
+}
 
 /// Browser device reads, mounted behind `web_api` and `sign_in_security`.
 pub fn list_sessions_route<S>() -> MethodRouter<S>

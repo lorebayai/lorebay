@@ -22,6 +22,16 @@ impl<C: ConnectionTrait> AccountIdentityRepository<'_, C> {
             .await
     }
 
+    pub async fn listed_by_account(&self, account_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::Provider.is_not_null())
+            .order_by_asc(Column::LinkedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_pair(&self, issuer: &str, subject: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::Issuer.eq(issuer))

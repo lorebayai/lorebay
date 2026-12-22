@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{LibraryState, TenantSlug};
-use lorebay_database::Database;
+use lorebay_database::{Database, begin_read};
 use lorebay_http::IdempotencyKey;
 use lorebay_types::{Clock, HashKey, Secret, now_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -25,15 +25,17 @@ use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::password::{hash_password, verify_password};
 use crate::domain::person_sign_in::password_check_slots;
 use crate::domain::random_id;
-use crate::domain::stored::stored_time;
+use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::write::finish_write;
 use crate::rate_limit::hash_key;
 use crate::repository::account::AccountRepository;
+use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_password::AccountPasswordRepository;
 use crate::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
-    AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode, NewAccount,
-    OutsideIdentity, PasswordChangeReason, SecondStep, normalized_address,
+    AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode, LinkedIdentity,
+    NewAccount, OutsideIdentity, PasswordChangeReason, PasswordWay, SecondStep, WaysToSignIn,
+    normalized_address,
 };
 
 /// Keeps local account credentials in the server's database.
@@ -319,6 +321,53 @@ impl AccountStore for DatabaseAccounts {
     ) -> BoxFuture<'a, Result<()>> {
         refuse()
     }
+
+    fn ways_to_sign_in<'a>(
+        &'a self,
+        account_id: &'a str,
+    ) -> BoxFuture<'a, Result<WaysToSignIn, AccountChangeError>> {
+        async move {
+            let bound = self.database().map_err(read_failure)?;
+            let id = require_stored_id(account_id).map_err(read_failure)?;
+            let transaction = begin_read(bound.database.connection())
+                .await
+                .map_err(read_failure)?;
+            let set_at = AccountPasswordRepository::builder()
+                .connection(&transaction)
+                .build()
+                .set_at(id)
+                .await
+                .map_err(read_failure)?;
+            let rows = AccountIdentityRepository::builder()
+                .connection(&transaction)
+                .build()
+                .listed_by_account(id)
+                .await
+                .map_err(read_failure)?;
+            transaction.commit().await.map_err(read_failure)?;
+            let identities = rows
+                .into_iter()
+                .map(|row| {
+                    let (Some(provider), Some(address)) = (row.provider, row.address) else {
+                        return Err(read_failure(
+                            "listed account identity is missing provider or address",
+                        ));
+                    };
+                    Ok(LinkedIdentity::builder()
+                        .id(row.id.to_string())
+                        .provider(provider)
+                        .address(address)
+                        .linked_at(row.linked_at.to_utc())
+                        .build())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(WaysToSignIn::builder()
+                .password(set_at.map(|time| PasswordWay::builder().set_at(time.to_utc()).build()))
+                .identities(identities)
+                .build())
+        }
+        .boxed()
+    }
 }
 
 /// Validates and hashes a password before opening a write transaction.
@@ -389,6 +438,11 @@ fn password_change_error(error: PasswordError) -> AccountChangeError {
 
 fn platform_failure(error: impl Display) -> AccountChangeError {
     tracing::error!(error = %error, "database password change failed");
+    AccountChangeError::PlatformFailure
+}
+
+fn read_failure(error: impl Display) -> AccountChangeError {
+    tracing::error!(error = %error, "database ways-to-sign-in read failed");
     AccountChangeError::PlatformFailure
 }
 

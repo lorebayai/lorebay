@@ -144,6 +144,27 @@ export const createSession = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+const linkedIdentity = z.object({
+  id: z.string(),
+  provider: z.string(),
+  address: z.string(),
+  linked_at: timestamp,
+});
+
+export const listIdentities = {
+  method: "GET",
+  path: "/v1/me/identities",
+  input: z.object({}),
+  answer: z.object({
+    password: z.object({ set_at: timestamp.nullable() }).nullable(),
+    identities: z.array(linkedIdentity),
+  }),
+  surface: "sign_in_security",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export type WaysToSignIn = z.output<typeof listIdentities.answer>;
+
 const sessionDevice = z.object({
   browser: z.string().nullable(),
   system: z.string().nullable(),

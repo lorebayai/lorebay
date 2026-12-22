@@ -184,6 +184,9 @@ pub(crate) async fn link_identity(
         issuer: outside.issuer,
         subject: outside.subject,
         linked_at,
+        id: primary_key(),
+        provider: None,
+        address: None,
     };
     AccountIdentityRepository::builder()
         .connection(transaction)

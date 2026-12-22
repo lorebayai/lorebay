@@ -26,10 +26,11 @@ use lorebay_auth::{
     AccountChangeError, AccountFlow, AccountStore, AccountStoreCapabilities, AgentSignInTimers,
     AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode, Identity,
     MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, PasswordChangeReason, SecondStep,
-    TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
-    caller_resolver, cli_sign_in_routes, consent_decision_route, consent_request_routes,
-    default_account_store, default_sign_up_policy, hash_password, jobs, link_routes, oauth_routes,
-    profile_routes, routes, session_routes, state as auth_state, token_verifier,
+    TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE, WaysToSignIn,
+    add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
+    consent_request_routes, default_account_store, default_sign_up_policy, hash_password, jobs,
+    link_routes, list_identities_route, oauth_routes, profile_routes, remove_identity_route,
+    routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
     Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
@@ -436,6 +437,13 @@ impl AccountStore for RecordingAccountStore {
         email: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
         self.inner.start_recovery(credential, email)
+    }
+
+    fn ways_to_sign_in<'a>(
+        &'a self,
+        account_id: &'a str,
+    ) -> BoxFuture<'a, Result<WaysToSignIn, AccountChangeError>> {
+        self.inner.ways_to_sign_in(account_id)
     }
 }
 
@@ -882,8 +890,19 @@ impl AuthHarness {
         anyhow::bail!("missing CreateAccount record for personal tenant {personal_tenant_id}")
     }
 
-    pub async fn seed_identity(&self, account_id: Uuid, issuer: &str, subject: &str) -> Result<()> {
+    pub async fn seed_identity(
+        &self,
+        account_id: Uuid,
+        issuer: &str,
+        subject: &str,
+        listed: Option<(&str, &str)>,
+    ) -> Result<Uuid> {
         let now = chrono::Utc::now().fixed_offset();
+        let id = Uuid::now_v7();
+        let (provider, address) = match listed {
+            Some((provider, address)) => (Some(provider), Some(address)),
+            None => (None, None),
+        };
         let query = Query::insert()
             .into_table(Alias::new("account_identity"))
             .columns([
@@ -891,13 +910,24 @@ impl AuthHarness {
                 Alias::new("issuer"),
                 Alias::new("subject"),
                 Alias::new("linked_at"),
+                Alias::new("id"),
+                Alias::new("provider"),
+                Alias::new("address"),
             ])
-            .values_panic([account_id.into(), issuer.into(), subject.into(), now.into()])
+            .values_panic([
+                account_id.into(),
+                issuer.into(),
+                subject.into(),
+                now.into(),
+                id.into(),
+                provider.into(),
+                address.into(),
+            ])
             .to_owned();
         let tx = self.state.database.begin_write().await?;
         tx.execute(&query).await?;
         self.state.database.commit_write(tx).await?;
-        Ok(())
+        Ok(id)
     }
 
     #[expect(
@@ -1399,6 +1429,11 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
             .merge(oauth_routes())
             .merge(session_routes())
             .merge(lorebay_auth::setup_link_routes(state))
+            .route(
+                "/me/identities",
+                list_identities_route().merge(add_identity_route()),
+            )
+            .route("/me/identities/{identity}", remove_identity_route())
             .route(
                 "/me/sessions",
                 lorebay_auth::create_session_route().merge(lorebay_auth::list_sessions_route()),
