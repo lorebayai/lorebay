@@ -41,7 +41,7 @@ use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, ErasureRecord, ErasureRegistry,
     JournalEntry, JournalPage, Part, StorageError, Upload, journal_entry, purge_functions,
 };
-use lorebay_testkit::database::{postgres, sqlite};
+use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteFile, SqliteTemplate};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbErr,
@@ -352,7 +352,7 @@ pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
         return;
     }
     let _database_slot = DATABASE_SLOTS.acquire().await.unwrap();
-    let test_database = postgres().await.unwrap_or_else(|error| panic!("{error:#}"));
+    let test_database = migrated_postgres().await;
     let test = AssertUnwindSafe(async {
         let database = connect(
             &test_database.url(),
@@ -361,7 +361,6 @@ pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
         .await
         .unwrap();
         let result = AssertUnwindSafe(async {
-            Migrator::up(&database, None).await.unwrap();
             let fixture = fixture(database.clone(), &test_database.url()).await;
             initialize_tenant(&fixture).await;
             run(&fixture).await;
@@ -391,14 +390,13 @@ pub async fn with_sqlite(run: impl AsyncFnOnce(&Fixture, &Fixture)) {
     if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
         return;
     }
-    let file = sqlite().unwrap();
+    let file = migrated_sqlite().await;
     let mut options = ConnectOptions::new(format!("sqlite://{}?mode=rwc", file.path().display()));
     options
         .max_connections(1)
         .map_sqlx_sqlite_opts(|options| options.foreign_keys(true).busy_timeout(TIMEOUT));
     let database = Database::connect(options.clone()).await.unwrap();
     let other = Database::connect(options).await.unwrap();
-    Migrator::up(&database, None).await.unwrap();
     let result = AssertUnwindSafe(async {
         let fixture = fixture(
             database.clone(),
@@ -1355,6 +1353,27 @@ pub async fn backend_pid(transaction: &DatabaseTransaction) -> i32 {
         .unwrap()
 }
 
+async fn migrated_sqlite() -> SqliteFile {
+    static TEMPLATE: SqliteTemplate = SqliteTemplate::new();
+    TEMPLATE
+        .copy(async |path| migrate_fixture(&format!("sqlite://{}?mode=rwc", path.display())).await)
+        .await
+        .unwrap()
+}
+
+async fn migrated_postgres() -> PostgresDatabase {
+    static TEMPLATE: PostgresTemplate = PostgresTemplate::new();
+    TEMPLATE.copy(migrate_fixture).await.unwrap()
+}
+
+async fn migrate_fixture(url: &str) -> Result<()> {
+    let database = connect(url, 1).await?;
+    let migrated = Migrator::up(&database, None).await;
+    database.close().await?;
+    migrated?;
+    Ok(())
+}
+
 async fn connect(url: &str, connections: u32) -> Result<DatabaseConnection> {
     let mut options = ConnectOptions::new(url);
     options
@@ -1576,12 +1595,12 @@ pub async fn with_postgres_blob_store(run: impl AsyncFn(&StoreFixture)) {
 async fn with_blob_store(backend: &str, kind: &str, run: &impl AsyncFn(&StoreFixture)) {
     let _slot = DATABASE_SLOTS.acquire().await.unwrap();
     let postgres = if backend == "postgres" {
-        Some(postgres().await.unwrap())
+        Some(migrated_postgres().await)
     } else {
         None
     };
     let sqlite = if backend == "sqlite" {
-        Some(sqlite().unwrap())
+        Some(migrated_sqlite().await)
     } else {
         None
     };
@@ -1604,7 +1623,6 @@ async fn with_blob_store(backend: &str, kind: &str, run: &impl AsyncFn(&StoreFix
     )
     .await
     .unwrap();
-    Migrator::up(&connection, None).await.unwrap();
     let fixture = fixture(connection.clone(), &url).await;
     initialize_tenant(&fixture).await;
     let runtime = RuntimeDatabase::connect(&DatabaseOptions::from_url(url.into()).unwrap())

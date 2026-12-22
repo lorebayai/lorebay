@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use argon2::password_hash::PasswordHasher;
 use argon2::{Algorithm, Argon2, Params, Version};
 use lorebay_server::ServerCommand;
+use lorebay_testkit::database::daemon_sqlite;
 use reqwest::{Client, Method, Response, StatusCode};
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
@@ -344,6 +345,16 @@ impl Server {
 
     pub async fn stop(mut self) -> Directory {
         self.begin_shutdown();
+        // Disposable scenarios can tear down after the daemon acknowledges SIGTERM.
+        self.wait_for_worker_event("shutdown begun; readiness disabled")
+            .await;
+        let _ = self.task.abort.take().unwrap().send(());
+        self.finish_shutdown().await;
+        self.directory
+    }
+
+    pub async fn stop_gracefully(mut self) -> Directory {
+        self.begin_shutdown();
         self.finish_shutdown().await;
         self.directory
     }
@@ -384,10 +395,13 @@ impl Server {
         configure: impl FnOnce(&mut Value),
         (command, env): (Option<ServerCommand>, BTreeMap<String, String>),
     ) -> Self {
-        let directory = directory.into().prepare().await;
+        let directory = directory.into().prepare_migrated().await;
         let mut config = start_config(&directory, users).await;
         let public_url_file = directory.path().join("bases-web");
         configure(&mut config);
+        if env.is_empty() {
+            seed_sqlite(&directory, &config).await;
+        }
         fs::write(public_url_file, config["bases"]["web"].as_str().unwrap()).unwrap();
         let public_url = config["bases"]["web"].as_str().unwrap().to_owned();
         let api_issuer = Url::parse(config["bases"]["api"].as_str().unwrap_or(
@@ -607,6 +621,7 @@ struct ServerTask {
     abort: Option<oneshot::Sender<()>>,
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<Result<()>>>,
+    exited: oneshot::Receiver<()>,
     logs: mpsc::UnboundedReceiver<WorkerEvent>,
     buffered: VecDeque<WorkerEvent>,
 }
@@ -639,6 +654,7 @@ impl ServerTask {
         let (abort, aborted) = oneshot::channel();
         let (started, listening) = oneshot::channel();
         let (events, logs) = mpsc::unbounded_channel();
+        let (exit, exited) = oneshot::channel();
         let control = Control {
             abort: aborted,
             shutdown: stopped,
@@ -646,6 +662,7 @@ impl ServerTask {
             events,
         };
         let thread = thread::spawn(move || {
+            let _exit = exit;
             Builder::new_current_thread()
                 .enable_all()
                 .build()?
@@ -661,6 +678,7 @@ impl ServerTask {
             abort: Some(abort),
             shutdown: Some(shutdown),
             thread: Some(thread),
+            exited,
             logs,
             buffered: VecDeque::new(),
         };
@@ -702,12 +720,8 @@ impl ServerTask {
     }
 
     async fn wait_for_exit(&mut self, budget: Duration) -> Result<()> {
-        let deadline = Instant::now() + budget;
-        while !self.thread.as_ref().unwrap().is_finished() {
-            if Instant::now() >= deadline {
-                self.fail("server did not exit before the deadline");
-            }
-            sleep(POLL_INTERVAL).await;
+        if timeout(budget, &mut self.exited).await.is_err() {
+            self.fail("server did not exit before the deadline");
         }
         self.join()
     }
@@ -785,12 +799,23 @@ async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
     })
 }
 
+async fn seed_sqlite(directory: &Directory, config: &Value) {
+    let data = directory.path().join("data");
+    if config["data_directory"] == json!(data)
+        && config["database_url"] == format!("sqlite:{}", data.join("lorebay.sqlite3").display())
+    {
+        daemon_sqlite(Path::new(env!("CARGO_BIN_EXE_lorebayd")), &data)
+            .await
+            .unwrap();
+    }
+}
+
 async fn serve(
     config: PathBuf,
     listener: BoundListener,
     umask: Option<u32>,
     (shared_command, extra_env): (Option<ServerCommand>, BTreeMap<String, String>),
-    control: Control,
+    mut control: Control,
 ) -> Result<()> {
     let mut executable = command(&config, umask);
     if let Some(ServerCommand::Serve) = shared_command {
@@ -819,8 +844,8 @@ async fn serve(
     // Readiness must accept new connections while the child drains in-flight requests.
     let mut forwarding = tokio::spawn(forward(listener, addresses[0]));
     tokio::select! {
-        _ = control.abort => { child.kill().await?; }
-        _ = control.shutdown => { stop(&mut child).await?; }
+        _ = &mut control.abort => { child.kill().await?; }
+        _ = control.shutdown => { stop(&mut child, control.abort).await?; }
         status = child.wait() => { anyhow::ensure!(status?.success(), "Server exited early"); }
         result = &mut forwarding => { result??; }
     }
@@ -887,14 +912,19 @@ async fn read_addresses(
     )
 }
 
-async fn stop(child: &mut Child) -> Result<()> {
+async fn stop(child: &mut Child, abort: oneshot::Receiver<()>) -> Result<()> {
     let pid = child.id().context("Server has no process ID")?;
     let status = Command::new("kill")
         .args(["-TERM", &pid.to_string()])
         .status()
         .await?;
     anyhow::ensure!(status.success(), "Server signal failed");
-    anyhow::ensure!(child.wait().await?.success(), "Server shutdown failed");
+    tokio::select! {
+        result = child.wait() => {
+            anyhow::ensure!(result?.success(), "Server shutdown failed");
+        }
+        _ = abort => child.kill().await?,
+    }
     Ok(())
 }
 

@@ -3446,6 +3446,7 @@ name = "lorebay-testkit"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "argon2",
  "aws-sdk-s3",
  "axum",
  "futures-util",

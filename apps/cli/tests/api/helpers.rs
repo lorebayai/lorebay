@@ -1,24 +1,24 @@
 use std::env;
 use std::fs::{self, File};
-use std::thread;
-
-use lorebay_testkit::database::{PostgresDatabase, postgres};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child as ServerChild, Command as ServerCommand, Output, Stdio};
+use std::thread;
 use std::time::Duration;
-use tokio::runtime::Builder;
-use uuid::Uuid;
 
+use lorebay_testkit::database::{PostgresDatabase, daemon_postgres, daemon_sqlite};
+use lorebay_testkit::fixture_password_hash;
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::{Child, ChildStderr, Command};
+use tokio::runtime::Builder;
 use tokio::time::{Instant, sleep, timeout};
 use url::{Url, form_urlencoded};
+use uuid::Uuid;
 
 const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -91,18 +91,14 @@ impl Server {
         let directory = TempDir::new().unwrap();
         let username = scenario_username(&directory);
         let users = directory.path().join("users.json");
-        write_users(&users, &username).await;
+        write_users(&users, &username);
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
             .timeout(HTTP_WAIT)
             .build()
             .unwrap();
-        let postgres = if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
-            Some(postgres().await.unwrap())
-        } else {
-            None
-        };
+        let postgres = prepare_database(&directory, &settings).await;
         for _ in 0..10 {
             let address = free_address().await;
             let internal_address = free_address().await;
@@ -744,6 +740,19 @@ pub fn query(url: &Url, key: &str) -> String {
         .into_owned()
 }
 
+async fn prepare_database(directory: &TempDir, settings: &Value) -> Option<PostgresDatabase> {
+    let binary = server_binary();
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return Some(daemon_postgres(&binary).await.unwrap());
+    }
+    if settings.get("database_url").is_none() && settings.get("data_directory").is_none() {
+        daemon_sqlite(&binary, &directory.path().join("data"))
+            .await
+            .unwrap();
+    }
+    None
+}
+
 fn server_config(
     directory: &TempDir,
     settings: &Value,
@@ -784,38 +793,13 @@ fn scenario_username(directory: &TempDir) -> String {
         .to_owned()
 }
 
-async fn write_users(path: &PathBuf, username: &str) {
-    let hash = password_hash().await;
+fn write_users(path: &Path, username: &str) {
+    let hash = fixture_password_hash(PASSWORD).unwrap();
     let users: Vec<_> = [username, SECOND_USERNAME]
         .into_iter()
         .map(|username| json!({"username":username,"password_hash":hash}))
         .collect();
     fs::write(path, serde_json::to_string(&users).unwrap()).unwrap();
-}
-
-async fn password_hash() -> String {
-    let mut child = Command::new(server_binary())
-        .arg("hash-password")
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(PASSWORD.as_bytes())
-        .await
-        .unwrap();
-    let output = timeout(WAIT, child.wait_with_output())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(output.status.success());
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 async fn ready(
@@ -843,7 +827,7 @@ async fn ready(
         {
             return true;
         }
-        sleep(Duration::from_millis(25)).await;
+        sleep(Duration::from_millis(5)).await;
     }
     false
 }
@@ -902,6 +886,7 @@ impl Daemon {
                 .arg("--config")
                 .arg(directory.path().join("server.json"))
                 .env_clear()
+                .env("TOKIO_WORKER_THREADS", "2")
                 .stdin(Stdio::null())
                 .stdout(File::create(directory.path().join("server.log")).unwrap())
                 .stderr(Stdio::inherit())

@@ -111,7 +111,7 @@ fn closed_url() -> Result<Url> {
 }
 
 async fn restart_delivering(server: Server, issuer: &TestIssuer, stub_url: &Url) -> Result<Server> {
-    let directory = server.stop().await;
+    let directory = server.stop_gracefully().await;
     let settings = issuer.settings();
     let server = Server::restart_with_users_configured(directory, &USERS, |config| {
         email_cfg(config, &settings, stub_url, None);

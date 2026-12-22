@@ -15,17 +15,20 @@ use anyhow::{Context, Result};
 use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use lorebay_auth::{AuthState, Config as IdentityConfig, UsersFileAccountMap, hash_password};
+use lorebay_auth::{AuthState, Config as IdentityConfig, UsersFileAccountMap};
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver,
     DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant,
     OperationWriteRecord, Refusal, RefusalKind, WriteRecord, WriteScope, create_tenant,
     person_by_id,
 };
-use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read};
+use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
-use lorebay_server::{Server, ServerBuilder, ServerCommand, ServerConfig};
-use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
+use lorebay_server::{OssMigrator, Server, ServerBuilder, ServerCommand, ServerConfig};
+use lorebay_testkit::database::{
+    PostgresDatabase, PostgresTemplate, SqliteFile, SqliteTemplate, postgres, sqlite,
+};
+use lorebay_testkit::fixture_password_hash;
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
@@ -79,17 +82,38 @@ pub struct WriteBoundary {
 
 impl Fixture {
     pub async fn new() -> Self {
+        Self::open(Schema::Migrated).await
+    }
+
+    pub async fn unmigrated() -> Self {
+        Self::open(Schema::Empty).await
+    }
+
+    async fn open(schema: Schema) -> Self {
+        static POSTGRES: PostgresTemplate = PostgresTemplate::new();
+        static SQLITE: SqliteTemplate = SqliteTemplate::new();
         let directory = TempDir::new().unwrap();
-        let (postgres, file, url) =
-            if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
-                let database = postgres().await.unwrap();
-                let url = database.url();
-                (Some(database), None, url)
-            } else {
-                let file = sqlite().unwrap();
-                let url = format!("sqlite:{}", file.path().display());
-                (None, Some(file), url)
+        let (postgres, file, url) = if env::var("LOREBAY_TEST_DATABASE").as_deref()
+            == Ok("postgres")
+        {
+            let database = match schema {
+                Schema::Empty => postgres().await,
+                Schema::Migrated => POSTGRES.copy(migrate_schema).await,
+            }
+            .unwrap();
+            let url = database.url();
+            (Some(database), None, url)
+        } else {
+            let file = match schema {
+                Schema::Empty => sqlite().unwrap(),
+                Schema::Migrated => SQLITE
+                    .copy(async |path| migrate_schema(&format!("sqlite:{}", path.display())).await)
+                    .await
+                    .unwrap(),
             };
+            let url = format!("sqlite:{}", file.path().display());
+            (None, Some(file), url)
+        };
         let config = ServerConfig::builder()
             .identity(
                 IdentityConfig::builder()
@@ -114,12 +138,26 @@ impl Fixture {
     }
 }
 
+enum Schema {
+    Empty,
+    Migrated,
+}
+
+async fn migrate_schema(url: &str) -> Result<()> {
+    let options = DatabaseOptions::from_url(Secret::from(url.to_owned()))?;
+    let database = options.connect_for_migrations().await?;
+    let migrated = migrate(&database, OssMigrator, HostMigrations::default()).await;
+    database.close().await?;
+    migrated?;
+    Ok(())
+}
+
 pub fn write_users_file(directory: &Path, name: &str, usernames: &[&str]) -> PathBuf {
     let users = directory.join(name);
-    let hash = hash_password("test-password").unwrap();
+    let hash = fixture_password_hash("test-password").unwrap();
     let entries: Vec<_> = usernames
         .iter()
-        .map(|username| json!({"username": username, "password_hash": hash.expose()}))
+        .map(|username| json!({"username": username, "password_hash": hash}))
         .collect();
     fs::write(&users, Value::Array(entries).to_string()).unwrap();
     users

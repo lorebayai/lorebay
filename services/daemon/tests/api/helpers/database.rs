@@ -6,7 +6,7 @@ use std::thread;
 
 use chrono::{TimeDelta, Utc};
 use lorebay_testkit::DbBackend;
-use lorebay_testkit::database::{PostgresDatabase, postgres};
+use lorebay_testkit::database::{PostgresDatabase, daemon_postgres, postgres};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use serde_json::Value;
@@ -85,7 +85,7 @@ impl Directory {
     pub async fn with_backend(backend: DbBackend) -> Self {
         let mut directory = Self::from(TempDir::new().unwrap());
         if matches!(backend, DbBackend::Postgres) {
-            directory.postgres = Some(postgres().await.unwrap());
+            directory.postgres = Some(migrated_postgres().await.unwrap());
         }
         directory.prepared = true;
         directory
@@ -103,12 +103,23 @@ impl Directory {
         self.listener.local_addr().unwrap()
     }
 
-    pub async fn prepare(mut self) -> Self {
+    pub async fn prepare(self) -> Self {
+        self.prepare_with(postgres).await
+    }
+
+    pub async fn prepare_migrated(self) -> Self {
+        self.prepare_with(migrated_postgres).await
+    }
+
+    async fn prepare_with(
+        mut self,
+        create: impl AsyncFnOnce() -> anyhow::Result<PostgresDatabase>,
+    ) -> Self {
         if !self.prepared
             && self.postgres.is_none()
             && env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres")
         {
-            self.postgres = Some(postgres().await.unwrap());
+            self.postgres = Some(create().await.unwrap());
         }
         self.prepared = true;
         self
@@ -174,6 +185,10 @@ pub async fn sqlite_database(path: &Path) -> DatabaseConnection {
                 .foreign_keys(false)
         });
     Database::connect(options).await.unwrap()
+}
+
+async fn migrated_postgres() -> anyhow::Result<PostgresDatabase> {
+    daemon_postgres(Path::new(env!("CARGO_BIN_EXE_lorebayd"))).await
 }
 
 async fn connect_postgres(url: &str) -> DatabaseConnection {

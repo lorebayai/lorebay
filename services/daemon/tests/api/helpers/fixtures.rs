@@ -4,19 +4,25 @@ use std::fs;
 use std::path::Path;
 use std::process::Stdio;
 
+use lorebay_testkit::fixture_password_hash;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+use tokio::sync::OnceCell;
 use tokio::time::timeout;
 
 use super::STARTUP_TIMEOUT;
 
 pub async fn write_users(path: &Path, users: &[(&str, &str)]) {
+    static COMMAND_CHECKED: OnceCell<()> = OnceCell::const_new();
+    COMMAND_CHECKED
+        .get_or_init(|| async { drop(password_hash(super::TEST_PASSWORD).await) })
+        .await;
     let mut hashes = HashMap::new();
     let mut entries = Vec::new();
     for &(username, password) in users {
         if let Entry::Vacant(entry) = hashes.entry(password) {
-            entry.insert(password_hash(password).await);
+            entry.insert(fixture_password_hash(password).unwrap());
         }
         entries.push(json!({"username": username, "password_hash": hashes[password]}));
     }

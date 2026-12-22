@@ -11,13 +11,14 @@ use testcontainers::{ContainerAsync, GenericImage, ImageExt, TestcontainersError
 use tokio::runtime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
+use uuid::Uuid;
 
 pub(crate) struct Lease {
     worker: Option<&'static UnboundedSender<Command>>,
 }
 
 impl Lease {
-    pub(crate) async fn acquire() -> Result<(Self, String)> {
+    pub(crate) async fn acquire() -> Result<(Self, String, Uuid)> {
         let (reply, started) = oneshot::channel();
         let worker = service();
         worker
@@ -27,11 +28,11 @@ impl Lease {
         let lease = Self {
             worker: Some(worker),
         };
-        let url = started
+        let (url, generation) = started
             .await
             .context(SERVICE_STOPPED)?
             .map_err(Error::msg)?;
-        Ok((lease, url))
+        Ok((lease, url, generation))
     }
 
     pub(crate) fn release(mut self) -> Result<()> {
@@ -69,12 +70,13 @@ const READY_MESSAGE: &str = "database system is ready to accept connections";
 const SERVICE_STOPPED: &str = "the test Postgres container worker has stopped";
 
 enum Command {
-    Acquire(oneshot::Sender<Result<String, String>>),
+    Acquire(oneshot::Sender<Result<(String, Uuid), String>>),
     Release(Sender<()>),
 }
 
 struct Running {
     container: ContainerAsync<GenericImage>,
+    generation: Uuid,
     url: String,
 }
 
@@ -85,13 +87,13 @@ struct Service {
 }
 
 impl Service {
-    async fn acquire(&mut self) -> Result<String> {
+    async fn acquire(&mut self) -> Result<(String, Uuid)> {
         self.leases += 1;
         let running = match &self.running {
             Some(running) => running,
             None => self.running.insert(start().await?),
         };
-        Ok(running.url.clone())
+        Ok((running.url.clone(), running.generation))
     }
 
     async fn release(&mut self) -> Result<(), TestcontainersError> {
@@ -175,5 +177,9 @@ async fn start() -> Result<Running> {
     let host = container.get_host().await?;
     let port = container.get_host_port_ipv4(POSTGRES_PORT).await?;
     let url = format!("postgres://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{host}:{port}");
-    Ok(Running { container, url })
+    Ok(Running {
+        container,
+        generation: Uuid::now_v7(),
+        url,
+    })
 }

@@ -61,7 +61,7 @@ async fn readiness_command_reports_ready_and_unreachable_servers() {
         "{}",
         String::from_utf8_lossy(&ready.stderr)
     );
-    let _directory = server.stop().await;
+    let _directory = server.stop_gracefully().await;
     let unreachable = timeout(TEST_TIMEOUT, probe().output())
         .await
         .unwrap()
@@ -90,7 +90,7 @@ async fn restart_preserves_spaces_and_sign_ins() {
     }
     let person = server.tokens().await;
     let space = create_space(&server, &person, "Persistent space").await;
-    let directory = server.stop().await;
+    let directory = server.stop_gracefully().await;
     let restarted = Server::restart_serving(directory).await;
     assert_eq!(
         list(&restarted, &person, &namespace_path("/spaces")).await,
@@ -104,7 +104,7 @@ async fn restart_preserves_spaces_and_sign_ins() {
         StatusCode::OK
     );
     assert_eq!(restarted.get("/readyz").await.status(), StatusCode::OK);
-    restarted.stop().await;
+    restarted.stop_gracefully().await;
 }
 
 #[tokio::test]
@@ -242,7 +242,7 @@ async fn startup_refuses_data_directory_from_earlier_release() {
         ("space_tenant", "earlier_space_tenant"),
         ("space_agent_file", "space_artifact"),
     ] {
-        let directory = Server::start().await.stop().await;
+        let directory = Server::start().await.stop_gracefully().await;
         let database = directory.open_database().await;
         database
             .execute(
