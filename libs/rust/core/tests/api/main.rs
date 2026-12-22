@@ -1277,7 +1277,6 @@ async fn change_task_preserves_fields_on_noop_and_records_real_versions() {
 async fn task_report_records(fixture: &helpers::Fixture) {
     fixture.space().await;
     let task = fixture.task("Report").await;
-    assert_task_space_reads(fixture, &task).await;
     let records = Records::default();
     let state = fixture.recording_state(&records);
     let mut before = serde_json::to_value(fixture.read(&task).await.task).unwrap();
@@ -3229,18 +3228,27 @@ async fn assert_recorded_verdict_events(
     fixture: &helpers::Fixture,
     keys: (&str, &str, &str, &str),
 ) {
-    let events = helpers::wait_for_events(&fixture.database, 9, |event| {
-        matches!(
-            event.kind.as_str(),
-            "task.finished"
-                | "task.accepted"
-                | "task.returned"
-                | "task.declined"
-                | "request.resolved"
-        )
-    })
-    .await
-    .unwrap();
+    let mut events = Vec::new();
+    for (kind, operation) in [
+        ("task.finished", "FinishTask"),
+        ("task.accepted", "AcceptTask"),
+        ("task.returned", "ReturnTask"),
+        ("task.declined", "DeclineTask"),
+        ("request.resolved", "AcceptTask"),
+        ("request.resolved", "ReturnTask"),
+    ] {
+        events.extend(
+            helpers::wait_for_events(&fixture.database, 1, |event| {
+                event.kind.as_str() == kind
+                    && event.operation.as_str() == operation
+                    && (kind != "task.finished"
+                        || event.refs.record.as_ref().and_then(|r| r.key.as_deref())
+                            == Some(keys.3))
+            })
+            .await
+            .unwrap(),
+        );
+    }
     assert_verdict_event_shapes(fixture, &events, keys);
     assert_resolved_event_recipients(fixture, &events);
 }

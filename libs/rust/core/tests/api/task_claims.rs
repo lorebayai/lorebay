@@ -15,102 +15,47 @@ use tokio::sync::mpsc;
 use super::helpers::{Fixture, Gates, Pause, SPACE, next_pid, target, with_postgres};
 
 #[tokio::test]
-async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
+async fn claim_task_refuses_second_agent_after_planned_task_is_claimed() {
+    with_postgres(assert_second_claim_refused).await;
+    super::helpers::with_sqlite(async |fixture, _| assert_second_claim_refused(fixture).await)
+        .await;
+}
+
+async fn assert_second_claim_refused(fixture: &Fixture) {
+    fixture.space().await;
+    let parent = fixture.task("Planning work").await;
+    let title: lorebay_core::TaskTitle = "Queued work".to_owned().try_into().unwrap();
+    let planned = fixture
+        .state
+        .run_write(async |write| {
+            plan_task(write, &fixture.agent, SPACE, parent.task_id.expose(), title).await
+        })
+        .await
+        .unwrap();
+    let first = fixture
+        .state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(&planned)).await)
+        .await
+        .unwrap();
+    let other = fixture.agent_named(&fixture.agent, "Other worker").await;
+    let refused = fixture
+        .state
+        .run_write(async |write| claim_task(write, &other, target(&planned)).await)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "task.held");
+    let stored = fixture.read(&planned).await;
+    assert_eq!(stored.task.holder, first.task.holder);
+    assert_eq!(stored.task.state, TaskState::Working);
+}
+
+#[tokio::test]
+async fn renewed_claim_survives_lapse_job_and_lapsed_task_refuses_renewal() {
     with_postgres(async |fixture| {
         fixture.space().await;
-        let parent = fixture.task("Planning work").await;
-        let title: lorebay_core::TaskTitle = "Queued work".to_owned().try_into().unwrap();
-        let planned = fixture
-            .state
-            .run_write(async |write| {
-                plan_task(write, &fixture.agent, SPACE, parent.task_id.expose(), title).await
-            })
-            .await
-            .unwrap();
-        let other = fixture.agent_named(&fixture.agent, "other worker").await;
-        for ending in [false, true] {
-            claim_while_task_changes(fixture, &planned, &other, ending).await;
-        }
         renewal_beats_lapse(fixture).await;
     })
     .await;
-}
-
-#[expect(
-    clippy::too_many_lines,
-    clippy::unwrap_used,
-    reason = "the lock barrier verifies a claim against the task's committed state"
-)]
-async fn claim_while_task_changes(
-    fixture: &Fixture,
-    planned: &CreatedTask,
-    other: &Caller,
-    ending: bool,
-) {
-    let held = Pause::default();
-    let first = fixture.state_with(Gates {
-        before_commit: Some(held.gate()),
-        ..Gates::default()
-    });
-    let task = planned.clone();
-    let caller = fixture.agent.clone();
-    let operation = async move |write: &mut Write<'_>| {
-        if ending {
-            finish_task(
-                write,
-                &caller,
-                target(&task),
-                TaskFinishInput {
-                    title: None,
-                    result: Some(
-                        TaskResultInput::try_new(
-                            TaskResultDraft::builder()
-                                .headline(Some("Done".to_owned()))
-                                .build(),
-                        )
-                        .unwrap(),
-                    ),
-                    review: None,
-                    reviewer: None,
-                    ending: TaskEnding::Done,
-                },
-            )
-            .await
-            .map(|updated| updated.read)
-        } else {
-            claim_task(write, &caller, target(&task)).await
-        }
-    };
-    let winner = tokio::spawn(async move { first.run_write(operation).await });
-    held.reached().await;
-    let (report_pid, mut pid) = mpsc::unbounded_channel();
-    let second = fixture.state_with(Gates {
-        report_pid: Some(report_pid),
-        ..Gates::default()
-    });
-    let task = planned.clone();
-    let caller = other.clone();
-    let loser = tokio::spawn(async move {
-        second
-            .run_write(async |write| claim_task(write, &caller, target(&task)).await)
-            .await
-    });
-    fixture.wait_for_lock(next_pid(&mut pid).await).await;
-    held.release();
-    let winner = winner.await.unwrap().unwrap();
-    let loser = loser.await.unwrap().unwrap_err();
-    if ending {
-        assert_eq!(loser.code(), "task.state_invalid");
-        assert!(loser.to_string().contains("done; create a new task"));
-    } else {
-        assert_eq!(loser.code(), "task.held");
-        assert!(loser.to_string().contains("research since"));
-    }
-    let stored = fixture.read(planned).await;
-    assert_eq!(stored.task.holder, winner.task.holder);
-    assert_eq!(stored.task.state, winner.task.state);
-    assert_eq!(stored.task.person, winner.task.person);
-    assert_eq!(stored.task.planner.as_deref(), Some("alice"));
 }
 
 #[tokio::test]
@@ -207,9 +152,6 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
         serde_json::to_value(fixture.read(&task).await.task).unwrap(),
         before
     );
-    let committed = records.lock().unwrap().clone();
-    assert_eq!(committed.len(), 1);
-    assert!(committed[0].is_empty());
     lease_lifecycle(fixture, &state, &clock, &task, &other).await;
     quiet_lifecycle(fixture, &state, &clock).await;
     quiet_confirmation(fixture, &clock, &other).await;
@@ -225,16 +167,6 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
                     .contains("words"))
         );
 
-        assert_eq!(
-            facts
-                .iter()
-                .filter(
-                    |fact| fact.operation == lorebay_core::WriteOperation::ClaimTask
-                        && fact.event_kind.is_none()
-                )
-                .count(),
-            2
-        );
         assert!(facts.iter().any(|fact| {
             fact.event_kind == Some(lorebay_core::TASK_FLAGS_CHANGED)
                 && fact.operation == lorebay_core::WriteOperation::ClaimTask

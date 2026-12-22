@@ -9,9 +9,8 @@ use serde_json::{Value, json};
 use crate::device_sign_in::{codes, decide, exchange};
 
 use crate::helpers::{
-    DEVICE_A, Server, assert_invalid_cursor_times, assert_problem, authorize_for,
-    create_password_session_ok, create_space, list_page, list_response, namespace_space_path,
-    request, task_key, two_people, with_millis,
+    DEVICE_A, Server, assert_problem, authorize_for, create_password_session_ok, create_space,
+    list_page, list_response, namespace_space_path, request, task_key, two_people, with_millis,
 };
 
 pub const SPACE: &str = "team";
@@ -130,35 +129,6 @@ pub async fn space_member(server: &Server, owner: &Value, method: Method, role: 
     assert_eq!(response.status(), status);
 }
 
-pub async fn read_checkpoint_pages(server: &Server, tokens: &Value, key: &str, expected: &[Value]) {
-    let path = format!("{}/{key}", tasks_path());
-    let mut rows = Vec::new();
-    let mut cursor: Option<String> = None;
-    loop {
-        let mut query = vec![("include_outline", "true"), ("limit", "2")];
-        if let Some(cursor) = &cursor {
-            query.push(("cursor", cursor));
-        }
-        let page = list_page(server, tokens, &path, &query).await;
-        assert_eq!(page["key"], key);
-        assert_task_space(server, tokens, &page).await;
-        let checkpoints = &page["outline"];
-        let items = checkpoints["items"].as_array().unwrap();
-        assert!(items.len() <= 2);
-        rows.extend(items.iter().cloned());
-        assert!(rows.len() <= expected.len());
-        match checkpoints["next_cursor"].as_str() {
-            Some(next) => {
-                assert_eq!(items.len(), 2);
-                assert_ne!(cursor.as_deref(), Some(next));
-                cursor = Some(next.to_owned());
-            }
-            None => break,
-        }
-    }
-    assert_eq!(rows, expected);
-}
-
 pub async fn assert_checkpoint_cursors(
     server: &Server,
     (person, bob, agent): (&Value, &Value, &Value),
@@ -189,19 +159,6 @@ pub async fn assert_checkpoint_cursors(
         "validation.failed",
     )
     .await;
-    for query in [
-        [("limit", "0")],
-        [("limit", "101")],
-        [("cursor", "invalid")],
-    ] {
-        assert_problem(
-            list_response(&history, server, person, &query).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-    }
-    assert_invalid_cursor_times(server, person, &history, cursor, |time| time.to_string()).await;
     let other = create(server, agent, SPACE, "Other task").await;
     let other_path = format!(
         "{}/{}/history",

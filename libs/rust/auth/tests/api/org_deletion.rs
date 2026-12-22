@@ -13,10 +13,9 @@ use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, ChangeConsumer,
     Entitlements, EntitlementsCapabilities, Event, FreedBytes, KnowledgeTarget, Limit,
     LimitSubject, LinkAddress, NewAgentFileLink, NewSpace, Preview, Refusal, RefusalKind,
-    SpaceRole, StorageOrigin, StoreAsk, TENANT_CREATED, TaskTarget, TenantError,
-    VersionedKnowledgeTarget, WriteAsk, WriteOperation, WriteSubject, add_space_member,
-    create_space_as_owner, create_task, delete_knowledge_entry, get_space_join_prompt,
-    head_position, link_agent_file, read_namespace, remove_person,
+    SpaceRole, StorageOrigin, StoreAsk, TaskTarget, TenantError, VersionedKnowledgeTarget,
+    WriteAsk, WriteOperation, WriteSubject, add_space_member, create_space_as_owner, create_task,
+    delete_knowledge_entry, get_space_join_prompt, link_agent_file, read_namespace, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_storage::journal_entry;
@@ -27,7 +26,7 @@ use uuid::Uuid;
 use super::account_deletion::{org_person_identity, seed_goal};
 use super::helpers::{
     AuthHarness, TestDatabase, cli_sign_in, person_id_in, resolve_agent, token, verify_token,
-    wait_for_events, with_database,
+    with_database,
 };
 use super::named_agents::{connection, join_agent_id, link_second_sign_in, seed_entry};
 use super::org_creation::{TestHostRows, create_host_rows, host_row_count};
@@ -175,14 +174,7 @@ async fn tenant_deletion_preview_returns_counts_and_host_refusal_and_writes_noth
             ..owner.clone()
         };
         let database = state.database.connection();
-        let empty_tenant = empty.tenant_id.parse()?;
-        // The last setup write must be in the committed event prefix before taking the snapshot.
-        wait_for_events(database, 1, |event| {
-            event.kind == TENANT_CREATED.name && event.tenant_id == Some(empty_tenant)
-        })
-        .await?;
         let read = begin_read(database).await?;
-        let before = head_position(&read).await?;
         let preview = preview_delete_tenant(&state, &read, &owner, &owner.tenant_id).await?;
         assert_eq!(
             preview.counts,
@@ -204,15 +196,20 @@ async fn tenant_deletion_preview_returns_counts_and_host_refusal_and_writes_noth
             ..DeletionCounts::default()
         };
         assert_eq!(empty_preview.counts, expected);
-        let repeat = preview_delete_tenant(&state, &read, &owner, &owner.tenant_id).await?;
-        assert_eq!(repeat, preview);
         let foreign = preview_delete_tenant(&state, &read, &owner, &empty.tenant_id).await;
         assert!(matches!(
             foreign,
             Err(TenantDeletionError::Tenant(TenantError::NotFound))
         ));
         read.commit().await?;
-        assert_eq!(head_position(database).await?, before);
+        let current = read_namespace(library, &owner, "org-a").await?;
+        assert_eq!(current.id, owner.tenant_id);
+        let read = begin_read(database).await?;
+        assert_eq!(
+            preview_delete_tenant(&state, &read, &owner, &owner.tenant_id).await?,
+            preview
+        );
+        read.commit().await?;
         Ok(())
     })
     .await

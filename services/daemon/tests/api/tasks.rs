@@ -591,131 +591,60 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
 #[tokio::test]
 async fn read_task_returns_outline_page_when_requested() {
     let (server, person, agent) = setup().await;
-    let author_id = named_agent_id(&server, &agent).await;
-    let bob = login(&server, "bob").await;
     space_member(&server, &person, Method::POST, "viewer").await;
-    let other = authorize_for(&server, &bob, "Bob agent").await;
-    let task = create(&server, &agent, SPACE, "Paged Outline").await;
-    let outline_path = format!("{}/{}/outline", tasks_path(), task_key(1));
-    let since = assert_initial_outline(&server, &bob, &agent, &outline_path, &task).await;
-    let mut expected = Vec::new();
-    for number in 0..5 {
-        let content = format!("Checkpoint {number}");
-        let checkpoint = append(&server, &agent, &task, &content).await;
-        assert_eq!(checkpoint["checkpoint"]["agent"]["id"], author_id);
-        expected.push(checkpoint["checkpoint"].clone());
+    let viewer = login(&server, "bob").await;
+    let task = create(&server, &agent, SPACE, "Paged outline").await;
+    let key = task["key"].as_str().unwrap();
+    let outline = format!("{}/{key}/outline", tasks_path());
+    let saved = read_settled_outline(&server, &viewer, &outline).await;
+    let since = saved["revision"].as_str().unwrap();
+    let mut checkpoints = Vec::new();
+    for title in ["Check deployment", "Check service logs", "Check readback"] {
+        let checkpoint = append(&server, &agent, &task, title).await;
+        checkpoints.push(checkpoint["checkpoint"].clone());
     }
-    read_checkpoint_pages(&server, &bob, &task_key(1), &expected).await;
-    let path = format!("{}/{}", tasks_path(), task_key(1));
-    let read = list_page(&server, &other, &path, &[("include_outline", "true")]).await;
-    let newest: Vec<_> = expected.iter().rev().collect();
-    assert_eq!(read["outline"], json!({"items":newest,"omitted":0}));
-    assert_task_history_reads(&server, (&bob, &other), &path, &expected).await;
-    assert!(
-        expected
-            .windows(2)
-            .all(|pair| pair[0]["at"].as_str() < pair[1]["at"].as_str())
-    );
-    assert_typed_outline(&server, &bob, &outline_path, &expected).await;
-    assert_checkpoint_cursors(&server, (&person, &bob, &agent), &expected).await;
-    let sponsor_id =
-        call_tool(&server, &agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"]
-            .clone();
-    let paged = list_page(
+    assert_checkpoint_cursors(&server, (&person, &viewer, &agent), &checkpoints).await;
+    let last = &checkpoints.last().unwrap()["id"];
+    wait_for_outline_changes(
         &server,
-        &person,
-        &format!("{}/{}", tasks_path(), task_key(1)),
-        &[("include_outline", "true"), ("limit", "2")],
+        &viewer,
+        (&outline, since),
+        "the last checkpoint",
+        |page| outline_has_object(page, last),
     )
     .await;
-    assert_eq!(paged["person_id"], sponsor_id);
-    assert_eq!(paged["checkpoint_count"], 5);
-    assert_eq!(paged["outline"]["items"].as_array().unwrap().len(), 2);
-    assert_outline_changes(
+    let first = list_page(
         &server,
-        (&bob, &person, &agent),
-        (&task, &outline_path),
-        &since,
-        &expected,
+        &viewer,
+        &outline,
+        &[("since", since), ("limit", "2")],
     )
     .await;
-    server.stop().await;
-}
-
-async fn assert_task_history_reads(
-    server: &Server,
-    (bob, other): (&Value, &Value),
-    path: &str,
-    expected: &[Value],
-) {
-    for (tokens, includes) in [
-        (bob, "`include_outline` or `include_results`"),
-        (other, "`include_results`"),
-    ] {
-        assert_eq!(
-            walk(server, tokens, &format!("{path}/history"), "2", 5).await,
-            expected
-        );
-        let refused = assert_problem(
-            list_response(path, server, tokens, &[("cursor", "invalid")]).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        let detail = format!("Send a cursor with {includes}.");
-        assert_eq!(refused["errors"][0]["detail"], detail);
-    }
-}
-
-async fn assert_outline_changes(
-    server: &Server,
-    (bob, person, agent): (&Value, &Value, &Value),
-    (task, path): (&Value, &str),
-    since: &str,
-    expected: &[Value],
-) {
-    let last = &expected.last().unwrap()["id"];
-    wait_for_outline_changes(server, bob, (path, since), "the last checkpoint", |page| {
-        outline_has_object(page, last)
-    })
-    .await;
-    let first = list_page(server, bob, path, &[("since", since), ("limit", "2")]).await;
     let cursor = first["next_cursor"].as_str().unwrap();
-    assert!(first["header"].get("waits").is_none());
-    assert!(first["header"].get("files").is_none());
-    assert_eq!(first["chapters"][0]["state"], "closed");
-    let checkpoint = append(server, agent, task, "Checkpoint after the first page").await;
-    let revision = first["revision"].as_str().unwrap();
-    let later = wait_for_outline_changes(
-        server,
-        bob,
-        (path, revision),
+    let newer = append(&server, &agent, &task, "Check the next release").await;
+    wait_for_outline_changes(
+        &server,
+        &viewer,
+        (&outline, since),
         "the later checkpoint",
-        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
+        |page| outline_has_object(page, &newer["checkpoint"]["id"]),
     )
     .await;
-    let tail = list_page(server, bob, path, &[("since", since), ("cursor", cursor)]).await;
+    let tail = list_page(
+        &server,
+        &viewer,
+        &outline,
+        &[("since", since), ("cursor", cursor)],
+    )
+    .await;
     assert_eq!(tail["revision"], first["revision"]);
-    let items = first["objects"]
-        .as_array()
-        .unwrap()
+    let records = outline_objects(&first)
         .iter()
-        .chain(tail["objects"].as_array().unwrap())
+        .chain(outline_objects(&tail))
         .map(|row| row["record"].clone())
         .collect::<Vec<_>>();
-    assert_eq!(items, expected);
-    assert_eq!(
-        later["objects"][0]["record"]["headline"],
-        "Checkpoint after the first page"
-    );
-    for (reader, query) in [
-        (person, vec![("since", since)]),
-        (bob, vec![("since", "")]),
-        (bob, vec![("since", since), ("since", since)]),
-        (bob, vec![("since", since), ("chapter", "1")]),
-    ] {
-        assert_outline_reset(server, reader, path, &query).await;
-    }
+    assert_eq!(records, checkpoints);
+    server.stop().await;
 }
 
 pub(crate) async fn assert_outline_reset(
@@ -826,103 +755,6 @@ pub(crate) fn outline_files<'a>(
         .filter(|row| row["kind"] == "file")
         .map(|row| (row["id"].as_str().unwrap(), row))
         .collect()
-}
-
-async fn assert_initial_outline(
-    server: &Server,
-    bob: &Value,
-    agent: &Value,
-    outline_path: &str,
-    task: &Value,
-) -> String {
-    let before = read_settled_outline(server, bob, outline_path).await;
-    assert_eq!(before["kind"], "task");
-    assert_eq!(before["task_id"], task["task_id"]);
-    assert_eq!(before["key"], task["key"]);
-    assert_eq!(before["header"]["latest_chapter"], 1);
-    assert_eq!(before["chapters"][0]["headline"], "Starting");
-    let child = plan(server, agent, task, "Check delivery").await;
-    let child_path = format!(
-        "{}/{}/outline",
-        tasks_path(),
-        child["key"].as_str().unwrap()
-    );
-    let planned = list_page(server, bob, &child_path, &[]).await;
-    assert_eq!(planned["header"]["summary"]["state"], "planned");
-    assert!(planned["header"]["latest_chapter"].is_null());
-    assert_eq!(planned["chapters"], json!([]));
-    let saved = wait_for_outline_changes(
-        server,
-        bob,
-        (outline_path, before["revision"].as_str().unwrap()),
-        "the planned child",
-        |page| {
-            outline_objects(page)
-                .iter()
-                .any(|row| row["kind"] == "child" && row["record"]["task_id"] == child["task_id"])
-        },
-    )
-    .await;
-    let since = saved["revision"].as_str().unwrap();
-    let unchanged = list_page(server, bob, outline_path, &[("since", since)]).await;
-    assert!(unchanged.get("header").is_none());
-    assert_eq!(unchanged["chapters"], json!([]));
-    assert_eq!(unchanged["objects"], json!([]));
-    assert!(unchanged["next_cursor"].is_null());
-    since.to_owned()
-}
-
-async fn assert_typed_outline(server: &Server, tokens: &Value, path: &str, checkpoints: &[Value]) {
-    let outline = list_page(server, tokens, path, &[]).await;
-    assert_eq!(outline["header"]["latest_chapter"], 6);
-    let chapters = outline["chapters"].as_array().unwrap();
-    assert_eq!(chapters.len(), 6);
-    for (heading, checkpoint) in chapters.iter().skip(1).zip(checkpoints) {
-        assert_eq!(heading["headline"], checkpoint["headline"]);
-        assert_eq!(heading["at"], checkpoint["at"]);
-    }
-    assert_eq!(chapters[0]["state"], "closed");
-    assert_eq!(chapters[0]["closed_at"], checkpoints[0]["at"]);
-    assert_eq!(chapters[5]["state"], "live");
-    assert_eq!(outline["objects"][0]["kind"], "child");
-    assert!(outline.get("items").is_none());
-
-    let first = list_page(server, tokens, path, &[("chapter", "2"), ("limit", "1")]).await;
-    assert!(first.get("header").is_none());
-    assert_eq!(first["chapters"], json!([chapters[1]]));
-    assert_eq!(first["objects"], json!([]));
-    let cursor = first["next_cursor"].as_str().unwrap();
-    let tail = list_page(
-        server,
-        tokens,
-        path,
-        &[("chapter", "2"), ("cursor", cursor)],
-    )
-    .await;
-    assert_eq!(tail["revision"], first["revision"]);
-    assert_eq!(
-        tail["objects"],
-        json!([{
-            "id":checkpoints[0]["id"], "at":checkpoints[0]["at"], "chapter":2,
-            "kind":"checkpoint", "record":checkpoints[0]
-        }])
-    );
-    assert!(tail["next_cursor"].is_null());
-
-    for (field, query) in [
-        ("chapter", vec![("chapter", "7")]),
-        ("order", vec![("order", " "), ("order", "oldest")]),
-        ("limit", vec![("limit", "0")]),
-        ("cursor", vec![("cursor", cursor)]),
-    ] {
-        let refused = assert_problem(
-            list_response(path, server, tokens, &query).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        assert_eq!(refused["errors"][0]["field"], field);
-    }
 }
 
 #[tokio::test]

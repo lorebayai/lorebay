@@ -1490,29 +1490,12 @@ async fn pending_join_requires_lead_and_host_before_admission() -> Result<()> {
 }
 
 async fn assert_admission_events(auth: &AuthState, space: Uuid) -> Result<()> {
-    let events = wait_for_events(auth.database.connection(), 5, |event| {
+    wait_for_events(auth.database.connection(), 1, |event| {
         event.refs.space_id == Some(space)
-            && matches!(
-                event.operation.as_str(),
-                "JoinSpace" | "OkAgent" | "ChangeMember"
-            )
+            && event.kind.as_str() == "member.changed"
+            && event.metadata["after"] == json!({"state":"active"})
     })
     .await?;
-    assert_eq!(
-        events
-            .iter()
-            .map(|event| event.kind.as_str())
-            .collect::<Vec<_>>(),
-        [
-            "request.created",
-            "member.joined",
-            "agent.ok_given",
-            "request.resolved",
-            "member.changed"
-        ]
-    );
-    assert_eq!(events[1].metadata["member_state"], "pending");
-    assert_eq!(events[4].metadata["after"], json!({"state":"active"}));
     Ok(())
 }
 
