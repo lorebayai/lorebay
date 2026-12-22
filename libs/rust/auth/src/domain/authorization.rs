@@ -203,17 +203,25 @@ pub(crate) async fn decide_authorization(
 ) -> Result<AuthorizationOutcome, AuthorizationError> {
     let caller = caller.person()?;
     let account_id = require_stored_id(&caller.account_id)?;
-    let read = state.database.connection().begin().await?;
-    let (tenant_id, _) =
-        resolve_authorized_tenant(state, &read, account_id, input.resource.as_deref()).await?;
-    read.commit().await?;
-    if input
-        .expected_tenant
-        .as_ref()
-        .is_some_and(|expected| expected != &tenant_id)
-    {
-        return Err(AuthorizationError::NotFound);
-    }
+    let tenant_id = if let Some(resource) = input.resource.as_deref() {
+        let read = state.database.connection().begin().await?;
+        let (tenant_id, _) =
+            resolve_authorized_tenant(state, &read, account_id, Some(resource)).await?;
+        read.commit().await?;
+        if input
+            .expected_tenant
+            .as_ref()
+            .is_some_and(|expected| expected != &tenant_id)
+        {
+            return Err(AuthorizationError::NotFound);
+        }
+        tenant_id
+    } else {
+        input
+            .expected_tenant
+            .clone()
+            .ok_or(AuthorizationError::InvalidTarget)?
+    };
     let transaction = state.database.begin_write().await?;
     let outcome = run_authorization_write(
         state,

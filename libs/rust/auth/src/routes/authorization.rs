@@ -144,7 +144,7 @@ pub(crate) async fn get_sign_in_request(
     post,
     path = "/v1/namespaces/{namespace}/sign-ins",
     operation_id = "create_sign_in",
-    description = "The resource must resolve to the namespace in the path.",
+    description = "The resource, when given, must resolve to the namespace in the path.",
     params(("namespace" = String, Path, description = "The namespace's slug")),
     request_body = SignInDecisionRequest,
     responses(
