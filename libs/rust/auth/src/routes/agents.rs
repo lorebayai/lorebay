@@ -44,8 +44,8 @@ use crate::domain::named_agents::{self, AgentControl, JoinSpaceInput, NamedAgent
 use crate::domain::renewal_token::{self, ClaimRenewalInput, RenewalError};
 use crate::problem::{
     ACCESS_ROLE_NOT_ALLOWED, AuthProblem, SPACE_SLUG_TAKEN, TASK_CLAIM_LAPSED, TASK_HELD,
-    TASK_NOT_HOLDER, TASK_STATE_INVALID, api_time, field_detail_problem, field_problem,
-    idempotency_problem, internal_problem, not_found, not_found_problem, read_json, tenant_problem,
+    TASK_NOT_HOLDER, TASK_STATE_INVALID, api_time, field_problem, idempotency_problem,
+    internal_problem, not_found, not_found_problem, read_json, tenant_problem,
 };
 
 use person_join::{PersonJoinRequest, PersonJoinResponse, join_person};
@@ -1774,7 +1774,7 @@ fn agent_problem(error: AgentError) -> AuthProblem {
             field,
             code,
             detail,
-        } => field_detail_problem(field, code, detail).into(),
+        } => field_problem(field, code, detail).into(),
         AgentError::NotFound => not_found_problem().into(),
         error => internal_problem(&error, "agent read failed").into(),
     }

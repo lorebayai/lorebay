@@ -6,9 +6,9 @@ use http::StatusCode;
 use http::header::{CONTENT_TYPE, RETRY_AFTER};
 use lorebay_http::{
     ProblemResponse, ProblemSettings, apply_problems, malformed, payload_too_large, server_timeout,
-    too_many_uploads,
+    too_many_uploads, validation_failed,
 };
-use lorebay_problem::{ErrorCode, ExitCodes, Problem};
+use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, Problem};
 use serde_json::json;
 
 use crate::helpers::{HOST, call, example_router, request};
@@ -49,6 +49,28 @@ async fn problem_answers_contract_members_under_v1() {
         );
         assert_eq!(body, expected);
     }
+}
+
+#[test]
+fn validation_problem_gives_field_sentence_when_one_field_fails() {
+    let invalid = |field: &str, detail: &str| {
+        InvalidField::builder()
+            .field(field)
+            .code("invalid")
+            .detail(detail)
+            .build()
+    };
+    let limit = invalid("limit", "Send a limit from 1 to 100.");
+    let cursor = invalid("cursor", "Send a cursor this list returned.");
+
+    assert_eq!(
+        validation_failed(vec![limit.clone()]).detail,
+        "Send a limit from 1 to 100."
+    );
+    assert_eq!(
+        validation_failed(vec![limit, cursor]).detail,
+        "Some values in this call aren't valid."
+    );
 }
 
 #[tokio::test]

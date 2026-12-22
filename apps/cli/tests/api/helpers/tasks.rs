@@ -145,7 +145,8 @@ pub fn assert_task_error(output: &Output, mode: &str, code: &str) {
     } else {
         let text = String::from_utf8_lossy(&output.stderr);
         if code == "validation.failed" {
-            assert!(text.starts_with("Some values in this call aren't valid.: "));
+            assert!(!text.trim().is_empty());
+            assert!(!text.starts_with("Some values in this call aren't valid."));
         } else {
             assert!(text.starts_with("It doesn't exist or you don't have access."));
         }

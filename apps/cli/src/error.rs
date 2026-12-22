@@ -152,6 +152,7 @@ impl Failure {
             parts.extend(
                 errors
                     .iter()
+                    .filter(|error| error[DETAIL] != body[DETAIL])
                     .filter_map(|error| error[DETAIL].as_str())
                     .map(str::to_owned),
             );

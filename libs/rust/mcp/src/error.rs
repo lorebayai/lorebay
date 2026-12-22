@@ -127,10 +127,7 @@ impl ToolError {
     }
 
     pub fn validation_fields(errors: Vec<InvalidField>) -> Self {
-        let mut problem = validation_failed(errors);
-        if problem.errors.len() == 1 {
-            problem.detail = problem.errors[0].detail.clone();
-        }
+        let problem = validation_failed(errors);
         Self {
             code: problem.code.code.into(),
             detail: problem.detail.into_boxed_str(),

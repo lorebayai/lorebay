@@ -293,8 +293,8 @@ pub async fn assert_person_request_error(
         );
     } else {
         let mut expected = problem["detail"].as_str().unwrap().to_owned();
-        if let Some(errors) = problem["errors"].as_array() {
-            for error in errors {
+        for error in problem["errors"].as_array().into_iter().flatten() {
+            if error["detail"] != problem["detail"] {
                 expected.push_str(&format!(": {}", error["detail"].as_str().unwrap()));
             }
         }
@@ -1125,7 +1125,9 @@ pub async fn assert_request_command_failure(
     assert!(human.stdout.is_empty());
     let mut sentence = problem["detail"].as_str().unwrap().to_owned();
     for error in problem["errors"].as_array().into_iter().flatten() {
-        sentence.push_str(&format!(": {}", error["detail"].as_str().unwrap()));
+        if error["detail"] != problem["detail"] {
+            sentence.push_str(&format!(": {}", error["detail"].as_str().unwrap()));
+        }
     }
     assert_eq!(
         String::from_utf8_lossy(&human.stderr),

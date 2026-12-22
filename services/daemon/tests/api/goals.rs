@@ -55,6 +55,9 @@ async fn goals_answer_the_same_through_web_api_and_mcp() {
     )
     .await;
     assert_eq!(page, mcp);
+    let refused = call_error(&server, &agent, "list_goals", json!({"cursor":"invalid"})).await;
+    assert_eq!(refused["errors"][0]["field"], "cursor");
+    assert_eq!(refused["detail"], "Send a cursor this list returned.");
     assert_eq!(
         call_error(&server, &agent, "get_goal", json!({"goal_id":"G-1"})).await["code"],
         "not_found.generic"

@@ -169,11 +169,7 @@ fn invalid_field(
 }
 
 fn validation_failure(errors: Vec<InvalidField>) -> anyhow::Error {
-    let mut problem = validation_failed(errors);
-    if problem.errors.len() == 1 {
-        problem.detail = problem.errors[0].detail.clone();
-    }
-    McpToolFailure::from(problem).into()
+    McpToolFailure::from(validation_failed(errors)).into()
 }
 
 async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::Result<Value> {

@@ -230,11 +230,15 @@ pub fn too_many_uploads(count: usize) -> Problem {
         .build()
 }
 
-/// Carries the invalid values the caller can correct.
+/// Carries the invalid values the caller can correct; a single one gives the problem its `detail`.
 pub fn validation_failed(errors: Vec<InvalidField>) -> Problem {
+    let detail = match errors.as_slice() {
+        [error] => error.detail.clone(),
+        _ => "Some values in this call aren't valid.".to_owned(),
+    };
     Problem::builder()
         .code(VALIDATION_FAILED)
-        .detail("Some values in this call aren't valid.")
+        .detail(detail)
         .errors(errors)
         .build()
 }

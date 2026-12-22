@@ -194,7 +194,7 @@ async fn assert_invalid(router: Router, path: &str, caller: &'static str, error:
             "title": "Validation failed",
             "status": 422,
             "code": "validation.failed",
-            "detail": "Some values in this call aren't valid.",
+            "detail": error["detail"],
             "exit_code": 2,
             "errors": [error],
         })
