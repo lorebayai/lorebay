@@ -53,6 +53,21 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn live_in_tenant(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let unique = super::unique_uuids(ids);
+        let mut rows = Vec::new();
+        for chunk in unique.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                live_versions()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn by_file_and_number(
         &self,
         file: Uuid,

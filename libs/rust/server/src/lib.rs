@@ -40,6 +40,7 @@ mod migrations;
 mod notification_directory;
 mod openapi;
 mod org_directory;
+mod preview_grants;
 mod previews;
 mod refusals;
 mod release_gate;

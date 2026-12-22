@@ -35,12 +35,16 @@ pub fn password_session(login: &str, password: &str) -> Value {
 }
 
 pub async fn create_password_session_ok(server: &Server, device: &str) -> Value {
+    create_password_session_for(server, TEST_USERNAME, device).await
+}
+
+pub async fn create_password_session_for(server: &Server, username: &str, device: &str) -> Value {
     let response = server
         .create_session(
             "127.0.0.1",
             Some(device),
             None,
-            password_session(TEST_USERNAME, TEST_PASSWORD),
+            password_session(username, TEST_PASSWORD),
         )
         .await;
     assert_eq!(response.status(), StatusCode::CREATED);

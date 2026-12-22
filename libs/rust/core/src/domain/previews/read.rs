@@ -86,7 +86,7 @@ pub async fn get_file_preview(
     at: FileAt<'_>,
     version: &str,
 ) -> Result<FilePreview, PreviewError> {
-    refuse_other_channels(state, caller)?;
+    require_preview_browser(state, caller)?;
     let result = state
         .run_read(
             caller,
@@ -121,7 +121,7 @@ pub async fn get_file_preview_text(
     at: FileAt<'_>,
     version: &str,
 ) -> Result<PreviewText, PreviewError> {
-    refuse_other_channels(state, caller)?;
+    require_preview_browser(state, caller)?;
     let result = state
         .run_read(
             caller,
@@ -164,7 +164,7 @@ struct RecordedRendition {
     chain: ScopeChain,
 }
 
-fn refuse_other_channels(state: &LibraryState, caller: &Caller) -> Result<(), PreviewError> {
+pub fn require_preview_browser(state: &LibraryState, caller: &Caller) -> Result<(), PreviewError> {
     if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
         return Err(PreviewError::BrowserOnly(browser_only_refusal(state)));
     }
@@ -334,7 +334,7 @@ fn rendition_state(
     })
 }
 
-fn file_preview(
+pub(super) fn file_preview(
     version_id: Uuid,
     name: &str,
     size: u64,

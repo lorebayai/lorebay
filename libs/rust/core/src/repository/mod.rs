@@ -192,6 +192,13 @@ where
 // Keep multi-column inserts and IN clauses well below SQLite's 32,766 and Postgres's 65,535 bind-parameter limits.
 pub(crate) const RESULT_BATCH: usize = 500;
 
+pub(crate) fn unique_uuids(ids: &[Uuid]) -> Vec<Uuid> {
+    let mut unique = ids.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    unique
+}
+
 pub(crate) async fn insert_batched<E, C>(
     connection: &C,
     models: Vec<E::ActiveModel>,

@@ -39,7 +39,7 @@ sea-orm-cli generate entity --compact-format --with-prelude none --tables loreba
 ## Configuration
 
 `release.previews` and `release.rich_previews` are off by default.
-`GET …/versions/<version>/preview[/text]` is Internal only (Public 404).
+Public answers 404 to `…/preview[/text]` and `…/preview-grants[/renewals]`.
 
 Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 `LOREBAY__` environment variables, in that order. Names are case-insensitive;
@@ -85,7 +85,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `jobs.leases` | `in_process` | `in_process` or `postgres`; use `postgres` across several processes |
 | `telemetry.log_filter`, `telemetry.log_format` | `info`, `json` | Tracing filter and `json` or `text` stdout logs |
 | `telemetry.otlp_endpoint`, `telemetry.export_interval_ms` | Unset, `10000` | Optional collector URL and positive export interval |
-| `notifier`, `notifications`, `previews` | Empty | Email delivery, unsubscribe keys (`notifications`/`unsubscribe`/`inbox` on; `inbox/counts` and `inbox/mark-read` Internal-only) and previews ([notifications](../../libs/rust/notifications/README.md#configuration)) |
+| `notifier`, `notifications`, `previews` | Empty | Email delivery, unsubscribe keys (`notifications`/`unsubscribe`/`inbox` on; `inbox/counts` and `inbox/mark-read` Internal-only), and `previews.grant_key`/`previews.grant_key_previous` (64 lowercase hex chars; unset logs an error when `previews` is on and refuses grants with 500, invalid refuses start) ([notifications](../../libs/rust/notifications/README.md#configuration)) |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days (`sign_in_retention` defaults with diagnostics) |
 

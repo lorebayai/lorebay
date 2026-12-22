@@ -909,7 +909,7 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
         ("POST", "/api/v1/namespaces/team/spaces"),
         ("POST", "/api/v1/sign-in"),
         ("GET", "/api/v1/namespaces"),
-        ("POST", "/api/v1/namespaces/team/preview-grants"),
+        ("GET", LISTING_STUB),
         ("GET", "/api/v1/namespaces/team/audit-events"),
     ] {
         assert_unsupported(call(&router, method, path, None).await, "web_api").await;
@@ -970,6 +970,9 @@ async fn surface_without_a_caller_verifier_answers_501_before_credentials() {
     }
 }
 
+const LISTING_STUB: &str =
+    "/api/v1/namespaces/team/spaces/unknown/files/unknown/versions/unknown/preview/listing";
+
 const PREVIEW_OPERATIONS: &[&str] = &[
     "/v1/namespaces/team/preview-grants",
     "/v1/namespaces/team/preview-grants/renewals",
@@ -1027,7 +1030,7 @@ async fn assert_preview_operation_listener(
             ),
         )
         .await;
-        let read = path.ends_with("/preview") || path.ends_with("/preview/text");
+        let read = !path.ends_with("/preview/listing");
         if read && prefix == "/api" {
             assert_eq!(mounted_body(&response, 404)["code"], "not_found.generic");
         } else if read && previews_released {
@@ -1037,6 +1040,23 @@ async fn assert_preview_operation_listener(
             );
         } else {
             assert_preview_problem(&response, "previews", Some(7));
+        }
+    }
+    if prefix.is_empty() {
+        for path in &PREVIEW_OPERATIONS[0..2] {
+            let request = (
+                "POST",
+                *path,
+                Some(bearer),
+                "Content-Type: application/json\r\n",
+                "{}",
+            );
+            let response = mounted_request_at(address, authority, request).await;
+            if previews_released {
+                assert_eq!(mounted_body(&response, 403)["code"], "caller.browser_only");
+            } else {
+                assert_preview_problem(&response, "previews", Some(7));
+            }
         }
     }
     if previews_released && prefix.is_empty() {
@@ -1055,7 +1075,7 @@ async fn assert_preview_grant_bearers(
     authority: &str,
     bearer: &str,
 ) {
-    let path = format!("{prefix}{}", PREVIEW_OPERATIONS[0]);
+    let path = format!("{prefix}{}", PREVIEW_OPERATIONS[4]);
     for token in ["bad", bearer] {
         let response = mounted_request_at(
             address,
@@ -1938,6 +1958,8 @@ fn assert_document_schemas(document: &Value) {
 }
 
 const DOCUMENTED_ROUTES: &str = "get /v1/namespaces/{namespace}/changes web_api,live internal-only
+post /v1/namespaces/{namespace}/preview-grants web_api,previews internal-only
+post /v1/namespaces/{namespace}/preview-grants/renewals web_api,previews internal-only
 get /v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview web_api,previews internal-only
 get /v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/text web_api,previews internal-only
 get /v1/namespaces/{namespace}/feed web_api,feed|activity public

@@ -1,12 +1,20 @@
+use lorebay_types::Secret;
 use serde::Deserialize;
+use typed_builder::TypedBuilder;
 
 #[cfg(feature = "sidecar")]
 pub use sidecar::*;
 
 /// The server config's `previews` section.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
 #[serde(default)]
-pub struct Config {}
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct Config {
+    /// 64 lowercase hexadecimal characters used to sign preview grant tokens.
+    pub grant_key: Option<Secret<String>>,
+    /// Previous 64-character lowercase hexadecimal grant signing key accepted during rotation.
+    pub grant_key_previous: Option<Secret<String>>,
+}
 
 #[cfg(feature = "sidecar")]
 mod sidecar {

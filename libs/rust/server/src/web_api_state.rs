@@ -5,11 +5,12 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{WEB_API_SURFACE, caller_resolver};
-use lorebay_core::{CallerResolver, FileStreams, LibraryState, LiveBus};
+use lorebay_core::{Caller, CallerResolver, FileStreams, LibraryState, LiveBus, PreviewError};
 use lorebay_types::Parts;
-use lorebay_web_api::{UploadSlots, WebApiState};
+use lorebay_web_api::{GrantRequest, IssueItem, RenewItem, UploadSlots, WebApiState};
 
 use crate::AppState;
+use crate::preview_grants::PreviewGrants;
 
 #[derive(Clone)]
 pub(crate) struct WebApiParts {
@@ -21,6 +22,7 @@ pub(crate) struct WebApiParts {
     slots: Arc<UploadSlots>,
     clock: Arc<dyn lorebay_types::Clock>,
     agent_timers: lorebay_auth::AgentSignInTimers,
+    preview_grants: PreviewGrants,
 }
 
 impl WebApiParts {
@@ -44,6 +46,7 @@ impl WebApiParts {
             agent_timers: parts
                 .get::<lorebay_auth::AgentSignInTimers>()
                 .context("missing AgentSignInTimers")?,
+            preview_grants: PreviewGrants::new(parts)?,
         })
     }
 }
@@ -106,5 +109,23 @@ impl WebApiState for AppState {
 
     fn upload_slots(&self) -> &UploadSlots {
         &self.web_api.slots
+    }
+
+    fn issue_preview_grants<'a>(
+        &'a self,
+        caller: &'a Caller,
+        namespace: &'a str,
+        items: &'a [GrantRequest],
+    ) -> BoxFuture<'a, Result<Vec<IssueItem>, PreviewError>> {
+        Box::pin(self.web_api.preview_grants.issue(caller, namespace, items))
+    }
+
+    fn renew_preview_grants<'a>(
+        &'a self,
+        caller: &'a Caller,
+        namespace: &'a str,
+        tokens: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<RenewItem>, PreviewError>> {
+        Box::pin(self.web_api.preview_grants.renew(caller, namespace, tokens))
     }
 }

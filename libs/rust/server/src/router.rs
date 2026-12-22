@@ -526,7 +526,12 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
         .split('/')
         .collect::<Vec<_>>()
         .windows(3)
-        .any(|segments| matches!(segments, ["versions", _, "preview"]));
+        .any(|segments| {
+            matches!(
+                segments,
+                ["versions", _, "preview"] | ["namespaces", _, "preview-grants"]
+            )
+        });
     let private =
         preview || seen_state || path.split('/').any(|segment| segment == "personal-context");
     let mut response = next.run(request).await;

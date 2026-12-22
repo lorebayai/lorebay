@@ -12,6 +12,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::extract::ApiPath;
+use crate::preview_grants::routes as grant_routes;
 use crate::problems::{ApiProblem, PREVIEWS_NOT_READY};
 use crate::{ApiCaller, WebApiState};
 
@@ -226,7 +227,7 @@ pub(crate) async fn text<S: WebApiState>(
     .map_err(refusal)
 }
 
-/// Mounts version preview state and text reads on the Internal listener.
+/// Mounts version preview state, text reads, and grant routes on the Internal listener.
 pub fn preview_routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(
@@ -237,9 +238,10 @@ pub fn preview_routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/text",
             get(text::<S>),
         )
+        .merge(grant_routes())
 }
 
-fn refusal(error: PreviewError) -> ApiProblem {
+pub(crate) fn refusal(error: PreviewError) -> ApiProblem {
     match error {
         PreviewError::BrowserOnly(detail) => ApiProblem::new(CALLER_BROWSER_ONLY, detail),
         PreviewError::File(error) => error.into(),

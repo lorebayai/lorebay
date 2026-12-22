@@ -1,8 +1,8 @@
 use futures_util::future::BoxFuture;
 
-use lorebay_core::{CallerResolver, FileStreams, LibraryState};
+use lorebay_core::{Caller, CallerResolver, FileStreams, LibraryState, PreviewError};
 
-use crate::UploadSlots;
+use crate::{GrantRequest, IssueItem, RenewItem, UploadSlots};
 
 /// Supplies per-server dependencies shared by Core Web API and content handlers.
 pub trait WebApiState: Clone + Send + Sync + 'static {
@@ -31,4 +31,20 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
 
     /// Returns the per-process upload admission counters shared by listeners.
     fn upload_slots(&self) -> &UploadSlots;
+
+    /// Issues browser preview grants for a namespace's readable file versions.
+    fn issue_preview_grants<'a>(
+        &'a self,
+        caller: &'a Caller,
+        namespace: &'a str,
+        items: &'a [GrantRequest],
+    ) -> BoxFuture<'a, Result<Vec<IssueItem>, PreviewError>>;
+
+    /// Renews existing browser preview grants against the caller's own session.
+    fn renew_preview_grants<'a>(
+        &'a self,
+        caller: &'a Caller,
+        namespace: &'a str,
+        tokens: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<RenewItem>, PreviewError>>;
 }

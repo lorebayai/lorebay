@@ -69,6 +69,7 @@ use crate::library::{library_settings, library_state};
 use crate::listeners::BoundAddresses;
 use crate::notification_directory::ServerNotificationDirectory;
 use crate::openapi;
+use crate::preview_grants::{PreviewGrantKeys, preview_grant_purge_functions};
 use crate::refusals::{
     check_problem_codes, check_public_routes, check_request_kinds, check_routes, check_server_jobs,
 };
@@ -502,6 +503,8 @@ impl ServerBuilder {
             }
         };
         self.parts.insert(unsubscribe_keys);
+        self.parts
+            .insert(PreviewGrantKeys::from_config(&self.config.previews)?);
         self.parts.insert(bases);
         self.check_users_file_wiring()?;
         let root = Root::new(&self.config.storage.root).context("invalid storage.root")?;
@@ -653,6 +656,7 @@ impl ServerBuilder {
                 comment_purge_functions(),
                 pin_purge_functions(),
                 render_job_purge_functions(),
+                preview_grant_purge_functions(),
                 file_purge_functions(entitlements.clone(), events),
                 record_deletion_purge_functions(entitlements),
                 lorebay_core::space_rows_purge_functions(),
