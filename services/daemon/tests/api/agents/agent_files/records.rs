@@ -397,7 +397,8 @@ async fn upload_record_files(
     ] {
         for name in names {
             let bytes = if name == "handout.pdf" {
-                include_bytes!("../../../../../libs/rust/core/tests/fixtures/clean.pdf").as_slice()
+                include_bytes!("../../../../../../libs/rust/core/tests/fixtures/clean.pdf")
+                    .as_slice()
             } else {
                 b"x"
             };

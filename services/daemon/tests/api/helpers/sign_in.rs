@@ -14,7 +14,7 @@ use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
-use crate::device_sign_in::{codes, decide, exchange};
+use crate::accounts::device_sign_in::{codes, decide, exchange};
 
 use super::{NAMESPACE, Server, TEST_PASSWORD, TEST_USERNAME, agents_path, api, oauth};
 

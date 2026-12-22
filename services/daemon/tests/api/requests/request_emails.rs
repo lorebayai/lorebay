@@ -18,7 +18,7 @@ use crate::helpers::{
     REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, authorize_for_client, call, decode_claims,
     login, namespace_path, namespace_space_path, observe_postgres_event_log,
 };
-use crate::inbox::{email_cfg, mail_contains, wait_for_mail};
+use crate::requests::inbox::{email_cfg, mail_contains, wait_for_mail};
 use crate::tasks::helpers::create as create_task;
 
 const ACT_DOMAIN: &str = "act.example.com";

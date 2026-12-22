@@ -2,7 +2,7 @@ use crate::comments::{add as add_comment, server_with_comments};
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
-use crate::person_requests::helpers as request_helpers;
+use crate::requests::person_requests::helpers as request_helpers;
 use crate::tasks::helpers as task_helpers;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};

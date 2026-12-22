@@ -2,14 +2,14 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::device_sign_in::{codes, exchange};
+use crate::accounts::device_sign_in::{codes, exchange};
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, create_password_session_ok,
     create_space, inject_legacy_personal_context_text, knowledge_key, list_page, login,
     namespace_path, namespace_space_path, request,
 };
-use crate::person_requests::helpers::proposal_path;
 use crate::personal_context::{assert_private, pc_path};
+use crate::requests::person_requests::helpers::proposal_path;
 use crate::tasks::helpers::space_member;
 
 fn propose_path() -> String {

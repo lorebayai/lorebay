@@ -1,7 +1,7 @@
 use crate::comments::{add as add_comment, server_with_comments};
 use crate::helpers::done_result;
 use crate::idempotency;
-use crate::inbox::{get_inbox, wait_for_inbox_update};
+use crate::requests::inbox::{get_inbox, wait_for_inbox_update};
 use chrono::{TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};

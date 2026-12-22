@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::time::timeout;
 
-use crate::authorization::read_request;
+use crate::accounts::authorization::read_request;
 use crate::helpers::{
     DEVICE_A, Directory, REDIRECT_URI, Server, assert_problem, create_password_session_ok,
 };

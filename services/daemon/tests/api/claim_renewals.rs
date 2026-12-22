@@ -4,7 +4,7 @@ use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::device_sign_in::{codes, decide, exchange};
+use crate::accounts::device_sign_in::{codes, decide, exchange};
 use crate::helpers::{
     AuthorizedAgent, DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME,
     assert_problem, authorize_for, call, confirm_agent_join, create_password_session_ok,

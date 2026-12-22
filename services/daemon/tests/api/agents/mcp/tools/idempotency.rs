@@ -5,7 +5,7 @@ use crate::helpers::{
     NEWEST_VERSION, REDIRECT_URI, Server, authorize_for, call, call_error, create_space,
     exchange_client_with, invoke, join_agent_in_space, two_people, upload_ok,
 };
-use crate::person_requests::helpers as person_requests;
+use crate::requests::person_requests::helpers as person_requests;
 use crate::tasks::helpers as tasks;
 
 const KEY: &str = "0f3b1c52-7a44-4d19-9d3e-2f6a0c1b8e01";

@@ -7,7 +7,7 @@ use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::agent_files::helpers::{complete, prepare, registration};
+use crate::agents::agent_files::helpers::{complete, prepare, registration};
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
     create_password_session_ok, observe_postgres_event_log, password_session, request,

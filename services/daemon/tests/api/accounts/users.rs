@@ -19,7 +19,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
-use super::helpers::{
+use crate::helpers::{
     DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
     assert_problem, authorize_for, call, create_password_session_ok, create_space, list, list_page,
     list_response, login, named_agent_id, namespace_path, namespace_space_path, request, task_key,
@@ -416,7 +416,7 @@ async fn assert_people_filters_and_sort(
     assert_people_find_and_ids(server, owner, ids).await;
 }
 
-pub(super) async fn rename_person(server: &Server, admin: &Value, person_id: &str, name: &str) {
+pub(crate) async fn rename_person(server: &Server, admin: &Value, person_id: &str, name: &str) {
     let response = request(
         server,
         admin,

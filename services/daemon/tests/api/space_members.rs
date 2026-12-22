@@ -1,12 +1,12 @@
+use crate::accounts::users::rename_person;
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::helpers::promote_person_admin;
 use crate::idempotency;
-use crate::person_requests::helpers as requests;
 use crate::personal_context::pc_path;
+use crate::requests::person_requests::helpers as requests;
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers as tasks;
-use crate::users::rename_person;
 use reqwest::{Method, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};

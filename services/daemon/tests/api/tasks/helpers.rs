@@ -6,7 +6,7 @@ use std::time::Duration;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::device_sign_in::{codes, decide, exchange};
+use crate::accounts::device_sign_in::{codes, decide, exchange};
 
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, authorize_for, create_password_session_ok, create_space,

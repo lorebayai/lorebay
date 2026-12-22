@@ -6,7 +6,7 @@ use crate::helpers::{
     join_agent_in_space, list_page, login, namespace_path, namespace_space_path, request, task_key,
     upload_ok, with_millis,
 };
-use crate::person_requests::helpers::{proposal_path, requests_path};
+use crate::requests::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]

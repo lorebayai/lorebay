@@ -2,7 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::agent_files::helpers::registration;
+use crate::agents::agent_files::helpers::registration;
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, create_password_session_ok, list_page, login, request,
 };

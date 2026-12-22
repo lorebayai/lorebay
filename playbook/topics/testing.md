@@ -96,6 +96,9 @@ only at this level.
 Run them with `moon run <project>:integration`. Those that use stores need
 Docker.
 
+In `services/daemon/tests/api/`, a test module about agents, accounts, or
+requests lives in `agents/`, `accounts/`, or `requests/`.
+
 ## E2E tests
 
 An E2E test verifies a **product feature** across the full stack, through the

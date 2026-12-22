@@ -1,7 +1,7 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::agent_files::helpers::{complete, register};
+use crate::agents::agent_files::helpers::{complete, register};
 use crate::helpers::{
     Server, authorize_for, call, call_error, done_result, millis, request, task_key, upload_ok,
     with_millis,

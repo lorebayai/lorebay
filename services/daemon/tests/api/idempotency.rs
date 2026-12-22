@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::device_sign_in;
+use crate::accounts::device_sign_in;
 use crate::helpers as api_helpers;
 use crate::tasks::helpers as task_helpers;
 use futures_util::future::join_all;
