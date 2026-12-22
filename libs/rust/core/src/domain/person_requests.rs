@@ -626,20 +626,24 @@ async fn project_submissions(
     .into_iter()
     .zip(rows)
     .zip(selected)
-    .map(|((details, row), proposal_ids)| SubmittedPersonRequest {
-        say: None,
-        person_request: PersonRequest {
-            details: Box::new(details),
-            from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
-            from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
-            decided_by: row
-                .decided_by
-                .and_then(|id| names.get(&id.to_string()).cloned()),
-            decided_at: row.decided_at.map(wire_time),
-        },
-        removed: Vec::new(),
-        proposal_ids,
-        task_title: task.map(|task| task.title.clone()),
+    .map(|((details, row), proposal_ids)| {
+        let decider = row
+            .decided_by
+            .and_then(|id| names.get(&id.to_string()).cloned());
+        let (decided_by, decided_at) = decided(row, &details, decider);
+        SubmittedPersonRequest {
+            say: None,
+            person_request: PersonRequest {
+                details: Box::new(details),
+                from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
+                from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
+                decided_by,
+                decided_at,
+            },
+            removed: Vec::new(),
+            proposal_ids,
+            task_title: task.map(|task| task.title.clone()),
+        }
     })
     .collect())
 }

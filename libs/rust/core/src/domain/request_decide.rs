@@ -806,7 +806,10 @@ pub(super) async fn withdraw_tasks_requests(
         .build()
         .pending_tasks(&task_ids, i64::MAX, true)
         .await?;
-    take_back_task_request_holds(write, &mut rows, &ended_at).await?;
+    take_back_task_request_holds(write, &mut rows, |row| {
+        row.from_task_id.and_then(|id| ended_at.get(&id).copied())
+    })
+    .await?;
     rows.retain(|row| row.status == "pending");
     if rows.is_empty() {
         return Ok(());
@@ -817,21 +820,16 @@ pub(super) async fn withdraw_tasks_requests(
 async fn take_back_task_request_holds(
     write: &mut Write<'_>,
     rows: &mut [space_person_request::Model],
-    ended_at: &HashMap<Uuid, DateTime<Utc>>,
+    time_of: impl Fn(&space_person_request::Model) -> Option<DateTime<Utc>>,
 ) -> Result<(), PersonRequestError> {
-    if rows.is_empty() {
-        return Ok(());
-    }
     let req_ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let mut holds = RequestHoldRepository::builder()
         .connection(write.transaction())
         .build()
         .active_for_requests(&req_ids)
         .await?;
-    for row in rows {
-        if let Some(hold) = holds.remove(&row.id)
-            && let Some(now) = row.from_task_id.and_then(|id| ended_at.get(&id).copied())
-        {
+    for (row, hold) in holds_by_deadline(rows, &mut holds) {
+        if let Some(now) = time_of(row) {
             settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold).await?;
         }
     }
@@ -891,9 +889,7 @@ pub(super) async fn stale_task_requests(
         .pending_task(task.id, task.result_revision, false)
         .await?;
     // Every hold ends before the task reconciles, which would settle a sibling still read here.
-    for row in &mut rows {
-        settle_or_take_back(write, row, now, HoldAction::TakeBack).await?;
-    }
+    take_back_task_request_holds(write, &mut rows, |_| Some(now)).await?;
     for mut row in rows {
         super::task_leases::reconcile_request(write, &row).await?;
         if row.status != "pending" {

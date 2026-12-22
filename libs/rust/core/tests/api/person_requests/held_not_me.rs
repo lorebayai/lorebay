@@ -4,14 +4,14 @@ use lorebay_core::{
     NewCheckpoint, NewKnowledgeEntry, NotMeRead, PageArgument, PageOptions, PersonRequest,
     PersonRequestContent, PersonRequestError, PersonRequestSource, PersonRequestStatus,
     PersonRequestTarget, RequestAnswer, SpaceRole, TaskCancelCode, TaskCancelReason,
-    TaskOutlineContent, TaskOutlineInput, TaskTarget, VersionedKnowledgeTarget,
+    TaskOutlineContent, TaskOutlineInput, TaskTarget, TaskTitle, VersionedKnowledgeTarget,
     WaitingRequestFilters, add_checkpoint, answer_request, approve_person_request, archive_space,
     cancel_task, change_quiet_flags, change_space_member_role, count_waiting_requests,
     create_knowledge_entry, delete_knowledge_entry, delete_task, list_agent_waiting_requests,
     list_arrivals, list_waiting_requests, not_me_request, read_knowledge_entry, read_not_me_states,
-    read_person_request, read_task_by_id, read_task_outline, record_request_pickup,
-    reject_person_request, rule_knowledge, submit_person_request, submit_person_requests,
-    withdraw_person_request,
+    read_person_request, read_submitted_person_requests, read_task_by_id, read_task_outline,
+    record_request_pickup, reject_person_request, rule_knowledge, submit_person_request,
+    submit_person_requests, withdraw_person_request,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -424,6 +424,17 @@ async fn due_decline_arrival(fixture: &Fixture) {
         .collect();
     assert!(matches!(words[..], [one] if one.contains(" declined by ")));
     assert!(!words[0].contains("Outdated already"), "{}", words[0]);
+    // A keyed resend of the submission answers from this read.
+    let ids = [Uuid::parse_str(&proposal.id).unwrap()];
+    let replayed = read_submitted_person_requests(&fixture.state, &fixture.agent, &ids)
+        .await
+        .unwrap();
+    let replayed = &replayed[0].person_request;
+    assert_eq!(replayed.details.status, PersonRequestStatus::Pending);
+    assert_eq!(
+        (replayed.decided_by.as_deref(), replayed.decided_at),
+        (None, None)
+    );
 }
 
 fn undo_receipt(request: &Value, noun: &str, deadline: DateTime<Utc>, person: &Value) -> String {
@@ -1031,7 +1042,7 @@ async fn propose_pair(relayed: &Relayed, agent: &Caller) -> PersonRequest {
     let task = relayed
         .state
         .run_write(async |write| {
-            let title = "Pair task".to_owned().try_into().unwrap();
+            let title: TaskTitle = "Pair task".to_owned().try_into().unwrap();
             lorebay_core::create_task(write, agent, SPACE, title).await
         })
         .await
