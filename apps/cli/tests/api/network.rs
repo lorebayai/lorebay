@@ -1277,14 +1277,21 @@ async fn assert_context_refusals(proxy: &Proxy, space: &str, agent: &Value) {
 async fn assert_link_refusals(proxy: &Proxy, space: &str) {
     let web = Url::parse(proxy.server.credentials()["bases"]["web"].as_str().unwrap()).unwrap();
     let signed_in = format!("{}:{}", web.host_str().unwrap(), web.port().unwrap());
-    for (link, host) in [
+    for (link, host, address) in [
         (
             format!("https://other.example/team/{space}/tasks/T-1"),
+            "other.example",
             "other.example",
         ),
         (
             "other.example:8443/r/7hq2xk4p".to_owned(),
             "other.example:8443",
+            "other.example:8443",
+        ),
+        (
+            format!("http://127.0.0.1:9/team/{space}/tasks/T-1"),
+            "127.0.0.1:9",
+            "http://127.0.0.1:9",
         ),
     ] {
         for mut command in [
@@ -1301,7 +1308,7 @@ async fn assert_link_refusals(proxy: &Proxy, space: &str) {
             assert_eq!(
                 error["detail"],
                 format!(
-                    "This link is for {host}, and this CLI is signed in to {signed_in}. Run lorebay login --server {host} first."
+                    "This link is for {host}, and this CLI is signed in to {signed_in}. Run lorebay login --server {address} first."
                 )
             );
         }

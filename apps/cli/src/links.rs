@@ -5,6 +5,7 @@ use url::{Host, Url};
 use crate::constants::{CLI_LOGIN_REQUIRED, CLI_USAGE};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
+use crate::http::login_address;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Given<'a> {
@@ -81,10 +82,11 @@ pub(crate) fn on_server(
     };
     if (url.host_str(), url.port()) != (web.host_str(), web.port()) {
         let host = authority(&url);
+        let address = login_address(&url);
         return Err(Failure::local(
             CLI_LOGIN_REQUIRED,
             format!(
-                "This link is for {host}, and this CLI is signed in to {}. Run lorebay login --server {host} first.",
+                "This link is for {host}, and this CLI is signed in to {}. Run lorebay login --server {address} first.",
                 authority(&web)
             ),
         ));

@@ -28,6 +28,7 @@ use crate::constants::{
 use crate::credentials::{Bases, CliSignIn, PrivateWriteIndex, Session, Store, now};
 use crate::error::{Failure, Result};
 use crate::fresh;
+use crate::links::authority;
 use crate::writes::WriteKey;
 
 pub(crate) const CLIENT_ID: &str = "lorebay-cli";
@@ -426,9 +427,10 @@ impl Http {
                 }
                 let web = Url::parse(&sign_in.bases.web).map_err(|_| invalid_response())?;
                 let host = web.host_str().ok_or_else(invalid_response)?;
+                let address = login_address(&web);
                 return Err(Failure::local(
                     CLI_LOGIN_REQUIRED,
-                    format!("Not signed in to {host}. Run lorebay login --server {host}."),
+                    format!("Not signed in to {host}. Run lorebay login --server {address}."),
                 ));
             }
             Err(error) => return Err(error),
@@ -716,6 +718,17 @@ pub(crate) fn redact(value: &mut Value, secrets: &[&str]) {
     }
 }
 
+/// The `--server` value that names the server at `url` in a printed login step.
+pub(crate) fn login_address(url: &Url) -> String {
+    let address = authority(url);
+    // `login` reads a bare address as HTTPS, and accepts HTTP only on this machine.
+    if url.scheme() == "http" && loopback(url) {
+        format!("http://{address}")
+    } else {
+        address
+    }
+}
+
 fn outside_bases() -> Failure {
     Failure::local(
         CLI_CONNECTION,
@@ -723,15 +736,18 @@ fn outside_bases() -> Failure {
     )
 }
 
-fn allowed(url: &Url) -> bool {
-    let loopback = match url.host() {
+fn loopback(url: &Url) -> bool {
+    match url.host() {
         Some(Host::Domain("localhost")) => true,
         Some(Host::Ipv4(address)) => address.is_loopback(),
         Some(Host::Ipv6(address)) => address.is_loopback(),
         _ => false,
-    };
+    }
+}
+
+fn allowed(url: &Url) -> bool {
     url.host().is_some()
-        && (url.scheme() == "https" || url.scheme() == "http" && loopback)
+        && (url.scheme() == "https" || url.scheme() == "http" && loopback(url))
         && url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()

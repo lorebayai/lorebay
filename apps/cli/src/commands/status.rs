@@ -8,7 +8,7 @@ use crate::constants::{DEFAULT_DEVICE_NAME, DETAIL, NAMESPACES};
 use crate::credentials::{Session, Store};
 use crate::device::current_device_name;
 use crate::error::Result;
-use crate::http::{Discovery, Http, invalid_response};
+use crate::http::{Discovery, Http, invalid_response, login_address};
 use crate::links::authority;
 use crate::output::Outcome;
 
@@ -26,8 +26,8 @@ pub(super) async fn run(store: &Store) -> Result<Outcome> {
     let http = Http::new()?;
     let server = ServerSummary::read(http.discover(address).await?)?;
     let Some(sign_in) = sign_in else {
-        let host = &server.host;
-        let detail = format!("Not signed in to {host}. Run lorebay login --server {host}.");
+        let ServerSummary { host, address, .. } = &server;
+        let detail = format!("Not signed in to {host}. Run lorebay login --server {address}.");
         let body = json!({"server": server.record, "sign_in": null, (DETAIL): detail});
         return Ok(Outcome::sentence(body, detail).with_human_header(server.line));
     };
@@ -84,6 +84,7 @@ fn required<'a>(record: &'a Value, field: &str) -> Result<&'a str> {
 #[builder(field_defaults(setter(into)))]
 struct ServerSummary {
     host: String,
+    address: String,
     line: String,
     record: Value,
 }
@@ -111,6 +112,7 @@ impl ServerSummary {
             .line(format!("{host} · {edition} · extensions: {listed}"))
             .record(json!({"host": host, "edition": edition, "extensions": names}))
             .host(host)
+            .address(login_address(&web))
             .build())
     }
 }

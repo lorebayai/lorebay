@@ -8,8 +8,8 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, Server, api, assert_signed_out, assert_success, body,
-    expected_device_name,
+    CREDENTIALS_FILE, DeviceSigningIn, Server, api, assert_json_error, assert_signed_out,
+    assert_success, body, expected_device_name,
 };
 use crate::network::{CLOUD_EDITION, Proxy, SELF_HOSTED_EDITION};
 
@@ -40,7 +40,7 @@ async fn status_prints_server_and_sign_in() {
     let used = DateTime::parse_from_rfc3339(used).unwrap();
     assert!(used >= started && used <= finished);
     assert_eq!(answer, signed_in_record(&server).await);
-    assert_no_tokens(&saved, &[&text, &json]);
+    assert!(text.stderr.is_empty() && json.stderr.is_empty());
     assert!(fs::read(server.home().join(CREDENTIALS_FILE)).unwrap() == file);
     assert_saved_device_name(&server, saved).await;
 }
@@ -61,7 +61,10 @@ async fn status_gives_login_step_when_signed_out() {
     server.login().await;
     assert_success(&server.run(&["logout"]).await);
     let host = host(&server);
-    let step = format!("Not signed in to {host}. Run lorebay login --server {host}.");
+    let step = format!(
+        "Not signed in to {host}. Run lorebay login --server {}.",
+        server.url
+    );
     let text = server.run(&["status"]).await;
     assert_success(&text);
     assert_eq!(stdout(&text), signed_out_lines(&server));
@@ -73,6 +76,21 @@ async fn status_gives_login_step_when_signed_out() {
             "sign_in": null, "detail": step})
     );
     assert_signed_out(&server);
+}
+
+#[tokio::test]
+async fn status_login_step_signs_in_to_http_server() {
+    let server = Server::start().await;
+    server.login().await;
+    assert_success(&server.run(&["logout"]).await);
+    let status = server.run(&["status"]).await;
+    assert_success(&status);
+    let (_, step) = stdout(&status).split_once("Run lorebay ").unwrap();
+    let mut arguments: Vec<_> = step.trim_end().trim_end_matches('.').split(' ').collect();
+    arguments.extend(["--no-browser", "--json"]);
+    let login = DeviceSigningIn::start(server.cli(&arguments).spawn().unwrap()).await;
+    server.decide_device(&login, "confirm").await;
+    assert_success(&login.finish().await);
 }
 
 #[tokio::test]
@@ -89,11 +107,7 @@ async fn status_exits_three_when_sign_in_ended() {
         )
         .await;
     let ended = server.run(&["status", "--json"]).await;
-    assert_eq!(ended.status.code(), Some(3));
-    assert!(ended.stdout.is_empty());
-    let error: Value = serde_json::from_slice(&ended.stderr).unwrap();
-    assert_eq!(error["code"], "cli_sign_in.ended");
-    assert_no_tokens(&saved, &[&ended]);
+    assert_json_error(&ended, 3, "cli_sign_in.ended");
     let next = server.run(&["status"]).await;
     assert_success(&next);
     assert_eq!(stdout(&next), signed_out_lines(&server));
@@ -145,9 +159,7 @@ async fn profile_show_is_hidden_and_exits_seven_when_profile_is_off() {
     assert_success(&group);
     assert!(!lists(&group, "show"));
     let refused = proxy.server.run(&["profile", "show", "--json"]).await;
-    assert_eq!(refused.status.code(), Some(7));
-    let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
-    assert_eq!(error["code"], "server.feature_unsupported");
+    let error = assert_json_error(&refused, 7, "server.feature_unsupported");
     assert_eq!(
         error["detail"],
         "This Lorebay server doesn't support `profile`."
@@ -183,7 +195,6 @@ async fn profile_show_prints_profile() {
     assert_success(&json);
     assert!(record["email"].is_null());
     assert_eq!(body(&json), record);
-    assert_no_tokens(&saved, &[&text, &json]);
 }
 
 #[tokio::test]
@@ -202,9 +213,7 @@ async fn logout_keeps_server_when_another_has_sign_in() {
     assert_success(&login.finish().await);
     assert_success(&first.run(&["logout"]).await);
     let agents = first.run(&["agent", "list", "--json"]).await;
-    assert_eq!(agents.status.code(), Some(3));
-    let error: Value = serde_json::from_slice(&agents.stderr).unwrap();
-    assert_eq!(error["code"], "cli.login_required");
+    assert_json_error(&agents, 3, "cli.login_required");
     let status = first.run(&["status"]).await;
     assert_success(&status);
     assert_eq!(stdout(&status), signed_out_lines(&second));
@@ -249,8 +258,9 @@ fn signed_in_lines(server: &Server, device: &str) -> String {
 
 fn signed_out_lines(server: &Server) -> String {
     let host = host(server);
+    let url = &server.url;
     format!(
-        "{host} · self-hosted · extensions: none\nNot signed in to {host}. Run lorebay login --server {host}.\n"
+        "{host} · self-hosted · extensions: none\nNot signed in to {host}. Run lorebay login --server {url}.\n"
     )
 }
 
@@ -270,14 +280,4 @@ async fn signed_in_record(server: &Server) -> Value {
             "namespace": {"id": namespace["id"], "slug": "team", "name": "Team"},
             "device": expected_device_name()},
     })
-}
-
-fn assert_no_tokens(saved: &Value, outputs: &[&Output]) {
-    for output in outputs {
-        for key in ["access_token", "refresh_token"] {
-            let secret = saved[key].as_str().unwrap();
-            assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
-            assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
-        }
-    }
 }

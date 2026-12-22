@@ -17,8 +17,8 @@ use crate::constants::{
 use crate::credentials::{Bases, Store};
 use crate::error::{Failure, Result};
 use crate::http::{
-    CLIENT_ID, Discovery, Http, Metadata, Tokens, decode, decode_body, on_bases, retry_after,
-    sign_in_from_tokens, tokens_from_value,
+    CLIENT_ID, Discovery, Http, Metadata, Tokens, decode, decode_body, login_address, on_bases,
+    retry_after, sign_in_from_tokens, tokens_from_value,
 };
 use crate::login::open_browser;
 use crate::output;
@@ -212,10 +212,10 @@ fn default_interval() -> u64 {
 }
 
 fn expired(server: &str) -> Failure {
-    let url = Url::parse(server).ok();
-    let host = url.as_ref().and_then(Url::host_str).unwrap_or("<server>");
+    let address =
+        Url::parse(server).map_or_else(|_| "<server>".to_owned(), |url| login_address(&url));
     Failure::server(
-        json!({(CODE): EXPIRED_TOKEN, (EXIT_CODE): FAILURE_EXIT, (DETAIL): format!("Device sign-in expired; run `lorebay login --server {host}` again.")}),
+        json!({(CODE): EXPIRED_TOKEN, (EXIT_CODE): FAILURE_EXIT, (DETAIL): format!("Device sign-in expired; run `lorebay login --server {address}` again.")}),
     )
 }
 

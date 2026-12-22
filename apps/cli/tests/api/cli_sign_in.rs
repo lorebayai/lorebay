@@ -63,13 +63,14 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
         server.save_credentials(&saved);
         let output = server.run(&output_args(mode, &["agent", "list"])).await;
         assert_eq!(output.status.code(), Some(3));
-        let detail = "Not signed in to 127.0.0.1. Run lorebay login --server 127.0.0.1.";
+        let step = "Not signed in to 127.0.0.1. Run lorebay login --server";
+        let detail = format!("{step} {}.", server.url);
         if mode == "json" {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
             assert_eq!(error["code"], "cli.login_required");
             assert_eq!(error["detail"], detail);
         } else {
-            assert!(String::from_utf8_lossy(&output.stderr).contains(detail));
+            assert!(String::from_utf8_lossy(&output.stderr).contains(&detail));
         }
         assert_signed_out(&server);
     }
