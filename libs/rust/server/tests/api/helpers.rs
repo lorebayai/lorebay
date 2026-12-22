@@ -12,6 +12,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use axum::extract::FromRef;
 use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -24,7 +25,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
-use lorebay_server::{OssMigrator, Server, ServerBuilder, ServerCommand, ServerConfig};
+use lorebay_server::{AppState, OssMigrator, Server, ServerBuilder, ServerConfig};
 use lorebay_testkit::database::{
     PostgresDatabase, PostgresTemplate, SqliteFile, SqliteTemplate, postgres, sqlite,
 };
@@ -328,32 +329,22 @@ pub async fn sign_in_config_for_namespace(
 }
 
 async fn sign_in_config_with_namespace(
-    mut config: ServerConfig,
+    config: ServerConfig,
     username: &str,
     namespace: Option<&str>,
 ) -> Result<String> {
-    config.listen_address = "127.0.0.1:0".parse()?;
-    config.internal_listen_address = Some("127.0.0.1:0".parse()?);
-    config.render_listen_address = Some("127.0.0.1:0".parse()?);
-    let role = config.roles[0];
     let (send, receive) = oneshot::channel();
-    let builder = users_file_builder(config).jobs(vec![host_job(
-        "host.credentials",
-        role,
-        3,
-        move |context| {
-            let _ = send.send(lorebay_auth::state(context.parts())?);
+    let router = users_file_builder(config)
+        .initialize(move |state: &AppState| {
+            let _ = send.send(AuthState::from_ref(state));
             Ok(())
-        },
-    )]);
-    let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
-    let result = async {
-        let auth = timeout(STARTUP_TIMEOUT, receive).await??;
-        sign_in_with_namespace(&auth, username, namespace).await
-    }
-    .await;
-    serving.abort();
-    let _ = serving.await;
+        })
+        .build()
+        .await?;
+    let auth = receive.await?;
+    let result = sign_in_with_namespace(&auth, username, namespace).await;
+    drop(router);
+    auth.database.connection().clone().close().await?;
     result
 }
 
@@ -552,30 +543,17 @@ impl<S: Subscriber> Layer<S> for WriteBoundary {
     }
 }
 
-pub async fn start_then_stop(mut config: ServerConfig) -> Result<()> {
-    config.listen_address = "127.0.0.1:0".parse()?;
-    config.internal_listen_address = Some("127.0.0.1:0".parse()?);
-    config.render_listen_address = Some("127.0.0.1:0".parse()?);
-    let (started, ready) = oneshot::channel();
-    let role = config.roles[0];
-    let builder =
-        users_file_builder(config).jobs(vec![host_job("host.start", role, 3, move |_| {
-            let _ = started.send(());
+pub async fn start_then_stop(config: ServerConfig) -> Result<()> {
+    let (send, receive) = oneshot::channel();
+    let router = users_file_builder(config)
+        .initialize(move |state: &AppState| {
+            let _ = send.send(AuthState::from_ref(state).database);
             Ok(())
-        })]);
-    let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
-    let ready = timeout(STARTUP_TIMEOUT, ready).await;
-    if let Ok(Err(error)) = ready {
-        serving.await??;
-        return Err(error.into());
-    }
-    serving.abort();
-    match serving.await {
-        Ok(result) => result?,
-        Err(error) if error.is_cancelled() => {}
-        Err(error) => return Err(error.into()),
-    }
-    ready??;
+        })
+        .build()
+        .await?;
+    drop(router);
+    receive.await?.connection().clone().close().await?;
     Ok(())
 }
 

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -16,7 +15,7 @@ use lorebay_http::default_rate_limit_store;
 use lorebay_notifications::{
     Choice, DigestFrequency, DigestSetting, QuietDays, notification_preferences, set_digest_setting,
 };
-use lorebay_server::{AppState, OssMigrator, Server};
+use lorebay_server::{AppState, OssMigrator, Server, ServerListeners};
 use lorebay_storage::{
     Config as StorageConfig, ErasureRegistry, KeyProvider, default_blob_store,
     default_key_provider, purge_functions as storage_purge_functions,
@@ -25,12 +24,15 @@ use lorebay_types::{Clock, Parts, SystemClock};
 use sea_orm::ConnectionTrait;
 use sea_orm::prelude::DateTimeUtc;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::connect;
+use crate::STARTUP_TIMEOUT;
 use crate::helpers::{Fixture, seed_library};
-use crate::listeners::{configure, serve};
+use crate::listeners::configure;
 
 type Row = (String, i16, Option<DateTimeUtc>, DateTimeUtc);
 
@@ -52,14 +54,22 @@ pub(super) async fn run() -> Result<()> {
     db.connection().clone().close().await?;
 
     let berlin_saved = verify_first_restart(&fixture, (berlin, off, erased), &off_before).await?;
-    drop(Server::builder(fixture.config.clone()).build().await?);
-    let db = connect(&fixture).await?;
-    let b2 = read_setting(&db, berlin).await?;
+    let (send, recv) = oneshot::channel();
+    let router = Server::builder(fixture.config.clone())
+        .initialize(move |state: &AppState| {
+            let _ = send.send(AuthState::from_ref(state));
+            Ok(())
+        })
+        .build()
+        .await?;
+    let second_auth = recv.await?;
+    drop(router);
+    let b2 = read_setting(&second_auth.database, berlin).await?;
     assert_eq!(b2.as_ref(), Some(&berlin_saved));
-    let o2 = read_setting(&db, off).await?;
+    let o2 = read_setting(&second_auth.database, off).await?;
     assert_eq!(o2.as_ref(), Some(&off_before));
-    assert!(read_setting(&db, erased).await?.is_none());
-    db.connection().clone().close().await?;
+    assert!(read_setting(&second_auth.database, erased).await?.is_none());
+    second_auth.database.connection().clone().close().await?;
     fixture.close().await;
     Ok(())
 }
@@ -133,42 +143,60 @@ async fn verify_first_restart(
     (berlin, off, erased): (Uuid, Uuid, Uuid),
     off_before: &Row,
 ) -> Result<Row> {
-    let (send, recv) = channel();
-    let builder = Server::builder(fixture.config.clone())
-        .initialize(move |state: &AppState| Ok(send.send(AuthState::from_ref(state))?));
-    let (serving, _) = serve(builder).await;
-    let running_auth = recv.recv()?;
-    let db = connect(fixture).await?;
+    let listeners = ServerListeners::builder()
+        .public(TcpListener::bind("127.0.0.1:0").await?)
+        .internal(TcpListener::bind("127.0.0.1:0").await?)
+        .render(TcpListener::bind("127.0.0.1:0").await?)
+        .build();
+    let (send, recv) = oneshot::channel();
+    let (shutdown, stopping) = oneshot::channel();
+    let builder = Server::builder(fixture.config.clone()).initialize(move |state: &AppState| {
+        let _ = send.send(AuthState::from_ref(state));
+        Ok(())
+    });
+    let mut serving = tokio::spawn(builder.serve(listeners, async {
+        let _ = stopping.await;
+    }));
+    let running_auth = tokio::select! {
+        received = recv => received?,
+        result = &mut serving => {
+            result??;
+            anyhow::bail!("server exited before initialization");
+        }
+    };
+    let db = &running_auth.database;
 
-    let berlin_saved = read_setting(&db, berlin).await?.context("berlin")?;
+    let berlin_saved = read_setting(db, berlin).await?.context("berlin")?;
     assert_zone_default(&berlin_saved, TimeZone::get("Europe/Berlin")?)?;
-    assert_eq!(read_setting(&db, off).await?.as_ref(), Some(off_before));
+    assert_eq!(read_setting(db, off).await?.as_ref(), Some(off_before));
     assert_eq!(
         notification_preferences(db.connection(), off).await?.digest,
         Choice::Off
     );
-    assert!(read_setting(&db, erased).await?.is_some());
+    assert!(read_setting(db, erased).await?.is_some());
 
     let fresh = AccountInbound::new(running_auth.clone())
         .ensure_account(outside("fresh-account"))
         .await?;
     assert_zone_default(
-        &read_setting(&db, fresh).await?.context("fresh")?,
+        &read_setting(db, fresh).await?.context("fresh")?,
         TimeZone::UTC,
     )?;
 
     delete_account(&running_auth, erased).await?;
     timeout(Duration::from_secs(20), async {
-        while !is_account_fully_purged(&db, erased).await? {
+        while !is_account_fully_purged(db, erased).await? {
             sleep(Duration::from_millis(50)).await;
         }
         Ok::<_, anyhow::Error>(())
     })
     .await
     .context("timed out waiting for account erasure and digest purge")??;
-    db.connection().clone().close().await?;
-    serving.abort();
-    let _ = serving.await;
+    drop(running_auth);
+    let _ = shutdown.send(());
+    timeout(STARTUP_TIMEOUT, serving)
+        .await
+        .context("timed out waiting for first restart shutdown")???;
     Ok(berlin_saved)
 }
 

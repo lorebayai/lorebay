@@ -1,24 +1,23 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use lorebay_auth::begin_org_write;
 use lorebay_core::{
-    NewTenant, Tenant, TenantDetails, TenantError, TenantKind, change_tenant, delete_tenant,
-    tenant_slug_availability, tenants_by_slug, tenants_without_creator,
+    LibraryState, NewTenant, Tenant, TenantDetails, TenantError, TenantKind, change_tenant,
+    delete_tenant, tenant_slug_availability, tenants_by_slug, tenants_without_creator,
 };
-use lorebay_database::{Database, DatabaseOptions};
-use lorebay_server::default_org_directory;
+use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
+use lorebay_server::{OrgDirectory, default_org_directory};
 use lorebay_storage::{ErasureRegistry, purge_functions};
-use sea_orm::sea_query::{Alias, Expr, Func, Query};
+use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
-use tokio::time::timeout;
+use tokio::sync::Barrier;
+use tokio::task::JoinHandle;
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
-use crate::STARTUP_TIMEOUT;
-use crate::helpers::{
-    Fixture, WriteBoundary, seed_library, seed_tenants, start_then_stop,
-    wait_for_database_lock_waiters,
-};
+use crate::helpers::{Fixture, WriteBoundary, seed_library, seed_tenants, start_then_stop};
 
 #[tokio::test]
 async fn first_start_creates_the_org_with_a_generated_id() {
@@ -298,67 +297,12 @@ async fn read_current_slugs(
 #[tokio::test]
 async fn overlapping_first_starts_create_one_org() {
     for slugs in [["first-org", "second-org"], ["same-org", "same-org"]] {
-        assert_overlapping_starts(slugs).await;
+        assert_overlapping_starts(slugs).await.unwrap();
     }
 }
 
-async fn assert_overlapping_starts(slugs: [&str; 2]) {
+async fn assert_overlapping_starts(slugs: [&str; 2]) -> Result<()> {
     let fixture = Fixture::new().await;
-    if fixture.postgres.is_none() {
-        assert_sqlite_bootstraps(&fixture, slugs).await.unwrap();
-        fixture.close().await;
-        return;
-    }
-    let control = connect(&fixture).await.unwrap();
-    let observer = connect(&fixture).await.unwrap();
-    let gate = {
-        let transaction = control.begin().await.unwrap();
-        for slug in slugs {
-            let hash = Func::cust(Alias::new("hashtextextended"))
-                .args([Expr::val(slug), Expr::val(0_i64)]);
-            transaction
-                .execute(
-                    &Query::select()
-                        .expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(hash))
-                        .to_owned(),
-                )
-                .await
-                .unwrap();
-        }
-        transaction
-    };
-    let starting = slugs.map(|slug| {
-        let mut config = fixture.config.clone();
-        config.org.slug = Some(slug.to_owned());
-        config.data_directory = fixture.directory.path().join(Uuid::now_v7().to_string());
-        config.storage.key_file = Some(fixture.directory.path().join("keys"));
-        tokio::spawn(start_then_stop(config))
-    });
-    wait_for_database_lock_waiters(&observer, 2, |_| true)
-        .await
-        .unwrap();
-    for task in &starting {
-        assert!(!task.is_finished());
-    }
-    gate.rollback().await.unwrap();
-    for task in starting {
-        timeout(STARTUP_TIMEOUT, task)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-    }
-    observer.close().await.unwrap();
-    control.close().await.unwrap();
-    let orgs = read_orgs(&fixture).await.unwrap();
-    fixture.close().await;
-    assert_eq!(orgs.len(), 1);
-    assert_eq!(Uuid::parse_str(&orgs[0].id).unwrap().get_version_num(), 7);
-    assert_eq!(orgs[0].creator_person_id, None);
-    assert!(slugs.contains(&orgs[0].slug.as_str()));
-}
-
-async fn assert_sqlite_bootstraps(fixture: &Fixture, slugs: [&str; 2]) -> Result<()> {
     let mut config = fixture.config.clone();
     config.org.bootstrap = false;
     start_then_stop(config).await?;
@@ -372,7 +316,7 @@ async fn assert_sqlite_bootstraps(fixture: &Fixture, slugs: [&str; 2]) -> Result
     let mut actors = Vec::new();
     for slug in slugs {
         let database = Database::connect(&options).await?;
-        let library = seed_library(fixture, &database).await?;
+        let library = seed_library(&fixture, &database).await?;
         let mut org = fixture.config.org.clone();
         org.slug = Some(slug.to_owned());
         actors.push((database, library, default_org_directory(&org)));
@@ -381,7 +325,64 @@ async fn assert_sqlite_bootstraps(fixture: &Fixture, slugs: [&str; 2]) -> Result
         .iter()
         .map(|(database, _, _)| database.clone())
         .collect();
-    let holder = Database::connect(&options).await?;
+    let starting = run_overlapping_bootstraps(&options, fixture.postgres.is_some(), actors).await?;
+    let mut ids = Vec::new();
+    for task in starting {
+        ids.push(task.await??.context("missing bootstrap org")?);
+    }
+    assert_eq!(ids[0], ids[1]);
+    let orgs = read_orgs(&fixture).await?;
+    assert_eq!(orgs.len(), 1);
+    assert_eq!(Uuid::parse_str(&orgs[0].id).unwrap().get_version_num(), 7);
+    assert_eq!(orgs[0].id, ids[0]);
+    assert_eq!(orgs[0].creator_person_id, None);
+    assert!(slugs.contains(&orgs[0].slug.as_str()));
+    for database in databases {
+        database.connection().clone().close().await?;
+    }
+    fixture.close().await;
+    Ok(())
+}
+
+async fn run_overlapping_bootstraps(
+    options: &DatabaseOptions,
+    postgres: bool,
+    actors: Vec<(Database, LibraryState, Arc<dyn OrgDirectory>)>,
+) -> Result<Vec<JoinHandle<Result<Option<String>>>>> {
+    if postgres {
+        let holder = Database::connect(options).await?;
+        let lock = begin_org_write(&holder).await?;
+        lock.execute(
+            &Query::select()
+                .expr(Func::cust(Alias::new("set_config")).args([
+                    "transaction_timeout".into(),
+                    "0".into(),
+                    true.into(),
+                ]))
+                .to_owned(),
+        )
+        .await?;
+        let error = actors[0]
+            .2
+            .bootstrap(&actors[0].1, &actors[0].0)
+            .await
+            .unwrap_err();
+        assert!(is_database_timeout(error.as_ref()), "{error:#}");
+        lock.rollback().await?;
+        holder.connection().clone().close().await?;
+        let barrier = Arc::new(Barrier::new(actors.len()));
+        return Ok(actors
+            .into_iter()
+            .map(|(database, library, directory)| {
+                let barrier = barrier.clone();
+                tokio::spawn(async move {
+                    barrier.wait().await;
+                    directory.bootstrap(&library, &database).await
+                })
+            })
+            .collect());
+    }
+    let holder = Database::connect(options).await?;
     let gate = holder.begin_write().await?;
     let boundary = WriteBoundary::default();
     let starting: Vec<_> = actors
@@ -393,26 +394,13 @@ async fn assert_sqlite_bootstraps(fixture: &Fixture, slugs: [&str; 2]) -> Result
             )
         })
         .collect();
-    boundary.wait(2).await?;
+    boundary.wait(starting.len()).await?;
     for task in &starting {
         assert!(!task.is_finished());
     }
     holder.commit_write(gate).await?;
-    let mut ids = Vec::new();
-    for task in starting {
-        ids.push(task.await??.context("missing bootstrap org")?);
-    }
-    assert_eq!(ids[0], ids[1]);
-    let orgs = read_orgs(fixture).await?;
-    assert_eq!(orgs.len(), 1);
-    assert_eq!(orgs[0].id, ids[0]);
-    assert_eq!(orgs[0].creator_person_id, None);
-    assert!(slugs.contains(&orgs[0].slug.as_str()));
-    for database in databases {
-        database.connection().clone().close().await?;
-    }
     holder.connection().clone().close().await?;
-    Ok(())
+    Ok(starting)
 }
 
 #[tokio::test]
