@@ -190,7 +190,7 @@ async fn apply_host_withdrawal(
     admit_unblocked_members(write, tenant, &attached_members).await
 }
 
-fn valid_host_reason_code(code: &str) -> bool {
+pub(crate) fn valid_host_reason_code(code: &str) -> bool {
     !code.is_empty()
         && code.len() <= 100
         && code.as_bytes()[0].is_ascii_lowercase()

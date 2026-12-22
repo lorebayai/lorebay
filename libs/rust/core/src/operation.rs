@@ -2430,6 +2430,19 @@ impl<'a> Write<'a> {
         }
     }
 
+    pub(crate) fn record_metadata_with_names(
+        &mut self,
+        operation: WriteOperation,
+        tenant: &str,
+        (refs, metadata): (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+        fact_names: BTreeMap<Uuid, FactName>,
+    ) {
+        self.record_metadata(operation, tenant, refs, metadata);
+        if let Some(record) = self.records.last_mut() {
+            record.fact_names = fact_names;
+        }
+    }
+
     pub(crate) fn record_reminder_due(
         &mut self,
         tenant: &str,

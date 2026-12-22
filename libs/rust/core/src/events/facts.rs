@@ -15,6 +15,9 @@ use super::Event;
 use crate::entity::moment_fact::{ActiveModel, Column, Entity, Model};
 use crate::entity::moment_fact_scope as fact_scope;
 
+/// The fact key of a Host's words on the `member.removed` it caused; no object has this ID.
+pub const HOST_WORDS_FACT: Uuid = Uuid::nil();
+
 /// Maps an audit/event target kind string to its owning storage scope kind.
 pub(crate) fn target_scope_kind(kind: &str) -> ScopeKind {
     match kind {

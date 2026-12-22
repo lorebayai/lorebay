@@ -195,7 +195,13 @@ pub(super) fn open_locked_space(
     if matches!(entry, SpaceEntry::Target(_) | SpaceEntry::Private(_)) {
         write.check_planned_space(space.id)?;
     }
-    if space.state == "archived" && !allows_archived(write.current_operation(), entry) {
+    // A Host removes a member from an archived space too; a lead's removal and leaving have a caller.
+    let host_removal =
+        write.caller().is_none() && write.current_operation() == Some(WriteOperation::RemoveMember);
+    if space.state == "archived"
+        && !host_removal
+        && !allows_archived(write.current_operation(), entry)
+    {
         return Err(SpaceAccessError::Archived {
             space: space.name.clone(),
         });
