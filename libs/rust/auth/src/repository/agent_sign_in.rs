@@ -29,25 +29,17 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
     pub async fn list(
         &self,
         (account_id, tenant_id): (&str, &str),
-        after: Option<&str>,
         cutoff: i64,
-        limit: u64,
     ) -> Result<Vec<(Model, Option<oauth_client::Model>)>, DbErr> {
         let cutoff = stored_time(cutoff)?;
-        let mut query = Entity::find()
+        Entity::find()
             .filter(Column::AccountId.eq(stored_id(account_id)))
             .filter(Column::TenantId.eq(stored_id(tenant_id)))
             .filter(
                 Condition::any()
                     .add(Column::EndedAt.is_null())
                     .add(Column::EndedAt.gte(cutoff)),
-            );
-        if let Some(name) = after {
-            query = query.filter(Column::Id.gt(stored_id(name)));
-        }
-        query
-            .order_by_asc(Column::Id)
-            .limit(limit)
+            )
             .find_also_related(oauth_client::Entity)
             .all(self.connection)
             .await

@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
@@ -1310,8 +1311,56 @@ fn decode_sign_in_boundary(binding: &CursorBinding, cursor: &str) -> Result<Sign
         return Err(AgentError::InvalidCursor);
     };
     let (group, used) = key.split_once(':').ok_or(AgentError::InvalidCursor)?;
+    let disconnected = match group {
+        "0" => false,
+        "1" => true,
+        _ => return Err(AgentError::InvalidCursor),
+    };
     let used = used.parse().map_err(|_| AgentError::InvalidCursor)?;
-    Ok((group == "1", Reverse(used), Reverse(position.id)))
+    Ok((disconnected, Reverse(used), Reverse(position.id)))
+}
+
+/// Disconnected sign-ins go last; a group runs newest use first, counting creation until first use.
+fn sign_in_key(row: &agent_sign_in::Model, now: i64) -> SignInKey {
+    (
+        !is_live_connection(row, now),
+        Reverse(wire_time(row.last_used_at.unwrap_or(row.created_at))),
+        Reverse(row.id),
+    )
+}
+
+fn page_sign_ins<R: Borrow<agent_sign_in::Model>, C>(
+    mut rows: Vec<(R, C)>,
+    (binding, now): (&CursorBinding, i64),
+    options: &PageOptions,
+) -> Result<Page<(R, C)>, AgentError> {
+    let after = options
+        .cursor
+        .as_deref()
+        .map(|cursor| decode_sign_in_boundary(binding, cursor))
+        .transpose()?;
+    rows.sort_by_key(|(row, _)| sign_in_key(row.borrow(), now));
+    if let Some(after) = after {
+        rows.retain(|(row, _)| sign_in_key(row.borrow(), now) > after);
+    }
+    let limit = usize::try_from(options.page_size.min(MAX_AGENT_PAGE_LIMIT))
+        .map_err(|_| AgentError::InvalidCursor)?;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let next_cursor = rows.last().filter(|_| more).map(|(row, _)| {
+        let (group, used, id) = sign_in_key(row.borrow(), now);
+        encode_keyset_cursor(
+            binding,
+            &KeysetPosition::builder()
+                .sort_key(SortKey::Text(format!("{}:{}", u8::from(group), used.0)))
+                .id(id.0)
+                .build(),
+        )
+    });
+    Ok(Page {
+        items: rows,
+        next_cursor,
+    })
 }
 
 pub(crate) async fn list_agent_sign_ins(
@@ -1330,46 +1379,22 @@ pub(crate) async fn list_agent_sign_ins(
         .caller(person.account_id.clone())
         .version(1_u16)
         .build();
-    let after = options
-        .cursor
-        .as_deref()
-        .map(|cursor| decode_sign_in_boundary(&binding, cursor))
-        .transpose()?;
-    let mut keyed = AgentFactsIndex::new(&auth_facts)
-        .sign_ins(row.id, time)?
+    let rows = auth_facts
+        .connections
+        .iter()
+        .map(|(row, client)| (row, client.as_ref()))
+        .collect();
+    let page = page_sign_ins(rows, (&binding, time.0), &options)?;
+    let index = AgentFactsIndex::new(&auth_facts);
+    let items = page
+        .items
         .into_iter()
-        .map(|sign_in| {
-            let used = sign_in.last_used_at.unwrap_or(sign_in.created_at).0;
-            let id =
-                Uuid::parse_str(&sign_in.id).map_err(|error| DbErr::Custom(error.to_string()))?;
-            let key = (
-                sign_in.state == "disconnected",
-                Reverse(used.timestamp_millis()),
-                Reverse(id),
-            );
-            Ok((key, sign_in))
-        })
+        .map(|(row, client)| project_connection(row, client, &index, time))
         .collect::<Result<Vec<_>, DbErr>>()?;
-    keyed.sort_by_key(|(key, _)| *key);
-    let limit = usize::try_from(options.page_size.min(MAX_AGENT_PAGE_LIMIT))
-        .map_err(|_| AgentError::InvalidCursor)?;
-    let mut rest = keyed
-        .into_iter()
-        .filter(|(key, _)| after.is_none_or(|after| *key > after))
-        .collect::<Vec<_>>();
-    let more = rest.len() > limit;
-    rest.truncate(limit);
-    let next_cursor = rest.last().filter(|_| more).map(|((group, used, id), _)| {
-        encode_keyset_cursor(
-            &binding,
-            &KeysetPosition::builder()
-                .sort_key(SortKey::Text(format!("{}:{}", u8::from(*group), used.0)))
-                .id(id.0)
-                .build(),
-        )
-    });
-    let items = rest.into_iter().map(|(_, sign_in)| sign_in).collect();
-    Ok(Page { items, next_cursor })
+    Ok(Page {
+        items,
+        next_cursor: page.next_cursor,
+    })
 }
 
 pub(crate) async fn read_agent_prompt(
@@ -1648,56 +1673,31 @@ pub(crate) async fn list_sign_ins(
         .caller(person.account_id.clone())
         .version(1_u16)
         .build();
-    let after = options
-        .cursor
-        .as_deref()
-        .map(|cursor| {
-            let position =
-                decode_keyset_cursor(&binding, cursor).map_err(|_| AgentError::InvalidCursor)?;
-            if position.sort_key != SortKey::Integer(0) {
-                return Err(AgentError::InvalidCursor);
-            }
-            Ok(position.id.to_string())
-        })
-        .transpose()?;
-    let limit = options.page_size.min(MAX_AGENT_PAGE_LIMIT);
+    let time = projection_time(state)?;
     let cutoff = retention_cutoff(state)?;
-    let mut rows = AgentSignInRepository::builder()
+    let rows = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .list(
-            (&person.account_id, &person.tenant_id),
-            after.as_deref(),
-            cutoff,
-            limit.saturating_add(1),
-        )
+        .list((&person.account_id, &person.tenant_id), cutoff)
         .await?;
-    let more = rows.len() as u64 > limit;
-    rows.truncate(limit as usize);
-    let next_cursor = rows.last().filter(|_| more).map(|(row, _)| {
-        encode_keyset_cursor(
-            &binding,
-            &KeysetPosition::builder()
-                .sort_key(SortKey::Integer(0))
-                .id(row.id)
-                .build(),
-        )
-    });
+    let page = page_sign_ins(rows, (&binding, time.0), &options)?;
     let facts = facts_for_connections(
         &transaction,
         (tenant, require_stored_id(&person.person_id)?),
-        rows,
+        page.items,
     )
     .await?;
     let index = AgentFactsIndex::new(&facts);
-    let time = projection_time(state)?;
     let items = facts
         .connections
         .iter()
         .map(|(row, client)| project_connection(row, client.as_ref(), &index, time))
         .collect::<Result<Vec<_>, DbErr>>()?;
     transaction.commit().await?;
-    Ok(Page { items, next_cursor })
+    Ok(Page {
+        items,
+        next_cursor: page.next_cursor,
+    })
 }
 
 pub(crate) async fn read_sign_in(
@@ -1738,14 +1738,7 @@ struct AgentFactsIndex<'a> {
     reader: Uuid,
     agent_order: HashMap<Uuid, usize>,
     agents_by_id: HashMap<Uuid, &'a agent::Model>,
-    connections_by_id: HashMap<
-        Uuid,
-        (
-            usize,
-            &'a agent_sign_in::Model,
-            Option<&'a oauth_client::Model>,
-        ),
-    >,
+    connections_by_id: HashMap<Uuid, (&'a agent_sign_in::Model, Option<&'a oauth_client::Model>)>,
     links_by_agent: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
     links_by_connection: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
 }
@@ -1759,8 +1752,8 @@ impl<'a> AgentFactsIndex<'a> {
             agents_by_id.insert(agent.id, agent);
         }
         let mut connections_by_id = HashMap::with_capacity(facts.connections.len());
-        for (idx, (row, client)) in facts.connections.iter().enumerate() {
-            connections_by_id.insert(row.id, (idx, row, client.as_ref()));
+        for (row, client) in &facts.connections {
+            connections_by_id.insert(row.id, (row, client.as_ref()));
         }
         let mut links_by_agent: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>> = HashMap::new();
         let mut links_by_connection: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>> =
@@ -1824,7 +1817,7 @@ impl<'a> AgentFactsIndex<'a> {
         let mut all_live_unused = true;
         let mut last_used_at: Option<ApiTime> = None;
         for link in links {
-            let Some((_, row, _)) = self.connections_by_id.get(&link.agent_sign_in_id) else {
+            let Some((row, _)) = self.connections_by_id.get(&link.agent_sign_in_id) else {
                 continue;
             };
             if let Some(at) = row.last_used_at {
@@ -1847,15 +1840,15 @@ impl<'a> AgentFactsIndex<'a> {
         let Some(links) = self.links_by_agent.get(&agent_id) else {
             return Ok(Vec::new());
         };
-        let mut conns: Vec<(usize, &agent_sign_in::Model, Option<&oauth_client::Model>)> = links
+        let mut conns: Vec<(&agent_sign_in::Model, Option<&oauth_client::Model>)> = links
             .iter()
             .filter_map(|link| self.connections_by_id.get(&link.agent_sign_in_id).copied())
             .collect();
-        conns.sort_by_key(|(idx, _, _)| *idx);
-        conns.dedup_by_key(|(idx, _, _)| *idx);
+        conns.sort_by_key(|(row, _)| sign_in_key(row, time.0));
+        conns.dedup_by_key(|(row, _)| row.id);
         conns
             .into_iter()
-            .map(|(_, row, client)| project_connection(row, client, self, time))
+            .map(|(row, client)| project_connection(row, client, self, time))
             .collect()
     }
 
@@ -1866,7 +1859,7 @@ impl<'a> AgentFactsIndex<'a> {
             if link.ended_at.is_some() {
                 continue;
             }
-            let Some((_, row, _)) = self.connections_by_id.get(&link.agent_sign_in_id) else {
+            let Some((row, _)) = self.connections_by_id.get(&link.agent_sign_in_id) else {
                 continue;
             };
             if !is_live_connection(row, now) {
