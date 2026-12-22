@@ -134,8 +134,8 @@ fn_params_excessive_bools = "deny"
 struct_excessive_bools = "deny"
 
 # CI's rust-cache does not hash this root manifest: when [profile] or
-# [workspace.dependencies] features change, bump shared-key in every
-# workflow's cache step.
+# [workspace.dependencies] features change, bump shared-key in
+# .github/actions/setup-rust/action.yml.
 [profile.dev.package."*"]
 opt-level = 1
 debug = false

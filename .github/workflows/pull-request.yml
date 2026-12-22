@@ -26,18 +26,8 @@ jobs:
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
+        uses: $/.github/actions/setup-moon
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update
       - name: Check Dependencies
@@ -58,18 +48,8 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
+        uses: $/.github/actions/setup-moon
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update
       - name: Check Formatting
@@ -98,18 +78,8 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
+        uses: $/.github/actions/setup-moon
       - name: Check Rust Changes
         id: rust
         shell: bash
@@ -118,21 +88,12 @@ jobs:
         id: entities
         shell: bash
         run: moon query tasks --affected --project root --id "^entities-check-" < /dev/null | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
-      - name: Install Rust Toolchain
-        if: steps.rust.outputs.affected == 'true' || steps.entities.outputs.affected == 'true'
-        run: bash ci/rust-toolchain.sh
       - name: Configure Test Postgres
         if: steps.entities.outputs.affected == 'true'
         run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
-      - name: Restore Cargo Cache
+      - name: Setup Rust
         if: steps.rust.outputs.affected == 'true' || steps.entities.outputs.affected == 'true'
-        uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: ci-linux-tests-lib-v6
-          cache-directories: |
-            ~/.cache/lorebay/entity-tools-postgres
-            ~/.cache/lorebay/entity-tools-postgres-build
-          save-if: "false"
+        uses: $/.github/actions/setup-rust
       - name: Run Workspace Clippy
         if: steps.rust.outputs.affected == 'true'
         run: cargo clippy --workspace --all-targets --locked --features lorebay-server/entity-generation -- -D warnings
@@ -150,18 +111,8 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
+        uses: $/.github/actions/setup-moon
       - name: Install Lychee
         run: bash ci/install-lychee.sh
       - name: Run Root Lint
@@ -191,18 +142,8 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
+        uses: $/.github/actions/setup-moon
       - name: Check Types
         run: moon ci :typecheck --downstream none
 
@@ -214,18 +155,8 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
+        uses: $/.github/actions/setup-moon
       - name: Build Web Projects
         run: moon exec :build --query "language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
       - name: Install Lock Extension
@@ -245,34 +176,15 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
+        uses: $/.github/actions/setup-moon
       - name: Check Rust Changes
         id: rust
         shell: bash
         run: moon query tasks --affected --id "^test$" --toolchain rust < /dev/null | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
-      - name: Install Rust Toolchain
+      - name: Setup Rust
         if: steps.rust.outputs.affected == 'true'
-        run: bash ci/rust-toolchain.sh
-      - name: Restore Cargo Cache
-        if: steps.rust.outputs.affected == 'true'
-        uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: ci-linux-tests-lib-v6
-          cache-directories: |
-            ~/.cache/lorebay/entity-tools-postgres
-            ~/.cache/lorebay/entity-tools-postgres-build
-          save-if: "false"
+        uses: $/.github/actions/setup-rust
       - name: Run Unit Tests
         if: steps.rust.outputs.affected == 'true'
         run: cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation
@@ -291,28 +203,10 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Install Rust Toolchain
-        run: bash ci/rust-toolchain.sh
-      - name: Restore Cargo Cache
-        uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: ci-linux-tests-lib-v6
-          cache-directories: |
-            ~/.cache/lorebay/entity-tools-postgres
-            ~/.cache/lorebay/entity-tools-postgres-build
-          save-if: "false"
+        uses: $/.github/actions/setup-moon
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
       - name: Setup Docker Buildx
         if: matrix.shard == 'server'
         uses: docker/setup-buildx-action@v4.4.1
@@ -355,28 +249,10 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # The moon download sometimes times out (curl exit code 28); retry the setup once.
       - name: Setup Moon
-        id: moon
-        continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Retry Setup Moon
-        if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
-        with:
-          moon-version: 2.6.5
-      - name: Install Rust Toolchain
-        run: bash ci/rust-toolchain.sh
-      - name: Restore Cargo Cache
-        uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: ci-linux-tests-lib-v6
-          cache-directories: |
-            ~/.cache/lorebay/entity-tools-postgres
-            ~/.cache/lorebay/entity-tools-postgres-build
-          save-if: "false"
+        uses: $/.github/actions/setup-moon
+      - name: Setup Rust
+        uses: $/.github/actions/setup-rust
       - name: Setup Docker Buildx
         if: matrix.shard == 'server'
         uses: docker/setup-buildx-action@v4.4.1
