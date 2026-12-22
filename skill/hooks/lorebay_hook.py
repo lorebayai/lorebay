@@ -49,6 +49,20 @@ MCP_PROTOCOL_VERSION = "2026-07-28"
 CLAUDE_SESSION_START_UTF16_CAP = 10_000
 CODEX_SESSION_START_TOKEN_CAP = 2_500
 CODEX_APPROX_BYTES_PER_TOKEN = 4
+SESSION_START_AGENT_PART_LIMIT = 1_000
+# Tasks and waiting requests each stay under 2,000.
+SESSION_START_LIST_PART_LIMIT = 1_999
+SESSION_START_TOO_LONG_LINE = (
+    "This briefing is longer than this tool shows at once. If it was saved to a file, "
+    "read the whole file before you work; otherwise call get_session_start."
+)
+CONTROL_RUN_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+# Embeddings, overrides and isolates can reverse the text that follows them.
+TEXT_DIRECTION_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
+# Rules are given whole, Personal context is escaped and the map's line breaks are real.
+UNCLEANED_PATHS = frozenset({("rules", "content"), ("personal_context", "text"), ("map", "text")})
+# The server's escaping of Personal context, for the characters `json.dumps` leaves as they are.
+PERSONAL_CONTEXT_ESCAPE_RE = re.compile(r"[\x7f-\x9f\u2028-\u202e\u2066-\u2069<>`]")
 LOREBAY_TOOL_RE = re.compile(r"^mcp__.*lorebay__.*$")
 STOP_REMINDER_CMD_RE = re.compile(r"^\s*[/$]lorebay:stop-reminder(?:\s+(.*?))?\s*$", re.IGNORECASE)
 CHOOSE_CMD_RE = re.compile(r"^\s*[/$]lorebay:choose(?:\s+(.*?))?\s*$", re.IGNORECASE)
@@ -1015,13 +1029,65 @@ def _circuit_open(circuit_path: Path, mcp_url: str) -> bool:
     return isinstance(skip_until, (int, float)) and skip_until > time.time()
 
 
-def _exceeds_session_start_cap(rendered: str, harness: str) -> bool:
-    if harness == "codex":
-        return (
-            len(rendered.encode("utf-8")) + CODEX_APPROX_BYTES_PER_TOKEN - 1
-        ) // CODEX_APPROX_BYTES_PER_TOKEN > CODEX_SESSION_START_TOKEN_CAP
-    # Claude Code enforces a fixed 10,000 UTF-16 code-unit cap per additionalContext string.
-    return (len(rendered.encode("utf-16-le")) // 2) > CLAUDE_SESSION_START_UTF16_CAP
+def _clean_line(value: str) -> str:
+    return CONTROL_RUN_RE.sub(" ", TEXT_DIRECTION_RE.sub("", value)).strip()
+
+
+def _clean_response(value: Any, path: tuple[str, ...] = ()) -> Any:
+    if isinstance(value, dict):
+        return {key: _clean_response(item, (*path, key)) for key, item in value.items() if item is not None}
+    if isinstance(value, list):
+        return [_clean_response(item, path) for item in value if item is not None]
+    return _clean_line(value) if isinstance(value, str) and path not in UNCLEANED_PATHS else value
+
+
+def _session_start_units(text: str, harness: str) -> int:
+    # Claude Code caps each additionalContext string in UTF-16 code units; Codex estimates tokens from UTF-8 bytes.
+    return len(text.encode("utf-8")) if harness == "codex" else len(text.encode("utf-16-le")) // 2
+
+
+def _shorten_list(items: list[str], limit: int, harness: str, render: Callable[[list[str], int], str]) -> str:
+    for kept in range(len(items), -1, -1):
+        part = render(items[:kept], len(items) - kept)
+        if _session_start_units(part, harness) <= limit:
+            break
+    return part
+
+
+def _and_list(parts: list[str]) -> str:
+    return f"{', '.join(parts[:-1])} and {parts[-1]}" if len(parts) > 1 else "".join(parts)
+
+
+def _safe_text(render: Callable[..., str], *args: Any, unread: str = "") -> str:
+    # The server is updated apart from the plugin, so a member of another shape costs only its own section.
+    try:
+        return render(*args)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return unread
+
+
+def _render_part1_agent(data: dict[str, Any], namespace: str, harness: str) -> str:
+    agent, sponsor, space = (data[key] if isinstance(data.get(key), dict) else {} for key in ("agent", "sponsor", "space"))
+    name, person, space_id = agent.get("name") or "this agent", sponsor.get("name"), space.get("id")
+    if not agent:
+        choices = [f"{item.get('name', '')} (agent_id: {item.get('id', '')})" for item in data.get("agents") or [] if isinstance(item, dict)]
+        connected = f"This tool is connected as {_and_list(choices)}; ask your person which one this chat is."
+        return connected if choices else ""
+    spaces = [item for item in listed if isinstance(item, dict)] if isinstance(listed := data.get("spaces"), list) else []
+    place = f" in {space['name']}" if space.get("name") else ""
+    intro = f"You are {name}, {person}'s agent{place}." if person else f"You are {name}{place}."
+    role = next((item.get("role") for item in spaces if space_id and item.get("id") == space_id), None)
+    fields = (("agent_id", agent.get("id")), ("person_id", sponsor.get("id")), ("space_id", space_id), ("role", role))
+    ids = " · ".join(f"{label}: {value}" for label, value in (*fields, ("namespace", namespace)) if isinstance(value, str) and value)
+    others = [f"{item['name']}" for item in spaces if (not space_id or item.get("id") != space_id) and item.get("name")]
+
+    def render(kept: list[str], dropped: int) -> str:
+        names = _and_list(kept + ["more spaces than fit here (list_spaces names them all)"] if dropped else kept)
+        choose = not space_id and len(others) > 1
+        ask = f"; ask {person or 'your person'} which one this session is for" if choose else ""
+        return f"{intro}\n{ids}\n{name} {'also ' if space_id else ''}works in {names}{ask}."
+
+    return _shorten_list(others, SESSION_START_AGENT_PART_LIMIT, harness, render) if others else f"{intro}\n{ids}"
 
 
 def _task_status_words(task: dict[str, Any]) -> str:
@@ -1036,75 +1102,110 @@ def _task_status_words(task: dict[str, Any]) -> str:
     return ""
 
 
-def _render_part2_tasks(data: dict[str, Any]) -> str:
+def _render_part2_tasks(data: dict[str, Any], harness: str) -> str:
     lines: list[str] = []
-    tasks = data.get("tasks")
-    if isinstance(tasks, list):
-        for task in tasks:
-            if not isinstance(task, dict):
-                continue
-            space_obj = task.get("space")
-            space_name = space_obj.get("name", "") if isinstance(space_obj, dict) else ""
-            base = f"{task.get('key', '')} · {task.get('title', '')} · {space_name} · {_task_status_words(task)}"
-            checkpoint = task.get("latest_checkpoint")
-            headline = checkpoint.get("headline") if isinstance(checkpoint, dict) else None
-            lines.append(f"{base} · {headline}" if isinstance(headline, str) else base)
-    more = data.get("more")
-    more_tasks = more.get("tasks") if isinstance(more, dict) else 0
-    if isinstance(more_tasks, int) and not isinstance(more_tasks, bool) and more_tasks > 0:
-        lines.append(
-            "1 more task · ask for your tasks" if more_tasks == 1 else f"{more_tasks} more tasks · ask for your tasks"
-        )
-    return "\n".join(lines)
+    for task in data.get("tasks") or []:
+        task_id = f" (task_id: {task['task_id']})" if task.get("task_id") else ""
+        space_name = (task.get("space") or {}).get("name", "")
+        base = f"{task.get('key', '')}{task_id} · {task.get('title', '')} · {space_name} · {_task_status_words(task)}"
+        headline = (task.get("latest_checkpoint") or {}).get("headline")
+        lines.append(f"{base} · {headline}" if headline else base)
+    server_more = (data.get("more") or {}).get("tasks") or 0
+
+    def render(kept: list[str], dropped: int) -> str:
+        more = dropped + server_more
+        counted = [f"{more} more task{'' if more == 1 else 's'} · ask for your tasks"] if more else []
+        return "\n".join(kept + counted)
+
+    return _shorten_list(lines, SESSION_START_LIST_PART_LIMIT, harness, render)
 
 
-def _render_part5_without_personal_context(data: dict[str, Any]) -> str:
-    sections: list[str] = []
-    instruction = data.get("space_instruction")
-    if isinstance(instruction, str) and instruction:
-        sections.append(instruction)
-    rules = data.get("rules")
-    if isinstance(rules, list):
-        for rule in rules:
-            if not isinstance(rule, dict):
-                continue
-            sections.append(
-                f"{rule.get('path', '')} ({rule.get('key', '')}) — {rule.get('summary', '')}\n\n"
-                f"{rule.get('content', '')}\n\n{rule.get('ending', '')}"
-            )
-    map_obj = data.get("map")
-    map_text = map_obj.get("text") if isinstance(map_obj, dict) else None
-    if isinstance(map_text, str) and map_text:
-        sections.append(map_text)
-    return "\n\n".join(sections)
+def _request_line(item: dict[str, Any]) -> str:
+    request, address = item.get("request"), item.get("address", "")
+    # A sign-in that posts where others read gets addresses without the request.
+    if not request:
+        return f"- A request is waiting · open in Lorebay: {address}"
+    agent, person = request.get("requester_agent_name"), request.get("requested_by", "")
+    asker = f"{agent} for {person}" if agent else person
+    blocking = ["blocking"] if request.get("blocking") else []
+    words = [request.get("verb", ""), f"asked by {asker}", *blocking, address]
+    space_name, key = (request.get("space") or {}).get("name"), request.get("key")
+    return "- " + " · ".join([space_name, *words, key] if space_name and key else words)
 
 
-def _render_session_start_text_without_personal_context(data: dict[str, Any]) -> str:
-    parts = [part for part in (_render_part2_tasks(data), _render_part5_without_personal_context(data)) if part]
-    return "\n\n".join(parts)
+def _more_waiting(count: int, where: str = "") -> str:
+    return f"{count} more request{' waits' if count == 1 else 's wait'} on you{where}."
 
 
-def _render_session_start_output(session_id: str, data: dict[str, Any]) -> str:
-    lines = [f"Lorebay session_id: {session_id}"]
-    for key in ("notice", "text"):
-        val = data.get(key)
-        if isinstance(val, str) and val:
-            lines.append(val)
-    lines.append(json.dumps(data, separators=(",", ":")))
-    return "\n".join(lines)
+def _render_part4_requests(data: dict[str, Any], namespace: str, harness: str) -> str:
+    waiting = data.get("waiting") or {}
+    lines = [_request_line(item) for item in waiting.get("items") or []]
+    server_more = waiting.get("more") or 0
+    # An agent in no space gets only this count, as `waiting_count`.
+    elsewhere = int(waiting.get("elsewhere") or data.get("waiting_count") or 0)
+    agent = (_nonempty_str(data["agent"].get("name")) if isinstance(data.get("agent"), dict) else None) or "this agent"
+    outside = f" in {'a space' if elsewhere == 1 else 'spaces'} {agent} hasn't joined"
+    total = len(lines) + server_more
+
+    def render(kept: list[str], dropped: int) -> str:
+        more = dropped + server_more
+        heading = "1 request waits on you:" if total == 1 else f"{total} requests wait on you:"
+        part = [heading, *kept] if kept else []
+        part += [_more_waiting(count, where) for count, where in ((more, ""), (elsewhere, outside)) if count]
+        if more or elsewhere:
+            command = f"lorebay request list --space {namespace}/<space>"
+            part.append(f"Your person can read them with the Lorebay CLI: {command}")
+        return "\n".join(part)
+
+    return _shorten_list(lines, SESSION_START_LIST_PART_LIMIT, harness, render)
 
 
-def _format_session_start(session_id: str, data: dict[str, Any], harness: str = "claude") -> str:
-    rendered = _render_session_start_output(session_id, data)
-    if not _exceeds_session_start_cap(rendered, harness) or not isinstance(data.get("personal_context"), dict):
-        return rendered
-    trimmed = {k: v for k, v in data.items() if k != "personal_context"}
-    rebuilt_text = _render_session_start_text_without_personal_context(trimmed)
-    if rebuilt_text:
-        trimmed["text"] = rebuilt_text
-    else:
-        trimmed.pop("text", None)
-    return _render_session_start_output(session_id, trimmed)
+def _render_part5(data: dict[str, Any]) -> str:
+    sections = [data.get("space_instruction")]
+    for rule in data.get("rules") or []:
+        heading = f"- {rule.get('path', '')} ({rule.get('key', '')}) — {rule.get('summary', '')}"
+        sections.append(f"{heading}\n\n{rule.get('content', '')}\n\n{rule.get('ending', '')}")
+    context = data.get("personal_context")
+    if isinstance(context, dict) and isinstance(context.get("text"), str):
+        quoted = json.dumps(context["text"], ensure_ascii=False)
+        quoted = PERSONAL_CONTEXT_ESCAPE_RE.sub(lambda found: f"\\u{ord(found[0]):04x}", quoted)
+        sections.append(f"{context.get('heading', '')}\n{quoted}\n{context.get('guidance', '')}")
+    # `splitlines` would also break a line at characters a path or summary can hold.
+    map_lines = (_clean_line(line) for line in ((data.get("map") or {}).get("text") or "").split("\n"))
+    sections.append("\n".join(f"- {line}" for line in map_lines if line))
+    return "\n\n".join(section for section in sections if section)
+
+
+def _render_session_start_output(session_id: str, data: dict[str, Any], namespace: str, harness: str) -> str:
+    spaces, rules = data.get("spaces", []), data.get("rules", [])
+    named = isinstance(spaces, list) and all(isinstance(item, dict) and _nonempty_str(item.get("name")) for item in spaces)
+    readable = [item for item in rules if isinstance(item, dict) and _nonempty_str(item.get("content"))] if isinstance(rules, list) else []
+    sections = [
+        f"Lorebay session_id: {session_id}",
+        f"- {notice}" if (notice := _nonempty_str(data.get("notice"))) else "",
+        _safe_text(_render_part1_agent, data, namespace, harness),
+        "" if named else "Your spaces couldn't be read here · call list_spaces",
+        _safe_text(_render_part2_tasks, data, harness, unread="Your tasks couldn't be read here · ask for your tasks"),
+        _safe_text(_render_part4_requests, data, namespace, harness, unread="The requests waiting on you couldn't be read here · ask for your requests"),
+        _render_part5({"space_instruction": _nonempty_str(data.get("space_instruction")), "rules": readable}),
+        "" if readable == rules else "Some Rules couldn't be read here · call get_session_start",
+        *(_safe_text(_render_part5, {key: data.get(key)}) for key in ("personal_context", "map")),
+        *(_nonempty_str(data.get(key)) for key in ("instruction", "status", "next_step")),
+    ]
+    return "\n\n".join(section for section in sections if section)
+
+
+def _format_session_start(session_id: str, data: dict[str, Any], namespace: str, harness: str) -> str:
+    codex_cap = CODEX_SESSION_START_TOKEN_CAP * CODEX_APPROX_BYTES_PER_TOKEN
+    cap = codex_cap if harness == "codex" else CLAUDE_SESSION_START_UTF16_CAP
+    data = _clean_response(data)
+    rendered = _render_session_start_output(session_id, data, namespace, harness)
+    if _session_start_units(rendered, harness) > cap and data.get("personal_context"):
+        rendered = _render_session_start_output(session_id, {**data, "personal_context": None}, namespace, harness)
+    if _session_start_units(rendered, harness) > cap:
+        first, _, rest = rendered.partition("\n")
+        rendered = f"{first}\n{SESSION_START_TOO_LONG_LINE}\n{rest}"
+    return rendered
 
 
 def handle_session_start(payload: dict[str, Any]) -> int:
@@ -1293,7 +1394,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             return _sessions_doc(doc, current)
 
         update_json_file(paths["sessions"], mark_awaiting)
-        _emit_hook_context("SessionStart", _format_session_start(session_id, body, harness=harness))
+        _emit_hook_context("SessionStart", _format_session_start(session_id, body, namespace, harness))
         return 0
 
     fields = _extract_fields("get_session_start", {}, body, None)
@@ -1366,7 +1467,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
 
         update_json_file(paths["choices"], persist_manual_edit)
 
-    _emit_hook_context("SessionStart", _format_session_start(session_id, body, harness=harness))
+    _emit_hook_context("SessionStart", _format_session_start(session_id, body, namespace, harness))
 
     org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
     if not _nonempty_str(org_names.get(mcp_url)) and (deadline - time.monotonic()) > 0.1:
