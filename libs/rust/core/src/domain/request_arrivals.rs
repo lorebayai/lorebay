@@ -20,7 +20,7 @@ use crate::repository::{
     AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalPursuitRepository,
     GoalRepository, KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
     RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository,
-    SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository,
+    SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
@@ -668,7 +668,7 @@ async fn load_pursuits(
     Ok(GoalPursuitRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(&ids)
+        .by_ids(&unique_uuids(&ids))
         .await?
         .into_iter()
         .map(|row| (row.id, row))

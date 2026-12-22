@@ -136,7 +136,7 @@ async fn pursue_goal_refuses_each_documented_error() {
     databases(async |f| {
         let (sam, quill) = sam_and_quill(f).await;
         set(f, &f.person, SPACE, input()).await.unwrap();
-        drop_key(f, "G-2").await;
+        drop_key(&f.state, &f.person, "G-2").await;
         let viewer = member(f, "viewer", SpaceRole::Viewer).await;
         let lark = f.agent_named(&viewer, "Lark").await;
         let outsider = outside_agent(f).await;
@@ -168,13 +168,35 @@ async fn pursue_goal_refuses_each_documented_error() {
     .await;
 }
 
-async fn drop_key(f: &Fixture, key: &str) {
+// No operation declines a goal, so the row is written directly.
+#[tokio::test]
+async fn pursue_goal_names_declined_state_when_goal_is_declined() {
+    databases(async |f| {
+        let (_, quill) = sam_and_quill(f).await;
+        f.database
+            .execute(
+                Query::update()
+                    .table(Alias::new("space_goal"))
+                    .value(Alias::new("state"), "declined"),
+            )
+            .await
+            .unwrap();
+        assert_refused(
+            pursue(&f.state, &quill, "G-1").await,
+            "goal.state_invalid",
+            "G-1 was declined, so no agent can work on it.",
+        );
+    })
+    .await;
+}
+
+async fn drop_key(state: &LibraryState, person: &Caller, key: &str) {
     let input = GoalDrop {
         reason: "Partner pulled out".into(),
         confirm: true,
     };
-    f.state
-        .run_write(async |write| drop_goal(write, &f.person, SPACE, key, input).await)
+    state
+        .run_write(async |write| drop_goal(write, person, SPACE, key, input).await)
         .await
         .unwrap();
 }
@@ -236,6 +258,32 @@ async fn release_goal_puts_goal_at_risk_a_day_later() {
             "No agent is working on G-1"
         );
         assert_takeover(f, &state).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pursue_goal_keeps_new_pursuer_when_clocks_disagree() {
+    databases(async |f| {
+        f.space().await;
+        let ((ahead, clock), (behind, _)) = (clocked(f), clocked(f));
+        clock.advance(1);
+        behind
+            .run_write(async |write| set_goal(write, &f.person, SPACE, input()).await)
+            .await
+            .unwrap();
+        pursue(&ahead, &f.agent, "G-1").await.unwrap();
+        release(&ahead, &f.agent, "G-1", "Handing over")
+            .await
+            .unwrap();
+        let moss = f.agent_named(&f.person, "Moss").await;
+        pursue(&behind, &moss, "G-1").await.unwrap();
+        let goal = read(&behind, &f.person, "G-1").await;
+        assert!(goal.released.is_none());
+        let pursuer = goal.pursuer.map(|pursuer| pursuer.agent.id);
+        assert_eq!(pursuer, Some(uid(moss.agent().unwrap())));
+        let goal = release(&behind, &moss, "G-1", "Done here").await.unwrap();
+        assert!(goal.pursuer.is_none());
     })
     .await;
 }
@@ -516,7 +564,8 @@ async fn assert_drop_tells(f: &Fixture, quill: &Caller) {
     let preview = drop_preview(f).await;
     assert_eq!(preview.first().unwrap(), "Takes Quill off G-1");
     let before = read(&f.state, &f.person, "G-1").await.revision;
-    drop_key(f, "G-1").await;
+    let (state, clock) = clocked(f);
+    drop_key(&state, &f.person, "G-1").await;
     let dropped = read(&f.state, &f.person, "G-1").await;
     assert_eq!(dropped.revision, before + 1);
     assert!(dropped.pursuer.is_none());
@@ -526,8 +575,8 @@ async fn assert_drop_tells(f: &Fixture, quill: &Caller) {
             .to_owned(),
     );
     assert!(arrivals(f, quill).await.contains(&notice));
-    let reopened = f
-        .state
+    clock.advance(1);
+    let reopened = state
         .run_write(async |write| reopen_goal(write, &f.person, SPACE, "G-1").await)
         .await
         .unwrap();
@@ -564,7 +613,7 @@ async fn goal_drop_tells_the_pursuing_agent_about_its_task_too() {
             .await
             .unwrap();
         arrivals(f, &quill).await;
-        drop_key(f, "G-1").await;
+        drop_key(&f.state, &f.person, "G-1").await;
         let notices: Vec<_> = arrivals(f, &quill)
             .await
             .into_iter()

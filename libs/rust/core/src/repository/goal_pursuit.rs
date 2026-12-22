@@ -33,26 +33,34 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
             .await
     }
 
-    /// The newest pursuit of each goal that has one.
+    /// Each goal's active pursuit, or else the one that ended last.
     pub async fn latest_for(&self, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if goals.is_empty() {
             return Ok(Vec::new());
         }
         let later = Alias::new("later");
-        let started = Expr::col((later.clone(), Column::StartedAt));
-        let same_time = started
-            .clone()
-            .eq(Expr::col((Entity, Column::StartedAt)))
-            .and(Expr::col((later.clone(), Column::Id)).gt(Expr::col((Entity, Column::Id))));
+        let other = |column| Expr::col((later.clone(), column));
+        let row = |column| Expr::col((Entity, column));
+        let started_later = other(Column::StartedAt)
+            .gt(row(Column::StartedAt))
+            .or(other(Column::StartedAt)
+                .eq(row(Column::StartedAt))
+                .and(other(Column::Id).gt(row(Column::Id))));
+        let ended_later =
+            other(Column::EndedAt)
+                .gt(row(Column::EndedAt))
+                .or(other(Column::EndedAt)
+                    .eq(row(Column::EndedAt))
+                    .and(started_later));
+        // Server clocks disagree, so an active pursuit outranks every ended one, whatever its start.
+        let active = other(Column::EndedAt)
+            .is_null()
+            .and(row(Column::EndedAt).is_not_null());
         let newer = Query::select()
             .expr(Expr::val(1))
             .from_as(Entity, later.clone())
-            .and_where(Expr::col((later, Column::GoalId)).equals((Entity, Column::GoalId)))
-            .and_where(
-                started
-                    .gt(Expr::col((Entity, Column::StartedAt)))
-                    .or(same_time),
-            )
+            .and_where(other(Column::GoalId).equals((Entity, Column::GoalId)))
+            .and_where(active.or(ended_later))
             .to_owned();
         Entity::find()
             .filter(Column::GoalId.is_in(goals.iter().copied()))

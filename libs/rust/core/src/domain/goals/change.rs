@@ -201,9 +201,10 @@ pub(super) async fn require_state(
     let key = goal_key(row);
     let pursue = write.current_operation() == Some(WriteOperation::PursueGoal);
     let detail = match row.state.as_str() {
-        "achieved" | "declined" | "dropped" if pursue => {
+        "achieved" | "dropped" if pursue => {
             format!("{key} is {}, so no agent can work on it.", row.state)
         }
+        "declined" if pursue => format!("{key} was declined, so no agent can work on it."),
         "active" => format!("{key} is already active."),
         "achieved" | "dropped" => format!("{key} is {}. Reopen it to change it.", row.state),
         "declined" => format!(

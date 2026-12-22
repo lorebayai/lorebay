@@ -26,7 +26,7 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::entity::{space_goal, space_goal_pursuit};
 use crate::operation::object_refs;
-use crate::repository::{GoalPursuitRepository, GoalRepository, GoalTermsRepository};
+use crate::repository::{GoalPursuitRepository, GoalRepository, GoalTermsRepository, unique_uuids};
 use crate::{
     CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, SpaceAccessError,
     SpaceEntry, TargetKind, TextSanitizer, Write, WriteOperation, open_space,
@@ -135,14 +135,15 @@ async fn latest_pursuits(
         return Ok(HashMap::new());
     }
     let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
-    let agents = agent_names(tx, &spaces).await?;
-    let ids: Vec<_> = rows.iter().map(|row| row.agent_id).collect();
+    let agents = agent_names(tx, &unique_uuids(&spaces)).await?;
+    let ids = unique_uuids(&rows.iter().map(|row| row.agent_id).collect::<Vec<_>>());
     let marks = state
         .agent_vendor_marks(tx, require_stored_id(tenant)?, &ids, state.read_time())
         .await?;
-    let sponsors: Vec<_> = rows
+    let sponsors: Vec<_> = rows.iter().map(|row| row.sponsor_person_id).collect();
+    let sponsors: Vec<_> = unique_uuids(&sponsors)
         .iter()
-        .map(|row| row.sponsor_person_id.to_string())
+        .map(Uuid::to_string)
         .collect();
     let sponsors = people_names(tx, tenant, &sponsors).await?;
     rows.into_iter()
