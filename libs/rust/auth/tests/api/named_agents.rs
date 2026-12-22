@@ -20,12 +20,12 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    AllowAll, Allowance, ApproveRequestOutcome, CallContext, CallOperation, CallTarget, Caller,
-    CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin, HostRequestKind,
-    IneligibleReason, KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget,
-    NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent, PersonRequestSource,
-    PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm, RequestKinds,
-    RouteAsk, SpaceJoinPrompt, SpaceRole, SpaceVisibility, VersionedKnowledgeTarget,
+    ActorChannel, AllowAll, Allowance, ApproveRequestOutcome, CallContext, CallOperation,
+    CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin,
+    HostRequestKind, IneligibleReason, KindDecision, KindDecisionAsk, KindOperation,
+    KnowledgeTarget, NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent,
+    PersonRequestSource, PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm,
+    RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole, SpaceVisibility, VersionedKnowledgeTarget,
     WaitingRequestFilters, Write, WriteOperation, approve_request_in_namespace,
     create_knowledge_entry, create_space_as_owner, get_space_join_prompt, list_waiting_requests,
     read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
@@ -3832,12 +3832,13 @@ async fn activity_cleanup_races(
         }
         let row = connection_history(&auth, person, sid).await?;
         assert_eq!(row["state"], "live");
-        assert_eq!(
-            row["last_used_at"],
-            serde_json::to_value(lorebay_http::ApiTime(
-                chrono::DateTime::<chrono::Utc>::from(at)
-            ))?
-        );
+        let called_at = serde_json::to_value(lorebay_http::ApiTime(
+            chrono::DateTime::<chrono::Utc>::from(at),
+        ))?;
+        assert_eq!(row["last_used_at"], called_at);
+        if !refresh {
+            assert_eq!(row["first_used_at"], called_at);
+        }
         super::tokens::run_cleanup(&auth).await?;
         assert_eq!(
             connection_history(&auth, person, sid).await?["state"],
@@ -4970,6 +4971,12 @@ async fn verify_disconnect_replay_phases(
     )
     .await?;
     assert_eq!(first["outcome"], "done");
+    let ended = wait_for_events(auth.database.connection(), 1, |event| {
+        event.kind == "agent_sign_in.disconnected"
+    })
+    .await?;
+    let actor = ended[0].actor.as_ref().context("ending actor")?;
+    assert_eq!(actor.channel, ActorChannel::Cli);
     let within_window = post_keyed_json(
         auth,
         &path,
