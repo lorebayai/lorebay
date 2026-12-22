@@ -51,6 +51,11 @@ mod catch_up;
 mod comments;
 #[expect(
     clippy::unwrap_used,
+    reason = "scenario setup and outcome assertions must fail the test"
+)]
+mod declined_duplicates;
+#[expect(
+    clippy::unwrap_used,
     reason = "this integration target uses fixture assertions that must fail the scenario"
 )]
 mod events;

@@ -1,0 +1,295 @@
+use std::future::ready;
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
+use lorebay_core::{
+    ActorChannel, AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller,
+    CallerPolicy, CreatedTask, DeclineTaskInput, InboxPlace, InboxRequestFilters, LibraryState,
+    PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, TargetKind, Task,
+    TaskDeclineReason, TaskOutlineContent, TaskOutlineInput, TaskVerdict, TaskVerdictOutcome,
+    WaitingRequestFilters, decline_task, list_inbox_requests, list_person_requests,
+    list_waiting_requests, read_person_request, read_space, read_task, read_task_outline,
+    read_task_results, read_task_verdict, resolve_task_viewer,
+};
+use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
+use sea_orm::DatabaseTransaction;
+use uuid::Uuid;
+
+use super::helpers::{Fixture, Gates, SPACE, page, uid, with_postgres, with_sqlite};
+use super::{
+    add_space_admin, create_and_finish_review, finish_and_ask_review_on_delivered, space_target,
+};
+
+struct RefuseGetTaskTarget(String);
+
+impl CallerPolicy for RefuseGetTaskTarget {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        let refused = call.operation == CallOperation::Read("get_task")
+            && matches!(
+                call.target,
+                CallTarget::Space(id) | CallTarget::Object(TargetKind::Task, id) if id == self.0
+            );
+        Box::pin(ready(Ok(if refused {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("test.read_refused")
+                    .sentence("This read is refused by the Host.")
+                    .build(),
+            )
+        } else {
+            Allowance::Allowed
+        })))
+    }
+}
+
+#[tokio::test]
+async fn decline_task_names_duplicate_only_to_its_readers() {
+    with_postgres(assert_reader_policy).await;
+    with_sqlite(async |fixture, _| assert_reader_policy(fixture).await).await;
+}
+
+#[tokio::test]
+async fn decline_task_drops_duplicate_when_erased() {
+    with_postgres(assert_erased_duplicate).await;
+    with_sqlite(async |fixture, _| assert_erased_duplicate(fixture).await).await;
+}
+
+async fn assert_reader_policy(fixture: &Fixture) {
+    let (bob, t1, t2, req_key, verdict_id) = setup_declined_duplicate(fixture).await;
+    let allowed_words = format!("declined: duplicate of {}", t1.key);
+    assert_request_reads(&fixture.state, &bob, &req_key, &allowed_words).await;
+    assert_task_reads(
+        (&fixture.state, &bob),
+        (&t2, verdict_id),
+        &t1.key,
+        Some(&t1),
+    )
+    .await;
+
+    let refused_task = refused_state(fixture, t1.task_id.expose().clone());
+    assert_request_reads(&refused_task, &bob, &req_key, "declined: duplicate").await;
+    assert_task_reads((&refused_task, &bob), (&t2, verdict_id), &t1.key, None).await;
+
+    let t3 = create_and_finish_review(&fixture.state, &fixture.agent, SPACE, "Third task", true)
+        .await
+        .read
+        .task;
+    let fresh = decline(&refused_task, &bob, &t3.key, &t1.key).await;
+    assert_verdict(&fresh.verdict, None);
+
+    let space = read_space(&fixture.state, &bob, SPACE).await.unwrap().id;
+    let refused_space = refused_state(fixture, space);
+    assert_request_reads(&refused_space, &bob, &req_key, "declined: duplicate").await;
+}
+
+async fn assert_erased_duplicate(fixture: &Fixture) {
+    let (bob, t1, t2, req_key, verdict_id) = setup_declined_duplicate(fixture).await;
+    let t1_id = resolve_task_viewer(&fixture.state, &fixture.person, SPACE, &t1.key)
+        .await
+        .unwrap();
+    let space = read_space(&fixture.state, &fixture.person, SPACE)
+        .await
+        .unwrap();
+    let erasure = Erasure {
+        scope: Scope {
+            kind: ScopeKind::Record,
+            id: t1_id,
+        },
+        tenant_id: Some(uid(&fixture.person.tenant_id)),
+        space_id: Some(uid(&space.id)),
+        cause: ErasureCause::Erasure,
+        class: PurgeClass::Hour,
+    };
+    fixture
+        .runtime
+        .write(async |tx| erase(tx, &fixture.registry, &[erasure], &ErasureParts::new()).await)
+        .await
+        .unwrap();
+    assert_request_reads(&fixture.state, &bob, &req_key, "declined: duplicate").await;
+    assert_task_reads((&fixture.state, &bob), (&t2, verdict_id), &t1.key, None).await;
+}
+
+async fn setup_declined_duplicate(fixture: &Fixture) -> (Caller, Task, CreatedTask, String, Uuid) {
+    fixture.space().await;
+    let bob_id = add_space_admin(fixture, "bob", "Bob").await;
+    let bob = Caller {
+        person_id: bob_id.clone(),
+        account_id: Some(Uuid::now_v7().to_string()),
+        agent: None,
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let t1 = create_and_finish_review(&fixture.state, &fixture.agent, SPACE, "First task", false)
+        .await
+        .read
+        .task;
+    let t2 = finish_and_ask_review_on_delivered(&fixture.state, fixture, &bob_id).await;
+    let req_key = read_task(&fixture.state, &bob, SPACE, &t2.key, None)
+        .await
+        .unwrap()
+        .task
+        .review_request
+        .unwrap()
+        .key;
+    let declined = decline(&fixture.state, &bob, &t2.key, &t1.key).await;
+    let verdict_id = Uuid::parse_str(&declined.verdict.id).unwrap();
+    (bob, t1, t2, req_key, verdict_id)
+}
+
+fn refused_state(fixture: &Fixture, target_id: String) -> LibraryState {
+    fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseGetTaskTarget(target_id))),
+        ..Gates::default()
+    })
+}
+
+async fn decline(state: &LibraryState, bob: &Caller, key: &str, of: &str) -> TaskVerdictOutcome {
+    let input = DeclineTaskInput::builder()
+        .version(1)
+        .reason(TaskDeclineReason::Duplicate)
+        .of(Some(of.to_owned()))
+        .build();
+    state
+        .run_write(async |write| decline_task(write, bob, space_target(key), input).await)
+        .await
+        .unwrap()
+}
+
+async fn assert_request_reads(
+    state: &LibraryState,
+    bob: &Caller,
+    req_key: &str,
+    expected_outcome: &str,
+) {
+    let single = read_person_request(state, bob, SPACE, req_key)
+        .await
+        .unwrap();
+    assert_eq!(single.details.resolution.unwrap().outcome, expected_outcome);
+    let filters = PersonRequestFilters::new(Some(PersonRequestStatus::Resolved), None).unwrap();
+    let listed = list_person_requests(state, bob, SPACE, page(), filters)
+        .await
+        .unwrap();
+    let listed_item = listed
+        .items
+        .iter()
+        .find(|item| item.key.as_deref() == Some(req_key))
+        .unwrap();
+    assert_eq!(
+        listed_item.resolution.as_ref().unwrap().outcome,
+        expected_outcome
+    );
+    let waiting = list_waiting_requests(state, bob, page(), WaitingRequestFilters::default(), None)
+        .await
+        .unwrap();
+    let resolved = waiting
+        .resolved
+        .unwrap()
+        .into_iter()
+        .find(|item| item.request.key.as_deref() == Some(req_key))
+        .unwrap();
+    assert_eq!(
+        resolved.request.resolution.unwrap().outcome,
+        expected_outcome
+    );
+    let inbox = list_inbox_requests(
+        state,
+        bob,
+        page(),
+        InboxRequestFilters::default(),
+        InboxPlace::default(),
+    )
+    .await
+    .unwrap();
+    let inbox_item = inbox
+        .items
+        .into_iter()
+        .find(|item| item.request.key.as_deref() == Some(req_key))
+        .unwrap();
+    assert_eq!(
+        inbox_item.request.resolution.unwrap().outcome,
+        expected_outcome
+    );
+}
+
+async fn assert_task_reads(
+    (state, bob): (&LibraryState, &Caller),
+    (t2, verdict_id): (&CreatedTask, Uuid),
+    t1_key: &str,
+    expected_t1: Option<&Task>,
+) {
+    let task_read = read_task(state, bob, SPACE, &t2.key, None).await.unwrap();
+    assert_verdict(&task_read.task.verdicts[0], expected_t1);
+    let results = read_task_results(state, bob, SPACE, &t2.key, page())
+        .await
+        .unwrap();
+    assert_verdict(&results.items[0].verdicts[0], expected_t1);
+    let outline = read_task_outline(
+        state,
+        bob,
+        SPACE,
+        &t2.key,
+        TaskOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let outline_verdict = outline
+        .objects
+        .iter()
+        .find_map(|object| match &object.content {
+            TaskOutlineContent::Verdict(verdict) => Some(verdict),
+            _ => None,
+        })
+        .unwrap();
+    assert_verdict(outline_verdict, expected_t1);
+    let outcome = outline
+        .objects
+        .iter()
+        .find_map(|object| match &object.content {
+            TaskOutlineContent::Outcome(request) => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    let expected_words = expected_t1.map_or_else(
+        || "declined: duplicate".to_owned(),
+        |task| format!("declined: duplicate of {}", task.key),
+    );
+    assert_eq!(
+        outcome.details.resolution.as_ref().unwrap().outcome,
+        expected_words
+    );
+    let verdict_read = read_task_verdict(state, bob, t2.task_id.expose(), verdict_id)
+        .await
+        .unwrap();
+    assert_verdict(&verdict_read.verdict, expected_t1);
+    let repeat = decline(state, bob, &t2.key, t1_key).await;
+    assert_verdict(&repeat.verdict, expected_t1);
+}
+
+fn assert_verdict(verdict: &TaskVerdict, expected_t1: Option<&Task>) {
+    assert_eq!(verdict.decline_reason, Some(TaskDeclineReason::Duplicate));
+    match expected_t1 {
+        Some(t1) => {
+            assert_eq!(verdict.words, format!("declined: duplicate of {}", t1.key));
+            let decline_of = verdict.decline_of.as_ref().unwrap();
+            assert_eq!(decline_of.key, t1.key);
+            assert_eq!(decline_of.task_id.expose(), t1.task_id.expose());
+        }
+        None => {
+            assert_eq!(verdict.words, "declined: duplicate");
+            assert!(verdict.decline_of.is_none());
+        }
+    }
+}
