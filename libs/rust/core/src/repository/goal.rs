@@ -48,6 +48,25 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
         space: Uuid,
         reference: &str,
     ) -> Result<Option<Model>, DbErr> {
+        self.lock_in_space_with(space, reference, LockType::NoKeyUpdate)
+            .await
+    }
+
+    pub async fn share_in_space(
+        &self,
+        space: Uuid,
+        reference: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        self.lock_in_space_with(space, reference, LockType::Share)
+            .await
+    }
+
+    async fn lock_in_space_with(
+        &self,
+        space: Uuid,
+        reference: &str,
+        lock: LockType,
+    ) -> Result<Option<Model>, DbErr> {
         let Some(condition) =
             ItemRef::parse(KeyKind::Goal, reference).condition(Column::Number, Column::Id)
         else {
@@ -57,9 +76,40 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .filter(Column::SpaceId.eq(space))
             .filter(condition);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::NoKeyUpdate);
+            query = query.lock(lock);
         }
         query.one(self.connection).await
+    }
+
+    pub async fn share_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Share);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn share_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Share);
+        }
+        query.all(self.connection).await
     }
 
     pub async fn try_lock(&self, id: Uuid) -> Result<Option<Model>, DbErr> {

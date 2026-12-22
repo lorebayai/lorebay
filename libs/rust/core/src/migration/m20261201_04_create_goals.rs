@@ -85,6 +85,14 @@ fn goal_constraints(table: &mut TableCreateStatement) {
         )
         .index(
             Index::create()
+                .name("space_goal_tenant_id_space_id_id_key")
+                .unique()
+                .col(TenantId)
+                .col(SpaceId)
+                .col(Id),
+        )
+        .index(
+            Index::create()
                 .name("space_goal_space_id_number_key")
                 .unique()
                 .col(SpaceId)

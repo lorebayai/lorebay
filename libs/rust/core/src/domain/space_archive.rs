@@ -49,7 +49,7 @@ pub async fn archive_space_in(
     let now = write.now_millis()?;
     let at = DateTime::from_timestamp_millis(now)
         .ok_or_else(|| anyhow::anyhow!("Invalid archive time"))?;
-    let plan = SpaceDeparture::read(write.transaction(), id)
+    let mut plan = SpaceDeparture::read(write.transaction(), id)
         .await
         .map_err(anyhow::Error::from)?;
     if !confirm {

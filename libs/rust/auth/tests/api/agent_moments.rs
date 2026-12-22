@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use lorebay_auth::AuthState;
 use lorebay_core::{
     Caller, FactsReader, NewKnowledgeEntry, NewSpace, PersonRequestContent, PersonRequestSource,
-    Position, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget,
+    Position, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
     claim_task, create_space_as_owner, create_task, finish_task, get_space_join_prompt,
     moment_facts, plan_task, read_events, submit_person_request,
 };
@@ -33,7 +33,7 @@ async fn renewal_token_extends_held_claim_after_access_token_expires() -> Result
             .library
             .select_agent(&agent, None, Some(session))
             .await?;
-        let title = "Held task".to_owned().try_into()?;
+        let title: TaskTitle = "Held task".to_owned().try_into()?;
         let task = auth
             .library
             .run_write(async |write| create_task(write, &caller, "team", title).await)
@@ -384,12 +384,12 @@ async fn joined_agent(harness: &AuthHarness) -> Result<(AuthState, Value, Value,
 
 async fn own_agent_work(auth: &AuthState, agent: &Caller) -> Result<(String, String)> {
     let state = &auth.library;
-    let title = "Parent".to_owned().try_into()?;
+    let title: lorebay_core::TaskTitle = "Parent".to_owned().try_into()?;
     let parent = state
         .run_write(async |w| create_task(w, agent, "team", title).await)
         .await?;
     let parent_id = parent.task_id.expose();
-    let title = "Planned assignment".to_owned().try_into()?;
+    let title: lorebay_core::TaskTitle = "Planned assignment".to_owned().try_into()?;
     let planned = state
         .run_write(async |w| plan_task(w, agent, "team", parent_id, title).await)
         .await?;
@@ -417,7 +417,7 @@ async fn own_agent_work(auth: &AuthState, agent: &Caller) -> Result<(String, Str
     state
         .run_write(async |w| finish_task(w, agent, target, input).await)
         .await?;
-    let title = "Working assignment".to_owned().try_into()?;
+    let title: lorebay_core::TaskTitle = "Working assignment".to_owned().try_into()?;
     let working = state
         .run_write(async |w| create_task(w, agent, "team", title).await)
         .await?;

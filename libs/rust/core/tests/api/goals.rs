@@ -3,6 +3,7 @@ use std::collections::HashSet;
 mod changes;
 mod departure;
 mod health;
+mod tasks;
 
 use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, NewGoal,
@@ -25,7 +26,7 @@ async fn databases(run: impl AsyncFn(&Fixture)) {
     with_sqlite(async |fixture, _| run(fixture).await).await;
 }
 
-pub(super) fn input() -> NewGoal {
+pub(crate) fn input() -> NewGoal {
     NewGoal {
         title: "Launch plan".into(),
         outcome: "The team can use the release".into(),
@@ -182,7 +183,7 @@ fn assert_record(value: &Value) {
     assert_eq!(value["waiting"], json!([]));
     assert_eq!(
         value["work"],
-        json!({"counts":{"planned":0,"working":0,"waiting":0,"done":0,"canceled":0},"questions":[],"results":[]})
+        json!({"counts":{"planned":0,"working":0,"waiting":0,"done":0,"failed":0,"canceled":0},"questions":[],"results":[]})
     );
     assert_eq!(
         value["no_agent"]["line"],

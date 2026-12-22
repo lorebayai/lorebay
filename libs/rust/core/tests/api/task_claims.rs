@@ -19,7 +19,7 @@ async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
     with_postgres(async |fixture| {
         fixture.space().await;
         let parent = fixture.task("Planning work").await;
-        let title = "Queued work".to_owned().try_into().unwrap();
+        let title: lorebay_core::TaskTitle = "Queued work".to_owned().try_into().unwrap();
         let planned = fixture
             .state
             .run_write(async |write| {
@@ -276,7 +276,7 @@ async fn session_claim_records(
                 write,
                 &sess_a,
                 SPACE,
-                "Session claims".to_owned().try_into().unwrap(),
+                lorebay_core::TaskTitle::try_from("Session claims".to_owned()).unwrap(),
             )
             .await
         })
@@ -384,7 +384,8 @@ async fn assert_renew_non_held_tasks(
     task: &CreatedTask,
     records: &super::helpers::Records,
 ) {
-    let planned_title = "Planned renewal target".to_owned().try_into().unwrap();
+    let planned_title: lorebay_core::TaskTitle =
+        "Planned renewal target".to_owned().try_into().unwrap();
     let planned = state
         .run_write(async |w| {
             plan_task(w, sess_a, SPACE, task.task_id.expose(), planned_title).await
@@ -400,7 +401,7 @@ async fn assert_renew_non_held_tasks(
     assert!(planned_read.task.claim.is_none());
     assert!(records.lock().unwrap()[before].is_empty());
 
-    let other_title = "Other agent task".to_owned().try_into().unwrap();
+    let other_title: lorebay_core::TaskTitle = "Other agent task".to_owned().try_into().unwrap();
     let other_task = state
         .run_write(async |w| lorebay_core::create_task(w, other, SPACE, other_title).await)
         .await
@@ -466,7 +467,7 @@ async fn lease_lifecycle(
                 &fixture.agent,
                 SPACE,
                 task.task_id.expose(),
-                "Retained plan".to_owned().try_into().unwrap(),
+                lorebay_core::TaskTitle::try_from("Retained plan".to_owned()).unwrap(),
             )
             .await
         })
@@ -479,7 +480,7 @@ async fn lease_lifecycle(
                 &fixture.agent,
                 SPACE,
                 task.task_id.expose(),
-                "Failed plan".to_owned().try_into().unwrap(),
+                lorebay_core::TaskTitle::try_from("Failed plan".to_owned()).unwrap(),
             )
             .await
         })
@@ -752,7 +753,7 @@ async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, 
                 w,
                 &fixture.agent,
                 SPACE,
-                "Quiet work".to_owned().try_into().unwrap(),
+                lorebay_core::TaskTitle::try_from("Quiet work".to_owned()).unwrap(),
             )
             .await
         })
@@ -921,7 +922,7 @@ async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, 
                 &fixture.agent,
                 SPACE,
                 task.task_id.expose(),
-                "Not started".to_owned().try_into().unwrap(),
+                lorebay_core::TaskTitle::try_from("Not started".to_owned()).unwrap(),
             )
             .await
         })
@@ -959,7 +960,7 @@ async fn waiting_silent_lifecycle(
                 w,
                 &silent_agent,
                 SPACE,
-                "Waiting silence".to_owned().try_into().unwrap(),
+                lorebay_core::TaskTitle::try_from("Waiting silence".to_owned()).unwrap(),
             )
             .await
         })
@@ -1138,7 +1139,7 @@ async fn waiting_silent_lifecycle(
                 w,
                 &silent_agent,
                 SPACE,
-                "Waiting cancel".to_owned().try_into().unwrap(),
+                lorebay_core::TaskTitle::try_from("Waiting cancel".to_owned()).unwrap(),
             )
             .await
         })

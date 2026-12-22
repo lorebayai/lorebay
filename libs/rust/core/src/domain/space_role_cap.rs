@@ -483,21 +483,21 @@ async fn apply_change(
         );
     }
     assign_owners(write, tenant, &promotions, &change.roster, &change.people).await?;
-    let departures = end_sponsored_work_in_spaces(write, tenant, person, &viewer_spaces).await?;
-    write.record_member_departures(person.id, departures)?;
-    if !lowered.is_empty() {
-        pass_ineligible_requests(write, tenant, &lowered, person.id, ("role_changed", None))
-            .await?;
-    }
     if !goal_spaces.is_empty() {
         super::pass_ineligible_goals(
             write,
             tenant,
             &goal_spaces,
-            person.id,
+            (person.id, None),
             ("role_changed", None),
         )
         .await?;
+    }
+    let departures = end_sponsored_work_in_spaces(write, tenant, person, &viewer_spaces).await?;
+    write.record_member_departures(person.id, departures)?;
+    if !lowered.is_empty() {
+        pass_ineligible_requests(write, tenant, &lowered, person.id, ("role_changed", None))
+            .await?;
     }
     Ok(())
 }

@@ -1,5 +1,6 @@
 use lorebay_http::ApiTime;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
@@ -660,33 +661,91 @@ pub(super) async fn withdraw_task_requests(
     (tenant, actor): (&str, Option<&str>),
     task: &space_task::Model,
 ) -> Result<(), PersonRequestError> {
+    withdraw_tasks_requests(write, (tenant, actor), from_ref(task)).await
+}
+
+pub(super) async fn withdraw_tasks_requests(
+    write: &mut Write<'_>,
+    (tenant, actor): (&str, Option<&str>),
+    tasks: &[space_task::Model],
+) -> Result<(), PersonRequestError> {
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    let ended_at = tasks
+        .iter()
+        .map(|task| {
+            let now = task
+                .ended_at
+                .ok_or_else(|| anyhow::anyhow!("Ending task has no time"))?
+                .with_timezone(&Utc);
+            Ok((task.id, now))
+        })
+        .collect::<Result<HashMap<_, _>, PersonRequestError>>()?;
+    let task_ids: Vec<_> = tasks.iter().map(|task| task.id).collect();
     let mut rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .pending_task(task.id, i64::MAX, true)
+        .pending_tasks(&task_ids, i64::MAX, true)
         .await?;
-    let now = task
-        .ended_at
-        .ok_or_else(|| anyhow::anyhow!("Ending task has no time"))?
-        .with_timezone(&Utc);
-    for row in &mut rows {
-        settle_or_take_back(write, row, now, HoldAction::TakeBack).await?;
-    }
+    take_back_task_request_holds(write, &mut rows, &ended_at).await?;
     rows.retain(|row| row.status == "pending");
     if rows.is_empty() {
         return Ok(());
     }
-    let ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
-    PersonRequestRepository::builder()
+    withdraw_and_record_task_requests(write, (tenant, actor), rows, &ended_at).await
+}
+
+async fn take_back_task_request_holds(
+    write: &mut Write<'_>,
+    rows: &mut [space_person_request::Model],
+    ended_at: &HashMap<Uuid, DateTime<Utc>>,
+) -> Result<(), PersonRequestError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let req_ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let mut holds = RequestHoldRepository::builder()
         .connection(write.transaction())
         .build()
-        .withdraw(
-            &ids,
-            actor.and_then(stored_id),
-            now.timestamp_millis(),
-            ("task_ended", None),
-        )
+        .active_for_requests(&req_ids)
         .await?;
+    for row in rows {
+        if let Some(hold) = holds.remove(&row.id)
+            && let Some(now) = row.from_task_id.and_then(|id| ended_at.get(&id).copied())
+        {
+            settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn withdraw_and_record_task_requests(
+    write: &mut Write<'_>,
+    (tenant, actor): (&str, Option<&str>),
+    rows: Vec<space_person_request::Model>,
+    ended_at: &HashMap<Uuid, DateTime<Utc>>,
+) -> Result<(), PersonRequestError> {
+    let mut by_time: BTreeMap<i64, Vec<Uuid>> = BTreeMap::new();
+    for row in &rows {
+        let now = row
+            .from_task_id
+            .and_then(|id| ended_at.get(&id).copied())
+            .ok_or_else(|| anyhow::anyhow!("Ending task has no time"))?;
+        by_time
+            .entry(now.timestamp_millis())
+            .or_default()
+            .push(row.id);
+    }
+    let actor_id = actor.and_then(stored_id);
+    let repository = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    for (at, ids) in &by_time {
+        repository
+            .withdraw(ids, actor_id, *at, ("task_ended", None))
+            .await?;
+    }
     for mut row in rows {
         row.status = "withdrawn".into();
         let (refs, mut metadata) = event_parts(&row, "pending");

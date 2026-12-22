@@ -44,11 +44,11 @@ async fn task_list_returns_tasks_in_activity_order() {
             let text = String::from_utf8(first.stdout).unwrap();
             assert_eq!(text.lines().count(), 21);
             assert!(text.starts_with("Group\tKey\t"));
-            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tworking\t{}\tTask agent\tTask agent\t{claim}\t\t\t\t\t\t{time}\n", server.username)));
+            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tUnfiled\tworking\t{}\tTask agent\tTask agent\t{claim}\t\t\t\t\t\t{time}\n", server.username)));
             assert!(!text.contains("T-2\tTask 2\t"));
             let last_text = String::from_utf8_lossy(&last.stdout);
             assert_eq!(last_text.lines().count(), 7);
-            assert!(last_text.contains("working\tT-2\tTask 2\t"));
+            assert!(last_text.contains("working\tT-2\tTask 2\tUnfiled\t"));
         }
     }
     let empty = create(&server, "Empty").await;
@@ -78,6 +78,7 @@ async fn assert_task_list_summary(
         "group",
         "key",
         "task_id",
+        "goal",
         "title",
         "state",
         "person",
@@ -152,7 +153,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: T-1\nTask ID: {id}\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nClaim: \nFlags: \nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nHeadline: # Findings\\u{{200f}}\nDeliverables: F-1 report.txt (requested; 14 bytes)\n  F-2 chart.csv (requested; 14 bytes)\n  F-4 continued.txt (requested; 14 bytes)\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nConfidence: None stated.\nFiles: {agent_files}\n",
+            "Key: T-1\nTask ID: {id}\nGoal: Unfiled\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nClaim: \nFlags: \nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nHeadline: # Findings\\u{{200f}}\nDeliverables: F-1 report.txt (requested; 14 bytes)\n  F-2 chart.csv (requested; 14 bytes)\n  F-4 continued.txt (requested; 14 bytes)\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nConfidence: None stated.\nFiles: {agent_files}\n",
             server.username, server.username, server.username
         )
     );
@@ -190,7 +191,7 @@ async fn assert_failed_task_show(server: &Server, space: &str, agent: &Value) {
     assert_eq!(
         String::from_utf8_lossy(&human.stdout),
         format!(
-            "Key: T-2\nTask ID: {id}\nParent: \nTitle: Failed work\nState: failed\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: Build broke (agent)\nTried: Ran checks\n  Checked logs\nNeeds: Schema key\nNext: Retry upload\nState changed by: {}\nState changed agent: Task agent\nState changed at: {finished_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {finished_at}\nLast activity at: {last_activity}\nHeadline: None stated.\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: None stated.\nConfidence: None stated.\nFiles: \n",
+            "Key: T-2\nTask ID: {id}\nGoal: Unfiled\nParent: \nTitle: Failed work\nState: failed\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: Build broke (agent)\nTried: Ran checks\n  Checked logs\nNeeds: Schema key\nNext: Retry upload\nState changed by: {}\nState changed agent: Task agent\nState changed at: {finished_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {finished_at}\nLast activity at: {last_activity}\nHeadline: None stated.\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: None stated.\nConfidence: None stated.\nFiles: \n",
             server.username, server.username
         )
     );
@@ -226,7 +227,7 @@ async fn assert_canceled_task_show(server: &Server, space: &str, agent: &Value) 
     assert_eq!(
         String::from_utf8_lossy(&human.stdout),
         format!(
-            "Key: T-3\nTask ID: {id}\nParent: \nTitle: Canceled work\nState: canceled\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: duplicate of T-1\nCancel words: Covered earlier\nDuplicate of: T-1\nSide effects: Line 1\n  Line 2\nState changed by: {}\nState changed agent: Task agent\nState changed at: {canceled_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {canceled_at}\nLast activity at: {last_activity}\nHeadline: None stated.\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: None stated.\nConfidence: None stated.\nFiles: \n",
+            "Key: T-3\nTask ID: {id}\nGoal: Unfiled\nParent: \nTitle: Canceled work\nState: canceled\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: duplicate of T-1\nCancel words: Covered earlier\nDuplicate of: T-1\nSide effects: Line 1\n  Line 2\nState changed by: {}\nState changed agent: Task agent\nState changed at: {canceled_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {canceled_at}\nLast activity at: {last_activity}\nHeadline: None stated.\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: None stated.\nConfidence: None stated.\nFiles: \n",
             server.username, server.username
         )
     );
@@ -1668,4 +1669,82 @@ async fn task_show_results_reads_one_version_none_or_refuses() {
     ];
     let refused = server.run_as(SECOND_USERNAME, &args).await;
     assert_task_error(&refused, "json", "not_found.generic");
+}
+
+#[tokio::test]
+async fn task_list_narrows_to_a_goal_and_prints_it() {
+    let (server, space, agent) = task_context().await;
+    let set = server
+        .run(&[
+            "goal",
+            "set",
+            "--space",
+            &space,
+            "--title",
+            "Launch plan",
+            "--outcome",
+            "Ship the release",
+            "--check",
+            "Tests pass",
+            "--due",
+            "2099-12-05",
+        ])
+        .await;
+    assert_success(&set);
+    server
+        .json(
+            Method::POST,
+            &format!("{}/tasks", space_path(&space)),
+            json!({"title":"Goal work", "goal":"G-1"}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    create_task(&server, &space, &agent, "Unfiled work").await;
+    assert_goal_task_list_and_show(&server, &space).await;
+}
+
+async fn assert_goal_task_list_and_show(server: &Server, space: &str) {
+    let g1 = server
+        .run(&["task", "list", "--space", space, "--goal", "G-1"])
+        .await;
+    assert_success(&g1);
+    let g1_text = String::from_utf8_lossy(&g1.stdout);
+    assert!(g1_text.starts_with("Group\tKey\tTitle\tGoal\t"));
+    assert!(
+        g1_text.contains("working\tT-1\tGoal work\tG-1\t") && !g1_text.contains("Unfiled work")
+    );
+
+    let g1_json = server
+        .run(&["task", "list", "--space", space, "--goal", "G-1", "--json"])
+        .await;
+    assert_success(&g1_json);
+    let credentials = server.credentials();
+    let web_g1 = server
+        .json(
+            Method::GET,
+            &format!("{}/tasks?goal=G-1", space_path(space)),
+            json!(null),
+            credentials["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(json!(list_items(&g1_json)), web_g1["items"]);
+
+    let unfiled_list = server
+        .run(&["task", "list", "--space", space, "--goal", "unfiled"])
+        .await;
+    assert_success(&unfiled_list);
+    let unfiled_text = String::from_utf8_lossy(&unfiled_list.stdout);
+    assert!(
+        unfiled_text.contains("working\tT-2\tUnfiled work\tUnfiled\t")
+            && !unfiled_text.contains("Goal work")
+    );
+
+    for (key, expected) in [
+        ("T-1", "Goal: G-1 · Launch plan\n"),
+        ("T-2", "Goal: Unfiled\n"),
+    ] {
+        let shown = server.run(&["task", "show", key, "--space", space]).await;
+        assert_success(&shown);
+        assert!(String::from_utf8_lossy(&shown.stdout).contains(expected));
+    }
 }

@@ -40,6 +40,11 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             [SpaceTask::ParentId, SpaceTask::SpaceId],
         ),
         index(
+            "space_task_goal_id_state_idx",
+            SpaceTask::Table,
+            [SpaceTask::GoalId, SpaceTask::State],
+        ),
+        index(
             "space_task_cancel_of_space_id_idx",
             SpaceTask::Table,
             [SpaceTask::CancelOf, SpaceTask::SpaceId],
@@ -122,6 +127,7 @@ fn task() -> TableCreateStatement {
         .col(uuid_null(SpaceTask::LapsedHolder))
         .col(timestamp_with_time_zone(SpaceTask::LastHolderWriteAt))
         .col(boolean(SpaceTask::Quiet).default(false))
+        .col(uuid_null(SpaceTask::GoalId))
         .col(uuid_null(SpaceTask::ParentId))
         .col(uuid_null(SpaceTask::PlannerPersonId))
         .col(uuid_null(SpaceTask::PlannerAgentId))
@@ -213,6 +219,13 @@ fn task_foreign_keys(table: &mut TableCreateStatement) {
             (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::ParentId),
             SpaceTask::Table,
             (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_tenant_id_space_id_goal_id_fkey",
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
         ));
 }
 

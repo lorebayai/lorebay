@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
@@ -18,15 +18,15 @@ use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_leases::{flags, record_flag_change, task_claim, task_episodes};
 use crate::entity::{
-    member, space_agent_approval, space_person, space_person_request, space_request_hold,
-    space_task,
+    member, space_agent_approval, space_goal, space_person, space_person_request,
+    space_request_hold, space_task,
 };
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
-    AgentApprovalRepository, DepartureSpaces, KnowledgeProposalRepository, KnowledgeRepository,
-    MemberRepository, PersonRepository, PersonRequestRepository, RequestHoldRepository,
-    SpaceRepository, TaskRepository,
+    AgentApprovalRepository, DepartureSpaces, GoalRepository, KnowledgeProposalRepository,
+    KnowledgeRepository, MemberRepository, PersonRepository, PersonRequestRepository,
+    RequestHoldRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     AGENT_REMOVED, AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller,
@@ -213,7 +213,7 @@ pub fn agent_work_reason(name: &str, space: Option<&str>) -> String {
     }
 }
 
-pub(super) fn bounded_reason_name(name: &str, limit: usize) -> String {
+pub(in crate::domain) fn bounded_reason_name(name: &str, limit: usize) -> String {
     let mut chars = name.chars().map(|ch| {
         if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
             ' '
@@ -545,6 +545,24 @@ pub async fn end_sponsored_agent_work(
         person,
         (Some(scope.0), scope.1),
         (cause, None),
+    )
+    .await
+}
+
+pub(crate) async fn end_locked_space_sponsored_agent_work(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person: &str,
+    scope: (Uuid, AgentMembershipEffect),
+    cause: &str,
+) -> anyhow::Result<AgentDeparture> {
+    let locked = BTreeSet::from([scope.0]);
+    end_sponsored(
+        write,
+        tenant,
+        person,
+        (Some(scope.0), scope.1),
+        (cause, Some(&locked)),
     )
     .await
 }
@@ -1065,7 +1083,7 @@ impl SpaceDeparture {
         })
     }
 
-    pub async fn lock(&self, tx: &DatabaseTransaction) -> Result<(), DbErr> {
+    pub async fn lock(&mut self, tx: &DatabaseTransaction) -> Result<(), DbErr> {
         MemberRepository::builder()
             .connection(tx)
             .build()
@@ -1078,6 +1096,16 @@ impl SpaceDeparture {
                     .collect::<Vec<_>>(),
             )
             .await?;
+        let goals = share_task_goals(tx, &self.rows.tasks).await?;
+        let goal_reasons = goal_cancel_reasons(tx, &self.rows.tasks, &goals).await?;
+        for task in &self.rows.tasks {
+            if task.planner_person_id.is_some()
+                && !self.rows.cascaded.contains_key(&task.id)
+                && let Some(reason) = task.goal_id.and_then(|id| goal_reasons.get(&id))
+            {
+                self.rows.cascaded.insert(task.id, reason.clone());
+            }
+        }
         let tasks: BTreeSet<_> = self
             .rows
             .tasks
@@ -1346,6 +1374,7 @@ async fn locked_departure_rows(
         .lock_spaces(&locked.iter().copied().collect::<Vec<_>>())
         .await?;
     let after_members = departure_rows(transaction, tenant, input).await?;
+    share_task_goals(transaction, &after_members.tasks).await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()
@@ -1586,6 +1615,76 @@ async fn departure_requests(
     Ok(requests)
 }
 
+async fn share_task_goals(
+    transaction: &DatabaseTransaction,
+    tasks: &[space_task::Model],
+) -> Result<Vec<space_goal::Model>, DbErr> {
+    let mut goal_ids = tasks
+        .iter()
+        .filter(|task| task.planner_person_id.is_some())
+        .filter_map(|task| task.goal_id)
+        .collect::<Vec<_>>();
+    goal_ids.sort_unstable();
+    goal_ids.dedup();
+    GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .share_by_ids(&goal_ids)
+        .await
+}
+
+async fn dropped_goal_reasons(
+    transaction: &DatabaseTransaction,
+    tasks: &[space_task::Model],
+) -> Result<BTreeMap<Uuid, String>, DbErr> {
+    let mut goal_ids = tasks
+        .iter()
+        .filter(|task| task.planner_person_id.is_some())
+        .filter_map(|task| task.goal_id)
+        .collect::<Vec<_>>();
+    goal_ids.sort_unstable();
+    goal_ids.dedup();
+    let goals = GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&goal_ids)
+        .await?;
+    goal_cancel_reasons(transaction, tasks, &goals).await
+}
+
+async fn goal_cancel_reasons(
+    transaction: &DatabaseTransaction,
+    tasks: &[space_task::Model],
+    goals: &[space_goal::Model],
+) -> Result<BTreeMap<Uuid, String>, DbErr> {
+    let mut reasons = BTreeMap::new();
+    let Some(tenant) = tasks.first().map(|task| task.tenant_id.to_string()) else {
+        return Ok(reasons);
+    };
+    let inactive: Vec<_> = goals.iter().filter(|goal| goal.state != "active").collect();
+    if inactive.is_empty() {
+        return Ok(reasons);
+    }
+    let dropper_ids: Vec<String> = inactive
+        .iter()
+        .filter_map(|goal| goal.finished_by_person_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|id| id.to_string())
+        .collect();
+    let names = if dropper_ids.is_empty() {
+        HashMap::new()
+    } else {
+        super::people::people_names(transaction, &tenant, &dropper_ids).await?
+    };
+    for goal in inactive {
+        if let Some(reason) = super::task_leases::inactive_goal_reason(goal, &names) {
+            reasons.insert(goal.id, reason);
+        }
+    }
+    Ok(reasons)
+}
+
 async fn cascade_departure_tasks(
     transaction: &DatabaseTransaction,
     mut tasks: Vec<space_task::Model>,
@@ -1593,6 +1692,7 @@ async fn cascade_departure_tasks(
     in_scope: impl Fn(Uuid, Uuid) -> bool,
 ) -> Result<(Vec<space_task::Model>, BTreeMap<Uuid, String>), AgentMembershipError> {
     let repository = TaskRepository::builder().connection(transaction).build();
+    let goal_reasons = dropped_goal_reasons(transaction, &tasks).await?;
     let parent_ids = tasks
         .iter()
         .filter_map(|task| task.parent_id)
@@ -1612,6 +1712,9 @@ async fn cascade_departure_tasks(
             frontier.insert(task.id, task.number);
         } else if let Some(number) = task.parent_id.and_then(|id| canceled_parents.get(&id)) {
             cascaded.insert(task.id, cascade_reason(*number));
+            frontier.insert(task.id, task.number);
+        } else if let Some(reason) = task.goal_id.and_then(|id| goal_reasons.get(&id)) {
+            cascaded.insert(task.id, reason.clone());
             frontier.insert(task.id, task.number);
         }
     }
@@ -1667,6 +1770,7 @@ async fn lock_sponsor_work(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
+    share_task_goals(transaction, &tasks).await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()

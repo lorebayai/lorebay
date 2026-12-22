@@ -441,6 +441,7 @@ fn expected_migrations() -> Vec<String> {
         "02_create_accounts",
         "03_create_spaces",
         "04_create_agents",
+        "04_create_goals",
         "05_create_tasks",
         "06_create_knowledge",
         "07_create_requests",
@@ -458,7 +459,6 @@ fn expected_migrations() -> Vec<String> {
         "16_create_sign_up",
         "18_create_server",
         "19_create_catch_up",
-        "20_create_goals",
         "21_create_previews",
         "22_create_preview_grants",
     ]

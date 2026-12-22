@@ -958,7 +958,7 @@ async fn complete(
     kind: EventKind,
     event: &mut Event,
 ) -> Result<()> {
-    complete_task_event(transaction, event).await?;
+    complete_task_event(transaction, record.operation, event).await?;
     request_moment(kind, event)?;
     match kind {
         COMMENT_ADDED | COMMENT_EDITED => take_recipients(event),
@@ -1069,7 +1069,11 @@ async fn space_archive_moment(transaction: &DatabaseTransaction, event: &mut Eve
 }
 
 // Carries the task's Base32 public ID on the event so it survives physical task deletion.
-async fn complete_task_event(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
+async fn complete_task_event(
+    transaction: &DatabaseTransaction,
+    operation: WriteOperation,
+    event: &mut Event,
+) -> Result<()> {
     let Some(record) = event
         .refs
         .record
@@ -1096,10 +1100,10 @@ async fn complete_task_event(transaction: &DatabaseTransaction, event: &mut Even
             event
                 .metadata
                 .insert("agent".into(), serde_json::json!(agent.or(planner)));
-            if event
-                .actor
-                .as_ref()
-                .is_some_and(|actor| actor.kind == ActorKind::Person && actor.person_id != person)
+            if operation == WriteOperation::CancelTask
+                && event.actor.as_ref().is_some_and(|actor| {
+                    actor.kind == ActorKind::Person && actor.person_id != person
+                })
             {
                 event.recipients = vec![person];
             }

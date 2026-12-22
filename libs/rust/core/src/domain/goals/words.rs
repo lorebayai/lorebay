@@ -7,12 +7,16 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::*;
+use crate::domain::TASK_REASON_MAX_CHARACTERS;
+use crate::domain::agent_departure::bounded_reason_name;
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::request_arrivals::NewArrival;
+use crate::domain::stored::require_stored_id;
 use crate::entity::{
     space_goal as goal, space_goal_check as check, space_goal_term_check as term_check,
-    space_goal_terms as terms,
+    space_goal_terms as terms, space_task,
 };
-use crate::people_names;
+use crate::{Caller, Write, people_names};
 
 pub(super) type Names = HashMap<String, String>;
 
@@ -326,6 +330,56 @@ pub(super) fn passed_on(
         at: api_time(at),
         words,
     }))
+}
+
+pub(in crate::domain) fn goal_dropped_reason(goal_key: &str, dropper: &str) -> String {
+    let prefix = format!("not needed: {goal_key} was dropped by ");
+    let limit = TASK_REASON_MAX_CHARACTERS.saturating_sub(prefix.chars().count());
+    format!("{prefix}{}", bounded_reason_name(dropper, limit))
+}
+
+pub(super) fn queue_goal_task_notices(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &goal::Model,
+    tasks: &[space_task::Model],
+    version: Option<i64>,
+) -> Result<(), GoalError> {
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
+    let actor_person_id = Some(require_stored_id(caller.person_id())?);
+    for task in tasks {
+        if !matches!(task.state.as_str(), "working" | "waiting") {
+            continue;
+        }
+        let Some(agent_id) = task.holder.or(task.agent_id) else {
+            continue;
+        };
+        let target_session = task
+            .holder
+            .filter(|holder| Some(*holder) == Some(agent_id))
+            .and(
+                task.holding_sign_in_id
+                    .zip(task.holding_session_key.clone()),
+            );
+        let arrival = match version {
+            Some(goal_version) => NewArrival::goal_changed(
+                (goal.space_id, agent_id),
+                (task.id, goal_version),
+                actor_person_id,
+                target_session,
+                goal.updated_at,
+            ),
+            None => NewArrival::goal_dropped(
+                (goal.space_id, agent_id),
+                task.id,
+                actor_person_id,
+                target_session,
+                goal.updated_at,
+            ),
+        };
+        write.queue_arrival(tenant_id, arrival);
+    }
+    Ok(())
 }
 
 pub(super) fn api_time(time: DateTimeWithTimeZone) -> ApiTime {

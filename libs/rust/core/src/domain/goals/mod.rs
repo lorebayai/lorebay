@@ -14,6 +14,7 @@ pub(crate) use departure::{goal_successor, pass_ineligible_goals};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
+pub(super) use words::goal_dropped_reason;
 pub use write::set_goal;
 
 mod change;
@@ -649,6 +650,8 @@ pub struct GoalWorkCounts {
     pub waiting: u64,
     /// The number of completed tasks.
     pub done: u64,
+    /// The number of failed tasks.
+    pub failed: u64,
     /// The number of canceled tasks.
     pub canceled: u64,
 }
@@ -660,7 +663,7 @@ pub struct GoalWorkQuestion {
     /// The stable identifier of this record.
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
-    /// The space-local G key or goal-local C key.
+    /// The request's R key.
     pub key: String,
     /// The person's title, at most 200 characters.
     pub title: String,
@@ -670,10 +673,9 @@ pub struct GoalWorkQuestion {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalWorkResult {
-    /// The stable identifier of this record.
-    #[schema(value_type = String, format = "uuid")]
-    pub id: Uuid,
-    /// The space-local G key or goal-local C key.
+    /// The public task ID of this result's task.
+    pub task_id: String,
+    /// The task's T key.
     pub key: String,
     /// The person's title, at most 200 characters.
     pub title: String,

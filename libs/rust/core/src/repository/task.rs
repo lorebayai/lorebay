@@ -126,6 +126,13 @@ impl TaskSnapshot {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GoalFilter {
+    Goal(Uuid),
+    None,
+    Unfiled,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskListFilter<'a> {
@@ -135,6 +142,8 @@ pub(crate) struct TaskListFilter<'a> {
     pub own_person_id: Option<&'a str>,
     pub own_agent_id: Option<&'a str>,
     pub keyword: Option<&'a str>,
+    #[builder(default = None)]
+    pub goal: Option<GoalFilter>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -190,6 +199,13 @@ impl TaskListFilter<'_> {
         }
         if let Some(keyword) = self.keyword {
             condition = condition.add(keyword_match(backend, keyword));
+        }
+        if let Some(goal) = self.goal {
+            condition = condition.add(match goal {
+                GoalFilter::Goal(id) => Column::GoalId.eq(id),
+                GoalFilter::Unfiled => Column::GoalId.is_null(),
+                GoalFilter::None => Expr::val(false),
+            });
         }
         condition
     }
@@ -436,6 +452,55 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             );
         }
         Ok(rows)
+    }
+
+    pub async fn goal_work_counts(&self, goal_id: Uuid) -> Result<Vec<(String, i64)>, DbErr> {
+        self.query()
+            .filter(Column::GoalId.eq(goal_id))
+            .select_only()
+            .column(Column::State)
+            .column_as(Expr::col(Asterisk).count(), "total")
+            .group_by(Column::State)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn done_under_goal(&self, goal_id: Uuid, limit: u64) -> Result<Vec<Model>, DbErr> {
+        self.query()
+            .filter(Column::GoalId.eq(goal_id))
+            .filter(Column::State.eq("done"))
+            .order_by_desc(Column::EndedAt)
+            .order_by_desc(Column::Number)
+            .limit(limit)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn open_under_goal(&self, goal_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.open_under_goal_with(goal_id, None).await
+    }
+
+    pub async fn lock_open_under_goal(&self, goal_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.open_under_goal_with(goal_id, Some(LockType::NoKeyUpdate))
+            .await
+    }
+
+    async fn open_under_goal_with(
+        &self,
+        goal_id: Uuid,
+        lock: Option<LockType>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::GoalId.eq(goal_id))
+            .filter(Column::State.is_in(["planned", "working", "waiting"]))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres
+            && let Some(lock) = lock
+        {
+            query = query.lock(lock);
+        }
+        query.all(self.connection).await
     }
 
     pub async fn export_page(
@@ -717,6 +782,18 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             query = query.col_expr(Column::PersonId, Expr::col(Column::PlannerPersonId));
         }
         query.exec(self.connection).await?;
+        Ok(())
+    }
+
+    pub async fn cancel_tasks(&self, ids: &[Uuid], model: ActiveModel) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .set(model)
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
         Ok(())
     }
 
@@ -1328,6 +1405,7 @@ mod tests {
             own_person_id: None,
             own_agent_id: None,
             keyword: Some("needle"),
+            goal: None,
         };
         for (backend, expected_binds) in [(DbBackend::Sqlite, 17), (DbBackend::Postgres, 43)] {
             let statement = Entity::find()

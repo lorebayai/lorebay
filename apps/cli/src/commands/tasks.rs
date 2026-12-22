@@ -369,6 +369,7 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
                 "Group",
                 "Key",
                 "Title",
+                "Goal",
                 "State",
                 "Person",
                 "Agent name",
@@ -385,6 +386,7 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
                 "group",
                 "key",
                 "title",
+                "goal",
                 "state",
                 "person",
                 "agent_name",
@@ -427,6 +429,12 @@ fn task_field(item: &Value, field: &str) -> String {
             || "canceled".into(),
             |person| format!("canceled by {person}"),
         )
+    } else if field == "goal" {
+        if item["goal"].is_null() {
+            "Unfiled".into()
+        } else {
+            display_value(&item["goal"]["key"])
+        }
     } else if field == "parent" {
         display_value(&item["parent"]["key"])
     } else if field == "state_reason" {
@@ -558,6 +566,7 @@ fn filter_query(filters: TaskFilters) -> Vec<(&'static str, String)> {
     for (name, value) in [
         ("person", filters.person),
         ("agent", filters.agent),
+        ("goal", filters.goal),
         (
             "state",
             filters.state.map(|state| state.as_str().to_owned()),
@@ -582,6 +591,7 @@ fn task_output(body: Value) -> Outcome {
     for (label, field) in [
         ("Key", "key"),
         ("Task ID", "task_id"),
+        ("Goal", "goal"),
         ("Parent", "parent"),
         ("Title", "title"),
         ("State", "state"),
@@ -627,6 +637,19 @@ fn push_standard_field(body: &Value, fields: &mut Vec<Field>, label: &'static st
                 task_waiting_requests(&body[field]),
             ));
         }
+        return;
+    }
+    if field == "goal" {
+        let value = if body["goal"].is_null() {
+            "Unfiled".into()
+        } else {
+            format!(
+                "{} · {}",
+                display_value(&body["goal"]["key"]),
+                display_value(&body["goal"]["title"])
+            )
+        };
+        fields.push(Field::SingleLine(label, value));
         return;
     }
     let value = task_field(body, field);

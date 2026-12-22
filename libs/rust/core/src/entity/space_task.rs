@@ -32,6 +32,7 @@ pub struct Model {
     pub lapsed_holder: Option<Uuid>,
     pub last_holder_write_at: DateTimeWithTimeZone,
     pub quiet: bool,
+    pub goal_id: Option<Uuid>,
     pub parent_id: Option<Uuid>,
     pub planner_person_id: Option<Uuid>,
     pub planner_agent_id: Option<Uuid>,
@@ -88,6 +89,14 @@ pub enum Relation {
     SpaceAgentFile,
     #[sea_orm(has_many = "super::space_checkpoint::Entity")]
     SpaceCheckpoint,
+    #[sea_orm(
+        belongs_to = "super::space_goal::Entity",
+        from = "(Column::TenantId, Column::SpaceId, Column::GoalId)",
+        to = "(super::space_goal::Column::TenantId, super::space_goal::Column::SpaceId, super::space_goal::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceGoal,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::PersonId)",
@@ -155,6 +164,12 @@ impl Related<super::space_agent_file::Entity> for Entity {
 impl Related<super::space_checkpoint::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceCheckpoint.def()
+    }
+}
+
+impl Related<super::space_goal::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoal.def()
     }
 }
 

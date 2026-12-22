@@ -11,20 +11,25 @@ use super::words::{self, enum_value};
 use super::*;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use crate::domain::request_decide::live_database_now;
 use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, check_active_person, check_caller_namespace, check_space,
     read_operation_allowed,
 };
 use crate::domain::stored::require_stored_id;
+use crate::domain::task_list;
 use crate::entity::{space_goal, space_goal_terms};
 use crate::repository::{
     GoalCheckRepository, GoalPageQuery, GoalRepository, GoalTermCheckRepository,
-    GoalTermsRepository, MemberRepository, SpaceSlugRepository, goal_rank,
+    GoalTermsRepository, MemberRepository, PersonRequestRepository, SpaceSlugRepository,
+    TaskRepository, TaskSnapshot, goal_rank,
 };
 use crate::{
     CallTarget, Caller, LibraryState, LinkKind, OperationAccess, OperationHandle, PageOptions,
     SpaceRole, TargetKind, person_by_username, short_link_address,
 };
+
+const GOAL_WORK_ITEM_LIMIT: u64 = 20;
 
 /// Reads one goal by its space-local key or ID, optionally at earlier terms.
 pub async fn get_goal(
@@ -48,13 +53,7 @@ pub async fn get_goal(
                     .by_space_and_number(authorized.space.id, goal)
                     .await?
                     .ok_or(GoalError::NotFound)?;
-                read_record(
-                    (handle.transaction(), state, caller),
-                    row,
-                    &authorized,
-                    version,
-                )
-                .await
+                read_record((handle, state, caller), row, &authorized, version).await
             },
         )
         .await
@@ -86,13 +85,7 @@ pub async fn get_goal_by_id(
                     READ_ROLES,
                 )
                 .await?;
-                read_record(
-                    (handle.transaction(), state, caller),
-                    row,
-                    &authorized,
-                    version,
-                )
-                .await
+                read_record((handle, state, caller), row, &authorized, version).await
             },
         )
         .await
@@ -177,25 +170,94 @@ pub async fn list_namespace_goals(
 }
 
 async fn read_record(
-    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    (handle, state, caller): (OperationHandle<'_>, &LibraryState, &Caller),
     row: space_goal::Model,
     authorized: &AuthorizedSpace,
     version: Option<i64>,
 ) -> Result<GoalRead, GoalError> {
-    let goal = render((tx, state, caller), row, authorized, version).await?;
+    let tx = handle.transaction();
+    let goal = render((tx, state, caller), row.clone(), authorized, version).await?;
     let no_agent = no_agent(tx, caller, authorized, &goal).await?;
+    let work = goal_work(handle, state, caller, &row).await?;
     Ok(GoalRead {
         checks: goal.terms.checks.clone(),
         goal,
         no_agent,
-        work: GoalWork {
-            counts: GoalWorkCounts::default(),
-            questions: Vec::new(),
-            results: Vec::new(),
-        },
+        work,
         latest_update: None,
         doing_now: None,
     })
+}
+
+async fn goal_work(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    caller: &Caller,
+    goal: &space_goal::Model,
+) -> Result<GoalWork, GoalError> {
+    let tx = handle.transaction();
+    let now = state.now_millis()?;
+    let db_now = live_database_now(tx).await?;
+    let timers = &state.settings().task_timers;
+    let snapshot =
+        TaskSnapshot::for_spaces(tx, &[goal.space_id], None, db_now, timers.claim_lease).await?;
+    let tasks = TaskRepository::builder()
+        .connection(tx)
+        .snapshot(Some(snapshot))
+        .build();
+    let counts = goal_work_counts(&tasks, goal.id).await?;
+    let done = tasks.done_under_goal(goal.id, GOAL_WORK_ITEM_LIMIT).await?;
+    let results = task_list::summaries(handle, caller, done, (now, db_now, timers))
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .into_iter()
+        .map(|summary| GoalWorkResult {
+            task_id: summary.task_id.expose().clone(),
+            key: summary.key,
+            title: summary.title,
+            review: summary.review_words.unwrap_or_default(),
+        })
+        .collect();
+    let questions = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_questions_for_goal(goal.id, db_now, GOAL_WORK_ITEM_LIMIT)
+        .await?
+        .into_iter()
+        .map(|request| GoalWorkQuestion {
+            id: request.id,
+            key: request
+                .number
+                .map(|number| format_key(KeyKind::Request, number))
+                .unwrap_or_default(),
+            title: request.prompt.unwrap_or_default(),
+        })
+        .collect();
+    Ok(GoalWork {
+        counts,
+        questions,
+        results,
+    })
+}
+
+async fn goal_work_counts(
+    tasks: &TaskRepository<'_, impl sea_orm::ConnectionTrait>,
+    goal_id: Uuid,
+) -> Result<GoalWorkCounts, GoalError> {
+    let mut counts = GoalWorkCounts::default();
+    for (state, total) in tasks.goal_work_counts(goal_id).await? {
+        let count = u64::try_from(total).unwrap_or(0);
+        match state.as_str() {
+            "planned" => counts.planned = count,
+            "working" => counts.working = count,
+            "waiting" => counts.waiting = count,
+            "done" => counts.done = count,
+            "failed" => counts.failed = count,
+            "canceled" => counts.canceled = count,
+            _ => {}
+        }
+    }
+    Ok(counts)
 }
 
 pub(super) async fn render(

@@ -225,7 +225,7 @@ async fn working_in_review(fixture: &Fixture, owner: &Caller) -> anyhow::Result<
         .await?;
     add_space_member(state, owner, "review", "alice", SpaceRole::Admin).await?;
     fixture.join_agent(&fixture.agent, "review").await;
-    let title = "Review field notes".to_owned().try_into()?;
+    let title: lorebay_core::TaskTitle = "Review field notes".to_owned().try_into()?;
     Ok(state
         .run_write(async |write| create_task(write, &fixture.agent, "review", title).await)
         .await?)

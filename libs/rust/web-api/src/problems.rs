@@ -130,6 +130,12 @@ pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     title: "Wrong task state",
     exit_code: 1,
 };
+pub(crate) const TASK_GOAL_NOT_IN_FORCE: ErrorCode = ErrorCode {
+    code: "task.goal_not_in_force",
+    status: 409,
+    title: "Goal not in force",
+    exit_code: 1,
+};
 pub(crate) const TASK_OTHER_SPONSOR: ErrorCode = ErrorCode {
     code: "task.other_sponsor",
     status: 403,
@@ -524,6 +530,7 @@ impl From<TaskError> for ApiProblem {
             | TaskError::NotFound
             | TaskError::VerifiedItemNotFound => Self::not_found(),
             TaskError::AlreadyDecided(_) => Self::new(REQUEST_ALREADY_DECIDED, error.to_string()),
+            TaskError::GoalNotInForce(_) => Self::new(TASK_GOAL_NOT_IN_FORCE, error.to_string()),
             TaskError::OtherSponsor(_) => Self::new(TASK_OTHER_SPONSOR, error.to_string()),
             TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string()),
             TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.to_string()),

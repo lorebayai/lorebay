@@ -922,7 +922,7 @@ async fn earlier_task(auth: &AuthState, owner: &Caller, author: &Caller) -> Resu
         None,
     )
     .await?;
-    let title = "Earlier work".to_owned().try_into()?;
+    let title: lorebay_core::TaskTitle = "Earlier work".to_owned().try_into()?;
     let task = library
         .run_write(async |write| create_task(write, author, "earlier", title).await)
         .await?;

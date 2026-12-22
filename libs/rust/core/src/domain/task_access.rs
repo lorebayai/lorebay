@@ -7,9 +7,10 @@ use super::space_access::{
 };
 use crate::domain::stored::stored_id;
 use crate::entity::space;
+use crate::entity::space_goal;
 use crate::entity::space_task::Model;
 use crate::operation::OperationAccess;
-use crate::repository::{PersonRequestRepository, SpaceRepository, TaskRepository};
+use crate::repository::{GoalRepository, PersonRequestRepository, SpaceRepository, TaskRepository};
 use crate::{Caller, OperationHandle, SpaceEntry, open_space};
 
 #[derive(Debug, Error)]
@@ -101,14 +102,31 @@ pub(super) async fn check_task(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<Model, TaskAccessError> {
-    let (task, role) = check_task_party(access, caller, check).await?;
+    Ok(checked_task(access, caller, check, false).await?.0)
+}
+
+pub(super) async fn check_task_with_goal(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
+    checked_task(access, caller, check, true).await
+}
+
+async fn checked_task(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+    share_goal: bool,
+) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
+    let (task, role, goal) = check_task_party_with_goal(access, caller, check, share_goal).await?;
     if let OperationAccess::Write(write) = access {
         open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
     }
     if let Err(error) = check_task_state(&task, caller, check.action) {
         return Err(display_error(access.handle().transaction(), &task, error).await?);
     }
-    Ok(task)
+    Ok((task, goal))
 }
 
 pub(super) async fn check_task_party(
@@ -116,6 +134,16 @@ pub(super) async fn check_task_party(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<(Model, SpaceRole), TaskAccessError> {
+    let (task, role, _) = check_task_party_with_goal(access, caller, check, false).await?;
+    Ok((task, role))
+}
+
+async fn check_task_party_with_goal(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+    share_goal: bool,
+) -> Result<(Model, SpaceRole, Option<space_goal::Model>), TaskAccessError> {
     let handle = access.handle();
     handle
         .check_live_tenant(&caller.tenant_id)
@@ -154,6 +182,7 @@ pub(super) async fn check_task_party(
             .ok_or(TaskAccessError::NotFound)?,
     };
     check_named_party(connection, &task, caller, role, check.action).await?;
+    let goal = share_task_goal(connection, access, &task, share_goal).await?;
     let task = lock_task(handle, task, check.action).await?;
     let role = role_in_space(connection, caller, &task.space_id.to_string())
         .await?
@@ -162,7 +191,26 @@ pub(super) async fn check_task_party(
     if check.action == TaskAction::Change && !caller.is_agent() {
         return Err(TaskAccessError::PermissionRequired);
     }
-    Ok((task, role))
+    Ok((task, role, goal))
+}
+
+async fn share_task_goal(
+    connection: &DatabaseTransaction,
+    access: OperationAccess<'_>,
+    task: &Model,
+    share_goal: bool,
+) -> Result<Option<space_goal::Model>, TaskAccessError> {
+    if !share_goal || !matches!(access, OperationAccess::Write(_)) {
+        return Ok(None);
+    }
+    let Some(goal_id) = task.goal_id else {
+        return Ok(None);
+    };
+    Ok(GoalRepository::builder()
+        .connection(connection)
+        .build()
+        .share_by_id(goal_id)
+        .await?)
 }
 
 async fn check_named_party(

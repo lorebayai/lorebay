@@ -6,8 +6,8 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
 use crate::entity::{
-    agent_arrival, space_knowledge_proposal, space_person_request, space_request_assignment,
-    space_request_relay, space_task,
+    agent_arrival, space_goal, space_knowledge_proposal, space_person_request,
+    space_request_assignment, space_request_relay, space_task,
 };
 use crate::{RequestAudience, ServerWordsInput};
 
@@ -24,6 +24,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub names: &'a HashMap<String, String>,
     pub space_slugs: &'a HashMap<Uuid, String>,
     pub tasks: &'a HashMap<Uuid, space_task::Model>,
+    pub goals: &'a HashMap<Uuid, space_goal::Model>,
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
@@ -191,6 +192,71 @@ pub(super) fn format_acceptance(
             .kind("acceptance")
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+pub(super) fn format_goal_changed(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    format_goal_notice(row, lookups, "goal_changed")
+}
+
+pub(super) fn format_goal_dropped(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    format_goal_notice(row, lookups, "goal_dropped")
+}
+
+fn format_goal_notice(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+    kind: &'static str,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let goal = lookups.goals.get(&task.goal_id?)?;
+    let goal_key = format_key(KeyKind::Goal, goal.number);
+    let task_key = format_key(KeyKind::Task, task.number);
+    let address = goal_web_address(lookups, goal.space_id, &goal_key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let actor = person_name(lookups.names, row.actor_person_id);
+    let words = if shared {
+        let what = if kind == "goal_changed" {
+            "A goal changed"
+        } else {
+            "A goal was dropped"
+        };
+        format!("{what} · open in Lorebay: {address}")
+    } else if kind == "goal_changed" {
+        let version = row.version.unwrap_or(goal.terms_version);
+        format!(
+            "{goal_key} is at terms v{version} now, changed by {actor}. Read {goal_key} before you go on with {task_key}."
+        )
+    } else if goal.state == "dropped"
+        && let Some(reason) = goal
+            .drop_reason
+            .as_deref()
+            .filter(|value| !value.is_empty())
+    {
+        format!(
+            "{actor} dropped {goal_key}: '{reason}'. Finish or cancel {task_key}; nothing new is filed under {goal_key}."
+        )
+    } else {
+        format!(
+            "{actor} dropped {goal_key}; it is open again. Read {goal_key} before you go on with {task_key}."
+        )
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind(kind)
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(goal_key))
             .address(Some(address))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
@@ -395,10 +461,23 @@ fn request_web_address(
 }
 
 fn task_web_address(lookups: &ArrivalLookups<'_>, space_id: Uuid, key: &str) -> String {
+    space_record_web_address(lookups, space_id, "tasks", key)
+}
+
+fn goal_web_address(lookups: &ArrivalLookups<'_>, space_id: Uuid, key: &str) -> String {
+    space_record_web_address(lookups, space_id, "goals", key)
+}
+
+fn space_record_web_address(
+    lookups: &ArrivalLookups<'_>,
+    space_id: Uuid,
+    segment: &str,
+    key: &str,
+) -> String {
     let words = lookups.words_input;
     if let Some(slug) = lookups.space_slugs.get(&space_id) {
         return format!(
-            "{}/tasks/{}",
+            "{}/{segment}/{}",
             space_address(&words.host, &words.namespace, slug),
             key
         );

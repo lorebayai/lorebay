@@ -209,7 +209,7 @@ async fn renamed_agent_keeps_task_and_roster_identity() -> Result<()> {
         let caller = resolve_agent(&parts, token(&tool)?)
             .await?
             .context("Alpha")?;
-        let title = "Retained task".to_owned().try_into()?;
+        let title: lorebay_core::TaskTitle = "Retained task".to_owned().try_into()?;
         let task = auth
             .library
             .run_write(async |write| {

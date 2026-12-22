@@ -1109,7 +1109,7 @@ pub async fn new_task_in_space(
     space: &str,
     title: &str,
 ) -> CreatedTask {
-    let title = title.to_owned().try_into().unwrap();
+    let title: TaskTitle = title.to_owned().try_into().unwrap();
     state
         .run_write(async |write| create_task(write, caller, space, title).await)
         .await
@@ -1327,6 +1327,7 @@ pub fn filters(keyword: Option<&str>) -> TaskFilters {
         own: false,
         claimable: false,
         keyword: keyword.map(|value| value.to_owned().try_into().unwrap()),
+        goal: None,
     }
 }
 
