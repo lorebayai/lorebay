@@ -9,14 +9,16 @@ use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_auth::{
-    AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities, ConfiguredSignUp,
-    FlowMode, NewAccount, OutsideIdentity, SecondStep, SignUpMode, default_sign_in_methods,
+    AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
+    ConfiguredSignUp, FlowMode, NewAccount, OutsideIdentity, SecondStep, SignUpMode,
+    default_sign_in_methods,
 };
 use lorebay_core::{
     AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
     Preview, Refusal, RefusalKind, SpaceVisibility, StoreAsk, WriteAsk, WriteOperation,
     WriteSubject, count_private_spaces,
 };
+use lorebay_http::IdempotencyKey;
 use lorebay_server::{Capability, HostRoute, Listener, Server};
 use lorebay_types::{Secret, Surface, Unsupported};
 use sea_orm::prelude::DateTimeUtc;
@@ -151,6 +153,15 @@ impl AccountStore for Accounts {
         _identity: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>> {
         refuse()
+    }
+
+    fn end_other_sessions<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _session_id: &'a str,
+        _key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<(), AccountChangeError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn second_step<'a>(

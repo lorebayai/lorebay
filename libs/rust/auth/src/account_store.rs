@@ -3,6 +3,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use lorebay_http::IdempotencyKey;
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_types::{Secret, Unsupported};
 use thiserror::Error;
@@ -55,6 +56,14 @@ pub trait AccountStore: Send + Sync {
         identity: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>>;
 
+    /// Ends the account's other sessions at the platform after Core commits its own sign-out.
+    fn end_other_sessions<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        session_id: &'a str,
+        key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<(), AccountChangeError>>;
+
     /// Says whether the server runs the flow, hands it to the identity platform, or does not offer it.
     fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode>;
 
@@ -77,6 +86,12 @@ pub trait AccountStore: Send + Sync {
         credential: Option<&'a Secret<String>>,
         email: &'a str,
     ) -> BoxFuture<'a, Result<()>>;
+}
+
+#[derive(Debug, Error)]
+pub enum AccountChangeError {
+    #[error("the account store could not make the change")]
+    PlatformFailure,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -10,10 +10,11 @@ macro_rules! __identity_store {
             use ::chrono::Utc;
             use ::futures_util::future::BoxFuture;
             use ::lorebay_auth::{
-                AccountFeature, AccountFlow, AccountInbound, AccountStore,
+                AccountChangeError, AccountFeature, AccountFlow, AccountInbound, AccountStore,
                 AccountStoreCapabilities, FlowMode, NewAccount, OutsideAccount, OutsideIdentity,
                 SecondStep,
             };
+            use ::lorebay_http::IdempotencyKey;
             use ::lorebay_types::Secret;
             use ::reqwest::Client;
             use ::serde_json::{Value, json};
@@ -185,6 +186,15 @@ macro_rules! __identity_store {
                         .await?;
                         Ok(())
                     })
+                }
+
+                fn end_other_sessions<'a>(
+                    &'a self,
+                    _credential: Option<&'a Secret<String>>,
+                    _session_id: &'a str,
+                    _key: IdempotencyKey,
+                ) -> BoxFuture<'a, Result<(), AccountChangeError>> {
+                    Box::pin(async { Ok(()) })
                 }
 
                 fn flow_mode(&self, _flow: AccountFlow) -> Option<FlowMode> {

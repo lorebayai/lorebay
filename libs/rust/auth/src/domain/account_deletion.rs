@@ -3,8 +3,9 @@ use std::slice::from_ref;
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    SpaceAccessError, TenantError, WriteOperation, check_person_goal_departure,
-    delete_personal_namespace, lock_tenant_for_deletion, lock_tenant_for_person_change,
+    ACCOUNT_DELETED, ACCOUNT_DELETION_STARTED, SpaceAccessError, TenantError, WriteOperation,
+    check_person_goal_departure, delete_personal_namespace, lock_tenant_for_deletion,
+    lock_tenant_for_person_change,
 };
 use lorebay_jobs::JobContext;
 use lorebay_storage::{
@@ -224,12 +225,13 @@ async fn start_deletion(
     check_account_goal_departures(state, transaction, account_id, account.namespace_tenant_id)
         .await?;
     record_deletion_start(transaction, account_id, &changes).await?;
-    let record = account_scoped_record(
+    let mut record = account_scoped_record(
         WriteOperation::DeleteAccount,
         account_id,
         "account",
         account_id,
     );
+    record.event_kind = Some(ACCOUNT_DELETION_STARTED);
     Ok(PreparedWrite::records(true, vec![record]))
 }
 
@@ -510,12 +512,13 @@ async fn prepare_final_deletion(
         &erasure_parts(account_id),
     )
     .await?;
-    let op_record = account_scoped_record(
+    let mut op_record = account_scoped_record(
         WriteOperation::DeleteAccount,
         account_id,
         "account",
         account_id,
     );
+    op_record.event_kind = Some(ACCOUNT_DELETED);
     Ok(Some(PreparedWrite::records(record, vec![op_record])))
 }
 

@@ -23,9 +23,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, FixedOffset};
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_auth::{
-    AccountFlow, AccountStore, AccountStoreCapabilities, AgentSignInTimers, AuthState, Config,
-    FlowMode, Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep,
-    TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
+    AccountChangeError, AccountFlow, AccountStore, AccountStoreCapabilities, AgentSignInTimers,
+    AuthState, Config, FlowMode, Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity,
+    SecondStep, TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
     caller_resolver, cli_sign_in_routes, consent_decision_route, consent_request_routes,
     default_account_store, default_sign_up_policy, hash_password, jobs, link_routes, oauth_routes,
     profile_routes, routes, session_routes, state as auth_state, token_verifier,
@@ -40,8 +40,8 @@ use lorebay_core::{
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
-    ClientIp, DatabaseRateLimitStore, ListenerKind, MemoryRateLimitStore, ProblemSettings,
-    RateLimitStore, apply_problems,
+    ClientIp, DatabaseRateLimitStore, IdempotencyKey, ListenerKind, MemoryRateLimitStore,
+    ProblemSettings, RateLimitStore, apply_problems,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
@@ -370,6 +370,15 @@ impl AccountStore for RecordingAccountStore {
             }
             Ok(())
         })
+    }
+
+    fn end_other_sessions<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        session_id: &'a str,
+        key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<(), AccountChangeError>> {
+        self.inner.end_other_sessions(credential, session_id, key)
     }
 
     fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {

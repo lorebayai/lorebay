@@ -986,7 +986,7 @@ async fn assert_account_marks_purged(
 }
 
 #[tokio::test]
-async fn deletion_resumes_after_a_crash_between_tenants() -> Result<()> {
+async fn account_deletion_records_each_phase_once_when_resumed() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let (org_a, org_b) = (past_org_id(1), past_org_id(2));
@@ -1002,6 +1002,7 @@ async fn deletion_resumes_after_a_crash_between_tenants() -> Result<()> {
         assert!(account_is_live(&harness.state, alice).await?);
         delete_account(&harness.state, alice).await?;
         assert!(!account_is_live(&harness.state, alice).await?);
+        delete_account(&harness.state, alice).await?;
         harness.take_records();
 
         let aborted = harness.hold.arm(2);
@@ -1042,9 +1043,22 @@ async fn deletion_resumes_after_a_crash_between_tenants() -> Result<()> {
                 .is_empty()
         );
         assert!(!account_is_live(&harness.state, alice).await?);
-        Ok(())
+        assert_account_deletion_events(db.database.connection(), alice).await
     })
     .await
+}
+
+async fn assert_account_deletion_events(
+    connection: &DatabaseConnection,
+    account: Uuid,
+) -> Result<()> {
+    let kinds = ["account.deletion_started", "account.deleted"];
+    let events = wait_for_events(connection, kinds.len(), |event| {
+        event.account_id == Some(account) && kinds.contains(&event.kind.as_str())
+    })
+    .await?;
+    assert!(events.iter().map(|event| event.kind.as_str()).eq(kinds));
+    Ok(())
 }
 
 async fn retain_previous_email(harness: &AuthHarness, account: Uuid) -> Result<Uuid> {

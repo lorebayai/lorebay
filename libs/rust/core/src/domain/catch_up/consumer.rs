@@ -86,7 +86,9 @@ impl LogHandler for ChangeIndexConsumer {
 
     fn versions(&self, kind: &str) -> Option<&[i16]> {
         let (namespace, action) = kind.split_once('.')?;
-        if self.foreign.contains(kind)
+        // Account events belong to no space; without this, Core's account kinds park all the others.
+        if namespace == "account"
+            || self.foreign.contains(kind)
             || action.contains('.')
             || !self.core_namespaces.contains(namespace)
         {

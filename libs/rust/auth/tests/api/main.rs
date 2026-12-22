@@ -1,5 +1,6 @@
 mod account_changes;
 mod account_deletion;
+mod account_events;
 mod agent_moments;
 mod bot_checks;
 mod conformance;

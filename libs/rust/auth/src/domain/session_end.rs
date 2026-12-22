@@ -34,7 +34,7 @@ pub(crate) async fn end_sessions_keyed(
     state: &AuthState,
     input: EndSessionInput,
     keyed: Option<&KeyedWrite>,
-) -> Result<(u64, u64), SessionError> {
+) -> Result<(u64, u64, bool), SessionError> {
     let transaction = state.database.begin_write().await?;
     let result = async {
         let claim = match keyed {
@@ -52,7 +52,7 @@ pub(crate) async fn end_sessions_keyed(
                 .build()
                 .count_existing_in(&outcome.result_ids)
                 .await?;
-            return Ok(PreparedWrite::empty((sessions, cli)));
+            return Ok(PreparedWrite::empty((sessions, cli, false)));
         }
         let (mut prepared, ids) = prepare_end(state, &transaction, input).await?;
         if let Some(Claim::Fresh(run)) = claim {
@@ -75,7 +75,8 @@ pub(crate) async fn end_sessions_keyed(
             kind,
             id,
         ));
-        Ok::<_, SessionError>(prepared)
+        let (browsers, cli_sign_ins) = prepared.value;
+        Ok::<_, SessionError>(prepared.with_value((browsers, cli_sign_ins, true)))
     }
     .await;
     finish_write(&state.library, transaction, result, "end sessions").await
