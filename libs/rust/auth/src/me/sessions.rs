@@ -1,5 +1,9 @@
+use std::collections::HashMap;
+use std::time::Duration;
+
 use axum::Json;
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_database::begin_read;
@@ -8,15 +12,16 @@ use lorebay_http::{
     WriteResult, invalid_cursor,
 };
 use lorebay_problem::ProblemDocument;
-use lorebay_types::{CursorBinding, KeysetPosition, SortKey};
+use lorebay_types::{CursorBinding, KeysetPosition, Secret, SortKey};
 use serde::Serialize;
 use serde_json::json;
+use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AuthState;
-use crate::caller::SignedInAccount;
+use crate::caller::{SignedInAccount, bearer};
 use crate::domain::named_agents::build_keyed_write;
 use crate::domain::session::{SessionError, session_idle_cutoff};
 use crate::domain::session_end::{EndSessionInput, end_sessions_keyed};
@@ -25,7 +30,6 @@ use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, internal_problem, not_found_problem};
 use crate::repository::device::{DevicePage, DeviceRepository};
 use crate::repository::session::SessionRepository;
-use std::collections::HashMap;
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -165,8 +169,9 @@ pub(crate) async fn delete(
     caller: SignedInAccount,
     Path(session): Path<String>,
     key: Option<IdempotencyKey>,
+    headers: HeaderMap,
 ) -> Result<Response, AuthProblem> {
-    delete_named(&state, caller, &session, key).await
+    delete_named(&state, caller, &session, key, bearer(&headers)).await
 }
 
 pub(crate) async fn delete_current(
@@ -174,14 +179,17 @@ pub(crate) async fn delete_current(
     caller: SignedInAccount,
     key: Option<IdempotencyKey>,
 ) -> Result<Response, AuthProblem> {
-    delete_named(&state, caller, "current", key).await
+    delete_named(&state, caller, "current", key, None).await
 }
+
+const END_OTHER_SESSIONS_TIMEOUT: Duration = Duration::from_secs(10);
 
 async fn delete_named(
     state: &AuthState,
     caller: SignedInAccount,
     session: &str,
     key: Option<IdempotencyKey>,
+    credential: Option<Secret<String>>,
 ) -> Result<Response, AuthProblem> {
     let target = match session {
         "others" => None,
@@ -209,7 +217,7 @@ async fn delete_named(
         })
         .transpose()
         .map_err(|error| internal_problem(error.as_ref(), "session claim"))?;
-    let (browsers, cli_sign_ins) = end_sessions_keyed(
+    let (browsers, cli_sign_ins, committed) = end_sessions_keyed(
         state,
         EndSessionInput {
             account_id: caller.account_id,
@@ -220,6 +228,15 @@ async fn delete_named(
     )
     .await
     .map_err(AuthProblem::from)?;
+    if target.is_none() && committed {
+        end_platform_sessions(
+            state,
+            credential,
+            caller,
+            key.unwrap_or_else(IdempotencyKey::mint),
+        )
+        .await;
+    }
     let body = SessionsEnded {
         ended: EndedCounts {
             browsers,
@@ -228,6 +245,29 @@ async fn delete_named(
         },
     };
     Ok((no_store_headers(), Json(WriteResult::done(body))).into_response())
+}
+
+async fn end_platform_sessions(
+    state: &AuthState,
+    credential: Option<Secret<String>>,
+    caller: SignedInAccount,
+    key: IdempotencyKey,
+) {
+    let account_id = caller.account_id;
+    let session = caller.session_id.to_string();
+    let store = state.identity.account_store.clone();
+    // The sessions are already ended, so a dropped request must not cancel the platform call.
+    let call = tokio::spawn(async move {
+        let call = store.end_other_sessions(credential.as_ref(), &session, key);
+        match timeout(END_OTHER_SESSIONS_TIMEOUT, call).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => tracing::warn!(%account_id, "account store failed to end other sessions"),
+            Err(_) => tracing::warn!(%account_id, "account store timed out ending other sessions"),
+        }
+    });
+    if call.await.is_err() {
+        tracing::warn!(%account_id, "ending other sessions at the account store stopped");
+    }
 }
 
 fn session_next(

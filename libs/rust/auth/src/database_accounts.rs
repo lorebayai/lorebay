@@ -8,6 +8,7 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{LibraryState, TenantSlug};
 use lorebay_database::Database;
+use lorebay_http::IdempotencyKey;
 use lorebay_types::{Clock, HashKey, Secret, now_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -29,8 +30,8 @@ use crate::rate_limit::hash_key;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_password::AccountPasswordRepository;
 use crate::{
-    AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config,
-    FlowMode, NewAccount, OutsideIdentity, SecondStep, normalized_address,
+    AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
+    AuthState, Config, FlowMode, NewAccount, OutsideIdentity, SecondStep, normalized_address,
 };
 
 /// Keeps local account credentials in the server's database.
@@ -220,6 +221,15 @@ impl AccountStore for DatabaseAccounts {
         _identity: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>> {
         ready(Ok(())).boxed()
+    }
+
+    fn end_other_sessions<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _session_id: &'a str,
+        _key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<(), AccountChangeError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {

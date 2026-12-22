@@ -356,6 +356,19 @@ pub const TENANT_DELETED: EventKind = EventKind {
     version: 1,
 };
 
+pub const ACCOUNT_CREATED: EventKind = EventKind {
+    name: "account.created",
+    version: 1,
+};
+pub const ACCOUNT_DELETION_STARTED: EventKind = EventKind {
+    name: "account.deletion_started",
+    version: 1,
+};
+pub const ACCOUNT_DELETED: EventKind = EventKind {
+    name: "account.deleted",
+    version: 1,
+};
+
 /// A kind and its schema version, defined beside the write operations that record it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -459,6 +472,9 @@ const CORE_KINDS: &[EventKind] = &[
     TENANT_CHANGED,
     TENANT_CREATED,
     TENANT_DELETED,
+    ACCOUNT_CREATED,
+    ACCOUNT_DELETION_STARTED,
+    ACCOUNT_DELETED,
 ];
 const LEFT: &str = "left";
 const PERSON: &str = "person";
@@ -633,7 +649,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeTenant => Some(TENANT_CHANGED),
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
         WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
-        WriteOperation::CreateAccount => None,
+        WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
         WriteOperation::CreateAgentSignIn => None,
         WriteOperation::CreateCliSignIn => None,
         WriteOperation::CreateKnowledgeEntry => Some(KNOWLEDGE_WRITTEN),

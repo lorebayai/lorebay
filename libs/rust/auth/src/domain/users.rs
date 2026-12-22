@@ -10,6 +10,7 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_config::SectionsError;
 use lorebay_core::{TenantDetails, TenantSlug};
+use lorebay_http::IdempotencyKey;
 use lorebay_types::Secret;
 use sea_orm::DatabaseTransaction;
 use serde::Deserialize;
@@ -27,8 +28,8 @@ use uuid::Uuid;
 use super::password::{validate_hash, verify_password};
 use crate::account_store::refuse;
 use crate::{
-    AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities, FlowMode, NewAccount,
-    OutsideIdentity, SecondStep,
+    AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
+    FlowMode, NewAccount, OutsideIdentity, SecondStep,
 };
 
 /// Persists and reads the host's mapping from users-file usernames to account IDs.
@@ -131,6 +132,15 @@ impl AccountStore for UsersFileAccounts {
         _identity: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>> {
         refuse()
+    }
+
+    fn end_other_sessions<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _session_id: &'a str,
+        _key: IdempotencyKey,
+    ) -> BoxFuture<'a, Result<(), AccountChangeError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn flow_mode(&self, _flow: AccountFlow) -> Option<FlowMode> {

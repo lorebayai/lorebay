@@ -17,7 +17,7 @@ pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 /// Header for the index of a write in a bulk run.
 pub const IDEMPOTENCY_ITEM_HEADER: &str = "idempotency-item";
 
-/// A UUID a caller sent to make a write safe to send again.
+/// A UUID that identifies an idempotent write.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct IdempotencyKey(Uuid);
 
@@ -26,6 +26,11 @@ pub struct IdempotencyKey(Uuid);
 pub struct IdempotencyItem(u32);
 
 impl IdempotencyKey {
+    /// Creates a fresh UUIDv7 key.
+    pub fn mint() -> Self {
+        Self(Uuid::now_v7())
+    }
+
     /// Accepts a UUID of version 7 with the RFC 4122 variant.
     pub fn parse(value: &str) -> Option<Self> {
         let key = Uuid::parse_str(value).ok()?;

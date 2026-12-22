@@ -1,12 +1,14 @@
 use lorebay_core::{OrgRole, TenantError, TenantKind, require_live_tenant, tenants_by_id};
 use lorebay_types::Secret;
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::access::tenant_kind;
 use crate::repository::account::{AccountEmailRow, AccountRepository};
+use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_person::AccountPersonRepository;
+use crate::{InboundError, OutsideIdentity};
 
 /// State of a retained account-to-person link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,6 +99,24 @@ pub async fn account_address_in(
             verified: row.email_verified_at.is_some(),
         })
     }))
+}
+
+/// Returns outside identity pairs by issuer then subject, or an empty list for a missing, deleting or unlinked account.
+pub async fn account_identities_in(
+    connection: &impl ConnectionTrait,
+    account: Uuid,
+) -> Result<Vec<OutsideIdentity>, InboundError> {
+    Ok(AccountIdentityRepository::builder()
+        .connection(connection)
+        .build()
+        .by_account(account)
+        .await?
+        .into_iter()
+        .map(|row| OutsideIdentity {
+            issuer: row.issuer,
+            subject: row.subject,
+        })
+        .collect())
 }
 
 async fn live_account(
