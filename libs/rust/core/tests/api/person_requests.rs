@@ -653,6 +653,12 @@ mod writes;
 
 #[expect(
     clippy::unwrap_used,
+    reason = "integration scenario assertions fail on missing public outcomes"
+)]
+mod declined_duplicates;
+
+#[expect(
+    clippy::unwrap_used,
     reason = "integration race assertions fail on missing public outcomes"
 )]
 mod races;

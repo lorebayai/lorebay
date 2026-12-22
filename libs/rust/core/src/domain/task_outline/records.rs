@@ -409,9 +409,6 @@ fn linked_targets(details: &PersonRequestListItem) -> Result<Vec<Target>, TaskEr
     for proposal in &details.proposals {
         targets.push(Target::Proposal(require_stored_id(&proposal.id)?));
         targets.push(Target::Entry(require_stored_id(&proposal.target.id)?));
-        if let Some(duplicate) = &proposal.decline_duplicate_of {
-            targets.push(Target::Entry(require_stored_id(&duplicate.id)?));
-        }
     }
     Ok(targets)
 }

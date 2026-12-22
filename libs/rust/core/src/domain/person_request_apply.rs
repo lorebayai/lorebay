@@ -24,7 +24,7 @@ use crate::{CallTarget, Caller, TextSanitizer, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
-    append_version, apply_changes, ensure_path_available, latest, next_version,
+    append_version, apply_changes, ensure_path_available, latest, next_version, readable_entries,
 };
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::lock_tenant_for_write;
@@ -348,7 +348,7 @@ async fn decision_person_request(
         .filter(|proposal| proposal.space_id == space.space.id)
         .ok_or(PersonRequestError::NotFound)?;
     let duplicate_id =
-        resolve_candidate_duplicate_id(write.transaction(), space.space.id, duplicate_of).await?;
+        resolve_candidate_duplicate_id(write, caller, space.space.id, duplicate_of).await?;
     let (locked, space) = lock_proposal_rows(
         write,
         caller,
@@ -864,19 +864,24 @@ async fn apply_bound_proposal(
 }
 
 async fn resolve_candidate_duplicate_id(
-    tx: &DatabaseTransaction,
+    write: &Write<'_>,
+    caller: &Caller,
     space: Uuid,
     target: Option<&super::KnowledgeTarget>,
 ) -> Result<Option<Uuid>, PersonRequestError> {
     let Some(target) = target else {
         return Ok(None);
     };
-    Ok(KnowledgeRepository::builder()
+    let tx = write.transaction();
+    let found = KnowledgeRepository::builder()
         .connection(tx)
         .build()
         .target(&space.to_string(), target, false)
-        .await?
-        .map(|entry| entry.id))
+        .await?;
+    // Waiting for the row lock of an entry the caller can't read would show that it exists.
+    let readable =
+        readable_entries(write.state(), tx, Some(caller), found.into_iter().collect()).await?;
+    Ok(readable.first().map(|entry| entry.id))
 }
 
 fn validate_duplicate_entry(

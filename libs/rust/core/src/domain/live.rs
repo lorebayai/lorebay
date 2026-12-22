@@ -219,6 +219,14 @@ pub async fn resolve_task_viewer(
         .await
 }
 
+/// A record as erasure scopes and the caller policy each name it.
+pub(super) struct ReadRecord {
+    pub tenant_id: Uuid,
+    pub space_id: Uuid,
+    pub id: Uuid,
+    pub target_id: String,
+}
+
 /// Returns the IDs of tasks not covered by a non-removal tombstone and readable by `caller`.
 /// Callers must already have checked access to the tasks' spaces.
 pub(super) async fn readable_live_tasks(
@@ -227,38 +235,42 @@ pub(super) async fn readable_live_tasks(
     caller: Option<&Caller>,
     tasks: &[space_task::Model],
 ) -> Result<HashSet<Uuid>> {
-    if tasks.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let live = non_erased_tasks(tx, tasks).await?;
-    if live.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let Some(caller) = caller else {
-        return Ok(live.into_iter().map(|task| task.id).collect());
-    };
-    allowed_live_tasks(state, tx, caller, &live).await
+    let records = tasks
+        .iter()
+        .map(|task| ReadRecord {
+            tenant_id: task.tenant_id,
+            space_id: task.space_id,
+            id: task.id,
+            target_id: super::encode_task_id(task.random_id),
+        })
+        .collect();
+    readable_records(state, tx, caller, ("get_task", TargetKind::Task), records).await
 }
 
-async fn non_erased_tasks<'a>(
+/// Returns the IDs of records of one kind not covered by a non-removal tombstone and, given a caller, allowed to it.
+/// Callers must already have checked access to the records' spaces.
+pub(super) async fn readable_records(
+    state: &LibraryState,
     tx: &DatabaseTransaction,
-    tasks: &'a [space_task::Model],
-) -> Result<Vec<&'a space_task::Model>> {
-    let scopes = tasks
+    caller: Option<&Caller>,
+    read: (&'static str, TargetKind),
+    mut records: Vec<ReadRecord>,
+) -> Result<HashSet<Uuid>> {
+    let scopes = records
         .iter()
-        .flat_map(|task| {
+        .flat_map(|record| {
             [
                 StorageScope {
                     kind: ScopeKind::Tenant,
-                    id: task.tenant_id,
+                    id: record.tenant_id,
                 },
                 StorageScope {
                     kind: ScopeKind::Space,
-                    id: task.space_id,
+                    id: record.space_id,
                 },
                 StorageScope {
                     kind: ScopeKind::Record,
-                    id: task.id,
+                    id: record.id,
                 },
             ]
         })
@@ -269,46 +281,45 @@ async fn non_erased_tasks<'a>(
         .filter(|row| row.cause != ErasureCause::Removal)
         .map(|row| (row.scope.kind, row.scope.id))
         .collect();
-    let mut seen = HashSet::new();
-    Ok(tasks
-        .iter()
-        .filter(|task| {
-            !blocked.contains(&(ScopeKind::Tenant, task.tenant_id))
-                && !blocked.contains(&(ScopeKind::Space, task.space_id))
-                && !blocked.contains(&(ScopeKind::Record, task.id))
-                && seen.insert(task.id)
-        })
-        .collect())
+    records.retain(|record| {
+        !blocked.contains(&(ScopeKind::Tenant, record.tenant_id))
+            && !blocked.contains(&(ScopeKind::Space, record.space_id))
+            && !blocked.contains(&(ScopeKind::Record, record.id))
+    });
+    let Some(caller) = caller else {
+        return Ok(records.into_iter().map(|record| record.id).collect());
+    };
+    allowed_records(state, tx, caller, read, &records).await
 }
 
-async fn allowed_live_tasks(
+async fn allowed_records(
     state: &LibraryState,
     tx: &DatabaseTransaction,
     caller: &Caller,
-    tasks: &[&space_task::Model],
+    (operation, kind): (&'static str, TargetKind),
+    records: &[ReadRecord],
 ) -> Result<HashSet<Uuid>> {
-    let mut space_ids = tasks.iter().map(|task| task.space_id).collect::<Vec<_>>();
+    let mut space_ids = records
+        .iter()
+        .map(|record| record.space_id)
+        .collect::<Vec<_>>();
     space_ids.sort_unstable();
     space_ids.dedup();
     let space_targets = space_ids
         .into_iter()
         .map(|id| (id, id.to_string()))
         .collect::<Vec<_>>();
-    let task_targets = tasks
-        .iter()
-        .map(|task| (task.id, super::encode_task_id(task.random_id)))
-        .collect::<Vec<_>>();
     let calls = space_targets
         .iter()
         .map(|(_, space)| CallTarget::Space(space.as_str()))
         .chain(
-            task_targets
+            records
                 .iter()
-                .map(|(_, id)| CallTarget::Object(TargetKind::Task, id.as_str())),
+                .map(|record| CallTarget::Object(kind, record.target_id.as_str())),
         )
         .map(|target| CallContext {
             caller,
-            operation: CallOperation::Read("get_task"),
+            operation: CallOperation::Read(operation),
             target,
             space: None,
             person_add: None,
@@ -319,21 +330,19 @@ async fn allowed_live_tasks(
     for batch in calls.chunks(RESULT_BATCH) {
         decisions.extend(state.allow_caller_policy_batch(tx, batch).await?);
     }
-    let (space_decisions, task_decisions) = decisions.split_at(space_targets.len());
+    let (space_decisions, record_decisions) = decisions.split_at(space_targets.len());
     let allowed_spaces: HashSet<Uuid> = space_targets
         .iter()
         .zip(space_decisions)
         .filter_map(|((id, _), decision)| matches!(decision, Allowance::Allowed).then_some(*id))
         .collect();
-    let allowed_tasks: HashSet<Uuid> = task_targets
+    Ok(records
         .iter()
-        .zip(task_decisions)
-        .filter_map(|((id, _), decision)| matches!(decision, Allowance::Allowed).then_some(*id))
-        .collect();
-    Ok(tasks
-        .iter()
-        .filter(|task| allowed_spaces.contains(&task.space_id) && allowed_tasks.contains(&task.id))
-        .map(|task| task.id)
+        .zip(record_decisions)
+        .filter(|(record, decision)| {
+            matches!(decision, Allowance::Allowed) && allowed_spaces.contains(&record.space_id)
+        })
+        .map(|(record, _)| record.id)
         .collect())
 }
 

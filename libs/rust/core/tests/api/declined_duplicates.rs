@@ -5,11 +5,11 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller,
     CallerPolicy, CreatedTask, DeclineTaskInput, InboxPlace, InboxRequestFilters, LibraryState,
-    PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, TargetKind, Task,
-    TaskDeclineReason, TaskOutlineContent, TaskOutlineInput, TaskVerdict, TaskVerdictOutcome,
-    WaitingRequestFilters, decline_task, list_inbox_requests, list_person_requests,
-    list_waiting_requests, read_person_request, read_space, read_task, read_task_outline,
-    read_task_results, read_task_verdict, resolve_task_viewer,
+    PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, Task, TaskDeclineReason,
+    TaskOutlineContent, TaskOutlineInput, TaskVerdict, TaskVerdictOutcome, WaitingRequestFilters,
+    decline_task, list_inbox_requests, list_person_requests, list_waiting_requests,
+    read_person_request, read_space, read_task, read_task_outline, read_task_results,
+    read_task_verdict, resolve_task_viewer,
 };
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
 use sea_orm::DatabaseTransaction;
@@ -20,9 +20,13 @@ use super::{
     add_space_admin, create_and_finish_review, finish_and_ask_review_on_delivered, space_target,
 };
 
-struct RefuseGetTaskTarget(String);
+pub(super) struct RefuseReadTarget {
+    pub operation: &'static str,
+    pub target: String,
+    pub agent_only: bool,
+}
 
-impl CallerPolicy for RefuseGetTaskTarget {
+impl CallerPolicy for RefuseReadTarget {
     fn permissions<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -36,10 +40,11 @@ impl CallerPolicy for RefuseGetTaskTarget {
         _transaction: &'a DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
-        let refused = call.operation == CallOperation::Read("get_task")
+        let refused = call.operation == CallOperation::Read(self.operation)
+            && (call.caller.is_agent() || !self.agent_only)
             && matches!(
                 call.target,
-                CallTarget::Space(id) | CallTarget::Object(TargetKind::Task, id) if id == self.0
+                CallTarget::Space(id) | CallTarget::Object(_, id) if id == self.target
             );
         Box::pin(ready(Ok(if refused {
             Allowance::Refused(
@@ -151,7 +156,11 @@ async fn setup_declined_duplicate(fixture: &Fixture) -> (Caller, Task, CreatedTa
 
 fn refused_state(fixture: &Fixture, target_id: String) -> LibraryState {
     fixture.state_with(Gates {
-        caller_policy: Some(Arc::new(RefuseGetTaskTarget(target_id))),
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_task",
+            target: target_id,
+            agent_only: false,
+        })),
         ..Gates::default()
     })
 }

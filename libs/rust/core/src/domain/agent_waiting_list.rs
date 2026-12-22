@@ -181,7 +181,7 @@ async fn agent_summaries(
         agent_sign_in_id: None,
         ..caller.clone()
     };
-    let projection = (RequestProjectionMode::AgentSummary, repository.now);
+    let projection = (RequestProjectionMode::AgentSummary(caller), repository.now);
     let mut items = project_requests_at(
         (handle, state),
         &sponsor.tenant_id,

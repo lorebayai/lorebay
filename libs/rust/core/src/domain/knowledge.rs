@@ -11,6 +11,7 @@ use crate::repository::PinLockRepository;
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
+use super::live::{ReadRecord, readable_records};
 use super::people::people_names;
 use super::person_request_list::own_party_approval_mark;
 use super::person_requests::submit_in_space;
@@ -1037,6 +1038,30 @@ pub(super) fn entry_visible_to(entry: &entry::Model, caller: &Caller) -> bool {
     } else {
         entry.latest_version.is_some() || entry.deleted_at.is_none()
     }
+}
+
+/// Keeps the entries that aren't erased and, given a caller, that its reads may show.
+/// Callers must already have checked access to the entries' spaces.
+pub(super) async fn readable_entries(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    mut entries: Vec<entry::Model>,
+) -> anyhow::Result<Vec<entry::Model>> {
+    entries.retain(|entry| caller.is_none_or(|caller| entry_visible_to(entry, caller)));
+    let records = entries
+        .iter()
+        .map(|entry| ReadRecord {
+            tenant_id: entry.tenant_id,
+            space_id: entry.space_id,
+            id: entry.id,
+            target_id: entry.id.to_string(),
+        })
+        .collect();
+    let read = ("get_knowledge", TargetKind::KnowledgeEntry);
+    let readable = readable_records(state, tx, caller, read, records).await?;
+    entries.retain(|entry| readable.contains(&entry.id));
+    Ok(entries)
 }
 
 async fn visible_entry<C: sea_orm::ConnectionTrait>(
