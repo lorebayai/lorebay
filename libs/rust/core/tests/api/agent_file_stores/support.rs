@@ -9,8 +9,10 @@ use std::{env, fs};
 use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, StreamExt, TryStream, TryStreamExt, future::BoxFuture, stream};
 use lorebay_core::{
-    AgentFileCompleted, AgentFileDetail, ByteRange, CreatedTask, EventLog, EventWake, FileAt,
-    FileDetailBody, comment_purge_functions, file_location_owners, file_purge_functions,
+    AgentFileCompleted, AgentFileDetail, ByteRange, CreatedTask, Event, EventLog, EventWake,
+    FILE_UPLOADED, FileAt, FileDetailBody, comment_purge_functions, consumers,
+    file_location_owners, file_purge_functions, render_job_location_owners,
+    render_job_purge_functions,
 };
 use lorebay_core::{
     AgentFileContent, AgentFileError, AgentFileStore, AllowAll, Allowance, Caller, Entitlements,
@@ -30,6 +32,7 @@ use lorebay_storage::{
 };
 use lorebay_testkit::object_store::{TestObjectStore, object_store};
 use lorebay_types::Clock;
+use lorebay_types::Parts;
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, ColumnDef, Expr, Query, Table};
 use sea_orm::{
@@ -38,7 +41,7 @@ use sea_orm::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, Gate, SPACE, TENANT_ID, agent_file_input, target};
+use crate::helpers::{Fixture, Gate, SPACE, TENANT_ID, agent_file_input, target, wait_for_events};
 
 pub struct Directory(pub PathBuf);
 pub struct StoreFixture {
@@ -458,6 +461,37 @@ pub async fn listing(store: &StoreFixture, prefix: &str) -> Vec<String> {
     result.sort();
     result
 }
+pub fn names_file(event: &Event, file: &AgentFileStore) -> bool {
+    let record = event.refs.record.as_ref();
+    record.is_some_and(|record| record.id.to_string() == file.file_id)
+}
+
+/// Applies the `previews` consumer to the file's upload, as a server's log consumer would.
+pub async fn make_render_jobs(store: &StoreFixture, file: &AgentFileStore) {
+    let database = &store.fixture.database;
+    let uploaded = |event: &Event| event.kind == FILE_UPLOADED.name && names_file(event, file);
+    // Postgres shows an event only once every older transaction has ended.
+    let event = wait_for_events(database, 1, uploaded)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(uploaded)
+        .unwrap();
+    let consumers = consumers(&Default::default(), &[]);
+    let previews = consumers
+        .iter()
+        .find(|consumer| consumer.name() == "previews")
+        .unwrap();
+    let tx = database.begin().await.unwrap();
+    previews
+        .after_commit()
+        .unwrap()
+        .apply(&tx, &event, &Parts::default(), None)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
 pub fn registry() -> ErasureRegistry {
     store_registry(
         Arc::new(AllowAll),
@@ -471,9 +505,10 @@ pub fn store_registry(entitlements: Arc<dyn Entitlements>, events: EventLog) -> 
             purge_functions(),
             comment_purge_functions(),
             file_purge_functions(entitlements, events),
+            render_job_purge_functions(),
         ]
         .concat(),
-        file_location_owners(),
+        [file_location_owners(), render_job_location_owners()].concat(),
     )
     .unwrap()
 }

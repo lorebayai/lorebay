@@ -206,8 +206,8 @@ pub async fn previews(
                 if let Some(bearer) = bearer {
                     request = request.bearer_auth(bearer);
                 }
-                let (status, code) = if base == &server.public_api && template.ends_with("/preview")
-                {
+                let read = template.ends_with("/preview") || template.ends_with("/preview/text");
+                let (status, code) = if base == &server.public_api && read {
                     (StatusCode::NOT_FOUND, "not_found.generic")
                 } else if bearer == Some("invalid") {
                     (StatusCode::UNAUTHORIZED, "auth.unauthorized")

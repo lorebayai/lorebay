@@ -1,8 +1,55 @@
-use lorebay_core::{ActorChannel, AgentFileError, Caller, FileAt, PreviewError, get_file_preview};
-use lorebay_storage::{Scope, ScopeKind};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
-use super::support::{erase_scope, put, report, start_named};
-use crate::helpers::{Gates, SPACE, new_task, with_blob_stores};
+use chrono::{TimeDelta, Utc};
+use lorebay_core::{
+    ActorChannel, AgentFileError, AgentFileStore, Caller, Event, FILE_VERSION_PREVIEW_CHANGED,
+    FileAt, FilePreview, FileRendition, LibraryState, Position, PreviewDispatchJob, PreviewError,
+    PreviewText, delete_agent_file, get_file_preview, get_file_preview_text, read_events,
+};
+use lorebay_jobs::RunningJobs;
+use lorebay_storage::{Scope, ScopeKind};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use serde_json::{Value, json};
+use tokio::time::sleep;
+use uuid::Uuid;
+
+use super::support::{
+    StoreFixture, StoresRecorded, erase_scope, listing, make_render_jobs, names_file, put, report,
+    start_named,
+};
+use super::{run_jobs, run_purges, uploaded_named, version_scope, wait_for_listing};
+use crate::helpers::{
+    Fixture, Gates, SPACE, TENANT_ID, new_task, target, wait_for_events, with_blob_stores,
+};
+use crate::task_claims::StepClock;
+
+/// Makes `file`'s render jobs and runs dispatch until its text rendition is recorded.
+pub(super) async fn record_text(store: &StoreFixture, file: &AgentFileStore) -> LibraryState {
+    let state = released(&store.fixture);
+    make_render_jobs(store, file).await;
+    let runner = dispatch(store, &state).await;
+    let recorded = |event: &Event| is_change(event) && names_file(event, file);
+    wait_for_events(&store.fixture.database, 1, recorded)
+        .await
+        .unwrap();
+    runner.stop().await;
+    state
+}
+
+pub(super) async fn read_text(
+    store: &StoreFixture,
+    state: &LibraryState,
+    file: &AgentFileStore,
+) -> Result<PreviewText, PreviewError> {
+    let at = FileAt {
+        space: SPACE,
+        file: &file.file_id,
+    };
+    let browser = browser(&store.fixture);
+    get_file_preview_text((state, &store.streams), &browser, "team", at, "1").await
+}
 
 #[tokio::test]
 async fn get_file_preview_refuses_an_erased_version() {
@@ -63,4 +110,222 @@ async fn get_file_preview_refuses_an_erased_version() {
         );
     })
     .await;
+}
+
+#[tokio::test]
+async fn dispatch_records_plain_text_with_its_event() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let state = released(fixture);
+        let task = new_task(&state, &fixture.agent, "Preview text").await;
+        let runner = dispatch(store, &state).await;
+        let file = uploaded_named(store, &task, "notes.txt", b"ok").await;
+        make_render_jobs(store, &file).await;
+        let changes = wait_for_changes(fixture, 1).await;
+        runner.stop().await;
+        assert_eq!(changes.len(), 1);
+        let refs = &changes[0].refs;
+        let record = refs.record.as_ref().unwrap();
+        assert_eq!(
+            (record.id.to_string(), refs.version),
+            (file.file_id.clone(), Some(1))
+        );
+        assert_eq!(
+            Value::Object(changes[0].metadata.clone()),
+            json!({"rendition": "text", "state": "ready"})
+        );
+        let preview = preview(&state, fixture, &file).await;
+        let text = text_rendition(&preview);
+        assert_eq!((text.state, text.parts), ("ready", 1));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dispatch_waits_while_previews_is_unreleased() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = new_task(&fixture.state, &fixture.agent, "Unreleased previews").await;
+        let runner = dispatch(store, &fixture.state).await;
+        let file = uploaded_named(store, &task, "notes.txt", b"ok").await;
+        make_render_jobs(store, &file).await;
+        // Two ticks.
+        sleep(Duration::from_secs(2)).await;
+        runner.stop().await;
+        let preview = preview(&released(fixture), fixture, &file).await;
+        assert_eq!(text_rendition(&preview).state, "preparing");
+        assert!(changes(fixture).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dispatch_retries_a_lapsed_attempt_and_fails_the_third() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let state = released(fixture);
+        let task = new_task(&state, &fixture.agent, "Retry previews").await;
+        let mut files = Vec::new();
+        for (name, attempts) in [("lapsed.txt", 1), ("spent.txt", 3)] {
+            let file = uploaded_named(store, &task, name, b"ok").await;
+            make_render_jobs(store, &file).await;
+            lapse_text_claim(fixture, &file, attempts).await;
+            files.push(file);
+        }
+        let runner = dispatch(store, &state).await;
+        let changes = wait_for_changes(fixture, 2).await;
+        runner.stop().await;
+        let recorded = preview(&state, fixture, &files[0]).await;
+        assert_eq!(text_rendition(&recorded).state, "ready");
+        let failed = preview(&state, fixture, &files[1]).await;
+        assert_eq!(text_rendition(&failed).state, "failed");
+        assert_eq!(
+            (
+                failed.state,
+                failed.reason.as_deref(),
+                failed.detail.as_deref()
+            ),
+            ("failed", Some("failed"), Some("preview failed"))
+        );
+        assert!(matches!(
+            read_text(store, &state, &files[1]).await,
+            Err(PreviewError::NotReady { state: "failed", reason })
+                if reason.as_deref() == Some("failed")
+        ));
+        let mut states: Vec<_> = changes
+            .iter()
+            .map(|event| event.metadata["state"].as_str().unwrap())
+            .collect();
+        states.sort_unstable();
+        assert_eq!(states, ["failed", "ready"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn removing_a_file_purges_its_rendition_bytes() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = new_task(&fixture.state, &fixture.agent, "Purged previews").await;
+        let prefix = format!("lorebay/tenants/{TENANT_ID}/renditions/");
+        let deleted = uploaded_named(store, &task, "deleted.txt", b"ok").await;
+        let state = record_text(store, &deleted).await;
+        assert_eq!(listing(store, &prefix).await.len(), 1);
+        fixture
+            .state
+            .run_write(async |write| {
+                delete_agent_file(write, &fixture.person, target(&task), &deleted.key).await
+            })
+            .await
+            .unwrap();
+        let runner = purge(store).await;
+        wait_for_listing(store, &prefix, &[]).await;
+        assert!(matches!(
+            read_text(store, &state, &deleted).await,
+            Err(PreviewError::File(AgentFileError::NotFound))
+        ));
+        runner.stop().await;
+
+        let erased = uploaded_named(store, &task, "erased.txt", b"ok").await;
+        record_text(store, &erased).await;
+        assert_eq!(listing(store, &prefix).await.len(), 1);
+        erase_scope(store, version_scope(&erased)).await;
+        let runner = purge(store).await;
+        wait_for_listing(store, &prefix, &[]).await;
+        runner.stop().await;
+    })
+    .await;
+}
+
+fn released(fixture: &Fixture) -> LibraryState {
+    fixture.state_on(
+        &fixture.database,
+        Gates {
+            previews: true,
+            ..Gates::default()
+        },
+    )
+}
+
+fn browser(fixture: &Fixture) -> Caller {
+    Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    }
+}
+
+async fn preview(state: &LibraryState, fixture: &Fixture, file: &AgentFileStore) -> FilePreview {
+    let at = FileAt {
+        space: SPACE,
+        file: &file.file_id,
+    };
+    get_file_preview(state, &browser(fixture), "team", at, "1")
+        .await
+        .unwrap()
+}
+
+fn text_rendition(preview: &FilePreview) -> &FileRendition {
+    preview
+        .renditions
+        .iter()
+        .find(|rendition| rendition.kind == "text")
+        .unwrap()
+}
+
+async fn dispatch(store: &StoreFixture, state: &LibraryState) -> RunningJobs {
+    run_jobs(store, state, vec![Arc::new(PreviewDispatchJob)]).await
+}
+
+async fn purge(store: &StoreFixture) -> RunningJobs {
+    // Past the delay before an erasure's purge starts.
+    let clock = StepClock::at(SystemTime::now() + Duration::from_secs(10));
+    let log = store.fixture.state.events().clone();
+    let port = Arc::new(StoresRecorded::default());
+    run_purges(store, port, log, Arc::new(clock)).await
+}
+
+async fn changes(fixture: &Fixture) -> Vec<Event> {
+    let events = read_events(&fixture.database, Position::START, 1_000)
+        .await
+        .unwrap();
+    events.into_iter().filter(is_change).collect()
+}
+
+async fn wait_for_changes(fixture: &Fixture, count: usize) -> Vec<Event> {
+    wait_for_events(&fixture.database, count, is_change)
+        .await
+        .unwrap();
+    changes(fixture).await
+}
+
+fn is_change(event: &Event) -> bool {
+    event.kind == FILE_VERSION_PREVIEW_CHANGED.name
+}
+
+/// Leaves the file's text job as a crashed attempt would, which no API can.
+async fn lapse_text_claim(fixture: &Fixture, file: &AgentFileStore, attempts: i16) {
+    let lapsed = Utc::now().fixed_offset() - TimeDelta::hours(1);
+    let location = format!("lorebay/tenants/{TENANT_ID}/renditions/{}", Uuid::now_v7());
+    let written = fixture
+        .database
+        .execute(
+            &Query::update()
+                .table(Alias::new("render_job"))
+                .value(Alias::new("attempts"), attempts)
+                .value(Alias::new("attempt_id"), Uuid::now_v7())
+                .value(Alias::new("location"), location)
+                .value(Alias::new("claimed_until"), lapsed)
+                .and_where(
+                    Expr::col(Alias::new("version_id")).eq(Uuid::parse_str(&file.id).unwrap()),
+                )
+                .and_where(Expr::col(Alias::new("rendition_kind")).eq("text"))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(written.rows_affected(), 1);
 }

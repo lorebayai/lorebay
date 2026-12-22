@@ -382,6 +382,7 @@ async fn orphan_scan_keeps_saved_files() {
         let input = data(1000);
         let (file, _) = upload_with_unpublished_object(store, &task, &input).await;
         let (txt_file, text_loc) = upload_sealed_text(store, &task).await;
+        let released = previews::record_text(store, &txt_file).await;
         let orphan = Location::new(
             &Root::new("lorebay").unwrap(),
             &Scope {
@@ -423,6 +424,9 @@ async fn orphan_scan_keeps_saved_files() {
             input
         );
         assert_kept_text(store, &txt_file).await;
+        previews::read_text(store, &released, &txt_file)
+            .await
+            .unwrap();
         runner.stop().await;
     })
     .await;
@@ -586,6 +590,7 @@ async fn run_jobs(
 ) -> lorebay_jobs::RunningJobs {
     let mut parts = Parts::default();
     parts.insert(state.clone());
+    parts.insert(store.streams.clone());
     JobRunner::start(
         RunnerSettings {
             database: store.runtime.clone(),

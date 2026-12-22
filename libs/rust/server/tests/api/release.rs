@@ -1027,9 +1027,10 @@ async fn assert_preview_operation_listener(
             ),
         )
         .await;
-        if path.ends_with("/preview") && prefix == "/api" {
+        let read = path.ends_with("/preview") || path.ends_with("/preview/text");
+        if read && prefix == "/api" {
             assert_eq!(mounted_body(&response, 404)["code"], "not_found.generic");
-        } else if path.ends_with("/preview") && previews_released {
+        } else if read && previews_released {
             assert_eq!(
                 mounted_body(&response, 405)["code"],
                 "validation.method_not_allowed"
@@ -1039,13 +1040,11 @@ async fn assert_preview_operation_listener(
         }
     }
     if previews_released && prefix.is_empty() {
-        let response = mounted_request_at(
-            address,
-            authority,
-            ("GET", PREVIEW_OPERATIONS[2], Some(bearer), "", ""),
-        )
-        .await;
-        assert_eq!(mounted_body(&response, 403)["code"], "caller.browser_only");
+        for path in &PREVIEW_OPERATIONS[2..4] {
+            let request = ("GET", *path, Some(bearer), "", "");
+            let response = mounted_request_at(address, authority, request).await;
+            assert_eq!(mounted_body(&response, 403)["code"], "caller.browser_only");
+        }
     }
     assert_preview_grant_bearers(address, prefix, authority, bearer).await;
 }
@@ -1916,6 +1915,7 @@ fn assert_document_schemas(document: &Value) {
 
 const DOCUMENTED_ROUTES: &str = "get /v1/namespaces/{namespace}/changes web_api,live internal-only
 get /v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview web_api,previews internal-only
+get /v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/text web_api,previews internal-only
 get /v1/namespaces/{namespace}/feed web_api,feed|activity public
 get /v1/namespaces/{namespace}/spaces/{space}/changes web_api,live internal-only
 get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers web_api,presence internal-only
