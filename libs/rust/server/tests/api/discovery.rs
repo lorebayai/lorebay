@@ -1,5 +1,7 @@
 use lorebay_core::StorageOrigin;
-use std::sync::Arc;
+use std::mem::take;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -18,7 +20,8 @@ use lorebay_core::{
 use lorebay_server::{Capability, HostRoute, Listener, Server};
 use lorebay_types::{Secret, Surface, Unsupported};
 use sea_orm::prelude::DateTimeUtc;
-use sea_orm::{DatabaseExecutor, DatabaseTransaction};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -184,6 +187,48 @@ fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T>> {
 #[derive(Default)]
 pub(super) struct ShownLimits {
     pub(super) private_space_limit: Option<u64>,
+    pub(super) member_calls: Option<Arc<MemberCalls>>,
+}
+
+#[derive(Default)]
+pub(super) struct MemberCalls {
+    calls: Mutex<Vec<(&'static str, String)>>,
+    pub(super) deny: AtomicBool,
+    pub(super) stale_attempts: AtomicUsize,
+    pub(super) replacement: OnceLock<Uuid>,
+}
+
+impl MemberCalls {
+    pub(super) fn record(&self, source: &'static str, space: &str) {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((source, space.to_owned()));
+    }
+
+    pub(super) fn take(&self) -> Vec<(&'static str, String)> {
+        take(&mut *self.calls.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    async fn allow(&self, tx: &DatabaseTransaction, ask: &WriteAsk<'_>) -> Result<()> {
+        self.record("allow", ask.space_id.context("AddMember names its space")?);
+        if self
+            .stale_attempts
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            let replacement = *self.replacement.get().context("replacement space")?;
+            tx.execute(
+                &Query::update()
+                    .table(Alias::new("space_slug"))
+                    .value(Alias::new("space_id"), replacement)
+                    .and_where(Expr::col(Alias::new("slug")).eq("team"))
+                    .to_owned(),
+            )
+            .await?;
+        }
+        Ok(())
+    }
 }
 
 impl Entitlements for ShownLimits {
@@ -193,6 +238,11 @@ impl Entitlements for ShownLimits {
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
+            if ask.operation == WriteOperation::AddMember
+                && let Some(calls) = &self.member_calls
+            {
+                calls.allow(transaction, ask).await?;
+            }
             if let Some(limit) = self.private_space_limit
                 && ask.subject == Some(WriteSubject::SpaceVisibility(SpaceVisibility::Private))
             {
@@ -214,10 +264,14 @@ impl Entitlements for ShownLimits {
     fn capabilities(&self) -> EntitlementsCapabilities {
         EntitlementsCapabilities {
             limits_shown: true,
-            operations: if self.private_space_limit.is_some() {
-                &[WriteOperation::ChangeSpace]
-            } else {
-                &[]
+            operations: match (
+                self.private_space_limit.is_some(),
+                self.member_calls.is_some(),
+            ) {
+                (true, true) => &[WriteOperation::ChangeSpace, WriteOperation::AddMember],
+                (true, false) => &[WriteOperation::ChangeSpace],
+                (false, true) => &[WriteOperation::AddMember],
+                (false, false) => &[],
             },
         }
     }

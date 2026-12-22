@@ -23,7 +23,7 @@ mod read;
 mod used;
 
 pub(crate) use accept::{Acceptance, SetupLinkJoined as Joined, accept_setup_link};
-pub use accept::{SetupLinkAccepted, SetupLinkJoined};
+pub use accept::{SetupLinkAccepted, SetupLinkJoined, preview_add_person};
 pub(crate) use confirm::{CONFIRM_LINK_ROUTE, ConfirmLinkError, create_confirm_link};
 pub use confirm::{ConfirmLinkSend, confirm_link_email_in, confirm_link_send_in};
 pub use host::accept_setup_link_in_transaction;

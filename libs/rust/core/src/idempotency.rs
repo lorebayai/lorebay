@@ -2,9 +2,12 @@ use lorebay_http::{
     Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use crate::members::authorize_add_member_repeat;
 use crate::{
-    CallTarget, Caller, LibraryState, SpaceError, Write, WriteOperation, authorize_repeat,
+    CallTarget, Caller, LibraryState, SpaceError, SpaceMemberError, SpaceRole, Write,
+    WriteOperation, authorize_repeat,
 };
 
 /// The authorization target and optional claim for a write.
@@ -59,32 +62,71 @@ pub async fn write_once<T, E>(
 where
     E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
 {
-    let result = state
-        .run_write(async |context| {
-            let Some(keyed) = call.keyed else {
-                return Ok(write(context).await.map_err(Exit::Failed)?.0);
-            };
-            let run = match claim_write(context.transaction(), keyed)
-                .await
-                .map_err(E::from)
-                .map_err(Exit::Failed)?
-            {
-                Claim::Fresh(run) => run,
-                Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
-            };
-            let (value, outcome) = write(context).await.map_err(Exit::Failed)?;
-            run.record(context.transaction(), &outcome)
-                .await
-                .map_err(E::from)
-                .map_err(Exit::Failed)?;
-            Ok(value)
-        })
-        .await;
+    write_once_authorized(state, call.keyed, write, async || {
+        Ok(authorize_repeat(state, call.caller, call.operation, call.target).await?)
+    })
+    .await
+}
+
+/// Claims and records an addition, checking the same space and grant on replay.
+pub async fn write_add_member_once<T, E>(
+    state: &LibraryState,
+    call: WriteCall<'_>,
+    (pinned, role): (Option<Uuid>, Option<SpaceRole>),
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<(T, RecordedOutcome), E>,
+) -> Result<Written<T>, E>
+where
+    E: From<IdempotencyError> + From<SpaceMemberError> + From<anyhow::Error>,
+{
+    let target = match (call.target, pinned) {
+        (CallTarget::Space(reference), Some(pinned)) => Some((reference, pinned)),
+        _ if call.keyed.is_none() => None,
+        _ => return Err(anyhow::anyhow!("A keyed member addition must pin a space").into()),
+    };
+    write_once_authorized(state, call.keyed, write, async || {
+        if let Some(target) = target {
+            authorize_add_member_repeat(state, call.caller, target, role).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn write_once_authorized<T, E>(
+    state: &LibraryState,
+    keyed: Option<&KeyedWrite>,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<(T, RecordedOutcome), E>,
+    authorize: impl AsyncFnOnce() -> Result<(), E>,
+) -> Result<Written<T>, E>
+where
+    E: From<IdempotencyError> + From<anyhow::Error>,
+{
+    // Keep the transaction future off the stack of routes that await this helper.
+    let result = Box::pin(state.run_write(async |context| {
+        let Some(keyed) = keyed else {
+            return Ok(write(context).await.map_err(Exit::Failed)?.0);
+        };
+        let run = match claim_write(context.transaction(), keyed)
+            .await
+            .map_err(E::from)
+            .map_err(Exit::Failed)?
+        {
+            Claim::Fresh(run) => run,
+            Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
+        };
+        let (value, outcome) = write(context).await.map_err(Exit::Failed)?;
+        run.record(context.transaction(), &outcome)
+            .await
+            .map_err(E::from)
+            .map_err(Exit::Failed)?;
+        Ok(value)
+    }))
+    .await;
     match result {
         Ok(value) => Ok(Written::First(value)),
         Err(Exit::Failed(error)) => Err(error),
         Err(Exit::Repeated(outcome)) => {
-            authorize_repeat(state, call.caller, call.operation, call.target).await?;
+            authorize().await?;
             state
                 .journal_replayed_erasure(outcome.erasure_entry_id)
                 .await

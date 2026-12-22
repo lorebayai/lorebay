@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, NewOrg, create_org, create_org_in_write};
 use lorebay_core::{
-    AllowAll, Allowance, CREATOR_ACCOUNT_ID, ChangeConsumer, Entitlements,
+    AllowAll, Allowance, CREATOR_ACCOUNT_ID, Caller, ChangeConsumer, Entitlements,
     EntitlementsCapabilities, Event, FreedBytes, Limit, LimitSubject, NewSpace, PersonAddOffer,
     Position, Preview, StoreAsk, TENANT_CREATED, TENANT_KIND, TenantDetails, TenantKind, WriteAsk,
     WriteOperation, WriteSubject, person_by_id, person_matches_identity, read_space,
@@ -39,16 +39,38 @@ struct CreationHost {
     result: Result<(), &'static str>,
     asked: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<Event>>>,
+    setup_asks: Arc<Mutex<Vec<SetupAsk>>>,
 }
 
-pub(super) fn setup_link_rule(offer: PersonAddOffer) -> Arc<dyn Entitlements> {
-    Arc::new(CreationHost {
+pub(super) type SetupAsk = (bool, Option<Caller>);
+
+pub(super) fn setup_link_rule(
+    offer: PersonAddOffer,
+) -> (Arc<dyn Entitlements>, Arc<Mutex<Vec<SetupAsk>>>) {
+    let setup_asks = Arc::default();
+    let host = Arc::new(CreationHost {
         creator: offer.account,
         result: Ok(()),
         asked: Arc::default(),
         events: Arc::default(),
         setup_offer: Some(offer),
-    })
+        setup_asks: Arc::clone(&setup_asks),
+    });
+    (host, setup_asks)
+}
+
+impl CreationHost {
+    fn record_setup_ask(&self, ask: &WriteAsk<'_>, offer: PersonAddOffer, preview: bool) {
+        assert_eq!(
+            (ask.operation, ask.space_id),
+            (WriteOperation::AddPerson, None)
+        );
+        assert_eq!(ask.subject, Some(WriteSubject::AddPerson(offer)));
+        self.setup_asks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((preview, ask.caller.cloned()));
+    }
 }
 
 impl Entitlements for CreationHost {
@@ -59,13 +81,13 @@ impl Entitlements for CreationHost {
     ) -> BoxFuture<'a, Result<Allowance>> {
         if let Some(offer) = self.setup_offer {
             return Box::pin(async move {
-                assert_eq!(ask.operation, WriteOperation::AddPerson);
-                assert_eq!(ask.subject, Some(WriteSubject::AddPerson(offer)));
+                self.record_setup_ask(ask, offer, false);
                 let caller = ask.caller.context("joiner")?;
                 assert!(
                     person_by_id(transaction, &caller.tenant_id, caller.person_id())
                         .await?
-                        .is_none()
+                        .is_none_or(|person| person.removed_at.is_some()),
+                    "the host authorizes the addition before Core opens membership"
                 );
                 Ok(Allowance::Allowed)
             });
@@ -115,6 +137,9 @@ impl Entitlements for CreationHost {
         db: &'a DatabaseExecutor<'a>,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Preview>> {
+        if let Some(offer) = self.setup_offer {
+            self.record_setup_ask(ask, offer, true);
+        }
         AllowAll.preview(db, ask)
     }
 
@@ -320,6 +345,7 @@ async fn setup(
         result,
         asked: Arc::default(),
         events: Arc::default(),
+        setup_asks: Arc::default(),
     });
     create_host_rows(&harness.state).await?;
     Arc::get_mut(&mut harness.parts)

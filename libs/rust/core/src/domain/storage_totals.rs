@@ -125,7 +125,7 @@ fn storage_query(ids: ScopeIds, backend: DbBackend) -> SelectStatement {
         query.column((held.clone(), Alias::new(field)));
     }
     let mut with = WithClause::new();
-    with.cte(storage_cte(SCOPE, live_scope(ids)))
+    with.cte(storage_cte(SCOPE, live_scope(ids.tenant, ids.space)))
         .cte(storage_cte(HELD, held_versions(ids, backend)));
     if ids.space.is_some() {
         query.from(scope);
@@ -151,16 +151,16 @@ fn storage_cte(name: &str, query: SelectStatement) -> CommonTableExpression {
         .to_owned()
 }
 
-fn live_scope(ids: ScopeIds) -> SelectStatement {
+pub(super) fn live_scope(tenant: Uuid, space: Option<Uuid>) -> SelectStatement {
     let tenant_id = Expr::col((tenant::Entity, tenant::Column::Id));
     let mut query = Query::select();
     query
         .expr_as(tenant_id.clone(), tenant::Column::Id)
         .from(tenant::Entity)
-        .and_where(tenant_id.clone().eq(ids.tenant))
+        .and_where(tenant_id.clone().eq(tenant))
         .and_where(Expr::col((tenant::Entity, tenant::Column::DeletedAt)).is_null())
         .and_where(scope_has_tombstone(ScopeKind::Tenant, tenant_id.clone()).not());
-    if let Some(space_id) = ids.space {
+    if let Some(space_id) = space {
         query
             .join(
                 JoinType::InnerJoin,
@@ -173,7 +173,7 @@ fn live_scope(ids: ScopeIds) -> SelectStatement {
     query.to_owned()
 }
 
-fn live_space() -> Expr {
+pub(super) fn live_space() -> Expr {
     scope_has_tombstone(
         ScopeKind::Space,
         Expr::col((space::Entity, space::Column::Id)),

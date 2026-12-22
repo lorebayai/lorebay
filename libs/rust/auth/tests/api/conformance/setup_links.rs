@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
@@ -7,11 +7,11 @@ use lorebay_auth::{
     ClaimsConfig, NewSetupLink, OrgRole, SetupLinkAcceptance, SetupLinkError, SetupLinkJoined,
     SetupLinkUsed, SetupLinkUsedCallback, accept_setup_link_in_transaction, create_setup_link,
     create_setup_link_in_transaction, delete_account, keyed_hash, normalized_address, org_role_in,
-    read_setup_link_in,
+    preview_add_person, read_setup_link_in,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, Caller, CallerPolicy, ChangeConsumer, Event,
-    PersonAddOffer, PersonAddVia, WriteOperation,
+    PersonAddOffer, PersonAddVia, Preview, TenantKind, WriteOperation, remove_person,
 };
 use lorebay_database::begin_read;
 use lorebay_types::Secret;
@@ -235,7 +235,7 @@ async fn setup_link_accept_in_host_write_commits_person_and_host_effects_togethe
             consumer_refuse: AtomicBool::new(false),
         });
         check_offer_view(&driver, org, account, link.id).await?;
-        let rules = setup_link_rule(host.offer);
+        let (rules, _) = setup_link_rule(host.offer);
         let state = driver.host_state(host.clone(), rules)?;
         for consumer_refuse in [true, false] {
             host.consumer_refuse
@@ -269,6 +269,99 @@ async fn setup_link_accept_in_host_write_commits_person_and_host_effects_togethe
         driver.finish().await
     })
     .await
+}
+
+#[tokio::test]
+async fn add_person_names_setup_link_in_write_ask() -> Result<()> {
+    with_database(async |db| {
+        let (driver, _, org, account) = fixture(db).await?;
+        let state = driver.state();
+        let first = check_setup_asks(&driver, org, account, None, false).await?;
+        state
+            .library
+            .run_write(async |write| remove_person(write, &org.to_string(), &first).await)
+            .await?;
+        check_setup_asks(&driver, org, account, Some(&first), false).await?;
+        check_setup_asks(&driver, org, account, Some(&first), true).await?;
+        driver.finish().await
+    })
+    .await
+}
+
+async fn check_setup_asks(
+    driver: &IdentityDriver,
+    org: Uuid,
+    account: Uuid,
+    previous: Option<&str>,
+    active: bool,
+) -> Result<String> {
+    let role = if previous.is_some() {
+        OrgRole::Admin
+    } else {
+        OrgRole::Member
+    };
+    let link = create_setup_link(driver.state(), offer(org, role)).await?;
+    let host = Arc::new(Host {
+        offer: PersonAddOffer {
+            account,
+            role,
+            via: PersonAddVia::SetupLink {
+                id: link.id,
+                revision: link.revision,
+            },
+        },
+        consumer_refuse: AtomicBool::new(false),
+    });
+    let (rules, asks) = setup_link_rule(host.offer);
+    let state = driver.host_state(host.clone(), rules)?;
+    let accepted = request(org, account, link.id, link.revision);
+    check_setup_preview(&state, &accepted).await?;
+    let tx = state.database.begin_write().await?;
+    let result = accept_setup_link_in_transaction(&state, &tx, accepted).await?;
+    let person = match (active, result.value.joined) {
+        (false, SetupLinkJoined::Added(person)) | (true, SetupLinkJoined::AlreadyIn(person)) => {
+            person
+        }
+        _ => anyhow::bail!("preview must leave the offered link usable"),
+    };
+    state
+        .library
+        .finish_write(tx, &result.records, result.rate_limit_reservation)
+        .await?;
+    let asks = asks.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(
+        asks.iter().map(|(preview, _)| *preview).collect::<Vec<_>>(),
+        if active { &[][..] } else { &[true, false] }
+    );
+    for (_, caller) in asks.iter() {
+        let caller = caller.as_ref().context("setup offer's caller")?;
+        assert_eq!(caller.tenant_kind, TenantKind::Org);
+        assert_eq!(caller.tenant_id, org.to_string());
+        assert_eq!(caller.channel, Some(ActorChannel::Web));
+        if let Some(id) = previous {
+            assert_eq!(caller.person_id(), id, "returning people keep their ID");
+        }
+    }
+    Ok(person.id)
+}
+
+async fn check_setup_preview(
+    state: &lorebay_auth::AuthState,
+    request: &SetupLinkAcceptance,
+) -> Result<()> {
+    let read = begin_read(state.database.connection()).await?;
+    let mut invalid = request.clone();
+    invalid.code = Some(Secret::from("invalid-code".to_owned()));
+    assert!(matches!(
+        preview_add_person(state, &read, &invalid).await,
+        Err(SetupLinkError::NotFound)
+    ));
+    assert_eq!(
+        preview_add_person(state, &read, request).await?,
+        Preview::default()
+    );
+    read.commit().await?;
+    Ok(())
 }
 
 #[tokio::test]

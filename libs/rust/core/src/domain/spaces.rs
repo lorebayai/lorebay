@@ -3,6 +3,7 @@ use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -27,17 +28,18 @@ use super::space_slug::{
     SETTINGS_SLUG, checked_slug, claim_space_slug, rename_space_slug, slug_from_name,
 };
 use super::space_state::{SpaceEntry, open_space, open_space_for_visibility_change};
+use super::storage_totals::{live_scope, live_space};
 use super::tenant_input::TENANT_SLUG_MAX_BYTES;
 use super::tenants::{TenantError, tenants_by_id};
 use super::time::now_millis;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use crate::entity::{member, space, space_person};
+use crate::entity::{member, space, space_person, space_tenant};
 use crate::members::{PersonMemberRoles, person_join_target};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
     AgentFileRepository, KnowledgeRepository, MemberRepository, PersonRepository, SpaceRepository,
-    SpaceSlugRepository, TaskRepository, TenantRepository,
+    SpaceSlugRepository, TaskRepository,
 };
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
@@ -204,6 +206,48 @@ pub async fn count_private_spaces<C: ConnectionTrait>(
         .build()
         .count_private(tenant_id)
         .await
+}
+
+/// Counts active spaces, including held spaces, on the supplied connection.
+/// Archived spaces still count toward the separate Private space count.
+/// A missing, deleted, or erased tenant returns `SpaceAccessError::NotFound`.
+pub async fn active_space_count_in<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+) -> Result<u64, SpaceAccessError> {
+    let tenant = stored_id(tenant).ok_or(SpaceAccessError::NotFound)?;
+    let spaces = Expr::col((space::Entity, space::Column::Id));
+    let query = live_scope(tenant, None)
+        .expr_as(Func::count(spaces), Alias::new("active_count"))
+        .left_join(
+            space::Entity,
+            Expr::col((space::Entity, space::Column::TenantId))
+                .equals((space_tenant::Entity, space_tenant::Column::Id))
+                .and(Expr::col((space::Entity, space::Column::State)).eq("active"))
+                .and(live_space()),
+        )
+        .group_by_col((space_tenant::Entity, space_tenant::Column::Id))
+        .to_owned();
+    let count = connection
+        .query_one(&query)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?
+        .try_get::<i64>("", "active_count")?;
+    Ok(u64::try_from(count).map_err(anyhow::Error::from)?)
+}
+
+pub(crate) async fn live_archived_space(
+    connection: &impl ConnectionTrait,
+    tenant: &str,
+    space: Option<&str>,
+) -> Result<bool, DbErr> {
+    let Some((tenant, id)) = stored_id(tenant).zip(space.and_then(stored_id)) else {
+        return Ok(false);
+    };
+    let query = live_scope(tenant, Some(id))
+        .and_where(Expr::col((space::Entity, space::Column::State)).eq("archived"))
+        .to_owned();
+    Ok(connection.query_one(&query).await?.is_some())
 }
 
 #[derive(Clone, Debug)]
@@ -600,13 +644,9 @@ pub(crate) async fn begin_space_creation(
 ) -> Result<NewSpace, SpaceError> {
     input.visibility = input.resolved_visibility(caller.tenant_kind)?;
     write
-        .begin_operation_on(
-            caller,
-            WriteOperation::CreateSpace,
-            CallTarget::None,
-            input.visibility.map(WriteSubject::SpaceVisibility),
-        )
+        .begin_operation(caller, WriteOperation::CreateSpace, CallTarget::None)
         .await??;
+    write.allow_space_creation(caller, input.visibility).await?;
     Ok(input)
 }
 
@@ -635,14 +675,6 @@ pub(crate) async fn create_begun_space(
     caller: &Caller,
     input: NewSpace,
 ) -> Result<(AuthorizedSpace, space_person::Model, SpaceReference), SpaceError> {
-    write.check_tenant(&caller.tenant_id)?;
-    TenantRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_for_person_change(&caller.tenant_id)
-        .await?
-        .ok_or(TenantError::NotFound)?;
-    super::tenants::refuse_erased_tenant(write.transaction(), &caller.tenant_id).await?;
     let caller_person = PersonRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1541,7 +1573,7 @@ pub async fn create_space_for_agent_in(
     input.visibility = input.resolved_visibility(caller.tenant_kind)?;
     write
         .begin_space_for_agent(caller, input.visibility)
-        .await??;
+        .await?;
     let (authorized, caller_person, _) = create_begun_space(write, caller, input).await?;
     super::agent_members::admit_created_agent(write, caller, authorized.space.clone())
         .await

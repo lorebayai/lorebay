@@ -7,23 +7,27 @@ use futures_util::future::{BoxFuture, ready};
 use lorebay_problem::ProblemMembers;
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DeriveIden, EntityTrait,
-    FromQueryResult, PaginatorTrait, QueryFilter,
+    ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DeriveIden, FromQueryResult,
 };
 use serde::Deserialize;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::stored::require_stored_id;
-use crate::entity::space;
-use crate::repository::TenantRepository;
-use crate::{Caller, OrgRole, RoleChange, SpaceRole, WriteOperation};
+use crate::domain::live_archived_space;
+use crate::{
+    Caller, OrgRole, RoleChange, SpaceAccessError, SpaceRole, TenantError, WriteOperation,
+    active_space_count_in, require_live_tenant,
+};
 
-/// Allows or refuses each write in its transaction after the caller policy and before Core's first lock.
-/// `ChangeSpace` and `RestoreSpace` ask after access and state checks, `MarkSeen` under its caller, space and member locks.
+/// Allows or refuses each write in its transaction after the caller policy.
+/// `CreateSpace` and `RestoreSpace` ask under the live tenant's lock.
+/// `ChangeSpace` and `AddMember` ask after access and state checks.
+/// `AddMember` asks for a new or returning member before Core locks the person or roster.
+/// `MarkSeen` asks under its caller, space and member locks.
 pub trait Entitlements: Send + Sync {
-    /// Asked only for the operations `capabilities` lists. A rule that counts takes the locks its count needs.
+    /// Asked only for the operations `capabilities` lists. The callback can count active spaces
+    /// on the supplied transaction during `CreateSpace` and `RestoreSpace`.
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -208,7 +212,8 @@ pub enum TenantKind {
     Personal,
 }
 
-/// The OSS default: rules on and previews `CreateSpace` by `server_setting`'s `space_creators` and `max_spaces`, allows every store, reports no limits, and keeps an org's audit log by `AuditLog`.
+/// The OSS default checks `max_spaces` on create and restore, and `space_creators` on create.
+/// It allows every store, reports no limits, and keeps an org's audit log by `AuditLog`.
 pub struct Unlimited {
     audit: AuditLog,
 }
@@ -232,7 +237,7 @@ pub enum WriteSubject<'a> {
     /// The creating account for `CreateTenant`, or the subject of an account write.
     Account(Uuid),
     AddPerson(PersonAddOffer),
-    /// The person `RemovePerson` removes, by their person ID.
+    /// The person `AddMember` adds to the space or `RemovePerson` removes from the tenant.
     Person(&'a str),
     /// The person `ChangePerson` changes and its proposed role delta, before any mutation.
     PersonChange {
@@ -290,7 +295,7 @@ impl Entitlements for Unlimited {
             return ready(Ok(Allowance::Allowed)).boxed();
         }
         Box::pin(async move {
-            let refusal = space_refusal(transaction, space_caller(ask)?, TenantLock::Take).await?;
+            let refusal = space_refusal(transaction, ask).await?;
             Ok(refusal.map_or(Allowance::Allowed, Allowance::Refused))
         })
     }
@@ -309,7 +314,7 @@ impl Entitlements for Unlimited {
     fn capabilities(&self) -> EntitlementsCapabilities {
         EntitlementsCapabilities {
             limits_shown: false,
-            operations: &[WriteOperation::CreateSpace],
+            operations: &[WriteOperation::CreateSpace, WriteOperation::RestoreSpace],
         }
     }
 
@@ -330,7 +335,13 @@ impl Entitlements for Unlimited {
             return ready(Ok(Preview::default())).boxed();
         }
         Box::pin(async move {
-            let refusal = space_refusal(connection, space_caller(ask)?, TenantLock::Skip).await?;
+            if ask.operation == WriteOperation::RestoreSpace
+                && !live_archived_space(connection, &space_caller(ask)?.tenant_id, ask.space_id)
+                    .await?
+            {
+                return Ok(Preview::default());
+            }
+            let refusal = space_refusal(connection, ask).await?;
             Ok(Preview {
                 lines: Vec::new(),
                 refusal,
@@ -398,12 +409,6 @@ enum SpaceCreators {
     People { person_ids: Vec<String> },
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum TenantLock {
-    Skip,
-    Take,
-}
-
 impl SpaceSettings {
     fn creators(&self) -> Result<SpaceCreators> {
         Ok(serde_json::from_value(self.space_creators.clone())?)
@@ -417,7 +422,7 @@ impl SpaceSettings {
 )]
 fn creates_space(operation: WriteOperation) -> bool {
     match operation {
-        WriteOperation::CreateSpace => true,
+        WriteOperation::CreateSpace | WriteOperation::RestoreSpace => true,
         WriteOperation::AnswerRequest
         | WriteOperation::ApproveRequest
         | WriteOperation::AskApproval
@@ -438,7 +443,6 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RemoveAgent
         | WriteOperation::ArchiveSpace
         | WriteOperation::ChangeSpaceHold
-        | WriteOperation::RestoreSpace
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge
         | WriteOperation::WithdrawPersonRequest
@@ -532,24 +536,26 @@ fn creates_space(operation: WriteOperation) -> bool {
 
 fn space_caller<'a>(ask: &WriteAsk<'a>) -> Result<&'a Caller> {
     ask.caller
-        .context("creating a space is a tenant write, which has a caller")
+        .context("a space increase is a tenant write, which has a caller")
 }
 
 async fn space_refusal<C: ConnectionTrait>(
     connection: &C,
-    caller: &Caller,
-    lock: TenantLock,
+    ask: &WriteAsk<'_>,
 ) -> Result<Option<Refusal>> {
+    let caller = space_caller(ask)?;
     if caller.tenant_kind == TenantKind::Personal {
         return Ok(None);
     }
-    // A missing or deleted tenant is Core's not found, which must not name the server's rules.
-    let tenants = TenantRepository::builder().connection(connection).build();
-    if tenants.by_id(&caller.tenant_id).await?.is_none() {
-        return Ok(None);
+    // A preview can race with tenant deletion.
+    match require_live_tenant(connection, &caller.tenant_id).await {
+        Ok(()) => (),
+        Err(TenantError::NotFound) => return Ok(None),
+        Err(error) => return Err(error.into()),
     }
     let settings = space_settings(connection).await?;
-    if let SpaceCreators::People { person_ids } = settings.creators()?
+    if ask.operation == WriteOperation::CreateSpace
+        && let SpaceCreators::People { person_ids } = settings.creators()?
         && !person_ids.iter().any(|id| id == caller.person_id())
     {
         return Ok(Some(Refusal {
@@ -563,19 +569,11 @@ async fn space_refusal<C: ConnectionTrait>(
     let Some(max) = settings.max_spaces else {
         return Ok(None);
     };
-    // A write holds the tenant row so two creates can't both pass at the limit; a preview locks nothing.
-    if lock == TenantLock::Take
-        && tenants
-            .lock_for_person_change(&caller.tenant_id)
-            .await?
-            .is_none()
-    {
-        return Ok(None);
-    }
-    let count = space::Entity::find()
-        .filter(space::Column::TenantId.eq(require_stored_id(&caller.tenant_id)?))
-        .count(connection)
-        .await?;
+    let count = match active_space_count_in(connection, &caller.tenant_id).await {
+        Ok(count) => count,
+        Err(SpaceAccessError::NotFound) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
     if count < u64::try_from(max)? {
         return Ok(None);
     }

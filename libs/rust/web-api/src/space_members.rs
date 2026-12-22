@@ -6,9 +6,10 @@ use lorebay_core::{
     AgentMemberTarget, Caller, LibraryState, RemovalConfirmation, SpaceMember, SpaceMemberAgent,
     SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters, SpaceMemberFormer,
     SpaceMemberGroup, SpaceMemberKind, SpaceRole, SpaceVisibility, TaskKeyword,
-    add_space_member_in, change_agent_member_role_in, change_space_member_role_in,
-    check_space_member_add_role, list_space_members, read_space_agent_member, read_space_member,
-    remove_space_member_in, resolve_space_agent_member, resolve_tenant_person_id,
+    add_space_member_at_in, add_space_member_in, change_agent_member_role_in,
+    change_space_member_role_in, list_space_members, read_space_agent_member, read_space_member,
+    remove_space_member_in, resolve_add_member_space, resolve_space_agent_member,
+    resolve_tenant_person_id, retry_stale_plan, write_add_member_once,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
@@ -23,7 +24,7 @@ use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
-use crate::idempotency::{keyed_write, resolve_write_space, resolve_write_space_with_role};
+use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
@@ -345,7 +346,7 @@ fn former_response(former: SpaceMemberFormer) -> Result<SpaceMemberFormerRespons
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "member.not_in_tenant; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "member.not_in_tenant; space.archived; space.held; tenant.personal_namespace", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -363,37 +364,41 @@ pub(crate) async fn add<S: WebApiState>(
     ApiJson(request): ApiJson<AddMemberRequest>,
 ) -> Result<(StatusCode, Json<WriteResult<SpaceMemberResponse>>), ApiProblem> {
     let role = request.role.as_deref().map(parse_role).transpose()?;
-    let operation = WriteOperation::AddMember;
-    let space = if key.is_some() {
-        let space =
-            resolve_write_space_with_role(state.library(), &caller, &path.space, operation).await?;
-        if let Some(role) = role {
-            check_space_member_add_role(space.role, role)?;
-        }
-        space.id
+    retry_stale_plan(
+        || add_attempt(state.library(), &caller, (&path.space, key), &request, role),
+        ApiProblem::is_stale_plan,
+    )
+    .await
+}
+
+async fn add_attempt(
+    library: &LibraryState,
+    caller: &Caller,
+    (reference, key): (&str, Option<IdempotencyKey>),
+    request: &AddMemberRequest,
+    role: Option<SpaceRole>,
+) -> Result<(StatusCode, Json<WriteResult<SpaceMemberResponse>>), ApiProblem> {
+    let pinned = if key.is_some() {
+        Some(resolve_add_member_space(library, caller, reference, role).await?)
     } else {
-        path.space.clone()
+        None
     };
-    let call = (
-        "POST",
-        MEMBERS_ROUTE,
-        if key.is_some() {
-            vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?]
-        } else {
-            Vec::new()
-        },
-    );
-    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let route = ("POST", MEMBERS_ROUTE, pinned.into_iter().collect());
+    let keyed = keyed_write(caller, key, route, Some(request))?;
     let call = WriteCall {
-        caller: &caller,
+        caller,
         keyed: keyed.as_ref(),
-        operation,
-        target: CallTarget::Space(&space),
+        operation: WriteOperation::AddMember,
+        target: CallTarget::Space(reference),
     };
-    let written = write_once(state.library(), call, async |write| {
-        let (addition, person_id) =
-            add_space_member_in(write, &caller, &space, (&request.person, None), role).await?;
-        let status: u16 = if addition.added { 201 } else { 200 };
+    let written = write_add_member_once(library, call, (pinned, role), async |write| {
+        let (addition, person_id) = if let Some(id) = pinned {
+            add_space_member_at_in(write, caller, (reference, id), &request.person, role).await?
+        } else {
+            add_space_member_in(write, caller, reference, (&request.person, None), role).await?
+        };
+        let status = if addition.added { 201 } else { 200 };
+        let space = pinned.map(|id| id.to_string()).unwrap_or_default();
         Ok::<_, ApiProblem>((addition, member_outcome(key, status, &space, person_id)?))
     })
     .await?;
@@ -406,7 +411,7 @@ pub(crate) async fn add<S: WebApiState>(
             },
             addition.member,
         ),
-        Written::Repeated(outcome) => repeat_member(state.library(), &caller, &outcome).await?,
+        Written::Repeated(outcome) => repeat_member(library, caller, &outcome).await?,
     };
     Ok((status, Json(WriteResult::done(member.into()))))
 }
