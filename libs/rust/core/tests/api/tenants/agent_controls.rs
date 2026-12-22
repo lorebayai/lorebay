@@ -4,18 +4,18 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use lorebay_core::{
     AgentDeparture, AgentIdentity, AskQuestion, CallTarget, Caller, CancelTaskInput, CreatedTask,
-    NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent, PersonRequestSource,
-    PersonRequestStatus, PersonRequestTarget, SpaceChanges, SpaceRole, TargetKind, TaskCancelCode,
-    TaskCancelReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
-    TenantKind, WriteOperation, add_person, add_space_member, ask_question, authorize_repeat,
-    cancel_task, change_person, change_space, change_space_member_role, claim_task,
-    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, finish_task,
-    list_space_members, plan_task, read_agent_admissions, read_person_request,
-    read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_in_namespace, remove_agent, remove_space_member, submit_person_request,
-    withdraw_person_request,
+    LibraryState, NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, SpaceChanges, SpaceRole,
+    TargetKind, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput, TaskResultDraft,
+    TaskResultInput, TaskState, TenantKind, WriteOperation, add_person, add_space_member,
+    ask_question, authorize_repeat, cancel_task, change_person, change_space,
+    change_space_member_role, claim_task, create_knowledge_entry, create_space_as_owner,
+    create_task, decide_agent_join, finish_task, list_space_members, plan_task,
+    read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
+    read_person_request_by_id, read_person_request_in_namespace, read_space, remove_agent,
+    remove_space_member, submit_person_request, withdraw_person_request,
 };
-use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query};
+use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Order, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
@@ -25,8 +25,8 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::helpers::{
-    Fixture, Gates, Pause, Records, RefuseRead, SPACE, TIMEOUT, admit_agent, next_pid, page,
-    target, title, wait_for_events,
+    Fixture, Gates, Pause, Records, RefuseRead, SPACE, TIMEOUT, admit_agent, next_pid, org_member,
+    page, target, title, wait_for_events,
 };
 
 pub(super) async fn check(fixture: &Fixture) -> Result<()> {
@@ -1707,6 +1707,123 @@ async fn assert_departure_read_policies(fixture: &Fixture, effects: &AgentDepart
     }
 
     Ok(())
+}
+
+#[tokio::test]
+async fn join_and_lead_answer_both_finish() {
+    super::with_postgres(async |fixture| join_with_lead_answer(fixture).await.unwrap()).await;
+}
+
+async fn join_with_lead_answer(fixture: &Fixture) -> Result<()> {
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let space = create_space_as_owner(
+        state,
+        owner,
+        NewSpace::new("Reviewed joins".into(), None)?
+            .agent_joining(true, SpaceRole::Contributor)?,
+    )
+    .await?;
+    fixture.join_agent(&fixture.agent, &space.id).await;
+    let request = read_agent_admissions(state, owner, fixture.agent.agent()?)
+        .await?
+        .remove(0)
+        .request
+        .context("pending join request")?;
+    let lead = owner.clone();
+    let joiner = join_with_space_write(fixture, &space.id, |state| async move {
+        let decided = decide_agent_join(&state, &lead, &request, true).await?;
+        assert_eq!(decided.state, "active");
+        Ok(())
+    })
+    .await?;
+    let admission = read_agent_admissions(state, owner, joiner.agent()?)
+        .await?
+        .remove(0);
+    assert_eq!(admission.state, "pending");
+    Ok(())
+}
+
+#[tokio::test]
+async fn join_and_agent_removal_both_finish() {
+    super::with_postgres(async |fixture| join_with_agent_removal(fixture).await.unwrap()).await;
+}
+
+async fn join_with_agent_removal(fixture: &Fixture) -> Result<()> {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let space = read_space(state, owner, SPACE).await?;
+    let research = fixture.agent.agent()?;
+    let target = research.to_owned();
+    let removing = owner.clone();
+    let joiner = join_with_space_write(fixture, &space.id, |state| async move {
+        let removal = remove_agent(&state, &removing, SPACE, &target, true).await?;
+        assert_eq!(removal.outcome, "done");
+        Ok(())
+    })
+    .await?;
+    let removed = read_agent_admissions(state, owner, research)
+        .await?
+        .remove(0);
+    assert_eq!(removed.state, "removed");
+    let admission = read_agent_admissions(state, owner, joiner.agent()?)
+        .await?
+        .remove(0);
+    assert_eq!(admission.state, "active");
+    Ok(())
+}
+
+async fn join_with_space_write<F>(
+    fixture: &Fixture,
+    space: &str,
+    write: impl FnOnce(LibraryState) -> F,
+) -> Result<Caller>
+where
+    F: Future<Output = Result<()>> + Send + 'static,
+{
+    let (bob, _) = org_member(
+        &fixture.state,
+        &Default::default(),
+        &fixture.person,
+        "bob",
+        &[space],
+    )
+    .await;
+    let joiner = Caller {
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Second joiner".into(),
+        }),
+        ..bob
+    };
+    let blocker = fixture.database.begin().await?;
+    let first_member = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("member"))
+        .and_where(Expr::col(Alias::new("space_id")).eq(Uuid::parse_str(space)?))
+        .order_by(Alias::new("id"), Order::Asc)
+        .limit(1)
+        .lock_exclusive()
+        .to_owned();
+    assert!(blocker.query_one(&first_member).await?.is_some());
+
+    let (state, mut pid) = fixture.state_reporting_pid();
+    let caller = joiner.clone();
+    let space = space.to_owned();
+    let joining = tokio::spawn(async move {
+        state
+            .run_write(async |write| admit_agent(write, &caller, &space).await)
+            .await
+    });
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    let (state, mut pid) = fixture.state_reporting_pid();
+    let competing = tokio::spawn(write(state));
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    blocker.rollback().await?;
+
+    let (joined, competed) = timeout(TIMEOUT, async { tokio::join!(joining, competing) }).await?;
+    joined?.context("agent join")?;
+    competed?.context("competing space write")?;
+    Ok(joiner)
 }
 
 #[tokio::test]
