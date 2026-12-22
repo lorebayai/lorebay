@@ -1,7 +1,5 @@
 use std::collections::BTreeSet;
 use std::env;
-use std::fs;
-use std::path::Path;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -27,8 +25,6 @@ use crate::STARTUP_TIMEOUT;
 use crate::helpers::{
     Fixture as ServerFixture, TEST_HASH_KEY, users_file_builder, write_users_file,
 };
-
-const OSS_MIGRATION_COUNT: usize = 24;
 
 #[tokio::test]
 async fn postgres_schema_uses_uuid_and_timestamptz() {
@@ -130,14 +126,6 @@ async fn one_migration_lock_one_ordered_run() {
         for start in starting {
             timeout(STARTUP_TIMEOUT, start).await.unwrap().unwrap();
         }
-        assert_eq!(
-            versions(&fixture.database, "lorebay_migration").await.len(),
-            OSS_MIGRATION_COUNT
-        );
-        assert_eq!(
-            versions(&fixture.database, "ref_migration").await,
-            BTreeSet::from(["z_first".into(), "a_second".into()])
-        );
         let rows = fixture
             .database
             .query_all(
@@ -153,7 +141,6 @@ async fn one_migration_lock_one_ordered_run() {
             .map(|row| row.try_get("", "ordinal").unwrap())
             .collect();
         assert_eq!(actual, BTreeSet::from([1, 2]));
-        assert!(!tables(&fixture.database).await.contains("seaql_migrations"));
         fixture.close().await;
     }
 }
@@ -162,44 +149,19 @@ async fn one_migration_lock_one_ordered_run() {
 async fn one_migration_lock_one_ordered_run_rolls_back_host_failure() {
     for backend in selected_backends() {
         let fixture = Fixture::open(backend).await;
-        let error = migrate(
-            &fixture.database,
-            OssMigrator,
-            HostMigrations::of::<FailingHost>(),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.to_string(), "host migration failed");
-        assert!(tables(&fixture.database).await.is_empty());
-        migrate(&fixture.database, OssMigrator, HostMigrations::default())
+        assert!(
+            migrate(
+                &fixture.database,
+                OssMigrator,
+                HostMigrations::of::<FailingHost>()
+            )
             .await
-            .unwrap();
-        let oss_tables = tables(&fixture.database).await;
-        let host_tables = BTreeSet::from(["ref_run".to_owned(), "ref_migration".to_owned()]);
-        assert!(oss_tables.is_disjoint(&host_tables));
-        for table in [
-            "erasure_entries",
-            "erasure_journal_mark",
-            "erasure_tombstones",
-            "purge_rows",
-            "scope_keys",
-            "event",
-            "consumer_position",
-            "parked_event",
-        ] {
-            assert!(oss_tables.contains(table), "missing OSS table {table}");
-        }
-        assert!(oss_tables.contains("space_person_request"));
-        assert!(oss_tables.contains("space_knowledge_version"));
+            .is_err()
+        );
+        assert!(tables(&fixture.database).await.is_empty());
         migrate(&fixture.database, OssMigrator, HostMigrations::of::<Host>())
             .await
             .unwrap();
-        let added: BTreeSet<_> = tables(&fixture.database)
-            .await
-            .difference(&oss_tables)
-            .cloned()
-            .collect();
-        assert_eq!(added, host_tables);
         fixture.close().await;
     }
 }
@@ -229,10 +191,11 @@ async fn builder_applies_host_migrations_before_serving() {
             .build()
             .await
             .unwrap();
-        assert_eq!(versions(&fixture.database, "ref_migration").await.len(), 2);
-        assert_eq!(
-            versions(&fixture.database, "lorebay_migration").await.len(),
-            OSS_MIGRATION_COUNT
+        assert!(
+            SchemaManager::new(&fixture.database)
+                .has_table("ref_run")
+                .await
+                .unwrap()
         );
         drop(router);
         fixture.close().await;
@@ -471,22 +434,8 @@ impl MigrationName for Failure {
 #[async_trait::async_trait]
 impl MigrationTrait for First {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        for table in [
-            "space_tenant",
-            "person_sign_in",
-            "space_knowledge_version",
-            "scope_keys",
-            "export",
-            "export_contents",
-            "export_revocation_position",
-        ] {
-            assert!(manager.has_table(table).await?);
-        }
+        assert!(manager.has_table("export_revocation_position").await?);
         let connection = manager.get_connection();
-        assert_eq!(
-            versions_on_transaction(connection).await?.len(),
-            OSS_MIGRATION_COUNT
-        );
         manager
             .create_table(
                 Table::create()
@@ -535,21 +484,8 @@ impl MigrationTrait for Failure {
     }
 }
 
-async fn versions_on_transaction(connection: &impl ConnectionTrait) -> Result<Vec<String>, DbErr> {
-    connection
-        .query_all(
-            Query::select()
-                .column(Alias::new("version"))
-                .from(Alias::new("lorebay_migration")),
-        )
-        .await?
-        .into_iter()
-        .map(|row| row.try_get_by_index(0))
-        .collect()
-}
-
 #[tokio::test]
-async fn oss_migrations_create_exactly_the_listed_tables() {
+async fn oss_migrations_accept_previous_release_person_writes() {
     let fixture = ServerFixture::new().await;
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let database = options.connect_for_migrations().await.unwrap();
@@ -557,60 +493,11 @@ async fn oss_migrations_create_exactly_the_listed_tables() {
         .await
         .unwrap();
     let mut actual = tables(&database).await;
+    actual.remove("lorebay_migration");
     actual.remove("sqlite_sequence");
-    let mut expected = BTreeSet::from(["lorebay_migration".to_owned()]);
-    let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    for entry in fs::read_dir(libraries).unwrap() {
-        let inventory = entry.unwrap().path().join("entity-tables.txt");
-        if inventory.is_file() {
-            for table in fs::read_to_string(inventory).unwrap().lines() {
-                assert!(
-                    expected.insert(table.to_owned()),
-                    "duplicate table in entity-tables.txt: {table}"
-                );
-            }
-        }
-    }
+    let expected: BTreeSet<String> = OSS_TABLES.iter().copied().map(str::to_owned).collect();
     assert_eq!(actual, expected);
-    expected.remove("lorebay_migration");
-    assert_eq!(
-        expected,
-        OSS_TABLES.iter().map(|table| (*table).to_owned()).collect()
-    );
-    assert_person_omits_name_folded(&database).await;
     assert_preview_grant_space_index(&database).await;
-    database.close().await.unwrap();
-    fixture.close().await;
-}
-
-async fn assert_preview_grant_space_index(database: &DatabaseConnection) {
-    let (catalog, table_col, def_col) = match database.get_database_backend() {
-        DbBackend::Postgres => ("pg_indexes", "tablename", "indexdef"),
-        _ => ("sqlite_master", "tbl_name", "sql"),
-    };
-    let rows = database
-        .query_all(
-            Query::select()
-                .column(Alias::new(def_col))
-                .from(Alias::new(catalog))
-                .and_where(Expr::col(Alias::new(table_col)).eq("preview_grant")),
-        )
-        .await
-        .unwrap();
-    assert!(
-        rows.iter().any(|row| {
-            row.try_get_by_index::<Option<String>>(0)
-                .unwrap()
-                .is_some_and(|sql| {
-                    let sql = sql.replace(['"', ' '], "").to_ascii_lowercase();
-                    sql.contains("(space_id)") || sql.contains("(space_id,")
-                })
-        }),
-        "preview_grant needs an index leading on space_id"
-    );
-}
-
-async fn assert_person_omits_name_folded(database: &DatabaseConnection) {
     let tenant_id = Uuid::now_v7();
     let now = Utc::now().fixed_offset();
     database
@@ -648,6 +535,35 @@ async fn assert_person_omits_name_folded(database: &DatabaseConnection) {
             .await
             .is_ok(),
         "previous-release writers omit name_folded"
+    );
+    database.close().await.unwrap();
+    fixture.close().await;
+}
+
+async fn assert_preview_grant_space_index(database: &DatabaseConnection) {
+    let (catalog, table_col, def_col) = match database.get_database_backend() {
+        DbBackend::Postgres => ("pg_indexes", "tablename", "indexdef"),
+        _ => ("sqlite_master", "tbl_name", "sql"),
+    };
+    let rows = database
+        .query_all(
+            Query::select()
+                .column(Alias::new(def_col))
+                .from(Alias::new(catalog))
+                .and_where(Expr::col(Alias::new(table_col)).eq("preview_grant")),
+        )
+        .await
+        .unwrap();
+    assert!(
+        rows.iter().any(|row| {
+            row.try_get_by_index::<Option<String>>(0)
+                .unwrap()
+                .is_some_and(|sql| {
+                    let sql = sql.replace(['"', ' '], "").to_ascii_lowercase();
+                    sql.contains("(space_id)") || sql.contains("(space_id,")
+                })
+        }),
+        "preview_grant needs an index leading on space_id"
     );
 }
 

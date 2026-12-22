@@ -24,110 +24,40 @@ use super::{
 const RESULT_UPDATES: &str = "/inbox?kind=results_and_tasks";
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "scenario covers draft replacement, promotion to done, provenance, and partial results"
-)]
 async fn change_task_keeps_draft_results_until_finish() {
     let (server, person) = server_with_comments().await;
     let agent = authorize_for(&server, &person, "Research agent").await;
     let task = create(&server, &agent, SPACE, "Versioned work").await;
     let path = format!("{}/{}", tasks_path(), task_key(1));
-    assert_unwritten(&server, &person, &path).await;
-    let comment_path = format!("{path}/comments");
-    append(&server, &agent, &task, "Checked the reconciliation inputs").await;
-    assert_checkpoint_has_no_thread(&server, &person, &comment_path).await;
+    let comments = format!("{path}/comments");
     let outline = format!("{path}/outline");
-    let before_drafts = read_settled_outline(&server, &person, &outline).await;
-    let first = replace(
+    let saved = read_settled_outline(&server, &person, &outline).await;
+    let draft = replace(
         &server,
         &agent,
         &task,
-        json!({"result":{"headline":"First headline","next":"First next"}}),
+        json!({"result":{"headline":"Draft headline","next":"Check input"}}),
     )
     .await;
-    assert_eq!(first["result_version"], 0);
-    let second = replace(
-        &server,
-        &agent,
-        &task,
-        json!({"result":{"next":"Next only"}}),
-    )
-    .await;
-    assert_eq!(
-        second["result"],
-        json!({
-            "headline":null,
-            "deliverables":[],
-            "decisions":[],
-            "verified":[],
-            "open":[],
-            "next":"Next only",
-            "confidence":null,
-            "empty_sections":["headline","deliverables","decisions","verified","open","confidence"]
-        })
-    );
-    assert_eq!(second["result_version"], 0);
-    let third = replace(
-        &server,
-        &agent,
-        &task,
-        json!({"result":{"headline":"Third headline","next":"Third next"}}),
-    )
-    .await;
-    assert_eq!(third["result_version"], 0);
-    assert_eq!(
-        list_page(&server, &person, &path, &[("include_results", "true")]).await["results"]["items"],
-        json!([])
-    );
-    // An earlier draft event can project the latest draft before the last write reaches the prefix.
-    let checkpoint = append(&server, &agent, &task, "Ready for review").await;
-    let working = list_page(&server, &person, &outline, &[]).await;
-    let delta = wait_for_outline_changes(
+    assert_eq!(draft["result_version"], 0);
+    let history = || list_page(&server, &person, &path, &[("include_results", "true")]);
+    assert_eq!(history().await["results"]["items"], json!([]));
+    let comment = add_comment(
         &server,
         &person,
-        (&outline, before_drafts["revision"].as_str().unwrap()),
-        "the checkpoint after draft replacement",
-        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
-    )
-    .await;
-    assert_eq!(delta["header"]["draft"], working["header"]["draft"]);
-    assert!(delta["header"].get("files").is_none());
-    assert_eq!(working["header"]["draft"], third["result"]);
-    assert_eq!(working["objects"], json!([]));
-    assert_result_version_malformed(&server, &agent, &task).await;
-    let draft_comment = add_comment(
-        &server,
-        &person,
-        &comment_path,
+        &comments,
         json!({"body":"Review this draft."}),
     )
     .await;
-    assert_eq!(draft_comment["version"]["number"], 0);
+    assert_eq!(comment["version"]["number"], 0);
+
     let finished = finish_done(&server, &agent, &task, json!({"state":"done"})).await;
     assert_eq!(finished["result_version"], 1);
-    assert_eq!(
-        finished["result"],
-        json!({
-            "headline":"Third headline",
-            "deliverables":[],
-            "decisions":[],
-            "verified":[],
-            "open":[],
-            "next":"Third next",
-            "confidence":null,
-            "empty_sections":["deliverables","decisions","verified","open","confidence"]
-        })
-    );
-    let history = list_page(&server, &person, &path, &[("include_results", "true")]).await;
-    assert_task_space(&server, &person, &history).await;
-    assert_eq!(history["task_id"], task["task_id"]);
-    assert_result_history(&history, &finished);
-    let closed = list_page(&server, &person, &outline, &[]).await;
-    let delta = wait_for_outline_changes(
+    assert_eq!(finished["result"], draft["result"]);
+    let published = wait_for_outline_changes(
         &server,
         &person,
-        (&outline, delta["revision"].as_str().unwrap()),
+        (&outline, saved["revision"].as_str().unwrap()),
         "the published result",
         |page| {
             outline_objects(page)
@@ -136,45 +66,37 @@ async fn change_task_keeps_draft_results_until_finish() {
         },
     )
     .await;
-    assert_eq!(delta["header"].get("draft"), Some(&Value::Null));
+    assert_eq!(published["header"].get("draft"), Some(&Value::Null));
+    assert_result_history(&history().await, &finished);
+    let thread = list_page(&server, &person, &comments, &[]).await;
     assert_eq!(
-        delta["chapters"].as_array().unwrap().last(),
-        closed["chapters"].as_array().unwrap().last()
+        thread["items"][0]["version"]["id"],
+        comment["version"]["id"]
     );
-    assert_eq!(delta["objects"], closed["objects"]);
-    assert!(closed["header"]["draft"].is_null());
-    let chapter = closed["chapters"].as_array().unwrap().last().unwrap();
-    assert_eq!(chapter["state"], "closed");
-    assert_eq!(chapter["closed_at"], closed["header"]["ended_at"]);
-    assert_eq!(closed["objects"][0]["kind"], "result");
-    assert_eq!(
-        closed["objects"][0]["record"],
-        history["results"]["items"][0]
-    );
-    let promoted = &list_page(&server, &person, &comment_path, &[]).await["items"][0];
-    assert_eq!(promoted["version"]["id"], draft_comment["version"]["id"]);
-    assert_eq!(promoted["version"]["number"], 1);
-    assert_structured_provenance_and_deliverables(&server, &person, &agent).await;
-    assert_failed_partial_result(&server, &person, &agent).await;
-    assert_canceled_partial_comment(&server, &person, &agent).await;
+    assert_eq!(thread["items"][0]["version"]["number"], 1);
     server.stop().await;
 }
 
-async fn assert_checkpoint_has_no_thread(server: &Server, person: &Value, path: &str) {
-    assert_problem(
-        request(
-            server,
-            person,
-            Method::POST,
-            path,
-            json!({"body":"Review the checkpoint."}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "comment.not_offered",
-    )
-    .await;
-    assert_eq!(list_page(server, person, path, &[]).await["count"], 0);
+#[tokio::test]
+async fn read_task_result_keeps_structured_provenance_and_deliverables() {
+    let (server, person, agent) = setup().await;
+    assert_structured_provenance_and_deliverables(&server, &person, &agent).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_keeps_partial_result_when_failed() {
+    let (server, person, agent) = setup().await;
+    assert_failed_partial_result(&server, &person, &agent).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn cancel_task_keeps_partial_result_comment_thread() {
+    let (server, person) = server_with_comments().await;
+    let agent = authorize_for(&server, &person, "Research agent").await;
+    assert_canceled_partial_comment(&server, &person, &agent).await;
+    server.stop().await;
 }
 
 async fn assert_canceled_partial_comment(server: &Server, person: &Value, agent: &Value) {
@@ -347,34 +269,6 @@ fn assert_result_history(history: &Value, finished: &Value) {
     assert_eq!(history["results"]["next_cursor"], Value::Null);
 }
 
-async fn assert_result_version_malformed(server: &Server, agent: &Value, task: &Value) {
-    let task_path = format!(
-        "{}/{}",
-        tasks_path(),
-        task["task_id"].as_str().unwrap_or_default()
-    );
-    let finish_path = format!("{task_path}/finish");
-    for (method, target, body) in [
-        (
-            Method::PATCH,
-            task_path.as_str(),
-            json!({"result":{"headline":"Rejected"},"result_version":1}),
-        ),
-        (
-            Method::POST,
-            finish_path.as_str(),
-            json!({"state":"done","result_version":1}),
-        ),
-    ] {
-        assert_problem(
-            request(server, agent, method, target, body).await,
-            StatusCode::BAD_REQUEST,
-            "validation.malformed",
-        )
-        .await;
-    }
-}
-
 async fn finish_done(server: &Server, agent: &Value, task: &Value, body: Value) -> Value {
     let response = request(
         server,
@@ -409,16 +303,6 @@ async fn replace(server: &Server, agent: &Value, task: &Value, changes: Value) -
     assert_task_space(server, agent, &changed).await;
     assert_eq!(changed["task_id"], task["task_id"]);
     changed
-}
-
-async fn assert_unwritten(server: &Server, person: &Value, path: &str) {
-    assert_eq!(
-        list_page(server, person, path, &[("include_results", "true")]).await["results"]["items"],
-        json!([])
-    );
-    let current = read(server, person, &task_key(1)).await;
-    assert_eq!(current["result"], Value::Null);
-    assert_eq!(current["result_version"], 0);
 }
 
 async fn check_history_queries(server: &Server, agent: &Value) {

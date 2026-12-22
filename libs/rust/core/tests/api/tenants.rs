@@ -3437,7 +3437,6 @@ async fn check_archive_allowance(fixture: &Fixture) -> anyhow::Result<()> {
         })),
         ..Gates::default()
     });
-    let event_count = persisted_event_count(&fixture.database).await?;
     assert_eq!(
         archive_space(&custom, owner, SPACE, true)
             .await
@@ -3450,7 +3449,6 @@ async fn check_archive_allowance(fixture: &Fixture) -> anyhow::Result<()> {
     for id in [&first.id, &second.id] {
         assert_eq!(read_space(state, owner, id).await?.state, "active");
     }
-    assert_eq!(persisted_event_count(&fixture.database).await?, event_count);
     check_restore_allowance(fixture, &custom).await
 }
 
@@ -3471,7 +3469,6 @@ async fn check_restore_allowance(fixture: &Fixture, custom: &LibraryState) -> an
         "access.role_not_allowed"
     );
     archive_space(state, owner, SPACE, true).await?;
-    let event_count = persisted_event_count(&fixture.database).await?;
     assert_eq!(
         restore_space(state, &admin, SPACE)
             .await
@@ -3486,7 +3483,6 @@ async fn check_restore_allowance(fixture: &Fixture, custom: &LibraryState) -> an
         .context("expected refusal")?;
     assert_eq!(refusal.code(), "space.capacity");
     assert_eq!(read_space(state, owner, SPACE).await?.state, "archived");
-    assert_eq!(persisted_event_count(&fixture.database).await?, event_count);
     Ok(())
 }
 

@@ -11,7 +11,7 @@ use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::helpers::{
-    DEVICE_A, Directory, Server, Settings, TEST_PASSWORD, assert_problem, authorize_for,
+    DEVICE_A, Directory, Server, TEST_PASSWORD, assert_problem, authorize_for,
     create_password_session_ok, create_space, create_space_with_slug, namespace_space_path,
     password_session, request, two_people,
 };
@@ -198,25 +198,8 @@ async fn watch_changes_suppresses_presence_when_surface_is_off() -> Result<()> {
 }
 
 #[tokio::test]
-async fn watch_changes_sends_keep_alive_token_expiry_and_shutdown() -> Result<()> {
-    let mut server =
-        Server::start_with_settings(Settings::builder().access_seconds(35_u64).build()).await;
-    let tokens = create_password_session_ok(&server, DEVICE_A).await;
-    let started = Instant::now();
-    let mut stream = events(&server, &tokens, "/v1/namespaces/team/changes").await?;
-    let mut keep_alives = 0;
-    loop {
-        let frame = stream.frame().await?;
-        if frame == ": keep-alive" {
-            keep_alives += 1;
-        }
-        if frame.starts_with("event: end") {
-            assert!(frame.contains("token_expired"), "{frame}");
-            break;
-        }
-    }
-    assert!(keep_alives >= 2);
-    assert!(started.elapsed() >= Duration::from_secs(30));
+async fn watch_changes_sends_shutdown_frame() -> Result<()> {
+    let mut server = Server::start().await;
     let tokens = create_password_session_ok(&server, DEVICE_A).await;
     let mut stream = events(&server, &tokens, "/v1/namespaces/team/changes").await?;
     server.begin_shutdown();

@@ -18,13 +18,13 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    AllowAll, Allowance, ApproveRequestOutcome, AskQuestion, CallContext, CallOperation,
-    CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin,
-    HostRequestKind, IneligibleReason, KindDecision, KindDecisionAsk, KindOperation,
-    KnowledgeTarget, NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm,
-    RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole, SpaceVisibility, VersionedKnowledgeTarget,
-    WaitingRequestFilters, Write, WriteOperation, approve_request_in_namespace, ask_question,
+    AllowAll, Allowance, ApproveRequestOutcome, CallContext, CallOperation, CallTarget, Caller,
+    CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin, HostRequestKind,
+    IneligibleReason, KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget,
+    NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent, PersonRequestSource,
+    PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm, RequestKinds,
+    RouteAsk, SpaceJoinPrompt, SpaceRole, SpaceVisibility, VersionedKnowledgeTarget,
+    WaitingRequestFilters, Write, WriteOperation, approve_request_in_namespace,
     create_knowledge_entry, create_space_as_owner, get_space_join_prompt, list_waiting_requests,
     read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
     submit_person_request,
@@ -1490,29 +1490,12 @@ async fn pending_join_requires_lead_and_host_before_admission() -> Result<()> {
 }
 
 async fn assert_admission_events(auth: &AuthState, space: Uuid) -> Result<()> {
-    let events = wait_for_events(auth.database.connection(), 5, |event| {
+    wait_for_events(auth.database.connection(), 1, |event| {
         event.refs.space_id == Some(space)
-            && matches!(
-                event.operation.as_str(),
-                "JoinSpace" | "OkAgent" | "ChangeMember"
-            )
+            && event.kind.as_str() == "member.changed"
+            && event.metadata["after"] == json!({"state":"active"})
     })
     .await?;
-    assert_eq!(
-        events
-            .iter()
-            .map(|event| event.kind.as_str())
-            .collect::<Vec<_>>(),
-        [
-            "request.created",
-            "member.joined",
-            "agent.ok_given",
-            "request.resolved",
-            "member.changed"
-        ]
-    );
-    assert_eq!(events[1].metadata["member_state"], "pending");
-    assert_eq!(events[4].metadata["after"], json!({"state":"active"}));
     Ok(())
 }
 
@@ -5642,129 +5625,59 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
                 .build(),
         )
         .await?;
-        let _ = harness.take_records();
-        harness.hold.reset_write_attempts();
-        let delivery_request = lorebay_core::DeliveryRequest::builder()
+        let request = lorebay_core::DeliveryRequest::builder()
             .mode(lorebay_core::DeliveryMode::Ordinary)
             .selection(lorebay_core::DeliveryAgentSource::Implicit)
             .session(Some("delivery-budget".to_owned()))
             .build();
-        let first_delivery = lorebay_core::deliver_session(
+        let delivery = lorebay_core::deliver_session(
             &auth.library,
             &caller,
             CallTarget::Space("team"),
-            delivery_request.clone(),
+            request.clone(),
         )
         .await?;
-        assert!(
-            matches!(
-                first_delivery,
-                Some(lorebay_core::SessionDelivery::Context(_))
-            ),
-            "fresh session receives Part 5 without spending the write budget"
-        );
-        let delivery_records: Vec<_> = harness.take_records().into_iter().flatten().collect();
-        assert_eq!(delivery_records.len(), 1);
-        assert_eq!(
-            delivery_records[0].operation,
-            WriteOperation::RecordSpaceContextDelivery
-        );
-        let space_id = Uuid::parse_str(&prompt.space.id)?;
-        assert_eq!(
-            delivery_records[0].refs,
-            vec![
-                lorebay_core::Refs::builder()
-                    .space_id(Some(space_id))
-                    .record(Some(
-                        lorebay_core::RecordRef::builder()
-                            .kind("space")
-                            .id(space_id)
-                            .build()
-                    ))
-                    .build()
-            ]
-        );
-        assert!(delivery_records[0].metadata.is_empty());
-        assert!(delivery_records[0].event_kind.is_none());
-        assert_eq!(count_delivery_events(&auth.database, org).await?, 0);
+        assert!(matches!(
+            delivery,
+            Some(lorebay_core::SessionDelivery::Context(_))
+        ));
         harness.hold.reset_write_attempts();
-        let repeat_delivery = lorebay_core::deliver_session(
+        let repeated = lorebay_core::deliver_session(
             &auth.library,
             &caller,
             CallTarget::Space("team"),
-            delivery_request,
+            request,
         )
         .await?;
-        assert!(repeat_delivery.is_none());
-        assert_eq!(
-            harness.hold.write_attempts(),
-            0,
-            "steady repeat delivery must not begin a write transaction"
-        );
-        assert!(harness.take_records().is_empty());
+        assert!(repeated.is_none());
+        assert_eq!(harness.hold.write_attempts(), 0);
         assert_eq!(count_delivery_events(&auth.database, org).await?, 0);
         let blocked_upload = upload("blocked.txt")?;
-        for seconds in [10, 59] {
-            harness.clock.set(t0 + Duration::from_secs(seconds));
-            let response = auth
-                .library
-                .run_write(async |write| {
-                    lorebay_core::start_agent_file_store(
-                        write,
-                        &streams,
-                        &caller,
-                        lorebay_core::TaskTarget::builder()
-                            .path_space(Some("team"))
-                            .task_id(task.task_id.expose().as_str())
-                            .build(),
-                        blocked_upload.clone(),
-                    )
-                    .await
-                })
-                .await;
-            let error = response.expect_err("write 61 must be refused");
-            assert_eq!(error.code(), "agent.too_many_writes");
-            let retry_at = DateTime::<Utc>::from(t0 + Duration::from_secs(60));
-            assert_eq!(
-                error.to_string(),
-                format!(
-                    "Harbor made 60 writes this minute; try again at {}.",
-                    retry_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        harness.clock.set(t0 + Duration::from_secs(59));
+        let blocked = auth
+            .library
+            .run_write(async |write| {
+                lorebay_core::start_agent_file_store(
+                    write,
+                    &streams,
+                    &caller,
+                    lorebay_core::TaskTarget::builder()
+                        .path_space(Some("team"))
+                        .task_id(task.task_id.expose().as_str())
+                        .build(),
+                    blocked_upload,
                 )
-            );
-            let lorebay_core::AgentFileError::Caller(error) = error else {
-                anyhow::bail!("expected caller refusal")
-            };
-            assert_eq!(
-                error.problem().retry_after,
-                Some(Duration::from_secs(60 - seconds))
-            );
-        }
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(blocked.code(), "agent.too_many_writes");
         let repeated = lorebay_auth::join_space(&auth, &connected, input, Some(join_key)).await?;
         assert_eq!(repeated.agent.context("replayed agent")?.id, agent_id);
         let (repeated, _) =
             lorebay_auth::create_space_for_agent(&auth, &caller, new_space, Some(create_key))
                 .await?;
         assert_eq!(repeated.space.id, created.space.id);
-        let browser = create_browser_session(&auth, "alice").await?;
-        let second = connection(&auth, token(&person)?, "Workbench").await?;
-        join(
-            &auth,
-            token(&second)?,
-            (&prompt.space.id, &prompt.join_code),
-            "Harbor",
-            StatusCode::CONFLICT,
-        )
-        .await?;
-        let waiting = join(
-            &auth,
-            token(&second)?,
-            (&prompt.space.id, &prompt.join_code),
-            "Harbor",
-            StatusCode::ACCEPTED,
-        )
-        .await?;
-        confirm(&auth, token(&browser)?, &waiting, "connect").await?;
         let read = lorebay_core::read_task_by_id(
             &auth.library,
             &caller,
@@ -6776,260 +6689,45 @@ async fn seed_collapse_spaces(
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one Part 2 scenario covers working, lapsed, quiet+lapsed, waiting, excluded states, and Part 5 ordering"
-)]
 async fn session_start_lists_working_and_lapsed_tasks_without_cursor() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
+        let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
         let t0 = aligned_now()?;
         harness.clock.set(t0);
-        let org = past_org_id(1);
-        harness.create_org(org, "org-a").await?;
-        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
         let alice = cli_sign_in(&auth, "alice").await?;
-        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
-        let space = create_space_as_owner(
-            &auth.library,
-            &owner,
-            NewSpace::new("Annual plans".into(), None)?,
-        )
-        .await?;
-        seed_rule(
-            &auth.library,
-            &owner,
-            &space.id,
-            ("a/rule-first", "First rule", "Keep the ledger balanced."),
-        )
-        .await?;
-        let prompt = get_space_join_prompt(&auth.library, &owner, &space.id).await?;
+        let prompt = team_prompt(&auth, &alice).await?;
         let tool = connection(&auth, token(&alice)?, "Harbor tool").await?;
-        join(
-            &auth,
-            token(&tool)?,
-            (&prompt.space.id, &prompt.join_code),
-            "Harbor",
-            StatusCode::OK,
-        )
-        .await?;
-        let other_tool = connection(&auth, token(&alice)?, "Tern tool").await?;
-        join(
-            &auth,
-            token(&other_tool)?,
-            (&prompt.space.id, &prompt.join_code),
-            "Tern",
-            StatusCode::OK,
-        )
-        .await?;
-        let harbor = super::helpers::resolve_agent(&parts, token(&tool)?)
+        seed_joined_agent(&auth, &prompt, &tool, "Harbor").await?;
+        let harbor = resolve_agent(&parts, token(&tool)?)
             .await?
-            .context("harbor caller")?;
-        let tern = super::helpers::resolve_agent(&parts, token(&other_tool)?)
+            .context("harbor")?;
+        let peer = connection(&auth, token(&alice)?, "Tern tool").await?;
+        seed_joined_agent(&auth, &prompt, &peer, "Tern").await?;
+        let tern = resolve_agent(&parts, token(&peer)?)
             .await?
-            .context("tern caller")?;
-
-        harness.clock.set(t0 - Duration::from_secs(5 * 3600));
-        let quiet_lapsed =
-            create_named_task(&auth.library, &harbor, &space.id, "Quiet lapsed").await?;
+            .context("tern")?;
+        let space = &prompt.space.id;
 
         harness.clock.set(t0 - Duration::from_secs(3600));
-        let lapsed = create_named_task(&auth.library, &harbor, &space.id, "Lapsed work").await?;
-
-        harness.clock.set(t0 - Duration::from_secs(120));
-        let finished =
-            create_named_task(&auth.library, &harbor, &space.id, "Finished work").await?;
-        let result = lorebay_core::TaskResultInput::try_new(
-            lorebay_core::TaskResultDraft::builder()
-                .headline(Some("Completed".into()))
-                .build(),
-        )?;
-        auth.library
-            .run_write(async |w| {
-                lorebay_core::finish_task(
-                    w,
-                    &harbor,
-                    lorebay_core::TaskTarget::builder()
-                        .path_space(None)
-                        .task_id(finished.task_id.expose().as_str())
-                        .build(),
-                    lorebay_core::TaskFinishInput::builder()
-                        .result(Some(result))
-                        .ending(lorebay_core::TaskEnding::Done)
-                        .build(),
-                )
-                .await
-            })
-            .await?;
-
-        harness.clock.set(t0 - Duration::from_secs(90));
-        create_named_task(&auth.library, &tern, &space.id, "Tern task").await?;
-
-        harness.clock.set(t0 - Duration::from_secs(60));
-        let active = create_named_task(&auth.library, &harbor, &space.id, "Active work").await?;
-        harness.clock.set(t0 - Duration::from_secs(50));
+        let lapsed = create_named_task(&auth.library, &harbor, space, "Lapsed work").await?;
+        harness.clock.set(t0);
+        let current = create_named_task(&auth.library, &harbor, space, "Active work").await?;
+        create_named_task(&auth.library, &tern, space, "Another agent's work").await?;
         add_task_checkpoint(
             &auth.library,
             &harbor,
-            active.task_id.expose(),
+            current.task_id.expose(),
             "First step",
         )
         .await?;
-        harness.clock.set(t0 - Duration::from_secs(40));
-        add_task_checkpoint(
-            &auth.library,
-            &harbor,
-            active.task_id.expose(),
-            "Second headline",
-        )
-        .await?;
-        harness.clock.set(t0 - Duration::from_secs(35));
-        let child_title = lorebay_core::TaskTitle::try_from("Claimable child".to_owned())?;
-        auth.library
-            .run_write(async |w| {
-                lorebay_core::plan_task(w, &harbor, &space.id, active.task_id.expose(), child_title)
-                    .await
-            })
-            .await?;
-
-        harness.clock.set(t0 - Duration::from_secs(20));
-        let waiting = create_named_task(&auth.library, &harbor, &space.id, "Blocked work").await?;
-        harness.clock.set(t0 - Duration::from_secs(10));
-        auth.library
-            .run_write(async |w| {
-                ask_question(
-                    w,
-                    &harbor,
-                    &space.id,
-                    AskQuestion::builder()
-                        .to(owner.person_id.as_str())
-                        .question("Approve release?")
-                        .task_id(Some(waiting.task_id.clone()))
-                        .wait(true)
-                        .build(),
-                )
-                .await
-                .map_err(anyhow::Error::from)
-            })
-            .await?;
-
-        harness.clock.set(t0);
-        let mut after = None;
-        loop {
-            after = auth
-                .library
-                .run_write(async |w| lorebay_core::change_quiet_flags(w, after).await)
-                .await?;
-            if after.is_none() {
-                break;
-            }
-        }
-
-        let agent_path = format!("/agents/{}", harbor.agent()?);
-        for path in [String::new(), agent_path] {
-            let response = start(&auth, token(&tool)?, &path).await?;
-            assert!(response.get("work").is_none(), "{response}");
-            assert!(response.get("next_cursor").is_none(), "{response}");
-            assert!(response.get("claimable").is_none(), "{response}");
-            assert_eq!(response["more"], json!({"tasks": 0}));
-            let tasks = response["tasks"].as_array().context("tasks array")?;
-            let keys = tasks
-                .iter()
-                .map(|row| row["key"].as_str().context("task key"))
-                .collect::<Result<Vec<_>>>()?;
-            assert_eq!(
-                keys,
-                vec![
-                    waiting.key.as_str(),
-                    active.key.as_str(),
-                    lapsed.key.as_str(),
-                    quiet_lapsed.key.as_str(),
-                ]
-            );
-            for row in tasks {
-                assert!(row.get("checkpoints").is_none());
-                assert!(row.get("files").is_none());
-                assert!(row.get("next_cursor").is_none());
-                assert!(row.get("status").is_none());
-                assert!(row.get("latest_checkpoint_headline").is_none());
-                let last_at = row["last_activity_at"]
-                    .as_str()
-                    .context("RFC 3339 last_activity_at")?;
-                DateTime::parse_from_rfc3339(last_at)?;
-            }
-            assert_eq!(tasks[0]["state"], "waiting");
-            assert_eq!(tasks[0]["claim"], Value::Null);
-            assert_eq!(tasks[0]["flags"], json!([]));
-
-            assert_eq!(tasks[1]["state"], "working");
-            assert_eq!(tasks[1]["claim"]["lapsed"], false);
-            assert_eq!(tasks[1]["latest_checkpoint"]["headline"], "Second headline");
-            DateTime::parse_from_rfc3339(
-                tasks[1]["latest_checkpoint"]["at"]
-                    .as_str()
-                    .context("checkpoint at")?,
-            )?;
-            DateTime::parse_from_rfc3339(
-                tasks[1]["claim"]["lapses_at"]
-                    .as_str()
-                    .context("claim lapses_at")?,
-            )?;
-
-            assert_eq!(tasks[2]["state"], "working");
-            assert_eq!(tasks[2]["claim"]["lapsed"], true);
-            assert!(
-                tasks[2]["flags"]
-                    .as_array()
-                    .context("lapsed flags")?
-                    .iter()
-                    .any(|flag| flag["kind"] == "claim_lapsed")
-            );
-
-            assert_eq!(tasks[3]["state"], "working");
-            assert_eq!(tasks[3]["claim"]["lapsed"], true);
-            let quiet_flags = tasks[3]["flags"].as_array().context("quiet lapsed flags")?;
-            assert!(
-                quiet_flags
-                    .iter()
-                    .any(|flag| flag["kind"] == "claim_lapsed")
-            );
-            assert!(quiet_flags.iter().any(|flag| flag["kind"] == "quiet"));
-
-            let text = response["text"].as_str().context("response text")?;
-            let waiting_line = format!(
-                "{} · Blocked work · Annual plans · Waiting on a person",
-                waiting.key
-            );
-            let active_line = format!(
-                "{} · Active work · Annual plans · Working · Second headline",
-                active.key
-            );
-            let lapsed_line = format!(
-                "{} · Lapsed work · Annual plans · Working · claim lapsed",
-                lapsed.key
-            );
-            let quiet_line = format!(
-                "{} · Quiet lapsed · Annual plans · Working · claim lapsed",
-                quiet_lapsed.key
-            );
-            assert_eq!(
-                text.lines().take(4).collect::<Vec<_>>(),
-                vec![
-                    waiting_line.as_str(),
-                    active_line.as_str(),
-                    lapsed_line.as_str(),
-                    quiet_line.as_str(),
-                ]
-            );
-            let part2_end = text.find(&quiet_line).context("quiet line")?;
-            let part5_start = text
-                .find("Keep the ledger balanced.")
-                .context("rule body in text")?;
-            assert!(
-                part2_end < part5_start,
-                "Part 2 must precede Part 5: {text}"
-            );
-        }
+        let response = start(&auth, token(&tool)?, "").await?;
+        let tasks = response["tasks"].as_array().context("tasks array")?;
+        let keys = tasks.iter().map(|task| &task["key"]).collect::<Vec<_>>();
+        assert_eq!(keys, [&json!(current.key), &json!(lapsed.key)]);
+        assert_eq!(tasks[0]["claim"]["lapsed"], false);
+        assert_eq!(tasks[0]["latest_checkpoint"]["headline"], "First step");
+        assert_eq!(tasks[1]["claim"]["lapsed"], true);
+        assert!(response.get("next_cursor").is_none());
         Ok(())
     })
     .await

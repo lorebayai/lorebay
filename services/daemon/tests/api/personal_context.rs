@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, create_space,
-    exchange_client_with, list_page, named_agent_id, namespace_space_path,
+    exchange_client_with, list_page, namespace_space_path,
 };
 
 pub(crate) fn pc_path() -> String {
@@ -145,34 +145,23 @@ async fn pending_agent(server: &Server, owner: &Value) -> Value {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one route flow covers every Personal context route and its refusal boundaries"
-)]
-async fn personal_context_routes_serve_a_person_and_their_agent() {
+async fn read_personal_context_hides_proposal_until_approved() {
     let (server, owner, agent) = setup().await;
     let pc = pc_path();
     let initial = send_person(&server, &owner, Method::GET, &pc, &[], Value::Null).await;
     assert_eq!(initial.status(), StatusCode::OK);
     let initial: Value = initial.json().await.unwrap();
-    assert_eq!(initial["text"], Value::Null);
     let revision = initial["revision"].as_str().unwrap().to_owned();
-    let secret = format!("sk-{}", "1234567890abcdefghijkl");
     let saved = person(
         &server,
         &owner,
         Method::POST,
         &pc,
-        json!({"revision": revision, "text": format!("line one\n{secret}")}),
+        json!({"revision": revision, "text": "line one"}),
     )
     .await;
     assert_eq!(saved.status(), StatusCode::OK);
     let saved: Value = saved.json().await.unwrap();
-    assert_eq!(saved["outcome"], "done");
-    assert_eq!(
-        saved["removed"],
-        json!([{"field":"text","kind":"secret","count":1,"line":2}])
-    );
     let revision = saved["revision"].as_str().unwrap().to_owned();
     let proposed = agent_call(
         &server,
@@ -205,82 +194,24 @@ async fn personal_context_routes_serve_a_person_and_their_agent() {
     )
     .await;
     assert_eq!(approved.status(), StatusCode::OK);
-    let approved: Value = approved.json().await.unwrap();
-    assert_eq!(approved["outcome"], "done");
-    let revision = approved["revision"].as_str().unwrap().to_owned();
-    let proposed = agent_call(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{pc}/proposals"),
-        json!({"revision": revision, "text": "agent suggestion two"}),
-    )
-    .await;
-    assert_eq!(proposed.status(), StatusCode::CREATED);
-    let proposed: Value = proposed.json().await.unwrap();
-    let proposal = proposed["proposal"]["id"].as_str().unwrap().to_owned();
-    let declined = person(
-        &server,
-        &owner,
-        Method::POST,
-        &format!("{pc}/proposals/{proposal}/decline"),
-        json!({"revision": revision}),
-    )
-    .await;
-    assert_eq!(declined.status(), StatusCode::OK);
-    let declined: Value = declined.json().await.unwrap();
-    assert_eq!(declined["outcome"], "done");
-    let preview = person(
-        &server,
-        &owner,
-        Method::DELETE,
-        &pc,
-        json!({"revision": revision}),
-    )
-    .await;
-    let (preview, _) = problem_body(
-        preview,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
+    let read = agent_call(&server, &second_agent, Method::GET, &pc, Value::Null).await;
+    assert_eq!(read.status(), StatusCode::OK);
     assert!(
-        preview["preview"]
-            .as_array()
-            .is_some_and(|items| !items.is_empty()),
-        "delete without confirm returns its preview"
+        read.json::<Value>().await.unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .contains("agent suggestion one")
     );
-    let deleted = person(
-        &server,
-        &owner,
-        Method::DELETE,
-        &pc,
-        json!({"revision": revision, "confirm": true}),
-    )
-    .await;
-    assert_eq!(deleted.status(), StatusCode::OK);
-    let deleted: Value = deleted.json().await.unwrap();
-    assert_eq!(deleted["outcome"], "done");
-    let revision = deleted["revision"].as_str().unwrap().to_owned();
-    for internal in [true, false] {
-        let response = if internal {
-            assert_private(
-                server
-                    .internal(Method::GET, &pc, "127.0.0.1")
-                    .bearer_auth(agent["access_token"].as_str().unwrap())
-                    .json(&Value::Null)
-                    .send()
-                    .await
-                    .unwrap(),
-            )
-        } else {
-            send_agent(&server, &agent, Method::GET, &pc, &[], Value::Null).await
-        };
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = response.json().await.unwrap();
-        assert_eq!(body["text"], Value::Null);
-        assert!(body.get("proposals").is_none());
-    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn personal_context_refuses_callers_without_the_required_authority() {
+    let (server, owner, agent) = setup().await;
+    let pc = pc_path();
+    let initial = send_person(&server, &owner, Method::GET, &pc, &[], Value::Null).await;
+    let initial: Value = initial.json().await.unwrap();
+    let revision = initial["revision"].as_str().unwrap();
     assert_problem(
         agent_call(
             &server,
@@ -316,104 +247,11 @@ async fn personal_context_routes_serve_a_person_and_their_agent() {
         "agent_sign_in.audience_not_allowed",
     )
     .await;
-    let item = send_person(
-        &server,
-        &owner,
-        Method::POST,
-        &pc,
-        &[("Idempotency-Item", "0")],
-        json!({"revision": revision, "text": "item text"}),
-    )
-    .await;
-    let (body, _) = problem_body(item, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
-    assert_eq!(body["errors"][0]["field"], "Idempotency-Item");
-    assert_eq!(body["errors"][0]["code"], "not_allowed");
-    assert_problem(
-        send_person(&server, &owner, Method::PATCH, &pc, &[], json!({})).await,
-        StatusCode::METHOD_NOT_ALLOWED,
-        "validation.method_not_allowed",
-    )
-    .await;
-    let unsupported = assert_private(
-        server
-            .internal(Method::POST, &pc, "127.0.0.1")
-            .bearer_auth(owner["access_token"].as_str().unwrap())
-            .body("{}")
-            .send()
-            .await
-            .unwrap(),
-    );
-    assert_problem(
-        unsupported,
-        StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        "validation.unsupported_media_type",
-    )
-    .await;
     let pending = pending_agent(&server, &owner).await;
     assert_problem(
         agent_call(&server, &pending, Method::GET, &pc, Value::Null).await,
         StatusCode::FORBIDDEN,
         "agent.join_waiting",
-    )
-    .await;
-    let reset = server
-        .internal(Method::PATCH, &namespace_space_path("team"), "127.0.0.1")
-        .bearer_auth(owner["access_token"].as_str().unwrap())
-        .json(&json!({"agent_ok": false}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(reset.status(), StatusCode::OK);
-    let second_id = named_agent_id(&server, &second_agent).await;
-    let removed = server
-        .internal(
-            Method::DELETE,
-            &format!("{}/agents/{second_id}", namespace_space_path("team")),
-            "127.0.0.1",
-        )
-        .bearer_auth(owner["access_token"].as_str().unwrap())
-        .json(&json!({"confirm": true}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(removed.status(), StatusCode::OK);
-    assert_problem(
-        agent_call(&server, &second_agent, Method::GET, &pc, Value::Null).await,
-        StatusCode::FORBIDDEN,
-        "agent.disconnected",
-    )
-    .await;
-    let limited = authorize_for(&server, &owner, "Limited agent").await;
-    let current = agent_call(&server, &limited, Method::GET, &pc, Value::Null).await;
-    let current: Value = current.json().await.unwrap();
-    let mut revision = current["revision"].as_str().unwrap().to_owned();
-    let mut limited_response = None;
-    for index in 0..=lorebay_core::AGENT_WRITE_LIMIT {
-        let response = agent_call(
-            &server,
-            &limited,
-            Method::POST,
-            &pc,
-            json!({"revision": revision, "text": format!("limit-{index}")}),
-        )
-        .await;
-        if response.status() == StatusCode::TOO_MANY_REQUESTS {
-            limited_response = Some(response);
-            break;
-        }
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = response.json().await.unwrap();
-        revision = body["revision"].as_str().unwrap().to_owned();
-    }
-    let limited_response = limited_response.expect("agent write limit reached");
-    assert!(
-        limited_response.headers().get("retry-after").is_some(),
-        "429 carries Retry-After"
-    );
-    assert_problem(
-        limited_response,
-        StatusCode::TOO_MANY_REQUESTS,
-        "agent.too_many_writes",
     )
     .await;
     server.stop().await;

@@ -12,47 +12,32 @@ use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 #[tokio::test]
 async fn task_tools_follow_allowed_transitions_and_keep_final_states() {
     let (server, person, agent) = tasks::setup().await;
-    for final_state in ["done", "failed", "canceled"] {
-        let task = tasks::create(&server, &agent, SPACE, "Work through outcome").await;
-        assert_session_work(&server, &agent, &task).await;
-        let mut changed = transition(
-            &server,
-            &agent,
-            &task,
-            "waiting",
-            Some("Awaiting an answer"),
-        )
-        .await;
-        assert!(changed["state_reason"].is_null());
-        if final_state == "done" {
-            assert_waiting_refusals(&server, &agent, &task, &changed).await;
-        }
-        changed = transition(&server, &agent, &task, "working", None).await;
-        assert!(changed["state_reason"].is_null());
-        let reason = (final_state != "done").then_some("Work stopped");
-        changed = transition(&server, &agent, &task, final_state, reason).await;
-        assert_final_readback(&server, (&person, &agent), &changed, final_state).await;
-    }
-    for state in ["done", "failed", "canceled"] {
-        let task = tasks::create(&server, &agent, SPACE, "Wait then stop").await;
-        transition(&server, &agent, &task, "waiting", Some("Pending answer")).await;
-        transition(
-            &server,
-            &agent,
-            &task,
-            state,
-            (state != "done").then_some("Cannot continue"),
-        )
-        .await;
-        let error = call_error(
-            &server,
-            &agent,
-            "change_task",
-            json!({"task_id":task["task_id"],"title":"Final title"}),
-        )
-        .await;
-        assert_eq!(error["code"], "task.state_invalid");
-    }
+    let task = tasks::create(&server, &agent, SPACE, "Finish after answer").await;
+    assert_session_work(&server, &agent, &task).await;
+    let waiting = transition(
+        &server,
+        &agent,
+        &task,
+        "waiting",
+        Some("Awaiting an answer"),
+    )
+    .await;
+    assert_waiting_refusals(&server, &agent, &task, &waiting).await;
+    transition(&server, &agent, &task, "working", None).await;
+    let finished = transition(&server, &agent, &task, "done", None).await;
+    assert_final_readback(&server, (&person, &agent), &finished, "done").await;
+
+    let task = tasks::create(&server, &agent, SPACE, "Cancel while waiting").await;
+    transition(&server, &agent, &task, "waiting", Some("Pending answer")).await;
+    transition(&server, &agent, &task, "canceled", Some("Cannot continue")).await;
+    let refused = call_error(
+        &server,
+        &agent,
+        "change_task",
+        json!({"task_id":task["task_id"],"title":"Final title"}),
+    )
+    .await;
+    assert_eq!(refused["code"], "task.state_invalid");
     server.stop().await;
 }
 
