@@ -3411,11 +3411,24 @@ async fn assert_stale_zero_events_and_delete(
         .filter(verdict_events)
         .count();
     assert_eq!(count, 5);
-    for key in [dec_key, dup_key] {
+    let outline = async |since: Option<String>| {
+        let since = since.map(lorebay_core::PageArgument::Text);
+        let input = TaskOutlineInput::builder().since(since).build();
+        read_task_outline(state, &fixture.person, SPACE, dec_key, input).await
+    };
+    let declined = outline(None).await.unwrap().revision;
+    outline(Some(declined.clone())).await.unwrap();
+    for key in [dup_key, dec_key] {
         state
             .run_write(async |w| delete_task(w, &fixture.person, space_target(key)).await)
             .await
             .unwrap();
+        if key == dup_key {
+            wait_for_outline("the outline reset", async || {
+                outline(Some(declined.clone())).await.err()
+            })
+            .await;
+        }
         let err = read_task(state, &fixture.person, SPACE, key, None)
             .await
             .unwrap_err();
