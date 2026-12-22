@@ -16,10 +16,11 @@ use lorebay_core::{
     KnowledgeChanges, KnowledgeTarget, LibraryState, LiveBus, LiveBusCapabilities, LiveMessage,
     LogConsumerJob, LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef,
     Refs, Refusal, RefusalKind, Scope, SeenMark, SeenMutes, SeenRead, SpaceChanges, States,
-    VersionedKnowledgeTarget, WriteOperation, applied_position, catch_up_purge_functions,
-    change_index_consumer, change_knowledge_entry, change_space, create_knowledge_entry,
-    delete_task, event_kinds, finish_task, get_since_you_looked, list_feed, mark_seen,
-    parked_events, read_events, register_positions, space_of_target,
+    TargetKind, TaskError, VersionedKnowledgeTarget, WriteOperation, applied_position,
+    catch_up_purge_functions, change_index_consumer, change_knowledge_entry, change_space,
+    check_live_scopes, create_knowledge_entry, delete_task, event_kinds, finish_task,
+    get_since_you_looked, list_feed, mark_seen, parked_events, read_events, register_positions,
+    resolve_live_open, resolve_task_viewer, resolve_viewer_scopes_in_namespace, space_of_target,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -1403,6 +1404,174 @@ fn refused_read(
         })),
         ..Gates::default()
     })
+}
+
+#[tokio::test]
+async fn resolve_task_viewer_hides_policy_refused_task() {
+    let scenario = async |fixture: &Fixture| {
+        fixture.space().await;
+        let task = fixture.task("Private task").await;
+        let denied = deny_task_view(fixture, task.task_id.expose());
+        for reference in [&task.key, task.task_id.expose()] {
+            assert!(matches!(
+                resolve_task_viewer(&denied, &fixture.person, SPACE, reference).await,
+                Err(TaskError::NotFound)
+            ));
+        }
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn resolve_viewer_scopes_omits_refused_tasks_and_preserves_input_order() {
+    let scenario = async |fixture: &Fixture| {
+        fixture.space().await;
+        let [first, hidden, last] = [
+            fixture.task("First").await,
+            fixture.task("Hidden").await,
+            fixture.task("Last").await,
+        ]
+        .map(|task| task.task_id.expose().clone());
+        let denied = deny_task_view(fixture, &hidden);
+        let ids = format!("{last},{hidden},{first},{last}");
+        let items =
+            resolve_viewer_scopes_in_namespace(&denied, &fixture.person, "team", SPACE, Some(&ids))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            items.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            [last.clone(), first, last]
+        );
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn viewer_reads_hide_erased_task() {
+    let scenario = async |fixture: &Fixture| {
+        fixture.space().await;
+        let task = fixture.task("Erased task").await;
+        let started = |event: &Event| event.kind == "task.started";
+        let event = wait_for_events(&fixture.database, 1, started)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(started)
+            .unwrap();
+        let scope = ErasureScope {
+            kind: ScopeKind::Record,
+            id: event.refs.record.as_ref().unwrap().id,
+        };
+        mark(fixture, &event, scope, ErasureCause::Erasure).await;
+
+        let (state, caller, id) = (&fixture.state, &fixture.person, task.task_id.expose());
+        assert!(matches!(
+            resolve_task_viewer(state, caller, SPACE, id).await,
+            Err(TaskError::NotFound)
+        ));
+        let items = resolve_viewer_scopes_in_namespace(state, caller, "team", SPACE, Some(id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(items.is_empty());
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn check_live_scopes_drops_only_view_when_task_read_is_revoked() {
+    let scenario = async |fixture: &Fixture| {
+        fixture.space().await;
+        let task = fixture.task("Visible task").await;
+        let view = resolve_live_open(
+            &fixture.state,
+            &fixture.person,
+            "team",
+            Some(SPACE),
+            Some(&task.key),
+        )
+        .await
+        .unwrap();
+        let tenant_id = fixture.person.tenant_id.parse().unwrap();
+        let scopes = [
+            Scope::LiveView {
+                tenant_id,
+                object_id: view.live_view_id.unwrap(),
+            },
+            Scope::Space {
+                tenant_id,
+                space_id: view.space_id.unwrap(),
+            },
+        ];
+        assert_eq!(
+            check_live_scopes(&fixture.state, &fixture.person, &scopes)
+                .await
+                .unwrap(),
+            [true, true]
+        );
+        let denied = deny_task_view(fixture, task.task_id.expose());
+        assert_eq!(
+            check_live_scopes(&denied, &fixture.person, &scopes)
+                .await
+                .unwrap(),
+            [false, true]
+        );
+        assert!(matches!(
+            resolve_live_open(
+                &denied,
+                &fixture.person,
+                "team",
+                Some(SPACE),
+                Some(&task.key)
+            )
+            .await,
+            Err(TaskError::NotFound)
+        ));
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+fn deny_task_view(fixture: &Fixture, id: &str) -> LibraryState {
+    fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(DenyTaskView(id.to_owned()))),
+        ..Gates::default()
+    })
+}
+
+struct DenyTaskView(String);
+
+impl CallerPolicy for DenyTaskView {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        Box::pin(async move {
+            if matches!(call.target, CallTarget::Object(TargetKind::Task, id) if id == self.0) {
+                RefuseRead {
+                    operation: "get_task",
+                    space_id: None,
+                }
+                .allow(transaction, call)
+                .await
+            } else {
+                Ok(Allowance::Allowed)
+            }
+        })
+    }
 }
 
 async fn check_question_cards(

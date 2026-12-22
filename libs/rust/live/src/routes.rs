@@ -3,22 +3,24 @@ use std::sync::Arc;
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{FromRef, Path, Query, State};
+use axum::http::Uri;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_auth::{AuthProblem, AuthState, VerifiedCaller};
 use lorebay_core::{
-    TaskAccessError, TaskError, read_namespace, resolve_live_open, resolve_task_viewer,
-    resolve_viewer_scopes,
+    SpaceAccessError, TaskAccessError, TaskError, TenantError, read_namespace, resolve_live_open,
+    resolve_task_viewer, resolve_viewer_scopes_in_namespace,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    NOT_FOUND_GENERIC, RouteLimits, apply_limits, malformed, server_internal, server_timeout,
-    set_openapi_bearer_auth, validation_failed,
+    RouteLimits, apply_limits, malformed, server_internal, server_timeout, set_openapi_bearer_auth,
+    validation_failed,
 };
-use lorebay_problem::{InvalidField, Problem, ProblemDocument};
+use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Surface;
+use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::openapi::OpenApi as Document;
@@ -50,12 +52,6 @@ struct ViewerPath {
     space: String,
     #[serde(default)]
     task: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct ViewerQuery {
-    ids: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -257,7 +253,7 @@ async fn task_viewers(
     }))
 }
 
-#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/viewers", params(("namespace" = String, Path), ("space" = String, Path), ("ids" = Option<String>, Query)), responses((status = 200, body = ViewerItems),(status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/viewers", params(("namespace" = String, Path), ("space" = String, Path), ("ids" = String, Query)), responses((status = 200, body = ViewerItems),(status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),(status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),(status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
 (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -269,32 +265,23 @@ async fn space_viewers(
     State(live): State<LiveState>,
     caller: VerifiedCaller,
     path: Result<Path<ViewerPath>, PathRejection>,
-    query: Result<Query<ViewerQuery>, QueryRejection>,
+    uri: Uri,
 ) -> Result<Json<ViewerItems>, AuthProblem> {
     caller.person()?;
     caller.web_session(&auth.bases.web)?;
     let Path(path) = path.map_err(|_| not_found())?;
-    let Query(query) = query.map_err(|_| AuthProblem::from(malformed()))?;
     let core = caller.library_caller();
-    read_namespace(&auth.library, &core, &path.namespace).await?;
-    let ids = query
-        .ids
-        .filter(|ids| !ids.is_empty())
-        .map(|ids| ids.split(',').map(str::to_owned).collect::<Vec<_>>())
-        .unwrap_or_default();
-    if ids.is_empty() || ids.len() > MAX_VIEWER_IDS {
-        return Err(validation_failed(vec![
-            InvalidField::builder()
-                .field("ids")
-                .code("invalid")
-                .detail("Supply 1 to 20 task IDs.")
-                .build(),
-        ])
-        .into());
-    }
-    let ids = resolve_viewer_scopes(&auth.library, &core, &path.space, &ids)
-        .await
-        .map_err(|error| task_problem(error, "read space viewers"))?;
+    let raw_ids = viewer_ids(&uri);
+    let ids = resolve_viewer_scopes_in_namespace(
+        &auth.library,
+        &core,
+        &path.namespace,
+        &path.space,
+        raw_ids.as_deref(),
+    )
+    .await
+    .map_err(|error| task_problem(error, "read space viewers"))?
+    .ok_or_else(|| AuthProblem::from(malformed()))?;
     Ok(Json(ViewerItems {
         items: ids
             .into_iter()
@@ -306,27 +293,62 @@ async fn space_viewers(
     }))
 }
 
-const MAX_VIEWER_IDS: usize = 20;
+fn viewer_ids(uri: &Uri) -> Option<String> {
+    let raw = uri.query().unwrap_or_default();
+    // Form decoding accepts invalid escapes and replaces invalid UTF-8.
+    if raw.split('%').skip(1).any(|part| {
+        !part
+            .as_bytes()
+            .get(..2)
+            .is_some_and(|escape| escape.iter().all(u8::is_ascii_hexdigit))
+    }) || percent_decode_str(raw).decode_utf8().is_err()
+    {
+        return None;
+    }
+    let Query(pairs) = Query::<Vec<(String, String)>>::try_from_uri(uri).ok()?;
+    let mut ids = pairs
+        .into_iter()
+        .filter_map(|(name, value)| (name == "ids").then_some(value));
+    let first = ids.next().unwrap_or_default();
+    Some(if ids.next().is_some() {
+        String::new()
+    } else {
+        first
+    })
+}
 
 fn parse_id(id: &str) -> Result<Uuid, AuthProblem> {
     Uuid::parse_str(id).map_err(|_| server_internal().into())
 }
 
 fn not_found() -> AuthProblem {
-    Problem::builder()
-        .code(NOT_FOUND_GENERIC)
-        .detail("Not found.")
-        .build()
-        .into()
+    TenantError::NotFound.into()
 }
 
 fn task_problem(error: TaskError, operation: &'static str) -> AuthProblem {
     match error {
         TaskError::Caller(error) => error.into(),
         TaskError::NotFound | TaskError::Access(TaskAccessError::NotFound) => not_found(),
+        TaskError::Access(TaskAccessError::Space(
+            SpaceAccessError::NotFound
+            | SpaceAccessError::PermissionRequired
+            | SpaceAccessError::Tenant(TenantError::NotFound),
+        )) => not_found(),
         TaskError::Access(TaskAccessError::Space(error)) => error
             .problem()
             .map_or_else(|| internal(&error, operation), AuthProblem::from),
+        TaskError::Validation {
+            field,
+            code,
+            detail,
+        } => validation_failed(vec![
+            InvalidField::builder()
+                .field(field)
+                .code(code)
+                .detail(detail)
+                .build(),
+        ])
+        .into(),
         error => internal(&error, operation),
     }
 }
