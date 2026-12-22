@@ -1185,8 +1185,10 @@ async fn create_space_refuses_personal_namespace_when_personal_spaces_is_off() {
     let users = write_users_file(fixture.directory.path(), "release-users.json", &["alice"]);
     fixture.config.users_file = Some(users);
     for released in [false, true] {
-        let surface = "personal_spaces".to_owned();
-        fixture.config.release.insert(surface, released);
+        if released {
+            let surface = "personal_spaces".to_owned();
+            fixture.config.release.insert(surface, true);
+        }
         let builder = users_file_builder(fixture.config.clone());
         let (serving, (_, internal, _)) = serve(builder).await;
         assert_personal_space_creation(internal, released).await;
@@ -1200,14 +1202,18 @@ async fn assert_personal_space_creation(internal: SocketAddr, released: bool) {
     let alice = browser_session(internal, "alice").await;
     let namespace = personal_namespace_slug(internal, &alice).await;
     let spaces = format!("/v1/namespaces/{namespace}/spaces");
-    let (status, code) = if released {
-        (201, Value::Null)
-    } else {
-        (501, json!("server.feature_unsupported"))
-    };
     let mine = json!({"name": "Mine"});
-    let answer = json_call(internal, ("POST", &spaces), &alice, mine, status).await;
-    assert_eq!(answer["code"], code, "{answer}");
+    if released {
+        json_call(internal, ("POST", &spaces), &alice, mine, 201).await;
+    } else {
+        let open = json!({"name": "Mine", "visibility": "open"});
+        for body in [mine, open] {
+            let answer = json_call(internal, ("POST", &spaces), &alice, body, 501).await;
+            assert_eq!(answer["code"], "server.feature_unsupported", "{answer}");
+            let detail = "This Lorebay server doesn't support personal-spaces.";
+            assert_eq!(answer["detail"], detail, "{answer}");
+        }
+    }
     let listed = json_call(internal, ("GET", &spaces), &alice, Value::Null, 200).await;
     let items = listed["items"].as_array().unwrap();
     assert_eq!(items.len(), usize::from(released), "{listed}");

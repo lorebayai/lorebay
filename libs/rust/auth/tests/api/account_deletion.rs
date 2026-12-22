@@ -1246,7 +1246,7 @@ async fn setup_s1_state(
             .build(),
     )
     .await?;
-    let mut personal = auth_a.clone();
+    let mut personal = harness.with_personal_spaces(auth_a)?;
     personal.org_tenant = OrgTenant::default();
     personal.org_tenant.set(alice_p.to_string())?;
     let alice_browser = create_browser_session(&personal, "alice").await?;

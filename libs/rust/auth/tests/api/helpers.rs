@@ -655,6 +655,16 @@ impl AuthHarness {
         )
     }
 
+    pub fn with_personal_spaces(&self, state: &AuthState) -> Result<AuthState> {
+        self.with_overrides(
+            state,
+            LibraryOverrides {
+                personal_spaces: true,
+                ..Default::default()
+            },
+        )
+    }
+
     pub async fn configure(
         &mut self,
         config: Config,
@@ -2173,6 +2183,7 @@ struct LibraryOverrides {
     caller: Option<Arc<dyn CallerResolver>>,
     request_kinds: Option<RequestKinds>,
     personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
+    personal_spaces: bool,
 }
 
 impl Debug for LibraryOverrides {
@@ -2231,6 +2242,7 @@ fn build_library_state_with(
         caller,
         request_kinds,
         personal_context_erasure,
+        personal_spaces,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -2256,20 +2268,20 @@ fn build_library_state_with(
     if let Some(policy) = policy {
         interfaces.caller_policy = policy;
     }
-    let surfaces = HashSet::from([PERSONAL_SPACES_SURFACE, SHORT_LINKS_SURFACE]);
-    LibraryState::new(
-        LibrarySettings::builder()
-            .released(Released::builder().surfaces(surfaces).build())
-            .web_base("http://localhost")
-            .public_url("http://127.0.0.1:8080")
-            .mcp_path("/mcp")
-            .server_name("test")
-            .server_version("0")
-            .authorization_server("http://127.0.0.1:8080/api")
-            .request_kinds(request_kinds.unwrap_or_default())
-            .build(),
-        interfaces,
-    )
+    let mut settings = LibrarySettings::builder()
+        .web_base("http://localhost")
+        .public_url("http://127.0.0.1:8080")
+        .mcp_path("/mcp")
+        .server_name("test")
+        .server_version("0")
+        .authorization_server("http://127.0.0.1:8080/api")
+        .request_kinds(request_kinds.unwrap_or_default())
+        .build();
+    if personal_spaces {
+        let surfaces = HashSet::from([PERSONAL_SPACES_SURFACE, SHORT_LINKS_SURFACE]);
+        settings.released = Released::builder().surfaces(surfaces).build();
+    }
+    LibraryState::new(settings, interfaces)
 }
 
 struct AuthPersonalContextJournal {
