@@ -88,13 +88,14 @@ export default async function AppLayout({
       />
     );
 
-  const { frame, namespace } = result;
+  const { frame, namespace, reader } = result;
   const { id, slug, permissions } = namespace;
   const fill = host.slots.pageBanner;
   const discovery = fill ? await readDiscovery() : undefined;
   return (
     <FrameRoute
       frame={frame}
+      reader={reader}
       namespace={{ id, slug, permissions }}
       namespaceBanner={
         fill && discovery
@@ -134,7 +135,7 @@ async function readAppFrame(
     const access = await readInboxAccess();
     if (access.kind === "denied") notFound();
   }
-  await requireViewer(address);
+  const viewer = await requireViewer(address);
   if (restriction === "denied") {
     const selection = await readNamespaceResolution();
     if (selection.kind === "move")
@@ -142,5 +143,5 @@ async function readAppFrame(
     if (selection.kind === "unknown") return { scopeDenied: true };
   }
   const [frame, namespace] = await Promise.all([readFrame(), pageNamespace()]);
-  return { frame, namespace };
+  return { frame, namespace, reader: viewer.userId };
 }

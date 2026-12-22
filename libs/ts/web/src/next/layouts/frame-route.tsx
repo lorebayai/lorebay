@@ -36,6 +36,10 @@ import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
 import {
+  useLiveOutline,
+  type LiveOutlinePage,
+} from "../../live/use-live-outline";
+import {
   isRouteId,
   createPageRoutes,
   pageRoute,
@@ -57,7 +61,7 @@ import {
 } from "../../shell/app-frame";
 import { AppNavigateScope } from "../../shell/navigation";
 import { SignOutForm } from "../../shell/sign-out-form";
-import { CurrentNamespace } from "./current-namespace";
+import { CurrentLiveView, CurrentNamespace } from "./current-namespace";
 
 const railAreas = {
   home: "home",
@@ -146,6 +150,13 @@ function sameRouteMatch(
   );
 }
 
+function countsAddress(base: string, namespace: { slug: string; id: string }) {
+  const url = new URL(base + "/web/counts");
+  url.searchParams.set("namespace", namespace.slug);
+  url.searchParams.set("namespace_id", namespace.id);
+  return url;
+}
+
 function pageArea(
   id: string | undefined,
   inNamespace: boolean,
@@ -168,6 +179,7 @@ function pageArea(
 
 export default function FrameRoute({
   frame,
+  reader,
   namespace,
   namespaceBanner,
   personalBanner,
@@ -178,6 +190,7 @@ export default function FrameRoute({
   panel,
 }: {
   frame: FrameData;
+  reader: string;
   namespace: { id: string; slug: string; permissions: ReadonlySet<string> };
   namespaceBanner?: ReactNode;
   personalBanner?: ReactNode;
@@ -256,7 +269,7 @@ export default function FrameRoute({
     .slice(0, 100)
     .map(({ id }: { id: string }) => id);
   const namespaceId = namespace.id;
-  const countsKey = `${namespaceId}/${namespace.slug}`;
+  const countsKey = `${reader}/${namespaceId}/${namespace.slug}`;
   const seenState = isReleased("seen_state", frame.released);
   const spaceSnapshot = seenState ? frame.spaces : undefined;
   const committedSpaceSnapshot = useRef(spaceSnapshot);
@@ -399,18 +412,79 @@ export default function FrameRoute({
     };
   }, [countsKey, seenState]);
 
+  const [registeredView, setRegisteredView] = useState<LiveOutlinePage>();
+  const [endingSession, setEndingSession] = useState(false);
+  const drawLiveView = useCallback((page: LiveOutlinePage) => {
+    setRegisteredView(page);
+    return () => {
+      setRegisteredView((current) => (current === page ? undefined : current));
+    };
+  }, []);
+  const livePage =
+    !endingSession &&
+    isReleased("live_view", frame.released) &&
+    match?.id === "task_live" &&
+    registeredView?.reader === reader &&
+    registeredView.namespaceId === namespace.id &&
+    registeredView.namespace === namespace.slug &&
+    registeredView.spaceId === spaceId &&
+    registeredView.space === openSpace &&
+    registeredView.key === match.params.key
+      ? registeredView
+      : undefined;
+  const live = !endingSession && isReleased("live", frame.released);
+  const leaveLostNamespace = useCallback(() => {
+    if (signingOut.current || leavingNamespace.current === namespaceId) return;
+    leavingNamespace.current = namespaceId;
+    const target = new URL(base + routePath("start"));
+    target.searchParams.set("lost", namespaceId);
+    window.location.assign(
+      withPageQuery(
+        base,
+        target.href,
+        new URLSearchParams(window.location.search),
+      ),
+    );
+  }, [base, namespaceId]);
+  const onLiveRefused = (signal: AbortSignal) => {
+    const scope = countsScope.current;
+    const answer = fetch(countsAddress(base, namespace), { signal });
+    const finish = (status?: number) => {
+      if (
+        signal.aborted ||
+        countsScope.current !== scope ||
+        signingOut.current ||
+        leavingNamespace.current === namespaceId
+      )
+        return;
+      if (status === 404) leaveLostNamespace();
+      else window.location.replace(window.location.href);
+    };
+    void answer.then(
+      (response) => {
+        finish(response.status);
+      },
+      () => {
+        finish();
+      },
+    );
+  };
+  const liveOutline = useLiveOutline(livePage, {
+    base,
+    live,
+    presence: isReleased("presence", frame.released),
+    onRefused: onLiveRefused,
+  });
+
   useLiveStream(
     {
-      namespace: isReleased("live", frame.released) ? namespace.slug : "",
+      namespace: live ? namespace.slug : "",
       space: currentSpace ? openSpace : undefined,
-      liveView:
-        currentSpace && (match?.id === "goal_live" || match?.id === "task_live")
-          ? match.params.key
-          : undefined,
+      liveView: liveOutline.snapshot.visible ? livePage?.key : undefined,
       switcher,
     },
     (hint) => {
-      const { kind } = hint;
+      const kind = hint.kind === "scope_lost" ? "resync" : hint.kind;
       function showingNamespace() {
         return (
           !signingOut.current &&
@@ -420,22 +494,22 @@ export default function FrameRoute({
         );
       }
       if (!showingNamespace()) return;
+      const consumed = liveOutline.session?.onHint(hint) ?? false;
+      if (kind === "open" || (hint.kind === "scope_lost" && consumed)) return;
+      const resync = kind === "resync";
       const reconcileSeen =
         seenState &&
-        (kind === "resync" ||
+        (resync ||
           ((kind === "feed" || kind === "display") &&
             hint.scopes.some(({ scope }) => scope === "person")));
-      if (kind === "resync" && !reconcileSeen) {
-        router.refresh();
-        return;
-      }
       const openingFailed = kind === "stream_error";
       const scopes = hint.scopes.filter(
         (scope) =>
           scope.scope !== "switcher" ||
           (scope.at !== undefined && switcher[scope.at] !== undefined),
       );
-      if (!openingFailed && !reconcileSeen && scopes.length === 0) return;
+      if (!openingFailed && !resync && !reconcileSeen && scopes.length === 0)
+        return;
       const hintedSpaces =
         seenState && kind === "feed"
           ? scopes.flatMap((scope) => {
@@ -449,6 +523,7 @@ export default function FrameRoute({
       const accessChanged = kind === "access" || openingFailed;
       const recheckNamespace =
         accessChanged ||
+        resync ||
         (kind === "inbox" && scopes.some(({ scope }) => scope === "person"));
       const shows = (
         hint: HintKind,
@@ -466,24 +541,23 @@ export default function FrameRoute({
         );
       const pageShowsHint =
         !openingFailed &&
-        kind !== "resync" &&
-        (shows(kind, entry, match) || shows(kind, panelEntry, panelMatch));
+        !resync &&
+        ((!consumed && shows(kind, entry, match)) ||
+          shows(kind, panelEntry, panelMatch));
       const refreshAfterCounts =
-        accessChanged ||
-        reconcileSeen ||
+        ((!consumed || panelOpen) &&
+          (accessChanged || resync || reconcileSeen)) ||
         pageShowsHint ||
-        (kind !== "resync" && shellMetadataHints.has(kind));
+        (!openingFailed && !resync && shellMetadataHints.has(kind));
       if (!recheckNamespace && !reconcileSeen && hintedSpaces.length === 0) {
         if (pageShowsHint) {
           router.refresh();
           return;
         }
-        if (kind === "resync" || !shellHints.has(kind)) return;
+        if (!shellHints.has(kind)) return;
       }
 
-      const url = new URL(base + "/web/counts");
-      url.searchParams.set("namespace", namespace.slug);
-      url.searchParams.set("namespace_id", namespace.id);
+      const url = countsAddress(base, namespace);
       const active = countsScope.current;
       if (!active || active.id !== countsKey) return;
       const readNumber = ++active.latest;
@@ -507,14 +581,8 @@ export default function FrameRoute({
         .then(async (response) => {
           if (!stillActive()) return;
           if (response.status === 404) {
-            const target = new URL(base + routePath("start"));
-            target.searchParams.set("lost", namespace.id);
-            const href = withPageQuery(
-              base,
-              target.href,
-              new URLSearchParams(window.location.search),
-            );
-            window.location.assign(href);
+            liveOutline.session?.stop();
+            leaveLostNamespace();
             return;
           }
 
@@ -565,6 +633,7 @@ export default function FrameRoute({
         .catch(finish);
     },
     basePath,
+    reader,
   );
 
   const navigation = {
@@ -699,6 +768,9 @@ export default function FrameRoute({
     onSignOut: () => {
       if (signingOut.current) return;
       signingOut.current = true;
+      liveOutline.session?.stop();
+      setRegisteredView(undefined);
+      setEndingSession(true);
       startTransition(async () => {
         await pendingPost.current;
         await signOut();
@@ -716,9 +788,19 @@ export default function FrameRoute({
   const pageBanner = scope === "person" ? personalBanner : namespaceBanner;
   const content = (
     <>
-      <FrameSpaceScope.Provider value={currentSpace}>
-        {children}
-      </FrameSpaceScope.Provider>
+      <CurrentLiveView.Provider
+        value={{
+          draw: drawLiveView,
+          reader,
+          endingSession,
+          page: livePage,
+          outline: liveOutline,
+        }}
+      >
+        <FrameSpaceScope.Provider value={currentSpace}>
+          {children}
+        </FrameSpaceScope.Provider>
+      </CurrentLiveView.Provider>
       <noscript>
         <SignOutForm action={signOut} />
       </noscript>
