@@ -91,8 +91,8 @@ The prepare binary migrates the whole OSS registry; generation selects only
 the requested crate's existing tables and leaves its folder alone if none
 exist. The generator accepts every column type.
 The shared script builds `sea-orm-cli` at the workspace's SeaORM version with
-`sqlx-postgres`. The install root is `$HOME/.cache/lorebay/entity-tools-postgres`
-and the build directory is
+`sqlx-postgres`; CI caches the executable and its build directory. The install
+root is `$HOME/.cache/lorebay/entity-tools-postgres` and the build directory is
 `$HOME/.cache/lorebay/entity-tools-postgres-build`.
 
 ## Making a change

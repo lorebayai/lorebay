@@ -56,9 +56,9 @@ Every pull request must pass these jobs, then pass them again in the merge queue
   including typed ESLint, and checks crate layers, request cards and entities.
   `lint-root` checks formatting, Markdown links, ESLint outside projects with
   their own lint config, and the lockfile ban on npm key-management SDKs.
-- `integration` runs the SQLite scenario suites in three shards. The `daemon` shard runs `services/daemon` and `apps/cli`, `server` runs `libs/rust/renderer` and `libs/rust/server`, and `rest` runs the remaining crates.
+- `integration` runs the SQLite scenario suites in four shards. The `daemon` shard runs `services/daemon`, `cli` runs `apps/cli`, `server` runs `libs/rust/renderer` and `libs/rust/server`, and `rest` runs the remaining crates.
   `integration-postgres` runs `server` and `rest` on Postgres 18 on both events and adds `daemon` in the merge queue.
-  The `daemon` and `rest` shards use `root:integration-batch` or `root:integration-postgres-batch` to group affected projects into as few Cargo runs as their features allow.
+  The batched shards (`daemon`, `cli` and `rest`) use `root:integration-batch` or `root:integration-postgres-batch` to group affected projects into as few Cargo runs as their features allow.
   The `server` shard runs its affected projects' own tasks. Each job requires all its scheduled shards to pass.
 - `deny`: `moon run services/daemon:deny apps/cli:deny` with `CI` empty; checks
   dependency advisories, bans, licenses and sources for both executables, and

@@ -35,12 +35,14 @@ Imported by `.github/AGENTS.md`.
 
 ## Cargo cache
 
-- Nightly journeys save Cargo's registry downloads and index. Pull request
-  and merge queue Rust build jobs can restore that cache and compile in
-  their own runners.
-- Cache the registry archives and index. Use the runner OS, architecture
-  and `Cargo.lock` hash as the key so the same downloads serve every build.
-- The renderer image uses its own BuildKit cache for Docker layers.
+- `cargo-cache.yml` warms the shared compiled dependency cache on `main`
+  using `Swatinem/rust-cache` with third-party dependencies only. It sets
+  `cancel-in-progress: false` so a push never cancels a run saving a new key.
+- Jobs that share the cache run `bash ci/rust-toolchain.sh`, declare the same
+  `CARGO*` profile variables, and use the same `shared-key` and
+  `cache-directories`. Bump `shared-key` when `Cargo.toml` changes
+  `[profile]` or `[workspace.dependencies]` features.
+- `renderer-cache.yml` keeps the renderer image's BuildKit cache warm.
 
 ## Runs
 

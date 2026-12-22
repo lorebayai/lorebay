@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  CARGO_INCREMENTAL: "0"
+  # rust-cache hashes CARGO* variables, so workflows sharing its key use the same profiles.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   # A merge group has no base branch, so moon compares it with its parent commit: main, or the queue entry ahead.
@@ -111,17 +111,17 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
-        run: rustup toolchain install --no-self-update
+        run: bash ci/rust-toolchain.sh
       - name: Configure Test Postgres
         run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
-      - name: Restore Cargo Downloads
-        uses: actions/cache/restore@v6.1.0
+      - name: Restore Cargo Cache
+        uses: Swatinem/rust-cache@v2.9.3
         with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-          key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-
+          shared-key: ci-linux-tests-lib-v6
+          cache-directories: |
+            ~/.cache/lorebay/entity-tools-postgres
+            ~/.cache/lorebay/entity-tools-postgres-build
+          save-if: "false"
       - name: Check Rust Changes
         id: rust
         shell: bash
@@ -256,16 +256,16 @@ jobs:
         run: moon query tasks --affected --id test --toolchain rust | jq -r '"affected=\(.tasks | length > 0)"' >> "$GITHUB_OUTPUT"
       - name: Install Rust Toolchain
         if: steps.rust.outputs.affected == 'true'
-        run: rustup toolchain install --no-self-update
-      - name: Restore Cargo Downloads
+        run: bash ci/rust-toolchain.sh
+      - name: Restore Cargo Cache
         if: steps.rust.outputs.affected == 'true'
-        uses: actions/cache/restore@v6.1.0
+        uses: Swatinem/rust-cache@v2.9.3
         with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-          key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-
+          shared-key: ci-linux-tests-lib-v6
+          cache-directories: |
+            ~/.cache/lorebay/entity-tools-postgres
+            ~/.cache/lorebay/entity-tools-postgres-build
+          save-if: "false"
       - name: Run Unit Tests
         if: steps.rust.outputs.affected == 'true'
         run: cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation
@@ -277,7 +277,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [daemon, server, rest]
+        shard: [daemon, cli, server, rest]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -297,15 +297,15 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
-        run: rustup toolchain install --no-self-update
-      - name: Restore Cargo Downloads
-        uses: actions/cache/restore@v6.1.0
+        run: bash ci/rust-toolchain.sh
+      - name: Restore Cargo Cache
+        uses: Swatinem/rust-cache@v2.9.3
         with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-          key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-
+          shared-key: ci-linux-tests-lib-v6
+          cache-directories: |
+            ~/.cache/lorebay/entity-tools-postgres
+            ~/.cache/lorebay/entity-tools-postgres-build
+          save-if: "false"
       - name: Setup Docker Buildx
         if: matrix.shard == 'server'
         uses: docker/setup-buildx-action@v4.4.1
@@ -361,15 +361,15 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
-        run: rustup toolchain install --no-self-update
-      - name: Restore Cargo Downloads
-        uses: actions/cache/restore@v6.1.0
+        run: bash ci/rust-toolchain.sh
+      - name: Restore Cargo Cache
+        uses: Swatinem/rust-cache@v2.9.3
         with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-          key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-
+          shared-key: ci-linux-tests-lib-v6
+          cache-directories: |
+            ~/.cache/lorebay/entity-tools-postgres
+            ~/.cache/lorebay/entity-tools-postgres-build
+          save-if: "false"
       - name: Setup Docker Buildx
         if: matrix.shard == 'server'
         uses: docker/setup-buildx-action@v4.4.1

@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  CARGO_INCREMENTAL: "0"
+  # rust-cache hashes CARGO* variables, so workflows sharing its key use the same profiles.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   # moon refuses runInCI: false tasks while CI is set.
@@ -55,27 +55,15 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
-        run: rustup toolchain install --no-self-update
-      - name: Restore Cargo Downloads
-        id: cargo-downloads
-        uses: actions/cache/restore@v6.1.0
+        run: bash ci/rust-toolchain.sh
+      - name: Restore Cargo Cache
+        uses: Swatinem/rust-cache@v2.9.3
         with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-          key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-      - name: Fetch Cargo Downloads
-        if: steps.cargo-downloads.outputs.cache-hit != 'true'
-        id: cargo-fetch
-        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
-      - name: Save Cargo Downloads
-        if: steps.cargo-fetch.outcome == 'success'
-        uses: actions/cache/save@v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-          key: ${{ steps.cargo-downloads.outputs.cache-primary-key }}
+          shared-key: ci-linux-tests-lib-v6
+          cache-directories: |
+            ~/.cache/lorebay/entity-tools-postgres
+            ~/.cache/lorebay/entity-tools-postgres-build
+          save-if: "false"
       # packages.microsoft.com intermittently answers 403, which fails apt-get update; nothing here installs from it.
       - name: Drop Microsoft Source
         shell: bash

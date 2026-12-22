@@ -1,0 +1,75 @@
+name: Cargo Cache
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # rust-cache hashes CARGO* variables, so workflows sharing its key use the same profiles.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  warmup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      # The moon download sometimes times out (curl exit code 28); retry the setup once.
+      - name: Setup Moon
+        id: moon
+        continue-on-error: true
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Retry Setup Moon
+        if: steps.moon.outcome == 'failure'
+        uses: moonrepo/setup-toolchain@v0.6.5
+        with:
+          moon-version: 2.6.5
+      - name: Install Rust Toolchain
+        run: bash ci/rust-toolchain.sh
+      - name: Cache Cargo Dependencies
+        id: cargo-cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ci-linux-tests-lib-v6
+          cache-directories: |
+            ~/.cache/lorebay/entity-tools-postgres
+            ~/.cache/lorebay/entity-tools-postgres-build
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Cache Entity Generator
+        env:
+          CI: ""
+        run: moon run libs/rust/server:entity-generator
+      - name: Run Workspace Clippy
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo clippy --workspace --all-targets --locked --features lorebay-server/entity-generation -- -D warnings
+      - name: Build Unit Tests
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo test --workspace --exclude lorebay-cli --lib --bins --locked --features lorebay-server/entity-generation --no-run
+      - name: Build Entity Preparer
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: bash ci/generate-entities.sh --build-only
+      - name: Build Batch Targets
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: moon run root:integration-batch root:integration-postgres-batch -- all --no-run
+      - name: Build Reference Host
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo build --locked --package lorebay-server --example reference_host
+      - name: Build Server Tests
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo test --package lorebay-server --test api --locked --no-run
+      - name: Build Renderer Tests
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo test --package lorebay-renderer --test api --locked --no-run
