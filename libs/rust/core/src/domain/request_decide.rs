@@ -20,7 +20,7 @@ use super::person_request_apply::StepUpWait;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_requests::{person_request_result, project_request_result, unknown_request};
 use super::request_ask::{clean_optional, invalid};
-use super::request_not_me::settle_void;
+use super::request_not_me::{record_hold, settle_void};
 use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, refusal_words, relay_channel, relay_context,
 };
@@ -705,6 +705,13 @@ pub(super) async fn settle_or_take_back_hold(
             .update(hold.clone().into_active_model().reset_all())
             .await?;
     }
+    if hold.kind == "not_me"
+        && hold.state == "taken_back"
+        && let Some(decision) = hold.decision_id
+    {
+        let ids = (hold.holder_person_id, decision);
+        record_hold(write, row, ids, crate::REQUEST_HOLD_TAKEN_BACK).await?;
+    }
     Ok(hold)
 }
 
@@ -731,6 +738,22 @@ pub(super) async fn settle_held_voids(
         settled |= hold.state == "settled";
     }
     Ok(settled)
+}
+
+/// Settles the due Not me holds of a task's requests; the caller holds the task lock.
+pub(super) async fn settle_due_voids(
+    write: &mut Write<'_>,
+    task: Uuid,
+) -> Result<bool, PersonRequestError> {
+    let mut rows = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .reopenable_blocking(task)
+        .await?;
+    if rows.is_empty() {
+        return Ok(false);
+    }
+    settle_held_voids(write, &mut rows, |_, _| HoldAction::Keep).await
 }
 
 pub(super) fn is_task_holding_caller(caller: &Caller, task: &space_task::Model) -> bool {
@@ -848,13 +871,16 @@ pub(super) async fn stale_task_requests(
     task: &space_task::Model,
 ) -> Result<(), PersonRequestError> {
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
-    let rows = PersonRequestRepository::builder()
+    let mut rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .pending_task(task.id, task.result_revision, false)
         .await?;
+    // Every hold ends before the task reconciles, which would settle a sibling still read here.
+    for row in &mut rows {
+        settle_or_take_back(write, row, now, HoldAction::TakeBack).await?;
+    }
     for mut row in rows {
-        settle_or_take_back(write, &mut row, now, HoldAction::TakeBack).await?;
         super::task_leases::reconcile_request(write, &row).await?;
         if row.status != "pending" {
             continue;
@@ -1201,6 +1227,10 @@ fn validate_answer_shape(
     operation: WriteOperation,
     input: &RequestAnswer,
 ) -> Result<(), PersonRequestError> {
+    // An unnamed agent is refused before any lookup, so it learns nothing about the target.
+    if caller.is_agent() {
+        caller.agent()?;
+    }
     if input.version.is_some_and(|version| version < 1) {
         return Err(invalid("version", "Provide a positive version."));
     }

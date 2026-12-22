@@ -2384,17 +2384,21 @@ impl<'a> Write<'a> {
     ) {
         self.record_metadata(operation, tenant, refs, metadata);
         if let Some(record) = self.records.last_mut() {
-            let caller = Caller::builder()
-                .person_id(holder.to_string())
-                .tenant_id(tenant)
-                .tenant_kind(TenantKind::Org)
-                .org_role(None)
-                .agent(None)
-                .agent_sign_in_id(None)
-                .channel(Some(crate::ActorChannel::Web))
-                .build();
-            record.caller = Some(caller);
+            record.caller = Some(holder_caller(tenant, holder));
             record.occurred_at = Some(deadline);
+        }
+    }
+
+    /// Records a held decision's own event as its holder's, whoever's write ends the hold.
+    pub(crate) fn record_holder_event(
+        &mut self,
+        kind: EventKind,
+        (tenant, holder): (&str, Uuid),
+        parts: (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+    ) {
+        self.record_kind_metadata(WriteOperation::NotMeRequest, kind, tenant, parts);
+        if let Some(record) = self.records.last_mut() {
+            record.caller = Some(holder_caller(tenant, holder));
         }
     }
 
@@ -2912,6 +2916,18 @@ struct AskedCall {
     caller: Caller,
     operation: WriteOperation,
     person_add: Option<PersonAddVia>,
+}
+
+fn holder_caller(tenant: &str, holder: Uuid) -> Caller {
+    Caller::builder()
+        .person_id(holder.to_string())
+        .tenant_id(tenant)
+        .tenant_kind(TenantKind::Org)
+        .org_role(None)
+        .agent(None)
+        .agent_sign_in_id(None)
+        .channel(Some(crate::ActorChannel::Web))
+        .build()
 }
 
 enum WriteProgress {

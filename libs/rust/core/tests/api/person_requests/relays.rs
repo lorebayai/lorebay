@@ -6,9 +6,9 @@ use lorebay_core::{
     KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead, NotMeRequestInput,
     PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestRejection,
     PersonRequestSource, PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer,
-    SpaceRole, VersionedKnowledgeTarget, add_pin, answer_request, delete_knowledge_entry,
-    not_me_knowledge, not_me_request, read_events, read_not_me_states, read_person_request,
-    reject_person_request, submit_person_request, withdraw_person_request,
+    SpaceRole, VersionedKnowledgeTarget, add_pin, answer_request, answer_request_in_namespace,
+    delete_knowledge_entry, not_me_knowledge, not_me_request, read_events, read_not_me_states,
+    read_person_request, reject_person_request, submit_person_request, withdraw_person_request,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -118,6 +118,48 @@ pub(super) async fn void(
         .await
         .unwrap()
         .request
+}
+
+#[tokio::test]
+async fn request_decision_refuses_unnamed_agent_before_looking_up_request() {
+    with_sqlite(async |fixture, _| unnamed_agent_refused(fixture).await).await;
+    with_postgres(unnamed_agent_refused).await;
+}
+
+async fn unnamed_agent_refused(fixture: &Fixture) {
+    fixture.space().await;
+    let body = json!({"question":"Which way?"});
+    let asked = questions::question(fixture, &fixture.agent, &fixture.person, body)
+        .await
+        .unwrap();
+    let real = asked.request.details.id.clone();
+    let unnamed = Caller {
+        agent: None,
+        agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..fixture.person.clone()
+    };
+    for id in [real, Uuid::now_v7().to_string()] {
+        let input = RequestAnswer {
+            text: Some("East".into()),
+            quote: Some(WORDS.into()),
+            ..RequestAnswer::default()
+        };
+        let answered = fixture
+            .state
+            .run_write(async |write| answer_request_in_namespace(write, &unnamed, &id, input).await)
+            .await
+            .unwrap_err();
+        assert_eq!(answered.code(), "agent.not_named");
+        let input = serde_json::from_value(json!({"decision":Uuid::now_v7()})).unwrap();
+        let voided = fixture
+            .state
+            .run_write(async |write| {
+                not_me_request(write, &unnamed, PersonRequestTarget::Id(&id), input).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(voided.code(), "agent.not_named");
+    }
 }
 
 #[tokio::test]
@@ -1053,8 +1095,11 @@ async fn beats_pick(fixture: &Fixture) {
         .await
         .unwrap();
     assert_pick_beaten(&state, &web, &id).await;
-    let events = questions::request_events(fixture).await.unwrap();
-    let resolved = events.iter().find(|event| event.kind == "request.resolved");
+    let is_resolved = |event: &Event| event.kind == "request.resolved";
+    let events = wait_for_events(&fixture.database, 1, is_resolved)
+        .await
+        .unwrap();
+    let resolved = events.iter().find(|event| is_resolved(event));
     let person = Uuid::parse_str(web.person_id()).unwrap();
     assert!(resolved.unwrap().recipients.contains(&person));
     let input = json!({"decision":decision(fixture, &id).await});

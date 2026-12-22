@@ -510,26 +510,13 @@ async fn lock_batch_tasks(
     let tasks = TaskRepository::builder()
         .connection(write.transaction())
         .build();
-    let sweeps = operation == WriteOperation::NotMeKnowledge
-        || (operation == WriteOperation::ApprovePersonRequest && child.action == "delete");
-    if !sweeps {
+    if !sweeps_entry(operation, child) {
         if let Some(task) = observed.from_task_id {
             tasks.lock_by_id(&task.to_string()).await?;
         }
         return Ok(Vec::new());
     }
-    let mut batches = KnowledgeProposalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .pending_parent_ids_for_entry(child.knowledge_id)
-        .await?;
-    batches.extend(
-        RequestHoldRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .held_void_parent_ids_for_entry(child.knowledge_id)
-            .await?,
-    );
+    let batches = entry_batches(write, child.knowledge_id).await?;
     let mut task_ids: BTreeSet<_> = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -542,6 +529,29 @@ async fn lock_batch_tasks(
     tasks
         .lock_ids(&task_ids.into_iter().collect::<Vec<_>>())
         .await?;
+    Ok(batches)
+}
+
+/// Whether the write stales the entry's other batches: a delete, or a taken-back approval.
+fn sweeps_entry(operation: WriteOperation, child: &proposal::Model) -> bool {
+    operation == WriteOperation::NotMeKnowledge
+        || (operation == WriteOperation::ApprovePersonRequest && child.action == "delete")
+}
+
+/// The batches a sweep of the entry may settle: with an open proposal on it, or a held Not me.
+async fn entry_batches(write: &Write<'_>, entry: Uuid) -> Result<Vec<Uuid>, PersonRequestError> {
+    let mut batches = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pending_parent_ids_for_entry(entry)
+        .await?;
+    batches.extend(
+        RequestHoldRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .held_void_parent_ids_for_entry(entry)
+            .await?,
+    );
     Ok(batches)
 }
 
@@ -1073,6 +1083,16 @@ async fn lock_proposal_parent(
         &settled,
     )
     .await?;
+    // The entry lock now stops new proposals. A batch that joined since `batches` was read would
+    // be locked after the space row, so plan again with it.
+    if sweeps_entry(operation, child_observed)
+        && entry_batches(write, entry.id)
+            .await?
+            .iter()
+            .any(|batch| !batches.contains(batch))
+    {
+        return Err(PersonRequestError::StalePlan);
+    }
     let parents = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()

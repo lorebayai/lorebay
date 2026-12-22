@@ -1181,6 +1181,8 @@ impl SpaceDeparture {
         caller: &Caller,
         now: DateTime<Utc>,
     ) -> anyhow::Result<AgentDeparture> {
+        // Every hold ends before a task reconciles, which would settle a sibling still read here.
+        let mut held = Vec::new();
         for row in &mut self.rows.requests {
             if let Some(hold) = self.holds.remove(&row.id) {
                 super::request_decide::settle_or_take_back_hold(
@@ -1191,8 +1193,16 @@ impl SpaceDeparture {
                     hold,
                 )
                 .await?;
-                super::task_leases::reconcile_request(write, row).await?;
+                held.push(row.id);
             }
+        }
+        for row in self
+            .rows
+            .requests
+            .iter()
+            .filter(|row| held.contains(&row.id))
+        {
+            super::task_leases::reconcile_request(write, row).await?;
         }
         self.rows.requests.retain(|row| row.status == "pending");
         let input = AgentDepartureInput {

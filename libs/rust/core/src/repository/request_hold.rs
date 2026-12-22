@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, Query, SelectStatement, SimpleExpr};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Select,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -95,22 +95,22 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
 
     /// Requests of any status whose held Not me would put a proposal back on this entry.
     pub async fn held_void_parent_ids_for_entry(&self, entry: Uuid) -> Result<Vec<Uuid>, DbErr> {
-        let proposals = Query::select()
-            .column(proposal::Column::Id)
-            .from(proposal::Entity)
-            .and_where(proposal::Column::KnowledgeId.eq(entry))
-            .to_owned();
-        let relays = Query::select()
-            .column(relay::Column::Id)
-            .from(relay::Entity)
-            .and_where(relay::Column::ProposalId.in_subquery(proposals))
-            .to_owned();
+        // Joins by primary key from the live holds, whatever the size of the history.
+        let decision = Entity::belongs_to(relay::Entity)
+            .from(Column::DecisionId)
+            .to(relay::Column::Id)
+            .into();
         Entity::find()
             .select_only()
             .column(Column::RequestId)
+            .join(JoinType::InnerJoin, decision)
+            .join(
+                JoinType::InnerJoin,
+                relay::Relation::SpaceKnowledgeProposal.def(),
+            )
             .filter(Column::State.eq("held"))
             .filter(Column::Kind.eq("not_me"))
-            .filter(Column::DecisionId.in_subquery(relays))
+            .filter(proposal::Column::KnowledgeId.eq(entry))
             .into_tuple()
             .all(self.connection)
             .await

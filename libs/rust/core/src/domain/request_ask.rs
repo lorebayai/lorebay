@@ -579,6 +579,7 @@ fn new_request(
         resolution_decision: None,
         resolution_option_id: None,
         resolution_text: None,
+        from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
         host_kind: None,

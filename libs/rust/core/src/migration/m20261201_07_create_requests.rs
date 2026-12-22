@@ -16,28 +16,7 @@ impl MigrationTrait for Migration {
         manager.create_table(person_request()).await?;
         manager.create_table(request_hold()).await?;
         create_attachment_spans(manager).await?;
-        manager
-            .create_index(
-                Index::create()
-                    .name("space_request_hold_request_id_key")
-                    .table(SpaceRequestHold::Table)
-                    .col(SpaceRequestHold::RequestId)
-                    .unique()
-                    .and_where(Expr::col(SpaceRequestHold::State).eq("held"))
-                    .to_owned(),
-            )
-            .await?;
-        manager
-            .create_index(index(
-                "space_request_hold_state_deadline_at_id_idx",
-                SpaceRequestHold::Table,
-                [
-                    SpaceRequestHold::State,
-                    SpaceRequestHold::DeadlineAt,
-                    SpaceRequestHold::Id,
-                ],
-            ))
-            .await?;
+        create_hold_indexes(manager).await?;
         manager.create_table(knowledge_proposal()).await?;
         create_request_relay(manager).await?;
         manager.create_table(agent_approval()).await?;
@@ -97,6 +76,7 @@ fn person_request() -> TableCreateStatement {
                 ),
         ))
         .col(uuid_null(SpacePersonRequest::FromTaskId))
+        .col(boolean(SpacePersonRequest::FromTaskDeleted).default(false))
         .col(uuid_null(SpacePersonRequest::OpenTaskId))
         .col(uuid_null(SpacePersonRequest::WaitsOn))
         .col(text(SpacePersonRequest::Status))
@@ -864,6 +844,38 @@ fn request_hold_shape() -> Condition {
                 .add(Expr::col(H::DecisionId).is_not_null())
                 .add(Expr::col(H::BeatenBy).is_null()),
         )
+}
+
+async fn create_hold_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .create_index(
+            Index::create()
+                .name("space_request_hold_request_id_key")
+                .table(SpaceRequestHold::Table)
+                .col(SpaceRequestHold::RequestId)
+                .unique()
+                .and_where(Expr::col(SpaceRequestHold::State).eq("held"))
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(index(
+            "space_request_hold_state_deadline_at_id_idx",
+            SpaceRequestHold::Table,
+            [
+                SpaceRequestHold::State,
+                SpaceRequestHold::DeadlineAt,
+                SpaceRequestHold::Id,
+            ],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_request_hold_request_id_idx",
+            SpaceRequestHold::Table,
+            [SpaceRequestHold::RequestId],
+        ))
+        .await
 }
 
 async fn create_attachment_spans(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

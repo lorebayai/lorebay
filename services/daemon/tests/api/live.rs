@@ -265,7 +265,14 @@ impl Events {
     }
 
     pub(super) async fn hint(&mut self, scope: &str, kind: &str) -> Result<Value> {
+        let hints = self.hints_until(scope, kind).await?;
+        hints.into_iter().last().context("no hint")
+    }
+
+    /// The hints up to and including the first of `kind` in `scope`.
+    pub(super) async fn hints_until(&mut self, scope: &str, kind: &str) -> Result<Vec<Value>> {
         timeout(Duration::from_secs(10), async {
+            let mut hints = Vec::new();
             loop {
                 let frame = self.frame().await?;
                 if !frame.starts_with("event: hint") {
@@ -278,10 +285,11 @@ impl Events {
                         .keys()
                         .all(|key| ["scope", "kinds", "at"].contains(&key.as_str()))
                 );
-                if body["scope"] == scope
-                    && body["kinds"].as_array().unwrap().contains(&json!(kind))
-                {
-                    return Ok(body);
+                let found = body["scope"] == scope
+                    && body["kinds"].as_array().unwrap().contains(&json!(kind));
+                hints.push(body);
+                if found {
+                    return Ok(hints);
                 }
             }
         })

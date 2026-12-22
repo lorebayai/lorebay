@@ -187,19 +187,18 @@ pub(super) async fn refusal_words(
 ) -> Result<RelayWords, PersonRequestError> {
     let space = target.space().ok();
     let names = relay_names(write, caller, parent, space).await?;
-    let number = parent
-        .number
-        .ok_or_else(|| anyhow::anyhow!("Missing request number"))?;
-    let key = format_key(KeyKind::Request, number);
+    // A Host request in no space has no number, so its words name no key.
+    let key = parent.number.map_or_else(String::new, |number| {
+        format!(" ({})", format_key(KeyKind::Request, number))
+    });
     let (asker, verb) = (names.asker, act.verb());
     let prefix = match target {
-        RelayTarget::Entry(entry) => format!(
-            "{asker}'s change to {} isn't {verb} yet ({key}).",
-            entry.path
-        ),
+        RelayTarget::Entry(entry) => {
+            format!("{asker}'s change to {} isn't {verb} yet{key}.", entry.path)
+        }
         RelayTarget::Request(row) => {
             let subject = request_subject(write, caller, row).await?;
-            format!("{asker}'s {subject} isn't {verb} yet ({key}).")
+            format!("{asker}'s {subject} isn't {verb} yet{key}.")
         }
     };
     let link = match space {
@@ -209,7 +208,9 @@ pub(super) async fn refusal_words(
                 &write.state().settings().web_base,
                 &caller.tenant_id,
                 space,
-                number,
+                parent
+                    .number
+                    .ok_or_else(|| anyhow::anyhow!("Missing request number"))?,
             )
             .await?
         }

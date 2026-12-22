@@ -275,6 +275,7 @@ pub(super) enum SpacePersonRequest {
     DecidedChannel,
     DecidedDevice,
     DecisionId,
+    FromTaskDeleted,
     FromTaskId,
     HostKind,
     HostTarget,

@@ -21,7 +21,7 @@ use crate::domain::key::{KeyKind, format_key};
 use crate::domain::person_request_list::{
     knowledge_decision_outcome, request_blocking, request_wire_kind,
 };
-use crate::domain::request_decide::decision_outcome;
+use crate::domain::request_decide::{decision_outcome, option_label};
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, short_link_address};
 use crate::encode_task_id;
@@ -357,15 +357,13 @@ impl Records {
         access: &FeedAccess<'_>,
         rows: impl Iterator<Item = &'a change::Model>,
     ) -> Result<(), DbErr> {
-        let rows = rows
-            .filter(|row| {
-                row.subkind == "answer"
-                    && self
-                        .requests
-                        .get(&row.record_id)
-                        .is_some_and(|request| request.kind == "knowledge")
-            })
-            .collect::<Vec<_>>();
+        let (rows, others): (Vec<_>, Vec<_>) =
+            rows.filter(|row| row.subkind == "answer").partition(|row| {
+                self.requests
+                    .get(&row.record_id)
+                    .is_some_and(|request| request.kind == "knowledge")
+            });
+        let voided = voided_decisions(&self.requests, &others);
         let ids = rows
             .iter()
             .filter_map(|row| stored_decision(row))
@@ -385,6 +383,7 @@ impl Records {
         let missed = ids
             .into_iter()
             .filter(|id| !self.proposals_by_decision.contains_key(id))
+            .chain(voided)
             .collect::<Vec<_>>();
         self.relays_by_decision = RequestRelayRepository::builder()
             .connection(access.tx)
@@ -727,28 +726,43 @@ impl Records {
                 .flatten();
             return knowledge_decision_outcome(&proposal.status, reason).1;
         }
-        if let Some(relay) = decision
+        decision
             .and_then(|id| self.relays_by_decision.get(&id))
-            .filter(|relay| {
-                relay.tenant_id == request.tenant_id
-                    && relay.request_id == request.id
-                    && matches!(
-                        relay.operation.as_str(),
-                        "decline_knowledge" | "approve_knowledge"
-                    )
-            })
-        {
-            return knowledge_decision_outcome(
-                if relay.operation == "approve_knowledge" {
-                    "approved"
-                } else {
-                    "rejected"
-                },
-                None,
+            .filter(|relay| relay.tenant_id == request.tenant_id && relay.request_id == request.id)
+            .map_or_else(
+                || decision_outcome(request),
+                |relay| relay_outcome(request, relay),
             )
-            .1;
-        }
-        decision_outcome(request)
+    }
+}
+
+/// A Question or Approval decision its request no longer carries was taken back.
+fn voided_decisions(
+    requests: &HashMap<Uuid, request::Model>,
+    rows: &[&change::Model],
+) -> Vec<Uuid> {
+    rows.iter()
+        .filter_map(|row| {
+            let request = requests.get(&row.record_id)?;
+            stored_decision(row).filter(|id| {
+                matches!(request.kind.as_str(), "approval" | "question")
+                    && request.decision_id != Some(*id)
+            })
+        })
+        .collect()
+}
+
+/// Words a relayed decision from its relay, which outlives the request's own outcome.
+fn relay_outcome(request: &request::Model, relay: &relay::Model) -> String {
+    match relay.operation.as_str() {
+        "answer_request" => relay
+            .mapped_option_id
+            .and_then(|id| option_label(request, &id.to_string()))
+            .unwrap_or_else(|| "Answered".into()),
+        "approve_knowledge" => knowledge_decision_outcome("approved", None).1,
+        "approve_request" => "Approved".into(),
+        "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
+        _ => "Declined".into(),
     }
 }
 

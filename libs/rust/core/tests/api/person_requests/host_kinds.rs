@@ -346,6 +346,15 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
             ..
         }
     ));
+    let quoted = RequestApproval {
+        quote: Some("Yes.".into()),
+        ..RequestApproval::default()
+    };
+    let kept = state
+        .run_write(async |write| approve_request(write, &fixture.agent, SPACE, id, quoted).await)
+        .await
+        .unwrap_err();
+    assert_eq!(kept.code(), "request.relay_not_allowed");
     assert_eq!(counts.check.load(Ordering::SeqCst), 0);
     let ApproveRequestOutcome::Done(first) = state
         .run_write(async |write| {

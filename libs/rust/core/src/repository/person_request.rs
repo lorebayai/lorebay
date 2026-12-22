@@ -224,6 +224,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await?;
         Entity::update_many()
             .col_expr(Column::FromTaskId, Expr::value(Option::<Uuid>::None))
+            .col_expr(Column::FromTaskDeleted, Expr::value(true))
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::FromTaskId.eq(task_id))
             .exec(self.connection)
@@ -259,6 +260,19 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if !include_host_kinds {
             query = query.filter(Column::HostKind.is_null());
         }
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
+    }
+    /// The task's resolved Blocking requests a held Not me can reopen, locked.
+    pub async fn reopenable_blocking(&self, task: Uuid) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::FromTaskId.eq(task))
+            .filter(Column::Blocking.eq(true))
+            .filter(Column::Status.eq("resolved"))
+            .filter(held_void_scope())
+            .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::NoKeyUpdate);
         }

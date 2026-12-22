@@ -479,6 +479,25 @@ pub(super) async fn reconcile_wait(
     if !matches!(row.state.as_str(), "working" | "waiting") {
         return Ok(());
     }
+    // A due Not me moves the task as it settles: as its holder, at its deadline.
+    // Boxed: inlined, it overflows a debug build's stack under a task write.
+    if Box::pin(super::request_decide::settle_due_voids(write, row.id)).await?
+        && let Some(settled) = TaskRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_id(&row.id.to_string())
+            .await?
+        && matches!(settled.state.as_str(), "working" | "waiting")
+    {
+        *row = settled;
+    }
+    apply_wait(write, row, at).await
+}
+
+async fn apply_wait(write: &mut Write<'_>, row: &mut task::Model, at: i64) -> anyhow::Result<()> {
+    if !matches!(row.state.as_str(), "working" | "waiting") {
+        return Ok(());
+    }
     let next = wait_snapshot(write, row.id).await?;
     if !matches!(next.state.as_str(), "working" | "waiting") {
         return Ok(());
@@ -552,19 +571,49 @@ pub(super) async fn reconcile_request_at(
     row: &request::Model,
     at: i64,
 ) -> anyhow::Result<Option<crate::Refs>> {
+    let Some(mut task) = lock_request_task(write, row).await? else {
+        return Ok(None);
+    };
+    let before = task.state.clone();
+    reconcile_wait(write, &mut task, at).await?;
+    finish_request_wait(write, row, task, &before).await
+}
+
+/// `reconcile_request_at` for the Not me now settling, which still reads as a due hold.
+pub(super) async fn reconcile_settling_void(
+    write: &mut Write<'_>,
+    row: &request::Model,
+    at: i64,
+) -> anyhow::Result<()> {
+    let Some(mut task) = lock_request_task(write, row).await? else {
+        return Ok(());
+    };
+    let before = task.state.clone();
+    apply_wait(write, &mut task, at).await?;
+    finish_request_wait(write, row, task, &before).await?;
+    Ok(())
+}
+
+async fn lock_request_task(
+    write: &Write<'_>,
+    row: &request::Model,
+) -> Result<Option<task::Model>, sea_orm::DbErr> {
     let Some(task_id) = row.from_task_id else {
         return Ok(None);
     };
-    let Some(mut task) = TaskRepository::builder()
+    TaskRepository::builder()
         .connection(write.transaction())
         .build()
         .lock_by_id(&task_id.to_string())
-        .await?
-    else {
-        return Ok(None);
-    };
-    let before = task.clone();
-    reconcile_wait(write, &mut task, at).await?;
+        .await
+}
+
+async fn finish_request_wait(
+    write: &Write<'_>,
+    row: &request::Model,
+    mut task: task::Model,
+    before: &str,
+) -> anyhow::Result<Option<crate::Refs>> {
     if row.blocking && task.state == "waiting" && row.created_at > task.last_activity_at {
         task.last_activity_at = row.created_at;
         task.clone()
@@ -573,7 +622,7 @@ pub(super) async fn reconcile_request_at(
             .update(write.transaction())
             .await?;
     }
-    Ok((before.state != task.state).then(|| object_refs("task", task.id, Some(task.space_id))))
+    Ok((before != task.state).then(|| object_refs("task", task.id, Some(task.space_id))))
 }
 
 /// Advances through claim candidates, applying at most one lapse per write.

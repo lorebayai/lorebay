@@ -1367,36 +1367,36 @@ pub(crate) async fn approve<S: WebApiState>(
         operation: WriteOperation::ApprovePersonRequest,
         target: CallTarget::Space(&space),
     };
-    let written = write_once(
-        state.library(),
-        call,
-        async |write| match approve_person_request(
-            write,
-            &caller,
-            &space,
-            &path.proposal,
-            (request.hash, request.quote),
-        )
-        .await
-        .map_err(ApiProblem::from)
-        .map_err(ApproveExit::Problem)?
-        {
-            ApprovePersonRequestOutcome::Done { request, removed } => Ok((
-                PersonRequestWrite {
-                    request: *request,
-                    removed,
-                },
-                RecordedOutcome {
-                    status: 200_u16,
-                    result_ids: vec![
-                        Uuid::parse_str(&path.proposal)
-                            .map_err(|_| ApproveExit::Problem(ApiProblem::not_found()))?,
-                    ],
-                    erasure_entry_id: None,
-                },
-            )),
-            ApprovePersonRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
+    let input = (request.hash, request.quote);
+    let written = lorebay_core::run_retrying_write(
+        || {
+            let input = input.clone();
+            let (caller, space, proposal) = (&caller, &space, &path.proposal);
+            write_once(state.library(), call.clone(), async move |write| {
+                match approve_person_request(write, caller, space, proposal, input)
+                    .await
+                    .map_err(ApiProblem::from)
+                    .map_err(ApproveExit::Problem)?
+                {
+                    ApprovePersonRequestOutcome::Done { request, removed } => Ok((
+                        PersonRequestWrite {
+                            request: *request,
+                            removed,
+                        },
+                        RecordedOutcome {
+                            status: 200_u16,
+                            result_ids: vec![
+                                Uuid::parse_str(proposal)
+                                    .map_err(|_| ApproveExit::Problem(ApiProblem::not_found()))?,
+                            ],
+                            erasure_entry_id: None,
+                        },
+                    )),
+                    ApprovePersonRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
+                }
+            })
         },
+        |error| matches!(error, ApproveExit::Problem(problem) if problem.is_stale_plan()),
     )
     .await;
     finish_approve(&state, &caller, written).await

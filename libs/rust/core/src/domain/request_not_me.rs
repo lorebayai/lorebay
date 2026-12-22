@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
@@ -84,6 +84,9 @@ impl Askers {
         // Only a Question or Approval waits on its asker; `askers` loads nothing for other kinds.
         if !matches!(row.kind.as_str(), "question" | "approval") {
             return false;
+        }
+        if row.from_task_deleted {
+            return true;
         }
         if let Some(task) = row.from_task_id {
             return self.tasks.get(&task).is_none_or(|task| {
@@ -537,6 +540,10 @@ fn not_me_step(
     caller: &crate::Caller,
     input: &NotMeRequestInput,
 ) -> Result<NotMeStep, PersonRequestError> {
+    // An unnamed agent is refused before any lookup, so it learns nothing about the target.
+    if caller.is_agent() {
+        caller.agent()?;
+    }
     let (hold, undo) = (input.hold == Some(true), input.undo == Some(true));
     if !hold && !undo {
         return Ok(NotMeStep::Void);
@@ -640,26 +647,31 @@ async fn hold_not_me(
         ));
     }
     insert_hold(write, caller, row, HoldKind::NotMe { decision }).await?;
-    record_hold(write, caller, row, (crate::REQUEST_HELD, decision));
+    let holder = require_stored_id(caller.person_id())?;
+    record_hold(write, row, (holder, decision), crate::REQUEST_HELD).await?;
     not_me_result(write, caller, row, Vec::new()).await
 }
 
-/// Records a held Not me's own events, which reach its holder alone.
-fn record_hold(
+/// Records a held Not me's own events, which reach its holder's account alone.
+pub(super) async fn record_hold(
     write: &mut crate::Write<'_>,
-    caller: &crate::Caller,
     row: &request::Model,
-    (kind, decision): (crate::EventKind, Uuid),
-) {
-    write.record_kind_metadata(
-        WriteOperation::NotMeRequest,
-        kind,
-        &caller.tenant_id,
-        (
-            vec![object_refs("request", row.id, row.space_id)],
-            BTreeMap::from([("decision".into(), serde_json::json!(decision))]),
-        ),
-    );
+    (holder, decision): (Uuid, Uuid),
+    kind: crate::EventKind,
+) -> Result<(), PersonRequestError> {
+    let account = write
+        .state()
+        .person_identities_in(write.transaction(), row.tenant_id, &[holder])
+        .await?
+        .get(&holder)
+        .map(|(account, _)| *account);
+    let metadata = BTreeMap::from([
+        ("decision".into(), serde_json::json!(decision)),
+        (crate::HOLDER_ACCOUNT_ID.into(), serde_json::json!(account)),
+    ]);
+    let refs = vec![object_refs("request", row.id, row.space_id)];
+    write.record_holder_event(kind, (&row.tenant_id.to_string(), holder), (refs, metadata));
+    Ok(())
 }
 
 /// An Undo is judged on the hold alone: a settled one has already voided its relay.
@@ -676,12 +688,6 @@ async fn judge_undo(
             && Some(hold.holder_person_id) == person
     };
     if hold.is_some_and(|hold| own(&hold, "taken_back")) {
-        record_hold(
-            write,
-            caller,
-            row,
-            (crate::REQUEST_HOLD_TAKEN_BACK, relay.id),
-        );
         return not_me_result(write, caller, row, Vec::new()).await;
     }
     let settled = RequestHoldRepository::builder()
@@ -850,7 +856,7 @@ pub(super) async fn settle_void(
     );
     // A Knowledge batch blocks no task.
     if !knowledge {
-        super::task_leases::reconcile_request_at(write, &parent, at).await?;
+        super::task_leases::reconcile_settling_void(write, &parent, at).await?;
     }
     *row = parent;
     Ok(())
@@ -871,9 +877,10 @@ async fn declined_child(
         .connection(write.transaction())
         .build();
     let entry = if proposal.action == "create" {
-        entries
-            .lock_by_id(&proposal.knowledge_id.to_string())
-            .await?
+        // FOR NO KEY UPDATE, as a submission already holds it: restoring changes no key.
+        let id = BTreeSet::from([proposal.knowledge_id]);
+        let space = proposal.space_id.to_string();
+        entries.lock_targets(&space, &[], &id).await?.pop()
     } else {
         entries.by_ids(&[proposal.knowledge_id]).await?.pop()
     }
@@ -1138,6 +1145,7 @@ pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
     row.resolution_decision = None;
     row.resolution_option_id = None;
     row.resolution_text = None;
+    row.picked_up_at = None;
 }
 
 async fn restore_create(

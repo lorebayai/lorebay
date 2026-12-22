@@ -599,11 +599,11 @@ async fn load_lookups(
     let tasks = load_tasks(tx, rows, &requests).await?;
     let goals = load_goals(tx, rows, &tasks).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
-    let proposals = load_proposals_by_request(tx, rows, &requests).await?;
+    let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
+    let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
     let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
     let agents = agent_names(tx, &relay_spaces).await?;
-    let expired_picks = apply_due_holds(tx, &mut requests, context.now).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
     let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
     let names = load_people_names(
@@ -710,7 +710,10 @@ async fn load_tasks(
 /// Returns the requests a due pick has answered, and reopens in memory those a due Not me has.
 async fn apply_due_holds(
     tx: &DatabaseTransaction,
-    requests: &mut HashMap<Uuid, space_person_request::Model>,
+    (requests, proposals): (
+        &mut HashMap<Uuid, space_person_request::Model>,
+        &mut HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    ),
     now: DateTime<Utc>,
 ) -> Result<HashSet<Uuid>, DbErr> {
     let request_ids: Vec<_> = requests.keys().copied().collect();
@@ -728,9 +731,22 @@ async fn apply_due_holds(
             picked.insert(pick.hold.request_id);
         } else if let Some(row) = requests.get_mut(&pick.hold.request_id) {
             apply_due_void(row, pick.hold.holder_person_id);
+            void_proposals(proposals, &pick.hold);
         }
     }
     Ok(picked)
+}
+
+/// A voided Knowledge decision is worded from its relay, as after the job settles it.
+fn void_proposals(
+    proposals: &mut HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    hold: &space_request_hold::Model,
+) {
+    for proposal in proposals.get_mut(&hold.request_id).into_iter().flatten() {
+        if proposal.decision_id == hold.decision_id {
+            proposal.decision_id = None;
+        }
+    }
 }
 
 async fn load_holds(

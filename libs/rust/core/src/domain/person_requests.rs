@@ -839,16 +839,18 @@ pub(super) async fn project_request_result(
     } else {
         None
     };
+    // A due Not me reads as open before its row says so, so the row's decision no longer stands.
+    let stored = details.status != PersonRequestStatus::Pending;
     let decided_at = details
         .resolution
         .as_ref()
         .map(|resolution| resolution.resolved_at.0.timestamp_millis())
-        .or_else(|| row.decided_at.map(wire_time));
+        .or_else(|| row.decided_at.map(wire_time).filter(|_| stored));
     let decided_by = details
         .resolution
         .as_ref()
         .map(|resolution| resolution.by.name.clone())
-        .or(decided_by);
+        .or(decided_by.filter(|_| stored));
     Ok(PersonRequest {
         details,
         from_task_id: task
@@ -929,6 +931,7 @@ pub(super) fn new_parent(
         resolution_decision: None,
         resolution_option_id: None,
         resolution_text: None,
+        from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
         host_kind: None,

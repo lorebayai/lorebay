@@ -1,19 +1,23 @@
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    ActorChannel, Caller, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
-    NewKnowledgeEntry, NotMeRead, PageOptions, PersonRequest, PersonRequestContent,
-    PersonRequestError, PersonRequestSource, PersonRequestTarget, RequestAnswer, SpaceRole,
-    VersionedKnowledgeTarget, WaitingRequestFilters, answer_request, approve_person_request,
+    ActorChannel, Caller, CancelTaskInput, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
+    NewCheckpoint, NewKnowledgeEntry, NotMeRead, PageOptions, PersonRequest, PersonRequestContent,
+    PersonRequestError, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
+    RequestAnswer, SpaceRole, TaskCancelCode, TaskCancelReason, TaskTarget,
+    VersionedKnowledgeTarget, WaitingRequestFilters, add_checkpoint, answer_request,
+    approve_person_request, archive_space, cancel_task, change_quiet_flags,
     change_space_member_role, count_waiting_requests, create_knowledge_entry,
-    delete_knowledge_entry, list_agent_waiting_requests, list_waiting_requests, not_me_request,
-    read_knowledge_entry, read_not_me_states, read_person_request, read_task_by_id,
-    reject_person_request, rule_knowledge, submit_person_request, submit_person_requests,
-    withdraw_person_request,
+    delete_knowledge_entry, delete_task, list_agent_waiting_requests, list_arrivals,
+    list_waiting_requests, not_me_request, read_knowledge_entry, read_not_me_states,
+    read_person_request, read_task_by_id, record_request_pickup, reject_person_request,
+    rule_knowledge, submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::super::helpers::{Fixture, SPACE, wait_for_events, with_postgres, with_sqlite};
+use super::super::helpers::{
+    Fixture, SPACE, new_task, wait_for_events, with_postgres, with_sqlite,
+};
 use super::relays::{decision, setup};
 use super::{questions, writes};
 
@@ -100,13 +104,17 @@ async fn read(state: &LibraryState, caller: &Caller, id: &str) -> Value {
     serde_json::to_value(request).unwrap()
 }
 
-async fn events(fixture: &Fixture, kind: &str) -> Vec<Event> {
-    questions::request_events(fixture)
+/// Waits for them: Postgres can show a commit late while other tests write.
+async fn events(fixture: &Fixture, kind: &str, count: usize) -> Vec<Event> {
+    let matches = |event: &Event| event.kind == kind;
+    let recorded: Vec<_> = wait_for_events(&fixture.database, count, matches)
         .await
         .unwrap()
         .into_iter()
-        .filter(|event| event.kind == kind)
-        .collect()
+        .filter(matches)
+        .collect();
+    assert_eq!(recorded.len(), count);
+    recorded
 }
 
 /// Runs the hold job until it has recorded `voided` decisions in all.
@@ -154,15 +162,18 @@ async fn counts_down(fixture: &Fixture) {
     assert_eq!(held["hold"]["decision"], json!(relayed.decision));
     assert_eq!(held["hold"]["state"], "held");
     assert_eq!(held["resolution"]["not_me"]["state"], "held");
-    assert_eq!(read(state, &dana, id).await["state"], "resolved");
-    let recorded = events(fixture, "request.held").await;
-    assert_eq!(recorded.len(), 1);
+    for other in [&dana, &relayed.agent] {
+        let seen = read(state, other, id).await;
+        assert_eq!(seen["state"], "resolved");
+        assert_eq!(seen["hold"], Value::Null);
+        assert_eq!(seen["resolution"]["not_me"], Value::Null);
+    }
+    let recorded = events(fixture, "request.held", 1).await;
     assert!(recorded[0].recipients.is_empty());
     let deadline = questions::backdate(fixture, id).await.unwrap();
     assert_reopened_for_sam(fixture, &relayed).await;
     settle(fixture, state, 1).await;
-    let voided = events(fixture, "request.decision_voided").await;
-    assert_eq!(voided.len(), 1);
+    let voided = events(fixture, "request.decision_voided", 1).await;
     assert_eq!(voided[0].occurred_at, deadline);
     let actor = voided[0].actor.as_ref().unwrap();
     assert_eq!(actor.person_id.to_string(), web.person_id);
@@ -173,6 +184,8 @@ async fn assert_reopened_for_sam(fixture: &Fixture, relayed: &Relayed) {
     let current = read(state, web, id).await;
     assert_eq!(current["state"], "open");
     assert_eq!(current["waits_on"]["id"], json!(web.person_id));
+    assert_eq!(current["decided_by"], Value::Null);
+    assert_eq!(current["decided_at"], Value::Null);
     let counts = count_waiting_requests(state, web).await.unwrap();
     assert_eq!(counts.values().sum::<u64>(), 1);
     let options = PageOptions::new(None, None).unwrap();
@@ -191,6 +204,26 @@ async fn assert_reopened_for_sam(fixture: &Fixture, relayed: &Relayed) {
             .unwrap()
             .contains(id.as_str())
     );
+}
+
+#[tokio::test]
+async fn immediate_not_me_voids_while_held_not_me_counts_down() {
+    with_sqlite(async |fixture, _| immediate_over_held(fixture).await).await;
+    with_postgres(immediate_over_held).await;
+}
+
+async fn immediate_over_held(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, false).await;
+    let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
+    hold(&relayed).await;
+    let again = json!({"decision":relayed.decision,"hold":true});
+    let error = not_me(state, web, id, again).await.unwrap_err();
+    assert_eq!(error.code(), "validation.failed");
+    let input = json!({"decision":relayed.decision});
+    let voided = not_me(state, web, id, input).await.unwrap();
+    assert_eq!(voided.details.status, PersonRequestStatus::Pending);
+    events(fixture, "request.decision_voided", 1).await;
+    assert_taken_back(fixture, 1, &relayed).await;
 }
 
 #[tokio::test]
@@ -221,6 +254,175 @@ async fn blocks_again(fixture: &Fixture) {
         waiting.state_changed_by.as_deref(),
         asked["resolution"]["by"]["name"].as_str()
     );
+}
+
+#[tokio::test]
+async fn agent_write_settles_due_not_me_as_holder_at_deadline() {
+    with_sqlite(async |fixture, _| task_moves_first(fixture, TaskWriter::Agent).await).await;
+    with_postgres(async |fixture| task_moves_first(fixture, TaskWriter::Agent).await).await;
+}
+
+#[tokio::test]
+async fn task_job_settles_due_not_me_as_holder_at_deadline() {
+    with_sqlite(async |fixture, _| task_moves_first(fixture, TaskWriter::Job).await).await;
+    with_postgres(async |fixture| task_moves_first(fixture, TaskWriter::Job).await).await;
+}
+
+enum TaskWriter {
+    Agent,
+    Job,
+}
+
+async fn task_moves_first(fixture: &Fixture, writer: TaskWriter) {
+    let relayed = relayed_answer(fixture, true).await;
+    let asked = read(&relayed.state, &relayed.web, &relayed.id).await;
+    let task_id = asked["task"]["task_id"].as_str().unwrap();
+    hold(&relayed).await;
+    let deadline = questions::backdate(fixture, &relayed.id).await.unwrap();
+    let moved = match writer {
+        TaskWriter::Agent => checkpoint(&relayed.state, &fixture.agent, task_id).await,
+        TaskWriter::Job => relayed
+            .state
+            .run_write(async |write| change_quiet_flags(write, None).await)
+            .await
+            .map(drop),
+    };
+    moved.unwrap();
+    let waiting = read_task_by_id(&fixture.state, &fixture.agent, task_id, None)
+        .await
+        .unwrap()
+        .task;
+    assert_eq!(waiting.state_changed_at, deadline.timestamp_millis());
+    assert_eq!(
+        waiting.state_changed_by.as_deref(),
+        asked["resolution"]["by"]["name"].as_str()
+    );
+    events(fixture, "request.decision_voided", 1).await;
+}
+
+async fn checkpoint(state: &LibraryState, agent: &Caller, task_id: &str) -> anyhow::Result<()> {
+    let target = TaskTarget {
+        path_space: None,
+        task_id,
+    };
+    let checkpoint = NewCheckpoint {
+        headline: "Still here".to_owned().try_into()?,
+        body: None,
+        steps: None,
+    };
+    state
+        .run_write(async |write| add_checkpoint(write, agent, target, checkpoint).await)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn not_me_clears_pickup_so_next_answer_records_its_own() {
+    with_sqlite(async |fixture, _| pickup_after_not_me(fixture).await).await;
+    with_postgres(pickup_after_not_me).await;
+}
+
+async fn pickup_after_not_me(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, false).await;
+    let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
+    let pick_up = async || {
+        state
+            .run_write(async |write| record_request_pickup(write, &fixture.agent, id).await)
+            .await
+            .unwrap()
+    };
+    assert!(pick_up().await.is_some());
+    let input = json!({"decision":relayed.decision});
+    not_me(state, web, id, input).await.unwrap();
+    let receipts = read(state, web, id).await["receipts"].clone();
+    assert_eq!(receipts["picked_up_at"], Value::Null);
+    relay_answer(state, &relayed.agent, id).await;
+    let answered = read(state, web, id).await;
+    assert_eq!(answered["receipts"]["picked_up_at"], Value::Null);
+    assert!(pick_up().await.is_some());
+}
+
+#[tokio::test]
+async fn deleted_task_keeps_not_me_closed_on_its_relayed_question() {
+    with_sqlite(async |fixture, _| not_me_after_deleted_task(fixture).await).await;
+    with_postgres(not_me_after_deleted_task).await;
+}
+
+async fn not_me_after_deleted_task(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, true).await;
+    let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
+    let asked = read(state, web, id).await;
+    let target = TaskTarget {
+        path_space: None,
+        task_id: asked["task"]["task_id"].as_str().unwrap(),
+    };
+    let reason = TaskCancelReason::Agent {
+        code: TaskCancelCode::Stopped,
+        words: "Stopped".to_owned().try_into().unwrap(),
+        of: None,
+    };
+    let cancel = CancelTaskInput {
+        reason,
+        side_effects: None,
+        confirm: true,
+    };
+    state
+        .run_write(async |write| cancel_task(write, &fixture.agent, target, cancel).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| delete_task(write, web, target).await)
+        .await
+        .unwrap();
+    let current = read(state, web, id).await;
+    assert_eq!(current["resolution"]["not_me"], Value::Null);
+    let input = json!({"decision":relayed.decision});
+    let error = not_me(state, web, id, input).await.unwrap_err();
+    assert_eq!(error.code(), "person_request.not_found");
+}
+
+#[tokio::test]
+async fn arrival_omits_reason_of_decline_voided_by_due_not_me() {
+    with_sqlite(async |fixture, _| due_decline_arrival(fixture).await).await;
+    with_postgres(due_decline_arrival).await;
+}
+
+async fn due_decline_arrival(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, false).await;
+    let request = propose(&relayed.state, &fixture.agent, creation("Declined guide")).await;
+    // Opens the asking agent's session cursor before the decision queues its arrival.
+    list_arrivals(&fixture.state, &fixture.agent, None)
+        .await
+        .unwrap();
+    let proposal = &request.details.proposals[0];
+    let text = Some("Outdated already".into());
+    let mut rejection =
+        lorebay_core::PersonRequestRejection::new(proposal.hash.clone(), None, None, text).unwrap();
+    rejection.quote = Some(QUOTE.into());
+    relayed
+        .state
+        .run_write(async |write| {
+            reject_person_request(write, &relayed.agent, SPACE, &proposal.id, rejection).await
+        })
+        .await
+        .unwrap();
+    let id = request.details.id.clone();
+    let input = json!({"decision":decision(fixture, &id).await,"hold":true});
+    not_me(&relayed.state, &relayed.web, &id, input)
+        .await
+        .unwrap();
+    questions::backdate(fixture, &id).await.unwrap();
+    let arrivals = list_arrivals(&fixture.state, &fixture.agent, None)
+        .await
+        .unwrap();
+    let words: Vec<_> = arrivals
+        .items
+        .iter()
+        .filter(|item| item.request_id.as_ref() == Some(&id))
+        .filter_map(|item| item.words.as_deref())
+        .collect();
+    assert!(matches!(words[..], [one] if one.contains(" declined by ")));
+    assert!(!words[0].contains("Outdated already"), "{}", words[0]);
 }
 
 fn undo_receipt(request: &Value, noun: &str, deadline: DateTime<Utc>, person: &Value) -> String {
@@ -255,7 +457,7 @@ async fn undo_around_deadline(fixture: &Fixture) {
     let input = json!({"decision":relayed.decision,"undo":true});
     let undone = not_me(state, web, id, input).await.unwrap();
     assert_eq!(undone.details.hold.as_ref().unwrap().state, "taken_back");
-    assert_eq!(events(fixture, "request.hold_taken_back").await.len(), 1);
+    events(fixture, "request.hold_taken_back", 1).await;
     let state_of = async || not_me_state(fixture, id, relayed.decision).await;
     assert_eq!(state_of().await.as_deref(), Some("available"));
     hold(&relayed).await;
@@ -385,7 +587,7 @@ async fn settlers_race(fixture: &Fixture) {
     .unwrap();
     first.unwrap().stop().await;
     second.unwrap().stop().await;
-    assert_eq!(events(fixture, "request.decision_voided").await.len(), 1);
+    events(fixture, "request.decision_voided", 1).await;
 }
 
 fn statuses(request: &Value) -> Vec<&str> {
@@ -569,6 +771,80 @@ async fn entry_follows_due_void(fixture: &Fixture) {
     assert_eq!(statuses(&current), ["stale"]);
 }
 
+/// Two Blocking Questions on one task; a settling Not me on one must not leave the other stale.
+async fn two_blocking_questions(fixture: &Fixture) -> (Relayed, Caller, [String; 2]) {
+    let (state, agent) = setup(fixture).await;
+    let dana = member(fixture, "dana", SpaceRole::Owner).await;
+    let web = web(&fixture.person);
+    let harbor = fixture.agent_named(&dana, "Harbor").await;
+    let task = new_task(&fixture.state, &harbor, "Choose route").await;
+    let mut ids = [String::new(), String::new()];
+    for id in &mut ids {
+        let body = json!({"question":"Which way?","options":[{"label":"East"},{"label":"West"}],
+            "task_id":task.task_id,"wait":true});
+        let asked = questions::question(fixture, &harbor, &web, body).await;
+        *id = asked.unwrap().request.details.id.clone();
+    }
+    let relayed = Relayed {
+        state,
+        agent,
+        web,
+        id: String::new(),
+        decision: Uuid::nil(),
+    };
+    (relayed, dana, ids)
+}
+
+async fn answered_and_held(fixture: &Fixture, relayed: &mut Relayed, id: &str) {
+    relay_answer(&relayed.state, &relayed.agent, id).await;
+    relayed.id = id.to_owned();
+    relayed.decision = decision(fixture, id).await;
+    hold(relayed).await;
+}
+
+#[tokio::test]
+async fn role_drop_settles_each_due_not_me_of_shared_task_once() {
+    with_sqlite(async |fixture, _| role_drop_over_shared_task(fixture).await).await;
+    with_postgres(role_drop_over_shared_task).await;
+}
+
+async fn role_drop_over_shared_task(fixture: &Fixture) {
+    let (mut relayed, dana, [open, answered]) = two_blocking_questions(fixture).await;
+    answered_and_held(fixture, &mut relayed, &answered).await;
+    questions::backdate(fixture, &answered).await.unwrap();
+    set_role(fixture, &dana, SpaceRole::Viewer).await;
+    events(fixture, "request.decision_voided", 1).await;
+    for id in [open, answered] {
+        let current = read(&relayed.state, &dana, &id).await;
+        assert_eq!(current["waits_on"]["id"], json!(dana.person_id));
+    }
+}
+
+#[tokio::test]
+async fn space_archive_settles_each_due_not_me_of_shared_task_once() {
+    with_sqlite(async |fixture, _| archive_over_shared_task(fixture).await).await;
+    with_postgres(archive_over_shared_task).await;
+}
+
+async fn archive_over_shared_task(fixture: &Fixture) {
+    let (mut relayed, _, ids) = two_blocking_questions(fixture).await;
+    for id in &ids {
+        answered_and_held(fixture, &mut relayed, id).await;
+    }
+    // Both counts end only now, so no earlier write settles one.
+    for id in &ids {
+        questions::backdate(fixture, id).await.unwrap();
+    }
+    archive_space(&fixture.state, &fixture.person, SPACE, true)
+        .await
+        .unwrap();
+    events(fixture, "request.decision_voided", 2).await;
+    for id in &ids {
+        let current = read(&relayed.state, &fixture.person, id).await;
+        assert_eq!(current["state"], "withdrawn");
+    }
+}
+
 #[tokio::test]
 async fn held_not_me_taken_back_when_holder_may_no_longer_decide() {
     with_sqlite(async |fixture, _| holder_loses_say(fixture).await).await;
@@ -592,6 +868,7 @@ async fn holder_loses_say(fixture: &Fixture) {
     let ruled = declined(fixture, &sam, &request).await;
     hold(&ruled).await;
     mark_rule(fixture, &dana, existing).await;
+    assert_taken_back(fixture, 1, &ruled).await;
     let current = read(&ruled.state, &ruled.web, &ruled.id).await;
     assert_eq!(current["resolution"]["not_me"]["state"], "available");
     assert_eq!(current["resolution"]["not_me"]["hold"], Value::Null);
@@ -600,6 +877,7 @@ async fn holder_loses_say(fixture: &Fixture) {
     let waiting = declined(fixture, &sam, &batch).await;
     hold(&waiting).await;
     set_role(fixture, &dana, SpaceRole::Viewer).await;
+    assert_taken_back(fixture, 2, &waiting).await;
     questions::backdate(fixture, &waiting.id).await.unwrap();
     run_job_past_sentinel(fixture, &waiting.state, (&harbor, &dana)).await;
     assert_eq!(
@@ -609,6 +887,13 @@ async fn holder_loses_say(fixture: &Fixture) {
     let current = read(&waiting.state, &dana, &waiting.id).await;
     assert_eq!(statuses(&current), ["rejected", "pending"]);
     assert_eq!(current["waits_on"]["id"], json!(dana.person_id));
+}
+
+/// Whoever's write takes a held Not me back, its holder alone is told, once.
+async fn assert_taken_back(fixture: &Fixture, count: usize, holder: &Relayed) {
+    let recorded = events(fixture, "request.hold_taken_back", count).await;
+    let actor = recorded[count - 1].actor.as_ref().unwrap();
+    assert_eq!(actor.person_id.to_string(), holder.web.person_id);
 }
 
 async fn set_role(fixture: &Fixture, owner: &Caller, role: SpaceRole) {

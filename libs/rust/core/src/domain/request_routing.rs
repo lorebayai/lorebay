@@ -19,7 +19,9 @@ use crate::{Caller, LibraryState, Refs, Write, WriteOperation};
 
 use super::id::primary_key;
 use super::request_arrivals::NewArrival;
-use super::request_decide::{HoldAction, effectively_pending_ids, settle_or_take_back_hold};
+use super::request_decide::{
+    HoldAction, effectively_pending_ids, settle_held_voids, settle_or_take_back_hold,
+};
 use super::request_not_me::apply_due_void;
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
@@ -151,8 +153,11 @@ pub(crate) async fn pass_ineligible_requests(
     let mut handoffs = Vec::new();
     let mut arrivals = Vec::new();
     let (mut changes, mut assignments) = (Vec::new(), Vec::new());
-    let (pending, waiting, rosters, rule_requests) =
+    let (mut pending, waiting, rosters, rule_requests) =
         pending_rosters(write.transaction(), tenant, spaces, person).await?;
+    // Holds end before the handoffs below, whose task reconciles would settle a sibling still
+    // read there.
+    take_back_lost_holds(write, &mut pending, person, (&rosters, &rule_requests)).await?;
     let approvals = join_approvals(write.transaction(), pending.iter()).await?;
     let mut holds = RequestHoldRepository::builder()
         .connection(write.transaction())
@@ -168,15 +173,6 @@ pub(crate) async fn pass_ineligible_requests(
             .get(&space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
         let rule_change = rule_requests.contains(&row.id);
-        // A holder who may no longer decide loses their Not me, whoever the request waits on.
-        if let Some(hold) = holds.get(&row.id).filter(|hold| {
-            hold.kind == "not_me"
-                && hold.holder_person_id == person
-                && !holder_may_wait(&row, roster, hold, rule_change)
-        }) {
-            settle_or_take_back_hold(write, &mut row, now, HoldAction::TakeBack, hold.clone())
-                .await?;
-        }
         if row.status != "pending" || !(waiting.contains(&row.id) || row.waits_on == Some(person)) {
             continue;
         }
@@ -619,6 +615,28 @@ pub(crate) fn passing_request_groups(
 }
 
 type SpaceRosters = HashMap<Uuid, Vec<member::Model>>;
+
+/// A holder who may no longer decide loses their Not me, whoever the request waits on.
+async fn take_back_lost_holds(
+    write: &mut Write<'_>,
+    pending: &mut [space_person_request::Model],
+    person: Uuid,
+    (rosters, rule_requests): (&SpaceRosters, &HashSet<Uuid>),
+) -> Result<(), PersonRequestError> {
+    settle_held_voids(write, pending, |row, hold| {
+        let roster = row.space_id.and_then(|space| rosters.get(&space));
+        let rule_change = rule_requests.contains(&row.id);
+        let lost = hold.holder_person_id == person
+            && roster.is_some_and(|roster| !holder_may_wait(row, roster, hold, rule_change));
+        if lost {
+            HoldAction::TakeBack
+        } else {
+            HoldAction::Keep
+        }
+    })
+    .await?;
+    Ok(())
+}
 
 async fn pending_rosters(
     transaction: &DatabaseTransaction,

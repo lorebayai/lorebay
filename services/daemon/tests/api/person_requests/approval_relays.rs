@@ -14,14 +14,7 @@ use crate::tasks::helpers as tasks;
 const WORDS: &str = "Please approve this change exactly as proposed.";
 
 async fn setup_approval() -> (Server, Value, Value, Value, Value) {
-    let server = two_people().await;
-    let sam = server.tokens().await;
-    create_space(&server, &sam, "Team").await;
-    tasks::space_member(&server, &sam, Method::POST, "owner").await;
-    let dana = login(&server, "bob").await;
-    let harbor = authorize_for(&server, &dana, "Harbor").await;
-    let task = tasks::create(&server, &harbor, "team", "Improve guide").await;
-    let juno = authorize_claude_agent(&server, &sam, "Juno").await;
+    let (server, sam, juno, harbor, task) = setup_team().await;
     let guide = seed(&server, &sam, "Harbor guide").await;
     let pending = submit(
         &server,
@@ -909,7 +902,7 @@ async fn ask_approval(server: &Server, agent: &Value, to: &Value) -> Value {
 
 #[tokio::test]
 async fn approve_and_decline_request_record_relays_by_juno() {
-    let (server, sam, juno, harbor, _) = setup_approval().await;
+    let (server, sam, juno, harbor, _) = setup_team().await;
     let spaces = call(&server, &juno, "list_spaces", json!({})).await;
     let sam_id = &spaces["items"][0]["caller_person_id"];
     let asked = ask_approval(&server, &harbor, sam_id).await;
