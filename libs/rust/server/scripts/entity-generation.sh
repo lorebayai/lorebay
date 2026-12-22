@@ -63,21 +63,20 @@ cleanup_entity_generation() {
 }
 
 entity_generation() (
-  local package="$1" binary="$2" destination="$3" tables="$4" generation_mode="$5"
+  local preparer="$1" destination="$2" tables="$3" generation_mode="$4"
   local postgres_container="" prepared="" schema_dir cli
   schema_dir="$(mktemp -d "${TMPDIR:-/tmp}/entity-generation.XXXXXX")"
   trap 'cleanup_entity_generation $?' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   cli="$(entity_generator)"
-  cargo build -p "$package" --locked --features entity-generation --bin "$binary"
   start_entity_postgres
   local lock_key
   lock_key="$(printf '%s' "$DATABASE_URL" | sha256sum | cut -d' ' -f1)"
   exec 8>"${TMPDIR:-/tmp}/entity-generation-$lock_key.lock"
   flock 8
-  "target/debug/$binary" "$DATABASE_URL" --require-empty
-  prepared="$PWD/target/debug/$binary"
+  "$preparer" "$DATABASE_URL" --require-empty
+  prepared="$preparer"
   tables="$("$prepared" "$DATABASE_URL" --tables "$tables")"
   [[ -n "$tables" ]] || return 0
   generate_entities "$cli" "$schema_dir/entities" "$destination" "$tables"

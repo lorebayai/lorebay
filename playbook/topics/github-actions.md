@@ -33,6 +33,15 @@ Imported by `.github/AGENTS.md`.
 - Local actions in `.github/actions/` take no version.
 - Dependabot updates actions and their lockfile entries in the same PR.
 
+## Cargo cache
+
+- Nightly journeys save Cargo's registry downloads and index. Pull request
+  and merge queue Rust build jobs can restore that cache and compile in
+  their own runners.
+- Cache the registry archives and index. Use the runner OS, architecture
+  and `Cargo.lock` hash as the key so the same downloads serve every build.
+- The renderer image uses its own BuildKit cache for Docker layers.
+
 ## Runs
 
 - Each workflow runs from one automatic trigger, except that the workflow

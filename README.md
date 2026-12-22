@@ -50,13 +50,13 @@ Every pull request must pass these jobs, then pass them again in the merge queue
 - `format` runs `:format` and `typecheck` runs `:typecheck`.
 - `unit` runs one Cargo command for all Rust unit tests when Moon finds an affected Rust test task. The CLI has integration coverage and no unit tests.
 - `build` runs web `:build` tasks and the action lockfile check.
-- `lint`: passes when `lint-crates` (`:lint :check :plugin` outside the root
-  project, then the root project's `crate-layers`, `request-card` and
-  `entities-check-*`: linters and repo checks) and `lint-root` (`root:lint`:
-  Prettier and Markdown links across the whole repo, ESLint outside projects
-  with their own lint config, and an npm key-management SDK ban in the
-  lockfile) pass. Each TypeScript project runs typed ESLint in `lint-crates`.
-- `integration` runs the SQLite scenario suites in three shards. The `daemon` shard runs `services/daemon`, `server` runs `libs/rust/renderer` and `libs/rust/server`, and `rest` runs every other project, including `apps/cli`.
+- `lint` passes when `lint-crates` and `lint-root` pass. On Rust changes,
+  `lint-crates` runs Clippy across the workspace with all targets and the
+  server's entity-generation feature. It also runs affected project linters,
+  including typed ESLint, and checks crate layers, request cards and entities.
+  `lint-root` checks formatting, Markdown links, ESLint outside projects with
+  their own lint config, and the lockfile ban on npm key-management SDKs.
+- `integration` runs the SQLite scenario suites in three shards. The `daemon` shard runs `services/daemon` and `apps/cli`, `server` runs `libs/rust/renderer` and `libs/rust/server`, and `rest` runs the remaining crates.
   `integration-postgres` runs `server` and `rest` on Postgres 18 on both events and adds `daemon` in the merge queue.
   The `daemon` and `rest` shards use `root:integration-batch` or `root:integration-postgres-batch` to group affected projects into as few Cargo runs as their features allow.
   The `server` shard runs its affected projects' own tasks. Each job requires all its scheduled shards to pass.

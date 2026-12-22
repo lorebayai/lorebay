@@ -14,9 +14,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SHARDS = {
-    "daemon": "project=[services/daemon]",
+    # CLI scenarios use the daemon binary Cargo builds with its integration tests.
+    "daemon": "project=[services/daemon,apps/cli]",
     # moon matches a project by its ID or its alias, so the exclusion names both.
-    "rest": "project!=[services/daemon,lorebay-daemon,libs/rust/renderer,lorebay-renderer,libs/rust/server,lorebay-server]",
+    "rest": "project!=[services/daemon,lorebay-daemon,apps/cli,lorebay-cli,libs/rust/renderer,lorebay-renderer,libs/rust/server,lorebay-server]",
 }
 TASKS = ("integration", "integration-postgres")
 TEST_ARGS = ["test", "--test", "api", "--locked"]
