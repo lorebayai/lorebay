@@ -1439,6 +1439,11 @@ pub(crate) struct TaskFilters {
     pub person: Option<String>,
     #[arg(long, help = "Filter by stable named agent ID")]
     pub agent: Option<String>,
+    #[arg(
+        long,
+        help = "Show only tasks under this goal (key or ID), or unfiled ones with `unfiled`"
+    )]
+    pub goal: Option<String>,
     #[arg(long, value_enum, help = "Filter by task state")]
     pub state: Option<TaskState>,
     #[arg(

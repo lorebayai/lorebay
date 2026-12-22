@@ -932,6 +932,44 @@ fn goal_lines(body: &Value) -> Vec<String> {
             lines.push(reason.to_owned());
         }
     }
+    lines.extend(work_lines(&body["work"]));
+    lines
+}
+
+fn work_lines(work: &Value) -> Vec<String> {
+    let counts = &work["counts"];
+    let mut parts = Vec::new();
+    for state in [
+        "working", "waiting", "planned", "done", "failed", "canceled",
+    ] {
+        if let Some(count) = counts[state].as_u64().filter(|&n| n > 0) {
+            parts.push(format!("{count} {state}"));
+        }
+    }
+    let questions = work["questions"].as_array().map_or(&[][..], Vec::as_slice);
+    let results = work["results"].as_array().map_or(&[][..], Vec::as_slice);
+    if parts.is_empty() && questions.is_empty() && results.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    if !parts.is_empty() {
+        lines.push(format!("Work · {}", parts.join(" · ")));
+    }
+    for question in questions {
+        lines.push(format!(
+            "{} · {}",
+            display_value(&question["key"]),
+            display_value(&question["title"])
+        ));
+    }
+    for result in results {
+        lines.push(format!(
+            "{} · {} · {}",
+            display_value(&result["key"]),
+            display_value(&result["title"]),
+            display_value(&result["review"])
+        ));
+    }
     lines
 }
 
