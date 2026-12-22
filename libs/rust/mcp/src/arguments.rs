@@ -579,6 +579,7 @@ impl Arguments {
             own: self.enabled("own"),
             claimable: self.enabled("claimable"),
             keyword,
+            goal: None,
         };
         filters.validate().map_err(|error| {
             ToolError::validation_field(error.field(), "invalid", &error.to_string())

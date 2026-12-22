@@ -32,7 +32,9 @@ use super::space_access::{
 };
 use super::space_files::FileVisibility;
 use super::spaces::{SpaceIdentity, space_identity};
-use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
+use super::task_access::{
+    TaskAccessError, TaskAction, TaskCheck, check_task, check_task_with_goal, resolve_task,
+};
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
 use super::task_result_sections::ResultSection;
@@ -49,17 +51,17 @@ use super::{
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
-    space, space_agent_file as agent_file, space_checkpoint as checkpoint, space_person_request,
-    space_task as task, space_task_result, space_task_verdict,
+    space, space_agent_file as agent_file, space_checkpoint as checkpoint, space_goal,
+    space_person_request, space_task as task, space_task_result, space_task_verdict,
 };
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::PinRepository;
 use crate::repository::{
     AgentArrivalRepository, AgentFileRepository, AgentFileVersionRepository, CheckpointRepository,
-    CommentRepository, CommentTargetRepository, NamespaceTaskAfter, NamespaceTaskQuery,
-    PersonRequestRepository, RequestAssignmentRepository, SpaceRepository, TaskListFilter,
-    TaskRepository, TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
+    CommentRepository, CommentTargetRepository, GoalFilter, GoalRepository, NamespaceTaskAfter,
+    NamespaceTaskQuery, PersonRequestRepository, RequestAssignmentRepository, SpaceRepository,
+    TaskListFilter, TaskRepository, TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibraryState, OperationHandle,
@@ -91,6 +93,8 @@ pub enum TaskError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Filter(#[from] TaskFilterError),
+    #[error("{0}")]
+    GoalNotInForce(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
@@ -141,6 +145,41 @@ pub enum TaskError {
     VersionChanged(String),
 }
 
+/// Input for starting a standalone task or planning a child task.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewTask {
+    pub title: TaskTitle,
+    /// A goal's key or ID in the space; omitted for Unfiled.
+    #[builder(default = None)]
+    pub goal: Option<String>,
+}
+
+impl From<TaskTitle> for NewTask {
+    fn from(title: TaskTitle) -> Self {
+        Self { title, goal: None }
+    }
+}
+
+/// The goal a task serves.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskGoal {
+    pub id: Uuid,
+    pub key: String,
+    pub title: String,
+}
+
+impl From<&space_goal::Model> for TaskGoal {
+    fn from(goal: &space_goal::Model) -> Self {
+        Self {
+            id: goal.id,
+            key: format_key(KeyKind::Goal, goal.number),
+            title: goal.title.clone(),
+        }
+    }
+}
+
 /// An active task belonging to the reader's party, with its current space identity.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -153,6 +192,7 @@ pub struct NamespaceTaskSummary {
 #[builder(field_defaults(setter(into)))]
 pub struct CreatedTask {
     pub parent: Option<ParentTask>,
+    pub goal: Option<TaskGoal>,
     pub task_title: String,
     pub key: String,
     pub task_id: Secret<String>,
@@ -227,6 +267,7 @@ pub struct Task {
     pub claim: Option<super::TaskClaim>,
     pub flags: Vec<super::TaskFlag>,
     pub parent: Option<ParentTask>,
+    pub goal: Option<TaskGoal>,
     pub agent_name: Option<String>,
     pub planner_agent_name: Option<String>,
     pub state_changed_agent_name: Option<String>,
@@ -377,10 +418,11 @@ impl TaskChanges {
     }
 }
 
-impl From<(task::Model, Option<ParentTask>)> for CreatedTask {
-    fn from((task, parent): (task::Model, Option<ParentTask>)) -> Self {
+impl From<(task::Model, Option<ParentTask>, Option<TaskGoal>)> for CreatedTask {
+    fn from((task, parent, goal): (task::Model, Option<ParentTask>, Option<TaskGoal>)) -> Self {
         Self {
             parent,
+            goal,
             removed: Vec::new(),
             claim: task.claim_lapses_at.map(|at| super::TaskClaim {
                 lapses_at: wire_time(at),
@@ -393,15 +435,24 @@ impl From<(task::Model, Option<ParentTask>)> for CreatedTask {
     }
 }
 
-impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for Task {
+impl
+    TryFrom<(
+        task::Model,
+        String,
+        Option<ParentTask>,
+        Option<ParentTask>,
+        Option<TaskGoal>,
+    )> for Task
+{
     type Error = DbErr;
 
     fn try_from(
-        (task, person, parent, cancel_of): (
+        (task, person, parent, cancel_of, goal): (
             task::Model,
             String,
             Option<ParentTask>,
             Option<ParentTask>,
+            Option<TaskGoal>,
         ),
     ) -> Result<Self, Self::Error> {
         let claim = task.claim_lapses_at.map(|at| super::TaskClaim {
@@ -431,6 +482,7 @@ impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for 
             .claim(claim)
             .flags(Vec::new())
             .parent(parent)
+            .goal(goal)
             .key(format_key(KeyKind::Task, task.number))
             .task_id(Secret::from(encode_task_id(task.random_id)))
             .title(task.title)
@@ -540,6 +592,7 @@ impl TaskError {
             Self::Filter(_) | Self::InvalidCursor | Self::InvalidPageSize(_) => {
                 "request.invalid_query"
             }
+            Self::GoalNotInForce(_) => "task.goal_not_in_force",
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
             Self::OtherSponsor(_) => "task.other_sponsor",
@@ -566,6 +619,7 @@ pub struct TaskSummary {
     pub claim: Option<super::TaskClaim>,
     pub flags: Vec<super::TaskFlag>,
     pub parent: Option<ParentTask>,
+    pub goal: Option<TaskGoal>,
     pub holder_id: Option<String>,
     pub agent_name: Option<String>,
     pub planner_agent_name: Option<String>,
@@ -609,6 +663,7 @@ impl From<Task> for TaskSummary {
                 .filter(|flag| flag.kind.shown_in_list())
                 .collect(),
             parent: task.parent,
+            goal: task.goal,
             agent_name: task.agent_name,
             planner_agent_name: task.planner_agent_name,
             key: task.key,
@@ -650,6 +705,7 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("key", &task.key)?;
         row.serialize_entry("task_id", &task.task_id)?;
         row.serialize_entry("parent", &task.parent)?;
+        row.serialize_entry("goal", &task.goal)?;
         row.serialize_entry("title", &task.title)?;
         row.serialize_entry("state", &task.state)?;
         row.serialize_entry("attempt", &task.attempt)?;
@@ -677,13 +733,21 @@ pub async fn create_task(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    title: TaskTitle,
+    task: impl Into<NewTask>,
 ) -> Result<CreatedTask, TaskError> {
     write
         .begin_operation(caller, WriteOperation::StartTask, CallTarget::Space(space))
         .await??;
     caller.agent()?;
-    create_new_task(write, caller, space, title, TaskCreation::Started).await
+    let task = task.into();
+    create_new_task(
+        write,
+        caller,
+        space,
+        task.title,
+        TaskCreation::Started(task.goal.as_deref()),
+    )
+    .await
 }
 
 pub async fn plan_task(
@@ -691,7 +755,7 @@ pub async fn plan_task(
     caller: &Caller,
     space: &str,
     parent: &str,
-    title: TaskTitle,
+    task: impl Into<NewTask>,
 ) -> Result<CreatedTask, TaskError> {
     write
         .begin_operation(caller, WriteOperation::CreateTask, CallTarget::Space(space))
@@ -700,7 +764,15 @@ pub async fn plan_task(
     if decode_task_id(parent).is_none() {
         return Err(TaskError::NotFound);
     }
-    let mut parent = check_task(
+    let task = task.into();
+    if task.goal.is_some() {
+        return Err(TaskError::Validation {
+            field: "goal",
+            code: "invalid",
+            detail: "A planned task takes its parent's goal.".into(),
+        });
+    }
+    let (mut parent, goal) = check_task_with_goal(
         write.access(),
         caller,
         TaskCheck {
@@ -722,7 +794,17 @@ pub async fn plan_task(
         .await?
         .into());
     }
-    create_new_task(write, caller, space, title, TaskCreation::Planned(&parent)).await
+    if let Some(goal) = goal.as_ref() {
+        check_active_goal(write.transaction(), &caller.tenant_id, goal, true).await?;
+    }
+    create_new_task(
+        write,
+        caller,
+        space,
+        task.title,
+        TaskCreation::Planned(&parent, goal.as_ref()),
+    )
+    .await
 }
 
 pub async fn add_checkpoint(
@@ -1189,15 +1271,15 @@ impl<'a> From<TaskTarget<'a>> for CallTarget<'a> {
 
 #[derive(Clone, Copy)]
 enum TaskCreation<'a> {
-    Planned(&'a task::Model),
-    Started,
+    Planned(&'a task::Model, Option<&'a space_goal::Model>),
+    Started(Option<&'a str>),
 }
 
 impl<'a> TaskCreation<'a> {
     const fn parent(self) -> Option<&'a task::Model> {
         match self {
-            Self::Planned(parent) => Some(parent),
-            Self::Started => None,
+            Self::Planned(parent, _) => Some(parent),
+            Self::Started(_) => None,
         }
     }
 
@@ -1205,6 +1287,7 @@ impl<'a> TaskCreation<'a> {
         self,
         caller: &Caller,
         space_id: Uuid,
+        goal_id: Option<Uuid>,
         (number, title): (i64, TaskTitle),
         now: i64,
     ) -> Result<task::ActiveModel, TaskError> {
@@ -1234,7 +1317,7 @@ impl<'a> TaskCreation<'a> {
             lapsed_holder: Set(None),
             quiet: Set(false),
             last_holder_write_at: Set(stored_time(now)?),
-            goal_id: Set(None),
+            goal_id: Set(goal_id),
             parent_id: Set(self.parent().map(|parent| parent.id)),
             planner_person_id: Set(planned.then_some(require_stored_id(&caller.person_id)?)),
             planner_agent_id: Set(planned.then(|| caller.agent_id()).flatten()),
@@ -1267,10 +1350,75 @@ impl<'a> TaskCreation<'a> {
 
     const fn operation(self) -> WriteOperation {
         match self {
-            Self::Planned(_) => WriteOperation::CreateTask,
-            Self::Started => WriteOperation::StartTask,
+            Self::Planned(_, _) => WriteOperation::CreateTask,
+            Self::Started(_) => WriteOperation::StartTask,
         }
     }
+}
+
+async fn resolve_start_goal(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    space: &space::Model,
+    reference: &str,
+) -> Result<space_goal::Model, TaskError> {
+    let Some(goal) = GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .share_in_space(space.id, reference)
+        .await?
+    else {
+        return Err(TaskError::Validation {
+            field: "goal",
+            code: "invalid",
+            detail: format!("{} has no {reference}.", space.name),
+        });
+    };
+    check_active_goal(transaction, tenant, &goal, false).await?;
+    Ok(goal)
+}
+
+async fn check_active_goal(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    goal: &space_goal::Model,
+    planned: bool,
+) -> Result<(), TaskError> {
+    if goal.state == "active" {
+        return Ok(());
+    }
+    let key = format_key(KeyKind::Goal, goal.number);
+    let action = if planned { "planned" } else { "started" };
+    let sentence = if goal.state == "dropped" {
+        let dropper = goal_actor_name(transaction, tenant, goal.finished_by_person_id).await?;
+        let reason = goal
+            .drop_reason
+            .as_deref()
+            .filter(|reason| !reason.is_empty())
+            .map(|reason| format!(": '{reason}'"))
+            .unwrap_or_default();
+        format!(
+            "No task was {action}. {key} was dropped by {dropper}{reason}. Start it unfiled, or ask {dropper} to reopen {key}."
+        )
+    } else {
+        format!("No task was {action}. {key} is not active. Start it unfiled.")
+    };
+    Err(TaskError::GoalNotInForce(sentence))
+}
+
+async fn goal_actor_name(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    person_id: Option<Uuid>,
+) -> Result<String, TaskError> {
+    let Some(person_id) = person_id else {
+        return Ok("Someone".into());
+    };
+    let names = people_names(tx, tenant, &[person_id.to_string()]).await?;
+    Ok(names
+        .get(&person_id.to_string())
+        .cloned()
+        .unwrap_or_else(|| "Someone".into()))
 }
 
 async fn create_new_task(
@@ -1283,6 +1431,17 @@ async fn create_new_task(
     let authorized = check_space(write.access(), caller, space, WRITE_ROLES).await?;
     let transaction = write.transaction();
     let space_id = authorized.space.id;
+    let started_goal = match creation {
+        TaskCreation::Started(Some(reference)) => Some(
+            resolve_start_goal(transaction, &caller.tenant_id, &authorized.space, reference)
+                .await?,
+        ),
+        _ => None,
+    };
+    let goal = match creation {
+        TaskCreation::Planned(_, goal) => goal,
+        TaskCreation::Started(_) => started_goal.as_ref(),
+    };
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -1299,8 +1458,14 @@ async fn create_new_task(
         error,
     })?;
     let now = write.now_millis()?;
-    let mut model = creation.model(caller, space_id, (number, title), now)?;
-    if matches!(creation, TaskCreation::Started) {
+    let mut model = creation.model(
+        caller,
+        space_id,
+        goal.map(|row| row.id),
+        (number, title),
+        now,
+    )?;
+    if matches!(creation, TaskCreation::Started(_)) {
         model.claim_lease_started_at = Set(Some(stored_time(now)?));
         model.claim_lapses_at = Set(Some(stored_time(
             now + i64::try_from(write.task_timers().claim_lease.as_millis())
@@ -1317,7 +1482,11 @@ async fn create_new_task(
         &caller.tenant_id,
         vec![object_refs("task", task.id, Some(space_id))],
     );
-    let mut created = CreatedTask::from((task, creation.parent().map(ParentTask::from)));
+    let mut created = CreatedTask::from((
+        task,
+        creation.parent().map(ParentTask::from),
+        goal.map(TaskGoal::from),
+    ));
     created.removed = sanitizer.into_removals();
     Ok(created)
 }
@@ -1421,12 +1590,45 @@ fn related_task(
     .transpose()
 }
 
+pub(super) async fn goals_for(
+    handle: OperationHandle<'_>,
+    tasks: &[task::Model],
+) -> Result<HashMap<Uuid, TaskGoal>, DbErr> {
+    let mut ids = tasks
+        .iter()
+        .filter_map(|task| task.goal_id)
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(GoalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|goal| (goal.id, TaskGoal::from(&goal)))
+        .collect())
+}
+
+fn related_goal(
+    id: Option<Uuid>,
+    goals: &HashMap<Uuid, TaskGoal>,
+) -> Result<Option<TaskGoal>, DbErr> {
+    id.map(|id| {
+        goals
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| DbErr::Type("Missing task goal identity".into()))
+    })
+    .transpose()
+}
+
 pub(super) fn named_task(
     task: task::Model,
     names: &HashMap<String, String>,
     (now, episodes, timers): (i64, &HoldEpisodes, &TaskTimers),
     grouped: bool,
-    parents: &HashMap<Uuid, ParentTask>,
+    (parents, goals): (&HashMap<Uuid, ParentTask>, &HashMap<Uuid, TaskGoal>),
 ) -> Result<Task, TaskError> {
     let name = names
         .get(&task.person_id.to_string())
@@ -1444,10 +1646,11 @@ pub(super) fn named_task(
         .transpose()?;
     let parent = related_task(task.parent_id, parents, "parent task")?;
     let cancel_of = related_task(task.cancel_of, parents, "duplicate target")?;
+    let goal = related_goal(task.goal_id, goals)?;
     let claim = task_claim(&task, now, episodes, timers.lapse)?;
     let task_flags = super::task_leases::flags(&task, now, episodes, claim);
     let quiet = task.quiet && task.state == "working";
-    let mut result = Task::try_from((task, name, parent, cancel_of))?;
+    let mut result = Task::try_from((task, name, parent, cancel_of, goal))?;
     result.flags = task_flags;
     result.claim = claim.map(|claim| super::TaskClaim {
         lapses_at: claim.lapses_at.timestamp_millis(),
@@ -1497,6 +1700,7 @@ pub(super) async fn full_task(
         .await?
         .ok_or(TaskError::NotFound)?;
     let parents = parents_for(handle, from_ref(&task)).await?;
+    let goals = goals_for(handle, from_ref(&task)).await?;
     let holding = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
@@ -1522,7 +1726,13 @@ pub(super) async fn full_task(
         .await?
         .remove(&task.space_id)
         .unwrap_or_default();
-    let mut task = named_task(task, &names, (now, &episodes, timers), true, &parents)?;
+    let mut task = named_task(
+        task,
+        &names,
+        (now, &episodes, timers),
+        true,
+        (&parents, &goals),
+    )?;
     task.result = result;
     if let Some(flag) = silent_flag {
         task.flags.push(flag);
@@ -1877,18 +2087,25 @@ pub(super) async fn listing_space(
     Ok(authorized.space.id)
 }
 
-pub(super) async fn filter_person_id(
+pub(super) async fn filter_goal(
     handle: OperationHandle<'_>,
-    caller: &Caller,
+    space_id: Uuid,
     filters: &TaskFilters,
-) -> Result<Option<Option<String>>, TaskError> {
-    let Some(name) = filters.person.as_deref() else {
-        return Ok(Some(None));
+) -> Result<Option<GoalFilter>, TaskError> {
+    let Some(goal) = filters.goal.as_deref() else {
+        return Ok(None);
     };
-    let person = person_by_username(handle.transaction(), &caller.tenant_id, name)
-        .await
-        .map_err(SpaceAccessError::from)?;
-    Ok(person.map(|person| Some(person.id)))
+    if goal == "unfiled" {
+        return Ok(Some(GoalFilter::Unfiled));
+    }
+    let found = GoalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_space_and_number(space_id, goal)
+        .await?;
+    Ok(Some(
+        found.map_or(GoalFilter::None, |row| GoalFilter::Goal(row.id)),
+    ))
 }
 
 async fn checkpoint_added(
@@ -1972,9 +2189,23 @@ pub(super) fn named_checkpoint(
     Checkpoint::try_from((row, name))
 }
 
+pub(super) async fn filter_person_id(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    filters: &TaskFilters,
+) -> Result<Option<Option<String>>, TaskError> {
+    let Some(name) = filters.person.as_deref() else {
+        return Ok(Some(None));
+    };
+    let person = person_by_username(handle.transaction(), &caller.tenant_id, name)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    Ok(person.map(|person| Some(person.id)))
+}
+
 pub(super) fn listing_filter<'a>(
     filters: &'a TaskFilters,
-    person_id: Option<&'a str>,
+    (person_id, goal): (Option<&'a str>, Option<GoalFilter>),
     caller: &'a Caller,
 ) -> Result<TaskListFilter<'a>, TaskError> {
     let own_agent_id = (filters.own && caller.is_agent())
@@ -1991,6 +2222,7 @@ pub(super) fn listing_filter<'a>(
         own_person_id: filters.own.then(|| caller.person_id()),
         own_agent_id,
         keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
+        goal,
     })
 }
 
@@ -2144,6 +2376,7 @@ pub(super) async fn namespace_task_items(
         .identities(&caller.tenant_id, &ids)
         .await?;
     let parents = parents_for(handle, &records).await?;
+    let goals = goals_for(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
     let names = names_for(
         &caller.tenant_id,
@@ -2165,7 +2398,8 @@ pub(super) async fn namespace_task_items(
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
             let pause = episodes.get(&row.space_id).unwrap_or(&empty);
-            let mut task = named_task(row, &names, (now, pause, timers), false, &parents)?;
+            let mut task =
+                named_task(row, &names, (now, pause, timers), false, (&parents, &goals))?;
             if let Some(request) = waiting_holding.remove(&id) {
                 task.waiting_request = Some(waiting_request_record(request, &names)?);
             }

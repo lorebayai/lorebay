@@ -384,12 +384,12 @@ async fn joined_agent(harness: &AuthHarness) -> Result<(AuthState, Value, Value,
 
 async fn own_agent_work(auth: &AuthState, agent: &Caller) -> Result<(String, String)> {
     let state = &auth.library;
-    let title = "Parent".to_owned().try_into()?;
+    let title: lorebay_core::TaskTitle = "Parent".to_owned().try_into()?;
     let parent = state
         .run_write(async |w| create_task(w, agent, "team", title).await)
         .await?;
     let parent_id = parent.task_id.expose();
-    let title = "Planned assignment".to_owned().try_into()?;
+    let title: lorebay_core::TaskTitle = "Planned assignment".to_owned().try_into()?;
     let planned = state
         .run_write(async |w| plan_task(w, agent, "team", parent_id, title).await)
         .await?;
@@ -417,7 +417,7 @@ async fn own_agent_work(auth: &AuthState, agent: &Caller) -> Result<(String, Str
     state
         .run_write(async |w| finish_task(w, agent, target, input).await)
         .await?;
-    let title = "Working assignment".to_owned().try_into()?;
+    let title: lorebay_core::TaskTitle = "Working assignment".to_owned().try_into()?;
     let working = state
         .run_write(async |w| create_task(w, agent, "team", title).await)
         .await?;

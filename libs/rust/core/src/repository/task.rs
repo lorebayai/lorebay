@@ -126,6 +126,13 @@ impl TaskSnapshot {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GoalFilter {
+    Goal(Uuid),
+    None,
+    Unfiled,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskListFilter<'a> {
@@ -135,6 +142,8 @@ pub(crate) struct TaskListFilter<'a> {
     pub own_person_id: Option<&'a str>,
     pub own_agent_id: Option<&'a str>,
     pub keyword: Option<&'a str>,
+    #[builder(default = None)]
+    pub goal: Option<GoalFilter>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -190,6 +199,13 @@ impl TaskListFilter<'_> {
         }
         if let Some(keyword) = self.keyword {
             condition = condition.add(keyword_match(backend, keyword));
+        }
+        if let Some(goal) = self.goal {
+            condition = condition.add(match goal {
+                GoalFilter::Goal(id) => Column::GoalId.eq(id),
+                GoalFilter::Unfiled => Column::GoalId.is_null(),
+                GoalFilter::None => Expr::val(false).into(),
+            });
         }
         condition
     }
@@ -1328,6 +1344,7 @@ mod tests {
             own_person_id: None,
             own_agent_id: None,
             keyword: Some("needle"),
+            goal: None,
         };
         for (backend, expected_binds) in [(DbBackend::Sqlite, 17), (DbBackend::Postgres, 43)] {
             let statement = Entity::find()

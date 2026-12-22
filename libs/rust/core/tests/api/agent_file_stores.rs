@@ -625,7 +625,7 @@ async fn assert_erased_tenant(fixture: &Fixture) {
             .code(),
         "not_found.generic"
     );
-    let title = "New task".to_owned().try_into().unwrap();
+    let title: lorebay_core::TaskTitle = "New task".to_owned().try_into().unwrap();
     assert_eq!(
         fixture
             .state

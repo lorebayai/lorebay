@@ -2213,7 +2213,8 @@ pub(crate) async fn create<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateTaskRequest>,
 ) -> Result<(StatusCode, Json<CreatedTaskResponse>), ApiProblem> {
-    let (parent, title) = (request.parent.clone(), request.clone().try_into()?);
+    let (parent, title): (Option<String>, TaskTitle) =
+        (request.parent.clone(), request.clone().try_into()?);
     caller.agent()?;
     let operation = if parent.is_some() {
         WriteOperation::CreateTask
@@ -2263,6 +2264,7 @@ pub(crate) async fn create<S: WebApiState>(
             CreatedTask {
                 claim: read.task.claim,
                 parent: read.task.parent,
+                goal: read.task.goal,
                 task_title: read.task.title,
                 key: read.task.key,
                 task_id: read.task.task_id,

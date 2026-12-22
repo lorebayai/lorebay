@@ -23,6 +23,8 @@ pub struct TaskFilters {
     #[builder(default = false)]
     pub claimable: bool,
     pub keyword: Option<TaskKeyword>,
+    #[builder(default = None)]
+    pub goal: Option<String>,
 }
 
 impl TaskFilterError {
@@ -36,7 +38,11 @@ impl TaskFilterError {
 
 impl TaskFilters {
     pub fn validate(&self) -> Result<(), TaskFilterError> {
-        for (field, value) in [("person", &self.person), ("agent", &self.agent)] {
+        for (field, value) in [
+            ("person", &self.person),
+            ("agent", &self.agent),
+            ("goal", &self.goal),
+        ] {
             if let Some(value) = value {
                 super::reject_nul(value, || TaskFilterError::NulByte(field))?;
             }
@@ -58,6 +64,7 @@ impl TaskFilters {
             self.own,
             self.claimable,
             self.keyword.as_ref().map(TaskKeyword::as_str),
+            &self.goal,
         ))?;
         Ok(format!("tasks:{}", sha256_hex(&scope)))
     }

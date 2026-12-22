@@ -12,7 +12,7 @@ use lorebay_core::{
     ReviewerRef, RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole,
     SpaceRoleCapInput, SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges,
     TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft,
-    TaskResultInput, TaskTimers, TenantKind, VersionedKnowledgeTarget, WriteOperation,
+    TaskResultInput, TaskTimers, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation,
     add_checkpoint, add_person, add_space_member, add_space_member_in, approve_person_request,
     ask_question, cancel_task, change_knowledge_entry, change_lapsed_claims, change_person,
     change_person_grants, change_space_member_role, change_space_member_role_in,
@@ -3316,7 +3316,7 @@ async fn assert_holder_writes_move_session(
         .await?;
     assert_session_arrivals(state, (sess_1, &[]), (sess_2, &[req_1, req_2])).await?;
 
-    let planned_title = "Planned child".to_owned().try_into()?;
+    let planned_title: TaskTitle = "Planned child".to_owned().try_into()?;
     let planned = state
         .run_write(async |write| {
             plan_task(write, sess_1, SPACE, task_1.task_id.expose(), planned_title).await
@@ -3486,7 +3486,7 @@ async fn start_session_task(
     caller: &Caller,
     title: &str,
 ) -> anyhow::Result<CreatedTask> {
-    let title = title.to_owned().try_into()?;
+    let title: TaskTitle = title.to_owned().try_into()?;
     Ok(state
         .run_write(async |write| create_task(write, caller, SPACE, title).await)
         .await?)
@@ -3722,7 +3722,7 @@ async fn assert_plan_task_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await?;
 
-    let child_title = "Child under lock".to_owned().try_into()?;
+    let child_title: TaskTitle = "Child under lock".to_owned().try_into()?;
     let planner = tokio::spawn({
         let state = fixture.state.clone();
         let sess_b = sess_b.clone();
@@ -3897,7 +3897,7 @@ async fn seed_counter_tasks(
     let sess_a = session_caller(fixture, &sign_in, "sess-seq-a");
     let sess_b = session_caller(fixture, &sign_in, "sess-seq-b");
     let seed_task = start_session_task(state, &sess_a, "Counter parent").await?;
-    let planned_title = "Counter task 1".to_owned().try_into()?;
+    let planned_title: TaskTitle = "Counter task 1".to_owned().try_into()?;
     let task_1 = state
         .run_write(async |write| {
             plan_task(
@@ -4174,7 +4174,7 @@ async fn assert_cancel_then_delete_discards_arrival(fixture: &Fixture) -> anyhow
                 write,
                 &fixture.agent,
                 &space.slug,
-                "Canceled then deleted".to_owned().try_into()?,
+                TaskTitle::try_from("Canceled then deleted".to_owned())?,
             )
             .await?;
             cancel_task(write, &fixture.person, target(&canceled_task), cancel_input).await?;
@@ -4231,7 +4231,7 @@ async fn answer_then_delete_in_tx(
         write,
         sess_a,
         &space.slug,
-        "Answered then deleted".to_owned().try_into()?,
+        TaskTitle::try_from("Answered then deleted".to_owned())?,
     )
     .await?;
     let question = serde_json::from_value(json!({
@@ -4522,7 +4522,7 @@ async fn finish_task_and_ask_review_in(
     reviewer_id: &str,
     title: &str,
 ) -> anyhow::Result<CreatedTask> {
-    let created = create_task(write, agent, space, title.to_owned().try_into()?).await?;
+    let created = create_task(write, agent, space, TaskTitle::try_from(title.to_owned())?).await?;
     let done = TaskFinishInput::builder()
         .result(Some(TaskResultInput::try_new(
             TaskResultDraft::builder()

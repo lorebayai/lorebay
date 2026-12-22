@@ -303,7 +303,7 @@ impl TaskResults {
             &context.names,
             (context.now, &context.episodes, context.timers),
             true,
-            &context.parents,
+            (&context.parents, &HashMap::new()),
         )?;
         task.result = current_result_versions(&row)
             .find_map(|version| rows.iter().find(|result| result.version == version))

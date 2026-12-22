@@ -15,8 +15,8 @@ use super::spaces::{SpaceIdentity, space_identity};
 use super::stored::{require_stored_id, stored_micros, stored_time, valid_wire_time};
 use super::task_review::{TaskReviewContext, apply_task_review};
 use super::tasks::{
-    LIST_TASKS, filter_person_id, listing_filter, listing_space, named_task, names_for,
-    parents_for, waiting_holding_for, waiting_request_record,
+    LIST_TASKS, filter_goal, filter_person_id, goals_for, listing_filter, listing_space,
+    named_task, names_for, parents_for, waiting_holding_for, waiting_request_record,
 };
 use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::{
@@ -122,6 +122,7 @@ async fn run_list_task_groups(
             next_cursor: None,
         });
     };
+    let goal = filter_goal(handle, space_id, filters).await?;
     let now = state.now_millis()?;
     let db_now = live_database_now(handle.transaction()).await?;
     let snapshot = TaskSnapshot::for_spaces(
@@ -137,7 +138,7 @@ async fn run_list_task_groups(
             .connection(handle.transaction())
             .snapshot(Some(snapshot))
             .build(),
-        filter: listing_filter(filters, person_id.as_deref(), caller)?,
+        filter: listing_filter(filters, (person_id.as_deref(), goal), caller)?,
         space_id,
         binding,
         reader: require_stored_id(&caller.person_id)?,
@@ -183,6 +184,7 @@ pub(super) async fn summaries(
     (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
 ) -> Result<Vec<TaskSummary>, TaskError> {
     let parents = parents_for(handle, &records).await?;
+    let goals = goals_for(handle, &records).await?;
     let (mut open_results, latest_results, last_accepted, latest_verdicts) =
         summary_review_context(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
@@ -204,7 +206,13 @@ pub(super) async fn summaries(
         .map(|record| {
             let id = record.id;
             let pause = episodes.get(&record.space_id).unwrap_or(&empty);
-            let mut task = named_task(record, &names, (now, pause, timers), true, &parents)?;
+            let mut task = named_task(
+                record,
+                &names,
+                (now, pause, timers),
+                true,
+                (&parents, &goals),
+            )?;
             if let Some(request) = waiting_holding.remove(&id) {
                 task.waiting_request = Some(waiting_request_record(request, &names)?);
             }

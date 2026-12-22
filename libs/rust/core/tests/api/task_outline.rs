@@ -645,7 +645,7 @@ pub(super) async fn plan_child(
                 &fixture.agent,
                 SPACE,
                 task.task_id.expose(),
-                "Child".to_owned().try_into().unwrap(),
+                lorebay_core::TaskTitle::try_from("Child".to_owned()).unwrap(),
             )
             .await
         })

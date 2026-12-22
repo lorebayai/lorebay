@@ -3,6 +3,7 @@ use std::collections::HashSet;
 mod changes;
 mod departure;
 mod health;
+mod tasks;
 
 use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, NewGoal,

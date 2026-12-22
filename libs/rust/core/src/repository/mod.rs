@@ -72,7 +72,8 @@ pub(crate) use space_agent_delivery::{
 };
 pub(crate) use space_slug::SpaceSlugRepository;
 pub(crate) use task::{
-    NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository, TaskSnapshot,
+    GoalFilter, NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository,
+    TaskSnapshot,
 };
 pub(crate) use task_outline::{ResultSectionTimes, TaskOutlineRepository};
 pub(crate) use task_result::TaskResultRepository;
