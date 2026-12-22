@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use lorebay_database::cursor_timestamp;
+use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
@@ -800,6 +801,10 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
 fn resolved_agent_requests_query(tenant: Uuid) -> sea_orm::Select<Entity> {
     Entity::find()
         .filter(Column::TenantId.eq(tenant))
+        .filter(Expr::not_exists(non_removal_tombstones(
+            ScopeKind::Space,
+            Expr::col((Entity, Column::SpaceId)),
+        )))
         .filter(Column::Status.eq("resolved"))
         .filter(
             Condition::any().add(Column::Kind.eq("agent_join")).add(

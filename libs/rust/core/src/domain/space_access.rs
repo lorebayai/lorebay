@@ -534,7 +534,7 @@ pub(super) async fn refuse_membership(
     let space = crate::repository::SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(&member.space_id.to_string())
+        .live_by_id(&member.space_id.to_string())
         .await?
         .ok_or(SpaceAccessError::NotFound)?
         .name;

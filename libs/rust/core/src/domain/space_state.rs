@@ -49,14 +49,17 @@ pub async fn open_space(
     let tenant = match write.caller() {
         Some(caller) => caller.tenant_id.clone(),
         None => spaces
-            .by_id(&id)
+            .live_by_id(&id)
             .await?
             .ok_or(SpaceAccessError::NotFound)?
             .tenant_id
             .to_string(),
     };
     lock_tenant_for_write(write.transaction(), &tenant).await?;
-    let space = spaces.by_id(&id).await?.ok_or(SpaceAccessError::NotFound)?;
+    let space = spaces
+        .live_by_id(&id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
     let hold = space_hold_at(write.transaction(), &space).await?;
     open_locked_space(write, &tenant, &space, hold.as_ref(), entry)?;
     Ok(space)
@@ -119,7 +122,7 @@ pub(super) async fn open_spaces_for(
     let tenants = match write.caller() {
         Some(caller) => BTreeSet::from([caller.tenant_id.clone()]),
         None => repo
-            .by_ids(ids.iter().map(ToString::to_string).collect())
+            .live_by_ids(ids.iter().map(ToString::to_string).collect())
             .await?
             .into_iter()
             .map(|space| space.tenant_id.to_string())
@@ -129,7 +132,7 @@ pub(super) async fn open_spaces_for(
         lock_tenant_for_write(write.transaction(), tenant).await?;
     }
     let mut spaces: HashMap<_, _> = repo
-        .by_ids(ids.iter().map(ToString::to_string).collect())
+        .live_by_ids(ids.iter().map(ToString::to_string).collect())
         .await?
         .into_iter()
         .map(|space| (space.id, space))

@@ -1,5 +1,5 @@
-use lorebay_storage::{ScopeKind, scope_has_tombstone};
-use sea_orm::sea_query::{Expr, ExprTrait};
+use lorebay_storage::{ScopeKind, non_removal_tombstones};
+use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait, QueryFilter};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -12,9 +12,7 @@ use crate::entity::{
     space_agent_file as file, space_goal as goal, space_knowledge as knowledge, space_task as task,
 };
 use crate::operation::object_refs;
-use crate::repository::{
-    AgentArrivalRepository, AgentDepartureNoticeRepository, visible_files_query,
-};
+use crate::repository::visible_files_query;
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, TenantError, Write, WriteOperation,
     lock_tenant_for_space_state, space_storage_in,
@@ -81,7 +79,6 @@ pub async fn delete_space_in(
         .at_millis(write.now_millis()?)
         .build();
     end_space_access(write.transaction(), &rows).await?;
-    end_agent_notices(write.transaction(), space.id).await?;
     rows.erase(write, space.tenant_id).await?;
     write.record_space_deletion(
         &caller,
@@ -119,20 +116,6 @@ fn refresh_error(error: anyhow::Error) -> SpaceError {
     }
 }
 
-async fn end_agent_notices(tx: &DatabaseTransaction, id: Uuid) -> Result<(), SpaceError> {
-    AgentArrivalRepository::builder()
-        .connection(tx)
-        .build()
-        .delete_for_space(id)
-        .await?;
-    AgentDepartureNoticeRepository::builder()
-        .connection(tx)
-        .build()
-        .delete_for_space(id)
-        .await?;
-    Ok(())
-}
-
 async fn space_content_counts_in(
     tx: &DatabaseTransaction,
     id: Uuid,
@@ -155,7 +138,6 @@ async fn space_content_counts_in(
         .await?;
     let files = visible_files_query()
         .filter(file::Column::SpaceId.eq(id))
-        .filter(live_record(file::Column::Id))
         .count(tx)
         .await?;
     Ok(DeletePreview::builder()
@@ -167,5 +149,5 @@ async fn space_content_counts_in(
 }
 
 fn live_record(id: impl ColumnTrait) -> Expr {
-    scope_has_tombstone(ScopeKind::Record, id.into_expr()).not()
+    Expr::not_exists(non_removal_tombstones(ScopeKind::Record, id.into_expr()))
 }

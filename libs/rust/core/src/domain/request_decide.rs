@@ -346,7 +346,7 @@ async fn non_web_join_waiting_line(
     let space = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_id(&space_id.to_string())
+        .live_by_id(&space_id.to_string())
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     let member = MemberRepository::builder()

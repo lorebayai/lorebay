@@ -399,24 +399,6 @@ impl From<SpaceError> for ApiProblem {
     }
 }
 
-fn delete_space_preview(preview: lorebay_core::DeletePreview) -> ApiProblem {
-    let mut problem = validation_failed(vec![
-        InvalidField::builder()
-            .field("confirm")
-            .code("required")
-            .detail("Confirm this deletion.")
-            .build(),
-    ]);
-    problem.detail = "Review what will be deleted before continuing.".into();
-    problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
-        ("goals".into(), preview.goals.into()),
-        ("tasks".into(), preview.tasks.into()),
-        ("knowledge_entries".into(), preview.knowledge_entries.into()),
-        ("files".into(), preview.files.into()),
-    ]))]);
-    problem.into()
-}
-
 impl From<SpaceMemberError> for ApiProblem {
     fn from(error: SpaceMemberError) -> Self {
         match error {
@@ -716,6 +698,24 @@ const REQUEST_VERSION_CHANGED: ErrorCode = ErrorCode {
     title: "Request version changed",
     exit_code: 1,
 };
+
+fn delete_space_preview(preview: lorebay_core::DeletePreview) -> ApiProblem {
+    let mut problem = validation_failed(vec![
+        InvalidField::builder()
+            .field("confirm")
+            .code("required")
+            .detail("Confirm this deletion.")
+            .build(),
+    ]);
+    problem.detail = "Review what will be deleted before continuing.".into();
+    problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
+        ("goals".into(), preview.goals.into()),
+        ("tasks".into(), preview.tasks.into()),
+        ("knowledge_entries".into(), preview.knowledge_entries.into()),
+        ("files".into(), preview.files.into()),
+    ]))]);
+    problem.into()
+}
 
 fn proposal_changed(proposal: KnowledgeProposal) -> ApiProblem {
     match KnowledgeProposalResponse::try_from(proposal)

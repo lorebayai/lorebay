@@ -272,7 +272,7 @@ async fn tenant_task(
         let space = SpaceRepository::builder()
             .connection(transaction)
             .build()
-            .by_id(&task.space_id.to_string())
+            .live_by_id(&task.space_id.to_string())
             .await?;
         if space.is_none_or(|space| Some(space.tenant_id) != stored_id(&caller.tenant_id)) {
             return Err(TaskAccessError::NotFound);

@@ -13,9 +13,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::Write;
-use crate::repository::{MemberRepository, SpaceSlugRepository};
-
-const PART: &str = "core.space_rows";
+use crate::repository::{
+    AgentArrivalRepository, AgentDepartureNoticeRepository, MemberRepository, SpaceSlugRepository,
+};
 
 /// Registers the cleanup replayed when a deleted space's tombstone is restored.
 pub fn space_rows_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
@@ -69,8 +69,20 @@ pub(super) async fn end_space_access(
         .build()
         .delete_for_space(rows.space_id)
         .await?;
+    AgentArrivalRepository::builder()
+        .connection(tx)
+        .build()
+        .delete_for_space(rows.space_id)
+        .await?;
+    AgentDepartureNoticeRepository::builder()
+        .connection(tx)
+        .build()
+        .delete_for_space(rows.space_id)
+        .await?;
     Ok(())
 }
+
+const PART: &str = "core.space_rows";
 
 struct SpaceRowsPurge;
 
@@ -102,6 +114,7 @@ impl PurgeFunction for SpaceRowsPurge {
         _tx: &'a DatabaseTransaction,
         _request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
+        // TODO(#844): Purge the deleted space's remaining rows in batches.
         async {
             Ok(PurgeStep {
                 done: true,

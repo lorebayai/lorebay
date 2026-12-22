@@ -73,6 +73,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
 
     pub async fn in_tenant(&self, tenant: &str) -> Result<Vec<Model>, DbErr> {
         Entity::find()
+            .filter(addressable_space())
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .all(self.connection)
             .await
@@ -109,13 +110,6 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         .await
     }
 
-    pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
-        let Some(id) = stored_id(id) else {
-            return Ok(None);
-        };
-        Entity::find_by_id(id).one(self.connection).await
-    }
-
     pub async fn live_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
@@ -126,6 +120,10 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
+    pub async fn by_id_including_deleted(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(addressable_space())
@@ -134,7 +132,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
-    pub async fn by_ids(&self, ids: Vec<String>) -> Result<Vec<Model>, DbErr> {
+    pub async fn live_by_ids(&self, ids: Vec<String>) -> Result<Vec<Model>, DbErr> {
         let ids = ids
             .into_iter()
             .filter_map(|id| stored_id(&id))
@@ -143,6 +141,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             return Ok(Vec::new());
         }
         Entity::find()
+            .filter(addressable_space())
             .filter(Column::Id.is_in(ids))
             .all(self.connection)
             .await

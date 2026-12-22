@@ -2027,7 +2027,7 @@ async fn lock_personal_context_promotion_state(
         SpaceRepository::builder()
             .connection(tx)
             .build()
-            .by_id(&space_id.to_string())
+            .live_by_id(&space_id.to_string())
             .await?
     } else {
         SpaceRepository::builder()
@@ -2142,7 +2142,7 @@ async fn commit_personal_context_promotion(
     let locked_space = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_id(space_id_str)
+        .live_by_id(space_id_str)
         .await?
         .ok_or(PersonalContextError::NotFound)?;
     check_personal_context_space_state(

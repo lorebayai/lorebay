@@ -347,7 +347,7 @@ async fn cap_space_rows(
     Ok(SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_ids(ids.iter().map(ToString::to_string).collect())
+        .live_by_ids(ids.iter().map(ToString::to_string).collect())
         .await?
         .into_iter()
         .map(|space| (space.id, space))

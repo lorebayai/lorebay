@@ -1465,7 +1465,7 @@ async fn membership_spaces(
     let mut spaces: HashMap<String, space::Model> = SpaceRepository::builder()
         .connection(handle.transaction())
         .build()
-        .by_ids(ids)
+        .live_by_ids(ids)
         .await?
         .into_iter()
         .map(|space| (space.id.to_string(), space))
