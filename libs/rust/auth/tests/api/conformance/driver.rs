@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, TestDatabase, agent_sign_in, auth_router,
-    cli_sign_in, default_bases, load_users_into, token,
+    cli_sign_in, default_bases, load_users_into, token, wait_for_events,
 };
 use super::identity_fixture::{FakeHostedStore, FakeIssuer, IssuerGuard, TestSigningKey};
 use super::keys::CapturingKeys;
@@ -266,6 +266,14 @@ impl IdentityDriver {
 
     pub fn take_events(&self) -> Vec<Event> {
         self.events.take()
+    }
+
+    pub async fn wait_for_events(
+        &self,
+        minimum: usize,
+        matches: impl Fn(&Event) -> bool,
+    ) -> Result<Vec<Event>> {
+        wait_for_events(self.state().database.connection(), minimum, matches).await
     }
 
     pub fn take_records(&self) -> Vec<Vec<OperationWriteRecord>> {

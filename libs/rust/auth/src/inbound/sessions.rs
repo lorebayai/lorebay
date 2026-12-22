@@ -1,12 +1,21 @@
-use chrono::{DateTime, Utc};
-use lorebay_core::{AccountCall, CliSignInEndReason, WriteOperation};
+use std::time::SystemTime;
+
+use anyhow::Context as _;
+use aws_lc_rs::digest::{SHA256, digest};
+use chrono::{DateTime, FixedOffset, SubsecRound as _, Utc};
+use lorebay_core::{AccountCall, CliSignInEndReason, WriteOperation, WriteOutcome};
+use lorebay_http::{
+    Claim, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
+    RouteCall, claim_write,
+};
 use sea_orm::{DatabaseTransaction, Set};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
-use uuid::Uuid;
+use uuid::{Builder, Uuid};
 
 use super::events::{AccountEvent, AccountEventKind, append_account_event};
 use super::{AccountInbound, InboundError};
+use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::session::{SessionError, session_idle_cutoff};
 use crate::domain::session_end::sign_out_metadata;
@@ -28,12 +37,17 @@ pub enum SessionsEnd {
     SignedOutElsewhere,
 }
 
-/// The browser session IDs and count of CLI sign-ins ended in the write.
+/// The browser session IDs and credential counts from the write.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct EndedSessions {
+    /// All browser sessions ended, including idle sessions, in ascending ID order.
     pub sessions: Vec<Uuid>,
+    /// Browser sessions that were still live when ended.
+    pub browsers: u64,
     pub cli_sign_ins: u64,
+    /// Always zero while the server issues no personal tokens.
+    pub tokens: u64,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -43,6 +57,7 @@ pub(crate) struct SessionEndInput {
     pub except: Option<Uuid>,
     pub reason: SessionsEnd,
     pub call: Option<AccountCall>,
+    pub cutoff: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -54,37 +69,28 @@ pub(crate) struct SessionEndDetail {
 }
 
 impl AccountInbound {
-    /// Ends the account's sessions according to the reason, keeping the browser session named by `except`.
+    /// Ends matching sessions started strictly before `cutoff`, keeping `except`.
+    /// Cutoffs use microsecond precision. Identical outcomes replay for 30 days.
     pub async fn delete_account_sessions(
         &self,
         account: Uuid,
         except: Option<Uuid>,
         reason: SessionsEnd,
+        cutoff: DateTime<Utc>,
     ) -> Result<EndedSessions, InboundError> {
         let transaction = self.state.database.begin_write().await?;
         let result = self
-            .prepare_session_end(
+            .prepare_inbound_end(
                 &transaction,
                 SessionEndInput {
                     account_id: account,
                     except,
                     reason,
                     call: None,
+                    cutoff: Some(cutoff),
                 },
             )
-            .await
-            .map(|prepared| {
-                let value = EndedSessions {
-                    sessions: prepared.value.sessions.clone(),
-                    cli_sign_ins: prepared.value.cli_sign_in_ids.len() as u64,
-                };
-                prepared.with_value(value)
-            })
-            .map_err(|error| match error {
-                SessionError::AccountDeleted => InboundError::AccountDeleted,
-                SessionError::NotFound => InboundError::NotFound,
-                error => InboundError::Internal(error.into()),
-            });
+            .await;
         finish_write(
             &self.state.library,
             transaction,
@@ -94,29 +100,100 @@ impl AccountInbound {
         .await
     }
 
+    /// Ends matching sessions in the Host's write with the same cutoff and exception rules.
+    /// Identical outcomes replay for 30 days. Finish the write with the returned records or roll back on error.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the host-write form keeps the inbound call's arguments"
+    )]
+    pub async fn delete_account_sessions_in_write(
+        &self,
+        transaction: &DatabaseTransaction,
+        account: Uuid,
+        except: Option<Uuid>,
+        reason: SessionsEnd,
+        cutoff: DateTime<Utc>,
+    ) -> Result<WriteOutcome<EndedSessions>, InboundError> {
+        self.prepare_inbound_end(
+            transaction,
+            SessionEndInput {
+                account_id: account,
+                except,
+                reason,
+                call: None,
+                cutoff: Some(cutoff),
+            },
+        )
+        .await
+        .map(PreparedWrite::into_outcome)
+    }
+
     pub(crate) async fn prepare_session_end(
         &self,
         transaction: &DatabaseTransaction,
         input: SessionEndInput,
     ) -> Result<PreparedWrite<SessionEndDetail>, SessionError> {
-        let SessionEndInput {
-            account_id,
-            except,
-            reason,
-            call,
-        } = input;
         let account = self
-            .lock_session_account(transaction, account_id, call.as_ref())
+            .lock_session_account(transaction, input.account_id, input.call.as_ref())
             .await?;
+        Ok(PreparedWrite::empty(
+            self.end_locked(transaction, account, input).await?,
+        ))
+    }
 
+    async fn prepare_inbound_end(
+        &self,
+        transaction: &DatabaseTransaction,
+        mut input: SessionEndInput,
+    ) -> Result<PreparedWrite<EndedSessions>, InboundError> {
+        let cutoff = input
+            .cutoff
+            .context("inbound session end requires a cutoff")?
+            .trunc_subsecs(6);
+        input.cutoff = Some(cutoff);
+        let account_id = input.account_id;
+        let account = self
+            .lock_session_account(transaction, account_id, None)
+            .await?;
+        let write = session_end_write(&input, cutoff, self.state.clock.now())?;
+        let run = match claim_write(transaction, &write)
+            .await
+            .map_err(anyhow::Error::from)?
+        {
+            Claim::Recorded(outcome) => return Ok(PreparedWrite::empty(ended_sessions(&outcome)?)),
+            Claim::Fresh(run) => run,
+        };
+        let detail = self.end_locked(transaction, account, input).await?;
+        let outcome = detail.into_recorded();
+        let ended = ended_sessions(&outcome)?;
+        run.record(transaction, &outcome)
+            .await
+            .map_err(anyhow::Error::from)?;
+        let record = account_scoped_record(
+            WriteOperation::DeleteSession,
+            account_id,
+            "account",
+            account_id,
+        );
+        Ok(PreparedWrite::records(ended, vec![record]))
+    }
+
+    async fn end_locked(
+        &self,
+        transaction: &DatabaseTransaction,
+        account: account::Model,
+        input: SessionEndInput,
+    ) -> Result<SessionEndDetail, SessionError> {
+        let account_id = account.id;
         let now = DateTime::<Utc>::from(self.state.clock.now());
-        let ended_at = now.fixed_offset();
-        let (method, end_reason) = reason.session_filter();
+        let before = input.cutoff.map(|cutoff| cutoff.fixed_offset());
+        let (method, end_reason) = input.reason.session_filter();
         let end = EndOthers::builder()
             .account(account_id)
-            .except(except)
+            .except(input.except)
             .method(method)
-            .ended_at(ended_at)
+            .signed_in_before(before)
+            .ended_at(now.fixed_offset())
             .reason(end_reason)
             .build();
         let ended = SessionRepository::builder()
@@ -124,13 +201,13 @@ impl AccountInbound {
             .build()
             .end_others(&end)
             .await?;
-        let cutoff = session_idle_cutoff(now.timestamp_millis())?;
+        let idle_cutoff = session_idle_cutoff(now.timestamp_millis())?;
         let live_sessions = ended
             .iter()
-            .filter(|(_, last_used)| *last_used > cutoff)
+            .filter(|(_, last_used)| *last_used > idle_cutoff)
             .map(|(id, _)| *id)
             .collect::<Vec<_>>();
-        if call.is_some() && live_sessions.is_empty() {
+        if input.call.is_some() && live_sessions.is_empty() {
             return Err(SessionError::OnlyBrowser);
         }
         let sessions = ended.iter().map(|(id, _)| *id).collect::<Vec<_>>();
@@ -141,26 +218,29 @@ impl AccountInbound {
             history.delete_by_sessions(batch).await?;
         }
 
+        let reason = input.reason;
         let cli_sign_in_ids =
-            end_cli_sessions(transaction, account, now, reason.cli_end_reason()).await?;
+            end_cli_sessions(transaction, account, now, reason.cli_end_reason(), before).await?;
 
-        let mut event = reason.into_event(account_id, now);
-        if let Some(session_id) = except.filter(|_| call.is_some()) {
+        let detail = SessionEndDetail {
+            sessions,
+            live_sessions,
+            cli_sign_in_ids,
+        };
+        let mut event = reason.into_event(account_id, now, &detail);
+        if let Some(session_id) = input.except.filter(|_| input.call.is_some()) {
             event.metadata = sign_out_metadata(
                 transaction,
                 account_id,
                 session_id,
-                !cli_sign_in_ids.is_empty(),
+                !detail.cli_sign_in_ids.is_empty(),
             )
             .await?;
         }
         append_account_event(&self.state.library, transaction, event).await?;
-        Ok(PreparedWrite::empty(SessionEndDetail {
-            sessions,
-            live_sessions,
-            cli_sign_in_ids,
-        }))
+        Ok(detail)
     }
+
     async fn lock_session_account(
         &self,
         transaction: &DatabaseTransaction,
@@ -190,6 +270,39 @@ impl AccountInbound {
     }
 }
 
+impl From<SessionError> for InboundError {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::AccountDeleted => Self::AccountDeleted,
+            SessionError::NotFound => Self::NotFound,
+            error => Self::Internal(error.into()),
+        }
+    }
+}
+
+impl SessionEndDetail {
+    fn into_recorded(self) -> RecordedOutcome {
+        let idle = self
+            .sessions
+            .into_iter()
+            .filter(|id| self.live_sessions.binary_search(id).is_err());
+        // Nil separates live browser IDs, idle browser IDs and CLI sign-in IDs.
+        let ids = self
+            .live_sessions
+            .iter()
+            .copied()
+            .chain([Uuid::nil()])
+            .chain(idle)
+            .chain([Uuid::nil()])
+            .chain(self.cli_sign_in_ids)
+            .collect::<Vec<_>>();
+        RecordedOutcome::builder()
+            .status(200_u16)
+            .result_ids(ids)
+            .build()
+    }
+}
+
 impl SessionsEnd {
     const fn cli_end_reason(&self) -> Option<CliSignInEndReason> {
         match self {
@@ -209,7 +322,12 @@ impl SessionsEnd {
         }
     }
 
-    fn into_event(self, account_id: Uuid, now: DateTime<Utc>) -> AccountEvent {
+    fn into_event(
+        self,
+        account_id: Uuid,
+        now: DateTime<Utc>,
+        detail: &SessionEndDetail,
+    ) -> AccountEvent {
         let mut metadata = Map::new();
         let kind = match self {
             Self::IdentityUnlinked { provider } => {
@@ -217,13 +335,24 @@ impl SessionsEnd {
                 AccountEventKind::IdentityUnlinked
             }
             Self::PasskeyRemoved => AccountEventKind::PasskeyRemoved,
-            Self::PasswordChanged => AccountEventKind::PasswordChanged,
+            Self::PasswordChanged => {
+                metadata.insert("via".into(), json!("settings"));
+                AccountEventKind::PasswordChanged
+            }
             Self::PasswordRecovered => {
                 metadata.insert("via".into(), Value::String("recovery".into()));
                 AccountEventKind::PasswordChanged
             }
             Self::SignedOutElsewhere => AccountEventKind::SignedOutElsewhere,
         };
+        let mut ended = Vec::new();
+        if !detail.live_sessions.is_empty() {
+            ended.push("browsers");
+        }
+        if !detail.cli_sign_in_ids.is_empty() {
+            ended.push("cli_sign_ins");
+        }
+        metadata.insert("ended".into(), json!(ended));
         AccountEvent::builder()
             .account_id(account_id)
             .operation("DeleteSession")
@@ -234,30 +363,80 @@ impl SessionsEnd {
     }
 }
 
+fn session_end_write(
+    input: &SessionEndInput,
+    cutoff: DateTime<Utc>,
+    received_at: SystemTime,
+) -> anyhow::Result<KeyedWrite> {
+    let account = input.account_id;
+    let (method, name) = input.reason.session_filter();
+    let parts = serde_json::to_vec(&(
+        account,
+        name,
+        method,
+        input.except,
+        cutoff.timestamp_micros(),
+    ))?;
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest(&SHA256, &parts).as_ref()[..16]);
+    // Version 8 is distinct from clients' version 7 idempotency keys.
+    let id = Builder::from_custom_bytes(bytes).into_uuid();
+    let key =
+        IdempotencyKey::parse_any(&id.to_string()).context("derived session end key is invalid")?;
+    let call = RouteCall::builder()
+        .method("LIBRARY")
+        .route("delete_account_sessions")
+        .object_ids(vec![account])
+        .build();
+    Ok(KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(account))
+        .key(key)
+        .digest(RequestDigest::route_only(&call)?)
+        .call(call)
+        .received_at(received_at)
+        .build())
+}
+
+fn ended_sessions(outcome: &RecordedOutcome) -> anyhow::Result<EndedSessions> {
+    let mut parts = outcome.result_ids.split(Uuid::is_nil);
+    let (Some(live), Some(idle), Some(cli)) = (parts.next(), parts.next(), parts.next()) else {
+        anyhow::bail!("saved session end is missing credential groups");
+    };
+    let mut sessions = [live, idle].concat();
+    sessions.sort_unstable();
+    Ok(EndedSessions::builder()
+        .sessions(sessions)
+        .browsers(live.len() as u64)
+        .cli_sign_ins(cli.len() as u64)
+        .tokens(0_u64)
+        .build())
+}
+
 async fn end_cli_sessions(
     transaction: &DatabaseTransaction,
     account: account::Model,
     now: DateTime<Utc>,
     cli_reason: Option<CliSignInEndReason>,
+    before: Option<DateTime<FixedOffset>>,
 ) -> Result<Vec<Uuid>, SessionError> {
     let accounts = AccountRepository::builder().connection(transaction).build();
     let account_id = account.id;
-    let ended_at = now.fixed_offset();
+    let signed_out = before.unwrap_or_else(|| now.fixed_offset());
     let Some(cli_reason) = cli_reason else {
         return Ok(Vec::new());
     };
     if account
         .signed_out_before
-        .is_none_or(|cutoff| cutoff < ended_at)
+        .is_none_or(|cutoff| cutoff < signed_out)
     {
         let mut update: account::ActiveModel = account.into();
-        update.signed_out_before = Set(Some(ended_at));
+        update.signed_out_before = Set(Some(signed_out));
         accounts.update(update).await?;
     }
     let ids = PersonSignInRepository::builder()
         .connection(transaction)
         .build()
-        .lock_by_account_for_no_key_update(account_id)
+        .lock_by_account_for_no_key_update(account_id, before)
         .await?;
     Ok(end_person_sign_ins(transaction, &ids, now.timestamp_millis(), cli_reason).await?)
 }

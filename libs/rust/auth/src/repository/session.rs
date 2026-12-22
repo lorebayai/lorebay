@@ -19,6 +19,7 @@ pub(crate) struct EndOthers<'a> {
     pub account: Uuid,
     pub except: Option<Uuid>,
     pub method: Option<&'a str>,
+    pub signed_in_before: Option<DateTimeWithTimeZone>,
     pub ended_at: DateTimeWithTimeZone,
     pub reason: &'a str,
 }
@@ -139,6 +140,9 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         }
         if let Some(method) = end.method {
             query = query.filter(Column::Method.eq(method));
+        }
+        if let Some(before) = end.signed_in_before {
+            query = query.filter(Column::SignedInAt.lt(before));
         }
         let ids = if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_exclusive()

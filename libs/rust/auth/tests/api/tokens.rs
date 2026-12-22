@@ -1770,6 +1770,7 @@ async fn delete_account_sessions_and_multi_row_person_sign_in_writer_serialize_w
 
         let bearer = token(&cli_high)?.to_owned();
         let path = format!("/namespaces/org-a/people/{alice_person}");
+        harness.clock.set(t0 + Duration::from_secs(1));
         run_remove_person_and_end_sessions(
             (db, &auth),
             (id_low, id_high),
@@ -1804,6 +1805,13 @@ async fn run_remove_person_and_end_sessions(
     (id_low, id_high): (Uuid, Uuid),
     (account_id, path, bearer): (Uuid, &str, &str),
 ) -> Result<()> {
+    let inbound = AccountInbound::new(auth.clone());
+    let cutoff = auth.clock.now().into();
+    let end_sessions = async move {
+        inbound
+            .delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere, cutoff)
+            .await
+    };
     if let Some(observer) = db.observer.as_ref()
         && observer.get_database_backend() == DbBackend::Postgres
     {
@@ -1824,12 +1832,7 @@ async fn run_remove_person_and_end_sessions(
             w[0].contains("person_sign_in")
         })
         .await?;
-        let inbound = AccountInbound::new(auth.clone());
-        let end_sessions = tokio::spawn(async move {
-            inbound
-                .delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere)
-                .await
-        });
+        let end_sessions = tokio::spawn(end_sessions);
         wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
             w.iter().all(|q| q.contains("person_sign_in"))
         })
@@ -1848,11 +1851,10 @@ async fn run_remove_person_and_end_sessions(
         );
         end_sessions.await??;
     } else {
-        let inbound = AccountInbound::new(auth.clone());
         let confirm = json!({"confirm":true});
         let (remove_res, end_res) = tokio::join!(
             auth_request(auth, Method::DELETE, path, confirm, Some(bearer)),
-            inbound.delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere),
+            end_sessions,
         );
         assert!(matches!(
             remove_res?.status(),
@@ -1870,6 +1872,13 @@ async fn run_cleanup_and_end_sessions(
     session_id: Uuid,
     account_id: Uuid,
 ) -> Result<()> {
+    let inbound = AccountInbound::new(auth.clone());
+    let cutoff = auth.clock.now().into();
+    let end_sessions = async move {
+        inbound
+            .delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere, cutoff)
+            .await
+    };
     if let Some(observer) = db.observer.as_ref()
         && observer.get_database_backend() == DbBackend::Postgres
     {
@@ -1883,12 +1892,7 @@ async fn run_cleanup_and_end_sessions(
             w[0].contains("person_sign_in")
         })
         .await?;
-        let inbound = AccountInbound::new(auth.clone());
-        let end_sessions = tokio::spawn(async move {
-            inbound
-                .delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere)
-                .await
-        });
+        let end_sessions = tokio::spawn(end_sessions);
         wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
             w.iter().any(|q| q.contains("person_sign_in"))
                 && w.iter().any(|q| q.contains("session"))
@@ -1903,11 +1907,7 @@ async fn run_cleanup_and_end_sessions(
         cleanup.await??;
         end_sessions.await??;
     } else {
-        let inbound = AccountInbound::new(auth.clone());
-        let (cleaned, ended) = tokio::join!(
-            run_cleanup(auth),
-            inbound.delete_account_sessions(account_id, None, SessionsEnd::SignedOutElsewhere),
-        );
+        let (cleaned, ended) = tokio::join!(run_cleanup(auth), end_sessions);
         cleaned?;
         ended?;
     }

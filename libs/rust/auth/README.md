@@ -3,8 +3,8 @@
 `lorebay-auth` provides account ports, sign-in, OAuth, ES256 signing, routes,
 jobs and migrations. `AccountStore` implements the Host's sign-in methods;
 `UsersFileAccounts` supplies the OSS password adapter. `AccountInbound` handles
-account creation, email, deletion and events in-process. `default_account_store`
-provides database accounts; `default_sign_in_methods` exports password and device grants.
+account creation, email, session ends, deletion and events in-process, with Host write forms for email and session ends.
+`default_account_store` provides database accounts; `default_sign_in_methods` exports password and device grants.
 `default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
 stores keyed address hashes. `state(&Parts)` needs `TokenVerifier` and
 `SignUpPolicy`. `profile_routes()` serves profile GET/PATCH under `profile`.

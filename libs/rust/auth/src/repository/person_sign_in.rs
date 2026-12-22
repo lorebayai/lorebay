@@ -75,23 +75,33 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
     }
 
     pub async fn lock_by_account_for_update(&self, account_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
-        self.lock_by_account(account_id, LockType::Update).await
+        self.lock_by_account(account_id, LockType::Update, None)
+            .await
     }
 
     pub async fn lock_by_account_for_no_key_update(
         &self,
         account_id: Uuid,
+        created_before: Option<DateTimeWithTimeZone>,
     ) -> Result<Vec<Uuid>, DbErr> {
-        self.lock_by_account(account_id, LockType::NoKeyUpdate)
+        self.lock_by_account(account_id, LockType::NoKeyUpdate, created_before)
             .await
     }
 
-    async fn lock_by_account(&self, account_id: Uuid, lock: LockType) -> Result<Vec<Uuid>, DbErr> {
-        let query = Entity::find()
+    async fn lock_by_account(
+        &self,
+        account_id: Uuid,
+        lock: LockType,
+        created_before: Option<DateTimeWithTimeZone>,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let mut query = Entity::find()
             .select_only()
             .column(Column::Id)
             .filter(Column::AccountId.eq(account_id))
             .order_by_asc(Column::Id);
+        if let Some(before) = created_before {
+            query = query.filter(Column::CreatedAt.lt(before));
+        }
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock(lock)
         } else {
