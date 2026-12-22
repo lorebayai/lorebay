@@ -301,6 +301,15 @@ pub async fn end_agent_work(
     lock_tenant_for_write(write.transaction(), tenant)
         .await
         .map_err(SpaceAccessError::from)?;
+    if let Some(space) = &input.space_id {
+        SpaceRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .live_by_id(space)
+            .await?
+            .filter(|row| row.tenant_id.to_string() == tenant)
+            .ok_or(SpaceAccessError::NotFound)?;
+    }
     let rows = locked_departure_rows(write.transaction(), tenant, input).await?;
     rows.open_work_spaces(write).await?;
     apply_departure(write, tenant, input, rows).await
@@ -407,7 +416,7 @@ async fn close_unblocked_host_requests(
         let remaining = crate::repository::AgentApprovalRepository::builder()
             .connection(write.transaction())
             .build()
-            .in_request(host_req.id)
+            .live_in_request(host_req.id)
             .await?;
         if pending_attachment_survives(&remaining, &BTreeSet::new()) {
             continue;
@@ -2332,7 +2341,7 @@ async fn withdrawal_approvals(
     for row in AgentApprovalRepository::builder()
         .connection(transaction)
         .build()
-        .for_requests(&ids)
+        .live_for_requests(&ids)
         .await?
     {
         approvals.entry(row.request_id).or_default().push(row);
@@ -2461,7 +2470,7 @@ async fn count_departure_requests(
     let approvals = AgentApprovalRepository::builder()
         .connection(transaction)
         .build()
-        .for_requests(&withdrawn.iter().copied().collect::<Vec<_>>())
+        .live_for_requests(&withdrawn.iter().copied().collect::<Vec<_>>())
         .await?;
     for request in rows
         .requests

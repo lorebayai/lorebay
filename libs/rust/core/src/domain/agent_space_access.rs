@@ -246,7 +246,7 @@ async fn earliest_declined_host_space(
     Ok(SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(&member.space_id.to_string())
+        .live_by_id(&member.space_id.to_string())
         .await?)
 }
 

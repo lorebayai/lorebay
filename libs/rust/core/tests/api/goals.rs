@@ -25,7 +25,7 @@ async fn databases(run: impl AsyncFn(&Fixture)) {
     with_sqlite(async |fixture, _| run(fixture).await).await;
 }
 
-fn input() -> NewGoal {
+pub(super) fn input() -> NewGoal {
     NewGoal {
         title: "Launch plan".into(),
         outcome: "The team can use the release".into(),

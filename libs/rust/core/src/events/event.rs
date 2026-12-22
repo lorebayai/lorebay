@@ -5,6 +5,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::Position;
+use crate::StorageTotals;
 
 /// Metadata key naming a tenant's creating account, or null for accountless creation.
 pub const CREATOR_ACCOUNT_ID: &str = "creator_account_id";
@@ -51,6 +52,10 @@ pub struct Event {
     pub actor: Option<Actor>,
     #[builder(default = Refs::default())]
     pub refs: Refs,
+    /// Storage totals for in-write consumers only. Omitted from the log and serialized events.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub deleted_space: Option<StorageTotals>,
     #[builder(default = None)]
     pub states: Option<States>,
     /// The person IDs a moment is for, in ascending order.

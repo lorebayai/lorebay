@@ -1260,3 +1260,42 @@ fn assert_human_removal_preview(stderr: &str, with_agent: bool) {
         );
     }
 }
+
+#[tokio::test]
+async fn space_delete_returns_deleted_when_typed_name_matches() {
+    use crate::helpers::terminal_answer;
+
+    let server = team().await;
+    let space = create(&server, "Deletion preview").await;
+    let refused = server.run(&["space", "delete", &space, "--json"]).await;
+    assert_eq!(refused.status.code(), Some(1));
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(problem["code"], "space.not_archived");
+
+    assert_success(&server.run(&["space", "archive", &space, "--yes"]).await);
+    let refused = server
+        .run(&["space", "delete", &space, "--yes", "--json"])
+        .await;
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(problem["code"], "cli.cancelled");
+    assert_eq!(
+        problem["preview"][0],
+        json!({
+            "goals": 0, "tasks": 0, "knowledge_entries": 0, "files": 0,
+        })
+    );
+
+    let deleted = terminal_answer(
+        &server,
+        &["space", "delete", &space, "--yes"],
+        b"Deletion preview\n",
+    )
+    .await;
+    assert_success(&deleted);
+    assert_eq!(deleted.stdout, b"Space deleted.\n");
+    assert!(
+        String::from_utf8_lossy(&deleted.stderr).contains("Type the space's name to delete it:")
+    );
+    let repeated = server.run(&["space", "delete", &space, "--json"]).await;
+    assert_task_error(&repeated, "json", "not_found.generic");
+}

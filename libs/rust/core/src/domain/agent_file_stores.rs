@@ -35,7 +35,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::pins::purge_file_version_pins;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
 use super::space_files::{ErasedFileVersion, FileDetailBody, file_detail, space_file_at};
-use super::space_state::{SpaceEntry, open_space};
+use super::space_state::{SpaceEntry, open_locked_space, open_space};
 use super::storage_events::{PurgeEvents, StorageSettlement, ended_store_refs};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_file_report, check_task};
@@ -45,7 +45,8 @@ use crate::entity::{space_agent_file as file, space_agent_file_version as versio
 use crate::operation::OperationAccess;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, RenderJobRepository,
-    TaskRepository, TaskResultDeliverableRepository, TenantRepository, active_space_holds,
+    SpaceRepository, TaskRepository, TaskResultDeliverableRepository, TenantRepository,
+    active_space_holds,
 };
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, EventLog, FileStreams,
@@ -2345,11 +2346,19 @@ async fn end_abandoned_store(
         write.finish_without_record();
         return Ok(Some(id));
     };
-    open_space(write, row.space_id, SpaceEntry::Other).await?;
+    // A deleted space can still have an unsettled reservation until its rows are purged.
+    let space = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id_including_deleted(row.space_id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    let tenant = tenant.to_string();
+    open_locked_space(write, &tenant, &space, None, SpaceEntry::Other)?;
     end_store(
         write,
         &row,
-        &row.tenant_id.to_string(),
+        &tenant,
         (AgentFileError::StoreEnded.code(), None),
         WriteOperation::EndAbandonedStores,
     )

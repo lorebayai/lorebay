@@ -99,6 +99,10 @@ pub const SPACE_HOLD_CHANGED: EventKind = EventKind {
     name: "space.hold_changed",
     version: 1,
 };
+pub const SPACE_DELETED: EventKind = EventKind {
+    name: "space.deleted",
+    version: 1,
+};
 pub const SPACE_RESTORED: EventKind = EventKind {
     name: "space.restored",
     version: 1,
@@ -427,6 +431,7 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_STALE,
     REQUEST_WITHDRAWN,
     SPACE_ARCHIVED,
+    SPACE_DELETED,
     SPACE_HOLD_CHANGED,
     SPACE_CHANGED,
     SPACE_CREATED,
@@ -529,6 +534,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeletePersonalContext => "DeletePersonalContext",
         WriteOperation::DeleteReadyExports => "DeleteReadyExports",
         WriteOperation::DeleteSession => "DeleteSession",
+        WriteOperation::DeleteSpace => "DeleteSpace",
         WriteOperation::DeleteReplacedRefreshTokens => "DeleteReplacedRefreshTokens",
         WriteOperation::DeleteTask => "DeleteTask",
         WriteOperation::DeleteTenant => "DeleteTenant",
@@ -677,6 +683,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RevisePersonRequest => Some(REQUEST_REVISED),
         WriteOperation::RollBackKnowledgeEntry => Some(KNOWLEDGE_RESTORED),
         WriteOperation::ArchiveSpace => Some(SPACE_ARCHIVED),
+        WriteOperation::DeleteSpace => Some(SPACE_DELETED),
         WriteOperation::ChangeSpaceHold => Some(SPACE_HOLD_CHANGED),
         WriteOperation::RestoreSpace => Some(SPACE_RESTORED),
         WriteOperation::RotateJoinCode => Some(SPACE_JOIN_CODE_ROTATED),
@@ -820,6 +827,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeletePersonalContext
         | WriteOperation::DeleteReplacedRefreshTokens
         | WriteOperation::DeleteSession
+        | WriteOperation::DeleteSpace
         | WriteOperation::DeleteTask
         | WriteOperation::DeleteTenant
         | WriteOperation::DeleteUnusedClients
@@ -891,6 +899,7 @@ fn write_event(
             .tenant_id(tenant_id)
             .account_id(account_id)
             .actor(actor)
+            .deleted_space(record.deleted_space.clone())
             .refs(record.refs.first().cloned().unwrap_or_default())
             .build(),
     ))

@@ -504,7 +504,7 @@ pub async fn rename_agent_memberships(
     let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(&found)
+        .live_by_id(&found)
         .await?
         .filter(|space| space.join_code == input.code)
         .ok_or(AgentMembershipError::InvalidCode)?;
@@ -847,7 +847,7 @@ async fn refuse_closed_join(
     let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(&space_id.to_string())
+        .live_by_id(&space_id.to_string())
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
     let name = membership
@@ -865,7 +865,7 @@ pub async fn agent_join_code(
     let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(space_id)
+        .live_by_id(space_id)
         .await?
         .filter(|row| row.tenant_id.to_string() == tenant)
         .ok_or(AgentMembershipError::NotFound)?;
@@ -881,7 +881,7 @@ pub async fn read_agent_admission(
     let found = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(space)
+        .live_by_id(space)
         .await?
         .filter(|row| row.tenant_id.to_string() == tenant)
         .ok_or(AgentMembershipError::NotFound)?;
@@ -1168,7 +1168,7 @@ pub async fn read_pending_join_handoff(
                 let space = SpaceRepository::builder()
                     .connection(transaction)
                     .build()
-                    .by_id(&space_id.to_string())
+                    .live_by_id(&space_id.to_string())
                     .await?
                     .filter(|row| row.tenant_id.to_string() == caller.tenant_id)
                     .ok_or(AgentMembershipError::NotFound)?;
@@ -2011,7 +2011,7 @@ async fn admission_for_member(
     let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(&membership.space_id.to_string())
+        .live_by_id(&membership.space_id.to_string())
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
     let names = if membership.state == "pending" {

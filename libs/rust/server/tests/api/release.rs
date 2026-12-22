@@ -1986,6 +1986,7 @@ get /v1/namespaces/{namespace}/spaces web_api public
 post /v1/namespaces/{namespace}/spaces web_api public
 get /v1/namespaces/{namespace}/spaces/{space} web_api public
 patch /v1/namespaces/{namespace}/spaces/{space} web_api public
+delete /v1/namespaces/{namespace}/spaces/{space} web_api public
 delete /v1/namespaces/{namespace}/spaces/{space}/agents/{agent} web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/archive web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/files web_api public

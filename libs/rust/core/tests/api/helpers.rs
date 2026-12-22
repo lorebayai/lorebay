@@ -522,6 +522,7 @@ pub struct Gates {
     pub caller: Option<Arc<dyn CallerResolver>>,
     pub caller_policy: Option<Arc<dyn CallerPolicy>>,
     pub entitlements: Option<Arc<dyn Entitlements>>,
+    pub events: Option<lorebay_core::EventLog>,
     pub personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
     pub rate_limits: Option<Arc<dyn RateLimitStore>>,
 }
@@ -1048,6 +1049,7 @@ impl DatabaseTransactions for Transactions {
                         .iter()
                         .map(|record| OperationWriteRecord {
                             work_transitions: Vec::new(),
+                            deleted_space: None,
                             occurred_at: None,
                             operation: record.operation,
                             event_kind: record.event_kind,
@@ -1393,6 +1395,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             comment_purge_functions(),
             pin_purge_functions(),
             record_deletion_purge_functions(Arc::new(AllowAll)),
+            lorebay_core::space_rows_purge_functions(),
         ]
         .concat(),
         Vec::new(),
@@ -1478,6 +1481,7 @@ fn test_interfaces(database: DatabaseConnection, mut gates: Gates) -> LibraryInt
     let erasure = gates.personal_context_erasure.take();
     let rate_limits = gates.rate_limits.take();
     let hash_key = gates.hash_key.take();
+    let events = gates.events.take();
     let database: Arc<dyn DatabaseTransactions> = Arc::new(Transactions {
         database,
         gates,
@@ -1504,6 +1508,9 @@ fn test_interfaces(database: DatabaseConnection, mut gates: Gates) -> LibraryInt
         (None, None) => interfaces!(),
     };
     interfaces.hash_key = hash_key;
+    if let Some(events) = events {
+        interfaces.events = events;
+    }
     interfaces
 }
 

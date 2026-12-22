@@ -235,7 +235,7 @@ pub async fn read_role(
     let Some(space) = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(space_id)
+        .live_by_id(space_id)
         .await?
     else {
         return Ok(None);

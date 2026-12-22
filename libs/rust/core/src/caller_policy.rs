@@ -305,6 +305,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DeleteKnowledgeEntry
             | WriteOperation::DeletePersonalContext
             | WriteOperation::DeleteSession
+            | WriteOperation::DeleteSpace
             | WriteOperation::DeleteReplacedRefreshTokens
             | WriteOperation::DeleteTask
             | WriteOperation::DeleteTenant
@@ -465,7 +466,7 @@ pub(crate) async fn target_space_row(
     Ok(SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(&space_id.to_string())
+        .live_by_id(&space_id.to_string())
         .await?
         .filter(|found| Some(found.tenant_id) == stored_id(tenant)))
 }

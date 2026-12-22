@@ -19,6 +19,7 @@ use super::DepartureSpaces;
 use super::knowledge::keyword_condition;
 use super::member::reader_active_spaces;
 use super::request_hold::{RequestHoldRepository, effective_request_status};
+use super::space::addressable_space;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
@@ -346,6 +347,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .to_owned();
         Entity::find()
             .filter(Column::Status.eq("pending"))
+            .filter(addressable_space((Entity, Column::SpaceId)))
             .filter(
                 Condition::any()
                     .add(Column::FromTaskId.is_in(tasks.iter().copied()))
@@ -527,6 +529,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Status.eq("pending"))
+            .filter(addressable_space((Entity, Column::SpaceId)))
             .filter(Column::Id.in_subquery(pending_approvals(person)))
             .order_by_asc(Column::Id)
             .all(self.connection)
@@ -800,6 +803,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
 fn resolved_agent_requests_query(tenant: Uuid) -> sea_orm::Select<Entity> {
     Entity::find()
         .filter(Column::TenantId.eq(tenant))
+        .filter(addressable_space((Entity, Column::SpaceId)))
         .filter(Column::Status.eq("resolved"))
         .filter(
             Condition::any().add(Column::Kind.eq("agent_join")).add(

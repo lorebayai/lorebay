@@ -20,6 +20,7 @@ use uuid::Uuid;
 use super::DepartureSpaces;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{PickDeadlines, RequestHoldRepository, effective_request_status};
+use super::space::addressable_space;
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{GroupPosition, GroupQuery, LapseCursor, TaskGroup};
@@ -303,6 +304,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         }
         self.query()
             .filter(spaces.filter(Column::TenantId, Column::SpaceId))
+            .filter(addressable_space((Entity, Column::SpaceId)))
             .filter(Column::Holder.is_in(agents.iter().copied()))
             .filter(Column::State.is_in(["working", "waiting"]))
             .order_by_asc(Column::SpaceId)

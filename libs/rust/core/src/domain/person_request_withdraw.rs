@@ -709,7 +709,7 @@ async fn withdraw_request_approvals(
     let approval_repo = AgentApprovalRepository::builder()
         .connection(write.transaction())
         .build();
-    let approvals = approval_repo.in_request(request_id).await?;
+    let approvals = approval_repo.live_in_request(request_id).await?;
     let mut attached_members = Vec::new();
     for approval in approvals {
         if approval.state == "pending" {
@@ -794,7 +794,7 @@ async fn close_empty_host_requests(
         let remaining = AgentApprovalRepository::builder()
             .connection(write.transaction())
             .build()
-            .in_request(host_req.id)
+            .live_in_request(host_req.id)
             .await?;
         if remaining.iter().any(|row| row.state == "pending") {
             continue;

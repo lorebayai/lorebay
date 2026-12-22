@@ -2950,7 +2950,7 @@ async fn deleted_deliverable_tombstones_preserve_name_and_role() {
 }
 
 #[tokio::test]
-async fn archived_space_stops_reports_and_releases_abandoned_file_stores() {
+async fn archived_space_stops_reports_and_deleted_space_releases_abandoned_stores() {
     with_blob_stores(async |store| archived_store(store).await).await;
 }
 
@@ -2996,6 +2996,9 @@ async fn archived_store(store: &StoreFixture) {
     assert_eq!(fixture.read(&task).await.files.len(), 1);
     assert_archive_file_removal(store, &admin, &task, &published).await;
     hold_for_review(&state, TENANT_ID, lorebay_core::SpaceHoldScope::Tenant)
+        .await
+        .unwrap();
+    lorebay_core::delete_space(&fixture.state, &fixture.person, SPACE, true, Some("Team"))
         .await
         .unwrap();
     expire_store(store, &state, &file, &entitlements).await;

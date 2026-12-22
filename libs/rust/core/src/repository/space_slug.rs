@@ -81,6 +81,14 @@ impl<C: ConnectionTrait> SpaceSlugRepository<'_, C> {
         .await
     }
 
+    pub async fn delete_for_space(&self, id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::SpaceId.eq(id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn retire(&self, space: &str, keep: &str, now: i64) -> Result<u64, DbErr> {
         Ok(Entity::update_many()
             .col_expr(Column::RetainedAt, Expr::value(stored_time(now)?))

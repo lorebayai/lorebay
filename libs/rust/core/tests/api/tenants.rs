@@ -1377,9 +1377,34 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
+    let erased = create_space_as_owner(
+        &state,
+        &fixture.person,
+        NewSpace::new("Erased".into(), None)?,
+    )
+    .await?;
+    fixture.join_agent(&fixture.agent, &erased.id).await;
+    super::helpers::new_task_in_space(&state, &fixture.agent, &erased.id, "Erased work").await;
+    let space = Scope {
+        kind: ScopeKind::Space,
+        id: erased.id.parse()?,
+    };
+    let tx = fixture.database.begin().await?;
+    erase_storage_scope(&tx, space, TENANT_ID, ErasureCause::Deletion).await;
+    tx.commit().await?;
     let removed = state
         .run_write(async |write| remove_person(write, TENANT_ID, PERSON_ID).await)
         .await?;
+    assert!(
+        records
+            .lock()
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .last()
+            .context("person removal records")?
+            .iter()
+            .all(|row| { row.refs.iter().all(|refs| refs.space_id != Some(space.id)) }),
+        "departures leave the deleted space outside the write"
+    );
     assert!(!removed.left);
     assert_eq!(
         read_task_by_id(&state, &observer, first.task_id.expose(), None)
@@ -3314,6 +3339,41 @@ async fn change_access(
         .await
 }
 
+pub(super) fn observe_space_deletion(
+    spaces: &Arc<Mutex<Vec<String>>>,
+    refuse: bool,
+) -> Arc<dyn lorebay_core::Entitlements> {
+    Arc::new(SpaceAllowance::Delete {
+        spaces: spaces.clone(),
+        refuse,
+    })
+}
+
+async fn delete_allowance(
+    tx: &DatabaseTransaction,
+    ask: &WriteAsk<'_>,
+    spaces: &Mutex<Vec<String>>,
+    refuse: bool,
+) -> anyhow::Result<Allowance> {
+    let space = ask.space_id.context("canonical space ID")?;
+    let caller = ask.caller.context("space deletion caller")?;
+    lorebay_core::space_storage_in(tx, &caller.tenant_id, space).await?;
+    spaces
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(space.to_owned());
+    Ok(if refuse {
+        Allowance::Refused(Refusal {
+            kind: RefusalKind::Rule,
+            code: "access.role_not_allowed",
+            sentence: "Space deletions are paused.".into(),
+            members: Default::default(),
+        })
+    } else {
+        Allowance::Allowed
+    })
+}
+
 async fn private_allowance(
     tx: &DatabaseTransaction,
     ask: &WriteAsk<'_>,
@@ -3972,6 +4032,10 @@ enum SpaceAllowance {
         original: Uuid,
         replacement: Uuid,
     },
+    Delete {
+        spaces: Arc<Mutex<Vec<String>>>,
+        refuse: bool,
+    },
     Join,
     Member {
         recorder: Arc<MemberAsks>,
@@ -3994,6 +4058,9 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                     original,
                     replacement,
                 } => (original, replacement),
+                Self::Delete { spaces, refuse } => {
+                    return delete_allowance(tx, ask, spaces, *refuse).await;
+                }
                 Self::Join => {
                     assert_eq!(ask.space_id, None);
                     return Ok(Allowance::Refused(
@@ -4036,6 +4103,7 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                     &[WriteOperation::ArchiveSpace, WriteOperation::RestoreSpace]
                 }
                 Self::Private { .. } => &[WriteOperation::ChangeSpace, WriteOperation::CreateSpace],
+                Self::Delete { .. } => &[WriteOperation::DeleteSpace],
                 Self::Join => &[WriteOperation::JoinSpace],
                 Self::Member {
                     registered: true, ..

@@ -11,7 +11,7 @@ use crate::args::{
     AddedRole, JOIN_PROMPT_TOOLS, JoiningRole, OutputMode, Page, SpaceCommand, SpaceView,
     SpaceVisibility,
 };
-use crate::constants::{NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
+use crate::constants::{CLI_CANCELLED, NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
 use crate::credentials::{CachedSpace, Store};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
@@ -23,6 +23,7 @@ use super::{Listing, api_path, page_outcome, read_page};
 pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
         SpaceCommand::Archive { space, yes } => archive(store, &space, yes, mode).await,
+        SpaceCommand::Delete { space, name, yes } => delete(store, &space, name, yes, mode).await,
         SpaceCommand::Restore { space } => restore(store, &space).await,
         SpaceCommand::Change {
             space,
@@ -543,6 +544,110 @@ fn confirm_archive(preview: &Value, space: &str, yes: bool, mode: OutputMode) ->
             error
         }
     })
+}
+
+async fn delete(
+    store: &Store,
+    target: &str,
+    name: Option<String>,
+    yes: bool,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let space = Space::resolve(store, target, SPACE_GROUP)?;
+    let http = Http::new()?;
+    let path = space.path(&[])?;
+    let response = http
+        .authorized_without_key(
+            &space.session,
+            Method::DELETE,
+            &path,
+            Some(&json!({"confirm": false})),
+        )
+        .await;
+    let preview = match response {
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            body["preview"].clone()
+        }
+        Err(error) => return Err(error),
+        Ok(_) => return Err(invalid_response()),
+    };
+    let name = confirm_delete(&preview, &space.slug, name, yes, mode)?;
+    let body = http
+        .authorized(
+            &space.session,
+            Method::DELETE,
+            &path,
+            Some(&json!({"confirm": true, "name": name})),
+        )
+        .await?;
+    Ok(Outcome::completion_with_body(body, "Space deleted."))
+}
+
+fn confirm_delete(
+    preview: &Value,
+    space: &str,
+    name: Option<String>,
+    yes: bool,
+    mode: OutputMode,
+) -> Result<String> {
+    let terminal = io::stdin().is_terminal();
+    if matches!(mode, OutputMode::Json) {
+        if terminal || (name.is_some() && yes) {
+            writeln!(io::stderr().lock(), "{}", json!({"preview": preview}))?;
+        }
+    } else {
+        let mut stderr = io::stderr().lock();
+        let counts = &preview[0];
+        for (label, key) in [
+            ("Goals", "goals"),
+            ("Tasks", "tasks"),
+            ("Knowledge entries", "knowledge_entries"),
+            ("Files", "files"),
+        ] {
+            writeln!(stderr, "{label}: {}", counts[key])?;
+        }
+    }
+
+    let result = match name {
+        Some(name) if yes => Ok(name),
+        Some(name) if terminal => confirm("Delete", space).map(|()| name),
+        None if terminal => read_delete_name(),
+        _ => Err(delete_needs_confirmation()),
+    };
+    result.map_err(|error| {
+        if matches!(mode, OutputMode::Json) {
+            error.local_with_preview(preview.clone())
+        } else {
+            error
+        }
+    })
+}
+
+fn read_delete_name() -> Result<String> {
+    let mut stderr = io::stderr().lock();
+    write!(stderr, "Type the space's name to delete it: ")?;
+    stderr.flush()?;
+    drop(stderr);
+    let mut name = String::new();
+    if io::stdin().read_line(&mut name)? == 0 {
+        return Err(delete_needs_confirmation());
+    }
+    if name.ends_with('\n') {
+        name.pop();
+        if name.ends_with('\r') {
+            name.pop();
+        }
+    }
+    Ok(name)
+}
+
+fn delete_needs_confirmation() -> Failure {
+    Failure::local(
+        CLI_CANCELLED,
+        "This needs confirming. Run it again with --name <name> --yes.",
+    )
 }
 
 async fn restore(store: &Store, target: &str) -> Result<Outcome> {

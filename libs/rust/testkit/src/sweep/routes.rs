@@ -147,6 +147,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/namespaces/{namespace}/requests/{request}"),
     ("GET", "/v1/namespaces/{namespace}/spaces"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}"),
+    ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}"),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/files"),
     (
         "GET",

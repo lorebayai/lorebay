@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
+use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Query, SelectStatement,
@@ -54,6 +55,7 @@ pub(crate) struct SpaceRepository<'a, C> {
 impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     pub async fn count_private(&self, tenant: Uuid) -> Result<u64, DbErr> {
         Entity::find()
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::Visibility.eq(crate::SpaceVisibility::Private.as_str()))
             .count(self.connection)
@@ -62,6 +64,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
 
     pub async fn by_join_code(&self, tenant: Uuid, code: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::JoinCode.eq(code))
             .one(self.connection)
@@ -70,6 +73,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
 
     pub async fn in_tenant(&self, tenant: &str) -> Result<Vec<Model>, DbErr> {
         Entity::find()
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .all(self.connection)
             .await
@@ -89,6 +93,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .column(space_slug::Column::Slug)
             .expr_as(joinable.clone(), "joinable")
             .join(JoinType::InnerJoin, Relation::SpaceSlug.def())
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::State.eq("active"))
             .filter(space_slug::Column::RetainedAt.is_null())
@@ -106,21 +111,29 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
         .await
     }
 
-    pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
+    pub async fn live_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
+        Entity::find_by_id(id)
+            .filter(addressable_space((Entity, Column::Id)))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn by_id_including_deleted(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
     pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::LinkToken.eq(token))
             .one(self.connection)
             .await
     }
 
-    pub async fn by_ids(&self, ids: Vec<String>) -> Result<Vec<Model>, DbErr> {
+    pub async fn live_by_ids(&self, ids: Vec<String>) -> Result<Vec<Model>, DbErr> {
         let ids = ids
             .into_iter()
             .filter_map(|id| stored_id(&id))
@@ -129,6 +142,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             return Ok(Vec::new());
         }
         Entity::find()
+            .filter(addressable_space((Entity, Column::Id)))
             .filter(Column::Id.is_in(ids))
             .all(self.connection)
             .await
@@ -323,6 +337,10 @@ pub(super) fn space_page_query<E: EntityTrait>(
         .order_by_asc(name)
         .order_by_asc(Column::Id)
         .limit(limit))
+}
+
+pub(super) fn addressable_space(id: impl IntoColumnRef) -> Expr {
+    Expr::not_exists(non_removal_tombstones(ScopeKind::Space, Expr::col(id)))
 }
 
 fn joinable_outside(person: Uuid) -> Expr {

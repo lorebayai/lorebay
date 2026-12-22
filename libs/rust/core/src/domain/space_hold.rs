@@ -170,7 +170,7 @@ async fn check_hold_scope(
         SpaceRepository::builder()
             .connection(write.transaction())
             .build()
-            .by_id(&id.to_string())
+            .live_by_id(&id.to_string())
             .await?
             .filter(|row| row.tenant_id == tenant)
             .ok_or(TenantError::NotFound)?;

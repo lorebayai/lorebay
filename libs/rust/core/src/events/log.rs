@@ -88,6 +88,7 @@ impl TryFrom<Model> for Event {
             account_id: model.account_id,
             actor: model.actor.map(from_value).transpose()?,
             refs: from_value(model.refs)?,
+            deleted_space: None,
             states: model.states.map(from_value).transpose()?,
             recipients: from_value(model.recipients)?,
             metadata: from_value(model.metadata)?,

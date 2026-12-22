@@ -285,9 +285,10 @@ async fn read_scope_spaces(
     let spaces = SpaceRepository::builder()
         .connection(handle.transaction())
         .build()
-        .by_ids(ids.iter().map(ToString::to_string).collect())
+        .live_by_ids(ids.iter().map(ToString::to_string).collect())
         .await?;
-    let roles = roles_in_spaces(handle.transaction(), caller, &ids).await?;
+    let live_ids = spaces.iter().map(|space| space.id).collect::<Vec<_>>();
+    let roles = roles_in_spaces(handle.transaction(), caller, &live_ids).await?;
     let allowed = spaces
         .into_iter()
         .filter(|space| {

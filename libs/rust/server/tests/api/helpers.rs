@@ -630,6 +630,7 @@ impl DatabaseTransactions for Transactions {
                     .iter()
                     .map(|record| OperationWriteRecord {
                         work_transitions: Vec::new(),
+                        deleted_space: None,
                         occurred_at: None,
                         operation: record.operation,
                         event_kind: record.event_kind,

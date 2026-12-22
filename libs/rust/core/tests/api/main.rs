@@ -85,6 +85,11 @@ mod personal_context;
 mod pins;
 #[expect(
     clippy::unwrap_used,
+    reason = "assertion failures fail the deletion scenarios"
+)]
+mod space_delete;
+#[expect(
+    clippy::unwrap_used,
     reason = "assertion failures fail the hold scenarios"
 )]
 mod space_hold;
