@@ -12,11 +12,10 @@ use super::super::person_request_list::{
 use super::super::space_access::read_operation_allowed;
 use super::super::stored::require_stored_id;
 use super::super::task_list::summaries;
-use super::super::tasks::readable_task;
 use super::changes::{Changes, reset};
 use super::{
     Chapter, OutlineOrder, OutlineRead, PersonRequest, Position, TaskError,
-    TaskOutlineContent as Content, TaskOutlineHeader, TaskSummary, can_read_live_task, wire_time,
+    TaskOutlineContent as Content, TaskOutlineHeader, TaskSummary, wire_time,
 };
 use crate::entity::space_person_request;
 use crate::repository::{RESULT_BATCH, TaskRepository, TaskSnapshot};
@@ -142,7 +141,13 @@ impl OutlineRead<'_> {
             .map(|row| (row.id, wire_time(row.created_at)))
             .collect::<Vec<_>>();
         let now = self.state.now_millis()?;
-        let summaries = summaries(self.handle, self.caller, tasks, (now, db_now, timers)).await?;
+        let summaries = summaries(
+            self.handle,
+            (self.state, self.caller),
+            tasks,
+            (now, db_now, timers),
+        )
+        .await?;
         let visible = self.visible_summary_requests(&summaries, audience).await?;
         let can_show_request = |request: &TaskWaitingRequest| {
             require_stored_id(&request.id).is_ok_and(|id| visible.contains(&Target::Request(id)))
@@ -152,11 +157,6 @@ impl OutlineRead<'_> {
         for ((id, created), mut task) in keys.into_iter().zip(summaries) {
             task.review_request = task.review_request.filter(can_show_request);
             if id == self.task.id {
-                if let Some(parent) = &task.parent
-                    && !self.parent_visible(parent.task_id.expose()).await?
-                {
-                    task.parent = None;
-                }
                 task.waiting_request = None;
                 summary = Some(task);
                 continue;
@@ -173,14 +173,6 @@ impl OutlineRead<'_> {
             );
         }
         Ok((summary.ok_or(TaskError::NotFound)?, children))
-    }
-
-    async fn parent_visible(&self, parent: &str) -> Result<bool, TaskError> {
-        match readable_task(self.handle, self.caller, parent).await {
-            Ok(parent) => can_read_live_task(self.state, self.handle, self.caller, &parent).await,
-            Err(error) if matches!(error.code(), "task.not_found" | "space.not_found") => Ok(false),
-            Err(error) => Err(error),
-        }
     }
 
     async fn space_allows(&self, operation: &'static str) -> Result<bool, TaskError> {

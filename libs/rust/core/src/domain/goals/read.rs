@@ -207,7 +207,7 @@ async fn goal_work(
         .build();
     let counts = goal_work_counts(&tasks, goal.id).await?;
     let done = tasks.done_under_goal(goal.id, GOAL_WORK_ITEM_LIMIT).await?;
-    let results = task_list::summaries(handle, caller, done, (now, db_now, timers))
+    let results = task_list::summaries(handle, (state, caller), done, (now, db_now, timers))
         .await
         .map_err(|error| anyhow::anyhow!("{error}"))?
         .into_iter()

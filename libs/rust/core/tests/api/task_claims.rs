@@ -1524,7 +1524,7 @@ async fn assert_duplicate_cancel_success(
         .unwrap();
     let after_delete = read_at(state, &fixture.person, dup_cancel).await;
     assert!(after_delete.cancel_reason.unwrap().of.is_none());
-    assert_eq!(after_delete.state_reason.as_deref(), Some(phrase.as_str()));
+    assert_eq!(after_delete.state_reason.as_deref(), Some("duplicate"));
 }
 
 #[expect(

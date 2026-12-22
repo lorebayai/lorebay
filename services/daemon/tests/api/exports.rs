@@ -27,7 +27,7 @@ use super::helpers::{
 };
 use super::idempotency::send as send_keyed;
 use super::knowledge::helpers::{by_key, change};
-use super::tasks::helpers::{SPACE, append, create, space_member};
+use super::tasks::helpers::{SPACE, append, create, plan, space_member};
 
 const KNOWLEDGE: &str = "# Release notes\n\nRecord the verified choices.\n";
 const CONTEXT: &str = "Only in my context";
@@ -210,6 +210,67 @@ async fn export_drops_erased_duplicate_from_decline() {
     assert!(!markdown.contains(duplicate));
     db.close().await.unwrap();
     server.stop().await;
+}
+
+#[tokio::test]
+async fn export_drops_erased_linked_tasks() {
+    let (server, owner, agent) = setup_exports().await;
+    let space = namespace_space_path(SPACE);
+    let t1 = create(&server, &agent, SPACE, "First task").await;
+    let t2 = plan(&server, &agent, &t1, "Child task").await;
+    let t3 = create(&server, &agent, SPACE, "Duplicate task").await;
+    let t1_key = t1["key"].as_str().unwrap();
+    record(
+        &server,
+        &agent,
+        (
+            Method::POST,
+            &format!("{space}/tasks/{}/cancel", t3["key"].as_str().unwrap()),
+        ),
+        json!({"reason":{"code":"duplicate","words":"Merged","of":t1_key},"confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let sessions = (&owner, &browser);
+    let keys = (t2["key"].as_str().unwrap(), t3["key"].as_str().unwrap());
+    assert_exported_links(&server, sessions, keys, Some(t1_key)).await;
+    let db = server.open_database().await;
+    erase_task_record(&db, t1["task_id"].as_str().unwrap()).await;
+    assert_exported_links(&server, sessions, keys, None).await;
+    db.close().await.unwrap();
+    server.stop().await;
+}
+
+async fn assert_exported_links(
+    server: &Server,
+    (owner, browser): (&Value, &Value),
+    (child, duplicate_task): (&str, &str),
+    target_key: Option<&str>,
+) {
+    let path = start_keyed_export(server, browser, json!({"space":SPACE})).await;
+    ready_export(server, owner, &path).await;
+    let (child_json, _) = exported_task(server, browser, &path, Some(child)).await;
+    let (dup_json, _) = exported_task(server, browser, &path, Some(duplicate_task)).await;
+    assert_eq!(
+        child_json["task"]["parent"] == Value::Null,
+        target_key.is_none()
+    );
+    assert_eq!(child_json["task"]["parent"]["key"].as_str(), target_key);
+    let reason = target_key.map_or_else(
+        || "duplicate".to_owned(),
+        |key| format!("duplicate of {key}"),
+    );
+    assert_eq!(dup_json["task"]["state_reason"], reason.as_str());
+    assert_eq!(
+        dup_json["task"]["cancel_reason"]["of"] == Value::Null,
+        target_key.is_none()
+    );
+    assert_eq!(
+        dup_json["task"]["cancel_reason"]["of"]["key"].as_str(),
+        target_key
+    );
 }
 
 async fn assert_exported_decline(

@@ -6,16 +6,17 @@ use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller,
     CallerPolicy, CreatedTask, DeclineTaskInput, InboxPlace, InboxRequestFilters, LibraryState,
     PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, Task, TaskDeclineReason,
-    TaskOutlineContent, TaskOutlineInput, TaskVerdict, TaskVerdictOutcome, WaitingRequestFilters,
-    decline_task, list_inbox_requests, list_person_requests, list_waiting_requests,
-    read_person_request, read_space, read_task, read_task_outline, read_task_results,
-    read_task_verdict, resolve_task_viewer,
+    TaskError, TaskOutlineContent, TaskOutlineInput, TaskVerdict, TaskVerdictOutcome,
+    WaitingRequestFilters, decline_task, list_inbox_requests, list_person_requests,
+    list_waiting_requests, read_person_request, read_space, read_task, read_task_outline,
+    read_task_results, read_task_verdict, resolve_task_viewer,
 };
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use super::helpers::{Fixture, Gates, SPACE, page, uid, with_postgres, with_sqlite};
+use super::pins::tombstone;
 use super::{
     add_space_admin, create_and_finish_review, finish_and_ask_review_on_delivered, space_target,
 };
@@ -72,6 +73,12 @@ async fn decline_task_drops_duplicate_when_erased() {
     with_sqlite(async |fixture, _| assert_erased_duplicate(fixture).await).await;
 }
 
+#[tokio::test]
+async fn decline_task_refuses_unreadable_duplicate() {
+    with_postgres(assert_refused_decline).await;
+    with_sqlite(async |fixture, _| assert_refused_decline(fixture).await).await;
+}
+
 async fn assert_reader_policy(fixture: &Fixture) {
     let (bob, t1, t2, req_key, verdict_id) = setup_declined_duplicate(fixture).await;
     let allowed_words = format!("declined: duplicate of {}", t1.key);
@@ -87,13 +94,6 @@ async fn assert_reader_policy(fixture: &Fixture) {
     let refused_task = refused_state(fixture, t1.task_id.expose().clone());
     assert_request_reads(&refused_task, &bob, &req_key, "declined: duplicate").await;
     assert_task_reads((&refused_task, &bob), (&t2, verdict_id), &t1.key, None).await;
-
-    let t3 = create_and_finish_review(&fixture.state, &fixture.agent, SPACE, "Third task", true)
-        .await
-        .read
-        .task;
-    let fresh = decline(&refused_task, &bob, &t3.key, &t1.key).await;
-    assert_verdict(&fresh.verdict, None);
 
     let space = read_space(&fixture.state, &bob, SPACE).await.unwrap().id;
     let refused_space = refused_state(fixture, space);
@@ -127,6 +127,61 @@ async fn assert_erased_duplicate(fixture: &Fixture) {
     assert_task_reads((&fixture.state, &bob), (&t2, verdict_id), &t1.key, None).await;
 }
 
+async fn assert_refused_decline(fixture: &Fixture) {
+    fixture.space().await;
+    let bob_id = add_space_admin(fixture, "bob", "Bob").await;
+    let bob = Caller {
+        person_id: bob_id.clone(),
+        account_id: Some(Uuid::now_v7().to_string()),
+        agent: None,
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let t1 = create_and_finish_review(&fixture.state, &fixture.agent, SPACE, "First task", false)
+        .await
+        .read
+        .task;
+    let t2 = finish_and_ask_review_on_delivered(&fixture.state, fixture, &bob_id).await;
+    let missing = try_decline(&fixture.state, &bob, &t2.key, "T-999")
+        .await
+        .unwrap_err();
+    assert_invalid_decline_duplicate(&missing);
+    let space = read_space(&fixture.state, &bob, SPACE).await.unwrap().id;
+    for state in [
+        refused_state(fixture, t1.task_id.expose().clone()),
+        refused_state(fixture, space.clone()),
+    ] {
+        let error = try_decline(&state, &bob, &t2.key, &t1.key)
+            .await
+            .unwrap_err();
+        assert_invalid_decline_duplicate(&error);
+        assert_eq!(error.to_string(), missing.to_string());
+    }
+    let t1_id = resolve_task_viewer(&fixture.state, &fixture.person, SPACE, &t1.key)
+        .await
+        .unwrap();
+    tombstone(
+        fixture,
+        uid(&space),
+        Scope {
+            kind: ScopeKind::Record,
+            id: t1_id,
+        },
+    )
+    .await;
+    let erased = try_decline(&fixture.state, &bob, &t2.key, &t1.key)
+        .await
+        .unwrap_err();
+    assert_invalid_decline_duplicate(&erased);
+    assert_eq!(erased.to_string(), missing.to_string());
+    let read = read_task(&fixture.state, &bob, SPACE, &t2.key, None)
+        .await
+        .unwrap()
+        .task;
+    assert!(read.verdicts.is_empty());
+    assert!(read.review_request.is_some());
+}
+
 async fn setup_declined_duplicate(fixture: &Fixture) -> (Caller, Task, CreatedTask, String, Uuid) {
     fixture.space().await;
     let bob_id = add_space_admin(fixture, "bob", "Bob").await;
@@ -154,7 +209,7 @@ async fn setup_declined_duplicate(fixture: &Fixture) -> (Caller, Task, CreatedTa
     (bob, t1, t2, req_key, verdict_id)
 }
 
-fn refused_state(fixture: &Fixture, target_id: String) -> LibraryState {
+pub(super) fn refused_state(fixture: &Fixture, target_id: String) -> LibraryState {
     fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseReadTarget {
             operation: "get_task",
@@ -165,7 +220,12 @@ fn refused_state(fixture: &Fixture, target_id: String) -> LibraryState {
     })
 }
 
-async fn decline(state: &LibraryState, bob: &Caller, key: &str, of: &str) -> TaskVerdictOutcome {
+async fn try_decline(
+    state: &LibraryState,
+    bob: &Caller,
+    key: &str,
+    of: &str,
+) -> Result<TaskVerdictOutcome, TaskError> {
     let input = DeclineTaskInput::builder()
         .version(1)
         .reason(TaskDeclineReason::Duplicate)
@@ -174,7 +234,10 @@ async fn decline(state: &LibraryState, bob: &Caller, key: &str, of: &str) -> Tas
     state
         .run_write(async |write| decline_task(write, bob, space_target(key), input).await)
         .await
-        .unwrap()
+}
+
+async fn decline(state: &LibraryState, bob: &Caller, key: &str, of: &str) -> TaskVerdictOutcome {
+    try_decline(state, bob, key, of).await.unwrap()
 }
 
 async fn assert_request_reads(
@@ -283,8 +346,25 @@ async fn assert_task_reads(
         .await
         .unwrap();
     assert_verdict(&verdict_read.verdict, expected_t1);
-    let repeat = decline(state, bob, &t2.key, t1_key).await;
-    assert_verdict(&repeat.verdict, expected_t1);
+    if expected_t1.is_some() {
+        let repeat = decline(state, bob, &t2.key, t1_key).await;
+        assert_verdict(&repeat.verdict, expected_t1);
+    } else {
+        let error = try_decline(state, bob, &t2.key, t1_key).await.unwrap_err();
+        assert_invalid_decline_duplicate(&error);
+    }
+}
+
+fn assert_invalid_decline_duplicate(error: &TaskError) {
+    assert_eq!(error.code(), "validation.failed");
+    assert!(matches!(
+        error,
+        TaskError::Validation {
+            field: "of",
+            code: "invalid",
+            ..
+        }
+    ));
 }
 
 fn assert_verdict(verdict: &TaskVerdict, expected_t1: Option<&Task>) {

@@ -108,7 +108,7 @@ async fn read_agent_session_start_tasks_unlocked(
         .await?;
     let items = namespace_task_items(
         handle,
-        caller,
+        (state, caller),
         records,
         (now, db_now, &state.settings().task_timers),
     )
