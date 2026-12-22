@@ -573,7 +573,7 @@ async fn goal_writes_refuse_a_person_who_is_not_the_owner() {
             ])
             .await,
     );
-    server.login_as(SECOND_USERNAME).await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     let refused = server
         .run_as(
             SECOND_USERNAME,

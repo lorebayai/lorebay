@@ -11,9 +11,8 @@ use super::{
 };
 
 pub async fn team() -> Server {
-    let server = Server::start().await;
-    server.login().await;
-    server.login_as(SECOND_USERNAME).await;
+    let server = Server::signed_in().await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     server
 }
 

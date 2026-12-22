@@ -5,6 +5,7 @@ pub mod object_store;
 
 pub use fixture::*;
 pub use mail_stub::*;
+pub use password::*;
 pub use start::*;
 pub use sweep::{
     assert_isolation_problem, call_isolation_tool, cross_org_isolation,
@@ -23,6 +24,7 @@ mod conformance;
 mod container;
 mod fixture;
 mod mail_stub;
+mod password;
 mod start;
 mod sweep;
 mod task_time;

@@ -10,8 +10,10 @@ use crate::helpers::{PASSWORD, Server, WAIT, assert_success, create};
 
 #[tokio::test]
 async fn export_saves_ready_export_without_new_one() {
-    let server = Server::configured(json!({"identity":{"fresh_sign_in_for":"15m"}})).await;
-    server.login().await;
+    let server = Server::signed_in_with(
+        json!({"identity": {"fresh_sign_in_for": "15m", "device_poll_interval_seconds": 1}}),
+    )
+    .await;
     let space = create(&server, "Export reports").await;
     let first = timeout(WAIT, export_with_confirmation(&server, &space))
         .await

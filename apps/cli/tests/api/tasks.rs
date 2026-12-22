@@ -549,7 +549,7 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
     let key = task_key(1);
     let (server, space, agent) = task_context().await;
     create_task(&server, &space, &agent, "Keep task").await;
-    server.login_as(SECOND_USERNAME).await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     for mode in ["human", "json"] {
         for (arguments, code) in [
             (

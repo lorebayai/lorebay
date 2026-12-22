@@ -1,19 +1,26 @@
 use std::env;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
-use std::io;
+use std::fs;
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
 use tempfile::{TempDir, tempdir};
+use tokio::sync::{Mutex, OnceCell};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::container::Lease;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const TEMPLATE_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+const TEMPLATE_TERMINATE_TIMEOUT_MS: i64 = 5_000;
 
 /// A fresh database on the configured test server or the shared test container.
 pub struct PostgresDatabase {
@@ -21,6 +28,14 @@ pub struct PostgresDatabase {
     server_url: String,
     lease: Option<Lease>,
 }
+
+/// A migration snapshot scoped to the current test container.
+#[derive(Default)]
+pub struct PostgresTemplate(Mutex<Option<(Uuid, String)>>);
+
+/// A migration snapshot whose database was closed before copying.
+#[derive(Default)]
+pub struct SqliteTemplate(OnceCell<Vec<u8>>);
 
 /// A path for a new SQLite file in a scratch folder, which drop removes.
 #[derive(Debug)]
@@ -59,6 +74,79 @@ impl Debug for PostgresDatabase {
     }
 }
 
+impl PostgresTemplate {
+    pub const fn new() -> Self {
+        Self(Mutex::const_new(None))
+    }
+
+    /// Clones a migrated database in the test container. An external server migrates each database.
+    pub async fn copy(
+        &self,
+        migrate: impl AsyncFn(&str) -> Result<()>,
+    ) -> Result<PostgresDatabase> {
+        let (lease, server_url, generation) = postgres_server().await?;
+        let Some(generation) = generation else {
+            let database = create_postgres(lease, server_url, None).await?;
+            return migrate_postgres(database, &migrate).await;
+        };
+
+        let mut cached = self.0.lock().await;
+        let name = match cached.as_ref() {
+            Some((current, name)) if *current == generation => name.clone(),
+            _ => {
+                let template = create_postgres(None, server_url.clone(), None).await?;
+                let template = migrate_postgres(template, &migrate).await?;
+                let name = template.name.clone();
+                if let Err(error) = seal_template(&server_url, &name).await {
+                    let _ = template.remove().await;
+                    return Err(error);
+                }
+                // The container removes its template when the last scenario releases its lease.
+                *cached = Some((generation, name.clone()));
+                name
+            }
+        };
+        drop(cached);
+        create_postgres(lease, server_url, Some(&name)).await
+    }
+}
+
+impl SqliteTemplate {
+    pub const fn new() -> Self {
+        Self(OnceCell::const_new())
+    }
+
+    /// Copies the closed, migrated database into a file owned by the caller.
+    pub async fn copy(&self, migrate: impl AsyncFnOnce(&Path) -> Result<()>) -> Result<SqliteFile> {
+        let file = sqlite()?;
+        self.copy_to(file.path(), migrate).await?;
+        Ok(file)
+    }
+
+    /// Copies the closed, migrated database into a new file at `destination`.
+    pub async fn copy_to(
+        &self,
+        destination: &Path,
+        migrate: impl AsyncFnOnce(&Path) -> Result<()>,
+    ) -> Result<()> {
+        let contents = self
+            .0
+            .get_or_try_init(async || {
+                let template = sqlite()?;
+                migrate(template.path()).await?;
+                Ok::<_, anyhow::Error>(fs::read(template.path())?)
+            })
+            .await?;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(destination)?
+            .write_all(contents)?;
+        Ok(())
+    }
+}
+
 impl SqliteFile {
     pub fn path(&self) -> &Path {
         &self.path
@@ -68,26 +156,8 @@ impl SqliteFile {
 /// Creates a fresh database on `LOREBAY_TEST_POSTGRES_SERVER` or starts the test container on demand.
 /// The server URL ends after the authority and its role can create and drop test databases.
 pub async fn postgres() -> Result<PostgresDatabase> {
-    let (lease, server_url) = match env::var("LOREBAY_TEST_POSTGRES_SERVER") {
-        Ok(url) => (None, url),
-        Err(env::VarError::NotPresent) => {
-            let (lease, url) = Lease::acquire().await?;
-            (Some(lease), url)
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let admin = connect_admin(&server_url).await?;
-    // Scenarios check that errors naming the database never show the password, `lorebay_test`.
-    let name = format!("scenario_{}", Uuid::now_v7().simple());
-    let created = database_command(&admin, format!("CREATE DATABASE {name}")).await;
-    let closed = admin.close().await;
-    created.with_context(|| format!("could not create test database {name}"))?;
-    closed?;
-    Ok(PostgresDatabase {
-        name,
-        server_url,
-        lease,
-    })
+    let (lease, server_url, _) = postgres_server().await?;
+    create_postgres(lease, server_url, None).await
 }
 
 /// Returns a path for a fresh SQLite file; connecting with `mode=rwc` creates it.
@@ -98,6 +168,103 @@ pub fn sqlite() -> io::Result<SqliteFile> {
         _directory: directory,
         path,
     })
+}
+
+async fn postgres_server() -> Result<(Option<Lease>, String, Option<Uuid>)> {
+    match env::var("LOREBAY_TEST_POSTGRES_SERVER") {
+        Ok(url) => Ok((None, url, None)),
+        Err(env::VarError::NotPresent) => {
+            let (lease, url, generation) = Lease::acquire().await?;
+            Ok((Some(lease), url, Some(generation)))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn create_postgres(
+    lease: Option<Lease>,
+    server_url: String,
+    template: Option<&str>,
+) -> Result<PostgresDatabase> {
+    let admin = connect_admin(&server_url).await?;
+    // Scenarios check that errors naming the database never show the password, `lorebay_test`.
+    let name = format!("scenario_{}", Uuid::now_v7().simple());
+    let mut create = format!("CREATE DATABASE {name}");
+    if let Some(template) = template {
+        create.push_str(&format!(" TEMPLATE {template}"));
+    }
+    let created = database_command(&admin, create).await;
+    let closed = admin.close().await;
+    created.with_context(|| format!("could not create test database {name}"))?;
+    closed?;
+    Ok(PostgresDatabase {
+        name,
+        server_url,
+        lease,
+    })
+}
+
+async fn migrate_postgres(
+    database: PostgresDatabase,
+    migrate: &impl AsyncFn(&str) -> Result<()>,
+) -> Result<PostgresDatabase> {
+    if let Err(error) = migrate(&database.url()).await {
+        database.remove().await?;
+        return Err(error);
+    }
+    Ok(database)
+}
+
+async fn seal_template(server_url: &str, name: &str) -> Result<()> {
+    let admin = connect_admin(server_url).await?;
+    let sealed = lock_and_drain(&admin, name).await;
+    let closed = admin.close().await;
+    sealed.with_context(|| format!("could not prepare template database {name}"))?;
+    closed?;
+    Ok(())
+}
+
+async fn lock_and_drain(admin: &DatabaseConnection, name: &str) -> Result<()> {
+    database_command(
+        admin,
+        format!("ALTER DATABASE {name} WITH ALLOW_CONNECTIONS false IS_TEMPLATE true"),
+    )
+    .await?;
+    let drained = drain_backends(admin, name).await;
+    if drained.is_err() {
+        // Postgres refuses to drop a database while IS_TEMPLATE is true.
+        let _ = database_command(
+            admin,
+            format!("ALTER DATABASE {name} WITH IS_TEMPLATE false"),
+        )
+        .await;
+    }
+    drained
+}
+
+async fn drain_backends(admin: &DatabaseConnection, name: &str) -> Result<()> {
+    let terminate = Query::select()
+        .column(Alias::new("pid"))
+        .expr(
+            Func::cust(Alias::new("pg_terminate_backend"))
+                .arg(Expr::col(Alias::new("pid")))
+                .arg(TEMPLATE_TERMINATE_TIMEOUT_MS),
+        )
+        .from(Alias::new("pg_stat_activity"))
+        .and_where(Expr::col(Alias::new("datname")).eq(name))
+        .and_where(Expr::col(Alias::new("pid")).ne(Func::cust(Alias::new("pg_backend_pid"))))
+        .to_owned();
+    let deadline = Instant::now() + TEMPLATE_DRAIN_TIMEOUT;
+    loop {
+        let rows = admin.query_all(&terminate).await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "backends are still connected to template database {name}"
+        );
+    }
 }
 
 async fn connect_admin(server_url: &str) -> Result<DatabaseConnection> {
@@ -113,7 +280,7 @@ async fn connect_admin(server_url: &str) -> Result<DatabaseConnection> {
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "SeaQuery has no CREATE/DROP DATABASE builder; names are generated UUID identifiers"
+    reason = "SeaQuery has no database DDL builder; names are generated UUID identifiers"
 )]
 async fn database_command(connection: &DatabaseConnection, sql: String) -> Result<()> {
     connection

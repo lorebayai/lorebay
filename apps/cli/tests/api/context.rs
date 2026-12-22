@@ -16,8 +16,7 @@ use crate::network::{FAIL_CONTEXT_WRITE_KEYED, LOSE_CONTEXT_DELETE, LOSE_CONTEXT
 
 #[tokio::test]
 async fn context_show_prints_empty_disclosure_and_caches_space_ids() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let space = create(&server, "Annual plans").await;
     clear_cached_spaces(&server);
     let plain = server.run(&["context", "show", "--space", &space]).await;
@@ -74,8 +73,7 @@ async fn context_set_saves_from_text_stdin_and_file_with_disclosure_and_local_ti
 
 #[tokio::test]
 async fn context_set_prints_removal_warning_and_refuses_stale_revision() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let space = create(&server, "Annual plans").await;
     let rev0 = context_revision(&server, &space).await;
     let output = server
@@ -126,8 +124,7 @@ async fn context_set_prints_removal_warning_and_refuses_stale_revision() {
 
 #[tokio::test]
 async fn context_delete_previews_cancels_without_tty_and_confirms() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let space = create(&server, "Annual plans").await;
     let rev0 = context_revision(&server, &space).await;
     let rev1 = set_context(&server, &space, &rev0, "Delete me").await["revision"]
@@ -167,8 +164,7 @@ async fn context_delete_previews_cancels_without_tty_and_confirms() {
 
 #[tokio::test]
 async fn context_propose_approve_and_decline_manage_private_proposals() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let space = create(&server, "Annual plans").await;
     let rev0 = context_revision(&server, &space).await;
     let base = ["--space", space.as_str(), "--revision", rev0.as_str()];
@@ -204,8 +200,7 @@ async fn context_propose_approve_and_decline_manage_private_proposals() {
 
 #[tokio::test]
 async fn context_propose_knowledge_previews_cancels_and_shares_lines() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let space = create(&server, "Annual plans").await;
     let rev0 = context_revision(&server, &space).await;
     let rev1 = set_context(&server, &space, &rev0, "Alpha\nBeta\nGamma").await["revision"]
@@ -249,8 +244,7 @@ async fn context_propose_knowledge_previews_cancels_and_shares_lines() {
 
 #[tokio::test]
 async fn context_json_error_includes_removed_and_never_echoes_secret() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let space = create(&server, "Annual plans").await;
     let rev0 = context_revision(&server, &space).await;
     let rev1 = set_context(&server, &space, &rev0, "Line one").await["revision"]
@@ -476,8 +470,7 @@ async fn context_propose_knowledge_exit_8_rerun_replays_after_edit() {
 
 #[tokio::test]
 async fn agent_cli_renders_session_start_and_space_context_on_record_and_list() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let open = create(&server, "Open").await;
     seed_knowledge_entries(&server, &open, 26).await;
     let (gated, gated_id) = create_gated_space(&server, "Gated", "Prefer terse replies").await;

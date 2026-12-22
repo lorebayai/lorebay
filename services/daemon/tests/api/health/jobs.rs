@@ -26,7 +26,7 @@ async fn two_daemons_run_each_cleanup_once() {
     })
     .await;
     split_roles_cleanup(&mut first, &url).await;
-    let mut first = Server::restart_configured(first.stop().await, configure).await;
+    let mut first = Server::restart_configured(first.stop_gracefully().await, configure).await;
     let database = first.open_database().await;
     for (class, key) in [(0x6a6f_6273, 11)] {
         let row = database
@@ -57,7 +57,7 @@ async fn two_daemons_run_each_cleanup_once() {
             .get("message")
             .is_some_and(|message| MESSAGES.contains(&message.as_str()))
     }));
-    let directory = first.stop().await;
+    let directory = first.stop_gracefully().await;
     timeout(Duration::from_secs(15), async {
         for message in MESSAGES {
             second.wait_for_worker_event(message).await;
@@ -65,7 +65,7 @@ async fn two_daemons_run_each_cleanup_once() {
     })
     .await
     .unwrap();
-    second.stop().await;
+    second.stop_gracefully().await;
     drop(directory);
 }
 
@@ -118,7 +118,7 @@ async fn split_roles_cleanup(serve: &mut Server, url: &str) {
     assert!(!response.headers().contains_key("location"));
     let problem = assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     assert!(problem.get("redirect_url").is_none());
-    work.stop().await;
+    work.stop_gracefully().await;
 }
 
 async fn unused_client_request(serve: &Server) -> (Value, Value) {

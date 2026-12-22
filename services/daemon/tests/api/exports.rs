@@ -752,7 +752,7 @@ async fn create_export_refuses_callers_who_may_not_export() {
 }
 
 async fn restart_with_broken_expiry(server: Server, id: &str) -> Server {
-    let directory = server.stop().await;
+    let directory = server.stop_gracefully().await;
     let database = directory.open_database().await;
     database
         .execute(
@@ -1443,7 +1443,7 @@ async fn exports_resume_revocation_after_a_committed_batch_and_purge_by_scope() 
     ready_export(&server, &owner, &fresh).await;
 
     db.close().await.unwrap();
-    let directory = server.stop().await;
+    let directory = server.stop_gracefully().await;
     let db = directory.open_database().await;
     resume_export_revocation(&db).await;
     let expired = seed_expired_exports(&db, id, scopes).await;

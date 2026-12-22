@@ -10,8 +10,7 @@ use super::{
 pub const AGENT_FILE_BYTES: &str = "Scenario file\n";
 
 pub async fn task_context() -> (Server, String, Value) {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let space = create(&server, "Team").await;
     let agent = server.agent("Task agent").await;
     (server, space, agent)

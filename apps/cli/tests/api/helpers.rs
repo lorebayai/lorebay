@@ -1,25 +1,28 @@
 use std::env;
 use std::fs::{self, File};
-use std::thread;
-
-use lorebay_testkit::database::{PostgresDatabase, postgres};
 use std::net::SocketAddr;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child as ServerChild, Command as ServerCommand, Output, Stdio};
+use std::thread;
 use std::time::Duration;
-use tokio::runtime::Builder;
-use uuid::Uuid;
 
+use anyhow::{Result, ensure};
+use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate};
+use lorebay_testkit::fixture_password_hash;
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
-use tempfile::TempDir;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tempfile::{TempDir, tempdir};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::{Child, ChildStderr, Command};
+use tokio::runtime::Builder;
 use tokio::time::{Instant, sleep, timeout};
 use url::{Url, form_urlencoded};
+use uuid::Uuid;
 
+const DAEMON_MIGRATION_TIMEOUT: Duration = Duration::from_secs(120);
 const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 mod addresses;
@@ -30,6 +33,7 @@ mod knowledge_history;
 mod output;
 mod person_requests;
 mod revisions;
+mod session;
 mod task_deletion;
 mod task_filters;
 mod tasks;
@@ -88,21 +92,23 @@ impl Server {
     }
 
     pub async fn configured(settings: Value) -> Self {
+        let mut polling = json!({"identity": {"device_poll_interval_seconds": 1}});
+        merge_settings(&mut polling, &settings);
+        Self::launch(polling).await
+    }
+
+    async fn launch(settings: Value) -> Self {
         let directory = TempDir::new().unwrap();
         let username = scenario_username(&directory);
         let users = directory.path().join("users.json");
-        write_users(&users, &username).await;
+        write_users(&users, &username);
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
             .timeout(HTTP_WAIT)
             .build()
             .unwrap();
-        let postgres = if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
-            Some(postgres().await.unwrap())
-        } else {
-            None
-        };
+        let postgres = prepare_database(&directory, &settings).await;
         for _ in 0..10 {
             let address = free_address().await;
             let internal_address = free_address().await;
@@ -203,7 +209,8 @@ impl Server {
 
     pub async fn login_as(&self, username: &str) -> Output {
         let login = self.device_signing_in_as(username).await;
-        self.decide_device_as(&login, "confirm", username).await;
+        self.decide_device_as(&login.code, "confirm", username)
+            .await;
         let output = login.finish().await;
         assert_success(&output);
         output
@@ -250,10 +257,11 @@ impl Server {
     }
 
     pub async fn decide_device(&self, login: &DeviceSigningIn, decision: &str) {
-        self.decide_device_as(login, decision, &self.username).await;
+        self.decide_device_as(&login.code, decision, &self.username)
+            .await;
     }
 
-    async fn decide_device_as(&self, login: &DeviceSigningIn, decision: &str, username: &str) {
+    async fn decide_device_as(&self, code: &str, decision: &str, username: &str) {
         let person = self
             .internal_json(
                 Method::POST,
@@ -265,15 +273,15 @@ impl Server {
         let read = self
             .internal_json(
                 Method::GET,
-                &format!("/v1/me/device-requests/{}", login.code),
+                &format!("/v1/me/device-requests/{code}"),
                 Value::Null,
                 person["access_token"].as_str(),
             )
             .await;
-        assert_eq!(read["user_code"], login.code);
+        assert_eq!(read["user_code"], code);
         self.internal_json(
             Method::POST,
-            &format!("/v1/me/device-requests/{}", login.code),
+            &format!("/v1/me/device-requests/{code}"),
             if decision == "confirm" {
                 json!({"decision": decision, "namespace": "team"})
             } else {
@@ -744,6 +752,60 @@ pub fn query(url: &Url, key: &str) -> String {
         .into_owned()
 }
 
+async fn prepare_database(directory: &TempDir, settings: &Value) -> Option<PostgresDatabase> {
+    static POSTGRES: PostgresTemplate = PostgresTemplate::new();
+    static SQLITE: SqliteTemplate = SqliteTemplate::new();
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return Some(POSTGRES.copy(migrate_daemon).await.unwrap());
+    }
+    if settings.get("database_url").is_none() && settings.get("data_directory").is_none() {
+        let data = directory.path().join("data");
+        if !data.try_exists().unwrap() {
+            fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
+            SQLITE
+                .copy_to(&data.join("lorebay.sqlite3"), async |path| {
+                    migrate_daemon(&format!("sqlite:{}", path.display())).await
+                })
+                .await
+                .unwrap();
+        }
+    }
+    None
+}
+
+async fn migrate_daemon(url: &str) -> Result<()> {
+    let directory = tempdir()?;
+    let config = directory.path().join("config.json");
+    fs::write(
+        &config,
+        json!({
+            "data_directory": directory.path().join("data"),
+            "database_url": url,
+            "identity": {"hash_key": TEST_HASH_KEY}
+        })
+        .to_string(),
+    )?;
+    // Removing an absent address runs startup migrations before tenant and key creation.
+    let output = timeout(
+        DAEMON_MIGRATION_TIMEOUT,
+        Command::new(server_binary())
+            .arg("--config")
+            .arg(config)
+            .args(["allowlist", "remove", "fixture@example.test"])
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await??;
+    ensure!(
+        output.status.success(),
+        "could not migrate the daemon fixture: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
 fn server_config(
     directory: &TempDir,
     settings: &Value,
@@ -759,7 +821,7 @@ fn server_config(
         "server_admins": [{"name": admin, "username": admin}],
         "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
         "org": {"name":"Team", "slug":"team"},
-        "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000, "device_poll_interval_seconds": 1}});
+        "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000}});
     merge_settings(&mut config, settings);
     if let Some(api) = config["bases"]["api"].as_str() {
         let mut api = Url::parse(api).unwrap();
@@ -784,38 +846,13 @@ fn scenario_username(directory: &TempDir) -> String {
         .to_owned()
 }
 
-async fn write_users(path: &PathBuf, username: &str) {
-    let hash = password_hash().await;
+fn write_users(path: &Path, username: &str) {
+    let hash = fixture_password_hash(PASSWORD).unwrap();
     let users: Vec<_> = [username, SECOND_USERNAME]
         .into_iter()
         .map(|username| json!({"username":username,"password_hash":hash}))
         .collect();
     fs::write(path, serde_json::to_string(&users).unwrap()).unwrap();
-}
-
-async fn password_hash() -> String {
-    let mut child = Command::new(server_binary())
-        .arg("hash-password")
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(PASSWORD.as_bytes())
-        .await
-        .unwrap();
-    let output = timeout(WAIT, child.wait_with_output())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(output.status.success());
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 async fn ready(
@@ -843,7 +880,7 @@ async fn ready(
         {
             return true;
         }
-        sleep(Duration::from_millis(25)).await;
+        sleep(Duration::from_millis(5)).await;
     }
     false
 }
@@ -902,6 +939,7 @@ impl Daemon {
                 .arg("--config")
                 .arg(directory.path().join("server.json"))
                 .env_clear()
+                .env("TOKIO_WORKER_THREADS", "2")
                 .stdin(Stdio::null())
                 .stdout(File::create(directory.path().join("server.log")).unwrap())
                 .stderr(Stdio::inherit())

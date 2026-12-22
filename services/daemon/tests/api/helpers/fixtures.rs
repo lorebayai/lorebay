@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Stdio;
 
+use lorebay_testkit::fixture_password_hash;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -16,14 +17,14 @@ pub async fn write_users(path: &Path, users: &[(&str, &str)]) {
     let mut entries = Vec::new();
     for &(username, password) in users {
         if let Entry::Vacant(entry) = hashes.entry(password) {
-            entry.insert(password_hash(password).await);
+            entry.insert(fixture_password_hash(password).unwrap());
         }
         entries.push(json!({"username": username, "password_hash": hashes[password]}));
     }
     fs::write(path, serde_json::to_vec(&entries).unwrap()).unwrap();
 }
 
-async fn password_hash(password: &str) -> String {
+pub async fn password_hash(password: &str) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_lorebayd"))
         .arg("hash-password")
         .env_clear()

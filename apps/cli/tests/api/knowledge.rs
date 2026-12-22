@@ -167,7 +167,7 @@ async fn assert_rule_marks(server: &Server, space: &str, key: &str, versions: &m
 }
 
 async fn assert_contributor_and_viewer_rule(server: &Server, space: &str, reference: &str) {
-    server.login_as(SECOND_USERNAME).await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     let add = [
         "member",
         "add",
@@ -336,7 +336,7 @@ async fn assert_knowledge_move_conflicts(server: &Server, space: &str, entry: &V
         path,
         "--json",
     ];
-    server.login_as(SECOND_USERNAME).await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     let member = [
         "member",
         "add",
@@ -452,7 +452,7 @@ async fn knowledge_remove_cancels_without_yes() {
 async fn contributor_knowledge_writes_open_proposals_and_viewer_is_refused() {
     let (server, space) = knowledge_context().await;
     let entry = create_entry(&server, &space, "guide.md", "Summary", "Content").await;
-    server.login_as(SECOND_USERNAME).await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     assert_success(
         &server
             .run(&[
@@ -919,7 +919,7 @@ async fn knowledge_restore_restores_prior_content() {
 async fn knowledge_restore_fails_with_server_error_when_caller_is_viewer() {
     let (mut server, space) = knowledge_context().await;
     let original = create_entry(&server, &space, "guide.md", "Summary", "Keep content").await;
-    server.login_as(SECOND_USERNAME).await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     assert_success(
         &server
             .run(&[
@@ -1150,7 +1150,7 @@ async fn knowledge_proposals_prints_batch_and_folder_groups_and_json() {
 #[tokio::test]
 async fn knowledge_proposals_refuses_outsider_and_agent() {
     let (server, space) = knowledge_context().await;
-    server.login_as(SECOND_USERNAME).await;
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
     let outsider = server
         .run_as(
             SECOND_USERNAME,

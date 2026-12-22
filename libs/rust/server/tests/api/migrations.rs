@@ -486,7 +486,7 @@ impl MigrationTrait for Failure {
 
 #[tokio::test]
 async fn oss_migrations_accept_previous_release_person_writes() {
-    let fixture = ServerFixture::new().await;
+    let fixture = ServerFixture::unmigrated().await;
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let database = options.connect_for_migrations().await.unwrap();
     migrate(&database, OssMigrator, HostMigrations::default())
@@ -573,7 +573,7 @@ async fn host_migration_changing_an_oss_table_fails_startup_with_its_name() {
         HostMigrations::of::<ChangingHost>(),
         HostMigrations::of::<DroppingHost>(),
     ] {
-        let fixture = ServerFixture::new().await;
+        let fixture = ServerFixture::unmigrated().await;
         let error = Server::builder(fixture.config.clone())
             .migrations(host)
             .build()
@@ -591,7 +591,7 @@ async fn host_migration_changing_an_oss_table_fails_startup_with_its_name() {
 
 #[tokio::test]
 async fn host_foreign_key_into_an_oss_table_fails_startup_with_its_name() {
-    let fixture = ServerFixture::new().await;
+    let fixture = ServerFixture::unmigrated().await;
     let error = Server::builder(fixture.config.clone())
         .migrations(HostMigrations::of::<ReferencingHost>())
         .build()
@@ -708,7 +708,7 @@ impl MigrationTrait for ForeignKey {
 
 #[tokio::test]
 async fn host_table_replacement_refuses_startup_and_preserves_rows_and_history() {
-    let mut fixture = ServerFixture::new().await;
+    let mut fixture = ServerFixture::unmigrated().await;
     fixture.config.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",

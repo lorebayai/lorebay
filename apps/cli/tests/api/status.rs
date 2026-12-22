@@ -18,6 +18,7 @@ async fn status_prints_server_and_sign_in() {
     let server = Server::start().await;
     server.login().await;
     let saved = server.credentials();
+    assert_eq!(saved["device"], expected_device_name());
     let file = fs::read(server.home().join(CREDENTIALS_FILE)).unwrap();
     let started = Utc::now().trunc_subsecs(3);
     let text = server.run(&["status"]).await;
@@ -58,7 +59,7 @@ async fn status_gives_login_step_when_signed_out() {
         body(&json),
         json!({"server": null, "sign_in": null, "detail": never})
     );
-    server.login().await;
+    server.seed_cli_sign_in(&server.username).await;
     assert_success(&server.run(&["logout"]).await);
     let host = host(&server);
     let step = format!(
@@ -80,8 +81,8 @@ async fn status_gives_login_step_when_signed_out() {
 
 #[tokio::test]
 async fn status_login_step_signs_in_to_http_server() {
-    let server = Server::start().await;
-    server.login().await;
+    let server =
+        Server::signed_in_with(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
     assert_success(&server.run(&["logout"]).await);
     let status = server.run(&["status"]).await;
     assert_success(&status);
@@ -95,8 +96,7 @@ async fn status_login_step_signs_in_to_http_server() {
 
 #[tokio::test]
 async fn status_exits_three_when_sign_in_ended() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let saved = server.credentials();
     server
         .json(
@@ -169,8 +169,7 @@ async fn profile_show_is_hidden_and_exits_seven_when_profile_is_off() {
 
 #[tokio::test]
 async fn profile_show_prints_profile() {
-    let server = Server::start().await;
-    server.login().await;
+    let server = Server::signed_in().await;
     let saved = server.credentials();
     let record = server
         .json(
@@ -199,9 +198,8 @@ async fn profile_show_prints_profile() {
 
 #[tokio::test]
 async fn logout_keeps_server_when_another_has_sign_in() {
-    let first = Server::start().await;
+    let first = Server::signed_in().await;
     let second = Server::start().await;
-    first.login().await;
     let login = DeviceSigningIn::start(
         first
             .cli(&["login", "--server", &second.url, "--no-browser", "--json"])
