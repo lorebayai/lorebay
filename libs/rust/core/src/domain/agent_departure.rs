@@ -1741,13 +1741,13 @@ async fn lock_agent_space_member(
         .build()
         .lock_by_id(tenant_id, &preview.account_id.to_string())
         .await?;
+    repo.lock_space(&space_id.to_string()).await?;
     SpaceRepository::builder()
         .connection(transaction)
         .build()
         .lock_by_id(&space_id.to_string())
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
-    repo.lock_space(&space_id.to_string()).await?;
     Ok(repo
         .by_agent(space_id, agent_id)
         .await?

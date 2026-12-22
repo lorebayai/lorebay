@@ -66,15 +66,15 @@ pub(crate) async fn take_departure(
     let mut ids = spaces.into_iter().map(|space| space.id).collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
-    SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_by_ids(&ids)
-        .await?;
     MemberRepository::builder()
         .connection(transaction)
         .build()
         .lock_spaces(&ids)
+        .await?;
+    SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_ids(&ids)
         .await?;
     if agent_memberships(transaction, caller)
         .await?
