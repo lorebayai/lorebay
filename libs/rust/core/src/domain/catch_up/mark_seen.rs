@@ -320,6 +320,15 @@ impl Marker<'_> {
                 None => return Ok(None),
             },
         };
+        let Some(member) = MemberRepository::builder()
+            .connection(tx)
+            .build()
+            .share_person(id, self.caller.person_id())
+            .await?
+            .filter(|member| member.tenant_id == self.tenant)
+        else {
+            return Ok(None);
+        };
         let Some(space) = SpaceRepository::builder()
             .connection(tx)
             .build()
@@ -332,13 +341,7 @@ impl Marker<'_> {
             id: id.to_string(),
             name: space.name,
         };
-        Ok(MemberRepository::builder()
-            .connection(tx)
-            .build()
-            .share_person(id, self.caller.person_id())
-            .await?
-            .filter(|member| member.tenant_id == self.tenant)
-            .map(|member| (id, space, member.created_at)))
+        Ok(Some((id, space, member.created_at)))
     }
 
     async fn readable_space(

@@ -1762,12 +1762,18 @@ async fn locked_join_request(
     let discovered = repo
         .by_id(request)
         .await?
-        .filter(|row| row.kind == "agent_join")
+        .filter(|row| row.kind == "agent_join" && row.tenant_id.to_string() == caller.tenant_id)
         .ok_or(AgentMembershipError::NotFound)?;
     let space_id = discovered.space_id.ok_or(AgentMembershipError::NotFound)?;
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_space(&space_id.to_string())
+        .await?;
+    repo.locked_ids(&[discovered.id]).await?;
     SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1775,12 +1781,6 @@ async fn locked_join_request(
         .await?
         .filter(|row| row.tenant_id.to_string() == caller.tenant_id)
         .ok_or(AgentMembershipError::NotFound)?;
-    MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_space(&space_id.to_string())
-        .await?;
-    repo.locked_ids(&[discovered.id]).await?;
     repo.by_id(request)
         .await?
         .filter(|row| row.space_id == discovered.space_id && row.kind == "agent_join")
