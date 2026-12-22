@@ -5,11 +5,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallTarget, Caller, CallerPolicy, CreatedTask, LibraryState,
-    NewCheckpoint, PageArgument, TASK_CHECKPOINT_ADDED, TargetKind, TaskEnding, TaskError,
-    TaskFinishInput, TaskGroup, TaskOutline, TaskOutlineChapterState, TaskOutlineContent,
-    TaskOutlineInput, TaskOutlineObject, TaskResultDraft, TaskResultInput, TaskReviewState,
-    TaskState, TaskSummary, add_checkpoint, answer_request, ask_question, claim_task, finish_task,
-    plan_task, read_task_outline,
+    NewCheckpoint, PageArgument, TargetKind, TaskEnding, TaskError, TaskFinishInput, TaskGroup,
+    TaskOutline, TaskOutlineChapterState, TaskOutlineContent, TaskOutlineInput, TaskOutlineObject,
+    TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskSummary, add_checkpoint,
+    answer_request, ask_question, claim_task, finish_task, plan_task, read_task_outline,
 };
 use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -19,6 +18,7 @@ use super::agent_file_stores::support::FixedClock;
 use super::helpers::{
     Fixture, Gates, RefuseRead, SPACE, append, new_task, target, with_postgres, with_sqlite,
 };
+use super::{saved_outline, wait_for_outline};
 
 #[tokio::test]
 async fn read_task_outline_walks_chapters_with_one_revision() {
@@ -67,10 +67,10 @@ async fn read_task_outline_resumes_from_committed_prefix() {
             })
             .await
             .unwrap();
-        let delta = read_since(fixture, state, &task, before.revision)
+        let empty = saved_outline(fixture, state, &task, Some(&before.revision))
             .await
             .unwrap();
-        assert!(delta.objects.is_empty());
+        assert!(empty.objects.is_empty());
         let saved = read(fixture, state, &task, None, None).await;
         let mut merged = chapter_checkpoints(fixture, &task, &saved).await;
         assert!(merged.contains_key(&later.checkpoint.id));
@@ -78,18 +78,21 @@ async fn read_task_outline_resumes_from_committed_prefix() {
             .finish_write(held, &earlier.records, earlier.rate_limit_reservation)
             .await
             .unwrap();
-        super::helpers::wait_for_events(&fixture.database, 2, |event| {
-            event.kind == TASK_CHECKPOINT_ADDED.name
+        let changes = wait_for_outline("the later checkpoint", async || {
+            let page = saved_outline(fixture, state, &task, Some(&empty.revision))
+                .await
+                .unwrap();
+            let changes = checkpoints(page.objects);
+            changes
+                .contains_key(&later.checkpoint.id)
+                .then_some(changes)
         })
-        .await
-        .unwrap();
-
-        let delta = read_since(fixture, state, &task, saved.revision)
+        .await;
+        assert!(changes.contains_key(&earlier.value.checkpoint.id));
+        let from_full = saved_outline(fixture, state, &task, Some(&saved.revision))
             .await
             .unwrap();
-        let changes = checkpoints(delta.objects);
-        assert!(changes.contains_key(&earlier.value.checkpoint.id));
-        assert!(changes.contains_key(&later.checkpoint.id));
+        assert_eq!(changes, checkpoints(from_full.objects));
         merged.extend(changes);
         let fresh = read(fixture, state, &task, None, None).await;
         assert_eq!(merged, chapter_checkpoints(fixture, &task, &fresh).await);
@@ -128,24 +131,6 @@ fn checkpoints(objects: Vec<TaskOutlineObject>) -> BTreeMap<String, (i64, serde_
             ))
         })
         .collect()
-}
-
-async fn read_since(
-    fixture: &Fixture,
-    state: &LibraryState,
-    task: &CreatedTask,
-    since: String,
-) -> Result<TaskOutline, TaskError> {
-    read_task_outline(
-        state,
-        &fixture.person,
-        SPACE,
-        &task.key,
-        TaskOutlineInput::builder()
-            .since(Some(PageArgument::Text(since)))
-            .build(),
-    )
-    .await
 }
 
 async fn check_waiting_children(fixture: &Fixture) {
@@ -278,7 +263,7 @@ async fn assert_request_policy_reset(
         caller_policy: Some(Arc::new(DenyRequest(request.to_owned()))),
         ..clock_gates(now)
     });
-    let error = read_since(fixture, &restricted, task, revision)
+    let error = saved_outline(fixture, &restricted, task, Some(&revision))
         .await
         .unwrap_err();
     assert!(matches!(

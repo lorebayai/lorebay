@@ -672,12 +672,8 @@ async fn assert_outline_changes(
     expected: &[Value],
 ) {
     let last = &expected.last().unwrap()["id"];
-    wait_for_outline_changes(server, bob, path, since, |page| {
-        page["objects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["id"] == *last)
+    wait_for_outline_changes(server, bob, (path, since), "the last checkpoint", |page| {
+        outline_has_object(page, last)
     })
     .await;
     let first = list_page(server, bob, path, &[("since", since), ("limit", "2")]).await;
@@ -685,7 +681,16 @@ async fn assert_outline_changes(
     assert!(first["header"].get("waits").is_none());
     assert!(first["header"].get("files").is_none());
     assert_eq!(first["chapters"][0]["state"], "closed");
-    append(server, agent, task, "Checkpoint after the first page").await;
+    let checkpoint = append(server, agent, task, "Checkpoint after the first page").await;
+    let revision = first["revision"].as_str().unwrap();
+    let later = wait_for_outline_changes(
+        server,
+        bob,
+        (path, revision),
+        "the later checkpoint",
+        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
+    )
+    .await;
     let tail = list_page(server, bob, path, &[("since", since), ("cursor", cursor)]).await;
     assert_eq!(tail["revision"], first["revision"]);
     let items = first["objects"]
@@ -696,15 +701,6 @@ async fn assert_outline_changes(
         .map(|row| row["record"].clone())
         .collect::<Vec<_>>();
     assert_eq!(items, expected);
-    let revision = tail["revision"].as_str().unwrap();
-    let later = wait_for_outline_changes(server, bob, path, revision, |page| {
-        page["objects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["record"]["headline"] == "Checkpoint after the first page")
-    })
-    .await;
     assert_eq!(
         later["objects"][0]["record"]["headline"],
         "Checkpoint after the first page"
@@ -734,7 +730,7 @@ pub(crate) async fn assert_outline_reset_after_write(
     path: &str,
     since: &str,
 ) {
-    let response = wait_for_outline(async || {
+    let response = wait_for_outline("the outline reset", async || {
         let response = list_response(path, server, reader, &[("since", since)]).await;
         (response.status() != StatusCode::OK).then_some(response)
     })
@@ -759,20 +755,20 @@ async fn check_outline_reset(response: reqwest::Response) {
 pub(crate) async fn wait_for_outline_changes(
     server: &Server,
     reader: &Value,
-    path: &str,
-    since: &str,
+    (path, since): (&str, &str),
+    expected: &str,
     ready: impl Fn(&Value) -> bool,
 ) -> Value {
-    wait_for_outline(async || {
+    wait_for_outline(expected, async || {
         let page = list_page(server, reader, path, &[("since", since)]).await;
         ready(&page).then_some(page)
     })
     .await
 }
 
-async fn wait_for_outline<T>(read: impl AsyncFn() -> Option<T>) -> T {
+async fn wait_for_outline<T>(expected: &str, read: impl AsyncFn() -> Option<T>) -> T {
     // An earlier PostgreSQL transaction can hold back the committed prefix after the write returns.
-    timeout(Duration::from_secs(60), async {
+    let result = timeout(Duration::from_secs(60), async {
         loop {
             if let Some(value) = read().await {
                 return value;
@@ -780,8 +776,20 @@ async fn wait_for_outline<T>(read: impl AsyncFn() -> Option<T>) -> T {
             yield_now().await;
         }
     })
-    .await
-    .expect("outline changes did not reach the committed prefix")
+    .await;
+    assert!(
+        result.is_ok(),
+        "Timed out waiting for {expected} in the committed outline"
+    );
+    result.unwrap()
+}
+
+pub(crate) fn outline_has_object(page: &Value, id: &Value) -> bool {
+    outline_objects(page).iter().any(|row| row["id"] == *id)
+}
+
+pub(crate) fn outline_objects(page: &Value) -> &[Value] {
+    page["objects"].as_array().unwrap()
 }
 
 pub(crate) fn outline_files<'a>(
@@ -789,7 +797,7 @@ pub(crate) fn outline_files<'a>(
 ) -> BTreeMap<&'a str, &'a Value> {
     pages
         .into_iter()
-        .flat_map(|page| page["objects"].as_array().unwrap())
+        .flat_map(outline_objects)
         .filter(|row| row["kind"] == "file")
         .map(|row| (row["id"].as_str().unwrap(), row))
         .collect()
@@ -818,19 +826,18 @@ async fn assert_initial_outline(
     assert_eq!(planned["header"]["summary"]["state"], "planned");
     assert!(planned["header"]["latest_chapter"].is_null());
     assert_eq!(planned["chapters"], json!([]));
-    let saved =
-        wait_for_outline_changes(
-            server,
-            bob,
-            outline_path,
-            before["revision"].as_str().unwrap(),
-            |page| {
-                page["objects"].as_array().unwrap().iter().any(|row| {
-                    row["kind"] == "child" && row["record"]["task_id"] == child["task_id"]
-                })
-            },
-        )
-        .await;
+    let saved = wait_for_outline_changes(
+        server,
+        bob,
+        (outline_path, before["revision"].as_str().unwrap()),
+        "the planned child",
+        |page| {
+            outline_objects(page)
+                .iter()
+                .any(|row| row["kind"] == "child" && row["record"]["task_id"] == child["task_id"])
+        },
+    )
+    .await;
     let since = saved["revision"].as_str().unwrap();
     let unchanged = list_page(server, bob, outline_path, &[("since", since)]).await;
     assert!(unchanged.get("header").is_none());

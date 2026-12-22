@@ -14,8 +14,10 @@ use crate::helpers::{
     Server, assert_problem, create_space, list_page, list_response, login, namespace_space_path,
     request,
 };
-use crate::tasks::helpers::{SPACE, create, setup, space_member};
-use crate::tasks::{assert_outline_reset, outline_files, wait_for_outline_changes};
+use crate::tasks::helpers::{SPACE, append, create, setup, space_member};
+use crate::tasks::{
+    assert_outline_reset, outline_files, outline_has_object, wait_for_outline_changes,
+};
 
 #[tokio::test]
 async fn space_files_keep_task_groups_and_filter_files_before_reading_details() {
@@ -78,22 +80,23 @@ async fn assert_version_changes(
     assert_eq!(version["hash"], original["hash"]);
     assert_eq!(version["versions"], latest["versions"]);
     assert_eq!(version["versions"][0]["hash"], saved["hash"]);
+    let checkpoint = append(server, agent, task, "Uploaded revised notes").await;
     let changed = wait_for_outline_changes(
         server,
         alice,
-        &outline,
-        before["revision"].as_str().unwrap(),
-        |page| {
-            outline_files([page])
-                .values()
-                .any(|row| row["record"]["id"] == original["id"] && row["record"]["version"] == 2)
-        },
+        (&outline, before["revision"].as_str().unwrap()),
+        "the checkpoint after the new file version",
+        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
     )
     .await;
+    let version_id = version["versions"][0]["id"].as_str().unwrap();
+    let row = &outline_files([&changed])[version_id]["record"];
+    assert_eq!(row["id"], original["id"]);
+    assert_eq!(row["version"], 2);
     assert_invalid_version_queries(server, alice, &path).await;
     let fresh = list_page(server, alice, &outline, &[]).await;
     assert_eq!(outline_files([&before, &changed]), outline_files([&fresh]));
-    version["versions"][0]["id"].as_str().unwrap().to_owned()
+    version_id.to_owned()
 }
 
 async fn assert_version_erasure(server: &Server, alice: &Value, task: &Value, erased_id: &str) {

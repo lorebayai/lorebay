@@ -7,7 +7,8 @@ use crate::helpers::{
     create_space, list_page, login, namespace_path, namespace_space_path, request, two_people,
 };
 use crate::idempotency::{replay, send};
-use crate::tasks::helpers::{create as create_task, space_member};
+use crate::tasks::helpers::{append, create as create_task, space_member};
+use crate::tasks::{outline_has_object, outline_objects, wait_for_outline_changes};
 
 #[tokio::test]
 #[expect(
@@ -294,22 +295,22 @@ async fn request_web_pick_is_held_undoable_and_beaten_by_immediate_answer() {
         task["key"].as_str().unwrap()
     );
     let path = requests_path();
-    let asked = body(
-        request(
-            &server,
-            &agent,
-            Method::POST,
-            &format!("{path}/ask"),
-            json!({"to":to,"task_id":task["task_id"],"question":"Choose route", "options":[{"label":"East"}]}),
-        )
-        .await,
-        StatusCode::CREATED,
+    let before = list_page(&server, &alice, &outline, &[]).await;
+    let asked = ask_words(
+        &server, &agent, "ask",
+        json!({"to":to,"task_id":task["task_id"],"question":"Choose route", "options":[{"label":"East"}]}),
     )
     .await;
     let id = asked["id"].as_str().unwrap();
     let option = &asked["words"]["options"][0]["id"];
-    let before = list_page(&server, &alice, &outline, &[]).await;
-    let since = before["revision"].as_str().unwrap();
+    let saved = wait_for_outline_changes(
+        &server,
+        &alice,
+        (&outline, before["revision"].as_str().unwrap()),
+        "the question",
+        |page| outline_has_object(page, &asked["id"]),
+    )
+    .await;
     let held = body(
         send(
             &server,
@@ -345,8 +346,17 @@ async fn request_web_pick_is_held_undoable_and_beaten_by_immediate_answer() {
     )
     .await;
     assert_eq!(undone["hold"]["state"], "taken_back");
-    let unchanged = list_page(&server, &alice, &outline, &[("since", since)]).await;
-    assert_eq!(unchanged["objects"], json!([]));
+    // Undo emits no event, so the next checkpoint proves the read has caught up.
+    let checkpoint = append(&server, &agent, &task, "Checked the options").await;
+    let unchanged = wait_for_outline_changes(
+        &server,
+        &alice,
+        (&outline, saved["revision"].as_str().unwrap()),
+        "the checkpoint after Undo",
+        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
+    )
+    .await;
+    assert_eq!(outline_objects(&unchanged).len(), 1);
     body(
         send(
             &server,
@@ -380,7 +390,18 @@ async fn request_web_pick_is_held_undoable_and_beaten_by_immediate_answer() {
     assert_eq!(settled["hold"]["state"], "beaten");
     assert_eq!(settled["hold"]["beaten_by"]["by"]["id"], to);
     assert_eq!(settled["hold"]["beaten_by"]["channel"], "on the web");
-    let mut changed = list_page(&server, &alice, &outline, &[("since", since)]).await;
+    let mut changed = wait_for_outline_changes(
+        &server,
+        &alice,
+        (&outline, unchanged["revision"].as_str().unwrap()),
+        "the immediate answer",
+        |page| {
+            outline_objects(page)
+                .iter()
+                .any(|row| row["id"] == id && row["kind"] == "outcome")
+        },
+    )
+    .await;
     assert_eq!(changed["header"]["waits"], json!([]));
     let mut fresh = list_page(&server, &alice, &outline, &[]).await;
     for read in [&mut changed, &mut fresh] {

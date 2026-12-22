@@ -14,7 +14,10 @@ use crate::space_members;
 use super::helpers::{
     SPACE, append, assert_task_space, create, read, setup, space_member, tasks_path,
 };
-use super::{assert_outline_reset_after_write, outline_files, wait_for_outline_changes};
+use super::{
+    assert_outline_reset_after_write, outline_files, outline_has_object, outline_objects,
+    wait_for_outline_changes,
+};
 
 #[tokio::test]
 #[expect(
@@ -73,13 +76,15 @@ async fn change_task_keeps_draft_results_until_finish() {
         list_page(&server, &person, &path, &[("include_results", "true")]).await["results"]["items"],
         json!([])
     );
+    // An earlier draft event can project the latest draft before the last write reaches the prefix.
+    let checkpoint = append(&server, &agent, &task, "Ready for review").await;
     let working = list_page(&server, &person, &outline, &[]).await;
     let delta = wait_for_outline_changes(
         &server,
         &person,
-        &outline,
-        before_drafts["revision"].as_str().unwrap(),
-        |page| page["header"]["draft"] == third["result"],
+        (&outline, before_drafts["revision"].as_str().unwrap()),
+        "the checkpoint after draft replacement",
+        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
     )
     .await;
     assert_eq!(delta["header"]["draft"], working["header"]["draft"]);
@@ -118,12 +123,10 @@ async fn change_task_keeps_draft_results_until_finish() {
     let delta = wait_for_outline_changes(
         &server,
         &person,
-        &outline,
-        delta["revision"].as_str().unwrap(),
+        (&outline, delta["revision"].as_str().unwrap()),
+        "the published result",
         |page| {
-            page["objects"]
-                .as_array()
-                .unwrap()
+            outline_objects(page)
                 .iter()
                 .any(|row| row["kind"] == "result")
         },
@@ -136,11 +139,9 @@ async fn change_task_keeps_draft_results_until_finish() {
     );
     assert_eq!(delta["objects"], closed["objects"]);
     assert!(closed["header"]["draft"].is_null());
-    assert_eq!(closed["chapters"][1]["state"], "closed");
-    assert_eq!(
-        closed["chapters"][1]["closed_at"],
-        closed["header"]["ended_at"]
-    );
+    let chapter = closed["chapters"].as_array().unwrap().last().unwrap();
+    assert_eq!(chapter["state"], "closed");
+    assert_eq!(chapter["closed_at"], closed["header"]["ended_at"]);
     assert_eq!(closed["objects"][0]["kind"], "result");
     assert_eq!(
         closed["objects"][0]["record"],
@@ -1450,15 +1451,9 @@ async fn append_checkpoint_and_link(
     wait_for_outline_changes(
         server,
         person,
-        &path,
-        saved["revision"].as_str().unwrap(),
-        |page| {
-            page["objects"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["id"] == checkpoint["checkpoint"]["id"])
-        },
+        (&path, saved["revision"].as_str().unwrap()),
+        "the second checkpoint",
+        |page| outline_has_object(page, &checkpoint["checkpoint"]["id"]),
     )
     .await;
     let before = list_page(server, person, &path, &[]).await;
@@ -1466,8 +1461,8 @@ async fn append_checkpoint_and_link(
     let delta = wait_for_outline_changes(
         server,
         person,
-        &path,
-        before["revision"].as_str().unwrap(),
+        (&path, before["revision"].as_str().unwrap()),
+        "the new deliverable link",
         |page| {
             outline_files([page])
                 .values()
