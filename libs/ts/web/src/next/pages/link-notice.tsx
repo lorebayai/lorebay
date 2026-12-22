@@ -484,6 +484,7 @@ export default async function LinkNoticePage({
     parsed.pathname + parsed.search,
     new URL(host.bases.web).origin,
   );
+  full.searchParams.delete("notice", "moved");
   if (
     !requestRef &&
     ["file", "file_link", "goal_check_file"].includes(match.id)

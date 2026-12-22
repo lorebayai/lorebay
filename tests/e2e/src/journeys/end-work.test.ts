@@ -57,6 +57,7 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
   await view.openAt(old, now);
   await expect(moved).toBeVisible();
   await expectLinkNotice(session.page);
+  await expect(session.page.getByText(/notice=moved/u)).toHaveCount(0);
   const requests: Request[] = [];
   const record = (request: Request) => {
     const url = new URL(request.url());
@@ -82,14 +83,20 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
   expect(requests.length).toBeLessThanOrEqual(3);
   await view.openAt(`${old}/tasks`, `${now}/tasks`);
   await expect(moved).toBeVisible();
-  const panel = await view.openPanel(key, title);
-  await expect(moved).toHaveCount(0);
-  await view.closePanel(panel, `${now}/tasks`);
-  await expect(moved).toHaveCount(0);
   await session.page.reload();
   await expect(
     session.page.getByRole("link", { name: new RegExp(title) }),
   ).toBeVisible();
+  await expect(moved).toHaveCount(0);
+  const panel = await view.openPanel(key, title);
+  await view.closePanel(panel, `${now}/tasks`);
+  await expect(moved).toHaveCount(0);
+  await view.openAt(
+    `${old}/knowledge?view=review`,
+    `${now}/knowledge?view=review`,
+  );
+  await expect(moved).toBeVisible();
+  await session.page.getByRole("button", { name: "Back to Knowledge" }).click();
   await expect(moved).toHaveCount(0);
   await view.open(org.slug, renamed, key);
   const dialog = await view.openCancel(title);
