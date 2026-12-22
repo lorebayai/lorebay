@@ -171,6 +171,7 @@ impl IdentityDriver {
         let files = tempfile::tempdir()?;
         let mut driver = Self::base(db, store.clone(), config, files, callback).await?;
         store.bind(AccountInbound::new(driver.state().clone()))?;
+        store.use_clock(driver.state().clock.clone());
         driver.hosted = Some(HostedFixture {
             issuer,
             key,

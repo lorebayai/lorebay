@@ -19,7 +19,8 @@
 /// Hosted-only primitives:
 /// - `issuer() -> Result<&FakeIssuer>` (the public type from `identity_fixture!`);
 /// - `sign_outside(&Value) -> Result<Secret<String>>`;
-/// - async `provider_request(&str, Value) -> Result<Value>`,
+/// - async `provider_request(&str, Value) -> Result<Value>` (map action `"refuse_next"` with
+///   `{"subject", "refusal": "lost_answer" | "platform_failure"}` to the platform's own fault hook),
 ///   `issue(&Value) -> Result<Secret<String>>`,
 ///   `credentials(&str) -> Result<(Secret<String>, Secret<String>)>` (CLI and agent tokens).
 ///
@@ -31,9 +32,12 @@ macro_rules! conformance_account_store {
             use super::{$driver, $make};
             use ::anyhow::{Context as _, Result};
             use ::axum::http::Method;
-            use ::lorebay_auth::{AccountFeature, AccountFlow, FlowMode, SecondStep};
-            use ::lorebay_auth::{NewAccount, OutsideIdentity};
-            use ::lorebay_auth::{NewSetupLink, OrgRole, SetupLinkError, create_setup_link};
+            use ::lorebay_auth::{
+                AccountChangeError, AccountFeature, AccountFlow, EmailChangeReason, FlowMode,
+                NewAccount, NewSetupLink, OrgRole, OutsideIdentity, PasswordChangeReason,
+                SecondStep, SetupLinkError, create_setup_link,
+            };
+            use ::lorebay_http::IdempotencyKey;
             use ::lorebay_types::Secret;
             use ::lorebay_types::Unsupported;
             use ::serde_json::Value;
@@ -55,7 +59,11 @@ macro_rules! conformance_account_store {
         mod account_store_conformance {
             use super::{$driver, $make};
             use ::anyhow::{Context as _, Result};
-            use ::lorebay_auth::{AccountFeature, AccountFlow, FlowMode, SecondStep};
+            use ::lorebay_auth::{
+                AccountChangeError, AccountFeature, AccountFlow, EndedCounts, FlowMode,
+                PasswordChangeReason, SecondStep,
+            };
+            use ::lorebay_http::IdempotencyKey;
             use ::lorebay_types::Secret;
             use identity_support::{Scenario, TEST_PASSWORD};
             $crate::__identity_scenario_support!($driver, false, __identity_readonly_support);
@@ -75,6 +83,7 @@ macro_rules! conformance_account_store {
                     AccountFeature::SetupLinks,
                 ]
             );
+            $crate::__account_database_scenarios!($make, $driver);
         }
     };
     ($make:ident, $driver:ident, hosted) => {
@@ -83,14 +92,16 @@ macro_rules! conformance_account_store {
             use ::anyhow::{Context as _, Result};
             use ::axum::http::{Method, StatusCode};
             use ::chrono::TimeDelta;
-            use ::lorebay_auth::{AccountFeature, AccountFlow, FlowMode, SecondStep};
             use ::lorebay_auth::{
-                InboundError, LinkedEvent, NewSetupLink, OrgRole, OutsideAccount, SessionsEnd,
-                SignInEvent, SignUpMode, create_setup_link,
+                AccountChangeError, AccountFeature, AccountFlow, EmailChangeReason, EndedCounts,
+                FlowMode, InboundError, LinkedEvent, NewSetupLink, OrgRole, OutsideAccount,
+                PasswordChangeReason, SecondStep, SessionsEnd, SignInEvent, SignUpMode,
+                create_setup_link,
             };
             use ::lorebay_core::{
                 CliSignInEndReason, Event, Position, WriteOperation, read_events,
             };
+            use ::lorebay_http::IdempotencyKey;
             use ::lorebay_types::Secret;
             use ::serde_json::json;
             use ::std::time::Duration;
@@ -247,14 +258,6 @@ macro_rules! __account_read_only_scenario {
                         .map(|_| ()),
                     driver
                         .account_store()
-                        .change_email(None, &account, "changed@example.com")
-                        .await,
-                    driver
-                        .account_store()
-                        .set_password(None, &account, Secret::from("replacement".to_owned()))
-                        .await,
-                    driver
-                        .account_store()
                         .start_recovery(None, "alice@example.com")
                         .await,
                     driver.account_store().delete(None, &identity).await,
@@ -266,6 +269,34 @@ macro_rules! __account_read_only_scenario {
                             .is::<Unsupported>()
                     );
                 }
+                assert!(matches!(
+                    driver
+                        .account_store()
+                        .change_email(
+                            None,
+                            &account,
+                            "changed@example.com",
+                            None,
+                            IdempotencyKey::mint(),
+                            EmailChangeReason::Profile,
+                        )
+                        .await,
+                    Err(AccountChangeError::Unsupported)
+                ));
+                assert!(matches!(
+                    driver
+                        .account_store()
+                        .set_password(
+                            None,
+                            &account,
+                            Secret::from("replacement-password".to_owned()),
+                            None,
+                            IdempotencyKey::mint(),
+                            PasswordChangeReason::Settings,
+                        )
+                        .await,
+                    Err(AccountChangeError::Unsupported)
+                ));
                 let org =
                     Uuid::parse_str(driver.state().org_tenant.get().context("bootstrap org")?)?;
                 let offered = create_setup_link(
@@ -302,6 +333,46 @@ macro_rules! __account_read_only_scenario {
                 driver.assert_not_offered(accept).await?;
                 let again = driver.sign_in("alice").await?;
                 assert_eq!(driver.profile(&again.bearer).await?, before);
+                Ok(())
+            })
+            .await
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __account_database_scenarios {
+    ($make:ident, $driver:ident) => {
+        #[::tokio::test]
+        async fn set_password_with_database_accounts_names_refusals() -> Result<()> {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
+                let account = driver.sign_in("alice").await?.account.to_string();
+                let store = driver.account_store();
+                let set = |password: &str| {
+                    store.set_password(
+                        None,
+                        &account,
+                        Secret::from(password.to_owned()),
+                        None,
+                        IdempotencyKey::mint(),
+                        PasswordChangeReason::Settings,
+                    )
+                };
+                assert!(matches!(
+                    set("short").await,
+                    Err(AccountChangeError::PasswordRule { sentence })
+                        if sentence == "Use at least 12 characters."
+                ));
+                assert_eq!(set(TEST_PASSWORD).await, Err(AccountChangeError::PasswordUnchanged));
+                assert_eq!(set("replacement-password").await, Ok(EndedCounts::default()));
+                assert_eq!(
+                    store
+                        .check_password(None, "alice", &Secret::from("replacement-password".to_owned()))
+                        .await?,
+                    Some(account)
+                );
                 Ok(())
             })
             .await
@@ -433,10 +504,50 @@ macro_rules! __account_hosted_scenarios {
                 let session = driver.sign_in("alice").await?;
                 let other = driver.sign_in("bob").await?;
                 let unchanged = driver.profile(&other.bearer).await?;
+                let account = session.account.to_string();
+                let session_id = session.summary["id"].as_str().context("session id")?;
+                let first_key = IdempotencyKey::mint();
                 driver.take_events();
+                let store = driver.account_store();
+                let changed = store
+                    .change_email(
+                        Some(&session.bearer),
+                        &account,
+                        "new@example.com",
+                        Some(session_id),
+                        first_key,
+                        EmailChangeReason::Profile,
+                    )
+                    .await?;
+                assert_eq!(changed.addresses.last().map(String::as_str), Some("new@example.com"));
+                assert!(
+                    changed.addresses.len() == 1
+                        || changed.addresses == ["alice@example.com", "new@example.com"],
+                    "{:?}",
+                    changed.addresses
+                );
+                assert_eq!(
+                    store
+                        .change_email(
+                            Some(&session.bearer),
+                            &account,
+                            "new@example.com",
+                            Some(session_id),
+                            first_key,
+                            EmailChangeReason::Profile,
+                        )
+                        .await?,
+                    changed
+                );
+                driver.assert_profile(
+                    &driver.profile(&session.bearer).await?,
+                    "alice",
+                    Some("alice@example.com"),
+                )?;
+                assert!(driver.take_events().is_empty());
                 driver
-                    .account_store()
-                    .change_email(None, &session.account.to_string(), "new@example.com")
+                    .inbound()
+                    .change_account_email(session.account, "new@example.com", driver.now())
                     .await?;
                 driver.assert_profile(
                     &driver.profile(&session.bearer).await?,
@@ -454,19 +565,13 @@ macro_rules! __account_hosted_scenarios {
                     .change_account_email(session.account, "new@example.com", driver.now())
                     .await?;
                 assert!(driver.take_events().is_empty());
-                driver.account_store()
-                    .change_email(None, &session.account.to_string(), "newer@example.com")
-                    .await?;
-                let second = driver.assert_account_event(
-                    "account.email_changed", "ChangeProfile", session.account,
-                    json!({"had_previous_address": true}),
-                );
                 let previous = ::lorebay_auth::previous_account_addresses_in(
-                    driver.state().database.connection(), &[first, second, first],
-                ).await?;
-                assert_eq!(previous.len(), 2);
+                    driver.state().database.connection(),
+                    &[first, first],
+                )
+                .await?;
+                assert_eq!(previous.len(), 1);
                 assert_eq!(previous[&first].expose(), "alice@example.com");
-                assert_eq!(previous[&second].expose(), "new@example.com");
                 assert!(!format!("{previous:?}").contains("@example.com"));
                 assert!(matches!(
                     driver
@@ -478,7 +583,7 @@ macro_rules! __account_hosted_scenarios {
                 driver.assert_profile(
                     &driver.profile(&session.bearer).await?,
                     "alice",
-                    Some("newer@example.com"),
+                    Some("new@example.com"),
                 )?;
                 assert_eq!(driver.profile(&other.bearer).await?, unchanged);
                 assert!(driver.take_events().is_empty());
@@ -492,32 +597,21 @@ macro_rules! __account_hosted_scenarios {
             $make(async |port: &$driver| {
                 let driver = &Scenario { port };
                 let sessions = driver.credential_sessions().await?;
-                check_recovery_credentials(driver, sessions.browser.account).await?;
                 driver.set_seconds(driver.now().timestamp() + 1)?;
                 driver.take_events();
-                let ended = driver
-                    .inbound()
-                    .delete_account_sessions(
-                        sessions.browser.account,
-                        None,
-                        SessionsEnd::PasswordRecovered,
-                        driver.now(),
-                    )
-                    .await?;
-                assert_eq!(
-                    ended.sessions,
-                    vec![Uuid::parse_str(
-                        sessions.browser.summary["id"].as_str().context("session")?
-                    )?]
-                );
+                let ended = check_recovery_credentials(driver, sessions.browser.account).await?;
                 let (kind, metadata, ends_cli) = session_end_event(&SessionsEnd::PasswordRecovered);
                 assert_eq!(
-                    (ended.browsers, ended.cli_sign_ins, ended.tokens),
-                    (1, u64::from(ends_cli), 0)
+                    ended,
+                    EndedCounts::builder()
+                        .browsers(1_u64)
+                        .cli_sign_ins(u64::from(ends_cli))
+                        .tokens(0_u64)
+                        .build()
                 );
                 driver.assert_ended(&sessions.browser.bearer).await?;
                 driver
-                    .assert_cli_ended(&sessions.cli, ::lorebay_core::CliSignInEndReason::Recovered)
+                    .assert_cli_ended(&sessions.cli, CliSignInEndReason::Recovered)
                     .await?;
                 assert!(driver.verify(&sessions.agent).await?.is_some());
                 assert!(driver.verify(&sessions.other.bearer).await?.is_some());
@@ -532,17 +626,23 @@ macro_rules! __account_hosted_scenarios {
             .await
         }
 
-        async fn check_recovery_credentials(driver: &Scenario<'_>, account: Uuid) -> Result<()> {
+        async fn check_recovery_credentials(
+            driver: &Scenario<'_>,
+            account: Uuid,
+        ) -> Result<EndedCounts> {
             driver
                 .account_store()
                 .start_recovery(None, "alice@example.com")
                 .await?;
-            driver
+            let ended = driver
                 .account_store()
                 .set_password(
                     None,
                     &account.to_string(),
                     Secret::from("recovered-password".to_owned()),
+                    None,
+                    IdempotencyKey::mint(),
+                    PasswordChangeReason::Recovery,
                 )
                 .await?;
             assert!(
@@ -563,7 +663,143 @@ macro_rules! __account_hosted_scenarios {
                     .await?,
                 Some(account.to_string())
             );
-            Ok(())
+            Ok(ended)
+        }
+
+        #[::tokio::test]
+        async fn set_password_passes_session_key_and_reason_to_store() -> Result<()> {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
+                let sessions = driver.credential_sessions().await?;
+                let current = driver.sign_in("alice").await?;
+                let current_id = current.summary["id"].as_str().context("session id")?.to_owned();
+                driver.set_seconds(driver.now().timestamp() + 1)?;
+                let key = IdempotencyKey::mint();
+                let account = current.account.to_string();
+                let store = driver.account_store();
+                let change = || {
+                    store.set_password(
+                        Some(&current.bearer),
+                        &account,
+                        Secret::from("new-password-123".to_owned()),
+                        Some(&current_id),
+                        key,
+                        PasswordChangeReason::Settings,
+                    )
+                };
+                driver.take_events();
+                let first = change().await?;
+                assert_eq!(first, EndedCounts::builder().browsers(1_u64).cli_sign_ins(0_u64).tokens(0_u64).build());
+                driver.assert_ended(&sessions.browser.bearer).await?;
+                assert!(driver.verify(&current.bearer).await?.is_some());
+                assert!(driver.verify(&sessions.cli).await?.is_some());
+                driver.assert_account_event(
+                    "account.password_changed",
+                    "DeleteSession",
+                    current.account,
+                    json!({"via": "settings", "ended": ["browsers"]}),
+                );
+                assert_eq!(change().await?, first);
+                assert!(driver.take_events().is_empty());
+                Ok(())
+            })
+            .await
+        }
+
+        #[::tokio::test]
+        async fn set_password_tells_permanent_refusal_from_unsettled_outcome() -> Result<()> {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
+                let sessions = driver.credential_sessions().await?;
+                let subject = driver.outside_identity("alice").await?.subject;
+                driver.set_seconds(driver.now().timestamp() + 1)?;
+                let account = sessions.browser.account.to_string();
+                let store = driver.account_store();
+                let set = |password: &str, key| {
+                    store.set_password(
+                        None,
+                        &account,
+                        Secret::from(password.to_owned()),
+                        None,
+                        key,
+                        PasswordChangeReason::Recovery,
+                    )
+                };
+                assert!(matches!(
+                    set("short", IdempotencyKey::mint()).await,
+                    Err(AccountChangeError::PasswordRule { sentence }) if !sentence.is_empty()
+                ));
+                assert_eq!(
+                    set(TEST_PASSWORD, IdempotencyKey::mint()).await,
+                    Err(AccountChangeError::PasswordUnchanged)
+                );
+                driver
+                    .provider_request("refuse_next", json!({"subject": subject, "refusal": "lost_answer"}))
+                    .await?;
+                let key = IdempotencyKey::mint();
+                assert_eq!(set("recovered-password-123", key).await, Err(AccountChangeError::Unsettled));
+                driver.set_seconds(driver.now().timestamp() + 1)?;
+                let later = driver
+                    .password_session_request("alice", "recovered-password-123", driver.device(), None)
+                    .await?;
+                let later = identity_support::response_json(later, StatusCode::CREATED).await?;
+                let later = Secret::from(later["access_token"].as_str().context("token")?.to_owned());
+                assert_eq!(
+                    set("recovered-password-123", key).await,
+                    Ok(EndedCounts::builder().browsers(1_u64).cli_sign_ins(1_u64).tokens(0_u64).build())
+                );
+                driver.assert_ended(&sessions.browser.bearer).await?;
+                driver.assert_cli_ended(&sessions.cli, CliSignInEndReason::Recovered).await?;
+                assert!(driver.verify(&later).await?.is_some());
+                Ok(())
+            })
+            .await
+        }
+
+        #[::tokio::test]
+        async fn store_refusal_changes_nothing_when_platform_fails() -> Result<()> {
+            $make(async |port: &$driver| {
+                let driver = &Scenario { port };
+                let sessions = driver.credential_sessions().await?;
+                let before = driver.profile(&sessions.browser.bearer).await?;
+                let subject = driver.outside_identity("alice").await?.subject;
+                driver.set_seconds(driver.now().timestamp() + 1)?;
+                driver.take_events();
+                let account = sessions.browser.account.to_string();
+                let session_id = sessions.browser.summary["id"].as_str().context("session id")?;
+                let store = driver.account_store();
+                let refuse = |refusal: &str| {
+                    driver.provider_request("refuse_next", json!({"subject": subject, "refusal": refusal}))
+                };
+                let failed_key = IdempotencyKey::mint();
+                refuse("platform_failure").await?;
+                assert_eq!(
+                    store.set_password(Some(&sessions.browser.bearer), &account, Secret::from("new-password-123".to_owned()), Some(session_id), failed_key, PasswordChangeReason::Settings).await,
+                    Err(AccountChangeError::PlatformFailure)
+                );
+                assert_eq!(
+                    store.set_password(Some(&sessions.browser.bearer), &account, Secret::from("new-password-123".to_owned()), Some(session_id), failed_key, PasswordChangeReason::Settings).await,
+                    Err(AccountChangeError::PlatformFailure)
+                );
+                for (refusal, credential, email, expected) in [
+                    (true, Some(&sessions.browser.bearer), "new@example.com", AccountChangeError::PlatformFailure),
+                    (false, None, "new@example.com", AccountChangeError::ProviderSignInRequired),
+                    (false, Some(&sessions.browser.bearer), "bob@example.com", AccountChangeError::EmailUnavailable),
+                ] {
+                    if refusal { refuse("platform_failure").await?; }
+                    assert_eq!(
+                        store.change_email(credential, &account, email, Some(session_id), IdempotencyKey::mint(), EmailChangeReason::Profile).await,
+                        Err(expected)
+                    );
+                }
+                assert_eq!(store.check_password(None, "alice", &Secret::from(TEST_PASSWORD.to_owned())).await?, Some(account));
+                assert_eq!(driver.profile(&sessions.browser.bearer).await?, before);
+                assert!(driver.verify(&sessions.browser.bearer).await?.is_some());
+                assert!(driver.verify(&sessions.cli).await?.is_some());
+                assert!(driver.take_events().is_empty());
+                Ok(())
+            })
+            .await
         }
 
         #[::tokio::test]

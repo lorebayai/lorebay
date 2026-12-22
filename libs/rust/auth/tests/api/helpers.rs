@@ -24,8 +24,9 @@ use chrono::{DateTime, FixedOffset};
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_auth::{
     AccountChangeError, AccountFlow, AccountStore, AccountStoreCapabilities, AgentSignInTimers,
-    AuthState, Config, FlowMode, Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity,
-    SecondStep, TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
+    AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode, Identity,
+    MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, PasswordChangeReason, SecondStep,
+    TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
     caller_resolver, cli_sign_in_routes, consent_decision_route, consent_request_routes,
     default_account_store, default_sign_up_policy, hash_password, jobs, link_routes, oauth_routes,
     profile_routes, routes, session_routes, state as auth_state, token_verifier,
@@ -344,8 +345,12 @@ impl AccountStore for RecordingAccountStore {
         credential: Option<&'a Secret<String>>,
         account_id: &'a str,
         email: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        self.inner.change_email(credential, account_id, email)
+        session_id: Option<&'a str>,
+        key: IdempotencyKey,
+        reason: EmailChangeReason,
+    ) -> BoxFuture<'a, Result<EmailChange, AccountChangeError>> {
+        self.inner
+            .change_email(credential, account_id, email, session_id, key, reason)
     }
 
     fn check_password<'a>(
@@ -417,8 +422,12 @@ impl AccountStore for RecordingAccountStore {
         credential: Option<&'a Secret<String>>,
         account_id: &'a str,
         password: Secret<String>,
-    ) -> BoxFuture<'a, Result<()>> {
-        self.inner.set_password(credential, account_id, password)
+        session_id: Option<&'a str>,
+        key: IdempotencyKey,
+        reason: PasswordChangeReason,
+    ) -> BoxFuture<'a, Result<EndedCounts, AccountChangeError>> {
+        self.inner
+            .set_password(credential, account_id, password, session_id, key, reason)
     }
 
     fn start_recovery<'a>(
