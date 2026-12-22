@@ -414,16 +414,13 @@
 
 .cameraStage {
   position: absolute;
-  inset: 0 var(--finish) 0 0;
+  inset-block: 0;
+  inset-inline: 0 var(--finish);
   overflow: clip;
   touch-action: none;
   user-select: none;
   cursor: grab;
   contain: strict;
-}
-
-.route:dir(rtl) .cameraStage {
-  inset: 0 0 0 var(--finish);
 }
 
 .cameraStage:focus-visible {
@@ -736,10 +733,7 @@
 .bars i[data-filled] {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  transform-origin: left center;
-}
-:dir(rtl) .bars i[data-filled] {
-  transform-origin: right center;
+  transform-origin: calc(50% - 50% * var(--inline-direction-sign)) center;
 }
 
 .finish[data-compact] {
@@ -814,6 +808,7 @@
 
 .curvedRoad,
 .pierRoad {
+  scale: var(--inline-direction-sign) 1;
   position: absolute;
   inset-block-start: 0;
   inset-inline-start: 0;
@@ -827,10 +822,6 @@
 
 .route[data-away] .pierRoad {
   visibility: hidden;
-}
-
-.pierRoad:dir(rtl) {
-  transform: scaleX(-1);
 }
 
 .routeDone,
@@ -1051,6 +1042,7 @@
 }
 
 .stripMarks[data-ticks]::before {
+  scale: var(--inline-direction-sign) 1;
   position: absolute;
   inset: calc(50% - 3px) 0 auto;
   block-size: 6px;
@@ -1062,10 +1054,6 @@
   );
   content: "";
   pointer-events: none;
-}
-
-.stripMarks[data-ticks]:dir(rtl)::before {
-  transform: scaleX(-1);
 }
 
 .stripMarks[data-ticks] button {
@@ -1229,14 +1217,10 @@
   display: grid;
   justify-items: center;
   gap: var(--space-2xs);
-  translate: -50% -7px;
+  translate: calc(-50% * var(--inline-direction-sign)) -7px;
   color: var(--color-on-surface-muted);
   font: var(--type-label-sm);
   white-space: nowrap;
-}
-
-.startMark:dir(rtl) {
-  translate: 50% -7px;
 }
 
 .startMark > i {
@@ -1436,7 +1420,7 @@
 .overviewStop {
   position: absolute;
   text-rendering: inherit;
-  translate: -50% -50%;
+  translate: calc(-50% * var(--inline-direction-sign)) -50%;
   display: grid;
   place-items: center;
   height: calc(36px * var(--overview-scale));
@@ -1446,9 +1430,6 @@
   color: inherit;
   font-family: inherit;
   text-align: center;
-}
-.overviewStop:dir(rtl) {
-  translate: 50% -50%;
 }
 button.overviewStop {
   cursor: pointer;

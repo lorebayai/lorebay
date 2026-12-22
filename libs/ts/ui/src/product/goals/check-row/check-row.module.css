@@ -62,20 +62,17 @@
 }
 
 .summary .chevron {
+  scale: var(--inline-direction-sign) 1;
   flex: none;
   align-self: center;
   inline-size: var(--check-row-mark-size);
   block-size: var(--check-row-mark-size);
   color: var(--color-on-surface-subtle);
-  transition: rotate var(--check-row-chevron-duration-size) var(--easing-out);
+  transition: transform var(--check-row-chevron-duration-size) var(--easing-out);
 }
 
 .trigger[data-open] .chevron {
-  rotate: 90deg;
-}
-
-.trigger:dir(rtl) .chevron {
-  scale: -1 1;
+  transform: rotate(90deg);
 }
 
 .metadata {

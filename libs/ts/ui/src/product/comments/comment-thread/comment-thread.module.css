@@ -184,7 +184,6 @@
   --comment-composer-position: static;
   --comment-composer-border: 0;
   --comment-composer-padding: 0;
-  --comment-composer-inline-padding: 0;
 }
 
 .editor {
@@ -357,9 +356,8 @@
   block-size: var(--comment-thread-size);
   transition: transform var(--duration-button-press) var(--easing-out);
 }
-
-.disclosureTrigger:dir(rtl) .chevron {
-  transform: scaleX(-1);
+.disclosureTrigger .chevron {
+  scale: var(--inline-direction-sign) 1;
 }
 
 .disclosureTrigger[aria-expanded="true"] .chevron {

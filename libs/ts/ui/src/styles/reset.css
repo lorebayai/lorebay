@@ -14,7 +14,7 @@ html {
   --sheet-backdrop: var(--color-scrim);
 }
 
-/* The CSS compiler rewrites :dir() to language selectors that miss explicit dir overrides. */
+/* Lightning CSS compiles :dir() into :lang() lists, so direction-dependent styles read this inherited sign. */
 :root,
 [dir="ltr"] {
   --inline-direction-sign: 1;

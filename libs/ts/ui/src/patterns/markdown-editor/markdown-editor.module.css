@@ -68,15 +68,7 @@
 
 .tools[data-overflow]:not(:focus-within) {
   mask-image: linear-gradient(
-    to right,
-    var(--color-on-surface) calc(100% - var(--markdown-editor-tool-fade-width)),
-    transparent
-  );
-}
-
-.tools:dir(rtl)[data-overflow]:not(:focus-within) {
-  mask-image: linear-gradient(
-    to left,
+    calc(90deg * var(--inline-direction-sign)),
     var(--color-on-surface) calc(100% - var(--markdown-editor-tool-fade-width)),
     transparent
   );

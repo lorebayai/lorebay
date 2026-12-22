@@ -202,12 +202,8 @@
   grid-template-rows: auto minmax(0, 1fr);
   position: absolute;
   inset: 0;
-  transform: translateX(var(--settings-detail-offset, 100%));
+  transform: translateX(calc(100% * var(--inline-direction-sign)));
   background: var(--color-surface);
-}
-
-.detail:dir(rtl) {
-  --settings-detail-offset: -100%;
 }
 
 .detail[data-open] {
@@ -394,11 +390,10 @@
     grid-row: 1;
   }
 }
-
-.backIcon:dir(rtl),
-.breadcrumbIcon:dir(rtl),
-.rowChevron:dir(rtl) {
-  scale: -1 1;
+.backIcon,
+.breadcrumbIcon,
+.rowChevron {
+  scale: var(--inline-direction-sign) 1;
 }
 
 @media (pointer: coarse) {
@@ -423,7 +418,7 @@
 
   @starting-style {
     :root:not([data-motion="reduce"]) .detail[data-animate][data-open] {
-      transform: translateX(var(--settings-detail-offset, 100%));
+      transform: translateX(calc(100% * var(--inline-direction-sign)));
     }
   }
 }

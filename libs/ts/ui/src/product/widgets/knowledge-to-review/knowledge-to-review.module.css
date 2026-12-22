@@ -51,15 +51,18 @@
   font: var(--type-body-xs);
   overflow-wrap: anywhere;
   clip-path: inset(
-    calc(-1 * var(--space-xs)) calc(-1 * var(--space-xs))
-      calc(-1 * var(--space-xs)) var(--knowledge-to-review-meta-separator-width)
-  );
-}
-
-.meta:dir(rtl) {
-  clip-path: inset(
-    calc(-1 * var(--space-xs)) var(--knowledge-to-review-meta-separator-width)
-      calc(-1 * var(--space-xs)) calc(-1 * var(--space-xs))
+    calc(-1 * var(--space-xs))
+      calc(
+        calc(-1 * var(--space-xs)) * (1 + var(--inline-direction-sign)) / 2 +
+          var(--knowledge-to-review-meta-separator-width) *
+          (1 - var(--inline-direction-sign)) / 2
+      )
+      calc(-1 * var(--space-xs))
+      calc(
+        var(--knowledge-to-review-meta-separator-width) *
+          (1 + var(--inline-direction-sign)) / 2 + calc(-1 * var(--space-xs)) *
+          (1 - var(--inline-direction-sign)) / 2
+      )
   );
 }
 

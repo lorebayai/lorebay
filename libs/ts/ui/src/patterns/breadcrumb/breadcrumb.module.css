@@ -66,10 +66,9 @@
   block-size: var(--breadcrumb-chevron-size);
   color: var(--color-on-surface);
 }
-
-.separator:dir(rtl),
-.backIcon:dir(rtl) {
-  transform: scaleX(-1);
+.separator,
+.backIcon {
+  scale: var(--inline-direction-sign) 1;
 }
 
 .measure {

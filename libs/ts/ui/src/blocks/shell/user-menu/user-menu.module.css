@@ -241,10 +241,7 @@
   flex: none;
   margin-inline-start: auto;
   color: var(--color-on-surface-subtle);
-}
-
-:global([dir="rtl"]) .chevron {
-  transform: scaleX(-1);
+  scale: var(--inline-direction-sign) 1;
 }
 
 .appearanceSheet[data-presentation="sheet"]::before {

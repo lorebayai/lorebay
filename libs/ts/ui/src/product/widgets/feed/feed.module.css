@@ -25,11 +25,7 @@
   block-size: 200%;
   border-radius: inherit;
   transform: scale(0.5);
-  transform-origin: left top;
-}
-
-.thumbnail:dir(rtl) > span {
-  transform-origin: right top;
+  transform-origin: calc(50% - 50% * var(--inline-direction-sign)) top;
 }
 
 .amount {

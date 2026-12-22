@@ -263,10 +263,6 @@
   justify-items: start;
 }
 
-.outlineFinishRoad:dir(rtl) {
-  scale: -1 1;
-}
-
 .outlineFinishRoad path {
   fill: none;
   stroke: var(--color-outline-strong);
@@ -356,6 +352,7 @@
 }
 
 .outlineFinishRoad {
+  scale: var(--inline-direction-sign) 1;
   position: absolute;
   inset-inline-start: calc(var(--spine) - 3px);
   inset-block-start: 0;

@@ -240,12 +240,8 @@
   color: var(--color-primary);
   font: var(--type-label-sm);
   font-weight: 600;
-  translate: -50%;
+  translate: calc(-50% * var(--inline-direction-sign));
   white-space: nowrap;
-}
-
-.axis strong:dir(rtl) {
-  translate: 50%;
 }
 
 .figureRow {
@@ -385,11 +381,8 @@
 
 .legendMark[data-state="working"] {
   background: var(--color-primary-subtle);
-  box-shadow: inset -4px 0 0 var(--color-primary);
-}
-
-.legendMark[data-state="working"]:dir(rtl) {
-  box-shadow: inset 4px 0 0 var(--color-primary);
+  box-shadow: inset calc(-4px * var(--inline-direction-sign)) 0 0
+    var(--color-primary);
 }
 
 .legendMark[data-state="planned"] {

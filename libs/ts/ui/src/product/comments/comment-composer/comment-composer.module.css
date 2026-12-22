@@ -22,14 +22,6 @@
   background: var(--color-surface-raised);
 }
 
-.composer[data-variant="docked"]:dir(rtl) {
-  padding-inline: var(
-    --comment-composer-inline-padding,
-    max(var(--space-sm), env(safe-area-inset-right, 0px))
-      max(var(--space-sm), env(safe-area-inset-left, 0px))
-  );
-}
-
 .replyTo {
   display: flex;
   flex-wrap: wrap;

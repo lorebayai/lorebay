@@ -413,15 +413,11 @@
     var(--color-inverse-on-surface-muted) 55%,
     transparent
   );
-  transform-origin: left;
+  transform-origin: calc(50% - 50% * var(--inline-direction-sign));
   animation: countdown var(--widget-grid-feedback-size) var(--easing-linear)
     both;
   pointer-events: none;
   content: "";
-}
-
-.boardToast:dir(rtl)::after {
-  transform-origin: right;
 }
 
 @keyframes countdown {
