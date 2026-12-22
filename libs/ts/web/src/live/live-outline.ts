@@ -83,7 +83,34 @@ function replaceBy<Row>(
   ];
 }
 
-function merge(before: Outline, after: Outline, order: Order): Outline {
+const recordKindRank: Record<RecordRow["kind"], number> = {
+  checkpoint: 1,
+  request: 2,
+  request_link: 2,
+  child: 3,
+  outcome: 4,
+  decision: 5,
+  result: 6,
+  verdict: 7,
+  verification: 8,
+  verification_outcome: 9,
+  file: 10,
+  link_status: 11,
+  open_note: 12,
+};
+
+function merge(
+  before: Outline,
+  after: Outline,
+  order: Order,
+  source: "page" | "changes" = "page",
+): Outline {
+  const direction = order === "newest" ? -1 : 1;
+  // Continuation pages already follow the loaded rows, even in newest order.
+  const known =
+    source === "changes" && order === "newest"
+      ? new Set(before.objects.map(recordKey))
+      : undefined;
   return {
     ...after,
     header:
@@ -94,10 +121,23 @@ function merge(before: Outline, after: Outline, order: Order): Outline {
       before.chapters,
       after.chapters,
       ({ number }) => number,
-    ).sort((a, b) =>
-      order === "newest" ? b.number - a.number : a.number - b.number,
+    ).sort((a, b) => direction * (a.number - b.number)),
+    objects: replaceBy(before.objects, after.objects, recordKey).sort(
+      (a, b) => {
+        const position =
+          direction * (a.chapter - b.chapter) ||
+          recordKindRank[a.kind] - recordKindRank[b.kind] ||
+          direction * (Date.parse(a.at) - Date.parse(b.at));
+        if (position) return position;
+        // Child rows expose a public ID. The server breaks time ties with a stored UUID.
+        if (a.kind === "child") {
+          return known
+            ? Number(known.has(recordKey(a))) - Number(known.has(recordKey(b)))
+            : 0;
+        }
+        return direction * (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      },
     ),
-    objects: replaceBy(before.objects, after.objects, recordKey),
   };
 }
 
@@ -108,9 +148,12 @@ function applyChanges(
   order: Order,
 ) {
   const chapter = body?.chapters[0]?.number;
-  const updated = body && merge(body, changes, order);
+  const updated = body && merge(body, changes, order, "changes");
   return {
-    index: { ...merge(index, changes, order), next_cursor: index.next_cursor },
+    index: {
+      ...merge(index, changes, order, "changes"),
+      next_cursor: index.next_cursor,
+    },
     body: updated && {
       ...updated,
       header: undefined,
