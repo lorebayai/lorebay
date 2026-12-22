@@ -89,6 +89,7 @@ export class PersonalContextPage {
     await this.startEdit();
     await this.fillDraft(text);
     await this.save();
+    await expect(this.panel().getByRole("textbox")).toHaveCount(0);
   }
 
   async decline(): Promise<void> {
