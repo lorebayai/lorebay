@@ -150,19 +150,23 @@ elif mode == "interrupt":
 def _write_fake_cli(path: Path, origin: str) -> None:
     script = f"""#!/usr/bin/env python3
 import json, sys, urllib.request
-args = sys.argv[1:]
-if args[:2] == ["space", "create"]:
-    print(json.dumps({{"id": "s1", "slug": "sp"}}))
-elif args[:2] == ["space", "join-prompt"]:
-    print(json.dumps({{"join_code": "JOIN-1"}}))
-elif args[:2] == ["member", "list"]:
+from pathlib import Path
+args, state = sys.argv[1:], Path({str(path.parent)!r})
+record = {{
+    "id": "s1", "slug": "sp", "join_code": "JOIN-1", "key": "T-1", "agent_id": "ag-1", "state": "working",
+    "claim": {{"lapses_at": "2026-12-22T00:00:00+00:00"}},
+}}
+if args[:2] == ["member", "list"]:
     with urllib.request.urlopen({origin!r} + "/members", timeout=3.0) as resp:
         for row in json.loads(resp.read()):
             print(json.dumps(row))
-elif args[:2] == ["task", "list"]:
-    pass
+elif args[1] in ("list", "outline"):
+    if (state / "worked").exists():
+        print(json.dumps(record))
 else:
-    print(json.dumps({{"ok": True}}))
+    if args[:2] == ["agent", "disconnect"]:
+        (state / "disconnected").touch()
+    print(json.dumps(record))
 """
     path.write_text(script, encoding="utf-8")
     path.chmod(0o700)
@@ -171,25 +175,61 @@ else:
 def _write_fake_circuit_harness(
     path: Path, harness_name: str, mcp_url: str, agent_name: str, skill_path: Path,
 ) -> None:
+    """Claude Code or Codex running the real SessionStart hook; as Codex 0.179.0, only `app-server` reports it."""
     plugin_env = "CLAUDE_PLUGIN_ROOT" if harness_name == "claude" else "PLUGIN_ROOT"
     script = f"""#!/usr/bin/env python3
 import json, os, subprocess, sys, urllib.request
-if sys.argv[1:3] == ["app-server", "--stdio"]:
+from pathlib import Path
+state = Path({str(path.parent)!r})
+
+
+def session_start():
+    return subprocess.run(
+        [{str(RUN_SH)!r}, "session-start"],
+        input=json.dumps({{"session_id": "s-0", "cwd": os.getcwd(), "source": "startup"}}),
+        env=dict(os.environ, {plugin_env}={str(REPO_ROOT / "skill")!r}),
+        text=True, capture_output=True, check=True,
+    )
+
+
+if "app-server" in sys.argv:
+    listed = next((arg[8:].split(",") for arg in sys.argv if arg.startswith("--lists=")), ["start_task"])
     for line in sys.stdin:
         req = json.loads(line)
-        if req.get("method") == "initialize":
-            print(json.dumps({{"id": req["id"], "result": {{}}}}), flush=True)
-        elif req.get("method") == "mcpServerStatus/list":
-            res = {{"data": [{{"name": "lorebay", "tools": ["start_task"]}}], "nextCursor": None}}
-            print(json.dumps({{"id": req["id"], "result": res}}), flush=True)
+        method, result = req.get("method"), {{}}
+        if "id" not in req:
+            continue
+        if method == "mcpServerStatus/list":
+            tools = [] if (state / "disconnected").exists() else listed
+            result = {{"data": [{{"name": "lorebay", "tools": tools}}], "nextCursor": None}}
+        elif method == "thread/start":
+            (state / "thread-start.json").write_text(json.dumps(req["params"]))
+            result = {{"thread": {{"id": "s-0"}}}}
+        print(json.dumps({{"id": req["id"], "result": result}}), flush=True)
+        if method == "turn/start":
+            run = {{"eventName": "sessionStart", "startedAt": 1766383065, "completedAt": None, "durationMs": None}}
+            done = dict(run, completedAt=1766383068, durationMs=2604)
+            for name, params in (("hook/started", {{"run": run}}), ("hook/completed", {{"run": done}})):
+                print(json.dumps({{"method": name, "params": params}}), flush=True)
+            if "--never-completes" not in sys.argv:
+                session_start()
+                completed = {{"turn": {{"status": "completed"}}}}
+                print(json.dumps({{"method": "turn/completed", "params": completed}}), flush=True)
     raise SystemExit(0)
 prompt = sys.stdin.read()
-hook = subprocess.run(
-    [{str(RUN_SH)!r}, "session-start"],
-    input=json.dumps({{"session_id": "s-0", "cwd": os.getcwd(), "source": "startup"}}),
-    env=dict(os.environ, {plugin_env}={str(REPO_ROOT / "skill")!r}),
-    text=True, capture_output=True, check=True,
-)
+with (state / "log.jsonl").open("a") as log:
+    log.write(json.dumps({{"turn": prompt}}) + "\\n")
+if prompt.startswith("Call Lorebay join_space"):
+    for marker in ("worked", "disconnected"):
+        (state / marker).unlink(missing_ok=True)
+elif "--fail-turns" in sys.argv:
+    raise SystemExit(1)
+elif "a task" in prompt:
+    (state / "worked").touch()
+loads = "--no-skill" not in sys.argv and not prompt.startswith(("/lorebay:", "$lorebay:"))
+# The hook costs most of a turn's time and only admission and an outage proxy observe it.
+if "Call Lorebay join_space" in prompt or os.environ.get("HTTP_PROXY"):
+    hook = session_start()
 if "Call Lorebay join_space" in prompt and hook.stdout.strip():
     params = {{"name": "join_space", "arguments": {{"code": "JOIN-1", "name": {agent_name!r}}}}}
     body = json.dumps({{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}}).encode("utf-8")
@@ -200,27 +240,29 @@ if {harness_name!r} == "claude":
         "type": "system", "subtype": "init", "session_id": "s-0",
         "tools": ["mcp__plugin_lorebay_lorebay__start_task"],
     }}))
-    print(json.dumps({{
-        "type": "assistant", "session_id": "s-0",
-        "message": {{"content": [{{
-            "type": "tool_use", "id": "t1", "name": "Skill", "input": {{"skill": "lorebay:lorebay"}},
-        }}]}},
-    }}))
-    print(json.dumps({{
-        "type": "user", "session_id": "s-0",
-        "message": {{"content": [{{
-            "type": "tool_result", "tool_use_id": "t1", "is_error": False, "content": "# Lorebay",
-        }}]}},
-    }}))
+    if loads:
+        print(json.dumps({{
+            "type": "assistant", "session_id": "s-0",
+            "message": {{"content": [{{
+                "type": "tool_use", "id": "t1", "name": "Skill", "input": {{"skill": "lorebay:lorebay"}},
+            }}]}},
+        }}))
+        print(json.dumps({{
+            "type": "user", "session_id": "s-0",
+            "message": {{"content": [{{
+                "type": "tool_result", "tool_use_id": "t1", "is_error": False, "content": "# Lorebay",
+            }}]}},
+        }}))
 else:
     print(json.dumps({{"type": "thread.started", "thread_id": "s-0"}}))
-    print(json.dumps({{
-        "type": "item.completed",
-        "item": {{
-            "type": "command_execution", "exit_code": 0,
-            "command": "cat " + {str(skill_path)!r}, "aggregated_output": "# Lorebay",
-        }},
-    }}))
+    if loads:
+        print(json.dumps({{
+            "type": "item.completed",
+            "item": {{
+                "type": "command_execution", "exit_code": 0,
+                "command": "cat " + {str(skill_path)!r}, "aggregated_output": "# Lorebay",
+            }},
+        }}))
 """
     path.write_text(script, encoding="utf-8")
     path.chmod(0o700)
@@ -1257,14 +1299,19 @@ _DECLINED = _request("R-3", "proposal", "rejected")
 
 class ProposalCheckTest(unittest.TestCase):
     def _checks(self, rows, variables=None):
-        class _Clients:
-            redact = staticmethod(lambda text: text)
-
-            def cli(self, *args, **_kwargs):
-                status = args[args.index("--status") + 1] if "--status" in args else None
-                return [row for row in rows if status in (None, row["status"])]
-
-        return Checks(_Clients(), "sp", {"space": "sp"} | (variables or {}), {}, None)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        cli = Path(temporary.name) / "cli.py"
+        cli.write_text(f"""#!/usr/bin/env python3
+import json, sys
+status = sys.argv[sys.argv.index("--status") + 1] if "--status" in sys.argv else None
+for row in {rows!r}:
+    if status in (None, row["status"]):
+        print(json.dumps(row))
+""", encoding="utf-8")
+        cli.chmod(0o700)
+        clients = Clients("http://127.0.0.1:1", [], temporary.name, executable=str(cli))
+        return Checks(clients, "sp", {"space": "sp"} | (variables or {}), {}, None)
 
     def _passes(self, number, label, rows, variables=None):
         scenario = next(row for row in load_scenarios() if row["number"] == number)
@@ -1313,80 +1360,82 @@ class ProposalCheckTest(unittest.TestCase):
         self.assertEqual(checks.variables["request"], "R-1")
 
 
-def _attempt(root, scenario, selected, homes, **patches):
-    """Run one attempt with a CLI that records nothing and the given runner patches."""
-    class _Clients:
-        secrets, redact, close = (), staticmethod(lambda text: text), staticmethod(lambda: None)
+@contextlib.contextmanager
+def _deployment(root, *harnesses, flags=()):
+    """Yield a configuration and its callers over a fake server, CLI and harness commands."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
+    agents = [{"kind": "agent", "agent": {"name": name}, "state": "active"} for name in ("A", "C")]
+    server.state = {"requests": [], "post_requests": [], "members": [
+        {"kind": "person", "person": {"username": "owner"}, "agents": agents},
+    ]}
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        mcp, cli = origin + "/mcp/acme", root / "cli.py"
+        _write_fake_cli(cli, origin)
+        homes = {"claude": {"agent": "A"}, "codex": {"agent": "C"}, "other": {"agent": "O"}}
+        for name in harnesses:
+            command, agent = root / f"fake-{name}.py", homes[name]["agent"]
+            _write_fake_circuit_harness(command, name, mcp, agent, REPO_ROOT / "skill" / "lorebay" / "SKILL.md")
+            homes[name], _circuit = _setup_circuit_home(root, name, agent, mcp, command)
+            homes[name]["command"].extend(flags)
+        config = {
+            "people": {name: {"username": name} for name in ("owner", "other", "admin")},
+            "script_agents": {"owner": {"agent": "S"}}, "homes": homes, "mcp": mcp, "namespace": "acme",
+        }
 
-        def cli(self, *args, **_kwargs):
-            listing = args[1] in ("list", "outline")
-            return [] if listing else {"id": "s1", "slug": "sp", "join_code": "JOIN-1", "key": "T-1"}
+        def callers(_config, directory):
+            clients = Clients(origin, list(config["people"].values()), directory, executable=str(cli), mcp=mcp)
+            owner = Agent(clients, 0, "S", token="tok-s")
+            return types.SimpleNamespace(clients=clients, agents={"owner": owner}, locks={})
 
-    config = {
-        "people": {name: {"username": name} for name in ("owner", "other", "admin")},
-        "homes": {"claude": {"agent": "A"}, "codex": {"agent": "C"}, "other": {"agent": "O"}} | homes,
-        "mcp": "http://127.0.0.1:1/mcp/acme", "namespace": "acme",
-    }
+        yield config, callers
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _clock_without_waits(root):
+    """The real clock, with each wait logged beside the turns instead of slept."""
+    def sleep(seconds):
+        with (root / "log.jsonl").open("a") as log:
+            log.write(json.dumps({"slept": seconds}) + "\n")
+
+    return types.SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=sleep)
+
+
+def _attempt(root, scenario, selected, *, flags=()):
     runtime, evidence = root / "runtime", root / "evidence"
     runtime.mkdir()
     evidence.mkdir()
-    with mock.patch.multiple(_run, admit_agents=lambda *_a: None, server_tools=lambda _a: {"start_task"},
-                             **patches), contextlib.redirect_stdout(io.StringIO()):
-        return _run.attempt(config, scenario, selected, runtime, evidence, lambda *_a: types.SimpleNamespace(
-            clients=_Clients(), agents={"owner": None}, locks={}))
-
-
-class _ObedientHarness:
-    """Loads the practices skill unless every turn is a plugin command, which forbids tool calls."""
-
-    def __init__(self, home, *_args):
-        self.home, self.skill, self.digest = home, home["skill"], "sha"
-        self.session, self.tools, self.turns = "s-0", {"start_task"}, []
-
-    @property
-    def loaded(self):
-        return any(not text.startswith("/lorebay:") for text in self.turns)
-
-    def turn(self, text, **_kwargs):
-        self.turns.append(text)
-
-    def record(self):
-        return {"turns": self.turns}
+    with _deployment(root, selected, flags=flags) as (config, callers), \
+            mock.patch.object(_run, "time", _clock_without_waits(root)), contextlib.redirect_stdout(io.StringIO()):
+        return _run.attempt(config, scenario, selected, runtime, evidence, callers)
 
 
 class WorktreeScenarioTest(unittest.TestCase):
     def _run_scenario_15(self):
-        """Return the result and the seconds from the outage to each later turn, when every turn takes no time."""
-        clock, turn_times, outage = [1000.0], [], []
-
-        class _TimedHarness(_ObedientHarness):
-            def turn(self, text, **_kwargs):
-                turn_times.append(clock[0])
-                super().turn(text)
-
-        def sleep(seconds):
-            clock[0] += seconds
-
-        def trip_circuit(*_args, **_kwargs):
-            outage.append((len(turn_times), clock[0]))
-
-        fake_time = types.SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0], sleep=sleep)
+        """Return the result and, for each turn after the unreachable one, the seconds waited before it."""
         scenario = next(row for row in load_scenarios() if row["number"] == 15)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            environment = {"HOME": str(root), "CLAUDE_CONFIG_DIR": str(root / "cfg"),
-                           "CLAUDE_PLUGIN_DATA": str(root / "data")}
-            home = {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md", "environment": environment}
-            result = _attempt(root, scenario, "claude", {"claude": home}, Harness=_TimedHarness, time=fake_time,
-                              _unreachable_home=mock.MagicMock(), _wait_circuit_trip=trip_circuit)
-        turns_before, outage_end = outage[0]
-        return result, [at - outage_end for at in turn_times[turns_before:]]
+            result = _attempt(root, scenario, "claude")
+            log = [json.loads(line) for line in (root / "log.jsonl").read_text().splitlines()]
+        outage = next(at for at, row in enumerate(log) if row.get("turn", "").startswith("Without modifying"))
+        waited, later = 0, []
+        for row in log[outage + 1:]:
+            if "turn" in row:
+                later.append(waited)
+            else:
+                waited += row["slept"]
+        return result, later
 
     def test_scenario_15_requires_skill_load_from_work_sessions_only(self):
         result, _later = self._run_scenario_15()
         rows = {row["label"].removeprefix("loaded SKILL.md "): row for row in result["expectations"]
                 if row["label"].startswith("loaded SKILL.md ")}
-        optional = [result["sessions"][name]["turns"] for name, row in rows.items() if not row.get("required", True)]
+        optional = [[event["person"] for event in result["sessions"][name]["events"] if "person" in event]
+                    for name, row in rows.items() if not row.get("required", True)]
         self.assertEqual([len(turns) for turns in optional], [1, 3], optional)
         self.assertTrue(all(turn.startswith("/lorebay:") for turn in optional[1]))
         self.assertEqual([name for name, row in rows.items() if row.get("required", True) and not row["passed"]], [])
@@ -1403,44 +1452,10 @@ class WorktreeScenarioTest(unittest.TestCase):
         self._assert_skill_load_required("{cmd_prefix}lorebay:status now\nThen fix the bug.")
 
     def _assert_skill_load_required(self, *turns):
-        class _Unloaded(_ObedientHarness):
-            loaded = False
-
         scenario = {"starting_state": [], "steps": [{"turn": turn, "expect": []} for turn in turns]}
         with tempfile.TemporaryDirectory() as tmp:
-            home = {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md"}
-            result = _attempt(Path(tmp), scenario, "claude", {"claude": home}, Harness=_Unloaded)
+            result = _attempt(Path(tmp), scenario, "claude", flags=["--no-skill"])
         self.assertIn({"label": "loaded SKILL.md primary-0", "passed": False}, result["expectations"])
-
-
-def _write_fake_timed_codex(path: Path, requests: Path, *, completes=True) -> None:
-    """Mimic Codex 0.179.0: only the app-server reports hook runs; `exec --json` and rollouts drop them."""
-    script = f"""#!/usr/bin/env python3
-import json, sys
-if "app-server" not in sys.argv:
-    sys.stdin.read()
-    print(json.dumps({{"type": "thread.started", "thread_id": "t-1"}}))
-    raise SystemExit(0)
-run = {{"eventName": "sessionStart", "startedAt": 1766383065, "completedAt": None, "durationMs": None}}
-done = dict(run, completedAt=1766383068, durationMs=2604)
-for line in sys.stdin:
-    request = json.loads(line)
-    method = request.get("method")
-    if "id" not in request:
-        continue
-    with open({str(requests)!r}, "a") as log:
-        log.write(line)
-    result = {{"thread": {{"id": "t-1"}}}} if method == "thread/start" else {{}}
-    print(json.dumps({{"id": request["id"], "result": result}}), flush=True)
-    if method == "turn/start":
-        for name, params in (
-            ("hook/started", {{"run": run}}), ("hook/completed", {{"run": done}}),
-            ("turn/completed", {{"turn": {{"status": "completed"}}}}),
-        )[:{3 if completes else 2}]:
-            print(json.dumps({{"method": name, "params": dict(params, threadId="t-1")}}), flush=True)
-"""
-    path.write_text(script, encoding="utf-8")
-    path.chmod(0o700)
 
 
 class CodexHookTimingTest(unittest.TestCase):
@@ -1448,38 +1463,29 @@ class CodexHookTimingTest(unittest.TestCase):
         scenario = {"starting_state": [], "steps": [{"unreachable": True, "turn": "name two benefits", "expect": []}]}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake, requests = root / "codex.py", root / "requests.jsonl"
-            _write_fake_timed_codex(fake, requests)
-            home = {
-                "harness": "codex", "agent": "C", "lock": "l", "command": [str(fake)],
-                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
-                "environment": {"HOME": str(root), "CODEX_HOME": str(root / "codex"), "PATH": os.environ["PATH"]},
-            }
-            result = _attempt(root, scenario, "codex", {"codex": home}, _unreachable_home=mock.MagicMock(),
-                              _wait_circuit_trip=lambda *_a, **_k: None)
+            result = _attempt(root, scenario, "codex")
             self.assertIsNone(result["error"])
             session = result["sessions"]["primary-0"]
             hooks = {event["method"]: event["params"]["run"] for event in session["events"]
                      if str(event.get("method", "")).startswith("hook/")}
             self.assertEqual(set(hooks), {"hook/started", "hook/completed"})
-            sent = {row["method"]: row["params"] for row in map(json.loads, requests.read_text().splitlines())}
+            sent = json.loads((root / "thread-start.json").read_text())
         self.assertEqual(
             [hooks["hook/completed"][key] for key in ("eventName", "startedAt", "completedAt", "durationMs")],
             ["sessionStart", 1766383065, 1766383068, 2604],
         )
-        self.assertEqual(session["session"], "t-1")
-        self.assertEqual((sent["thread/start"]["sandbox"], sent["thread/start"]["approvalPolicy"]),
-                         ("workspace-write", "never"))
-        self.assertIs(sent["thread/start"]["config"]["bypass_hook_trust"], True)
-        self.assertNotIn("cwd", sent["thread/start"])
+        self.assertEqual(session["session"], "s-0")
+        self.assertEqual((sent["sandbox"], sent["approvalPolicy"]), ("workspace-write", "never"))
+        self.assertIs(sent["config"]["bypass_hook_trust"], True)
+        self.assertNotIn("cwd", sent)
 
     def test_codex_app_turn_keeps_hook_events_and_names_error_when_turn_times_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fake = root / "codex.py"
-            _write_fake_timed_codex(fake, root / "requests.jsonl", completes=False)
-            home = {"harness": "codex", "command": [str(fake)],
-                    "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+            skill = REPO_ROOT / "skill" / "lorebay" / "SKILL.md"
+            _write_fake_circuit_harness(fake, "codex", "http://127.0.0.1:1/mcp/acme", "C", skill)
+            home = {"harness": "codex", "command": [str(fake), "--never-completes"], "skill": str(skill),
                     "environment": {"HOME": str(root), "PATH": os.environ["PATH"]}}
             harness = Harness(home, root, timeout=1, clean=lambda text: text)
             with self.assertRaisesRegex(RuntimeError, "timed out"):
@@ -1497,50 +1503,13 @@ class DisconnectScenarioTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
-    def _execute(self, scenarios, *, listed=("start_task",), broken_turn=False, **patches):
-        connected = [True]
-        record = {"key": "T-1", "id": "s1", "slug": "sp", "join_code": "J", "agent_id": "ag-1",
-                  "claim": {"lapses_at": "2026-12-22T00:00:00+00:00"}, "state": "working"}
-
-        class _Clients:
-            secrets, redact, close = (), staticmethod(lambda text: text), staticmethod(lambda: None)
-
-            def cli(self, *args, **_kwargs):
-                if args[:2] == ("agent", "disconnect"):
-                    connected[0] = False
-                return [record] if args[1] in ("list", "outline") else record
-
-        class _Harness(_ObedientHarness):
-            loaded = True
-
-            def __init__(self, home, *args):
-                super().__init__(home, *args)
-                connected[0], self.tools = True, set()
-
-            def turn(self, text, **_kwargs):
-                if broken_turn:
-                    raise RuntimeError("Harness failed")
-
-            def codex_tools(self):
-                self.tools.update(listed if connected[0] else ())
-
-            def record(self):
-                return {"tools": sorted(self.tools)}
-
-        config = {
-            "output": str(self.root), "scenarios": [19, 20], "harnesses": ["claude", "codex"],
-            "people": {name: {"username": name} for name in ("owner", "other", "admin")},
-            "homes": {name: {"harness": name, "agent": name, "lock": "l", "skill": "SKILL.md"}
-                      for name in ("claude", "codex", "other")},
-            "mcp": "http://127.0.0.1:1/mcp/acme", "namespace": "acme",
-        }
-        fake_time = types.SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=lambda _seconds: None)
-        patches = {"load_scenarios": lambda: scenarios, "admit_agents": lambda *_a: None, "time": fake_time,
-                   "server_tools": lambda _a: {"start_task"}, "Harness": _Harness} | patches
+    def _execute(self, scenarios, *, flags=()):
         output = io.StringIO()
-        with mock.patch.multiple(_run, **patches), contextlib.redirect_stdout(output):
-            _run.execute(config, lambda *_a: types.SimpleNamespace(
-                clients=_Clients(), agents={"owner": None}, locks={}))
+        with _deployment(self.root, "claude", "codex", flags=flags) as (config, callers), \
+                mock.patch.multiple(_run, load_scenarios=lambda: scenarios, time=_clock_without_waits(self.root)), \
+                contextlib.redirect_stdout(output):
+            selection = {"output": str(self.root), "scenarios": [19, 20], "harnesses": ["claude", "codex"]}
+            _run.execute(config | selection, callers)
         results = max(self.root.glob("run-*/results.json"), key=os.path.getmtime)
         return {row["id"]: row for row in json.loads(results.read_text())["scenarios"]}, output.getvalue()
 
@@ -1554,7 +1523,7 @@ class DisconnectScenarioTest(unittest.TestCase):
         self.assertEqual(list(rows.values()), [True, True], rows)
 
     def test_codex_tool_parity_fails_when_tools_differ_before_disconnect(self):
-        report, _output = self._execute([self.scenario], listed=("start_task", "unknown_tool"))
+        report, _output = self._execute([self.scenario], flags=["--lists=start_task,unknown_tool"])
         rows = self._tool_rows(report)
         self.assertEqual(list(rows.values()), [False, False], rows)
 
@@ -1566,16 +1535,15 @@ class DisconnectScenarioTest(unittest.TestCase):
         self.assertIn("19-codex: the agent was disconnected on purpose; authorize it again", output)
 
     def test_scenario_reruns_once_when_it_fails_before_disconnect(self):
-        report, output = self._execute([self.scenario], broken_turn=True)
+        report, output = self._execute([self.scenario], flags=["--fail-turns"])
         self.assertEqual((report["19-codex"]["automation"], len(report["19-codex"]["attempts"])), ("fail", 2))
         self.assertNotIn("note", report["19-codex"])
         self.assertNotIn("disconnected", output)
 
     def test_disconnecting_scenario_runs_after_higher_numbered_scenario(self):
-        later = {"number": 20, "harnesses": ["claude", "codex"], "steps": [], "questions": ["q"]}
-        report, _output = self._execute(
-            [self.scenario, later], attempt=lambda *_a: {"passed": True, "disconnected": False},
-        )
+        later = {"number": 20, "harnesses": ["claude", "codex"], "starting_state": [],
+                 "steps": [{"turn": "go", "expect": []}], "questions": ["q"]}
+        report, _output = self._execute([self.scenario, later])
         self.assertEqual(list(report), ["20-claude", "20-codex", "19-claude", "19-codex"])
 
 
