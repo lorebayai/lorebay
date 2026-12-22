@@ -785,6 +785,18 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn cancel_tasks(&self, ids: &[Uuid], model: ActiveModel) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .set(model)
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
     }

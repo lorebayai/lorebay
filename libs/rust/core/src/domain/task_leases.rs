@@ -20,7 +20,7 @@ use super::request_arrivals::NewArrival;
 use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
-use super::tasks::{TaskError, TaskTarget, TaskWrite, goal_actor_name};
+use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use super::tenants::lock_live_job_tenant;
 use crate::entity::{space, space_goal, space_person_request as request, space_task as task};
 use crate::operation::object_refs;
@@ -1104,6 +1104,21 @@ async fn lapse_outcome(
     })
 }
 
+pub(super) fn inactive_goal_reason(
+    goal: &space_goal::Model,
+    names: &HashMap<String, String>,
+) -> Option<String> {
+    if goal.state == "active" {
+        return None;
+    }
+    let goal_key = format_key(KeyKind::Goal, goal.number);
+    let dropper = goal
+        .finished_by_person_id
+        .and_then(|id| names.get(&id.to_string()))
+        .map_or("Someone", String::as_str);
+    Some(super::goals::goal_dropped_reason(&goal_key, dropper))
+}
+
 pub(super) async fn inactive_goal_cancel_reason(
     tx: &DatabaseTransaction,
     tenant: &str,
@@ -1112,9 +1127,12 @@ pub(super) async fn inactive_goal_cancel_reason(
     let Some(goal) = goal.filter(|goal| goal.state != "active") else {
         return Ok(None);
     };
-    let goal_key = format_key(KeyKind::Goal, goal.number);
-    let dropper = goal_actor_name(tx, tenant, goal.finished_by_person_id).await?;
-    Ok(Some(super::goals::goal_dropped_reason(&goal_key, &dropper)))
+    let names = if let Some(person_id) = goal.finished_by_person_id {
+        super::people::people_names(tx, tenant, &[person_id.to_string()]).await?
+    } else {
+        HashMap::new()
+    };
+    Ok(inactive_goal_reason(goal, &names))
 }
 
 pub(super) fn suspend_claim(row: &mut task::Model) {

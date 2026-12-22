@@ -3,13 +3,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    ActorChannel, AskedRequest, Caller, CreatedTask, GoalChanges, GoalDrop, GoalError,
-    GoalGateChanges, GoalWrite, LibraryState, NewGoalGate, NewSpace, NewTask, PageOptions,
-    PersonDetails, SpaceRole, TASK_CANCELED, Task, TaskEnding, TaskError, TaskFailureInput,
-    TaskFinishInput, TaskGroup, TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskState, TaskTimers, answer_request, ask_question, change_goal,
-    change_goal_gates, change_lapsed_claims, change_person, claim_task, create_space, create_task,
-    deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
+    ActorChannel, AgentDepartureKey, AskedRequest, Caller, CreatedTask, GoalChanges, GoalDrop,
+    GoalError, GoalGateChanges, GoalWrite, LibraryState, NewGoalGate, NewSpace, NewTask,
+    PageOptions, PersonDetails, SpaceRole, TASK_CANCELED, Task, TaskEnding, TaskError,
+    TaskFailureInput, TaskFinishInput, TaskGroup, TaskGroupQuery, TaskGroups, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskState, TaskTimers, answer_request, ask_question,
+    change_goal, change_goal_gates, change_lapsed_claims, change_person, claim_task, create_space,
+    create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
     list_namespace_tasks, list_task_groups, plan_task, read_task, remove_agent,
 };
 use serde_json::{Value, json};
@@ -801,51 +801,84 @@ async fn change_goal_locks_open_tasks_before_queuing_notices() {
     .await;
 }
 
+async fn claimed_goal_leaf(f: &Fixture, goal: &str) -> CreatedTask {
+    let root = start(&f.state, &f.agent, SPACE, "Planner root", Some(goal)).await;
+    let leaf = try_plan(
+        &f.state,
+        (&f.agent, SPACE),
+        root.task_id.expose(),
+        "Planned leaf",
+        None,
+    )
+    .await
+    .unwrap();
+    fail_task(&f.state, &f.agent, &root).await;
+    f.state
+        .run_write(async |w| claim_task(w, &f.agent, target(&leaf)).await)
+        .await
+        .unwrap();
+    leaf
+}
+
 #[tokio::test]
 async fn departed_agent_task_under_a_dropped_goal_is_canceled() {
     databases(async |f| {
         f.space().await;
-        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
-        let root = start(&f.state, &f.agent, SPACE, "Planner root", Some("G-1")).await;
-        let leaf = try_plan(
-            &f.state,
-            (&f.agent, SPACE),
-            root.task_id.expose(),
-            "Planned leaf",
-            None,
-        )
-        .await
-        .unwrap();
-        fail_task(&f.state, &f.agent, &root).await;
-        f.state
-            .run_write(async |w| claim_task(w, &f.agent, target(&leaf)).await)
-            .await
-            .unwrap();
+        let goal_one = set(f, &f.person, SPACE, input()).await.unwrap();
+        let pat = member(f, "pat", SpaceRole::Contributor).await;
+        let goal_two = set(f, &pat, SPACE, input()).await.unwrap();
+        let leaf_one = claimed_goal_leaf(f, "G-1").await;
+        let leaf_two = claimed_goal_leaf(f, "G-2").await;
         drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Stopped", true))
             .await
             .unwrap();
-        let preview = remove_agent(&f.state, &f.person, SPACE, f.agent.agent().unwrap(), false)
+        drop_g(&f.state, &pat, (SPACE, "G-2"), ("Stopped", true))
             .await
             .unwrap();
-        assert_eq!(
-            (
-                preview.effects.working_tasks,
-                preview.effects.planned_assignments
-            ),
-            (1, 0)
-        );
-        assert_eq!(preview.effects.canceled_task_keys[0].key, leaf.key);
-        let removed = remove_agent(&f.state, &f.person, SPACE, f.agent.agent().unwrap(), true)
-            .await
-            .unwrap();
-        assert_eq!(removed.effects.canceled_task_keys[0].key, leaf.key);
-        assert!(removed.effects.returned_task_keys.is_empty());
+        assert_departed_dropped_goals(
+            f,
+            (&leaf_one, "G-1", &goal_one.owner.name),
+            (&leaf_two, "G-2", &goal_two.owner.name),
+        )
+        .await;
+    })
+    .await;
+}
+
+async fn assert_departed_dropped_goals(
+    f: &Fixture,
+    one: (&CreatedTask, &str, &str),
+    two: (&CreatedTask, &str, &str),
+) {
+    let expected_keys = BTreeSet::from([one.0.key.clone(), two.0.key.clone()]);
+    let canceled = |keys: &[AgentDepartureKey]| {
+        keys.iter()
+            .map(|entry| entry.key.clone())
+            .collect::<BTreeSet<_>>()
+    };
+    let preview = remove_agent(&f.state, &f.person, SPACE, f.agent.agent().unwrap(), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            preview.effects.working_tasks,
+            preview.effects.planned_assignments
+        ),
+        (2, 0)
+    );
+    assert_eq!(canceled(&preview.effects.canceled_task_keys), expected_keys);
+    let removed = remove_agent(&f.state, &f.person, SPACE, f.agent.agent().unwrap(), true)
+        .await
+        .unwrap();
+    assert_eq!(canceled(&removed.effects.canceled_task_keys), expected_keys);
+    assert!(removed.effects.returned_task_keys.is_empty());
+    for (leaf, goal, owner) in [one, two] {
         let task = read_t(&f.state, &f.person, SPACE, &leaf.key).await;
         assert_eq!(
             (task.state, task.state_reason.as_deref()),
             (
                 TaskState::Canceled,
-                Some(format!("not needed: G-1 was dropped by {}", goal.owner.name).as_str())
+                Some(format!("not needed: {goal} was dropped by {owner}").as_str())
             )
         );
         assert!(
@@ -853,15 +886,14 @@ async fn departed_agent_task_under_a_dropped_goal_is_canceled() {
                 .await
                 .contains(&leaf.key)
         );
-        let other = f.agent_named(&f.person, "Replacement").await;
-        assert!(
-            f.state
-                .run_write(async |w| claim_task(w, &other, target(&leaf)).await)
-                .await
-                .is_err()
-        );
-    })
-    .await;
+    }
+    let other = f.agent_named(&f.person, "Replacement").await;
+    assert!(
+        f.state
+            .run_write(async |w| claim_task(w, &other, target(one.0)).await)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

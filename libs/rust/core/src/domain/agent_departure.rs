@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
@@ -1661,11 +1661,24 @@ async fn goal_cancel_reasons(
     let Some(tenant) = tasks.first().map(|task| task.tenant_id.to_string()) else {
         return Ok(reasons);
     };
-    for goal in goals {
-        if let Some(reason) =
-            super::task_leases::inactive_goal_cancel_reason(transaction, &tenant, Some(goal))
-                .await?
-        {
+    let inactive: Vec<_> = goals.iter().filter(|goal| goal.state != "active").collect();
+    if inactive.is_empty() {
+        return Ok(reasons);
+    }
+    let dropper_ids: Vec<String> = inactive
+        .iter()
+        .filter_map(|goal| goal.finished_by_person_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|id| id.to_string())
+        .collect();
+    let names = if dropper_ids.is_empty() {
+        HashMap::new()
+    } else {
+        super::people::people_names(transaction, &tenant, &dropper_ids).await?
+    };
+    for goal in inactive {
+        if let Some(reason) = super::task_leases::inactive_goal_reason(goal, &names) {
             reasons.insert(goal.id, reason);
         }
     }

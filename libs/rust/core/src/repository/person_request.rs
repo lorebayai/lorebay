@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use lorebay_database::cursor_timestamp;
@@ -225,8 +226,21 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         version: i64,
         include_host_kinds: bool,
     ) -> Result<Vec<Model>, DbErr> {
+        self.pending_tasks(from_ref(&task), version, include_host_kinds)
+            .await
+    }
+
+    pub async fn pending_tasks(
+        &self,
+        tasks: &[Uuid],
+        version: i64,
+        include_host_kinds: bool,
+    ) -> Result<Vec<Model>, DbErr> {
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut query = Entity::find()
-            .filter(Column::FromTaskId.eq(task))
+            .filter(Column::FromTaskId.is_in(tasks.iter().copied()))
             .filter(Column::Kind.is_in(["question", "approval"]))
             .filter(Column::Status.eq("pending"))
             .filter(Column::TargetVersion.lt(version))
