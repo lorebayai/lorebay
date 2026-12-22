@@ -2,6 +2,7 @@
 
 import { BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
 import {
+  Fragment,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import { ComparedDiff, DiffMark, InlineDiff } from "./diff-body";
 import styles from "./diff-view.module.css";
 
 type Revision = { before: string; after: string };
+type FieldRevision = Revision & { label: string; ltr?: boolean };
 
 export interface DiffChange {
   /** One adjacent revision pair. Supply the labels exactly as displayed. */
@@ -26,6 +28,8 @@ export interface DiffChange {
   byline: ReactNode;
   body?: Revision;
   summary?: Revision;
+  /** Other changed values, each drawn as a labeled row above the summary. */
+  fields?: readonly FieldRevision[];
 }
 
 export interface DiffViewProps {
@@ -56,44 +60,47 @@ function changeCount(rows: readonly DiffRow[]) {
     .join(" · ");
 }
 
-function Summary({
-  revision,
+function FieldValue({ before, after, ltr }: FieldRevision) {
+  const samePrefix =
+    before.length > 0 &&
+    after.startsWith(before) &&
+    /^\s/u.test(after.slice(before.length));
+  const addition = samePrefix ? after.slice(before.length) : after;
+  const value = (text: string) => <bdi dir={ltr ? "ltr" : "auto"}>{text}</bdi>;
+  if (!before) return <DiffMark kind="addition">{value(after)}</DiffMark>;
+  if (!after) return <DiffMark kind="removal">{value(before)}</DiffMark>;
+  return (
+    <>
+      {value(before)}{" "}
+      <span className={styles.arrow} aria-hidden="true">
+        →
+      </span>
+      <VisuallyHidden> becomes </VisuallyHidden>{" "}
+      {samePrefix && <>{value(before)} </>}
+      {addition && (
+        <DiffMark kind="addition">{value(addition.trimStart())}</DiffMark>
+      )}
+    </>
+  );
+}
+
+function Fields({
+  fields,
   showBodyState,
 }: {
-  revision: Revision;
+  fields: readonly FieldRevision[];
   showBodyState: boolean;
 }) {
-  const samePrefix =
-    revision.before.length > 0 &&
-    revision.after.startsWith(revision.before) &&
-    /^\s/u.test(revision.after.slice(revision.before.length));
-  const addition = samePrefix
-    ? revision.after.slice(revision.before.length)
-    : revision.after;
   return (
     <dl className={styles.fields}>
-      <dt>Summary</dt>
-      <dd>
-        {revision.before ? (
-          revision.after ? (
-            <>
-              {revision.before}{" "}
-              <span className={styles.arrow} aria-hidden="true">
-                →
-              </span>
-              <VisuallyHidden> becomes </VisuallyHidden>{" "}
-              {samePrefix && `${revision.before} `}
-              {addition && (
-                <DiffMark kind="addition">{addition.trimStart()}</DiffMark>
-              )}
-            </>
-          ) : (
-            <DiffMark kind="removal">{revision.before}</DiffMark>
-          )
-        ) : (
-          <DiffMark kind="addition">{revision.after}</DiffMark>
-        )}
-      </dd>
+      {fields.map((field) => (
+        <Fragment key={field.label}>
+          <dt>{field.label}</dt>
+          <dd>
+            <FieldValue {...field} />
+          </dd>
+        </Fragment>
+      ))}
       {showBodyState && (
         <>
           <dt>Body</dt>
@@ -139,9 +146,12 @@ export function DiffView({
   );
   const canStepEarlier = index > 0;
   const canStepLater = index + 1 < changes.length;
-  const summaryChanged = Boolean(summary && summary.before !== summary.after);
+  const fields = [
+    ...(change.fields ?? []),
+    ...(summary ? [{ label: "Summary", ...summary }] : []),
+  ].filter((field) => field.before !== field.after);
   const count =
-    [summaryChanged ? "Summary changed" : "", changeCount(rows)]
+    [...fields.map(({ label }) => `${label} changed`), changeCount(rows)]
       .filter(Boolean)
       .join(" · ") || "No changes";
   const Heading = headings[headingLevel - 1] ?? "h1";
@@ -233,9 +243,9 @@ export function DiffView({
           </p>
         )}
       </header>
-      {summary && summaryChanged && (
-        <Summary
-          revision={summary}
+      {fields.length > 0 && (
+        <Fields
+          fields={fields}
           showBodyState={rows.every((row) => row.kind === "unchanged")}
         />
       )}
