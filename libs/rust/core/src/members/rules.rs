@@ -1107,7 +1107,7 @@ pub(super) async fn save_person_member(
     existing: Option<member::Model>,
     (tenant, space, person): (Uuid, Uuid, Uuid),
     roles: PersonMemberRoles,
-) -> Result<(), SpaceMemberError> {
+) -> Result<(), DbErr> {
     let now = write.clock_time().fixed_offset();
     let repository = MemberRepository::builder()
         .connection(write.transaction())
@@ -1206,6 +1206,13 @@ fn member_group(
     agents: &[member::Model],
     filters: &SpaceMemberFilters,
 ) -> Result<SpaceMemberGroup, DbErr> {
+    let role = parse_role(&record.own_role)?;
+    let cap = record
+        .space_role_cap
+        .as_deref()
+        .map(parse_role)
+        .transpose()?;
+    let sponsor_role = role.capped(cap);
     let person_matches = filters.kind.is_none()
         && filters.q.as_ref().is_none_or(|q| {
             let name = person_name_search_key(&record.name);
@@ -1213,11 +1220,10 @@ fn member_group(
                 .split_whitespace()
                 .all(|word| name.contains(word))
         });
-    let nested = agents
+    let mut nested = agents
         .iter()
         .filter(|agent| agent.account_id == record.id)
         .filter(|_| filters.kind != Some(SpaceMemberKind::Person))
-        .filter(|agent| filters.role.is_none_or(|role| agent.role == role.as_str()))
         .filter(|agent| {
             person_matches
                 || filters.q.as_ref().is_none_or(|q| {
@@ -1232,8 +1238,9 @@ fn member_group(
                         .all(|word| name.contains(word))
                 })
         })
-        .map(member_agent)
+        .map(|agent| member_agent(agent, sponsor_role))
         .collect::<Result<Vec<_>, _>>()?;
+    nested.retain(|agent| filters.role.is_none_or(|role| agent.role == role));
     let joined_at = record.created_at.timestamp_millis();
     Ok(SpaceMemberGroup {
         kind: "person",
@@ -1242,7 +1249,7 @@ fn member_group(
             username: record.username,
             name: record.name,
         },
-        role: parse_role(&record.own_role)?,
+        role,
         space_role_cap: SpaceRoleCap::from_stored(
             record.space_role_cap.as_deref(),
             record.space_role_cap_set_by.as_deref(),
@@ -1261,7 +1268,10 @@ fn member_group(
     })
 }
 
-fn member_agent(record: &member::Model) -> Result<SpaceMemberAgent, DbErr> {
+fn member_agent(
+    record: &member::Model,
+    sponsor_role: SpaceRole,
+) -> Result<SpaceMemberAgent, DbErr> {
     let joined_at = record.admitted_at.map(|at| at.timestamp_millis());
     let former = if record.state == "removed" {
         joined_at
@@ -1282,8 +1292,7 @@ fn member_agent(record: &member::Model) -> Result<SpaceMemberAgent, DbErr> {
                 .to_string(),
             name: record.agent_name.clone().unwrap_or_default(),
         },
-        role: SpaceRole::try_from(record.role.as_str())
-            .map_err(|error| DbErr::Type(error.to_string()))?,
+        role: parse_role(&record.role)?.capped(Some(sponsor_role.for_agent())),
         state: match record.state.as_str() {
             "active" => Some(SpaceMemberAgentState::Active),
             "pending" => Some(SpaceMemberAgentState::Pending),

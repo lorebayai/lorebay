@@ -2643,7 +2643,7 @@ impl<'a> Write<'a> {
         }
         let row = target_space_row(self.transaction, caller, target).await?;
         self.planned_space = Some(row.as_ref().map(|space| space.id));
-        visible_target_space(self.transaction, caller, row.as_ref()).await
+        visible_target_space(self.transaction, caller, target, row.as_ref()).await
     }
 
     pub(crate) fn current_operation(&self) -> Option<WriteOperation> {

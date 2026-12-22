@@ -20,6 +20,7 @@ use crate::{
 pub struct ConsumedDeparture {
     pub code: &'static str,
     pub sentence: String,
+    pub space_id: String,
 }
 
 impl ConsumedDeparture {
@@ -98,6 +99,7 @@ pub(crate) async fn take_departure(
             "space.sponsor_removed"
         },
         sentence: departure_sentence(&row),
+        space_id: row.space_id.to_string(),
     }))
 }
 
@@ -208,7 +210,7 @@ pub(crate) fn removed_member_error(
 ) -> SpaceAccessError {
     if matches!(
         member.removed_cause.as_deref(),
-        Some("sponsor_left" | "sponsor_removed")
+        Some("lead_removed" | "sponsor_left" | "sponsor_removed")
     ) {
         let action = if member.removed_cause.as_deref() == Some("sponsor_left") {
             "left"

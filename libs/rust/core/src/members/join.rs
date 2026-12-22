@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
+use sea_orm::{DatabaseTransaction, DbErr};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::rules::{person_member, save_person_member};
 use super::{PersonMemberRoles, SpaceMember, SpaceMemberError, parse_role};
 use crate::domain::{check_active_person, stored_joining_role, stored_visibility, tenant_space};
-use crate::entity::{member, space};
+use crate::entity::{member, space, space_person};
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::{
@@ -43,6 +44,19 @@ pub(crate) fn may_join_open(
         stored_visibility(space.visibility.as_deref())? == Some(SpaceVisibility::Open)
             && !membership.is_some_and(|row| row.removed_cause.as_deref() == Some("lead_removed")),
     )
+}
+
+pub(crate) async fn sponsor_may_join_open(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space: &space::Model,
+    membership: Option<&member::Model>,
+) -> Result<bool, SpaceAccessError> {
+    if caller.tenant_kind != TenantKind::Org || !may_join_open(space, membership)? {
+        return Ok(false);
+    }
+    check_active_person(OperationHandle::Read(transaction), caller).await?;
+    Ok(true)
 }
 
 pub(crate) async fn person_join_target(
@@ -140,8 +154,7 @@ async fn join_prepared_in(
             row.through_reach,
         ));
     }
-    let roles = PersonMemberRoles::of(&person, stored_joining_role(&space.joining_role)?)?;
-    save_person_member(write, existing, (space.tenant_id, id, person.id), roles).await?;
+    let roles = save_joining_person(write, &space, &person, existing).await?;
     write.record_kind_metadata(
         WriteOperation::JoinSpace,
         MEMBER_JOINED,
@@ -152,6 +165,23 @@ async fn join_prepared_in(
         ),
     );
     Ok(person_member(person, roles.own(), false))
+}
+
+pub(crate) async fn save_joining_person(
+    write: &Write<'_>,
+    space: &space::Model,
+    person: &space_person::Model,
+    existing: Option<member::Model>,
+) -> Result<PersonMemberRoles, DbErr> {
+    let roles = PersonMemberRoles::of(person, stored_joining_role(&space.joining_role)?)?;
+    save_person_member(
+        write,
+        existing,
+        (space.tenant_id, space.id, person.id),
+        roles,
+    )
+    .await?;
+    Ok(roles)
 }
 
 fn check_join_id(observed: Uuid, pinned: Uuid) -> Result<(), SpaceAccessError> {

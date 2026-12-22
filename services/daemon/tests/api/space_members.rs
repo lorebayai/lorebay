@@ -1481,7 +1481,12 @@ fn assert_grouped_roster(expected: &[Value], identities: Vec<Vec<(String, &str)>
         for (nested, (id, name)) in row["agents"].as_array().unwrap().iter().zip(agents) {
             assert_eq!(nested["agent"], json!({"id":id,"name":name}));
             assert_eq!(nested["kind"], "agent");
-            assert_eq!(nested["role"], "contributor");
+            let role = if username == "dave" {
+                "viewer"
+            } else {
+                "contributor"
+            };
+            assert_eq!(nested["role"], role);
             assert_eq!(nested["state"], "active");
             assert!(nested["joined_at"].is_string());
             assert!(nested.get("former").is_none());
@@ -1499,10 +1504,8 @@ async fn assert_list_members_filters(server: &Server, owner: &Value, expected: &
     }
     for (query, usernames) in [
         (vec![("role", "viewer")], vec!["dave"]),
-        (
-            vec![("role", "contributor")],
-            vec!["bob", "alice", "carol", "dave"],
-        ),
+        (vec![("role", "contributor")], vec!["bob", "alice", "carol"]),
+        (vec![("kind", "agent"), ("role", "viewer")], vec!["dave"]),
         (
             vec![("kind", "person"), ("q", " ZOE owner ")],
             vec!["alice"],
@@ -1526,8 +1529,11 @@ async fn assert_list_members_filters(server: &Server, owner: &Value, expected: &
             .map(|row| row["person"]["username"].as_str().unwrap())
             .collect();
         assert_eq!(names, usernames);
-        if query.contains(&("kind", "person")) || query.contains(&("role", "viewer")) {
+        if query.contains(&("kind", "person")) {
             assert_eq!(page["items"][0]["agents"], json!([]));
+        }
+        if query.contains(&("role", "viewer")) {
+            assert_eq!(page["items"][0]["agents"], expected[3]["agents"]);
         }
         if query.contains(&("q", "second AGENT")) {
             assert_eq!(page["items"][0]["agents"].as_array().unwrap().len(), 1);

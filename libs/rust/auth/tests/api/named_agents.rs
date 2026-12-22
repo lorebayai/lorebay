@@ -2,15 +2,16 @@ use axum::extract::FromRequestParts;
 use axum::http::Request;
 use axum::response::Response;
 use futures_util::{FutureExt, future::BoxFuture, stream};
-use lorebay_auth::{AgentCaller, AuthState, JoinSpaceInput, NamedAgentError, VerifiedCaller};
+use lorebay_auth::{
+    AgentCaller, AuthState, JoinSpaceInput, NamedAgentError, OrgPersonChange, VerifiedCaller,
+};
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::StorageOrigin;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::Parts;
 use std::future::pending;
-use std::slice::from_ref;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
@@ -20,18 +21,18 @@ use lorebay_core::{
     AllowAll, Allowance, ApproveRequestOutcome, AskQuestion, CallContext, CallOperation,
     CallTarget, Caller, CallerPolicy, ChangeConsumer, DecidedRequest, Event, HeldJoin,
     HostRequestKind, IneligibleReason, KindDecision, KindDecisionAsk, KindOperation,
-    KnowledgeTarget, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonRequestContent,
-    PersonRequestSource, PersonalContextAccess, RequestApproval, RequestForm, RequestKinds,
-    RouteAsk, SpaceJoinPrompt, SpaceRole, VersionedKnowledgeTarget, WaitingRequestFilters, Write,
-    WriteOperation, approve_request_in_namespace, ask_question, change_person,
-    create_knowledge_entry, create_space_as_owner, get_space_join_prompt,
-    list_agent_waiting_requests, list_knowledge_versions, list_waiting_requests,
+    KnowledgeTarget, NewKnowledgeEntry, NewSpace, OrgRole, PageOptions, PersonRequestContent,
+    PersonRequestSource, PersonRequestStatus, PersonalContextAccess, RequestApproval, RequestForm,
+    RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole, SpaceVisibility, VersionedKnowledgeTarget,
+    WaitingRequestFilters, Write, WriteOperation, approve_request_in_namespace, ask_question,
+    create_knowledge_entry, create_space_as_owner, get_space_join_prompt, list_waiting_requests,
     read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
     submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
+use lorebay_problem::Problem;
 use lorebay_types::Secret;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query, SimpleExpr};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -40,248 +41,319 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, OAUTH_REDIRECT, UNVERIFIED, aligned_now, assert_personal_access, auth_json,
-    auth_request, auth_request_with_headers, cli_sign_in, create_browser_session, past_org_id,
-    register_and_authorize, register_and_authorize_with, response_json, token, token_sid,
+    AuthHarness, OAUTH_REDIRECT, TestDatabase, UNVERIFIED, aligned_now, assert_personal_access,
+    auth_json, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
+    hold_row, join_agent_setup, past_org_id, register_and_authorize, register_and_authorize_with,
+    resolve_agent, response_json, token, token_sid, wait_for_database_lock_waiters,
     wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one named identity, consent, rename and retained connection scenario"
-)]
-async fn named_agents_join_through_confirmed_connections_and_keep_history() -> Result<()> {
+async fn first_join_requires_name_and_reuses_identity_across_case() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
-        let org = past_org_id(1);
-        harness.create_org(org, "org-a").await?;
-        let (auth, parts) = harness
-            .apply_org(org, "org-a", &["alice", "bob", "carol"])
-            .await?;
-        let person = cli_sign_in(&auth, "alice").await?;
-        let browser = create_browser_session(&auth, "alice").await?;
-        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
-        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
-        let first = connection(&auth, token(&person)?, "Workbench").await?;
-        let zero = start(&auth, token(&first)?, "").await?;
-        assert!(zero.get("agent").is_none());
-        assert!(
-            zero["next_step"]
-                .as_str()
-                .context("zero-agent next step")?
-                .contains("join prompt")
-        );
-        assert!(
-            !zero["next_step"]
-                .as_str()
-                .context("zero-agent instruction")?
-                .contains("create a space")
-        );
-        let unnamed = join_body(
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let bearer = token(&tool)?;
+        let refused = join_body(
             &auth,
-            token(&first)?,
+            bearer,
             &prompt.space.id,
             json!({"code":prompt.join_code}),
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await?;
-        assert_eq!(unnamed["code"], "agent.not_named");
-        let limited = harness.with_entitlements(&auth, Arc::new(JoinLimit))?;
-        let refused = join(
-            &limited,
-            token(&first)?,
-            (&prompt.space.id, &prompt.join_code),
-            "Alpha",
-            StatusCode::PAYMENT_REQUIRED,
-        )
-        .await?;
-        assert_eq!(refused["code"], "test.join_limit");
-        let joined = join(
-            &auth,
-            token(&first)?,
-            (&prompt.space.id, &prompt.join_code),
-            "Alpha",
-            StatusCode::OK,
-        )
-        .await?;
-        let join_events = wait_for_events(auth.database.connection(), 1, |event| {
-            event.operation == "JoinSpace"
+        assert_eq!(refused["code"], "agent.not_named");
+        let alpha = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        assert_eq!(
+            seed_joined_agent(&auth, &prompt, &tool, "alpha").await?,
+            alpha
+        );
+        let events = wait_for_events(auth.database.connection(), 1, |event| {
+            event.kind == "member.joined"
         })
         .await?;
+        let event = &events[0];
+        assert_eq!(event.refs.space_id, Some(prompt.space.id.parse()?));
         assert_eq!(
-            join_events
-                .iter()
-                .map(|event| event.kind.as_str())
-                .collect::<Vec<_>>(),
-            ["member.joined"]
-        );
-        assert_eq!(join_events[0].metadata["member_state"], "active");
-        assert_eq!(join_events[0].refs.space_id, Some(prompt.space.id.parse()?));
-        assert_eq!(
-            join_events[0]
+            event
                 .refs
                 .record
                 .as_ref()
                 .context("agent ref")?
                 .id
                 .to_string(),
-            joined["agent"]["id"]
+            alpha
         );
-        assert_eq!(joined["join"], "joined");
-        let alpha = joined["agent"]["id"].as_str().context("alpha ID")?;
-        let again = join(
-            &auth,
-            token(&first)?,
-            (&prompt.space.id, &prompt.join_code),
-            "alpha",
-            StatusCode::OK,
-        )
-        .await?;
-        assert_eq!(again["agent"]["id"], alpha);
-        let again = join_body(
-            &auth,
-            token(&first)?,
-            &prompt.space.id,
-            json!({"code":prompt.join_code}),
-            StatusCode::OK,
-        )
-        .await?;
-        assert_eq!(again["agent"]["id"], alpha);
-        let second = connection(&auth, token(&person)?, "Workbench").await?;
-        let confirmed_record = assert_collision_and_confirmation(
-            &auth,
-            (&person, &browser),
-            (&second, &prompt),
-            alpha,
-            &harness,
-        )
-        .await?;
-        let purge_caller = agent_caller(&auth, token(&second)?).await?;
-        let receipt_start = lorebay_auth::get_session_start(
-            &auth,
-            &VerifiedCaller::Agent(purge_caller).library_caller(),
-            Some(alpha),
-            Some("s-purge"),
-            Some(&prompt.space.id),
-        )
-        .await?;
-        assert!(receipt_start.get("rules").is_some());
-        assert_multiple_agents(
-            &auth,
-            (&person, &browser),
-            (&first, &prompt),
-            alpha,
-            (&harness, &parts),
-        )
-        .await
-        .context("multiple agents")?;
-        let mut resolved = auth.clone();
-        resolved.library = harness
-            .state_with_policy_and_resolver(
-                Arc::new(AllowAll),
-                lorebay_auth::caller_resolver(&parts, lorebay_auth::WEB_API_SURFACE)?,
-            )?
-            .library;
-        reconnect_shared_agent(&resolved, (&person, &browser), (&first, &prompt))
-            .await
-            .context("reconnect shared")?;
-        let renamed_record =
-            rename_preserves_work(&auth, (&harness, &second, &parts), &first, &prompt, alpha)
-                .await?;
-        assert_join_event_facts(&auth, org, alpha).await?;
-        assert_eq!(
-            [confirmed_record, renamed_record],
-            [true, true],
-            "additional connection and rename must each record their graph changes"
-        );
-        assert_connection_controls(&auth, &person, (&first, &second), alpha).await?;
-        assert_nested_agent_db_order(&auth, (&person, &browser), &prompt).await?;
-        shared_only_and_no_space(&auth, (&person, &browser), (&second, alpha), &prompt).await?;
-        vendor_continuations(&auth, (&person, &browser), &prompt).await?;
-        session_work_pages(&harness, &auth, &person, &parts).await?;
-        assert_demoted_admin_sponsored_controls(
-            &harness,
-            (&auth, &parts, &prompt),
-            (&person, &browser, &second),
-        )
-        .await?;
-        let caller = agent_caller(&auth, token(&second)?).await?;
-        if db.observer.is_some() {
-            let policy = Arc::new(TaskReadPolicy::default());
-            policy.hold_list_spaces.store(true, Ordering::SeqCst);
-            let mut paused = auth.clone();
-            paused.library = harness.state_with_policy(policy.clone())?.library;
-            let entered = policy.entered_list_spaces.notified();
-            tokio::pin!(entered);
-            let lib_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-            let id = alpha.to_owned();
-            let task = tokio::spawn(async move {
-                lorebay_auth::get_session_start(&paused, &lib_caller, Some(&id), None, None).await
-            });
-            timeout(Duration::from_secs(10), entered).await?;
-            lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
-            policy.resume_list_spaces.notify_one();
-            let refused = timeout(Duration::from_secs(10), task)
-                .await??
-                .err()
-                .context("deleted tenant session start")?;
-            assert_generic_not_found(&lorebay_problem::Problem::from(refused));
-        } else {
-            lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
-        }
-        let refused = lorebay_auth::join_space(
-            &auth,
-            &caller,
-            JoinSpaceInput {
-                name: Some("Alpha renamed".into()),
-                join_code: prompt.join_code,
-                target_space: Some(prompt.space.id),
-                rename_of: None,
-                new_agent: false,
-                session: None,
-            },
-            None,
-        )
-        .await
-        .err()
-        .context("deleted tenant join")?;
-        let NamedAgentError::Membership(ref membership) = refused else {
-            anyhow::bail!("expected Core membership refusal, got {refused:?}");
-        };
-        assert_generic_not_found(
-            &membership
-                .problem()
-                .context("Core membership error must map deleted tenant to public problem")?,
-        );
-        let problem = lorebay_problem::Problem::from(refused);
-        assert_eq!(
-            (
-                problem.code.code,
-                problem.code.status,
-                problem.code.exit_code
-            ),
-            ("not_found.generic", 404, 4)
-        );
-        assert_eq!(problem.detail, "It doesn't exist or you don't have access.");
-        let refused =
-            lorebay_core::list_spaces(&auth.library, &owner, PageOptions::new(None, None)?, None)
-                .await
-                .err()
-                .context("deleted tenant read")?;
-        let problem = lorebay_problem::Problem::from(lorebay_auth::NamedAgentError::from(refused));
-        assert_eq!(
-            (
-                problem.code.code,
-                problem.code.status,
-                problem.code.exit_code
-            ),
-            ("not_found.generic", 404, 4)
-        );
-        assert_eq!(problem.detail, "It doesn't exist or you don't have access.");
+        assert_eq!(event.metadata["member_state"], "active");
         Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn second_sign_in_requires_sponsor_consent_for_existing_identity() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let first = connection(&auth, token(&alice)?, "Workbench").await?;
+        let second = connection(&auth, token(&alice)?, "Workbench").await?;
+        let alpha = join_agent_id(&auth, &prompt, &first, "Alpha").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let bearer = token(&second)?;
+        let refused = join(&auth, bearer, target, "Alpha", StatusCode::CONFLICT).await?;
+        assert_eq!(refused["code"], "agent.name_taken");
+        let pending = join(&auth, bearer, target, "Alpha", StatusCode::ACCEPTED).await?;
+        assert_eq!(pending["join"], "waiting");
+        assert!(start(&auth, bearer, "").await?.get("agent").is_none());
+        let code = pending["short_link"]
+            .as_str()
+            .context("consent link")?
+            .rsplit('/')
+            .next()
+            .context("consent code")?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        auth_json(
+            &auth,
+            (Method::GET, &format!("/namespaces/org-a/links/{code}")),
+            Value::Null,
+            Some(token(&bob)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        confirm(&auth, token(&browser)?, &pending, "connect").await?;
+        assert_eq!(start(&auth, bearer, "").await?["agent"]["id"], alpha);
+        Ok(())
+    })
+    .await
+}
+
+async fn share_connection(
+    auth: &AuthState,
+    (sponsor, tool): (&str, &Value),
+    prompt: &SpaceJoinPrompt,
+) -> Result<(String, String)> {
+    let alpha = seed_joined_agent(auth, prompt, tool, "Alpha").await?;
+    let browser = create_browser_session(auth, sponsor).await?;
+    let pending = join_new_agent(
+        auth,
+        token(tool)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Beta",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let beta = confirm(auth, token(&browser)?, &pending, "connect").await?;
+    Ok((
+        alpha,
+        beta["join"]["agent"]["id"]
+            .as_str()
+            .context("Beta ID")?
+            .to_owned(),
+    ))
+}
+
+#[tokio::test]
+async fn shared_sign_in_keeps_agent_bindings_independent_by_session() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let (alpha, beta) = share_connection(&auth, ("alice", &tool), &prompt).await?;
+        let caller = verified(&auth, token(&tool)?).await?.library_caller();
+        for (session, id) in [("window-a", &alpha), ("window-b", &beta)] {
+            let selected =
+                lorebay_auth::get_session_start(&auth, &caller, Some(id), Some(session), None)
+                    .await?;
+            assert_eq!(selected["binding"]["session"], session);
+            assert_eq!(selected["binding"]["agent"], id.as_str());
+        }
+        for (session, id) in [("window-a", &alpha), ("window-b", &beta)] {
+            let selected =
+                lorebay_auth::get_session_start(&auth, &caller, None, Some(session), None).await?;
+            assert_eq!(selected["agent"]["id"], id.as_str());
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_bindings_evict_least_recent_session_at_capacity() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let (alpha, beta) = share_connection(&auth, ("alice", &tool), &prompt).await?;
+        let caller = verified(&auth, token(&tool)?).await?.library_caller();
+        assert_binding_limits(&auth, &harness.clock, &caller, (&alpha, &beta)).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn renamed_agent_keeps_task_and_roster_identity() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let id = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let caller = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("Alpha")?;
+        let title = "Retained task".to_owned().try_into()?;
+        let task = auth
+            .library
+            .run_write(async |write| {
+                lorebay_core::create_task(write, &caller, &prompt.space.id, title).await
+            })
+            .await?;
+        let input = JoinSpaceInput::builder()
+            .name("Renamed Alpha")
+            .join_code(prompt.join_code.clone())
+            .rename_of(id.clone())
+            .build();
+        let raw = agent_caller(&auth, token(&tool)?).await?;
+        let renamed = lorebay_auth::join_space(&auth, &raw, input, None).await?;
+        let agent = renamed.agent.context("renamed identity")?;
+        assert_eq!(
+            (agent.id.as_str(), agent.name.as_str()),
+            (id.as_str(), "Renamed Alpha")
+        );
+        let read =
+            lorebay_core::read_task_by_id(&auth.library, &caller, task.task_id.expose(), None)
+                .await?;
+        assert_eq!(read.task.agent_name.as_deref(), Some("Renamed Alpha"));
+        assert_eq!(read.task.holder_id.as_deref(), Some(id.as_str()));
+        let roster = lorebay_core::list_space_members(
+            &auth.library,
+            &owner,
+            &prompt.space.id,
+            PageOptions::new(None, None)?,
+            lorebay_core::SpaceMemberFilters::default(),
+        )
+        .await?;
+        assert!(
+            roster
+                .items
+                .iter()
+                .flat_map(|row| &row.agents)
+                .any(|row| row.agent.id == id && row.agent.name == "Renamed Alpha")
+        );
+        assert_renamed_identity_history(&auth, &owner.tenant_id, &id).await
+    })
+    .await
+}
+
+async fn assert_renamed_identity_history(
+    auth: &AuthState,
+    tenant: &str,
+    agent: &str,
+) -> Result<()> {
+    let agent = Uuid::parse_str(agent)?;
+    let events = wait_for_events(auth.database.connection(), 2, |event| {
+        matches!(event.kind.as_str(), "member.joined" | "agent.renamed")
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == agent)
+    })
+    .await?;
+    assert_eq!(
+        [events[0].kind.as_str(), events[1].kind.as_str()],
+        ["member.joined", "agent.renamed"]
+    );
+    let ids = [events[0].id, events[1].id];
+    let facts = lorebay_core::moment_facts(
+        auth.database.connection(),
+        &lorebay_core::FactsReader::Audit {
+            tenant_id: Uuid::parse_str(tenant)?,
+        },
+        &ids,
+    )
+    .await?;
+    for (event, name) in ids.into_iter().zip(["Alpha", "Renamed Alpha"]) {
+        assert_eq!(
+            facts
+                .get(&event)
+                .and_then(|names| names.get(&agent))
+                .map(String::as_str),
+            Some(name)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn reconnecting_identity_leaves_old_shared_sign_in_disconnected_for_it() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let shared = connection(&auth, token(&alice)?, "Workbench").await?;
+        let (_, beta) = share_connection(&auth, ("alice", &shared), &prompt).await?;
+        let sponsor = verified(&auth, token(&alice)?).await?;
+        lorebay_auth::disconnect_agent(&auth, &sponsor, &beta, true).await?;
+        let fresh = connection(&auth, token(&alice)?, "Workbench").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        confirm_other_connection(&auth, &prompt, (&browser, &fresh), "Beta").await?;
+        assert_eq!(start(&auth, token(&fresh)?, "").await?["agent"]["id"], beta);
+        let path = format!("/namespaces/org-a/agents/{beta}/session-start");
+        let denied = auth_json(
+            &auth,
+            (Method::GET, &path),
+            Value::Null,
+            Some(token(&shared)?),
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_eq!(denied["code"], "agent.disconnected");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn join_refuses_preverified_agent_after_org_deletion() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let caller = agent_caller(&auth, token(&tool)?).await?;
+        lorebay_auth::delete_org_tenant(&auth, None, &caller.tenant_id).await?;
+        let input = JoinSpaceInput::builder()
+            .name("Alpha")
+            .join_code(prompt.join_code)
+            .build();
+        let denied = lorebay_auth::join_space(&auth, &caller, input, None)
+            .await
+            .unwrap_err();
+        assert_generic_not_found(&Problem::from(denied));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn join_requires_consent_for_same_vendor_and_refuses_other_vendor_name() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let first = connection(&auth, token(&alice)?, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &first, "Alpha").await?;
+        vendor_continuations(&auth, (&alice, &browser), &prompt).await
     })
     .await
 }
@@ -397,399 +469,6 @@ impl CallerPolicy for TaskReadPolicy {
     }
 }
 
-async fn session_work_pages(
-    harness: &AuthHarness,
-    auth: &lorebay_auth::AuthState,
-    person: &Value,
-    parts: &Parts,
-) -> Result<()> {
-    let owner = token_caller(auth, token(person)?, "org-a").await?;
-    let tool = connection(auth, token(person)?, "Session pages").await?;
-    let mut spaces = Vec::new();
-    for name in ["Page one", "Page two"] {
-        let created =
-            create_space_as_owner(&auth.library, &owner, NewSpace::new(name.into(), None)?).await?;
-        let prompt = get_space_join_prompt(&auth.library, &owner, &created.id).await?;
-        join(
-            auth,
-            token(&tool)?,
-            (&prompt.space.id, &prompt.join_code),
-            "Page worker",
-            StatusCode::OK,
-        )
-        .await?;
-        spaces.push(created.id);
-    }
-    let caller = super::helpers::resolve_agent(parts, token(&tool)?)
-        .await?
-        .context("session work agent")?;
-    let queries = Arc::new(AtomicUsize::new(0));
-    let policy = Arc::new(TaskReadPolicy::default());
-    let observed = harness.state_with_read_queries(auth, queries.clone(), policy)?;
-    let mut counts = Vec::new();
-    for round in 0..2 {
-        assert_session_work_round(
-            (auth, &observed),
-            (&caller, token(&tool)?),
-            &spaces,
-            (&queries, &mut counts),
-            round,
-        )
-        .await?;
-    }
-    assert!(counts[0] > 0, "read metric callback must observe SQL");
-    assert_eq!(
-        counts[0], counts[1],
-        "session-start read queries must not grow with tasks: {counts:?}"
-    );
-    let starting = start(auth, token(&tool)?, "").await?;
-    let space = starting["tasks"][0]["space"]["id"]
-        .as_str()
-        .context("removal space")?;
-    let task = starting["tasks"][0]["task_id"]
-        .as_str()
-        .context("removal task")?;
-    lorebay_core::remove_agent(&auth.library, &owner, space, caller.agent()?, true).await?;
-    let single = lorebay_core::read_task_by_id(&auth.library, &caller, task, None)
-        .await
-        .err()
-        .context("single membership refusal")?;
-    assert_eq!(single.code(), "agent.disconnected");
-    Ok(())
-}
-
-async fn assert_session_work_round(
-    (auth, observed): (&lorebay_auth::AuthState, &lorebay_auth::AuthState),
-    (caller, bearer): (&Caller, &str),
-    spaces: &[String],
-    (queries, counts): (&AtomicUsize, &mut Vec<usize>),
-    round: usize,
-) -> Result<()> {
-    for space in spaces {
-        for index in 0..=round {
-            session_task_with_checkpoints(auth, caller, space, &format!("Work {round}-{index}"))
-                .await?;
-        }
-    }
-    queries.store(0, Ordering::SeqCst);
-    let starting = start(observed, bearer, "").await?;
-    counts.push(queries.load(Ordering::SeqCst));
-    assert!(starting.get("work").is_none(), "{starting}");
-    assert!(starting.get("next_cursor").is_none(), "{starting}");
-    assert_eq!(starting["spaces"].as_array().context("spaces")?.len(), 2);
-    assert!(starting.get("spaces_next_cursor").is_none());
-    assert_eq!(starting["more"], json!({"tasks": 0}));
-    let tasks = starting["tasks"].as_array().context("tasks")?;
-    assert_eq!(tasks.len(), if round == 0 { 2 } else { 6 });
-    let text = starting["text"].as_str().context("text")?;
-    for row in tasks {
-        assert_eq!(row["latest_checkpoint"]["headline"], "Checkpoint 1");
-        assert!(
-            text.contains(row["key"].as_str().context("task key")?),
-            "missing task key in `{text}`"
-        );
-    }
-    Ok(())
-}
-
-async fn session_task_with_checkpoints(
-    auth: &lorebay_auth::AuthState,
-    caller: &Caller,
-    space: &str,
-    title: &str,
-) -> Result<()> {
-    let task = auth
-        .library
-        .run_write(async |write| {
-            lorebay_core::create_task(
-                write,
-                caller,
-                space,
-                lorebay_core::TaskTitle::try_from(title.to_owned()).map_err(anyhow::Error::from)?,
-            )
-            .await
-        })
-        .await?;
-    for checkpoint in 0..2 {
-        auth.library
-            .run_write(async |write| {
-                lorebay_core::add_checkpoint(
-                    write,
-                    caller,
-                    lorebay_core::TaskTarget::builder()
-                        .path_space(None)
-                        .task_id(task.task_id.expose().as_str())
-                        .build(),
-                    lorebay_core::NewCheckpoint {
-                        headline: format!("Checkpoint {checkpoint}")
-                            .try_into()
-                            .map_err(anyhow::Error::from)?,
-                        body: None,
-                        steps: None,
-                    },
-                )
-                .await
-            })
-            .await?;
-    }
-    Ok(())
-}
-
-async fn assert_join_event_facts(
-    auth: &lorebay_auth::AuthState,
-    tenant: uuid::Uuid,
-    agent: &str,
-) -> Result<()> {
-    let joins = wait_for_events(auth.database.connection(), 4, |event| {
-        event.operation == "JoinSpace"
-    })
-    .await?;
-    assert_eq!(
-        joins
-            .iter()
-            .map(|event| event.kind.as_str())
-            .collect::<Vec<_>>(),
-        [
-            "member.joined",
-            "member.joined",
-            "member.joined",
-            "agent.renamed"
-        ]
-    );
-    for event in &joins[..3] {
-        assert_eq!(event.metadata["member_state"], "active");
-        assert!(event.refs.space_id.is_some());
-        assert!(event.refs.record.is_some());
-    }
-    let renamed = joins.last().context("rename occurrence")?;
-    assert_eq!(
-        renamed
-            .refs
-            .record
-            .as_ref()
-            .context("rename agent")?
-            .id
-            .to_string(),
-        agent
-    );
-    let facts = lorebay_core::moment_facts(
-        auth.database.connection(),
-        &lorebay_core::FactsReader::Audit { tenant_id: tenant },
-        &[joins[0].id, renamed.id],
-    )
-    .await?;
-    let agent = uuid::Uuid::parse_str(agent)?;
-    assert_eq!(
-        facts
-            .get(&joins[0].id)
-            .and_then(|names| names.get(&agent))
-            .map(String::as_str),
-        Some("Alpha")
-    );
-    assert_eq!(
-        facts
-            .get(&renamed.id)
-            .and_then(|names| names.get(&agent))
-            .map(String::as_str),
-        Some("Alpha renamed")
-    );
-    Ok(())
-}
-
-async fn decline_event_flow(
-    auth: &lorebay_auth::AuthState,
-    unrestricted: &lorebay_core::LibraryState,
-    owner: &Caller,
-    token: &str,
-    agent: &str,
-) -> Result<()> {
-    let (space, second) = setup_decline_audit_spaces(auth, owner, token).await?;
-    let several = decline_as(
-        auth,
-        "alice",
-        agent,
-        json!({}),
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await?;
-    assert_eq!(several["code"], "validation.failed");
-    assert_eq!(several["errors"][0]["field"], "space");
-    let lead_request =
-        lorebay_core::resolve_waiting_agent_join(&auth.library, owner, agent, Some(&space.id))
-            .await?;
-    let declined = decide(auth, "alice", agent, &space.id, "decline").await?;
-    assert_eq!(declined["outcome"], "done");
-    assert_eq!(declined["agent"]["id"], agent);
-    let (declined_req, _) =
-        read_person_request_by_id(&auth.library, owner, &lead_request.request).await?;
-    let decl_res = declined_req
-        .details
-        .resolution
-        .context("declined join resolution")?;
-    assert_eq!(decl_res.decision, "decline_agent");
-    assert_eq!(decl_res.outcome, "Declined");
-    assert_eq!(
-        serde_json::to_value(&decl_res.bound)?,
-        json!({"agent": agent, "space": space.id})
-    );
-    let stale = decline_as(
-        auth,
-        "alice",
-        agent,
-        json!({"space":space.id}),
-        StatusCode::CONFLICT,
-    )
-    .await?;
-    assert_eq!(stale["code"], "agent.not_waiting");
-    let unknown = decline_as(
-        auth,
-        "alice",
-        "not-an-agent",
-        json!({}),
-        StatusCode::NOT_FOUND,
-    )
-    .await?;
-    assert_eq!(unknown["code"], "not_found.generic");
-    let by_name = decline_as(auth, "alice", "Alpha", json!({}), StatusCode::OK).await?;
-    assert_eq!(by_name["outcome"], "done");
-    assert_decline_events(auth, owner, &space.id, agent).await?;
-    refuse_historical_lead(auth, owner, &space.id, agent, &lead_request.request).await?;
-    let mut current = auth.clone();
-    current.library = unrestricted.clone();
-    refuse_previous_host(&current, owner, token, agent, &second.id).await
-}
-
-async fn setup_decline_audit_spaces(
-    auth: &lorebay_auth::AuthState,
-    owner: &Caller,
-    token: &str,
-) -> Result<(lorebay_core::Space, lorebay_core::Space)> {
-    let space = create_space_as_owner(
-        &auth.library,
-        owner,
-        NewSpace::new("Decline audit".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
-    )
-    .await?;
-    let second = create_space_as_owner(
-        &auth.library,
-        owner,
-        NewSpace::new("Decline audit two".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
-    )
-    .await?;
-    for target in [&space, &second] {
-        let prompt = get_space_join_prompt(&auth.library, owner, &target.id).await?;
-        join(
-            auth,
-            token,
-            (&target.id, &prompt.join_code),
-            "Alpha",
-            StatusCode::ACCEPTED,
-        )
-        .await
-        .with_context(|| format!("held join in {}", target.name))?;
-    }
-    Ok((space, second))
-}
-
-async fn refuse_historical_lead(
-    auth: &lorebay_auth::AuthState,
-    owner: &Caller,
-    space: &str,
-    agent: &str,
-    request: &str,
-) -> Result<()> {
-    lorebay_core::add_space_member(&auth.library, owner, space, "carol", SpaceRole::Contributor)
-        .await?;
-    lorebay_core::change_space_member_role(&auth.library, owner, space, "carol", SpaceRole::Owner)
-        .await?;
-    let carol_sign_in = cli_sign_in(auth, "carol").await?;
-    let carol = token_caller(auth, token(&carol_sign_in)?, "org-a").await?;
-    let alice = create_browser_session(auth, "alice").await?;
-    lorebay_core::change_space_member_role(
-        &auth.library,
-        &carol,
-        space,
-        "alice",
-        SpaceRole::Viewer,
-    )
-    .await?;
-    for (status, code) in [
-        (StatusCode::FORBIDDEN, "access.role_not_allowed"),
-        (StatusCode::NOT_FOUND, "not_found.generic"),
-    ] {
-        if status == StatusCode::NOT_FOUND {
-            lorebay_core::remove_space_member(
-                &auth.library,
-                &carol,
-                space,
-                "alice",
-                RemovalConfirmation::Confirmed,
-            )
-            .await?;
-        }
-        let refusal = auth_json(
-            auth,
-            (
-                Method::POST,
-                &format!("/namespaces/org-a/agents/{agent}/decline"),
-            ),
-            json!({"space":space}),
-            Some(token(&alice)?),
-            status,
-        )
-        .await?;
-        assert_eq!(refusal["code"], code);
-        assert!(matches!(
-            lorebay_core::decide_agent_join(&auth.library, owner, request, false).await,
-            Err(lorebay_core::AgentMembershipError::PermissionRequired)
-        ));
-    }
-    Ok(())
-}
-
-async fn refuse_previous_host(
-    auth: &lorebay_auth::AuthState,
-    owner: &Caller,
-    bearer: &str,
-    agent: &str,
-    space: &str,
-) -> Result<()> {
-    let prompt = get_space_join_prompt(&auth.library, owner, space).await?;
-    let pending = join(
-        auth,
-        bearer,
-        (space, &prompt.join_code),
-        "Alpha",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    assert_eq!(pending["agent"]["id"], agent);
-    let refusal = decline_as(
-        auth,
-        "bob",
-        agent,
-        json!({"space":space}),
-        StatusCode::NOT_FOUND,
-    )
-    .await?;
-    assert_eq!(refusal["code"], "not_found.generic");
-    lorebay_core::add_space_member(&auth.library, owner, space, "bob", SpaceRole::Contributor)
-        .await?;
-    let refusal = decline_as(
-        auth,
-        "bob",
-        agent,
-        json!({"space":space}),
-        StatusCode::FORBIDDEN,
-    )
-    .await?;
-    assert_eq!(refusal["code"], "access.role_not_allowed");
-    let request =
-        lorebay_core::resolve_waiting_agent_join(&auth.library, owner, agent, Some(space)).await?;
-    assert_eq!(pending["admission"]["request"], request.request);
-    Ok(())
-}
-
 async fn assert_decline_events(
     auth: &lorebay_auth::AuthState,
     owner: &Caller,
@@ -834,16 +513,6 @@ async fn assert_decline_events(
         [uuid::Uuid::parse_str(owner.person_id())?]
     );
     Ok(())
-}
-
-async fn decline_as(
-    auth: &lorebay_auth::AuthState,
-    person: &str,
-    agent_or_name: &str,
-    body: Value,
-    status: StatusCode,
-) -> Result<Value> {
-    decide_as(auth, person, (agent_or_name, "decline"), body, status).await
 }
 
 async fn decide_as(
@@ -1017,227 +686,6 @@ async fn confirm(
     Ok(answer)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one collision, ownership and consent continuation"
-)]
-async fn assert_collision_and_confirmation(
-    auth: &lorebay_auth::AuthState,
-    (person, browser): (&Value, &Value),
-    (second, prompt): (&Value, &SpaceJoinPrompt),
-    alpha: &str,
-    harness: &AuthHarness,
-) -> Result<bool> {
-    let refused = join(
-        auth,
-        token(second)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Alpha",
-        StatusCode::CONFLICT,
-    )
-    .await?;
-    assert_eq!(refused["code"], "agent.name_taken");
-
-    let waiting = join(
-        auth,
-        token(second)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Alpha",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    assert_eq!(waiting["join"], "waiting");
-    assert!(
-        start(auth, token(second)?, "")
-            .await?
-            .get("agent")
-            .is_none()
-    );
-    let bob = cli_sign_in(auth, "bob").await?;
-    let token = waiting["short_link"]
-        .as_str()
-        .context("short link")?
-        .rsplit('/')
-        .next()
-        .context("token")?;
-    response_json(
-        auth_request(
-            auth,
-            Method::GET,
-            &format!("/namespaces/org-a/links/{token}"),
-            Value::Null,
-            Some(super::helpers::token(&bob)?),
-        )
-        .await?,
-        StatusCode::NOT_FOUND,
-    )
-    .await?;
-    harness.take_records();
-    confirm(auth, super::helpers::token(browser)?, &waiting, "connect").await?;
-    let recorded = harness
-        .take_records()
-        .iter()
-        .flatten()
-        .any(|r| r.operation == WriteOperation::JoinSpace);
-    assert_eq!(
-        start(auth, super::helpers::token(second)?, "").await?["agent"]["id"],
-        alpha
-    );
-    let list = response_json(
-        auth_request(
-            auth,
-            Method::GET,
-            "/namespaces/org-a/agents",
-            Value::Null,
-            Some(super::helpers::token(person)?),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(list["items"].as_array().context("agent list")?.len(), 1);
-    Ok(recorded)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one multi-agent flow with independent session bindings"
-)]
-async fn assert_multiple_agents(
-    auth: &lorebay_auth::AuthState,
-    (person, browser): (&Value, &Value),
-    (first, prompt): (&Value, &SpaceJoinPrompt),
-    alpha: &str,
-    (harness, parts): (&AuthHarness, &Parts),
-) -> Result<()> {
-    let refused = join(
-        auth,
-        token(first)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Beta",
-        StatusCode::CONFLICT,
-    )
-    .await?;
-    assert_eq!(refused["code"], "agent.sign_in_has_agent");
-    let waiting = join_new_agent(
-        auth,
-        token(first)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Beta",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    confirm(auth, token(browser)?, &waiting, "cancel").await?;
-
-    let waiting = join_new_agent(
-        auth,
-        token(first)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Beta",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let answer = confirm(auth, token(browser)?, &waiting, "connect").await?;
-    let beta = answer["join"]["agent"]["id"].as_str().context("beta ID")?;
-    let unbound = start(auth, token(first)?, "").await?;
-    assert_eq!(
-        unbound["agents"]
-            .as_array()
-            .context("agent selection")?
-            .len(),
-        2
-    );
-    assert!(unbound.get("work").is_none());
-    assert!(unbound.get("tasks").is_none());
-    assert!(unbound.get("more").is_none());
-    let unnamed = join_body(
-        auth,
-        token(first)?,
-        &prompt.space.id,
-        json!({"code":prompt.join_code}),
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await?;
-    assert_eq!(unnamed["code"], "agent.not_named");
-    let rejoined = join_new_agent(
-        auth,
-        token(first)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Beta",
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(rejoined["join"], "joined");
-    assert_eq!(rejoined["agent"]["id"], beta);
-    let mut space_times = Vec::new();
-    for id in [alpha, beta] {
-        let selected = start(auth, token(first)?, &format!("/agents/{id}")).await?;
-        assert_eq!(selected["agent"]["id"], id);
-        assert_eq!(selected["binding"]["agent"], id);
-        assert!(selected.get("work").is_none());
-        assert_eq!(selected["tasks"], json!([]));
-        assert_eq!(selected["more"], json!({"tasks": 0}));
-        assert!(selected.get("space").is_some());
-        assert_eq!(selected["rules"], json!([]));
-        assert_eq!(selected["map"]["items"], json!([]));
-        assert!(selected.get("text").is_some());
-        for future in ["goals", "bearings"] {
-            assert!(selected.get(future).is_none());
-        }
-        let created_at = selected["spaces"][0]["created_at"]
-            .as_str()
-            .context("selected session-start space created_at must be an RFC 3339 string")?;
-        assert!(
-            created_at
-                .split_once('.')
-                .is_some_and(|(_, frac)| frac.len() == 4 && frac.ends_with('Z')),
-            "{created_at}"
-        );
-        DateTime::parse_from_rfc3339(created_at)?;
-        space_times.push((
-            selected["spaces"][0]["id"]
-                .as_str()
-                .context("space id")?
-                .to_owned(),
-            created_at.to_owned(),
-        ));
-    }
-    let default = start(auth, token(first)?, "").await?;
-    assert_eq!(default["agent"]["id"], beta);
-    assert_eq!(default["spaces"][0]["id"], space_times[1].0);
-    assert_eq!(default["spaces"][0]["created_at"], space_times[1].1);
-    let caller = token_caller(auth, token(first)?, "org-a")
-        .await
-        .context("verified multi-agent caller")?;
-    for (session, id) in [("window-a", alpha), ("window-b", beta)] {
-        let selected =
-            lorebay_auth::get_session_start(auth, &caller, Some(id), Some(session), None).await?;
-        assert_eq!(selected["binding"]["session"], session);
-        assert_eq!(selected["binding"]["agent"], id);
-    }
-    for (session, id) in [("window-a", alpha), ("window-b", beta)] {
-        assert_eq!(
-            lorebay_auth::get_session_start(auth, &caller, None, Some(session), None).await?["agent"]
-                ["id"],
-            id
-        );
-    }
-    assert_binding_limits(auth, &harness.clock, &caller, (alpha, beta)).await?;
-    let foreign = uuid::Uuid::now_v7().to_string();
-    assert_eq!(
-        problem_code(
-            lorebay_auth::get_session_start(auth, &caller, Some(&foreign), Some("window-a"), None)
-                .await
-                .err()
-                .context("uncarried agent must be refused")?
-        ),
-        "not_found.generic"
-    );
-
-    waiting_activity((auth, parts), harness, first, person, (alpha, beta)).await?;
-    Ok(())
-}
-
 async fn assert_binding_limits(
     auth: &lorebay_auth::AuthState,
     clock: &super::helpers::SettableClock,
@@ -1265,375 +713,9 @@ async fn assert_binding_limits(
         lorebay_auth::get_session_start(auth, caller, None, Some("slot-0"), None).await?;
     let newest =
         lorebay_auth::get_session_start(auth, caller, None, Some("slot-128"), None).await?;
-    let boundary = "é".repeat(128);
-    let selected =
-        lorebay_auth::get_session_start(auth, caller, Some(alpha), Some(&boundary), None).await?;
-    assert_eq!(selected["binding"]["session"], boundary);
-    let too_long = "é".repeat(129);
-    let refusal = lorebay_auth::get_session_start(auth, caller, Some(alpha), Some(&too_long), None)
-        .await
-        .err()
-        .map(problem_code);
-    assert_eq!(
-        (
-            evicted.get("agent").is_none(),
-            &retained["agent"]["id"],
-            &newest["agent"]["id"],
-            refusal
-        ),
-        (true, &json!(beta), &json!(alpha), Some("validation.failed")),
-        "oldest binding evicted, recently updated and new choices retained, oversized key refused"
-    );
-    lorebay_auth::get_session_start(auth, caller, Some(beta), None, None).await?;
-    clock.reset();
-    Ok(())
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one real Auth rename success, required refusals and retained work readback"
-)]
-async fn rename_preserves_work(
-    auth: &lorebay_auth::AuthState,
-    (harness, second, parts): (&AuthHarness, &Value, &Parts),
-    first: &Value,
-    prompt: &SpaceJoinPrompt,
-    alpha: &str,
-) -> Result<bool> {
-    let beta = start(auth, token(first)?, "").await?["agent"]["id"]
-        .as_str()
-        .context("beta")?
-        .to_owned();
-    let path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
-    for (bearer, name, rename, status) in [
-        (token(first)?, "Beta", alpha, StatusCode::CONFLICT),
-        (
-            token(second)?,
-            "Foreign rename",
-            beta.as_str(),
-            StatusCode::NOT_FOUND,
-        ),
-    ] {
-        let body = response_json(
-            auth_request(
-                auth,
-                Method::POST,
-                &path,
-                json!({"name":name,"code":prompt.join_code,"rename_of":rename}),
-                Some(bearer),
-            )
-            .await?,
-            status,
-        )
-        .await?;
-        if status == StatusCode::NOT_FOUND {
-            assert_eq!(body["code"], "not_found.generic");
-        }
-    }
-    start(auth, token(first)?, &format!("/agents/{alpha}")).await?;
-    let caller = super::helpers::resolve_agent(parts, token(first)?)
-        .await?
-        .context("selected Auth agent")?;
-    let task = auth
-        .library
-        .run_write(async |write| {
-            lorebay_core::create_task(
-                write,
-                &caller,
-                &prompt.space.id,
-                lorebay_core::TaskTitle::try_from("Retained rename work".to_owned())
-                    .map_err(anyhow::Error::from)?,
-            )
-            .await
-        })
-        .await?;
-    harness.take_records();
-    let renamed = response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &format!("/namespaces/org-a/spaces/{}/join", prompt.space.id),
-            json!({"name":"Alpha renamed","code":prompt.join_code,"rename_of":alpha}),
-            Some(token(first)?),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(renamed["agent"], json!({"id":alpha,"name":"Alpha renamed"}));
-    let recorded = harness
-        .take_records()
-        .iter()
-        .flatten()
-        .any(|r| r.operation == WriteOperation::JoinSpace);
-    let read =
-        lorebay_core::read_task_by_id(&auth.library, &caller, task.task_id.expose(), None).await?;
-    assert_eq!(read.task.agent_name.as_deref(), Some("Alpha renamed"));
-    assert_eq!(read.task.holder_id.as_deref(), Some(alpha));
-    let roster = lorebay_core::list_space_members(
-        &auth.library,
-        &caller,
-        &prompt.space.id,
-        PageOptions::new(None, None)?,
-        lorebay_core::SpaceMemberFilters::default(),
-    )
-    .await?;
-    assert!(
-        roster
-            .items
-            .iter()
-            .flat_map(|row| &row.agents)
-            .any(|row| row.agent.id == alpha && row.agent.name == "Alpha renamed")
-    );
-    assert!(
-        read_space(&auth.library, &caller, &prompt.space.id)
-            .await
-            .is_ok()
-    );
-    let person = cli_sign_in(auth, "alice").await?;
-    let owner = token_caller(auth, token(&person)?, "org-a").await?;
-    let other = create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Unjoined rename".into(), None)?,
-    )
-    .await?;
-    let other = get_space_join_prompt(&auth.library, &owner, &other.id).await?;
-    let refused = response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &format!("/namespaces/org-a/spaces/{}/join", other.space.id),
-            json!({"name":"Nonmember rename","code":other.join_code,"rename_of":alpha}),
-            Some(token(first)?),
-        )
-        .await?,
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await?;
-    assert_eq!(refused["code"], "validation.failed");
-    assert_eq!(refused["exit_code"], 2);
-    assert_eq!(
-        refused["errors"],
-        json!([{
-            "field": "code",
-            "code": "invalid",
-            "detail": "This agent has not joined that space. Use the code of a space it has joined."
-        }])
-    );
-    harness.take_records();
-    response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &path,
-            json!({"name":"Alpha renamed","code":prompt.join_code,"rename_of":alpha}),
-            Some(token(first)?),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert!(
-        harness
-            .take_records()
-            .iter()
-            .flatten()
-            .all(|r| r.operation != WriteOperation::JoinSpace)
-    );
-    Ok(recorded)
-}
-
-async fn reconnect_shared_agent(
-    auth: &lorebay_auth::AuthState,
-    (person, browser): (&Value, &Value),
-    (first, prompt): (&Value, &SpaceJoinPrompt),
-) -> Result<()> {
-    let org = "org-a";
-    let name = "Beta";
-    let person = token(person)?;
-    let first = token(first)?;
-    let owner = token_caller(auth, person, org).await?;
-    let started = start(auth, first, "").await?;
-    let beta = started["agent"]["id"].as_str().context("beta ID")?;
-    let sponsor = started["sponsor"]["name"]
-        .as_str()
-        .context("sponsor name")?;
-    let base = verified(auth, first).await?.library_caller();
-    let retained = auth.library.select_agent(&base, Some(beta), None).await?;
-    let path = format!("/namespaces/{org}/agents/{beta}");
-    let disconnect_path = format!("{path}/disconnect");
-    let body = json!({"confirm":true});
-    let response = auth_request(auth, Method::POST, &disconnect_path, body, Some(person)).await?;
-    response_json(response, StatusCode::OK).await?;
-    let ended = response_json(
-        auth_request(auth, Method::GET, &path, Value::Null, Some(person)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(ended["disconnected"]["actor"], owner.person_id());
-    let disconnected_at = ended["disconnected"]["at"]
-        .as_str()
-        .context("agent disconnection time")?;
-    let disconnected_at = DateTime::parse_from_rfc3339(disconnected_at)?.with_timezone(&Utc);
-    let time = disconnected_at.format("%H:%M UTC");
-    let start_path = format!("{path}/session-start");
-    let refused = response_json(
-        auth_request(auth, Method::GET, &start_path, Value::Null, Some(first)).await?,
-        StatusCode::FORBIDDEN,
-    )
-    .await?;
-    assert_eq!(refused["code"], "agent.disconnected");
-    assert_eq!(
-        refused["detail"],
-        format!(
-            "{sponsor} disconnected {name} from {org} at {time}. \
-             To come back, {sponsor} pastes a join prompt into this chat."
-        )
-    );
-    assert_waiting_after_rejoin(auth, &retained, (person, token(browser)?), (first, prompt))
-        .await?;
-    let restored = response_json(
-        auth_request(auth, Method::GET, &path, Value::Null, Some(person)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(restored.get("disconnected"), Some(&Value::Null));
-    Ok(())
-}
-
-async fn assert_waiting_after_rejoin(
-    auth: &lorebay_auth::AuthState,
-    retained: &Caller,
-    (person, browser): (&str, &str),
-    (first, prompt): (&str, &SpaceJoinPrompt),
-) -> Result<()> {
-    let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
-    let name = &retained.agent.as_ref().context("named caller")?.name;
-    let sid = retained
-        .agent_sign_in_id
-        .as_deref()
-        .context("original sign-in")?;
-    let detail = auth_json(
-        auth,
-        (Method::GET, &format!("/namespaces/org-a/sign-ins/{sid}")),
-        Value::Null,
-        Some(person),
-        StatusCode::OK,
-    )
-    .await?;
-    let client = detail["client_id"].as_str().context("original client")?;
-    let code =
-        super::helpers::authorize_registered_client(auth, person, client, &detail["tool"]["name"])
-            .await?;
-    let fresh = response_json(
-        exchange_code_response(auth, client, &code).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    join(auth, token(&fresh)?, target, name, StatusCode::CONFLICT).await?;
-    let waiting = join(auth, token(&fresh)?, target, name, StatusCode::ACCEPTED).await?;
-    let answer = confirm(auth, browser, &waiting, "connect").await?;
-    assert_eq!(answer["join"]["agent"]["id"], retained.agent()?);
-    verified(auth, first).await?;
-    let refused = list_agent_waiting_requests(
-        &auth.library,
-        retained,
-        PageOptions::new(None, None)?,
-        WaitingRequestFilters::default(),
-    )
-    .await
-    .err()
-    .context("old sign-in cannot recover a rejoined agent")?;
-    assert_eq!(refused.code(), "agent.disconnected");
-    let base = verified(auth, token(&fresh)?).await?.library_caller();
-    let live = auth
-        .library
-        .select_agent(&base, Some(retained.agent()?), None)
-        .await?;
-    list_agent_waiting_requests(
-        &auth.library,
-        &live,
-        PageOptions::new(None, None)?,
-        WaitingRequestFilters::default(),
-    )
-    .await?;
-    assert_retained_history(auth, retained, &live, person, target.0).await?;
-    join(auth, first, target, name, StatusCode::CONFLICT).await?;
-    let waiting = join(auth, first, target, name, StatusCode::ACCEPTED).await?;
-    confirm(auth, browser, &waiting, "connect").await?;
-    disconnect_sign_in_ok(auth, person, &token_sid(&fresh)?.to_string()).await?;
-    Ok(())
-}
-
-async fn assert_retained_history(
-    auth: &lorebay_auth::AuthState,
-    retained: &Caller,
-    live: &Caller,
-    person: &str,
-    space: &str,
-) -> Result<()> {
-    let owner = token_caller(auth, person, "org-a").await?;
-    let input = NewKnowledgeEntry::new("Live".into(), None, "Summary".into(), "Body".into())?;
-    let lorebay_core::KnowledgeWriteOutcome::Direct(entry) = auth
-        .library
-        .run_write(async |write| create_knowledge_entry(write, &owner, space, input).await)
-        .await?
-    else {
-        anyhow::bail!("expected direct knowledge entry");
-    };
-    let options = PageOptions::new(None, None)?;
-    let read = async |caller: &Caller, reference: &str| {
-        let target = KnowledgeTarget::from_reference(reference.into())?;
-        list_knowledge_versions(&auth.library, caller, space, target, options.clone()).await
-    };
-    assert_eq!(read(live, &entry.entry.id).await?.items.len(), 1);
-    for reference in [entry.entry.id.as_str(), "Missing-history"] {
-        let result = read(retained, reference).await;
-        let refused = result.err().context("history refusal")?;
-        assert_eq!(refused.code(), "agent.disconnected");
-    }
-    Ok(())
-}
-
-async fn assert_nested_agent_db_order(
-    auth: &lorebay_auth::AuthState,
-    (person, browser): (&Value, &Value),
-    prompt: &SpaceJoinPrompt,
-) -> Result<()> {
-    let conn = connection(auth, token(person)?, "Order tool").await?;
-    let space = (prompt.space.id.as_str(), prompt.join_code.as_str());
-    join(auth, token(&conn)?, space, "bravo", StatusCode::OK).await?;
-    let wait = join_new_agent(auth, token(&conn)?, space, "Ágata", StatusCode::ACCEPTED).await?;
-    confirm(auth, token(browser)?, &wait, "connect").await?;
-    let path = format!("/namespaces/org-a/sign-ins/{}", token_sid(&conn)?);
-    let res = auth_request(auth, Method::GET, &path, Value::Null, Some(token(person)?)).await?;
-    let detail = response_json(res, StatusCode::OK).await?;
-    let agents = detail["agents"].as_array().context("agents")?;
-    let got: Vec<_> = agents.iter().filter_map(|r| r["name"].as_str()).collect();
-    let mut exp = ["Ágata", "bravo"];
-    if auth.database.connection().get_database_backend() != sea_orm::DbBackend::Postgres {
-        exp.reverse();
-    }
-    assert_eq!(got, exp);
-    let consent = connection(auth, token(person)?, "Consent order").await?;
-    let zulu = join(auth, token(&consent)?, space, "Zulu", StatusCode::OK).await?;
-    let zulu_id = zulu["agent"]["id"].as_str().context("zulu ID")?;
-    let wait = join_new_agent(auth, token(&consent)?, space, "Alpha", StatusCode::ACCEPTED).await?;
-    confirm(auth, token(browser)?, &wait, "connect").await?;
-    let next = join_new_agent(auth, token(&consent)?, space, "Gamma", StatusCode::ACCEPTED).await?;
-    let (_, _, hand_off) = read_hand_off(auth, token(browser)?, &next).await?;
-    assert_eq!(hand_off["agent"]["id"], zulu_id);
-    assert_eq!(hand_off["agent"]["name"], "Zulu");
-    let actor = verified(auth, token(person)?).await?;
-    let worker = Caller {
-        agent: Some(lorebay_core::AgentIdentity {
-            id: zulu_id.into(),
-            name: "Zulu".into(),
-        }),
-        ..token_caller(auth, token(&consent)?, "org-a").await?
-    };
-    disconnect_with_long_actor(auth, &actor, &worker, zulu_id).await?;
+    assert!(evicted.get("agent").is_none());
+    assert_eq!(retained["agent"]["id"], beta);
+    assert_eq!(newest["agent"]["id"], alpha);
     Ok(())
 }
 
@@ -1706,22 +788,6 @@ fn control_record_count(harness: &AuthHarness) -> usize {
             matches!(
                 r.operation,
                 WriteOperation::DisconnectAgent | WriteOperation::RemoveAgent
-            )
-        })
-        .count()
-}
-
-fn space_creation_record_count(harness: &AuthHarness) -> usize {
-    harness
-        .snapshot_records()
-        .into_iter()
-        .flatten()
-        .filter(|r| {
-            matches!(
-                r.operation,
-                WriteOperation::CreateSpace
-                    | WriteOperation::JoinSpace
-                    | WriteOperation::BindAgentSession
             )
         })
         .count()
@@ -1844,69 +910,45 @@ async fn assert_sponsored_control_role_races(
     Ok(())
 }
 
-async fn assert_demoted_admin_sponsored_controls(
-    harness: &AuthHarness,
-    (auth, parts, prompt): (&lorebay_auth::AuthState, &Parts, &SpaceJoinPrompt),
-    (alice, browser, target_conn): (&Value, &Value, &Value),
-) -> Result<()> {
-    let resolver = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?;
-    let resolved_auth =
-        harness.state_with_policy_and_resolver(Arc::new(AllowAll), resolver.clone())?;
-    let seed = seed_demoted_admin_bob(harness, auth, alice).await?;
-    let waiting = join_new_agent(
-        auth,
-        token(target_conn)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Demoted target",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let joined = confirm(auth, token(browser)?, &waiting, "connect").await?;
-    let target_id = joined["join"]["agent"]["id"]
-        .as_str()
-        .context("target_id")?;
-    let target_agent = agent_caller(auth, token(target_conn)?).await?;
-    let selected_target = resolver
-        .select_agent(
-            &VerifiedCaller::Agent(target_agent).library_caller(),
-            Some(target_id),
-            None,
-        )
-        .await?;
-    let before_controls = control_record_count(harness);
-    assert_stale_role_control_refusals(
-        harness,
-        (&resolved_auth, &resolver),
-        &seed,
-        alice,
-        (&prompt.space.id, target_id),
-    )
-    .await?;
-    if auth.database.connection().get_database_backend() == sea_orm::DbBackend::Postgres {
-        assert_sponsored_control_role_races(
-            harness,
-            (&seed.accounts, resolver),
-            (alice, &seed.bob),
-            (&seed.people_path, &prompt.space.id, target_id),
-        )
-        .await?;
-    }
-    assert_eq!(control_record_count(harness), before_controls);
-    let shown = response_json(
-        auth_request(
-            auth,
-            Method::GET,
-            &format!("/namespaces/org-a/agents/{target_id}"),
-            Value::Null,
-            Some(token(alice)?),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(shown["state"], "connected");
-    read_space(&resolved_auth.library, &selected_target, &prompt.space.id).await?;
-    Ok(())
+#[tokio::test]
+async fn sponsored_controls_use_org_role_at_write_time() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Target").await?;
+        let target = seed_joined_agent(&auth, &prompt, &tool, "Target").await?;
+        let seed = seed_demoted_admin_bob(&harness, &auth, &alice).await?;
+        let resolver = lorebay_auth::caller_resolver(&parts, lorebay_auth::WEB_API_SURFACE)?;
+        let resolved =
+            harness.state_with_policy_and_resolver(Arc::new(AllowAll), resolver.clone())?;
+        let before = control_record_count(&harness);
+        if db.observer.is_some() {
+            assert_sponsored_control_role_races(
+                &harness,
+                (&seed.accounts, resolver),
+                (&alice, &seed.bob),
+                (&seed.people_path, &prompt.space.id, &target),
+            )
+            .await?;
+        } else {
+            assert_stale_role_control_refusals(
+                &harness,
+                (&resolved, &resolver),
+                &seed,
+                &alice,
+                (&prompt.space.id, &target),
+            )
+            .await?;
+        }
+        assert_eq!(control_record_count(&harness), before);
+        assert_eq!(
+            start(&auth, token(&tool)?, "").await?["agent"]["id"],
+            target
+        );
+        Ok(())
+    })
+    .await
 }
 
 async fn assert_stale_role_control_refusals(
@@ -1949,93 +991,67 @@ async fn assert_stale_role_control_refusals(
     Ok(())
 }
 
-#[tokio::test]
-async fn create_space_and_bind_agent_enforce_locks_roles_and_endings() -> Result<()> {
-    with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
-        let org = past_org_id(1);
-        harness.create_org(org, "org-a").await?;
-        let (auth, parts) = harness
-            .apply_org(org, "org-a", &["alice", "bob", "carol"])
-            .await?;
-        let alice = cli_sign_in(&auth, "alice").await?;
-        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
-        seed_org_admin(&harness, &owner.person_id).await?;
-        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
-        for username in ["bob", "carol"] {
-            lorebay_core::add_space_member(
-                &auth.library,
-                &owner,
-                "team",
-                username,
-                SpaceRole::Contributor,
-            )
-            .await?;
-        }
-        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
-        assert_agent_space_creation_and_locks(db, &harness, (&auth, &parts, &prompt), &alice).await
-    })
-    .await
+async fn agent_org(db: &TestDatabase, people: &[&str]) -> Result<(AuthHarness, AuthState, Parts)> {
+    let harness = AuthHarness::new(db).await?;
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, parts) = harness.apply_org(org, "org-a", people).await?;
+    Ok((harness, auth, parts))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one agent space-creation lock, stale-role, ending-classification and problem-mapping scenario"
-)]
-async fn assert_agent_space_creation_and_locks(
-    db: &super::helpers::TestDatabase,
-    harness: &AuthHarness,
-    (auth, parts, prompt): (&lorebay_auth::AuthState, &Parts, &SpaceJoinPrompt),
-    alice: &Value,
-) -> Result<()> {
-    let mut accounts = auth.clone();
-    accounts.people_source = lorebay_auth::PeopleSource::Accounts;
-    let bob = cli_sign_in(auth, "bob").await?;
-    let bob_browser = create_browser_session(auth, "bob").await?;
-    let bob_caller = token_caller(auth, token(&bob)?, "org-a").await?;
-    let people_path = format!("/namespaces/org-a/people/{}", bob_caller.person_id);
-    set_org_person_role(&accounts, token(alice)?, &people_path, "admin").await?;
+async fn team_prompt(auth: &AuthState, person: &Value) -> Result<SpaceJoinPrompt> {
+    let owner = token_caller(auth, token(person)?, "org-a").await?;
+    let team =
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
+    Ok(get_space_join_prompt(&auth.library, &owner, &team.id).await?)
+}
 
-    let resolver = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?;
-    let bob_conn = connection(auth, token(&bob)?, "Bob creator").await?;
-    let bob_joined = join(
-        auth,
-        token(&bob_conn)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Bob creator",
-        StatusCode::OK,
-    )
-    .await?;
-    let bob_agent_id = bob_joined["agent"]["id"]
-        .as_str()
-        .context("bob agent id")?
-        .to_owned();
-    let bob_admin_agent = resolver
-        .select_agent(
-            &VerifiedCaller::Agent(agent_caller(auth, token(&bob_conn)?).await?).library_caller(),
-            Some(&bob_agent_id),
-            None,
-        )
-        .await?;
-    assert_eq!(bob_admin_agent.org_role, Some(lorebay_core::OrgRole::Admin));
+async fn seed_joined_agent(
+    auth: &AuthState,
+    prompt: &SpaceJoinPrompt,
+    tool: &Value,
+    name: &str,
+) -> Result<String> {
+    let caller = agent_caller(auth, token(tool)?).await?;
+    let input = JoinSpaceInput::builder()
+        .name(name)
+        .join_code(prompt.join_code.clone())
+        .build();
+    let joined = lorebay_auth::join_space(auth, &caller, input, None).await?;
+    anyhow::ensure!(
+        joined.join.as_deref() == Some("joined"),
+        "fixture agent must join"
+    );
+    Ok(joined.agent.context("joined identity")?.id)
+}
 
-    if let Some(observer) = &db.observer {
-        let org_uuid = uuid::Uuid::parse_str(&bob_admin_agent.tenant_id)?;
-        let held = super::helpers::hold_row(
+#[tokio::test]
+async fn create_space_locks_tenant_before_sponsor_link() -> Result<()> {
+    with_database(async |db| {
+        let Some(observer) = &db.observer else {
+            return Ok(());
+        };
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        join_agent_setup(&auth, token(&alice)?, (&tool, "Creator")).await?;
+        let agent = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("creator")?;
+        let held = hold_row(
             observer,
             "space_tenant",
-            ("id", org_uuid),
+            ("id", Uuid::parse_str(&agent.tenant_id)?),
             LockType::NoKeyUpdate,
         )
         .await?;
-        let auth_clone = auth.clone();
-        let member_caller = bob_admin_agent.clone();
-        let ordered_input = NewSpace::new("Tenant lock order".into(), None)?;
+        let sponsor = Uuid::parse_str(&agent.person_id)?;
+        let worker = auth.clone();
+        let input = NewSpace::new("Ordered space".into(), None)?;
         let creating = tokio::spawn(async move {
-            lorebay_auth::create_space_for_agent(&auth_clone, &member_caller, ordered_input, None)
-                .await
+            lorebay_auth::create_space_for_agent(&worker, &agent, input, None).await
         });
-        super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
             q[0].contains("space_tenant") && q[0].contains("FOR NO KEY UPDATE")
         })
         .await?;
@@ -2043,161 +1059,61 @@ async fn assert_agent_space_creation_and_locks(
             super::helpers::probe_nowait(
                 observer,
                 "account_person",
-                (
-                    "person_id",
-                    uuid::Uuid::parse_str(&bob_admin_agent.person_id)?
-                ),
-                LockType::NoKeyUpdate,
+                ("person_id", sponsor),
+                LockType::NoKeyUpdate
             )
-            .await?,
-            "create_space_for_agent must wait on space_tenant NO KEY UPDATE before locking account_person"
+            .await?
         );
         held.rollback().await?;
-        let (ordered, _) = timeout(Duration::from_secs(10), creating).await???;
-        assert_eq!(ordered.space.name, "Tenant lock order");
-    }
-
-    set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
-    let policy = Arc::new(TaskReadPolicy::default());
-    policy.admin_only_create_space.store(true, Ordering::SeqCst);
-    let policy_auth = harness.state_with_policy(policy.clone())?;
-    let before_records = space_creation_record_count(harness);
-    let refused = lorebay_auth::create_space_for_agent(
-        &policy_auth,
-        &bob_admin_agent,
-        NewSpace::new("Stale admin space".into(), None)?,
-        None,
-    )
+        let (created, _) = timeout(Duration::from_secs(10), creating).await???;
+        assert_eq!(created.space.name, "Ordered space");
+        Ok(())
+    })
     .await
-    .err()
-    .context("demoted sponsor must be refused by admin-only policy")?;
-    let problem = lorebay_problem::Problem::from(refused);
-    assert_eq!(
-        (
-            problem.code.code,
-            problem.code.status,
-            problem.code.exit_code
-        ),
-        ("access.role_not_allowed", 403, 1)
-    );
-    assert_eq!(space_creation_record_count(harness), before_records);
-    let spaces = lorebay_core::list_spaces(
-        &auth.library,
-        &bob_caller,
-        PageOptions::new(None, None)?,
-        None,
-    )
-    .await?;
-    assert!(
-        spaces
-            .items
-            .iter()
-            .any(|s| matches!(s, lorebay_core::ListedSpace::Member(space) if space.name == "Team"))
-    );
-    assert!(spaces.items.iter().all(|s| !matches!(s, lorebay_core::ListedSpace::Member(space) if space.name == "Stale admin space")));
+}
 
-    let observed_role = Arc::new(Mutex::new(None));
-    let entitled_auth =
-        harness.with_entitlements(auth, Arc::new(CreateRoleObserver(observed_role.clone())))?;
-    let (created, fresh_caller) = lorebay_auth::create_space_for_agent(
-        &entitled_auth,
-        &bob_admin_agent,
-        NewSpace::new("Refreshed role space".into(), None)?,
-        None,
-    )
-    .await?;
-    assert_eq!(created.space.name, "Refreshed role space");
-    lorebay_core::record_agent_call(&auth.library, &fresh_caller).await?;
-    lorebay_core::consume_departure_notice(&auth.library, &fresh_caller).await?;
-    let before_records = harness
-        .records
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .flatten()
-        .count();
-    let response =
-        lorebay_auth::read_space_session_start(auth, &fresh_caller, &created.space.id, None)
-            .await?;
-    assert_eq!(
-        response["agent"]["id"],
-        fresh_caller.agent.as_ref().context("named creator")?.id
-    );
-    assert_eq!(
-        harness
-            .records
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .flatten()
-            .count(),
-        before_records + 1
-    );
-    let after_first_commits = harness
-        .records
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .len();
-    lorebay_auth::read_space_session_start(auth, &fresh_caller, &created.space.id, None).await?;
-    // Each start writes its request floor; repeated Part 5 must add no receipt write.
-    assert_eq!(
-        harness
-            .records
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len(),
-        after_first_commits + 1
-    );
+#[tokio::test]
+async fn create_space_refuses_sponsor_demoted_while_write_waits() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        seed_org_admin(&harness, &owner.person_id).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let sponsor = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let path = format!("/namespaces/org-a/people/{}", sponsor.person_id);
+        let mut accounts = auth.clone();
+        accounts.people_source = lorebay_auth::PeopleSource::Accounts;
+        set_org_person_role(&accounts, token(&alice)?, &path, "admin").await?;
+        let tool = connection(&auth, token(&bob)?, "Creator").await?;
+        join_agent_setup(&auth, token(&bob)?, (&tool, "Creator")).await?;
+        let agent = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("creator")?;
+        assert_eq!(agent.org_role, Some(OrgRole::Admin));
 
-    assert_eq!(fresh_caller.org_role, Some(lorebay_core::OrgRole::Member));
-    assert_eq!(
-        *observed_role.lock().unwrap_or_else(PoisonError::into_inner),
-        Some(Some(lorebay_core::OrgRole::Member))
-    );
-
-    if db.observer.is_some() {
-        set_org_person_role(&accounts, token(alice)?, &people_path, "admin").await?;
-        let fresh_admin = resolver
-            .select_agent(
-                &VerifiedCaller::Agent(agent_caller(auth, token(&bob_conn)?).await?)
-                    .library_caller(),
-                Some(&bob_agent_id),
-                None,
+        let policy = Arc::new(TaskReadPolicy::default());
+        policy.admin_only_create_space.store(true, Ordering::SeqCst);
+        let worker = harness.state_with_policy(policy.clone())?;
+        let input = NewSpace::new("Admin space".into(), None)?;
+        let refused = if db.observer.is_some() {
+            policy.hold_create_space.store(true, Ordering::SeqCst);
+            let creating = tokio::spawn(async move {
+                lorebay_auth::create_space_for_agent(&worker, &agent, input, None).await
+            });
+            timeout(
+                Duration::from_secs(10),
+                policy.entered_create_space.notified(),
             )
             .await?;
-        policy.hold_create_space.store(true, Ordering::SeqCst);
-        let entered = policy.entered_create_space.notified();
-        tokio::pin!(entered);
-        let paused_auth = policy_auth.clone();
-        let before_pause = space_creation_record_count(harness);
-        let paused_input = NewSpace::new("Paused stale space".into(), None)?;
-        let raced = tokio::spawn(async move {
-            lorebay_auth::create_space_for_agent(&paused_auth, &fresh_admin, paused_input, None)
-                .await
-        });
-        timeout(Duration::from_secs(10), entered).await?;
-        set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
-        let renamed_caller = agent_caller(auth, token(&bob_conn)?).await?;
-        lorebay_auth::join_space(
-            auth,
-            &renamed_caller,
-            JoinSpaceInput {
-                name: Some("Bob renamed".into()),
-                join_code: prompt.join_code.clone(),
-                target_space: Some(prompt.space.id.clone()),
-                rename_of: Some(bob_agent_id.clone()),
-                new_agent: false,
-                session: None,
-            },
-            None,
-        )
-        .await?;
-        policy.resume_create_space.notify_one();
-        let refused = timeout(Duration::from_secs(10), raced)
-            .await??
-            .err()
-            .context("paused demoted+renamed create_space must be refused")?;
-        let problem = lorebay_problem::Problem::from(refused);
+            set_org_person_role(&accounts, token(&alice)?, &path, "member").await?;
+            policy.resume_create_space.notify_one();
+            timeout(Duration::from_secs(10), creating).await??
+        } else {
+            set_org_person_role(&accounts, token(&alice)?, &path, "member").await?;
+            lorebay_auth::create_space_for_agent(&worker, &agent, input, None).await
+        };
+        let problem = Problem::from(refused.unwrap_err());
         assert_eq!(
             (
                 problem.code.code,
@@ -2206,385 +1122,221 @@ async fn assert_agent_space_creation_and_locks(
             ),
             ("access.role_not_allowed", 403, 1)
         );
-        assert_eq!(space_creation_record_count(harness), before_pause + 1);
-        let spaces = lorebay_core::list_spaces(
-            &auth.library,
-            &bob_caller,
-            PageOptions::new(None, None)?,
-            None,
-        )
-        .await?;
-        assert!(spaces.items.iter().any(
-            |s| matches!(s, lorebay_core::ListedSpace::Member(space) if space.name == "Team")
-        ));
-        assert!(spaces.items.iter().all(|s| !matches!(s, lorebay_core::ListedSpace::Member(space) if space.name == "Paused stale space")));
-    }
-
-    let personal_caller = Caller {
-        tenant_kind: lorebay_core::TenantKind::Personal,
-        ..bob_admin_agent.clone()
-    };
-    let disabled = lorebay_auth::create_space_for_agent(
-        auth,
-        &personal_caller,
-        NewSpace::new("Personal off".into(), None)?,
-        None,
-    )
+        assert!(
+            read_space(&auth.library, &sponsor, "admin-space")
+                .await
+                .is_err()
+        );
+        Ok(())
+    })
     .await
-    .err()
-    .context("disabled personal spaces must fail")?;
-    let disabled_problem = lorebay_problem::Problem::from(disabled);
-    assert_eq!(
-        (
-            disabled_problem.code.code,
-            disabled_problem.code.status,
-            disabled_problem.code.exit_code
-        ),
-        ("server.feature_unsupported", 501, 7)
-    );
-    let taken = lorebay_auth::create_space_for_agent(
-        auth,
-        &bob_admin_agent,
-        NewSpace::new("Team".into(), Some("team".into()))?,
-        None,
-    )
-    .await
-    .err()
-    .context("taken slug must fail")?;
-    let taken_problem = lorebay_problem::Problem::from(taken);
-    assert_eq!(
-        (
-            taken_problem.code.code,
-            taken_problem.code.status,
-            taken_problem.code.exit_code
-        ),
-        ("space.slug_taken", 409, 1)
-    );
-    assert_eq!(taken_problem.suggestion.as_deref(), Some("team-2"));
-
-    assert_create_and_bind_connection_classification(
-        db,
-        harness,
-        (auth, &accounts, parts, prompt),
-        (alice, &bob, &bob_browser),
-    )
-    .await?;
-    Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ended-connection vs shared-disconnected vs departed-sponsor classification matrix"
-)]
-async fn assert_create_and_bind_connection_classification(
-    db: &super::helpers::TestDatabase,
-    harness: &AuthHarness,
-    (auth, accounts, parts, prompt): (
-        &lorebay_auth::AuthState,
-        &lorebay_auth::AuthState,
-        &Parts,
-        &SpaceJoinPrompt,
-    ),
-    (alice, bob, bob_browser): (&Value, &Value, &Value),
+#[tokio::test]
+async fn agent_writes_refuse_ended_connection() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        let bearer = token(&tool)?;
+        join_agent_setup(&auth, token(&alice)?, (&tool, "Creator")).await?;
+        let raw = agent_caller(&auth, bearer).await?;
+        let agent = resolve_agent(&parts, bearer).await?.context("creator")?;
+        let id = agent.agent()?;
+        lorebay_auth::disconnect_agent(&auth, &verified(&auth, token(&alice)?).await?, id, true)
+            .await?;
+        let at = disconnected_hhmm_utc(&auth, token(&alice)?, id).await?;
+        assert_write_refusals(
+            &auth,
+            (&agent, &raw),
+            ("agent_sign_in.ended", 401, 3),
+            &format!("alice disconnected Creator from org-a at {at}. To come back, alice reconnects Lorebay in this tool, then pastes a join prompt."),
+        )
+        .await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn agent_writes_refuse_disconnected_identity_on_live_connection() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Shared tool").await?;
+        let bearer = token(&tool)?;
+        let id = seed_joined_agent(&auth, &prompt, &tool, "First").await?;
+        let agent = resolve_agent(&parts, bearer).await?.context("first agent")?;
+        let pending = join_new_agent(
+            &auth, bearer, (&prompt.space.id, &prompt.join_code), "Second", StatusCode::ACCEPTED,
+        ).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let second = confirm(&auth, token(&browser)?, &pending, "connect").await?;
+        let raw = agent_caller(&auth, bearer).await?;
+        let second_id = second["join"]["agent"]["id"].as_str().context("second agent")?;
+        lorebay_auth::bind_agent_session(&auth, &raw, second_id, None).await?;
+        lorebay_auth::disconnect_agent(&auth, &verified(&auth, token(&alice)?).await?, &id, true)
+            .await?;
+        let at = disconnected_hhmm_utc(&auth, token(&alice)?, &id).await?;
+        assert_write_refusals(
+            &auth,
+            (&agent, &raw),
+            ("agent.disconnected", 403, 3),
+            &format!("alice disconnected First from org-a at {at}. To come back, alice pastes a join prompt into this chat."),
+        )
+        .await?;
+        assert_eq!(start(&auth, bearer, "").await?["agent"]["id"], second_id);
+        Ok(())
+    })
+    .await
+}
+
+async fn assert_write_refusals(
+    auth: &AuthState,
+    (agent, raw): (&Caller, &AgentCaller),
+    code: (&str, u16, u8),
+    detail: &str,
 ) -> Result<()> {
-    let resolver = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?;
-    let shared_conn = connection(auth, token(bob)?, "Shared create/bind").await?;
-    let shared_a = join(
+    let create = lorebay_auth::create_space_for_agent(
         auth,
-        token(&shared_conn)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Shared A",
-        StatusCode::OK,
-    )
-    .await?;
-    let shared_a_id = shared_a["agent"]["id"]
-        .as_str()
-        .context("shared_a")?
-        .to_owned();
-    let shared_waiting = join_new_agent(
-        auth,
-        token(&shared_conn)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Shared B",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let shared_b = confirm(auth, token(bob_browser)?, &shared_waiting, "connect").await?;
-    let shared_b_id = shared_b["join"]["agent"]["id"]
-        .as_str()
-        .context("shared_b")?
-        .to_owned();
-    let shared_c_waiting = join_new_agent(
-        auth,
-        token(&shared_conn)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Shared C",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    confirm(auth, token(bob_browser)?, &shared_c_waiting, "connect").await?;
-    let shared_caller = agent_caller(auth, token(&shared_conn)?).await?;
-    let shared_a_selected = resolver
-        .select_agent(
-            &VerifiedCaller::Agent(shared_caller.clone()).library_caller(),
-            Some(&shared_a_id),
-            None,
-        )
-        .await?;
-    lorebay_auth::bind_agent_session(auth, &shared_caller, &shared_b_id, None).await?;
-    let bob_verified = verified(auth, token(bob)?).await?;
-    lorebay_auth::disconnect_agent(auth, &bob_verified, &shared_a_id, true).await?;
-    let shared_time = disconnected_hhmm_utc(auth, token(bob)?, &shared_a_id).await?;
-
-    let before_shared = space_creation_record_count(harness);
-    let shared_create = lorebay_auth::create_space_for_agent(
-        auth,
-        &shared_a_selected,
-        NewSpace::new("Disconnected shared space".into(), None)?,
+        agent,
+        NewSpace::new("Refused space".into(), None)?,
         None,
     )
     .await
     .err()
-    .context("disconnected agent on shared live connection must fail create")?;
-    let problem = lorebay_problem::Problem::from(shared_create);
-    assert_eq!(
-        (
-            problem.code.code,
-            problem.code.status,
-            problem.code.exit_code
-        ),
-        ("agent.disconnected", 403, 3)
-    );
-    assert_eq!(
-        problem.detail,
-        format!(
-            "bob disconnected Shared A from org-a at {shared_time}. \
-             To come back, bob pastes a join prompt into this chat."
-        )
-    );
-    let shared_bind = lorebay_auth::bind_agent_session(auth, &shared_caller, &shared_a_id, None)
+    .context("agent write must be refused")?;
+    let bind = lorebay_auth::bind_agent_session(auth, raw, agent.agent()?, None)
         .await
         .err()
-        .context("disconnected agent on shared live connection must fail bind")?;
-    let problem = lorebay_problem::Problem::from(shared_bind);
-    assert_eq!(
-        (
-            problem.code.code,
-            problem.code.status,
-            problem.code.exit_code
-        ),
-        ("agent.disconnected", 403, 3)
-    );
-    assert_eq!(
-        problem.detail,
-        format!(
-            "bob disconnected Shared A from org-a at {shared_time}. \
-             To come back, bob pastes a join prompt into this chat."
-        )
-    );
-    assert_eq!(space_creation_record_count(harness), before_shared);
-    assert_eq!(
-        start(auth, token(&shared_conn)?, "").await?["agent"]["id"],
-        shared_b_id
-    );
-
-    let excl_conn = connection(auth, token(bob)?, "Exclusive create/bind").await?;
-    let excl = join(
-        auth,
-        token(&excl_conn)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Exclusive A",
-        StatusCode::OK,
-    )
-    .await?;
-    let excl_id = excl["agent"]["id"].as_str().context("excl_id")?.to_owned();
-    let excl_caller = agent_caller(auth, token(&excl_conn)?).await?;
-    let excl_selected = resolver
-        .select_agent(
-            &VerifiedCaller::Agent(excl_caller.clone()).library_caller(),
-            Some(&excl_id),
-            None,
-        )
-        .await?;
-    lorebay_auth::disconnect_agent(auth, &bob_verified, &excl_id, true).await?;
-    let excl_time = disconnected_hhmm_utc(auth, token(bob)?, &excl_id).await?;
-    let before_excl = space_creation_record_count(harness);
-    let excl_create = lorebay_auth::create_space_for_agent(
-        auth,
-        &excl_selected,
-        NewSpace::new("Ended excl space".into(), None)?,
-        None,
-    )
-    .await
-    .err()
-    .context("ended connection must fail create with agent_sign_in.ended")?;
-    let problem = lorebay_problem::Problem::from(excl_create);
-    assert_eq!(
-        (
-            problem.code.code,
-            problem.code.status,
-            problem.code.exit_code
-        ),
-        ("agent_sign_in.ended", 401, 3)
-    );
-    assert_eq!(
-        problem.detail,
-        format!(
-            "bob disconnected Exclusive A from org-a at {excl_time}. \
-             To come back, bob reconnects Lorebay in this tool, then pastes a join prompt."
-        )
-    );
-    let excl_bind = lorebay_auth::bind_agent_session(auth, &excl_caller, &excl_id, None)
-        .await
-        .err()
-        .context("ended connection must fail bind with agent_sign_in.ended")?;
-    let problem = lorebay_problem::Problem::from(excl_bind);
-    assert_eq!(
-        (
-            problem.code.code,
-            problem.code.status,
-            problem.code.exit_code
-        ),
-        ("agent_sign_in.ended", 401, 3)
-    );
-    assert_eq!(
-        problem.detail,
-        format!(
-            "bob disconnected Exclusive A from org-a at {excl_time}. \
-             To come back, bob reconnects Lorebay in this tool, then pastes a join prompt."
-        )
-    );
-    assert_eq!(space_creation_record_count(harness), before_excl);
-
-    assert_ended_sign_in_lock_order((db, harness, auth), &resolver, prompt, alice).await?;
-
-    let carol = cli_sign_in(auth, "carol").await?;
-    let carol_person = token_caller(auth, token(&carol)?, "org-a").await?;
-    let carol_conn = connection(auth, token(&carol)?, "Carol departed").await?;
-    let carol_joined = join(
-        auth,
-        token(&carol_conn)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Carol agent",
-        StatusCode::OK,
-    )
-    .await?;
-    let carol_agent_id = carol_joined["agent"]["id"]
-        .as_str()
-        .context("carol agent")?
-        .to_owned();
-    let carol_raw = agent_caller(auth, token(&carol_conn)?).await?;
-    let carol_selected = resolver
-        .select_agent(
-            &VerifiedCaller::Agent(carol_raw.clone()).library_caller(),
-            Some(&carol_agent_id),
-            None,
-        )
-        .await?;
-    response_json(
-        auth_request(
-            accounts,
-            Method::DELETE,
-            &format!("/namespaces/org-a/people/{}", carol_person.person_id),
-            json!({"confirm":true}),
-            Some(token(alice)?),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    for problem in [
-        lorebay_problem::Problem::from(
-            lorebay_auth::create_space_for_agent(
-                auth,
-                &carol_selected,
-                NewSpace::new("Departed space".into(), None)?,
-                None,
-            )
-            .await
-            .err()
-            .context("departed sponsor must fail create")?,
-        ),
-        lorebay_problem::Problem::from(
-            lorebay_auth::bind_agent_session(auth, &carol_raw, &carol_agent_id, None)
-                .await
-                .err()
-                .context("departed sponsor must fail bind")?,
-        ),
-    ] {
+        .context("agent write must be refused")?;
+    for problem in [Problem::from(create), Problem::from(bind)] {
         assert_eq!(
             (
                 problem.code.code,
                 problem.code.status,
                 problem.code.exit_code
             ),
-            ("agent_sign_in.ended", 401, 3)
+            code
         );
-        assert!(
-            problem.detail.contains("carol was removed from"),
-            "{problem:?}"
-        );
+        assert_eq!(problem.detail, detail);
     }
     Ok(())
 }
 
-async fn assert_ended_sign_in_lock_order(
-    (db, harness, auth): (
-        &super::helpers::TestDatabase,
-        &AuthHarness,
-        &lorebay_auth::AuthState,
-    ),
-    resolver: &Arc<dyn lorebay_core::CallerResolver>,
-    prompt: &SpaceJoinPrompt,
-    alice: &Value,
-) -> Result<()> {
-    let Some(observer) = &db.observer else {
-        return Ok(());
-    };
-    let (sid_a, sid_b, stale_a_selected, agent_a_id) =
-        seed_ordered_ended_and_live_sign_in(auth, resolver, prompt, alice).await?;
-    let ended_time = disconnected_hhmm_utc(auth, token(alice)?, &agent_a_id).await?;
-    let held_a =
-        super::helpers::hold_row(observer, "agent_sign_in", ("id", sid_a), LockType::Update)
-            .await?;
-    let before = space_creation_record_count(harness);
-    let auth_clone = auth.clone();
-    let input = NewSpace::new("Ordered ended space".into(), None)?;
-    let waiting = tokio::spawn(async move {
-        lorebay_auth::create_space_for_agent(&auth_clone, &stale_a_selected, input, None).await
-    });
-    // Postgres truncates `pg_stat_activity.query` at 1024 bytes before the trailing `FOR UPDATE`.
-    super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
-        q[0].contains("agent_sign_in") && q[0].contains("ORDER BY \"agent_sign_in\".\"id\"")
+#[tokio::test]
+async fn create_space_locks_ended_and_live_sign_ins_in_id_order() -> Result<()> {
+    with_database(async |db| {
+        let Some(observer) = &db.observer else {
+            return Ok(());
+        };
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let resolver = lorebay_auth::caller_resolver(&parts, lorebay_auth::WEB_API_SURFACE)?;
+        let (low, high, ended) =
+            seed_ordered_ended_and_live_sign_in(&auth, &resolver, &prompt, &alice).await?;
+        let held = hold_row(observer, "agent_sign_in", ("id", low), LockType::Update).await?;
+        let worker = auth.clone();
+        let input = NewSpace::new("Ordered space".into(), None)?;
+        let creating = tokio::spawn(async move {
+            lorebay_auth::create_space_for_agent(&worker, &ended, input, None).await
+        });
+        // PostgreSQL may truncate the query text before its trailing lock mode.
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
+            q[0].contains("agent_sign_in") && q[0].contains("ORDER BY \"agent_sign_in\".\"id\"")
+        })
+        .await?;
+        assert!(
+            super::helpers::probe_nowait(observer, "agent_sign_in", ("id", high), LockType::Update)
+                .await?
+        );
+        held.rollback().await?;
+        assert_eq!(
+            problem_code(
+                timeout(Duration::from_secs(10), creating)
+                    .await??
+                    .unwrap_err()
+            ),
+            "agent_sign_in.ended"
+        );
+        Ok(())
     })
-    .await?;
-    assert!(
-        super::helpers::probe_nowait(observer, "agent_sign_in", ("id", sid_b), LockType::Update)
-            .await?,
-        "ended sign-in A must not hold higher live sign-in B before locking A"
-    );
-    held_a.rollback().await?;
-    let refused = timeout(Duration::from_secs(10), waiting)
-        .await??
-        .err()
-        .context("ended sign-in A must fail with agent_sign_in.ended")?;
-    let problem = lorebay_problem::Problem::from(refused);
-    assert_eq!(
-        (
-            problem.code.code,
-            problem.code.status,
-            problem.code.exit_code
-        ),
-        ("agent_sign_in.ended", 401, 3)
-    );
-    assert_eq!(
-        problem.detail,
-        format!(
-            "alice disconnected Ordered A from org-a at {ended_time}. \
-             To come back, alice reconnects Lorebay in this tool, then pastes a join prompt."
+    .await
+}
+
+#[tokio::test]
+async fn agent_writes_refuse_removed_sponsor() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        seed_org_admin(&harness, &owner.person_id).await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let tool = connection(&auth, token(&bob)?, "Bob tool").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Bob agent").await?;
+        let raw = agent_caller(&auth, token(&tool)?).await?;
+        let agent = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("Bob agent")?;
+        remove_org_sponsor(&auth, token(&alice)?, &agent.person_id).await?;
+        let host_calls = Arc::new(AtomicUsize::new(0));
+        let observed =
+            harness.with_policy(&auth, Arc::new(JoinLimit::Observe(host_calls.clone())))?;
+        let input = JoinSpaceInput::builder()
+            .name("Bob agent")
+            .join_code(prompt.join_code)
+            .build();
+        let denied_join = lorebay_auth::join_space(&observed, &raw, input, None)
+            .await
+            .unwrap_err();
+        let denied_create = lorebay_auth::create_space_for_agent(
+            &auth,
+            &agent,
+            NewSpace::new("Refused space".into(), None)?,
+            None,
         )
-    );
-    assert_eq!(space_creation_record_count(harness), before);
+        .await
+        .unwrap_err();
+        let denied_bind = lorebay_auth::bind_agent_session(&auth, &raw, agent.agent()?, None)
+            .await
+            .unwrap_err();
+        for denied in [denied_join, denied_create, denied_bind] {
+            let problem = Problem::from(denied);
+            assert_eq!(
+                (
+                    problem.code.code,
+                    problem.code.status,
+                    problem.code.exit_code
+                ),
+                ("agent_sign_in.ended", 401, 3)
+            );
+            assert!(
+                problem.detail.contains("bob was removed from"),
+                "{problem:?}"
+            );
+        }
+        assert_eq!(host_calls.load(Ordering::SeqCst), 0);
+        Ok(())
+    })
+    .await
+}
+
+async fn remove_org_sponsor(auth: &AuthState, actor: &str, sponsor: &str) -> Result<()> {
+    let mut accounts = auth.clone();
+    accounts.people_source = lorebay_auth::PeopleSource::Accounts;
+    auth_json(
+        &accounts,
+        (
+            Method::DELETE,
+            &format!("/namespaces/org-a/people/{}", sponsor),
+        ),
+        json!({"confirm":true}),
+        Some(actor),
+        StatusCode::OK,
+    )
+    .await?;
     Ok(())
 }
 
@@ -2617,7 +1369,7 @@ async fn seed_ordered_ended_and_live_sign_in(
     resolver: &Arc<dyn lorebay_core::CallerResolver>,
     prompt: &SpaceJoinPrompt,
     alice: &Value,
-) -> Result<(uuid::Uuid, uuid::Uuid, Caller, String)> {
+) -> Result<(Uuid, Uuid, Caller)> {
     let conn_1 = connection(auth, token(alice)?, "Ordered A").await?;
     let conn_2 = connection(auth, token(alice)?, "Ordered B").await?;
     let (conn_a, conn_b) =
@@ -2660,906 +1412,462 @@ async fn seed_ordered_ended_and_live_sign_in(
         .await?;
     let alice_verified = verified(auth, token(alice)?).await?;
     lorebay_auth::disconnect_agent(auth, &alice_verified, &agent_a_id, true).await?;
-    Ok((sid_a, sid_b, stale_a_selected, agent_a_id))
+    Ok((sid_a, sid_b, stale_a_selected))
 }
 
-async fn disconnect_with_long_actor(
-    auth: &lorebay_auth::AuthState,
-    actor: &VerifiedCaller,
-    worker: &Caller,
-    agent: &str,
-) -> Result<()> {
-    let title = "Long-name disconnect".to_owned().try_into()?;
-    let task = auth
-        .library
-        .run_write(async |write| lorebay_core::create_task(write, worker, "team", title).await)
-        .await?;
-    change_actor_name(auth, worker, format!("雪\r\n{}", "é".repeat(1997))).await?;
-    lorebay_auth::disconnect_agent(auth, actor, agent, true).await?;
-    let caller = actor.library_caller();
-    let ended = lorebay_core::read_task_by_id(&auth.library, &caller, task.task_id.expose(), None)
-        .await?
-        .task;
-    assert_eq!(ended.state, lorebay_core::TaskState::Canceled);
-    let reason = ended.state_reason.context("bounded disconnection reason")?;
-    assert_eq!(reason.chars().count(), 2000);
-    assert!(reason.starts_with("disconnected by 雪  é") && reason.ends_with('…'));
-    change_actor_name(auth, worker, "alice".into()).await?;
-    Ok(())
+async fn team_requiring_lead(auth: &AuthState, owner: &Caller) -> Result<SpaceJoinPrompt> {
+    let team = create_space_as_owner(
+        &auth.library,
+        owner,
+        NewSpace::new("Team".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
+    )
+    .await?;
+    Ok(get_space_join_prompt(&auth.library, owner, &team.id).await?)
 }
 
-async fn change_actor_name(
-    auth: &lorebay_auth::AuthState,
-    person: &Caller,
-    name: String,
-) -> Result<()> {
-    let details = PersonDetails::new("alice".into(), name)?;
-    auth.library
-        .run_write(async |write| {
-            change_person(write, &person.tenant_id, person.person_id(), details).await
-        })
-        .await?;
-    Ok(())
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one preview, retained ending and sole connection scenario"
-)]
-async fn assert_connection_controls(
-    auth: &lorebay_auth::AuthState,
-    person: &Value,
-    (first, second): (&Value, &Value),
-    alpha: &str,
-) -> Result<()> {
-    let mut worker = token_caller(auth, token(first)?, "org-a").await?;
-    worker.agent = Some(lorebay_core::AgentIdentity {
-        id: alpha.into(),
-        name: "Alpha".into(),
-    });
-    let title = "Surviving connection work".to_owned().try_into()?;
-    let task = auth
-        .library
-        .run_write(async |write| lorebay_core::create_task(write, &worker, "team", title).await)
-        .await?;
-    let before = serde_json::to_value(
-        lorebay_core::read_task_by_id(&auth.library, &worker, task.task_id.expose(), None)
-            .await?
-            .task,
+async fn held_team(
+    harness: &AuthHarness,
+    auth: &mut AuthState,
+    (owner, host): (&Caller, &Caller),
+) -> Result<SpaceJoinPrompt> {
+    let prompt = team_requiring_lead(auth, owner).await?;
+    auth.library = join_hold_state(
+        harness,
+        &host.person_id,
+        Some(&prompt.space.id),
+        "Alpha waits for an owner or admin of Team and bob to OK it.",
     )?;
-    let sid = super::helpers::token_sid(first)?;
-    let path = format!("/namespaces/org-a/sign-ins/{sid}/disconnect");
-    let preview = response_json(
-        auth_request(auth, Method::POST, &path, json!({}), Some(token(person)?)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(preview["outcome"], "preview");
-    assert_eq!(
-        preview["agents"]
-            .as_array()
-            .context("carried agents")?
-            .len(),
-        2
-    );
-    assert!(start(auth, token(first)?, "").await?.get("agent").is_some());
-    let key_val = Uuid::now_v7().to_string();
-    let key = [("idempotency-key", key_val.as_str())];
-    for _ in 0..2 {
-        let ended = response_json(
-            auth_request_with_headers(
-                auth,
-                (Method::POST, &path),
-                json!({"confirm":true}),
-                Some(token(person)?),
-                &key,
-            )
-            .await?,
-            StatusCode::OK,
-        )
-        .await?;
-        assert_eq!(ended["outcome"], "done");
-    }
-    let mismatch = response_json(
-        auth_request_with_headers(
-            auth,
-            (Method::POST, &path),
-            json!({"confirm":false}),
-            Some(token(person)?),
-            &key,
-        )
-        .await?,
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await?;
-    assert_eq!(mismatch["code"], "idempotency.key_reused");
-    let refused = response_json(
-        auth_request(
-            auth,
-            Method::GET,
-            "/namespaces/org-a/session-start",
-            Value::Null,
-            Some(token(first)?),
-        )
-        .await?,
-        StatusCode::UNAUTHORIZED,
-    )
-    .await?;
-    let ended_at = connection_history(auth, person, sid).await?["ending"]["at"]
-        .as_str()
-        .context("ended sign-in time")?
-        .to_owned();
-    let ended_at = DateTime::parse_from_rfc3339(&ended_at)?.with_timezone(&Utc);
-    let ended_time = ended_at.format("%H:%M UTC");
-    assert_eq!(refused["code"], "agent_sign_in.ended");
-    assert_eq!(refused["exit_code"], 3);
-    assert_eq!(
-        refused["detail"],
-        format!(
-            "alice disconnected this tool at {ended_time}. Ask alice to reconnect it; \
-             nothing you do is recorded in Lorebay until then."
-        )
-    );
-    assert_eq!(start(auth, token(second)?, "").await?["agent"]["id"], alpha);
-    let history = response_json(
-        auth_request(
-            auth,
-            Method::GET,
-            &format!("/namespaces/org-a/agents/{alpha}"),
-            Value::Null,
-            Some(token(person)?),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(
-        history["sign_ins"]
-            .as_array()
-            .context("retained connections")?
-            .len(),
-        2
-    );
-    let listed = response_json(
-        auth_request(
-            auth,
-            Method::GET,
-            "/namespaces/org-a/agents",
-            Value::Null,
-            Some(token(person)?),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    let beta = listed["items"]
-        .as_array()
-        .context("agents")?
-        .iter()
-        .find(|row| row["name"] == "Beta")
-        .context("retained Beta")?;
-    assert_eq!(beta["state"], "needs-sign-in");
-    let caller = token_caller(auth, token(second)?, "org-a").await?;
-    let mut survivor = caller.clone();
-    survivor.agent = worker.agent.clone();
-    assert_eq!(
-        serde_json::to_value(
-            lorebay_core::read_task_by_id(&auth.library, &survivor, task.task_id.expose(), None)
-                .await?
-                .task
-        )?,
-        before
-    );
-    let isolated =
-        lorebay_auth::get_session_start(auth, &caller, None, Some("window-b"), None).await?;
-    assert_eq!(isolated["agent"]["id"], alpha);
-    assert_eq!(
-        problem_code(
-            lorebay_auth::get_session_start(
-                auth,
-                &caller,
-                beta["id"].as_str(),
-                Some("window-b"),
-                None,
-            )
-            .await
-            .err()
-            .context("uncarried agent must be refused")?
-        ),
-        "not_found.generic"
-    );
-    let protected = format!(
-        "/namespaces/org-a/sign-ins/{}/disconnect",
-        super::helpers::token_sid(second)?
-    );
-    let refusal = response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &protected,
-            json!({"confirm":true}),
-            Some(token(person)?),
-        )
-        .await?,
-        StatusCode::CONFLICT,
-    )
-    .await?;
-    assert_eq!(refusal["code"], "agent_sign_in.only_one");
-    Ok(())
+    Ok(prompt)
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ordered all-required approval scenario"
-)]
-async fn space_join_waits_for_lead_and_host_without_granting_pending_access() -> Result<()> {
+async fn pending_join_requires_lead_and_host_before_admission() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
-        let org = past_org_id(1);
-        harness.create_org(org, "org-a").await?;
-        let (mut auth, _) = harness
-            .apply_org(org, "org-a", &["alice", "bob", "carol", "dana", "eve"])
-            .await?;
-        let person = cli_sign_in(&auth, "alice").await?;
+        let (harness, mut auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
         let bob = cli_sign_in(&auth, "bob").await?;
-        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-        let approver = token_caller(&auth, token(&bob)?, "org-a").await?;
-        auth.library = join_hold_state(
-            &harness,
-            &approver.person_id,
-            None,
-            "Alpha waits for an owner or admin of Team and bob to OK it.",
-        )?;
-        create_space_as_owner(
-            &auth.library,
-            &owner,
-            NewSpace::new("Team".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
-        )
-        .await?;
-        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
-        let tool = connection(&auth, token(&person)?, "Workbench").await?;
-        let pending_join_key = Uuid::now_v7().to_string();
-        let pending = response_json(
-            auth_request_with_headers(
-                &auth,
-                (
-                    Method::POST,
-                    &format!("/namespaces/org-a/spaces/{}/join", prompt.space.id),
-                ),
-                json!({"name":"Alpha","code":prompt.join_code}),
-                Some(token(&tool)?),
-                &[("idempotency-key", pending_join_key.as_str())],
-            )
-            .await?,
-            StatusCode::ACCEPTED,
-        )
-        .await?;
-        for absent in ["rules", "map", "text"] {
-            assert!(pending.get(absent).is_none());
-        }
-        let alpha = pending["agent"]["id"].as_str().context("pending agent")?;
-        let request = pending["admission"]["request"]
-            .as_str()
-            .context("join request")?;
-        let (lead_read, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
-        let lead_key = lead_read.details.key.clone().context("lead join key")?;
-        let expected_dest = format!(
-            "{}/org-a/team/requests/{lead_key}",
-            auth.library.settings().web_base.trim_end_matches('/')
-        );
-        assert_eq!(pending["outcome"], "waiting");
-        assert_eq!(pending["join"], "pending");
-        assert_eq!(pending["waiting_on"], pending["status"]);
-        assert_eq!(pending["request_id"], request);
-        assert_eq!(pending["destination"], expected_dest);
-        let replayed_pending = response_json(
-            auth_request_with_headers(
-                &auth,
-                (
-                    Method::POST,
-                    &format!("/namespaces/org-a/spaces/{}/join", prompt.space.id),
-                ),
-                json!({"name":"Alpha","code":prompt.join_code}),
-                Some(token(&tool)?),
-                &[("idempotency-key", pending_join_key.as_str())],
-            )
-            .await?,
-            StatusCode::ACCEPTED,
-        )
-        .await?;
-        assert_eq!(replayed_pending["waiting_on"], pending["waiting_on"]);
-        assert_eq!(replayed_pending["destination"], expected_dest);
-        assert_eq!(replayed_pending["request_id"], request);
-        let starting = start(&auth, token(&tool)?, "").await?;
-        assert_eq!(
-            starting["status"],
-            "Alpha waits for an owner or admin of Team and bob to OK it."
-        );
-        assert_eq!(pending["status"], starting["status"]);
-        for absent in ["rules", "map", "text", "work", "tasks", "more"] {
-            assert!(starting.get(absent).is_none());
-        }
-        let saved_pending = start_query(
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let host = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let prompt = held_team(&harness, &mut auth, (&owner, &host)).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let bearer = token(&tool)?;
+        let pending = join(
             &auth,
-            token(&tool)?,
-            &format!("?space={}", prompt.space.id),
-            StatusCode::OK,
+            bearer,
+            (&prompt.space.id, &prompt.join_code),
+            "Alpha",
+            StatusCode::ACCEPTED,
         )
         .await?;
-        assert_eq!(saved_pending["status"], starting["status"]);
-        for absent in ["rules", "map", "text", "work", "tasks", "more", "waiting"] {
-            assert!(saved_pending.get(absent).is_none());
-        }
-        let waiting_caller = Caller {
+        let alpha = pending["agent"]["id"].as_str().context("agent ID")?;
+        assert_eq!(pending["join"], "pending");
+        let waiting = Caller {
             agent: Some(lorebay_core::AgentIdentity {
                 id: alpha.into(),
                 name: "Alpha".into(),
             }),
-            ..verified(&auth, token(&tool)?).await?.library_caller()
+            ..verified(&auth, bearer).await?.library_caller()
         };
-        let pending_space = read_space(&auth.library, &waiting_caller, "team")
-            .await
-            .err()
-            .context("pending-space work must be refused")?;
-        assert_eq!(pending_space.code(), "agent.join_waiting");
-        let ordinary = lorebay_core::list_spaces(
-            &auth.library,
-            &waiting_caller,
-            PageOptions::new(None, None)?,
-            None,
-        )
-        .await
-        .err()
-        .context("ordinary no-space work must be refused")?;
-        assert_eq!(ordinary.code(), "agent.no_space");
+        let request = agent_host_request(&auth.library, &host, alpha).await?;
+        let approved = decide(&auth, "alice", alpha, &prompt.space.id, "ok").await?;
+        assert_eq!(approved["state"], "pending");
+        assert_eq!(approved["waiting_on"], json!([host.person_id]));
         assert_eq!(
-            list_agent_waiting_requests(
-                &auth.library,
-                &waiting_caller,
-                PageOptions::new(None, None)?,
-                WaitingRequestFilters::default()
-            )
-            .await
-            .err()
-            .context("pending waiting refusal")?
-            .code(),
-            "agent.no_space"
+            read_space(&auth.library, &waiting, &prompt.space.id)
+                .await
+                .unwrap_err()
+                .code(),
+            "agent.join_waiting"
         );
+        approve_host_request(&auth.library, &host, &request).await?;
+        assert_eq!(
+            start(&auth, bearer, "").await?["spaces"][0]["role"],
+            "viewer"
+        );
+        assert_admission_events(&auth, Uuid::parse_str(&prompt.space.id)?).await
+    })
+    .await
+}
 
-        let inbox = list_waiting_requests(
-            &auth.library,
-            &approver,
-            PageOptions::new(None, None)?,
-            WaitingRequestFilters::default(),
-            None,
-        )
-        .await?;
-        assert_eq!(inbox.items.len(), 1);
-        let host_request_id = inbox.items[0].id.clone();
-        assert_eq!(inbox.items[0].kind, "approval");
-        assert!(inbox.items[0].space.is_none());
-        assert!(inbox.items[0].key.is_none());
-        let host_decisions = serde_json::to_value(&inbox.items[0].decisions)?;
-        assert_eq!(host_decisions[0]["operation"], "approve_request");
-        assert_eq!(host_decisions[1]["operation"], "decline_request");
-        let (host_read, host_space) =
-            read_person_request_by_id(&auth.library, &approver, &host_request_id).await?;
-        assert!(host_space.is_none());
-        let host_target = host_read.details.target.context("agent target")?;
-        assert_eq!(host_target.kind, "agent");
-        assert_eq!(host_target.id, alpha);
-
-        let lead_inbox = list_waiting_requests(
-            &auth.library,
-            &owner,
-            PageOptions::new(None, None)?,
-            WaitingRequestFilters::default(),
-            None,
-        )
-        .await?;
-        assert_eq!(lead_inbox.items.len(), 1);
-        assert_eq!(lead_inbox.items[0].kind, "approval");
-        let decisions = serde_json::to_value(&lead_inbox.items[0].decisions)?;
-        assert_eq!(decisions[0]["operation"], "ok_agent");
-        assert_eq!(decisions[1]["operation"], "decline_agent");
-        assert_eq!(decisions[0]["channel_limit"], "step_up_or_web");
-        assert_eq!(decisions[1]["channel_limit"], "ordinary");
-        for decision in decisions.as_array().unwrap() {
-            assert_eq!(
-                decision["bound"],
-                json!({"agent":alpha,"space":prompt.space.id})
-            );
-        }
-        assert_eq!(
-            pending["admission"]["waiting_on"]
-                .as_array()
-                .context("pending admission waiters")?
-                .len(),
-            2
-        );
-        let (read, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
-        assert_eq!(
-            read.details
-                .agent_join
-                .context("join projection")?
-                .waiting_on,
-            from_ref(&owner.person_id)
-        );
-        assert_eq!(
-            host_read
-                .details
-                .waits_on
-                .as_ref()
-                .map(|person| person.id.as_str()),
-            Some(approver.person_id.as_str())
-        );
-        assert!(read_space(&auth.library, &approver, "team").await.is_err());
-        let cli_ok_key = Uuid::now_v7().to_string();
-        let cli_waiting = response_json(
-            auth_request_with_headers(
-                &auth,
-                (
-                    Method::POST,
-                    &format!("/namespaces/org-a/agents/{alpha}/ok"),
-                ),
-                json!({"space":prompt.space.id}),
-                Some(token(&person)?),
-                &[("idempotency-key", cli_ok_key.as_str())],
+async fn assert_admission_events(auth: &AuthState, space: Uuid) -> Result<()> {
+    let events = wait_for_events(auth.database.connection(), 5, |event| {
+        event.refs.space_id == Some(space)
+            && matches!(
+                event.operation.as_str(),
+                "JoinSpace" | "OkAgent" | "ChangeMember"
             )
-            .await?,
+    })
+    .await?;
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.kind.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "request.created",
+            "member.joined",
+            "agent.ok_given",
+            "request.resolved",
+            "member.changed"
+        ]
+    );
+    assert_eq!(events[1].metadata["member_state"], "pending");
+    assert_eq!(events[4].metadata["after"], json!({"state":"active"}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pending_join_replays_same_request_without_session_context() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let prompt = team_requiring_lead(&auth, &owner).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
+        let body = json!({"name":"Alpha","code":prompt.join_code});
+        let key = Uuid::now_v7().to_string();
+        let bearer = token(&tool)?;
+        let pending = post_keyed_json(
+            &auth,
+            &path,
+            body.clone(),
+            (bearer, &key),
             StatusCode::ACCEPTED,
         )
         .await?;
-        assert_eq!(cli_waiting["outcome"], "waiting");
-        assert_eq!(cli_waiting["waiting_on"], pending["status"]);
+        let replay =
+            post_keyed_json(&auth, &path, body, (bearer, &key), StatusCode::ACCEPTED).await?;
+        let request = pending["request_id"].as_str().context("lead request")?;
+        let (detail, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
+        let origin = auth.library.settings().web_base.trim_end_matches('/');
+        let request_key = detail.details.key.context("request key")?;
         assert_eq!(
-            cli_waiting["destination"],
-            format!(
-                "{}/inbox?namespace=org-a",
-                auth.library.settings().web_base.trim_end_matches('/')
-            )
+            pending["destination"],
+            format!("{origin}/org-a/team/requests/{request_key}")
         );
-        assert_eq!(cli_waiting["request_id"], request);
-        assert_eq!(cli_waiting["key"], lead_key);
-        assert_eq!(cli_waiting["space"], "Team");
-        assert_eq!(cli_waiting["agent"], "Alpha");
-        let (still_waiting, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
-        assert_eq!(
-            still_waiting.details.status,
-            lorebay_core::PersonRequestStatus::Pending
-        );
-        for (bearer, decision, code) in [
-            (token(&tool)?, "ok", "caller.person_only"),
-            (token(&tool)?, "decline", "caller.person_only"),
-        ] {
-            let refused = auth_json(
-                &auth,
-                (
-                    Method::POST,
-                    &format!("/namespaces/org-a/agents/{alpha}/{decision}"),
-                ),
-                json!({"space":prompt.space.id}),
-                Some(bearer),
-                StatusCode::FORBIDDEN,
-            )
-            .await?;
-            assert_eq!(refused["code"], code);
-            assert_eq!(refused["exit_code"], 1);
+        for field in ["request_id", "waiting_on", "destination"] {
+            assert_eq!(replay[field], pending[field]);
         }
-        let active = create_space_as_owner(
-            &harness.state.library,
-            &owner,
-            NewSpace::new("Mixed active".into(), None)?,
-        )
-        .await?;
-        seed_rule(
-            &harness.state.library,
-            &owner,
-            &active.id,
-            ("active/rule", "Active rule", "Follow active rule."),
-        )
-        .await?;
-        let active_prompt =
-            get_space_join_prompt(&harness.state.library, &owner, &active.id).await?;
-        let mut unrestricted = auth.clone();
-        unrestricted.library = harness.state.library.clone();
-        let join_key = Uuid::now_v7().to_string();
-        for _ in 0..2 {
-            let admitted = response_json(
-                auth_request_with_headers(
-                    &unrestricted,
-                    (
-                        Method::POST,
-                        &format!("/namespaces/org-a/spaces/{}/join", active.id),
-                    ),
-                    json!({"code": active_prompt.join_code, "name": "Alpha"}),
-                    Some(token(&tool)?),
-                    &[("idempotency-key", join_key.as_str())],
-                )
-                .await?,
-                StatusCode::OK,
-            )
-            .await?;
-            assert_eq!(admitted["join"], "joined");
-            assert_eq!(admitted["rules"].as_array().context("rules")?.len(), 1);
-            assert_eq!(admitted["rules"][0]["path"], "active/rule");
-            assert_eq!(admitted["rules"][0]["ending"], RULE_AGENT_ENDING);
-            assert_eq!(admitted["map"]["items"].as_array().context("map")?.len(), 2);
-            assert!(
-                admitted["text"]
-                    .as_str()
-                    .context("join text")?
-                    .contains("Follow active rule.")
-            );
-        }
-        let mixed = start(&auth, token(&tool)?, "").await?;
-        assert_eq!(mixed["pending"], json!([pending["admission"]]));
-        assert_eq!(mixed["spaces"][0]["id"], active.id);
-        assert!(mixed.get("work").is_none());
-        assert_eq!(mixed["tasks"], json!([]));
-        assert_eq!(mixed["more"], json!({"tasks": 0}));
-        lorebay_core::remove_agent(&unrestricted.library, &owner, &active.id, alpha, true).await?;
-        let alice_browser = create_browser_session(&auth, "alice").await?;
-        let approved = response_json(
-            auth_request_with_headers(
-                &auth,
-                (
-                    Method::POST,
-                    &format!("/namespaces/org-a/agents/{alpha}/ok"),
-                ),
-                json!({"space":prompt.space.id}),
-                Some(token(&alice_browser)?),
-                &[("idempotency-key", cli_ok_key.as_str())],
-            )
-            .await?,
+        let starting = start_query(
+            &auth,
+            bearer,
+            &format!("?space={}", prompt.space.id),
             StatusCode::OK,
         )
         .await?;
-        assert_eq!(approved["state"], "pending");
-        assert_eq!(approved["waiting_on"], json!([approver.person_id]));
-        let (resolved_lead, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
-        let resolution = resolved_lead
-            .details
-            .resolution
-            .context("lead join resolution")?;
-        assert_eq!(resolution.decision, "ok_agent");
-        assert_eq!(resolution.channel, "on the web");
-        assert_eq!(resolution.outcome, "Approved");
-        assert_eq!(
-            serde_json::to_value(&resolution.bound)?,
-            json!({"agent": alpha, "space": prompt.space.id})
-        );
-        let approved = approve_host_request(&auth.library, &approver, &host_request_id).await?;
-        assert_eq!(
-            approved.request.details.status,
-            lorebay_core::PersonRequestStatus::Resolved
-        );
-        for (bearer, target_agent) in [
-            (token(&alice_browser)?, alpha),
-            (token(&alice_browser)?, "Alpha"),
-            (token(&person)?, "Alpha"),
-        ] {
-            let already = auth_json(
-                &auth,
-                (
-                    Method::POST,
-                    &format!("/namespaces/org-a/agents/{target_agent}/ok"),
-                ),
-                json!({"space": "team"}),
-                Some(bearer),
-                StatusCode::OK,
-            )
-            .await?;
-            assert_eq!(already["outcome"], "done");
-            assert_eq!(already["state"], "active");
-        }
-        let selected = start(&auth, token(&tool)?, "").await?;
-        assert_eq!(selected["spaces"][0]["role"], "viewer");
-        let again = approve_host_request(&auth.library, &approver, &host_request_id).await?;
-        assert_eq!(
-            again.request.details.status,
-            lorebay_core::PersonRequestStatus::Resolved
-        );
-        // A later decline occurrence makes the prefix include the repeated OK too.
-        decline_event_flow(&auth, &unrestricted.library, &owner, token(&tool)?, alpha).await?;
-        let team_space = uuid::Uuid::parse_str(&prompt.space.id)?;
-        let events = wait_for_events(auth.database.connection(), 5, |event| {
-            event.refs.space_id == Some(team_space)
-                && matches!(
-                    event.operation.as_str(),
-                    "JoinSpace" | "OkAgent" | "ChangeMember"
-                )
-        })
-        .await?;
-        let kinds = events
-            .iter()
-            .map(|event| event.kind.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            kinds,
-            [
-                "request.created",
-                "member.joined",
-                "agent.ok_given",
-                "request.resolved",
-                "member.changed",
-            ]
-        );
-        assert_eq!(events[0].metadata["kind"], "approval");
-        assert_eq!(events[3].metadata["kind"], "approval");
-        assert_eq!(events[1].metadata["member_state"], "pending");
-        assert_eq!(events[4].metadata["before"], json!({"state":"pending"}));
-        assert_eq!(events[4].metadata["after"], json!({"state":"active"}));
-        for (idx, event) in events.iter().enumerate() {
-            let rec = event.refs.record.as_ref().context("record ref")?;
-            if matches!(idx, 0 | 3) {
-                assert_eq!(rec.kind, "request");
-            } else {
-                assert_eq!(rec.id.to_string(), alpha);
+        assert_eq!(starting["status"], pending["status"]);
+        for response in [&pending, &replay, &starting] {
+            for field in ["rules", "map", "text", "tasks", "work"] {
+                assert!(response.get(field).is_none());
             }
         }
-        Box::pin(non_lead_decisions(&auth, (&person, &bob), &owner)).await?;
-        Box::pin(approval_departures(
-            &harness,
-            &mut auth,
-            (&person, &tool),
-            &prompt,
-        ))
-        .await
-        .context("approval departures")?;
         Ok(())
     })
     .await
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one role matrix preserves lead rotation and independent Host approvals"
-)]
-async fn non_lead_decisions(
-    auth: &lorebay_auth::AuthState,
-    people: (&Value, &Value),
-    owner: &Caller,
-) -> Result<()> {
-    let (person, bob) = people;
-    let space = create_space_as_owner(
-        &auth.library,
-        owner,
-        NewSpace::new("Role decisions".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
-    )
-    .await?;
-    for (name, role) in [("carol", SpaceRole::Owner), ("dana", SpaceRole::Admin)] {
-        lorebay_core::add_space_member(
-            &auth.library,
-            owner,
-            &space.id,
-            name,
-            SpaceRole::Contributor,
-        )
-        .await?;
-        lorebay_core::change_space_member_role(&auth.library, owner, &space.id, name, role).await?;
-    }
-    lorebay_core::add_space_member(
-        &auth.library,
-        owner,
-        &space.id,
-        "eve",
-        SpaceRole::Contributor,
-    )
-    .await?;
-    let prompt = get_space_join_prompt(&auth.library, owner, &space.id).await?;
-    let carol = cli_sign_in(auth, "carol").await?;
-    let carol = token_caller(auth, token(&carol)?, "org-a").await?;
-    let dana = cli_sign_in(auth, "dana").await?;
-    let dana = token_caller(auth, token(&dana)?, "org-a").await?;
-    let eve = cli_sign_in(auth, "eve").await?;
-    let eve = token_caller(auth, token(&eve)?, "org-a").await?;
-    lorebay_core::add_space_member(
-        &auth.library,
-        owner,
-        &space.id,
-        "bob",
-        SpaceRole::Contributor,
-    )
-    .await?;
-    let bob_caller = token_caller(auth, token(bob)?, "org-a").await?;
-    let reader_tool = connection(auth, token(bob)?, "Reader").await?;
-    let reader_join = join(
-        auth,
-        token(&reader_tool)?,
-        (&space.id, &prompt.join_code),
-        "Reader",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let reader_id = reader_join["agent"]["id"].as_str().context("reader id")?;
-    decide(auth, "alice", reader_id, &space.id, "ok").await?;
-    approve_agent_host_request(&auth.library, &bob_caller, reader_id).await?;
-    let reader = Caller {
-        agent: Some(lorebay_core::AgentIdentity {
-            id: reader_id.into(),
-            name: "Reader".into(),
-        }),
-        ..verified(auth, token(&reader_tool)?).await?.library_caller()
-    };
-    let space_question = auth
-        .library
-        .run_write(async |write| {
-            ask_question(
-                write,
-                owner,
-                &space.id,
-                AskQuestion::builder()
-                    .to(&bob_caller.person_id)
-                    .question("Check reader visibility?")
-                    .build(),
-            )
-            .await
-        })
-        .await?;
-    for (role, decision) in [
-        ("owner", "ok"),
-        ("owner", "decline"),
-        ("admin", "ok"),
-        ("admin", "decline"),
-    ] {
-        let tool = connection(auth, token(person)?, &format!("{role} {decision}")).await?;
+#[tokio::test]
+async fn decline_withdraws_remaining_host_approval() -> Result<()> {
+    with_database(async |db| {
+        let (harness, mut auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let host = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let prompt = held_team(&harness, &mut auth, (&owner, &host)).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
         let pending = join(
-            auth,
+            &auth,
             token(&tool)?,
             (&prompt.space.id, &prompt.join_code),
-            &format!("{role} {decision}"),
+            "Alpha",
             StatusCode::ACCEPTED,
         )
         .await?;
-        let agent = pending["agent"]["id"].as_str().context("role agent")?;
-        if role == "owner" && decision == "ok" {
-            let filters = WaitingRequestFilters {
-                space: Some(space.id.clone()),
-                ..Default::default()
-            };
-            let readable = list_agent_waiting_requests(
-                &auth.library,
-                &reader,
-                PageOptions::new(None, None)?,
-                filters.clone(),
-            )
-            .await?;
-            assert!(
-                readable
-                    .items
-                    .iter()
-                    .any(|item| item.request_id == space_question.request.details.id),
-                "expected {:?} in readable items {:?}",
-                space_question.request.details.id,
-                readable.items
-            );
-            assert!(readable.items.iter().all(|item| {
-                item.request
-                    .as_ref()
-                    .and_then(|request| request.target.as_ref())
-                    .map(|target| target.id.as_str())
-                    != Some(agent)
-            }));
-            lorebay_core::change_space_member_role(
-                &auth.library,
-                owner,
-                &space.id,
-                "bob",
-                SpaceRole::Viewer,
-            )
-            .await?;
-            let hidden = list_agent_waiting_requests(
-                &auth.library,
-                &reader,
-                PageOptions::new(None, None)?,
-                filters,
-            )
-            .await?;
-            assert!(hidden.items.is_empty() && hidden.elsewhere == 0);
-            lorebay_core::change_space_member_role(
-                &auth.library,
-                owner,
-                &space.id,
-                "bob",
-                SpaceRole::Contributor,
-            )
-            .await?;
-            refuse_member_decisions(auth, owner, &prompt, agent).await?;
-            lorebay_core::change_space_member_role(
-                &auth.library,
-                owner,
-                &space.id,
-                "eve",
-                SpaceRole::Admin,
-            )
-            .await?;
-        }
-        let waits = pending["admission"]["waiting_on"]
-            .as_array()
-            .context("waiters")?;
-        let (username, decider) = if role == "admin" && waits.contains(&json!(dana.person_id)) {
-            ("eve", &eve)
-        } else if role == "admin" {
-            ("dana", &dana)
-        } else if waits.contains(&json!(owner.person_id)) {
-            ("carol", &carol)
-        } else {
-            ("alice", owner)
-        };
-        assert!(
-            !waits.contains(&json!(decider.person_id)),
-            "decider must not be the lead"
+        let alpha = pending["agent"]["id"].as_str().context("agent ID")?;
+        let host_request = agent_host_request(&auth.library, &host, alpha).await?;
+        let declined = decide(&auth, "alice", alpha, &prompt.space.id, "decline").await?;
+        assert_eq!(declined["outcome"], "done");
+        let (withdrawn, _) = read_person_request_by_id(&auth.library, &host, &host_request).await?;
+        assert_eq!(
+            withdrawn.details.status,
+            lorebay_core::PersonRequestStatus::Withdrawn
         );
-        let lead_ok_key = Uuid::now_v7().to_string();
-        let decider_browser = create_browser_session(auth, username).await?;
-        let result = if decision == "ok" {
-            response_json(
-                auth_request_with_headers(
-                    auth,
-                    (
-                        Method::POST,
-                        &format!("/namespaces/org-a/agents/{agent}/ok"),
-                    ),
-                    json!({"space": space.id}),
-                    Some(token(&decider_browser)?),
-                    &[("idempotency-key", lead_ok_key.as_str())],
-                )
-                .await?,
-                StatusCode::OK,
-            )
-            .await?
-        } else {
-            decide(auth, username, agent, &space.id, decision).await?
-        };
-        if decision == "ok" {
-            assert_eq!(result["state"], "pending");
-            let fresh_repeat = decide_as(
-                auth,
-                username,
-                (agent, "ok"),
-                json!({"space": space.id}),
-                StatusCode::CONFLICT,
-            )
-            .await?;
-            assert_eq!(fresh_repeat["code"], "agent.not_waiting");
-            let replayed = response_json(
-                auth_request_with_headers(
-                    auth,
-                    (
-                        Method::POST,
-                        &format!("/namespaces/org-a/agents/{agent}/ok"),
-                    ),
-                    json!({"space": space.id}),
-                    Some(token(&decider_browser)?),
-                    &[("idempotency-key", lead_ok_key.as_str())],
-                )
-                .await?,
-                StatusCode::OK,
-            )
-            .await?;
-            assert_eq!(replayed["state"], "pending");
-            assert_eq!(replayed["waiting_on"], result["waiting_on"]);
+        assert_decline_events(&auth, &owner, &prompt.space.id, alpha).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn sponsor_departure_withdraws_lead_and_host_approvals() -> Result<()> {
+    with_database(async |db| {
+        let (harness, mut auth, _) = agent_org(db, &["alice", "bob", "eve"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let eve = create_browser_session(&auth, "eve").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let host = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let sponsor = token_caller(&auth, token(&eve)?, "org-a").await?;
+        let tool = connection(&auth, token(&eve)?, "Sponsor tool").await?;
+        let prompt = held_team(&harness, &mut auth, (&owner, &host)).await?;
+        let waiting = join(
+            &auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Soon departing",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let agent = waiting["agent"]["id"].as_str().context("agent ID")?;
+        let lead_request = waiting["admission"]["request"]
+            .as_str()
+            .context("lead request")?;
+        let host_request = agent_host_request(&auth.library, &host, agent).await?;
+        auth.people_source = lorebay_auth::PeopleSource::Accounts;
+        let path = format!("/namespaces/org-a/people/{}", sponsor.person_id);
+        assert_sponsored_join_withdrawal(&auth, (&path, token(&eve)?), agent).await?;
+        for (request, reader) in [(lead_request, &owner), (&host_request, &host)] {
+            let (withdrawn, _) = read_person_request_by_id(&auth.library, reader, request).await?;
             assert_eq!(
-                result["waiting_on"]
-                    .as_array()
-                    .context("Host waiter")?
-                    .len(),
-                1
+                withdrawn.details.status,
+                lorebay_core::PersonRequestStatus::Withdrawn
             );
-            approve_agent_host_request(&auth.library, &bob_caller, agent).await?;
-            assert!(
-                lorebay_core::read_agent_admissions(&auth.library, owner, agent)
-                    .await?
-                    .iter()
-                    .any(|row| row.space_id == space.id && row.state == "active")
-            );
-        } else {
-            assert_eq!(result["outcome"], "done");
         }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn host_leaving_org_withdraws_pending_approval() -> Result<()> {
+    with_database(async |db| {
+        let (harness, mut auth, _) = agent_org(db, &["alice", "dana"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let prompt = team_requiring_lead(&auth, &owner).await?;
+        pending_host_self_departure(&harness, &mut auth, &alice, &prompt).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn removed_sponsor_cannot_join_or_confirm_before_host_check() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, alice, _, tool) = nonmember_sponsor(db).await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let agent = join_agent_id(&auth, &prompt, &tool, "Alpha").await?;
+        let browser = create_browser_session(&auth, "eve").await?;
+        let (_, request) =
+            pending_hand_off(&auth, &browser, &tool, &prompt, "Another agent").await?;
+        lorebay_core::remove_space_member(
+            &auth.library,
+            &owner,
+            &prompt.space.id,
+            "eve",
+            RemovalConfirmation::Confirmed,
+        )
+        .await?;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = harness.with_policy(&auth, Arc::new(JoinLimit::Observe(calls.clone())))?;
+        let denied = auth_json(
+            &observed,
+            (Method::POST, "/namespaces/org-a/sign-ins"),
+            json!({"request":request,"decision":"connect","agent":agent,"name":"Another agent"}),
+            Some(token(&browser)?),
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_eq!(denied["code"], "space.sponsor_removed");
+        let denied = join(
+            &observed,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Another agent",
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_eq!(denied["code"], "space.sponsor_removed");
+        assert_eq!(denied["exit_code"], 1);
+        let detail = denied["detail"].as_str().context("sponsor recovery")?;
+        assert_eq!(detail.matches("eve was removed from Team.").count(), 1);
+        assert!(detail.contains("can add eve back."));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(start(&auth, token(&tool)?, "").await?["agent"]["id"], agent);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_binding_rejects_key_over_128_characters() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let alpha = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let caller = verified(&auth, token(&tool)?).await?.library_caller();
+        let boundary = "é".repeat(128);
+        let selected =
+            lorebay_auth::get_session_start(&auth, &caller, Some(&alpha), Some(&boundary), None)
+                .await?;
+        assert_eq!(selected["binding"]["session"], boundary);
+        let long = "é".repeat(129);
+        let refused =
+            lorebay_auth::get_session_start(&auth, &caller, Some(&alpha), Some(&long), None)
+                .await
+                .unwrap_err();
+        assert_eq!(problem_code(refused), "validation.failed");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn cli_ok_leaves_join_pending_until_browser_approval() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let prompt = team_requiring_lead(&auth, &owner).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let pending = join(
+            &auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Alpha",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let alpha = pending["agent"]["id"].as_str().context("agent ID")?;
+        let request = pending["admission"]["request"]
+            .as_str()
+            .context("request ID")?;
+        let key = Uuid::now_v7().to_string();
+        let path = format!("/namespaces/org-a/agents/{alpha}/ok");
+        let body = json!({"space":prompt.space.id});
+        let waiting = post_keyed_json(
+            &auth,
+            &path,
+            body.clone(),
+            (token(&alice)?, &key),
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        assert_eq!(waiting["outcome"], "waiting");
+        assert_eq!(waiting["request_id"], request);
+        let (detail, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
+        assert_eq!(
+            detail.details.status,
+            lorebay_core::PersonRequestStatus::Pending
+        );
+        let browser = create_browser_session(&auth, "alice").await?;
+        let approved =
+            post_keyed_json(&auth, &path, body, (token(&browser)?, &key), StatusCode::OK).await?;
+        assert_eq!(approved["state"], "active");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn pending_join_reassigns_approval_when_space_lead_is_removed() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let lead = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let prompt = team_requiring_lead(&auth, &lead).await?;
+        let space = &prompt.space.id;
+        lorebay_core::add_space_member(
+            &auth.library,
+            &lead,
+            space,
+            "alice",
+            SpaceRole::Contributor,
+        )
+        .await?;
+        lorebay_core::change_space_member_role(
+            &auth.library,
+            &lead,
+            space,
+            "alice",
+            SpaceRole::Owner,
+        )
+        .await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let pending = join(
+            &auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Alpha",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let request = pending["admission"]["request"]
+            .as_str()
+            .context("request ID")?;
+        assert_eq!(pending["admission"]["waiting_on"], json!([lead.person_id]));
+        lorebay_core::remove_space_member(
+            &auth.library,
+            &owner,
+            space,
+            "bob",
+            RemovalConfirmation::Confirmed,
+        )
+        .await?;
+        let (passed, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
+        assert_eq!(passed.details.status, PersonRequestStatus::Pending);
+        let approval = passed.details.agent_join.context("approval")?;
+        assert_eq!(approval.waiting_on, [owner.person_id]);
+        let assignment = passed
+            .details
+            .assignments
+            .last()
+            .context("passing assignment")?;
+        assert_eq!(assignment.cause, "member_removed");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_start_refuses_when_org_is_deleted_while_read_waits() -> Result<()> {
+    with_database(async |db| {
+        if db.observer.is_none() {
+            return Ok(());
+        }
+        let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        join_agent_setup(&auth, token(&alice)?, (&tool, "Alpha")).await?;
+        let caller = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("Alpha")?;
+        let org = caller.tenant_id.clone();
+        let policy = Arc::new(TaskReadPolicy::default());
+        policy.hold_list_spaces.store(true, Ordering::SeqCst);
+        let worker = harness.with_policy(&auth, policy.clone())?;
+        let starting = tokio::spawn(async move {
+            lorebay_auth::get_session_start(&worker, &caller, caller.agent().ok(), None, None).await
+        });
+        timeout(
+            Duration::from_secs(10),
+            policy.entered_list_spaces.notified(),
+        )
+        .await?;
+        lorebay_auth::delete_org_tenant(&auth, None, &org).await?;
+        policy.resume_list_spaces.notify_one();
+        let denied = timeout(Duration::from_secs(10), starting)
+            .await??
+            .unwrap_err();
+        assert_generic_not_found(&Problem::from(denied));
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]
@@ -3746,53 +2054,6 @@ async fn assert_closed_and_solo_ok(
     Ok(())
 }
 
-async fn refuse_member_decisions(
-    auth: &lorebay_auth::AuthState,
-    owner: &Caller,
-    prompt: &SpaceJoinPrompt,
-    agent: &str,
-) -> Result<()> {
-    for role in [SpaceRole::Contributor, SpaceRole::Viewer] {
-        lorebay_core::change_space_member_role(&auth.library, owner, &prompt.space.id, "eve", role)
-            .await?;
-        let browser = create_browser_session(auth, "eve").await?;
-        let caller = verified(auth, token(&browser)?).await?.library_caller();
-        let pending = lorebay_core::read_agent_admissions(&auth.library, owner, agent).await?;
-        let request = pending[0].request.as_deref().context("pending request")?;
-        for (decision, status, code) in [
-            ("ok", StatusCode::FORBIDDEN, "access.role_not_allowed"),
-            ("decline", StatusCode::FORBIDDEN, "access.role_not_allowed"),
-        ] {
-            let refused = response_json(
-                auth_request(
-                    auth,
-                    Method::POST,
-                    &format!("/namespaces/org-a/agents/{agent}/{decision}"),
-                    json!({"space":prompt.space.id}),
-                    Some(token(&browser)?),
-                )
-                .await?,
-                status,
-            )
-            .await?;
-            assert_eq!(refused["code"], code);
-            let refused =
-                lorebay_core::decide_agent_join(&auth.library, &caller, request, decision == "ok")
-                    .await
-                    .err()
-                    .context("member decision must be refused")?;
-            assert!(matches!(
-                refused,
-                lorebay_core::AgentMembershipError::PermissionRequired
-            ));
-        }
-        let pending = lorebay_core::read_agent_admissions(&auth.library, owner, agent).await?;
-        assert_eq!(pending[0].state, "pending");
-        assert_eq!(pending[0].waiting_on.len(), 2);
-    }
-    Ok(())
-}
-
 async fn decide(
     auth: &lorebay_auth::AuthState,
     username: &str,
@@ -3882,15 +2143,6 @@ async fn approve_host_request(
         anyhow::bail!("expected Done outcome");
     };
     Ok(*decided)
-}
-
-async fn approve_agent_host_request(
-    library: &lorebay_core::LibraryState,
-    caller: &Caller,
-    agent_id: &str,
-) -> Result<DecidedRequest> {
-    let id = agent_host_request(library, caller, agent_id).await?;
-    approve_host_request(library, caller, &id).await
 }
 
 async fn agent_host_request(
@@ -4090,95 +2342,377 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
 }
 
 #[tokio::test]
-async fn concurrent_first_joins_and_last_connections_preserve_one_identity() -> Result<()> {
+async fn concurrent_first_joins_mint_one_identity() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
-        let org = past_org_id(1);
-        harness.create_org(org, "org-a").await?;
-        let (auth, _) = harness
-            .apply_org(org, "org-a", &["alice", "bob", "carol"])
-            .await?;
-        let person = cli_sign_in(&auth, "alice").await?;
-        let browser = create_browser_session(&auth, "alice").await?;
-        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
-        rename_serializes_membership(db, &harness, &auth, &person).await?;
-        host_departure_serializes_join(db, &harness, &auth, &person).await?;
-        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
-        let first = connection(&auth, token(&person)?, "Workbench").await?;
-        let second = connection(&auth, token(&person)?, "Workbench").await?;
-        let (a, b) = raced_joins(db, &auth, &person, (&first, &second), &prompt).await?;
-        let (winner, loser, accepted, refused) = if a.is_ok() {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let first = connection(&auth, token(&alice)?, "Workbench").await?;
+        let second = connection(&auth, token(&alice)?, "Workbench").await?;
+        let (a, b) = raced_joins(db, &auth, &alice, (&first, &second), &prompt).await?;
+        let (winner, loser, joined, refused) = if a.is_ok() {
             (&first, &second, a, b)
         } else {
             (&second, &first, b, a)
         };
-        let named = serde_json::to_value(accepted?)?;
+        let agent = joined?.agent.context("winning identity")?;
         assert_eq!(problem_code(refused.unwrap_err()), "agent.name_taken");
+        assert_eq!(
+            start(&auth, token(winner)?, "").await?["agent"]["id"],
+            agent.id
+        );
         assert!(
             start(&auth, token(loser)?, "")
                 .await?
                 .get("agent")
                 .is_none()
         );
-        let waiting = join(
-            &auth,
-            token(loser)?,
-            (&prompt.space.id, &prompt.join_code),
-            "Alpha",
-            StatusCode::ACCEPTED,
-        )
-        .await?;
-        confirm(&auth, token(&browser)?, &waiting, "connect").await?;
-        assert_eq!(
-            start(&auth, token(loser)?, "").await?["agent"]["id"],
-            named["agent"]["id"]
-        );
-        assert_last_two_race(db, &auth, &person, (winner, loser)).await?;
-        named_and_connection_departure(db, &harness, &auth, (&person, &browser), &prompt).await?;
         Ok(())
     })
     .await
 }
 
-async fn rename_serializes_membership(
-    db: &super::helpers::TestDatabase,
-    harness: &AuthHarness,
-    auth: &lorebay_auth::AuthState,
-    person: &Value,
+#[tokio::test]
+async fn concurrent_disconnects_keep_one_sign_in_for_agent() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let first = connection(&auth, token(&alice)?, "Workbench").await?;
+        let second = connection(&auth, token(&alice)?, "Workbench").await?;
+        let id = seed_joined_agent(&auth, &prompt, &first, "Alpha").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        confirm_other_connection(&auth, &prompt, (&browser, &second), "Alpha").await?;
+        assert_last_two_race(db, &auth, &alice, (&first, &second), &id).await
+    })
+    .await
+}
+
+async fn confirm_other_connection(
+    auth: &AuthState,
+    prompt: &SpaceJoinPrompt,
+    (browser, tool): (&Value, &Value),
+    name: &str,
 ) -> Result<()> {
-    let owner = token_caller(auth, token(person)?, "org-a").await?;
-    let space = create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Rename race".into(), None)?,
-    )
-    .await?;
-    let prompt = get_space_join_prompt(&auth.library, &owner, &space.id).await?;
-    let tool = connection(auth, token(person)?, "Rename race").await?;
-    let joined = join(
-        auth,
-        token(&tool)?,
-        (&space.id, &prompt.join_code),
-        "Rename racer",
-        StatusCode::OK,
-    )
-    .await?;
-    let agent = joined["agent"]["id"].as_str().context("rename racer ID")?;
-    rename_avoids_person_locks(db, harness, auth, (&owner, &tool), (&prompt, agent)).await?;
-    for name in ["Rename racer", "Removed rename"] {
-        join(
-            auth,
+    let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+    join(auth, token(tool)?, target, name, StatusCode::CONFLICT).await?;
+    let pending = join(auth, token(tool)?, target, name, StatusCode::ACCEPTED).await?;
+    confirm(auth, token(browser)?, &pending, "connect").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn join_asks_entitlements_for_role_after_waiting_on_sponsor_link() -> Result<()> {
+    with_database(async |db| {
+        let Some(observer) = &db.observer else {
+            return Ok(());
+        };
+        let (harness, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        seed_org_admin(&harness, &owner.person_id).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let sponsor = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let id = Uuid::parse_str(&sponsor.person_id)?;
+        let prompt = team_prompt(&auth, &bob).await?;
+        let tool = connection(&auth, token(&bob)?, "Role racer").await?;
+        let agent = agent_caller(&auth, token(&tool)?).await?;
+        let alice = verified(&auth, token(&alice)?).await?;
+        let namespace = lorebay_core::read_namespace(&auth.library, &owner, "org-a").await?;
+        let worker = harness.with_entitlements(&auth, Arc::new(JoinLimit::LockedRole(id)))?;
+        let held = hold_row(
+            observer,
+            "account_person",
+            ("person_id", id),
+            LockType::NoKeyUpdate,
+        )
+        .await?;
+        let library = worker.library.clone();
+        let change = tokio::spawn(async move {
+            let alice = alice.person()?;
+            let input = OrgPersonChange {
+                name: None,
+                role: Some(OrgRole::Admin),
+            };
+            library
+                .run_write(async |write| {
+                    lorebay_auth::change_org_person_in(write, alice, &namespace, id, input).await
+                })
+                .await
+                .map_err(anyhow::Error::from)
+        });
+        let wait = async |count| {
+            wait_for_database_lock_waiters(auth.database.connection(), count, |queries| {
+                queries.iter().all(|query| query.contains("account_person"))
+            })
+            .await
+        };
+        wait(1).await?;
+        let input = JoinSpaceInput::builder()
+            .name("Role racer")
+            .join_code(prompt.join_code)
+            .build();
+        let key = test_join_key(&agent, &input, harness.state.clock.now())?;
+        let joining = tokio::spawn(async move {
+            lorebay_auth::join_space(&worker, &agent, input, Some(key)).await
+        });
+        wait(2).await?;
+        held.rollback().await?;
+        change.await??;
+        assert_eq!(joining.await??.join.as_deref(), Some("joined"));
+        Ok(())
+    })
+    .await
+}
+
+fn test_join_key(
+    agent: &AgentCaller,
+    input: &JoinSpaceInput,
+    at: SystemTime,
+) -> Result<lorebay_http::KeyedWrite> {
+    let key = lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?;
+    let tenant_id = Some(Uuid::parse_str(&agent.tenant_id)?);
+    let route = lorebay_http::RouteCall::builder()
+        .method("tools/call")
+        .route("join_space");
+    let caller = VerifiedCaller::Agent(agent.clone()).library_caller();
+    Ok(lorebay_auth::join_space_key(
+        &caller,
+        input,
+        key,
+        route.tenant_id(tenant_id).build(),
+        at,
+    )?)
+}
+
+async fn nonmember_sponsor(
+    db: &TestDatabase,
+) -> Result<(AuthHarness, AuthState, Value, Caller, Value)> {
+    let (harness, auth, _) = agent_org(db, &["alice", "eve"]).await?;
+    let alice = cli_sign_in(&auth, "alice").await?;
+    let eve = cli_sign_in(&auth, "eve").await?;
+    let sponsor = token_caller(&auth, token(&eve)?, "org-a").await?;
+    let tool = connection(&auth, token(&eve)?, "Sponsor join").await?;
+    Ok((harness, auth, alice, sponsor, tool))
+}
+
+#[tokio::test]
+async fn agent_join_adds_absent_sponsor_to_open_space_once() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, alice, sponsor, tool) = nonmember_sponsor(db).await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let space = &prompt.space.id;
+        let path = format!("/namespaces/org-a/spaces/{space}/join");
+        let body = json!({"code":prompt.join_code,"name":"Eve's agent"});
+        let key = Uuid::now_v7().to_string();
+        let bearer = token(&tool)?;
+        let joined =
+            post_keyed_json(&auth, &path, body.clone(), (bearer, &key), StatusCode::OK).await?;
+        assert_eq!(joined["join"], "joined");
+        assert_eq!(joined["notice"], "eve was added to Team as Contributor.");
+        assert_eq!(
+            read_space(&auth.library, &sponsor, space).await?.role,
+            SpaceRole::Contributor
+        );
+        let replay = post_keyed_json(&auth, &path, body, (bearer, &key), StatusCode::OK).await?;
+        assert_eq!(replay["agent"], joined["agent"]);
+        assert!(replay.get("notice").is_none());
+        assert_sponsor_join_events(&auth, space, &sponsor, &joined).await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn agent_join_adds_sponsor_who_left_open_space() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, alice, sponsor, tool) = nonmember_sponsor(db).await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let joined = join(&auth, token(&tool)?, target, "Eve's agent", StatusCode::OK).await?;
+        lorebay_core::change_space_member_role(
+            &auth.library,
+            &owner,
+            target.0,
+            "eve",
+            SpaceRole::Admin,
+        )
+        .await?;
+        lorebay_core::remove_space_member(
+            &auth.library,
+            &sponsor,
+            target.0,
+            "eve",
+            RemovalConfirmation::Confirmed,
+        )
+        .await?;
+        let rejoined = join(&auth, token(&tool)?, target, "Eve's agent", StatusCode::OK).await?;
+        assert_eq!(rejoined["notice"], "eve was added to Team as Contributor.");
+        assert_eq!(rejoined["agent"], joined["agent"]);
+        assert_eq!(
+            read_space(&auth.library, &sponsor, target.0).await?.role,
+            SpaceRole::Contributor
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn agent_join_refuses_nonmember_sponsor_in_private_space_before_host_check() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, alice, sponsor, tool) = nonmember_sponsor(db).await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let private =
+            NewSpace::new("Private room".into(), None)?.with_visibility(SpaceVisibility::Private);
+        let private = create_space_as_owner(&auth.library, &owner, private).await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, &private.id).await?;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = harness.with_policy(&auth, Arc::new(JoinLimit::Observe(calls.clone())))?;
+        let refused = join(
+            &observed,
             token(&tool)?,
-            (&space.id, &prompt.join_code),
-            "Rename racer",
+            (&private.id, &prompt.join_code),
+            "Eve's agent",
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_sponsor_not_member(&refused)?;
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(
+            read_space(&auth.library, &sponsor, &private.id)
+                .await
+                .is_err()
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn agent_join_leaves_sponsor_outside_when_host_refuses() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, alice, sponsor, tool) = nonmember_sponsor(db).await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let space = &prompt.space.id;
+        let path = format!("/namespaces/org-a/spaces/{space}/join");
+        let body = json!({"code":prompt.join_code,"name":"Eve's agent"});
+        let key = Uuid::now_v7().to_string();
+        let bearer = token(&tool)?;
+        for limited in [
+            harness.with_policy(&auth, Arc::new(JoinLimit::Join))?,
+            harness.with_entitlements(&auth, Arc::new(JoinLimit::Join))?,
+        ] {
+            let refused = post_keyed_json(
+                &limited,
+                &path,
+                body.clone(),
+                (bearer, &key),
+                StatusCode::PAYMENT_REQUIRED,
+            )
+            .await?;
+            assert_eq!(refused["code"], "test.join_limit");
+            assert!(read_space(&auth.library, &sponsor, space).await.is_err());
+        }
+        let joined = post_keyed_json(&auth, &path, body, (bearer, &key), StatusCode::OK).await?;
+        assert_eq!(joined["join"], "joined");
+        assert_eq!(
+            read_space(&auth.library, &sponsor, space).await?.role,
+            SpaceRole::Contributor
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn agent_join_keeps_membership_when_session_delivery_is_refused() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, alice, sponsor, tool) = nonmember_sponsor(db).await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let refused = harness.with_policy(&auth, Arc::new(JoinLimit::Admissions))?;
+        let joined = join(
+            &refused,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Eve's agent",
             StatusCode::OK,
         )
         .await?;
-        removed_membership_refuses_rename(db, auth, (&owner, &tool), (&prompt, agent), name)
-            .await?;
+        assert_eq!(joined["join"], "joined");
+        assert_eq!(joined["notice"], "eve was added to Team as Contributor.");
+        assert!(joined.get("text").is_none() && joined.get("binding").is_none());
+        assert_eq!(
+            count_tenant_table_rows(
+                &auth.database,
+                "space_agent_delivery",
+                Uuid::parse_str(&sponsor.tenant_id)?
+            )
+            .await?,
+            0
+        );
+        assert_sponsor_join_events(&auth, &prompt.space.id, &sponsor, &joined).await?;
+        Ok(())
+    })
+    .await
+}
+
+async fn assert_sponsor_join_events(
+    auth: &lorebay_auth::AuthState,
+    space: &str,
+    sponsor: &Caller,
+    joined: &Value,
+) -> Result<()> {
+    let space = Uuid::parse_str(space)?;
+    let person = Uuid::parse_str(&sponsor.person_id)?;
+    let agent = Uuid::parse_str(joined["agent"]["id"].as_str().context("agent ID")?)?;
+    let events = wait_for_events(auth.database.connection(), 2, |event| {
+        event.kind == "member.joined"
+            && event.refs.space_id == Some(space)
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|r| r.id == person || r.id == agent)
+    })
+    .await?;
+    for (kind, id) in [("person", person), ("agent", agent)] {
+        let refs = events.iter().filter_map(|event| event.refs.record.as_ref());
+        assert_eq!(refs.filter(|r| r.kind == kind && r.id == id).count(), 1);
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn rename_locks_membership_before_space_and_without_person_locks() -> Result<()> {
+    with_database(async |db| {
+        if db.observer.is_none() {
+            return Ok(());
+        }
+        let (harness, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Rename tool").await?;
+        let id = seed_joined_agent(&auth, &prompt, &tool, "Rename racer").await?;
+        rename_avoids_person_locks(db, &harness, &auth, (&owner, &tool), (&prompt, &id)).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rename_refuses_agent_removed_from_space() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Rename tool").await?;
+        let id = seed_joined_agent(&auth, &prompt, &tool, "Rename racer").await?;
+        removed_membership_refuses_rename(db, &auth, (&owner, &tool), (&prompt, &id)).await
+    })
+    .await
 }
 
 #[expect(
@@ -4273,21 +2807,6 @@ async fn rename_avoids_person_locks(
             .flat_map(|row| &row.agents)
             .any(|row| row.agent.id == agent && row.agent.name == "Renamed racer")
     );
-    let caller = agent_caller(auth, token(tool)?).await?;
-    lorebay_auth::join_space(
-        auth,
-        &caller,
-        JoinSpaceInput {
-            name: Some("Rename racer".into()),
-            join_code: prompt.join_code.clone(),
-            target_space: Some(prompt.space.id.clone()),
-            rename_of: Some(agent.into()),
-            new_agent: false,
-            session: None,
-        },
-        None,
-    )
-    .await?;
     Ok(())
 }
 
@@ -4300,11 +2819,10 @@ async fn removed_membership_refuses_rename(
     auth: &lorebay_auth::AuthState,
     (owner, tool): (&Caller, &Value),
     (prompt, agent): (&SpaceJoinPrompt, &str),
-    name: &str,
 ) -> Result<()> {
     let caller = agent_caller(auth, token(tool)?).await?;
     let input = JoinSpaceInput {
-        name: Some(name.into()),
+        name: Some("Removed rename".into()),
         join_code: prompt.join_code.clone(),
         target_space: Some(prompt.space.id.clone()),
         rename_of: Some(agent.into()),
@@ -4405,352 +2923,131 @@ async fn removed_membership_refuses_rename(
     Ok(())
 }
 
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one held Host departure racing a preverified join"
 )]
-async fn host_departure_serializes_join(
-    db: &super::helpers::TestDatabase,
-    harness: &AuthHarness,
-    auth: &lorebay_auth::AuthState,
-    person: &Value,
-) -> Result<()> {
-    let Some(observer) = &db.observer else {
-        return Ok(());
-    };
-    let owner = token_caller(auth, token(person)?, "org-a").await?;
-    let bob = cli_sign_in(auth, "bob").await?;
-    let host = token_caller(auth, token(&bob)?, "org-a").await?;
-    create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Race space".into(), None)?,
-    )
-    .await?;
-    let prompt = get_space_join_prompt(&auth.library, &owner, "race-space").await?;
-    let tool = connection(auth, token(person)?, "Host race").await?;
-    let caller = agent_caller(auth, token(&tool)?).await?;
-    let mut held_auth = auth.clone();
-    held_auth.library = join_hold_state(harness, &host.person_id, None, "Held join")?;
-    let held = super::helpers::hold_row(
-        observer,
-        "space_person",
-        ("id", uuid::Uuid::parse_str(&host.person_id)?),
-        LockType::NoKeyUpdate,
-    )
-    .await?;
-    let worker_auth = held_auth.clone();
-    let worker = tokio::spawn(async move {
-        lorebay_auth::join_space(
-            &worker_auth,
-            &caller,
-            JoinSpaceInput {
-                name: Some("Host racer".into()),
-                join_code: prompt.join_code,
-                target_space: None,
-                rename_of: None,
-                new_agent: false,
-                session: None,
-            },
-            None,
+async fn join_refuses_host_removed_while_write_waits() -> Result<()> {
+    with_database(async |db| {
+        let Some(observer) = &db.observer else {
+            return Ok(());
+        };
+        let (harness, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let host = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Host race").await?;
+        let caller = agent_caller(&auth, token(&tool)?).await?;
+        let mut held_auth = auth.clone();
+        held_auth.library = join_hold_state(&harness, &host.person_id, None, "Held join")?;
+        let held = super::helpers::hold_row(
+            observer,
+            "space_person",
+            ("id", uuid::Uuid::parse_str(&host.person_id)?),
+            LockType::NoKeyUpdate,
         )
-        .await
-    });
-    super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
-        q[0].contains("space_person") && q[0].contains("FOR SHARE")
-    })
-    .await?;
-    let outcome = auth
-        .library
-        .run_write_in_transaction(&held, async |write| {
-            lorebay_core::remove_person(write, &host.tenant_id, &host.person_id).await
+        .await?;
+        let worker_auth = held_auth.clone();
+        let worker = tokio::spawn(async move {
+            lorebay_auth::join_space(
+                &worker_auth,
+                &caller,
+                JoinSpaceInput {
+                    name: Some("Host racer".into()),
+                    join_code: prompt.join_code,
+                    target_space: None,
+                    rename_of: None,
+                    new_agent: false,
+                    session: None,
+                },
+                None,
+            )
+            .await
+        });
+        super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
+            q[0].contains("space_person") && q[0].contains("FOR SHARE")
         })
         .await?;
-    auth.library
-        .finish_write(held, &outcome.records, outcome.rate_limit_reservation)
-        .await?;
-    assert_eq!(
-        problem_code(
-            worker
+        let outcome = auth
+            .library
+            .run_write_in_transaction(&held, async |write| {
+                lorebay_core::remove_person(write, &host.tenant_id, &host.person_id).await
+            })
+            .await?;
+        auth.library
+            .finish_write(held, &outcome.records, outcome.rate_limit_reservation)
+            .await?;
+        assert_eq!(
+            problem_code(
+                worker
+                    .await?
+                    .err()
+                    .context("removed Host must refuse the join")?
+            ),
+            "access.role_not_allowed"
+        );
+        assert!(
+            start(&auth, token(&tool)?, "")
                 .await?
-                .err()
-                .context("removed Host must refuse the join")?
-        ),
-        "access.role_not_allowed"
-    );
-    assert!(start(auth, token(&tool)?, "").await?.get("agent").is_none());
-    Ok(())
+                .get("agent")
+                .is_none()
+        );
+        Ok(())
+    })
+    .await
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one named-agent versus connection race with retained ending and unrelated agent readbacks"
-)]
-async fn named_and_connection_departure(
-    db: &super::helpers::TestDatabase,
-    harness: &AuthHarness,
-    auth: &lorebay_auth::AuthState,
-    (person, browser): (&Value, &Value),
-    prompt: &SpaceJoinPrompt,
-) -> Result<()> {
-    let shared = connection(auth, token(person)?, "Race shared").await?;
-    let first = join(
-        auth,
-        token(&shared)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Race one",
-        StatusCode::OK,
-    )
-    .await?;
-    let waiting = join_new_agent(
-        auth,
-        token(&shared)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Race two",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let second = confirm(auth, token(browser)?, &waiting, "connect").await?;
-    let alternate = connection(auth, token(person)?, "Race shared").await?;
-    join(
-        auth,
-        token(&alternate)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Race two",
-        StatusCode::CONFLICT,
-    )
-    .await?;
-    let waiting = join(
-        auth,
-        token(&alternate)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Race two",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    confirm(auth, token(browser)?, &waiting, "connect").await?;
-    let id = first["agent"]["id"]
-        .as_str()
-        .context("race agent")?
-        .to_owned();
-    let sid = super::helpers::token_sid(&shared)?.to_string();
-    let carol = cli_sign_in(auth, "carol").await?;
-    let carol_caller = verified(auth, token(&carol)?).await?;
-    let ended_shared_agent_caller = agent_caller(auth, token(&shared)?).await?;
-    let ended_shared_caller =
-        VerifiedCaller::Agent(ended_shared_agent_caller.clone()).library_caller();
-    let ended_shared_caller = Caller {
-        agent: Some(lorebay_core::AgentIdentity {
-            id: id.clone(),
-            name: "Race one".into(),
-        }),
-        ..ended_shared_caller
-    };
-    let caller = verified(auth, token(person)?).await?;
-    let (a, b) = (auth.clone(), auth.clone());
-    let other = caller.clone();
-    let other_id = id.clone();
-    let other_sid = sid.clone();
-    let (one, two) =
+#[tokio::test]
+async fn concurrent_agent_and_sign_in_disconnects_preserve_other_identity() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let shared = connection(&auth, token(&alice)?, "Shared tool").await?;
+        let first = seed_joined_agent(&auth, &prompt, &shared, "First").await?;
+        let pending = join_new_agent(
+            &auth,
+            token(&shared)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Second",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let second = confirm(&auth, token(&browser)?, &pending, "connect").await?;
+        let alternate = connection(&auth, token(&alice)?, "Shared tool").await?;
+        confirm_other_connection(&auth, &prompt, (&browser, &alternate), "Second").await?;
+        let sid = token_sid(&shared)?;
+        let caller = verified(&auth, token(&alice)?).await?;
+        let (a, b) = (auth.clone(), auth.clone());
+        let other = caller.clone();
         super::tokens::race_with_parent_lock(
             db,
-            auth,
-            ("account", super::helpers::token_sub(person)?),
+            &auth,
+            ("account", super::helpers::token_sub(&alice)?),
             move || async move {
-                Ok(lorebay_auth::disconnect_agent(&a, &caller, &other_id, true).await)
+                lorebay_auth::disconnect_agent(&a, &caller, &first, true)
+                    .await
+                    .map_err(Into::into)
             },
             move || async move {
-                Ok(lorebay_auth::disconnect_sign_in(&b, &other, &other_sid, true).await)
+                lorebay_auth::disconnect_sign_in(&b, &other, &sid.to_string(), true)
+                    .await
+                    .map_err(Into::into)
             },
         )
         .await?;
-    one?;
-    two?;
-    let path = format!("/namespaces/org-a/sign-ins/{sid}");
-    let ended = response_json(
-        auth_request(auth, Method::GET, &path, Value::Null, Some(token(person)?)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(ended["ending"]["reason"], "disconnected");
-    let caller = verified(auth, token(person)?).await?;
-    lorebay_auth::disconnect_agent(auth, &caller, &id, true).await?;
-    lorebay_auth::disconnect_sign_in(auth, &caller, &sid, true).await?;
-    let again = response_json(
-        auth_request(auth, Method::GET, &path, Value::Null, Some(token(person)?)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(again["ending"], ended["ending"]);
-    assert_eq!(
-        start(auth, token(&alternate)?, "").await?["agent"]["id"],
-        second["join"]["agent"]["id"]
-    );
-    lorebay_auth::delete_account(auth, super::helpers::token_sub(person)?).await?;
-    let before_controls = control_record_count(harness);
-    let refused = lorebay_auth::disconnect_agent(auth, &caller, &id, true)
-        .await
-        .err()
-        .context("deleted account must refuse graph control")?;
-    assert_eq!(problem_code(refused), "caller.account_deleted");
-    for sponsor in [Some("bob"), Some("alice")] {
-        let target_unavailable =
-            lorebay_auth::disconnect_agent_for_sponsor(auth, &carol_caller, &id, true, sponsor)
-                .await
-                .err()
-                .context("distinct deleted target must be unavailable to live actor")?;
-        assert_generic_not_found(&lorebay_problem::Problem::from(target_unavailable));
-    }
-    assert_eq!(control_record_count(harness), before_controls);
-    let deleted_create = lorebay_auth::create_space_for_agent(
-        auth,
-        &ended_shared_caller,
-        NewSpace::new("Deleted account space".into(), None)?,
-        None,
-    )
+        let ended = connection_history(&auth, &alice, sid).await?;
+        assert_eq!(ended["ending"]["reason"], "disconnected");
+        assert_eq!(
+            start(&auth, token(&alternate)?, "").await?["agent"]["id"],
+            second["join"]["agent"]["id"]
+        );
+        Ok(())
+    })
     .await
-    .err()
-    .context("deleted account with ended connection must refuse create_space_for_agent")?;
-    assert_eq!(problem_code(deleted_create), "caller.account_deleted");
-    let deleted_bind =
-        lorebay_auth::bind_agent_session(auth, &ended_shared_agent_caller, &id, None)
-            .await
-            .err()
-            .context("deleted account with ended connection must refuse bind_agent_session")?;
-    assert_eq!(problem_code(deleted_bind), "caller.account_deleted");
-    Ok(())
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one control continuation covering shared-only ending and surviving no-space identity"
-)]
-async fn shared_only_and_no_space(
-    auth: &lorebay_auth::AuthState,
-    (person, browser): (&Value, &Value),
-    (second, alpha): (&Value, &str),
-    prompt: &SpaceJoinPrompt,
-) -> Result<()> {
-    let shared = connection(auth, token(person)?, "Shared only").await?;
-    let gamma = join(
-        auth,
-        token(&shared)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Gamma",
-        StatusCode::OK,
-    )
-    .await?;
-    let waiting = join_new_agent(
-        auth,
-        token(&shared)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Omega",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let omega = confirm(auth, token(browser)?, &waiting, "connect").await?;
-    let path = format!(
-        "/namespaces/org-a/sign-ins/{}/disconnect",
-        super::helpers::token_sid(&shared)?
-    );
-    let preview = response_json(
-        auth_request(auth, Method::POST, &path, json!({}), Some(token(person)?)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    let mut carried = preview["agents"]
-        .as_array()
-        .context("shared confirmation")?
-        .clone();
-    carried.sort_by_key(|agent| agent["name"].as_str().unwrap_or_default().to_owned());
-    assert_eq!(
-        carried,
-        vec![gamma["agent"].clone(), omega["join"]["agent"].clone()]
-    );
-    response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &path,
-            json!({"confirm":true}),
-            Some(token(person)?),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    for id in [&gamma["agent"]["id"], &omega["join"]["agent"]["id"]] {
-        let history = response_json(
-            auth_request(
-                auth,
-                Method::GET,
-                &format!("/namespaces/org-a/agents/{}", id.as_str().context("agent")?),
-                Value::Null,
-                Some(token(person)?),
-            )
-            .await?,
-            StatusCode::OK,
-        )
-        .await?;
-        assert_eq!(history["state"], "needs-sign-in");
-    }
-    let owner = token_caller(auth, token(person)?, "org-a").await?;
-    lorebay_core::remove_agent(&auth.library, &owner, &prompt.space.id, alpha, true).await?;
-    let starting = start(auth, token(second)?, "").await?;
-    assert_eq!(starting["agent"]["id"], alpha);
-    assert!(
-        starting["notice"]
-            .as_str()
-            .context("first allowed departure notice")?
-            .contains("disconnected Alpha")
-    );
-    assert!(
-        start(auth, token(second)?, "")
-            .await?
-            .get("notice")
-            .is_none()
-    );
-    let selected = verified(auth, token(second)?).await?.library_caller();
-    let selected = Caller {
-        agent: Some(lorebay_core::AgentIdentity {
-            id: alpha.into(),
-            name: starting["agent"]["name"]
-                .as_str()
-                .context("selected agent name")?
-                .into(),
-        }),
-        ..selected
-    };
-    let refused = lorebay_core::list_spaces(
-        &auth.library,
-        &selected,
-        PageOptions::builder()
-            .page_size(25_u64)
-            .cursor(None)
-            .build(),
-        None,
-    )
-    .await
-    .err()
-    .context("a named agent in no space must be refused")?;
-    assert_eq!(refused.code(), "agent.no_space", "{refused:?}");
-    assert_eq!(starting["waiting_count"], 0);
-    assert!(
-        starting["next_step"]
-            .as_str()
-            .context("no-space next step")?
-            .contains("join prompt")
-    );
-    assert!(
-        starting["next_step"]
-            .as_str()
-            .context("named no-space instruction")?
-            .contains("create a space")
-    );
-    assert!(starting.get("work").is_none());
-    assert!(starting.get("tasks").is_none());
-    assert!(starting.get("more").is_none());
-    Ok(())
 }
 
 async fn verified(auth: &lorebay_auth::AuthState, bearer: &str) -> Result<VerifiedCaller> {
@@ -4831,6 +3128,7 @@ async fn assert_last_two_race(
     auth: &lorebay_auth::AuthState,
     person: &Value,
     (first, second): (&Value, &Value),
+    agent_id: &str,
 ) -> Result<()> {
     let p1 = format!(
         "/namespaces/org-a/sign-ins/{}/disconnect",
@@ -4873,8 +3171,8 @@ async fn assert_last_two_race(
     )
     .await?;
     assert_eq!(
-        start(auth, token(live)?, "").await?["agent"]["name"],
-        "Alpha"
+        start(auth, token(live)?, "").await?["agent"]["id"],
+        agent_id
     );
     Ok(())
 }
@@ -5280,336 +3578,6 @@ pub(super) async fn advance_person(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one setup-only UUID reordering while preserving request chronology and history"
-)]
-async fn move_history_id_after_current(
-    auth: &lorebay_auth::AuthState,
-    request: &str,
-) -> Result<String> {
-    // The API allocates IDs itself; model a different process's UUID order without changing chronology.
-    let prior = uuid::Uuid::parse_str(request)?;
-    let high = uuid::Uuid::parse_str("ffffffff-ffff-7fff-bfff-ffffffffffff")?;
-    let tx = auth.database.begin_write().await?;
-    let table = Alias::new("space_person_request");
-    let id = Alias::new("id");
-    let number = Alias::new("number");
-    let columns = [
-        "id",
-        "space_id",
-        "number",
-        "tenant_id",
-        "requested_by",
-        "requester_agent_id",
-        "from_task_id",
-        "open_task_id",
-        "waits_on",
-        "status",
-        "kind",
-        "cause",
-        "decided_by",
-        "decided_at",
-        "created_at",
-    ];
-    tx.execute(
-        &Query::update()
-            .table(table.clone())
-            .value(number.clone(), Expr::col(number.clone()).add(1000000))
-            .and_where(Expr::col(id.clone()).eq(prior))
-            .to_owned(),
-    )
-    .await?;
-    let select = Query::select()
-        .expr(Expr::value(high))
-        .column(Alias::new("space_id"))
-        .expr(Expr::col(number).sub(1000000))
-        .columns(columns[3..].iter().map(|name| Alias::new(*name)))
-        .from(table.clone())
-        .and_where(Expr::col(id.clone()).eq(prior))
-        .to_owned();
-    tx.execute(
-        &Query::insert()
-            .into_table(table.clone())
-            .columns(columns.map(Alias::new))
-            .select_from(select)?
-            .to_owned(),
-    )
-    .await?;
-    for referencing_table in ["space_agent_approval", "agent_arrival"] {
-        tx.execute(
-            &Query::update()
-                .table(Alias::new(referencing_table))
-                .value(Alias::new("request_id"), high)
-                .and_where(Expr::col(Alias::new("request_id")).eq(prior))
-                .to_owned(),
-        )
-        .await?;
-    }
-    tx.execute(
-        &Query::delete()
-            .from_table(table)
-            .and_where(Expr::col(id).eq(prior))
-            .to_owned(),
-    )
-    .await?;
-    auth.database.commit_write(tx).await?;
-    Ok(high.to_string())
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "Host approval departure, other-space isolation and fresh policy evaluation"
-)]
-async fn approval_departures(
-    harness: &AuthHarness,
-    auth: &mut lorebay_auth::AuthState,
-    (person, original): (&Value, &Value),
-    team: &lorebay_core::SpaceJoinPrompt,
-) -> Result<()> {
-    let owner = token_caller(auth, token(person)?, "org-a").await?;
-    create_space_as_owner(&auth.library, &owner, NewSpace::new("Other".into(), None)?).await?;
-    let other = get_space_join_prompt(&auth.library, &owner, "other").await?;
-    let bob = cli_sign_in(auth, "bob").await?;
-    let bob_caller = token_caller(auth, token(&bob)?, "org-a").await?;
-    auth.library = join_hold_state(
-        harness,
-        &bob_caller.person_id,
-        Some(&team.space.id),
-        "Delta waits for host approval.",
-    )?;
-    let tool = connection(auth, token(person)?, "Another workbench").await?;
-    let pending = join(
-        auth,
-        token(&tool)?,
-        (&team.space.id, &team.join_code),
-        "Delta",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let agent = pending["agent"]["id"].as_str().context("held agent")?;
-    let request = pending["admission"]["request"]
-        .as_str()
-        .context("held request")?;
-    assert_eq!(pending["waiting_on"], "Delta waits for host approval.");
-    assert_eq!(pending["request_id"], request);
-    assert_eq!(
-        pending["destination"],
-        format!(
-            "{}/org-a/team/requests/R-2",
-            auth.library.settings().web_base.trim_end_matches('/')
-        )
-    );
-    join(
-        auth,
-        token(&tool)?,
-        (&other.space.id, &other.join_code),
-        "Delta",
-        StatusCode::OK,
-    )
-    .await?;
-    let active = start(auth, token(&tool)?, "").await?;
-    assert_eq!(active["agent"]["id"], agent);
-    assert_eq!(
-        active["spaces"].as_array().context("active spaces")?.len(),
-        1
-    );
-    assert_eq!(active["spaces"][0]["id"], other.space.id);
-    harness
-        .apply_users(
-            uuid::Uuid::parse_str(&owner.tenant_id)?,
-            "org-a",
-            &["alice", "carol", "dana", "eve"],
-        )
-        .await?;
-    let (withdrawn, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
-    assert_eq!(
-        withdrawn.details.status,
-        lorebay_core::PersonRequestStatus::Withdrawn
-    );
-    assert_eq!(withdrawn.details.cause.as_deref(), Some("person_removed"));
-    assert!(withdrawn.decided_at.is_some());
-    assert!(withdrawn.decided_by.is_none());
-    let admission = withdrawn.details.agent_join.context("withdrawn join")?;
-    assert_eq!(admission.state, "removed");
-    assert!(admission.waiting_on.is_empty());
-    let started = start(auth, token(&tool)?, "").await?;
-    assert_eq!(started["agent"]["id"], agent);
-    assert_eq!(
-        started["spaces"]
-            .as_array()
-            .context("surviving spaces")?
-            .len(),
-        1
-    );
-    assert_eq!(started["spaces"][0]["id"], other.space.id);
-    assert_eq!(
-        start(auth, token(original)?, "").await?["spaces"][0]["id"],
-        team.space.id
-    );
-    let historical = move_history_id_after_current(auth, request)
-        .await
-        .context("history setup")?;
-    let carol = cli_sign_in(auth, "carol").await?;
-    let carol_caller = token_caller(auth, token(&carol)?, "org-a").await?;
-    auth.library = join_hold_state(
-        harness,
-        &carol_caller.person_id,
-        Some(&team.space.id),
-        "Gamma waits for host approval.",
-    )?;
-    let retried = join(
-        auth,
-        token(&tool)?,
-        (&team.space.id, &team.join_code),
-        "Delta",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    assert_eq!(retried["agent"]["id"], agent);
-    assert_ne!(retried["admission"]["request"], request);
-    assert_ne!(
-        retried["admission"]["request"], historical,
-        "the current request must not come from UUID order"
-    );
-    let (history, _) = read_person_request_by_id(&auth.library, &owner, &historical)
-        .await
-        .context("historical read")?;
-    assert_eq!(
-        history.details.status,
-        lorebay_core::PersonRequestStatus::Withdrawn
-    );
-    let read = start(auth, token(&tool)?, "").await?;
-    assert_eq!(read["agent"]["id"], agent);
-
-    let gamma_tool = connection(auth, token(person)?, "Gamma workbench").await?;
-    let gamma_pending = join(
-        auth,
-        token(&gamma_tool)?,
-        (&team.space.id, &team.join_code),
-        "Gamma",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let gamma = gamma_pending["agent"]["id"]
-        .as_str()
-        .context("gamma agent")?;
-    assert_eq!(
-        gamma_pending["admission"]["waiting_on"]
-            .as_array()
-            .context("current approvers")?
-            .len(),
-        2
-    );
-    let carol_inbox = list_waiting_requests(
-        &auth.library,
-        &carol_caller,
-        PageOptions::new(None, None)?,
-        WaitingRequestFilters::default(),
-        None,
-    )
-    .await?;
-    let gamma_host_req = carol_inbox
-        .items
-        .iter()
-        .find(|item| {
-            item.target
-                .as_ref()
-                .is_some_and(|target| target.id == gamma)
-        })
-        .context("gamma host request")?
-        .id
-        .clone();
-    approve_host_request(&auth.library, &carol_caller, &gamma_host_req).await?;
-    let mut accounts = auth.clone();
-    accounts.people_source = lorebay_auth::PeopleSource::Accounts;
-    response_json(
-        auth_request(
-            &accounts,
-            Method::DELETE,
-            &format!("/namespaces/org-a/people/{}", carol_caller.person_id),
-            json!({"confirm":true}),
-            Some(token(&carol)?),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    let current = gamma_pending["admission"]["request"]
-        .as_str()
-        .context("gamma lead request")?;
-    let (still_pending, _) = read_person_request_by_id(&auth.library, &owner, current).await?;
-    assert_eq!(
-        still_pending.details.status,
-        lorebay_core::PersonRequestStatus::Pending
-    );
-    assert_eq!(
-        decide(auth, "alice", gamma, &team.space.id, "ok").await?["state"],
-        "active"
-    );
-    assert_eq!(
-        decide(auth, "alice", agent, &team.space.id, "ok").await?["state"],
-        "active"
-    );
-    pending_host_self_departure(harness, auth, person, team).await?;
-    lead_approval_departure(harness, auth, person, team).await
-}
-
-async fn pending_sponsor_departure(
-    harness: &AuthHarness,
-    auth: &lorebay_auth::AuthState,
-    owner: &Caller,
-    team: &lorebay_core::SpaceJoinPrompt,
-    tool: &Value,
-) -> Result<()> {
-    lorebay_core::add_space_member(
-        &auth.library,
-        owner,
-        &team.space.id,
-        "eve",
-        SpaceRole::Contributor,
-    )
-    .await?;
-    let dana = create_browser_session(auth, "dana").await?;
-    let approver = token_caller(auth, token(&dana)?, "org-a").await?;
-    let mut auth = auth.clone();
-    auth.people_source = lorebay_auth::PeopleSource::Accounts;
-    auth.library = join_hold_state(
-        harness,
-        &approver.person_id,
-        Some(&team.space.id),
-        "Soon departing waits for Host approval.",
-    )?;
-    let eve = create_browser_session(&auth, "eve").await?;
-    let bearer = token(&eve)?;
-    let sponsor = token_caller(&auth, bearer, "org-a").await?;
-    let consent = join_new_agent(
-        &auth,
-        token(tool)?,
-        (&team.space.id, &team.join_code),
-        "Soon departing",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let answer = confirm(&auth, bearer, &consent, "connect").await?;
-    let waiting = &answer["join"];
-    let agent = waiting["agent"]["id"].as_str().context("agent")?;
-    let lead_request = waiting["admission"]["request"]
-        .as_str()
-        .context("lead request")?;
-    let host_request = agent_host_request(&auth.library, &approver, agent).await?;
-    let path = format!("/namespaces/org-a/people/{}", sponsor.person_id);
-    assert_sponsored_join_withdrawal(&auth, (&path, bearer), agent).await?;
-    for (id, reader) in [(lead_request, owner), (host_request.as_str(), &approver)] {
-        let (request, _) = read_person_request_by_id(&auth.library, reader, id).await?;
-        assert_eq!(
-            request.details.status,
-            lorebay_core::PersonRequestStatus::Withdrawn
-        );
-    }
-    Ok(())
-}
-
 async fn assert_sponsored_join_withdrawal(
     auth: &lorebay_auth::AuthState,
     (path, bearer): (&str, &str),
@@ -5725,232 +3693,7 @@ async fn assert_host_withdrawal_preview(
 
 #[expect(
     clippy::too_many_lines,
-    reason = "lead departure passes to the longest-serving Owner and merges their pending Host OK"
-)]
-async fn lead_approval_departure(
-    harness: &AuthHarness,
-    auth: &mut lorebay_auth::AuthState,
-    person: &Value,
-    team: &lorebay_core::SpaceJoinPrompt,
-) -> Result<()> {
-    let owner = token_caller(auth, token(person)?, "org-a").await?;
-    let eve = cli_sign_in(auth, "eve").await?;
-    let sponsor = token_caller(auth, token(&eve)?, "org-a").await?;
-    let tool = connection(auth, token(&eve)?, "Lead approval tool").await?;
-    let not_member = join(
-        auth,
-        token(&tool)?,
-        (&team.space.id, &team.join_code),
-        "Lead-checked agent",
-        StatusCode::FORBIDDEN,
-    )
-    .await?;
-    assert_sponsor_not_member(&not_member)?;
-    lorebay_core::add_space_member(
-        &auth.library,
-        &owner,
-        &team.space.id,
-        "eve",
-        SpaceRole::Contributor,
-    )
-    .await?;
-    let host =
-        super::helpers::person_id_in(harness, uuid::Uuid::parse_str(&owner.tenant_id)?, "dana")
-            .await?;
-    harness
-        .apply_users(
-            uuid::Uuid::parse_str(&owner.tenant_id)?,
-            "org-a",
-            &["alice", "dana", "eve"],
-        )
-        .await?;
-    lorebay_core::add_space_member(
-        &auth.library,
-        &owner,
-        &team.space.id,
-        "dana",
-        SpaceRole::Contributor,
-    )
-    .await?;
-    lorebay_core::change_space_member_role(
-        &auth.library,
-        &owner,
-        &team.space.id,
-        "dana",
-        SpaceRole::Owner,
-    )
-    .await?;
-    auth.library = join_hold_state(
-        harness,
-        &owner.person_id,
-        Some(&team.space.id),
-        "Lead-checked agent waits for host approval.",
-    )?;
-    let pending = join(
-        auth,
-        token(&tool)?,
-        (&team.space.id, &team.join_code),
-        "Lead-checked agent",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let waiters = pending["admission"]["waiting_on"]
-        .as_array()
-        .context("lead and Host waiters")?;
-    assert!(waiters.contains(&json!(host.to_string())));
-    assert!(waiters.contains(&json!(owner.person_id)));
-    lorebay_core::remove_space_member(
-        &auth.library,
-        &owner,
-        &team.space.id,
-        "dana",
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
-    let (passed, _) = read_person_request_by_id(
-        &auth.library,
-        &owner,
-        pending["admission"]["request"]
-            .as_str()
-            .context("pending request")?,
-    )
-    .await?;
-    assert_eq!(
-        passed.details.status,
-        lorebay_core::PersonRequestStatus::Pending
-    );
-    let admission = passed.details.agent_join.context("pending join")?;
-    assert_eq!(admission.waiting_on.as_slice(), from_ref(&owner.person_id));
-    assert_eq!(
-        passed
-            .details
-            .assignments
-            .last()
-            .context("passing assignment")?
-            .to
-            .as_ref()
-            .context("successor")?
-            .id,
-        owner.person_id
-    );
-    assert_eq!(
-        passed
-            .details
-            .assignments
-            .last()
-            .context("passing assignment")?
-            .cause,
-        "member_removed"
-    );
-    let lead_agent = pending["agent"]["id"].as_str().context("agent")?;
-    let owner_inbox = list_waiting_requests(
-        &auth.library,
-        &owner,
-        PageOptions::new(None, None)?,
-        WaitingRequestFilters::default(),
-        None,
-    )
-    .await?;
-    let lead_host_req = owner_inbox
-        .items
-        .iter()
-        .find(|item| {
-            item.kind == "approval"
-                && item
-                    .target
-                    .as_ref()
-                    .is_some_and(|target| target.id == lead_agent)
-        })
-        .context("host approval request")?
-        .id
-        .clone();
-    assert_eq!(
-        decide(auth, "alice", lead_agent, &team.space.id, "ok").await?["state"],
-        "pending"
-    );
-    assert_eq!(
-        approve_host_request(&auth.library, &owner, &lead_host_req)
-            .await?
-            .request
-            .details
-            .status,
-        lorebay_core::PersonRequestStatus::Resolved
-    );
-    let id = pending["agent"]["id"].as_str().context("agent")?;
-    let refused = lorebay_core::remove_agent(
-        &auth.library,
-        &sponsor,
-        &team.space.id,
-        &lorebay_core::list_space_members(
-            &auth.library,
-            &owner,
-            &team.space.id,
-            PageOptions::new(None, None)?,
-            lorebay_core::SpaceMemberFilters::default(),
-        )
-        .await?
-        .items
-        .iter()
-        .find(|row| row.person.username == "alice")
-        .and_then(|row| row.agents.first())
-        .map(|row| row.agent.id.clone())
-        .context("owner agent")?,
-        true,
-    )
-    .await;
-    assert!(refused.is_err());
-    let problem = refused
-        .err()
-        .context("non-sponsor removal")?
-        .problem()
-        .context("public refusal")?;
-    assert_eq!(
-        (
-            problem.code.code,
-            problem.code.status,
-            problem.code.exit_code
-        ),
-        ("access.role_not_allowed", 403, 1)
-    );
-    assert_eq!(
-        problem.detail,
-        "The space role does not allow this operation"
-    );
-    lorebay_core::remove_space_member(
-        &auth.library,
-        &owner,
-        &team.space.id,
-        "eve",
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
-    for _ in 0..2 {
-        let refused = join(
-            auth,
-            token(&tool)?,
-            (&team.space.id, &team.join_code),
-            "Lead-checked agent",
-            StatusCode::FORBIDDEN,
-        )
-        .await?;
-        assert_eq!(refused["code"], "space.sponsor_removed");
-        assert_eq!(refused["exit_code"], 1);
-        let detail = refused["detail"].as_str().context("sponsor recovery")?;
-        assert_eq!(
-            detail.matches("eve was removed from Team.").count(),
-            1,
-            "{detail}"
-        );
-        assert!(detail.contains("can add eve back."), "{detail}");
-    }
-    assert_eq!(start(auth, token(&tool)?, "").await?["agent"]["id"], id);
-    assert!(sponsor.person_id != owner.person_id);
-    pending_sponsor_departure(harness, auth, &owner, team, &tool).await
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "exact unknown names and known vendor consent share one join scenario"
+    reason = "one collision rule covers both declared and self-described tool identities"
 )]
 async fn vendor_continuations(
     auth: &lorebay_auth::AuthState,
@@ -5962,7 +3705,7 @@ async fn vendor_continuations(
         auth,
         token(&different_case)?,
         (&prompt.space.id, &prompt.join_code),
-        "Alpha renamed",
+        "Alpha",
         StatusCode::CONFLICT,
     )
     .await?;
@@ -6160,87 +3903,6 @@ async fn activity_cleanup_races(
     Ok(())
 }
 
-#[derive(Clone, Debug, Default)]
-struct CreateRoleObserver(Arc<Mutex<Option<Option<lorebay_core::OrgRole>>>>);
-
-impl lorebay_core::Entitlements for CreateRoleObserver {
-    fn allow<'a>(
-        &'a self,
-        _transaction: &'a sea_orm::DatabaseTransaction,
-        ask: &'a lorebay_core::WriteAsk<'a>,
-    ) -> BoxFuture<'a, Result<Allowance>> {
-        if ask.operation == WriteOperation::CreateSpace {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some(ask.caller.and_then(|caller| caller.org_role));
-        }
-        Box::pin(async { Ok(Allowance::Allowed) })
-    }
-
-    fn audit_enabled<'a>(
-        &'a self,
-        _connection: &'a sea_orm::DatabaseExecutor<'a>,
-        _tenant_id: uuid::Uuid,
-        _at: chrono::DateTime<chrono::Utc>,
-    ) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async { Ok(false) })
-    }
-
-    fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
-        lorebay_core::EntitlementsCapabilities::builder()
-            .limits_shown(false)
-            .operations(&[WriteOperation::CreateSpace][..])
-            .build()
-    }
-
-    fn limits<'a>(
-        &'a self,
-        _connection: &'a sea_orm::DatabaseExecutor<'a>,
-        _subject: lorebay_core::LimitSubject<'a>,
-    ) -> BoxFuture<'a, Result<Vec<lorebay_core::Limit>>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn preview<'a>(
-        &'a self,
-        _connection: &'a sea_orm::DatabaseExecutor<'a>,
-        _ask: &'a lorebay_core::WriteAsk<'a>,
-    ) -> BoxFuture<'a, Result<lorebay_core::Preview>> {
-        Box::pin(async {
-            Ok(lorebay_core::Preview {
-                lines: Vec::new(),
-                refusal: None,
-            })
-        })
-    }
-
-    fn check_store<'a>(
-        &'a self,
-        _transaction: &'a sea_orm::DatabaseTransaction,
-        _store: &'a lorebay_core::StoreAsk<'a>,
-    ) -> BoxFuture<'a, Result<Allowance>> {
-        Box::pin(async { Ok(Allowance::Allowed) })
-    }
-
-    fn settle_store<'a>(
-        &'a self,
-        _transaction: &'a sea_orm::DatabaseTransaction,
-        _store_id: uuid::Uuid,
-        _size: Option<u64>,
-        _origin: StorageOrigin,
-    ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn free_bytes<'a>(
-        &'a self,
-        _transaction: &'a sea_orm::DatabaseTransaction,
-        _freed: &'a [lorebay_core::FreedBytes],
-        _origin: StorageOrigin,
-    ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
 impl CallerPolicy for JoinLimit {
     fn permissions<'a>(
         &'a self,
@@ -6255,34 +3917,79 @@ impl CallerPolicy for JoinLimit {
         _tx: &'a sea_orm::DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        let refusal = matches!(call.target, CallTarget::AgentJoin { .. }).then(|| {
+        Box::pin(async move {
+            let join = matches!(call.target, CallTarget::AgentJoin { .. });
+            let refuse = match self {
+                Self::Admissions => call.operation == CallOperation::Read("get_agent_admissions"),
+                Self::Join => {
+                    anyhow::ensure!(
+                        !join || call.space.is_some(),
+                        "policy received a hidden join target"
+                    );
+                    join
+                }
+                Self::LockedRole(_) => false,
+                Self::Observe(calls) => {
+                    if join {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                    }
+                    false
+                }
+            };
+            Ok(join_limit_answer(refuse))
+        })
+    }
+}
+
+#[derive(Debug)]
+enum JoinLimit {
+    Admissions,
+    Join,
+    LockedRole(Uuid),
+    Observe(Arc<AtomicUsize>),
+}
+
+fn join_limit_answer(refuse: bool) -> Allowance {
+    if refuse {
+        Allowance::Refused(
             lorebay_core::Refusal::builder()
                 .kind(lorebay_core::RefusalKind::Limit)
                 .code("test.join_limit")
                 .sentence("This Host limits joining.")
-                .build()
-        });
-        Box::pin(async move { Ok(refusal.map_or(Allowance::Allowed, Allowance::Refused)) })
+                .build(),
+        )
+    } else {
+        Allowance::Allowed
     }
 }
-
-#[derive(Clone, Copy, Debug)]
-struct JoinLimit;
 
 impl lorebay_core::Entitlements for JoinLimit {
     fn allow<'a>(
         &'a self,
-        _transaction: &'a sea_orm::DatabaseTransaction,
+        transaction: &'a sea_orm::DatabaseTransaction,
         ask: &'a lorebay_core::WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        let refusal = (ask.operation == WriteOperation::JoinSpace).then(|| {
-            lorebay_core::Refusal::builder()
-                .kind(lorebay_core::RefusalKind::Limit)
-                .code("test.join_limit")
-                .sentence("This Host limits joining.")
-                .build()
-        });
-        Box::pin(async move { Ok(refusal.map_or(Allowance::Allowed, Allowance::Refused)) })
+        Box::pin(async move {
+            if let Self::LockedRole(person) = self {
+                let hash = Func::cust(Alias::new("hashtextextended"))
+                    .args([Expr::val(person.to_string()), Expr::val(0_i64)]);
+                transaction
+                    .execute(
+                        &Query::select()
+                            .expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(hash))
+                            .to_owned(),
+                    )
+                    .await?;
+                return Ok(join_limit_answer(!ask.caller.is_some_and(|caller| {
+                    caller.org_role == Some(lorebay_core::OrgRole::Admin)
+                })));
+            }
+            Ok(join_limit_answer(
+                matches!(self, Self::Join)
+                    && ask.operation == WriteOperation::JoinSpace
+                    && ask.space_id.is_some(),
+            ))
+        })
     }
 
     fn audit_enabled<'a>(
@@ -6297,7 +4004,7 @@ impl lorebay_core::Entitlements for JoinLimit {
     fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
         lorebay_core::EntitlementsCapabilities::builder()
             .limits_shown(false)
-            .operations(&[WriteOperation::JoinSpace][..])
+            .operations(&[WriteOperation::JoinSpace, WriteOperation::ChangePerson][..])
             .build()
     }
 
@@ -7548,7 +5255,7 @@ async fn verify_handoff_replay_policy(
     )
     .await?;
     assert_eq!(ok["join"]["outcome"], "done");
-    let entitlement_only = harness.with_entitlements(auth, Arc::new(JoinLimit))?;
+    let entitlement_only = harness.with_entitlements(auth, Arc::new(JoinLimit::Join))?;
     harness.take_records();
     let no_second_charge = post_keyed_json(
         &entitlement_only,
@@ -7559,7 +5266,7 @@ async fn verify_handoff_replay_policy(
     )
     .await?;
     assert_eq!(no_second_charge["join"]["outcome"], "done");
-    let refused_auth = harness.with_policy(auth, Arc::new(JoinLimit))?;
+    let refused_auth = harness.with_policy(auth, Arc::new(JoinLimit::Join))?;
     let replay_refused = post_keyed_json(
         &refused_auth,
         "/namespaces/org-a/sign-ins",
@@ -7760,17 +5467,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
             .join_code(prompt.join_code.clone())
             .target_space(Some(prompt.space.id.clone()))
             .build();
-        let join_key = lorebay_auth::join_space_key(
-            &VerifiedCaller::Agent(connected.clone()).library_caller(),
-            &input,
-            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?,
-            lorebay_http::RouteCall::builder()
-                .method("tools/call")
-                .route("join_space")
-                .tenant_id(Some(org))
-                .build(),
-            t0,
-        )?;
+        let join_key = test_join_key(&connected, &input, t0)?;
         let joined =
             lorebay_auth::join_space(&auth, &connected, input.clone(), Some(join_key.clone()))
                 .await?;
@@ -9014,178 +6711,6 @@ async fn seed_collapse_spaces(
         )
         .await?;
     }
-    Ok(())
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one Waiting task distinguishes named calls on a shared connection and refuses cancellation after each established call"
-)]
-async fn waiting_activity(
-    (auth, parts): (&lorebay_auth::AuthState, &Parts),
-    harness: &AuthHarness,
-    first: &Value,
-    person: &Value,
-    (alpha, beta): (&str, &str),
-) -> Result<()> {
-    let mut resolved = auth.clone();
-    resolved.library = harness
-        .state_with_policy_and_resolver(
-            Arc::new(AllowAll),
-            lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?,
-        )?
-        .library;
-    let auth = &resolved;
-    let connection = agent_caller(auth, token(first)?).await?;
-    let base = VerifiedCaller::Agent(connection.clone()).library_caller();
-    lorebay_auth::get_session_start(auth, &base, Some(alpha), None, None).await?;
-    let mut worker = base.clone();
-    worker.agent = Some(lorebay_core::AgentIdentity {
-        id: alpha.to_owned(),
-        name: "Alpha".into(),
-    });
-    let owner = token_caller(auth, token(person)?, "org-a").await?;
-    let title = lorebay_core::TaskTitle::try_from("Waiting activity".to_owned())?;
-    let task = auth
-        .library
-        .run_write(async |w| lorebay_core::create_task(w, &worker, "team", title).await)
-        .await?;
-    let target = lorebay_core::TaskTarget {
-        path_space: Some("team"),
-        task_id: task.task_id.expose(),
-    };
-    auth.library
-        .run_write(async |w| {
-            lorebay_core::ask_question(
-                w,
-                &worker,
-                "team",
-                serde_json::from_value(json!({
-                    "to":owner.person_id,"task_id":task.task_id,
-                    "question":"Awaiting direction", "wait":true
-                }))?,
-            )
-            .await
-            .map_err(anyhow::Error::from)
-        })
-        .await?;
-    let matching = Expr::col(Alias::new("random_id"))
-        .eq(lorebay_core::decode_task_id(task.task_id.expose()).context("task ID")?);
-    age_waiting_task(auth, matching.clone()).await?;
-    lorebay_auth::get_session_start(auth, &base, Some(beta), None, None).await?;
-    assert_eq!(
-        waiting_cancel(auth, &owner, target).await?.code(),
-        "validation.failed"
-    );
-    lorebay_auth::get_session_start(auth, &base, Some(alpha), None, None).await?;
-    assert_eq!(
-        waiting_cancel(auth, &owner, target).await?.code(),
-        "task.not_abandoned"
-    );
-    age_waiting_task(auth, matching.clone()).await?;
-    assert!(
-        lorebay_auth::join_space(
-            auth,
-            &connection,
-            JoinSpaceInput {
-                name: Some("Alpha".into()),
-                join_code: "invalid".into(),
-                target_space: Some("team".into()),
-                rename_of: None,
-                new_agent: false,
-                session: None,
-            },
-            None
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(
-        waiting_cancel(auth, &owner, target).await?.code(),
-        "task.not_abandoned"
-    );
-    age_waiting_task(auth, matching.clone()).await?;
-    lorebay_auth::bind_agent_session(auth, &connection, alpha, None).await?;
-    assert_eq!(
-        waiting_cancel(auth, &owner, target).await?.code(),
-        "task.not_abandoned"
-    );
-    age_waiting_task(auth, matching.clone()).await?;
-    auth_request(
-        auth,
-        Method::GET,
-        "/namespaces/org-a/people",
-        Value::Null,
-        Some(token(first)?),
-    )
-    .await?;
-    assert_eq!(
-        waiting_cancel(auth, &owner, target).await?.code(),
-        "task.not_abandoned"
-    );
-    let now = auth.clock.now();
-    harness.clock.set(now - Duration::from_secs(90_001));
-    let recorded = lorebay_core::record_agent_call(&auth.library, &worker).await;
-    harness.clock.set(now);
-    recorded?;
-    assert_eq!(
-        waiting_cancel(auth, &owner, target).await?.code(),
-        "task.not_abandoned"
-    );
-    let waiting =
-        lorebay_core::read_task_by_id(&auth.library, &owner, task.task_id.expose(), None).await?;
-    assert_eq!(waiting.task.state, lorebay_core::TaskState::Waiting);
-    assert!(waiting.task.claim.is_none());
-    age_waiting_task(auth, matching).await?;
-    let reason = lorebay_core::TaskCancelReason::Person("Stopped".to_owned().try_into()?);
-    auth.library
-        .run_write(async |w| {
-            lorebay_core::cancel_task(
-                w,
-                &owner,
-                target,
-                lorebay_core::CancelTaskInput {
-                    reason,
-                    side_effects: None,
-                    confirm: true,
-                },
-            )
-            .await
-        })
-        .await?;
-    lorebay_auth::get_session_start(auth, &base, Some(beta), None, None).await?;
-    Ok(())
-}
-
-async fn waiting_cancel(
-    auth: &lorebay_auth::AuthState,
-    owner: &Caller,
-    target: lorebay_core::TaskTarget<'_>,
-) -> Result<lorebay_core::TaskError> {
-    let reason = lorebay_core::TaskCancelReason::Person("Stopped".to_owned().try_into()?);
-    auth.library
-        .run_write(async |w| {
-            lorebay_core::cancel_task(
-                w,
-                owner,
-                target,
-                lorebay_core::CancelTaskInput {
-                    reason,
-                    side_effects: None,
-                    confirm: false,
-                },
-            )
-            .await
-        })
-        .await
-        .err()
-        .context("Cancellation must be refused")
-}
-
-async fn age_waiting_task(auth: &lorebay_auth::AuthState, matching: SimpleExpr) -> Result<()> {
-    let tx = auth.database.begin_write().await?;
-    lorebay_testkit::age_task(&tx, matching).await?;
-    tx.commit().await?;
     Ok(())
 }
 

@@ -23,6 +23,7 @@ use super::space_access::{READ_ROLES, SpaceAccessError, check_space_unlocked, re
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
 use super::stored::{stored_id, stored_time};
+use super::task_access::TaskAccessError;
 use super::tenants::TenantError;
 use super::{
     CallerError, KnowledgeError, NamespaceTaskSummary, PersonRequestError, TaskError,
@@ -158,6 +159,63 @@ impl DeliveryError {
             Self::Task(error) => error.code(),
             Self::Tenant(error) => error.code(),
         }
+    }
+
+    fn is_caller_refusal(&self) -> bool {
+        let caller = match self {
+            Self::Caller(error)
+            | Self::Knowledge(KnowledgeError::Caller(error))
+            | Self::Membership(AgentMembershipError::Caller(error))
+            | Self::PersonalContext(PersonalContextError::Caller(error))
+            | Self::PersonalContext(PersonalContextError::Knowledge(KnowledgeError::Caller(
+                error,
+            )))
+            | Self::Request(PersonRequestError::Caller(error))
+            | Self::Request(PersonRequestError::Knowledge(KnowledgeError::Caller(error)))
+            | Self::Space(SpaceError::Caller(error))
+            | Self::Space(SpaceError::Tenant(TenantError::Caller(error)))
+            | Self::Task(TaskError::Caller(error))
+            | Self::Tenant(TenantError::Caller(error)) => error,
+            Self::Knowledge(KnowledgeError::Access(access))
+            | Self::Membership(AgentMembershipError::Space(access))
+            | Self::PersonalContext(PersonalContextError::Access(access))
+            | Self::PersonalContext(PersonalContextError::Knowledge(KnowledgeError::Access(
+                access,
+            )))
+            | Self::Request(PersonRequestError::Access(access))
+            | Self::Request(PersonRequestError::Knowledge(KnowledgeError::Access(access)))
+            | Self::Request(PersonRequestError::Task(TaskAccessError::Space(access)))
+            | Self::Space(SpaceError::Access(access))
+            | Self::SpaceAccess(access)
+            | Self::Task(TaskError::Access(TaskAccessError::Space(access))) => {
+                return matches!(
+                    access,
+                    SpaceAccessError::Caller(CallerError::Refused(_))
+                        | SpaceAccessError::Tenant(TenantError::Caller(CallerError::Refused(_)))
+                );
+            }
+            Self::Internal(error) => {
+                return matches!(
+                    error.downcast_ref::<CallerError>(),
+                    Some(CallerError::Refused(_))
+                );
+            }
+            _ => return false,
+        };
+        matches!(caller, CallerError::Refused(_))
+    }
+}
+
+/// Delivers session start after a committed join, omitting it if a caller check refuses.
+pub async fn deliver_join_session(
+    state: &LibraryState,
+    caller: &Caller,
+    target: CallTarget<'_>,
+    request: DeliveryRequest,
+) -> Result<Option<SessionDelivery>, DeliveryError> {
+    match deliver_session(state, caller, target, request).await {
+        Err(error) if error.is_caller_refusal() => Ok(None),
+        result => result,
     }
 }
 
