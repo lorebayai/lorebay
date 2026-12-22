@@ -101,7 +101,7 @@ async fn assert_version_detail(
     assert_eq!(bytes.bytes().await.unwrap(), "x");
 }
 
-async fn erase_version(server: &Server, id: &str) {
+pub(crate) async fn erase_version(server: &Server, id: &str) {
     let db = server.open_database().await;
     // SQLite fails a read transaction's upgrade to a write at once, with no busy wait, while the server writes.
     let tx = db

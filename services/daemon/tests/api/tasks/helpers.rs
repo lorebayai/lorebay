@@ -102,7 +102,7 @@ pub async fn outline(server: &Server, tokens: &Value, key: &str) -> Value {
     list_page(
         server,
         tokens,
-        &format!("{}/{key}/outline", tasks_path()),
+        &format!("{}/{key}/history", tasks_path()),
         &[("limit", "100")],
     )
     .await["items"]
@@ -168,7 +168,7 @@ pub async fn assert_checkpoint_cursors(
     expected: &[Value],
 ) {
     let path = format!("{}/{}", tasks_path(), task_key(1));
-    let outline = format!("{path}/outline");
+    let history = format!("{path}/history");
     let page = list_page(
         server,
         person,
@@ -177,8 +177,9 @@ pub async fn assert_checkpoint_cursors(
     )
     .await;
     let cursor = page["outline"]["next_cursor"].as_str().unwrap();
-    let tail = list_page(server, person, &outline, &[("cursor", cursor)]).await;
+    let tail = list_page(server, person, &history, &[("cursor", cursor)]).await;
     assert_eq!(tail["items"], json!(&expected[2..]));
+    assert_eq!(tail["count"], expected.len());
     assert_problem(
         list_response(
             &path,
@@ -197,17 +198,17 @@ pub async fn assert_checkpoint_cursors(
         [("cursor", "invalid")],
     ] {
         assert_problem(
-            list_response(&outline, server, person, &query).await,
+            list_response(&history, server, person, &query).await,
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         )
         .await;
     }
-    assert_invalid_cursor_times(server, person, &outline, cursor, |time| time.to_string()).await;
+    assert_invalid_cursor_times(server, person, &history, cursor, |time| time.to_string()).await;
     let agent = authorize_for(server, person, "Paging agent").await;
     let other = create(server, &agent, SPACE, "Other task").await;
     let other_path = format!(
-        "{}/{}/outline",
+        "{}/{}/history",
         tasks_path(),
         other["key"].as_str().unwrap()
     );
@@ -527,7 +528,10 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
     let schemas = &document["components"]["schemas"];
     let shapes = ["Page_CheckpointResponse", "AgentCheckpointPreviewResponse"]
         .map(|name| json!({"$ref":format!("#/components/schemas/{name}")}));
-    assert_eq!(schemas["TaskOutlineResponse"]["oneOf"], json!(shapes));
+    assert_eq!(
+        schemas["TaskOutlineIncludeResponse"]["oneOf"],
+        json!(shapes)
+    );
     for (name, fields) in [
         ("AgentCheckpointPreviewResponse", vec!["items", "omitted"]),
         ("LatestCheckpointResponse", vec!["headline", "at"]),

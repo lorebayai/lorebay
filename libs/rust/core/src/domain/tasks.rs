@@ -1156,26 +1156,6 @@ pub async fn read_checkpoint(
         .await
 }
 
-pub async fn read_outline(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    key: &str,
-    options: PageOptions,
-) -> Result<Page<Checkpoint>, TaskError> {
-    state
-        .run_read(
-            caller,
-            "get_task_outline",
-            CallTarget::Space(space),
-            async |handle| {
-                let task = task_in_space(handle, caller, space, key).await?;
-                checkpoint_page(handle.transaction(), caller, &task, options).await
-            },
-        )
-        .await
-}
-
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskTarget<'a> {

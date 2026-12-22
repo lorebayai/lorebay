@@ -13,7 +13,10 @@ use super::tasks::{named_checkpoint, task_in_space};
 use super::{Checkpoint, PageArgument, PersonRequest, TaskError, TaskSummary, encode_task_id};
 use crate::entity::space_task;
 use crate::repository::TaskOutlineRepository;
-use crate::{CallTarget, Caller, LibraryState, OperationHandle};
+use crate::{
+    CallTarget, Caller, DecisionItem, LibraryState, OpenNote, OperationHandle, SpaceFileSummary,
+    TaskResult, TaskResultVersion, TaskVerdict, VerifiedItem, VerifiedOutcome,
+};
 
 mod cursor;
 mod records;
@@ -48,6 +51,8 @@ pub struct TaskOutlineHeader {
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
     pub latest_chapter: Option<i64>,
+    pub files: Vec<SpaceFileSummary>,
+    pub draft: Option<TaskResult>,
     pub waits: Vec<PersonRequest>,
     pub proposals: Vec<PersonRequest>,
     /// Space-local request keys for shared-channel sign-ins.
@@ -86,9 +91,17 @@ pub struct TaskOutlineObject {
 pub enum TaskOutlineContent {
     Checkpoint(Box<Checkpoint>),
     Child(Box<TaskSummary>),
+    Decision(i64, Box<DecisionItem>),
+    File(Box<SpaceFileSummary>),
+    LinkStatus(Box<SpaceFileSummary>),
+    OpenNote(i64, Box<OpenNote>),
     Outcome(Box<PersonRequest>),
     Request(Box<PersonRequest>),
     RequestLink(String),
+    Result(Box<TaskResultVersion>),
+    Verdict(Box<TaskVerdict>),
+    Verification(i64, Box<VerifiedItem>),
+    VerificationOutcome(i64, String, Box<VerifiedOutcome>),
 }
 
 /// Reads a task's current outline, with optional chapter selection and cursor paging.
@@ -131,9 +144,17 @@ const STARTING_CHAPTER: i64 = 1;
 enum OutlineOrder {
     Checkpoint = 1,
     Child = 3,
+    Decision = 5,
+    File = 10,
     Heading = 0,
+    LinkStatus = 11,
+    OpenNote = 12,
     Outcome = 4,
     Request = 2,
+    Result = 6,
+    Verdict = 7,
+    Verification = 8,
+    VerificationOutcome = 9,
 }
 
 type Position = (i64, u8, i64, Uuid);

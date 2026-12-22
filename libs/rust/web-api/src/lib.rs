@@ -35,6 +35,7 @@ mod routes;
 mod seen_state;
 mod space_members;
 mod spaces;
+mod task_outline;
 mod tasks;
 mod times;
 mod web_api_state;

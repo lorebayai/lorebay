@@ -16,15 +16,15 @@ use lorebay_core::{
     TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding, TaskFailure, TaskFailureInput,
     TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup, TaskGroupPage,
     TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword,
-    TaskNote, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
+    TaskNote, TaskOutlineInput, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
     TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget,
     TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson, TaskWrite,
     TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
     VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
     accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
     decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
-    read_checkpoint, read_outline, read_review_outcome, read_task, read_task_by_id,
-    read_task_history, read_task_verdict, read_verified_item, return_task as core_return_task,
+    read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
+    read_task_outline, read_task_verdict, read_verified_item, return_task as core_return_task,
     review_task, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
@@ -50,6 +50,7 @@ use crate::pagination::{api_items, api_page, page_options};
 use crate::person_requests::PersonRequestResponse;
 use crate::problems::{ApiProblem, text_problem};
 use crate::spaces::{AgentIdentityResponse, SpacePath};
+use crate::task_outline::TaskOutlineResponse;
 use crate::times::{api_time, optional_time};
 
 const DEFAULT_TASK_PAGE_LIMIT: u8 = 20;
@@ -940,7 +941,7 @@ pub(crate) struct TaskResponse {
     files: Vec<AgentFileResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    outline: Option<TaskOutlineResponse>,
+    outline: Option<TaskOutlineIncludeResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     results: Option<Page<TaskResultVersionResponse>>,
@@ -949,7 +950,7 @@ pub(crate) struct TaskResponse {
 /// A person's page of checkpoints, oldest first, or an agent's preview, newest first.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(untagged)]
-pub(crate) enum TaskOutlineResponse {
+pub(crate) enum TaskOutlineIncludeResponse {
     Page(Page<CheckpointResponse>),
     Preview(AgentCheckpointPreviewResponse),
 }
@@ -1985,8 +1986,8 @@ impl TryFrom<TaskRead> for TaskResponse {
                     .collect::<Result<Vec<_>, _>>()?,
             )
             .outline(
-                page.map(TaskOutlineResponse::Page)
-                    .or(preview.map(TaskOutlineResponse::Preview)),
+                page.map(TaskOutlineIncludeResponse::Page)
+                    .or(preview.map(TaskOutlineIncludeResponse::Preview)),
             )
             .results(read.results.map(api_page).transpose()?)
             .build())
@@ -2618,10 +2619,12 @@ pub(crate) async fn history<S: WebApiState>(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
+        ("chapter" = Option<i64>, Query, description = "One chapter number, including its body and records"),
+        ("order" = Option<String>, Query, description = "oldest (default) or newest"),
         PageQuery,
     ),
     responses(
-        (status = 200, body = Page<CheckpointResponse>),
+        (status = 200, body = TaskOutlineResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -2639,17 +2642,23 @@ pub(crate) async fn outline<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
-    page: PageQuery,
-) -> Result<Json<Page<CheckpointResponse>>, ApiProblem> {
-    let page = read_outline(
+    ApiQuery(query): ApiQuery<Vec<(String, String)>>,
+) -> Result<Json<TaskOutlineResponse>, ApiProblem> {
+    let input = TaskOutlineInput::builder()
+        .chapter(page_argument(&query, "chapter"))
+        .order(page_argument(&query, "order"))
+        .limit(page_argument(&query, "limit"))
+        .cursor(page_argument(&query, "cursor"))
+        .build();
+    let outline = read_task_outline(
         state.library(),
         &caller,
         &path.space,
         path.task.expose(),
-        page_options(&page),
+        input,
     )
     .await?;
-    Ok(Json(api_page(page)?))
+    Ok(Json(outline.try_into()?))
 }
 
 #[utoipa::path(

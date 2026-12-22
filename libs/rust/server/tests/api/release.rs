@@ -1761,6 +1761,39 @@ fn assert_knowledge_decision_responses(document: &Value) {
     }
 }
 
+fn assert_outline_schema(document: &Value) {
+    let outline = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline";
+    if let Some(route) = document["paths"].get(outline) {
+        let read = &route["get"];
+        let params = read["parameters"].as_array().unwrap();
+        for field in ["chapter", "order", "limit", "cursor"] {
+            assert!(
+                params
+                    .iter()
+                    .any(|param| param["in"] == "query" && param["name"] == field)
+            );
+        }
+        assert_eq!(
+            read["responses"]["200"]["content"]["application/json"]["schema"]["allOf"][0]["$ref"],
+            "#/components/schemas/TaskOutlineResponse"
+        );
+        let properties = &document["components"]["schemas"]["TaskOutlineResponse"]["properties"];
+        for field in [
+            "kind",
+            "task_id",
+            "key",
+            "header",
+            "revision",
+            "chapters",
+            "objects",
+            "next_cursor",
+        ] {
+            assert!(properties[field].is_object(), "{field}");
+        }
+        assert!(properties.get("items").is_none());
+    }
+}
+
 fn assert_document_schemas(document: &Value) {
     let schemas = &document["components"]["schemas"];
     if schemas["RequestResolution"].is_object() {
@@ -1789,6 +1822,7 @@ fn assert_document_schemas(document: &Value) {
             assert!(schemas["NotMe"]["properties"][field].is_object());
         }
     }
+    assert_outline_schema(document);
     assert_knowledge_decision_responses(document);
     let mut pending = vec![&document["paths"]];
     let mut seen = BTreeSet::new();

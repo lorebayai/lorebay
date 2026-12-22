@@ -1,14 +1,27 @@
+use std::collections::HashMap;
+
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, Select,
 };
 use uuid::Uuid;
 
 use crate::entity::{
-    space_checkpoint as checkpoint, space_person_request as request, space_task as task,
+    space_agent_file_version as version, space_checkpoint as checkpoint,
+    space_person_request as request, space_task as task, space_task_result as result,
+    space_task_result_decision as decision, space_task_result_open_note as note,
+    space_task_verified_item as check,
 };
 
 type CheckpointHeading = (Uuid, i64, String, DateTimeWithTimeZone);
+pub(crate) type SectionTimes = HashMap<Uuid, Vec<(Uuid, DateTimeWithTimeZone)>>;
+
+pub(crate) struct ResultSectionTimes {
+    pub decisions: SectionTimes,
+    pub checks: SectionTimes,
+    pub notes: SectionTimes,
+}
 
 pub(crate) struct TaskOutlineRepository<'a, C> {
     pub connection: &'a C,
@@ -72,5 +85,94 @@ impl<C: ConnectionTrait> TaskOutlineRepository<'_, C> {
             .order_by_asc(request::Column::Id)
             .all(self.connection)
             .await
+    }
+
+    pub async fn versions(&self) -> Result<Vec<version::Model>, DbErr> {
+        super::agent_file_version::live_versions()
+            .filter(version::Column::TenantId.eq(self.tenant_id))
+            .filter(version::Column::SpaceId.eq(self.space_id))
+            .filter(version::Column::TaskId.eq(self.task_id))
+            .all(self.connection)
+            .await
+    }
+
+    fn result_rows(&self) -> Select<result::Entity> {
+        result::Entity::find()
+            .filter(result::Column::TenantId.eq(self.tenant_id))
+            .filter(result::Column::TaskId.eq(self.task_id))
+    }
+
+    pub async fn results(&self, include_draft: bool) -> Result<Vec<result::Model>, DbErr> {
+        let query = self.result_rows();
+        if include_draft {
+            query
+        } else {
+            query.filter(result::Column::Version.gt(0))
+        }
+        .all(self.connection)
+        .await
+    }
+
+    pub async fn result_section_times(&self) -> Result<ResultSectionTimes, DbErr> {
+        Ok(ResultSectionTimes {
+            decisions: self
+                .section_times(
+                    decision::Entity,
+                    [
+                        decision::Column::TaskResultId,
+                        decision::Column::Id,
+                        decision::Column::CreatedAt,
+                        decision::Column::Number,
+                    ],
+                )
+                .await?,
+            checks: self
+                .section_times(
+                    check::Entity,
+                    [
+                        check::Column::TaskResultId,
+                        check::Column::Id,
+                        check::Column::CreatedAt,
+                        check::Column::Number,
+                    ],
+                )
+                .await?,
+            notes: self
+                .section_times(
+                    note::Entity,
+                    [
+                        note::Column::TaskResultId,
+                        note::Column::Id,
+                        note::Column::CreatedAt,
+                        note::Column::Number,
+                    ],
+                )
+                .await?,
+        })
+    }
+
+    async fn section_times<E: EntityTrait>(
+        &self,
+        _entity: E,
+        [result_id, id, created_at, number]: [E::Column; 4],
+    ) -> Result<SectionTimes, DbErr> {
+        let results = self
+            .result_rows()
+            .select_only()
+            .column(result::Column::Id)
+            .filter(result::Column::Version.gt(0));
+        let rows: Vec<(Uuid, Uuid, DateTimeWithTimeZone)> = E::find()
+            .select_only()
+            .columns([result_id, id, created_at])
+            .filter(result_id.in_subquery(results.into_query()))
+            .order_by_asc(number)
+            .into_tuple()
+            .all(self.connection)
+            .await?;
+        let mut times = SectionTimes::new();
+        for (result, id, at) in rows {
+            times.entry(result).or_default().push((id, at));
+        }
+        Ok(times)
     }
 }
