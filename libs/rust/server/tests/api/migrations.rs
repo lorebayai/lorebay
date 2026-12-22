@@ -578,8 +578,36 @@ async fn oss_migrations_create_exactly_the_listed_tables() {
         OSS_TABLES.iter().map(|table| (*table).to_owned()).collect()
     );
     assert_person_omits_name_folded(&database).await;
+    assert_preview_grant_space_index(&database).await;
     database.close().await.unwrap();
     fixture.close().await;
+}
+
+async fn assert_preview_grant_space_index(database: &DatabaseConnection) {
+    let (catalog, table_col, def_col) = match database.get_database_backend() {
+        DbBackend::Postgres => ("pg_indexes", "tablename", "indexdef"),
+        _ => ("sqlite_master", "tbl_name", "sql"),
+    };
+    let rows = database
+        .query_all(
+            Query::select()
+                .column(Alias::new(def_col))
+                .from(Alias::new(catalog))
+                .and_where(Expr::col(Alias::new(table_col)).eq("preview_grant")),
+        )
+        .await
+        .unwrap();
+    assert!(
+        rows.iter().any(|row| {
+            row.try_get_by_index::<Option<String>>(0)
+                .unwrap()
+                .is_some_and(|sql| {
+                    let sql = sql.replace(['"', ' '], "").to_ascii_lowercase();
+                    sql.contains("(space_id)") || sql.contains("(space_id,")
+                })
+        }),
+        "preview_grant needs an index leading on space_id"
+    );
 }
 
 async fn assert_person_omits_name_folded(database: &DatabaseConnection) {

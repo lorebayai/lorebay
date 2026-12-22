@@ -14,6 +14,7 @@ impl MigrationTrait for Migration {
                 "preview_grant_tenant_id_space_id_idx",
                 vec![PreviewGrant::TenantId, PreviewGrant::SpaceId],
             ),
+            ("preview_grant_space_id_idx", vec![PreviewGrant::SpaceId]),
             ("preview_grant_task_id_idx", vec![PreviewGrant::TaskId]),
             ("preview_grant_file_id_idx", vec![PreviewGrant::FileId]),
             (

@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    Caller, LibraryState, PREVIEWS_SURFACE, PreviewError, PreviewVersion, read_preview_versions,
-    require_preview_browser,
+    Caller, FilePreview, LibraryState, PREVIEWS_SURFACE, PreviewError, PreviewVersion,
+    read_preview_versions, require_preview_browser,
 };
 use lorebay_database::Database;
 use lorebay_storage::{Scope, ScopeKind, StorageError, covering_tombstones};
@@ -78,20 +78,35 @@ impl PreviewGrants {
         )
         .await?;
         let slots = initial_issue_slots(items, versions)?;
-        if !slots
-            .iter()
-            .any(|slot| matches!(slot, IssueSlot::Pending(_)))
-        {
+        if slots.iter().all(Result::is_err) {
             return Ok(slots
                 .into_iter()
-                .filter_map(|slot| match slot {
-                    IssueSlot::Refused(refusal) => Some(IssueItem::Refused(refusal)),
-                    IssueSlot::Pending(_) => None,
-                })
+                .filter_map(Result::err)
+                .map(IssueItem::Refused)
                 .collect());
         }
-        let (granted, expires_utc) = self.insert_grants(ids, slots).await?;
-        Ok(render_issued(keys, &self.base, ids, (granted, expires_utc)))
+        let (settled, expires_at) = self.insert_grants(ids, slots).await?;
+        Ok(settled
+            .into_iter()
+            .map(|slot| match slot {
+                Err(refusal) => IssueItem::Refused(refusal),
+                Ok((id, version_id, preview)) => {
+                    let token = keys.sign(&GrantFields {
+                        id,
+                        person_id: ids.person_id,
+                        person_sign_in_id: ids.person_sign_in_id,
+                        version_id,
+                        purpose: GrantPurpose::Rendition.name(),
+                    });
+                    IssueItem::Grant(IssuedGrant {
+                        address: format!("{}previews/{token}/", self.base),
+                        token,
+                        expires_at,
+                        preview,
+                    })
+                }
+            })
+            .collect())
     }
 
     pub(crate) async fn renew(
@@ -108,7 +123,7 @@ impl PreviewGrants {
             .map(|token| PreviewGrantKeys::parse(token))
             .collect();
         let rows = self.load_grant_rows(ids.tenant_id, &parsed).await?;
-        let mut candidates = matching_candidates(keys, ids, &parsed, &rows);
+        let candidates = matching_candidates(keys, ids, &parsed, &rows);
         let version_strings: Vec<_> = candidates
             .iter()
             .flatten()
@@ -123,7 +138,18 @@ impl PreviewGrants {
             false,
         )
         .await?;
-        let renew_ids = filter_live_candidates(&mut candidates, checked);
+        let mut renew_ids: Vec<_> = candidates
+            .iter()
+            .flatten()
+            .zip(checked)
+            .filter_map(|((id, _), version)| {
+                version
+                    .filter(|version| version.takes_rendition)
+                    .map(|_| *id)
+            })
+            .collect();
+        renew_ids.sort_unstable();
+        renew_ids.dedup();
         if renew_ids.is_empty() {
             return Ok(vec![RenewItem::Refused; tokens.len()]);
         }
@@ -147,8 +173,14 @@ impl PreviewGrants {
         &self,
         ids: CallerIds,
         slots: Vec<IssueSlot>,
-    ) -> Result<(Vec<SlotResult>, DateTimeUtc), PreviewError> {
-        let scopes = issue_scopes(ids.account_id, &slots);
+    ) -> Result<(Vec<SettledGrant>, DateTimeUtc), PreviewError> {
+        let mut scopes = vec![Scope {
+            kind: ScopeKind::Account,
+            id: ids.account_id,
+        }];
+        for (version, _) in slots.iter().flatten() {
+            scopes.extend(version_scopes(version));
+        }
         let now = self.clock.now();
         let now_utc = DateTimeUtc::from(now);
         let expires_utc = DateTimeUtc::from(now + GRANT_LIFETIME);
@@ -192,8 +224,7 @@ impl PreviewGrants {
             .connection(self.database.connection())
             .build()
             .by_ids(tenant_id, &distinct_ids)
-            .await
-            .map_err(|error| anyhow::Error::from(StorageError::Other(error.into())))?;
+            .await?;
         Ok(rows.into_iter().map(|row| (row.id, row)).collect())
     }
 
@@ -234,21 +265,6 @@ struct CallerIds {
     tenant_id: Uuid,
 }
 
-enum IssueSlot {
-    Pending(Box<PendingIssue>),
-    Refused(GrantRefusal),
-}
-
-struct PendingIssue {
-    version: PreviewVersion,
-    purpose: GrantPurpose,
-}
-
-enum SlotResult {
-    Granted(Uuid, Box<PreviewVersion>, GrantPurpose),
-    Refused(GrantRefusal),
-}
-
 fn caller_ids(caller: &Caller) -> Result<CallerIds, PreviewError> {
     let parse = |value: Option<&str>, name| -> Result<Uuid, anyhow::Error> {
         let raw = value.with_context(|| format!("missing {name}"))?;
@@ -262,67 +278,41 @@ fn caller_ids(caller: &Caller) -> Result<CallerIds, PreviewError> {
     })
 }
 
+type IssueSlot = Result<(PreviewVersion, FilePreview), GrantRefusal>;
+type SettledGrant = Result<(Uuid, Uuid, FilePreview), GrantRefusal>;
+
 fn initial_issue_slots(
     items: &[GrantRequest],
     versions: Vec<Option<PreviewVersion>>,
 ) -> Result<Vec<IssueSlot>, PreviewError> {
     let mut slots = Vec::with_capacity(items.len());
     for (item, version) in items.iter().zip(versions) {
-        let Some(version) = version else {
-            slots.push(IssueSlot::Refused(GrantRefusal::NotFound));
+        let Some(mut version) = version else {
+            slots.push(Err(GrantRefusal::NotFound));
             continue;
         };
         if item.purpose != GrantPurpose::Rendition || !version.takes_rendition {
-            slots.push(IssueSlot::Refused(GrantRefusal::PurposeNotOffered));
+            slots.push(Err(GrantRefusal::PurposeNotOffered));
             continue;
         }
-        if version.preview.is_none() {
-            return Err(anyhow::anyhow!("missing preview state").into());
-        }
-        slots.push(IssueSlot::Pending(Box::new(PendingIssue {
-            version,
-            purpose: item.purpose,
-        })));
+        let preview = version
+            .preview
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("missing preview state"))?;
+        slots.push(Ok((version, preview)));
     }
     Ok(slots)
 }
 
-fn issue_scopes(account_id: Uuid, slots: &[IssueSlot]) -> Vec<Scope> {
-    let mut scopes = vec![Scope {
-        kind: ScopeKind::Account,
-        id: account_id,
-    }];
-    for slot in slots {
-        if let IssueSlot::Pending(pending) = slot {
-            scopes.extend(version_scopes(&pending.version));
-        }
-    }
-    scopes
-}
-
 fn version_scopes(version: &PreviewVersion) -> [Scope; 5] {
     [
-        Scope {
-            kind: ScopeKind::Tenant,
-            id: version.tenant_id,
-        },
-        Scope {
-            kind: ScopeKind::Space,
-            id: version.space_id,
-        },
-        Scope {
-            kind: ScopeKind::Record,
-            id: version.task_id,
-        },
-        Scope {
-            kind: ScopeKind::File,
-            id: version.file_id,
-        },
-        Scope {
-            kind: ScopeKind::Version,
-            id: version.version_id,
-        },
+        (ScopeKind::Tenant, version.tenant_id),
+        (ScopeKind::Space, version.space_id),
+        (ScopeKind::Record, version.task_id),
+        (ScopeKind::File, version.file_id),
+        (ScopeKind::Version, version.version_id),
     ]
+    .map(|(kind, id)| Scope { kind, id })
 }
 
 fn build_grant_models(
@@ -330,7 +320,7 @@ fn build_grant_models(
     slots: Vec<IssueSlot>,
     erased: &HashSet<Scope>,
     (now_utc, expires_utc): (DateTimeUtc, DateTimeUtc),
-) -> (Vec<SlotResult>, Vec<ActiveModel>) {
+) -> (Vec<SettledGrant>, Vec<ActiveModel>) {
     let account_erased = erased.contains(&Scope {
         kind: ScopeKind::Account,
         id: ids.account_id,
@@ -340,76 +330,40 @@ fn build_grant_models(
     let mut results = Vec::with_capacity(slots.len());
     let mut models = Vec::new();
     for slot in slots {
-        let IssueSlot::Pending(pending) = slot else {
-            if let IssueSlot::Refused(refusal) = slot {
-                results.push(SlotResult::Refused(refusal));
+        let (version, preview) = match slot {
+            Err(refusal) => {
+                results.push(Err(refusal));
+                continue;
             }
-            continue;
+            Ok(pair) => pair,
         };
         if account_erased
-            || version_scopes(&pending.version)
+            || version_scopes(&version)
                 .into_iter()
                 .any(|scope| erased.contains(&scope))
         {
-            results.push(SlotResult::Refused(GrantRefusal::NotFound));
+            results.push(Err(GrantRefusal::NotFound));
             continue;
         }
         let id = Uuid::now_v7();
         models.push(ActiveModel {
             id: Set(id),
-            tenant_id: Set(pending.version.tenant_id),
-            space_id: Set(pending.version.space_id),
-            task_id: Set(pending.version.task_id),
-            file_id: Set(pending.version.file_id),
-            version_id: Set(pending.version.version_id),
+            tenant_id: Set(version.tenant_id),
+            space_id: Set(version.space_id),
+            task_id: Set(version.task_id),
+            file_id: Set(version.file_id),
+            version_id: Set(version.version_id),
             person_id: Set(ids.person_id),
             person_sign_in_id: Set(ids.person_sign_in_id),
             account_id: Set(ids.account_id),
-            purpose: Set(pending.purpose.name().to_owned()),
+            purpose: Set(GrantPurpose::Rendition.name().to_owned()),
             created_at: Set(now),
             updated_at: Set(now),
             expires_at: Set(expires),
         });
-        results.push(SlotResult::Granted(
-            id,
-            Box::new(pending.version),
-            pending.purpose,
-        ));
+        results.push(Ok((id, version.version_id, preview)));
     }
     (results, models)
-}
-
-fn render_issued(
-    keys: &PreviewGrantKeys,
-    base: &Url,
-    ids: CallerIds,
-    (slots, expires_at): (Vec<SlotResult>, DateTimeUtc),
-) -> Vec<IssueItem> {
-    slots
-        .into_iter()
-        .map(|slot| match slot {
-            SlotResult::Refused(refusal) => IssueItem::Refused(refusal),
-            SlotResult::Granted(id, version, purpose) => {
-                let token = keys.sign(&GrantFields {
-                    id,
-                    person_id: ids.person_id,
-                    person_sign_in_id: ids.person_sign_in_id,
-                    version_id: version.version_id,
-                    purpose: purpose.name(),
-                });
-                let address = format!("{base}previews/{token}/");
-                let Some(preview) = version.preview else {
-                    return IssueItem::Refused(GrantRefusal::NotFound);
-                };
-                IssueItem::Grant(IssuedGrant {
-                    token,
-                    address,
-                    expires_at,
-                    preview,
-                })
-            }
-        })
-        .collect()
 }
 
 fn matching_candidates(
@@ -439,28 +393,4 @@ fn matching_candidates(
             keys.verify(&fields, &mac).then_some((id, row.version_id))
         })
         .collect()
-}
-
-fn filter_live_candidates(
-    candidates: &mut [Option<(Uuid, Uuid)>],
-    checked: Vec<Option<PreviewVersion>>,
-) -> Vec<Uuid> {
-    let mut checked = checked.into_iter();
-    let mut renew_ids = Vec::new();
-    for slot in candidates {
-        if let Some((id, _)) = *slot {
-            let live = checked
-                .next()
-                .flatten()
-                .is_some_and(|version| version.takes_rendition);
-            if live {
-                renew_ids.push(id);
-            } else {
-                *slot = None;
-            }
-        }
-    }
-    renew_ids.sort_unstable();
-    renew_ids.dedup();
-    renew_ids
 }

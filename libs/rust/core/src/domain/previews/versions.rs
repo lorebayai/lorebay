@@ -10,7 +10,7 @@ use super::super::space_access::{READ_ROLES, check_caller_namespace, readable_sp
 use super::super::stored::{require_stored_id, stored_id};
 use super::kinds::takes_rendition;
 use super::read::{FilePreview, PreviewError, file_preview, require_preview_browser};
-use crate::entity::{render_job, space_agent_file as file, space_agent_file_version as version};
+use crate::entity::space_agent_file_version as version;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, RenderJobRepository,
     unique_uuids,
@@ -86,10 +86,14 @@ async fn read_versions(
         .in_tenant(tenant, &file_ids)
         .await?
         .into_iter()
-        .filter(|file| file.file_name.is_some())
-        .map(|file| (file.id, file))
+        .filter_map(|file| file.file_name.map(|name| (file.id, (file.space_id, name))))
         .collect();
-    let space_ids = unique_uuids(&files.values().map(|file| file.space_id).collect::<Vec<_>>());
+    let space_ids = unique_uuids(
+        &files
+            .values()
+            .map(|(space_id, _)| *space_id)
+            .collect::<Vec<_>>(),
+    );
     let allowed_spaces =
         allowed_readable_spaces((tx, state), caller, operation, &space_ids).await?;
     let candidates: Vec<_> = versions
@@ -98,7 +102,7 @@ async fn read_versions(
             row.tombstone.is_none()
                 && files
                     .get(&row.file_id)
-                    .is_some_and(|file| allowed_spaces.contains(&file.space_id))
+                    .is_some_and(|(space_id, _)| allowed_spaces.contains(space_id))
         })
         .collect();
     let surviving = unerased_versions(tx, candidates).await?;
@@ -118,17 +122,18 @@ async fn allowed_readable_spaces(
     operation: &'static str,
     space_ids: &[Uuid],
 ) -> Result<HashSet<Uuid>, PreviewError> {
-    if space_ids.is_empty() {
-        return Ok(HashSet::new());
+    let mut readable = Vec::new();
+    for chunk in space_ids.chunks(RESULT_BATCH) {
+        let roles = readable_space_roles(tx, caller, chunk)
+            .await
+            .map_err(|error| AgentFileError::from(TaskAccessError::from(error)))?;
+        readable.extend(
+            roles
+                .into_iter()
+                .filter(|(_, role)| READ_ROLES.contains(role))
+                .map(|(space_id, _)| (space_id, space_id.to_string())),
+        );
     }
-    let roles = readable_space_roles(tx, caller, space_ids)
-        .await
-        .map_err(|error| AgentFileError::from(TaskAccessError::from(error)))?;
-    let readable: Vec<_> = roles
-        .into_iter()
-        .filter(|(_, role)| READ_ROLES.contains(role))
-        .map(|(space_id, _)| (space_id, space_id.to_string()))
-        .collect();
     let mut allowed = HashSet::new();
     for chunk in readable.chunks(RESULT_BATCH) {
         let calls: Vec<_> = chunk
@@ -178,23 +183,26 @@ async fn unerased_versions(
 async fn build_results(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     tenant: Uuid,
-    files: &HashMap<Uuid, file::Model>,
+    files: &HashMap<Uuid, (Uuid, String)>,
     surviving: Vec<version::Model>,
     (parsed, with_previews): (&[Option<Uuid>], bool),
 ) -> Result<Vec<Option<PreviewVersion>>, PreviewError> {
-    let mut jobs_by_version = if with_previews && !surviving.is_empty() {
+    let mut jobs_by_version: HashMap<Uuid, Vec<_>> = HashMap::new();
+    if with_previews && !surviving.is_empty() {
         let ids: Vec<_> = surviving.iter().map(|row| row.id).collect();
-        load_jobs(tx, tenant, &ids).await?
-    } else {
-        HashMap::new()
-    };
+        for row in RenderJobRepository::builder()
+            .connection(tx)
+            .build()
+            .for_versions(tenant, &ids)
+            .await?
+        {
+            jobs_by_version.entry(row.version_id).or_default().push(row);
+        }
+    }
     let renderer = &state.settings().preview_kinds;
     let mut by_id = HashMap::with_capacity(surviving.len());
     for row in surviving {
-        let Some(name) = files
-            .get(&row.file_id)
-            .and_then(|file| file.file_name.as_deref())
-        else {
+        let Some((_, name)) = files.get(&row.file_id) else {
             continue;
         };
         let preview = if with_previews {
@@ -224,21 +232,4 @@ async fn build_results(
         .iter()
         .map(|id| id.and_then(|id| by_id.get(&id).cloned()))
         .collect())
-}
-
-async fn load_jobs(
-    tx: &DatabaseTransaction,
-    tenant: Uuid,
-    ids: &[Uuid],
-) -> Result<HashMap<Uuid, Vec<render_job::Model>>, PreviewError> {
-    let rows = RenderJobRepository::builder()
-        .connection(tx)
-        .build()
-        .for_versions(tenant, ids)
-        .await?;
-    let mut grouped: HashMap<Uuid, Vec<render_job::Model>> = HashMap::new();
-    for row in rows {
-        grouped.entry(row.version_id).or_default().push(row);
-    }
-    Ok(grouped)
 }

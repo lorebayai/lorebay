@@ -130,12 +130,12 @@ struct RenewBody {
     tokens: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 pub(crate) struct IssueGrantsResponse {
     items: Vec<IssueGrantItemResponse>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 struct IssueGrantItemResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     grant: Option<IssuedGrantResponse>,
@@ -143,7 +143,7 @@ struct IssueGrantItemResponse {
     refusal: Option<GrantRefusalResponse>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 struct IssuedGrantResponse {
     token: String,
     address: String,
@@ -151,18 +151,18 @@ struct IssuedGrantResponse {
     preview: PreviewResponse,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 struct GrantRefusalResponse {
     code: &'static str,
     detail: &'static str,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 pub(crate) struct RenewGrantsResponse {
     items: Vec<RenewGrantItemResponse>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 struct RenewGrantItemResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     expires_at: Option<ApiTime>,
@@ -228,20 +228,16 @@ pub(crate) async fn renew<S: WebApiState>(
     ApiJson(body): ApiJson<Value>,
 ) -> Result<Json<RenewGrantsResponse>, ApiProblem> {
     require_preview_browser(state.library(), &caller).map_err(refusal)?;
-    let body: RenewBody = serde_json::from_value(body).map_err(|_| {
-        ApiProblem::invalid(
-            "tokens",
-            "invalid",
-            "Send between 1 and 100 preview grant tokens.",
-        )
-    })?;
-    if body.tokens.is_empty() || body.tokens.len() > MAX_GRANT_ITEMS {
-        return Err(ApiProblem::invalid(
-            "tokens",
-            "invalid",
-            "Send between 1 and 100 preview grant tokens.",
-        ));
-    }
+    let body: RenewBody = serde_json::from_value(body)
+        .ok()
+        .filter(|body: &RenewBody| !body.tokens.is_empty() && body.tokens.len() <= MAX_GRANT_ITEMS)
+        .ok_or_else(|| {
+            ApiProblem::invalid(
+                "tokens",
+                "invalid",
+                "Send between 1 and 100 preview grant tokens.",
+            )
+        })?;
     let items = state
         .renew_preview_grants(&caller, &namespace, &body.tokens)
         .await
@@ -261,20 +257,16 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
 }
 
 fn parse_issue_body(body: Value) -> Result<Vec<GrantRequest>, ApiProblem> {
-    let body: IssueBody = serde_json::from_value(body).map_err(|_| {
-        ApiProblem::invalid(
-            "items",
-            "invalid",
-            "Send between 1 and 100 preview grant requests.",
-        )
-    })?;
-    if body.items.is_empty() || body.items.len() > MAX_GRANT_ITEMS {
-        return Err(ApiProblem::invalid(
-            "items",
-            "invalid",
-            "Send between 1 and 100 preview grant requests.",
-        ));
-    }
+    let body: IssueBody = serde_json::from_value(body)
+        .ok()
+        .filter(|body: &IssueBody| !body.items.is_empty() && body.items.len() <= MAX_GRANT_ITEMS)
+        .ok_or_else(|| {
+            ApiProblem::invalid(
+                "items",
+                "invalid",
+                "Send between 1 and 100 preview grant requests.",
+            )
+        })?;
     let mut requests = Vec::with_capacity(body.items.len());
     for item in body.items {
         let Some(purpose) = GrantPurpose::parse(&item.purpose) else {
